@@ -58,17 +58,17 @@ pub(super) fn triangle_vertices<'a>(
     } else {
         corner.reserve(mesh.indices.len());
     }
-    let q = grid_key;
+    let positions = mesh.positions.as_chunks::<3>().0;
     let mut exact = true;
     for &idx in &mesh.indices {
         if indexed && corner[idx as usize] != u32::MAX {
             continue;
         }
-        let b = idx as usize * 3;
+        let [x, y, z] = positions[idx as usize];
         let key = (
-            q(mesh.positions[b], &mut exact),
-            q(mesh.positions[b + 1], &mut exact),
-            q(mesh.positions[b + 2], &mut exact),
+            grid_key(x, &mut exact),
+            grid_key(y, &mut exact),
+            grid_key(z, &mut exact),
         );
         let vid = *vid_of.entry(key).or_insert_with(|| {
             let id = vpos.len() as u32;
@@ -86,17 +86,13 @@ pub(super) fn triangle_vertices<'a>(
         }
     }
     let corner = corner.as_slice();
+    // Each lookup reads one complete triangle. Indexed meshes keep a
+    // vertex-to-weld map, while soup already stores one ID per corner.
+    let source = if indexed { mesh.indices.as_slice() } else { corner };
+    let triangles = source.as_chunks::<3>().0;
     let lookup = move |t: usize| {
-        let b = 3 * t;
-        if indexed {
-            [
-                corner[mesh.indices[b] as usize],
-                corner[mesh.indices[b + 1] as usize],
-                corner[mesh.indices[b + 2] as usize],
-            ]
-        } else {
-            [corner[b], corner[b + 1], corner[b + 2]]
-        }
+        let ids = triangles[t];
+        if indexed { ids.map(|i| corner[i as usize]) } else { ids }
     };
     (lookup, exact)
 }

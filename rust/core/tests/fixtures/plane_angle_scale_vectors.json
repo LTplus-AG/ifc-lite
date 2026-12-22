@@ -1,0 +1,93 @@
+{
+  "about": [
+    "Shared cross-language vectors for the plane-angle unit of a project: `radians` is one file unit",
+    "in radians. Read by rust/core/tests/plane_angle_scale_parity.rs (extract_plane_angle_to_radians,",
+    "UnitScales, ProjectUnits), packages/parser/src/plane-angle-scale.parity.test.ts (extractProjectUnits,",
+    "projectPlaneAngleUnitToDegrees) and apps/viewer/src/lib/unbounded/plane-angle-scale.parity.test.ts",
+    "(detectUnitsFromHeadTail).",
+    "",
+    "`source` is the file and its line `{units}` the case's records; #3 is the assigned unit. The value",
+    "of an IfcMeasureWithUnit is in its UnitComponent, which may be a conversion-based unit itself."
+  ],
+  "source": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);",
+    "#2=IFCUNITASSIGNMENT((#3));",
+    "{units}",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+  ],
+  "cases": [
+    {
+      "name": "radian",
+      "radians": 1.0,
+      "units": [
+        "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "degree over radian",
+      "radians": 0.017453292519943295,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "minute over degree",
+      "radians": 0.0002908882086657216,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'MINUTE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.016666666666666666),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "second over minute over degree",
+      "radians": 4.84813681109536e-06,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'SECOND',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.016666666666666666),#10);",
+        "#10=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'MINUTE',#11);",
+        "#11=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.016666666666666666),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "grad over degree",
+      "radians": 0.015707963267948967,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'GRAD',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.9),#5);",
+        "#5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);",
+        "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"
+      ]
+    },
+    {
+      "name": "degree over milliradian",
+      "radians": 0.017453292519943295,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(17.453292519943295),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);"
+      ]
+    }
+  ]
+}

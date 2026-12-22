@@ -97,7 +97,7 @@ const MAX_COMPONENT_DEPTH = 8;
  * The metre scale of a conversion factor's UnitComponent: an IfcSIUnit, or a length IfcConversionBasedUnit (a chain of
  * 66 FOOT), followed by name first and then by its own factor. `undefined` for anything else and for a chain past the
  * cap; 0 when a unit of the chain has an unusable factor ({@link conversionValue}).
- * Twin of `component_length_scale` in rust/core/src/units.rs.
+ * Twin of `component_scale` in rust/core/src/units.rs.
  */
 function componentLengthScale(read: UnitRecordReader, ref: unknown, depth = 0): number | undefined {
   const unit = typeof ref === 'number' ? read(ref) : null;

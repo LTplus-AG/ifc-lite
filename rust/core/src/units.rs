@@ -116,7 +116,7 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
                 let Some(conversion_factor_ref) = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR) else {
                     continue;
                 };
-                return conversion_factor_length_scale(decoder, conversion_factor_ref);
+                return conversion_factor_scale(decoder, conversion_factor_ref, "LENGTHUNIT");
             }
             _ => {}
         }
@@ -126,17 +126,22 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
     Ok(1.0)
 }
 
-/// The metre scale of a conversion-based length unit's `ConversionFactor`
-/// (`IFCMEASUREWITHUNIT`), or the refusal of an unusable one: its own
+/// The SI scale (metres or radians) of the `ConversionFactor`
+/// (`IFCMEASUREWITHUNIT`) of a conversion-based `unit_type`, `LENGTHUNIT` or
+/// `PLANEANGLEUNIT`, or the refusal of an unusable one: its own
 /// (see [`conversion_value`]), that of a unit its `UnitComponent` chain names,
-/// or a product that overflows or rounds to zero. [`resolve_length_unit`] is
-/// the one home of what callers do next.
-fn conversion_factor_length_scale(decoder: &mut EntityDecoder, factor_ref: u32) -> Result<f64> {
+/// or a product that overflows or rounds to zero. For a length
+/// [`resolve_length_unit`] is the one home of what callers do next.
+fn conversion_factor_scale(
+    decoder: &mut EntityDecoder,
+    factor_ref: u32,
+    unit_type: &str,
+) -> Result<f64> {
     let (value, component) = conversion_value(decoder, factor_ref)?;
     // ValueComponent is expressed in UnitComponent's units, so that unit's own
-    // scale multiplies in. One that is no length unit is taken as metres.
+    // scale multiplies in. One of another kind is taken as the SI base unit.
     let component_scale = match component {
-        Some(component) => component_length_scale(decoder, component, factor_ref, 0)?,
+        Some(component) => component_scale(decoder, component, factor_ref, unit_type, 0)?,
         None => None,
     };
     let scale = value * component_scale.unwrap_or(1.0);
@@ -151,7 +156,7 @@ fn conversion_factor_length_scale(decoder: &mut EntityDecoder, factor_ref: u32) 
 }
 
 /// The `ValueComponent` and `UnitComponent` of an `IFCMEASUREWITHUNIT` that
-/// holds a length unit's conversion factor.
+/// holds a conversion factor.
 ///
 /// A declared factor that is not a positive finite number is an error, never
 /// a metre default: an unreadable one read FOOT-like custom units as metres
@@ -178,31 +183,38 @@ fn conversion_value(decoder: &mut EntityDecoder, factor_ref: u32) -> Result<(f64
 /// files nest one or two; the cap ends a chain that loops.
 const MAX_COMPONENT_DEPTH: usize = 8;
 
-/// The metre scale of the `UnitComponent` of the factor `outer_factor`: an
-/// `IFCSIUNIT`, or a length `IFCCONVERSIONBASEDUNIT` (a chain of 66 `FOOT`),
-/// followed by name first and then by its own factor.
+/// The SI scale of the `UnitComponent` of the factor `outer_factor`: an
+/// `IFCSIUNIT`, or an `IFCCONVERSIONBASEDUNIT` of the same `unit_type` (a
+/// chain of 66 `FOOT`, a minute of 1/60 `DEGREE`), followed by its own factor.
+/// A length is read by its name first; angles have no name table.
 ///
 /// `Ok(None)` for anything else and for a chain past the cap. An error when a
 /// unit of the chain has an unusable factor: the size of the whole is then
-/// unknown, not metres. A unit with no `ConversionFactor` reference has no
+/// unknown, not SI. A unit with no `ConversionFactor` reference has no
 /// factor to name, so the error names `outer_factor`.
 /// Twin of `componentLengthScale` in packages/parser/src/unit-extractor.ts.
-fn component_length_scale(
+fn component_scale(
     decoder: &mut EntityDecoder,
     unit_ref: u32,
     outer_factor: u32,
+    unit_type: &str,
     depth: usize,
 ) -> Result<Option<f64>> {
     let Ok(unit) = decoder.decode_by_id(unit_ref) else {
         return Ok(None);
     };
+    let is_length = unit_type == "LENGTHUNIT";
     match unit.ifc_type.as_str() {
-        "IFCSIUNIT" => Ok(Some(si_prefix_scale(&unit))),
+        // An angle in a prefixed SI unit of another kind keeps its value.
+        "IFCSIUNIT" if is_length || is_unit_type(&unit, unit_type) => {
+            Ok(Some(si_prefix_scale(&unit)))
+        }
         "IFCCONVERSIONBASEDUNIT"
-            if depth < MAX_COMPONENT_DEPTH && is_unit_type(&unit, "LENGTHUNIT") =>
+            if depth < MAX_COMPONENT_DEPTH && is_unit_type(&unit, unit_type) =>
         {
             let named = unit
                 .string_at(slot::IfcConversionBasedUnit::NAME)
+                .filter(|_| is_length)
                 .and_then(get_conversion_based_unit_factor);
             if named.is_some() {
                 return Ok(named);
@@ -217,7 +229,7 @@ fn component_length_scale(
             let Some(component) = component else {
                 return Ok(None);
             };
-            let scale = component_length_scale(decoder, component, factor_ref, depth + 1)?;
+            let scale = component_scale(decoder, component, factor_ref, unit_type, depth + 1)?;
             Ok(scale.map(|scale| value * scale))
         }
         _ => Ok(None),
@@ -310,9 +322,16 @@ pub fn try_extract_plane_angle_to_radians(
                 // A missing ref or one not yet indexed means we cannot
                 // resolve confidently — `None` makes `UnitScales::resolve`
                 // retry on a full index.
-                let measure = decoder.decode_by_id(unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)?).ok()?;
-                let value = measure.real_at(slot::IfcMeasureWithUnit::VALUE_COMPONENT).unwrap_or(0.0);
-                return (value > 0.0 && value.is_finite()).then_some(value);
+                let factor_ref = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)?;
+                if let Some(component) = conversion_value(decoder, factor_ref).ok()?.1 {
+                    // A unit over another conversion-based one needs a deeper
+                    // chain: defer it, as a length unit is deferred.
+                    let component = decoder.decode_by_id(component).ok()?;
+                    if component.ifc_type.as_str() == "IFCCONVERSIONBASEDUNIT" {
+                        return None;
+                    }
+                }
+                return conversion_factor_scale(decoder, factor_ref, "PLANEANGLEUNIT").ok();
             }
             _ => {}
         }
@@ -331,6 +350,8 @@ pub fn try_extract_plane_angle_to_radians(
 /// - `IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)` → `1.0`
 /// - `IFCCONVERSIONBASEDUNIT(...,.PLANEANGLEUNIT.,'DEGREE',#m)` where `#m =
 ///   IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.01745...), <radian>)` → `0.01745...`
+/// - The same over another conversion-based unit (a minute of 1/60 `DEGREE`)
+///   → the product of the chain
 /// - Missing PLANEANGLEUNIT → `1.0` (radians, per IFC2x3/IFC4 spec default).
 ///
 /// Without this, trim parameters on `IfcCircle`/`IfcEllipse` were
@@ -350,18 +371,13 @@ pub fn extract_plane_angle_to_radians(decoder: &mut EntityDecoder, project_id: u
             // (.MILLI. etc.) are legal but exotic for angles. Honor them.
             "IFCSIUNIT" if is_unit_type(&unit, "PLANEANGLEUNIT") => return Ok(si_prefix_scale(&unit)),
             "IFCCONVERSIONBASEDUNIT" if is_unit_type(&unit, "PLANEANGLEUNIT") => {
-                // The conversion factor expresses (1 file-unit) in terms of its
-                // UnitComponent. For PLANEANGLEUNIT the UnitComponent is required
-                // by IFC to be the SI radian, so the value IS the multiplier to
-                // radians and we don't need to chase UnitComponent.
-                let Some(measure) = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR).and_then(|r| decoder.decode_by_id(r).ok()) else {
-                    continue;
-                };
-                // as_float() unwraps typed-value wrappers like
-                // IFCRATIOMEASURE(0.01745…) automatically.
-                let value = measure.real_at(slot::IfcMeasureWithUnit::VALUE_COMPONENT).unwrap_or(0.0);
-                if value > 0.0 && value.is_finite() {
-                    return Ok(value);
+                // An unusable factor leaves the unit unread, never refused:
+                // the next one, or the radian default, answers.
+                let factor_ref = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR);
+                if let Some(scale) = factor_ref.and_then(|factor| {
+                    conversion_factor_scale(decoder, factor, "PLANEANGLEUNIT").ok()
+                }) {
+                    return Ok(scale);
                 }
             }
             _ => {}

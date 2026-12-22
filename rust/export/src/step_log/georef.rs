@@ -17,6 +17,7 @@ use crate::step_text::quoted;
 
 use super::jsval::{js_to_number, json_to_js_string, to_step_real, JsVal};
 use super::pass::Pass;
+use super::refs::{record_refs, Slot};
 use super::units::normalize_map_unit_name;
 use super::values::Unwritable;
 use super::wire::GeorefMutations;
@@ -185,6 +186,21 @@ fn edit_existing(pass: &mut Pass<'_, '_>, id: u32, edits: Vec<(String, String)>)
     }
 }
 
+/// `targetCrsOf`: the effective TargetCRS of a map conversion (positional edit, named edit, created payload, source).
+fn target_crs(pass: &Pass<'_, '_>, conversion: u32) -> Option<u32> {
+    let slot = slot::IfcCoordinateOperation::TARGET_CRS.index();
+    let value = if let Some((_, v)) = pass.overlay.positionals(conversion).iter().find(|(i, _)| *i == slot) {
+        Slot::Authored(v.clone())
+    } else if let Some((_, v)) = pass.attribute_edits(conversion).and_then(|e| e.iter().find(|(n, _)| n == "TargetCRS")) {
+        Slot::Authored(Value::String(v.clone()))
+    } else if let Some(created) = pass.overlay.created(conversion) {
+        Slot::Authored(created.attributes.get(slot)?.clone())
+    } else {
+        Slot::Source(pass.src.entity(conversion)?.1.get(slot)?.clone())
+    };
+    record_refs(&value).first().copied()
+}
+
 /// Named attribute edits for the keys `mc` or `crs` carries, in `pairs` order.
 fn named_edits(m: &Map<String, Value>, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs.iter().filter_map(|&(key, attr)| m.get(key).map(|v| (attr.to_string(), json_to_js_string(v)))).collect()
@@ -244,7 +260,11 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
     let first_is_scaled = mc_ids.is_empty();
     mc_ids.extend(pass.of_type("IFCMAPCONVERSIONSCALED"));
 
-    if let (Some(crs), Some(&id)) = (&g.projected_crs, crs_ids.first()) {
+    // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else the file's first.
+    let target = mc_ids.first().and_then(|&id| target_crs(pass, id));
+    let edited_crs = target.filter(|t| crs_ids.contains(t)).or_else(|| crs_ids.first().copied());
+
+    if let (Some(crs), Some(id)) = (&g.projected_crs, edited_crs) {
         // Text is text (`$`, `*`, `#12` stay strings, as on the create path); only an empty value clears the slot.
         let raw = named_edits(
             crs,
@@ -306,9 +326,14 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
         };
         pass.georef_lines.push((crs_id, format!("#{crs_id}=IFCPROJECTEDCRS({},{unit_ref});", fields.join(","))));
         pass.new_entity_count += 1;
-        if let Some(mc) = &g.map_conversion {
+        if let Some(&mc_id) = mc_ids.first() {
+            // `linkConversionToCrs`: the file's own conversion takes the new CRS unless it targets another live one.
+            if !target.is_some_and(|t| pass.has(t)) {
+                edit_existing(pass, mc_id, vec![("TargetCRS".to_string(), format!("#{crs_id}"))]);
+            }
+        } else if let Some(mc) = &g.map_conversion {
             create_map_conversion(pass, crs_id, mc, &g.source_crs, file_schema)?;
-        } else if mc_ids.is_empty() && g.source_crs.is_empty() {
+        } else if g.source_crs.is_empty() {
             return Err(Unwritable(format!("{UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.")));
         }
     } else if let (Some(mc), true, Some(&crs_id)) = (&g.map_conversion, mc_ids.is_empty(), crs_ids.first()) {

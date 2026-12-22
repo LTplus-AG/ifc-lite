@@ -60,11 +60,10 @@
  * A trip is sticky (`refused`). The top level then refuses the whole authored
  * unit, rather than hand back a symbol and scale composed of the elements the
  * walk happened to reach. A refused unit is reported the way any unit this
- * reader cannot resolve already is, so nothing throws. One difference from
- * Rust follows. `resolve_declared_unit` there skips every refused unit in the
- * project assignment. `extractProjectUnits` keeps one declared without a
- * scale when some of its elements composed, as its "incomplete" rule (#4833)
- * already does for a derived unit with an element it cannot read.
+ * reader cannot resolve already is, so nothing throws. In the project
+ * assignment, `extractProjectUnits` keeps it declared without a scale, as its
+ * "incomplete" rule (#4833) does for a derived unit with an element it cannot
+ * read; `resolve_declared_unit` in Rust does the same.
  */
 
 import type { EntityRef } from './types.js';

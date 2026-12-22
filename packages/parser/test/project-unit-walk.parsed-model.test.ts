@@ -173,12 +173,12 @@ describe('a self-referencing derived unit in a parsed model (#7547)', () => {
     expect(byName.get('MilliLen')).toMatchObject({ value: 2500, explicitUnit: 'mm', explicitUnitSiScale: 0.001 });
   });
 
-  it('in the project unit assignment: skipped, and the declared metre still resolves', async () => {
+  it('in the project unit assignment: declared without a scale, and the declared metre still resolves', async () => {
     const store = await parse('#2,#50', '$');
     const units = extractProjectUnits(store.source, store.entityIndex);
     expect(units.resolvedForUnitType('LENGTHUNIT')).toEqual({ symbol: 'm', siScale: 1 });
     expect(units.resolvedForUnitType('USERDEFINED')).toBeUndefined();
-    expect(units.declaredCount).toBe(1);
+    expect(units.declaredCount).toBe(2);
   });
 });
 
@@ -209,7 +209,9 @@ describe('a wide unit over an entity the schema does not allow there, in a parse
     expect(speed?.unitSiScale).toBeUndefined();
     const [units, unitReads] = readsOf(20, () => extractProjectUnits(store.source, store.entityIndex));
     expect(unitReads).toBe(256);
-    expect(units.declaredCount).toBe(1);
+    // Declared, without a scale, so it shows no unit rather than the SI default (#4690).
+    expect(units.declaredCount).toBe(2);
+    expect(units.unitForMeasure('IfcLinearVelocityMeasure')).toBeNull();
   });
 
   it('an element listed 1,000 times is charged after its first read: 257 reads per reader, then unresolved', async () => {

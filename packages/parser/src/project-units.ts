@@ -218,10 +218,11 @@ function resolveDeclaredUnit(
         }
       }
       leaveDerived(walk);
-      const symbol = composeWithinLimit(parts); // undefined past the engine's string limit (#7547)
+      // Unresolved when incomplete, also with no readable element at all, or past the engine's string limit (#7547).
+      const symbol = incomplete ? undefined : composeWithinLimit(parts);
       if (symbol === undefined) return { unitType, resolved: null, monetary: false };
       if (symbol.length === 0) return null;
-      return { unitType, resolved: incomplete ? null : { symbol, siScale: scale }, monetary: false };
+      return { unitType, resolved: { symbol, siScale: scale }, monetary: false };
     }
     case 'IFCMONETARYUNIT': {
       // [0]=Currency (IfcLabel string in IFC4+, IfcCurrencyEnum in IFC2x3)

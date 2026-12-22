@@ -58,7 +58,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const ids: number[] = [];
   const voidKeys: number[] = [], voidVals: number[] = [], styleKeys: number[] = [], styleVals: number[] = [];
   const typeKeys: number[] = [], typeVals: number[] = [];
-  const matKeys: number[] = [], matVals: number[] = [];
+  const matKeys: number[] = [], matVals: number[] = [], wholeKeys: number[] = [], wholeVals: number[] = [];
   const sum = [0, 0, 0];
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
@@ -76,6 +76,8 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
       for (const val of out.typeVals) typeVals.push(val);
       for (const key of out.matKeys) matKeys.push(key);
       for (const val of out.matVals) matVals.push(val);
+      for (const key of out.wholeKeys) wholeKeys.push(key);
+      for (const val of out.wholeVals) wholeVals.push(val);
       for (let i = 0; i < out.prodIds.length; i++) {
         ids.push(out.prodIds[i]!);
         if (out.prodUnresolvedParent[i]) continue;
@@ -106,6 +108,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
     styleKeys: Uint32Array.from(styleKeys), styleVals: Uint32Array.from(styleVals),
     typeKeys: Uint32Array.from(typeKeys), typeVals: Uint32Array.from(typeVals),
     matKeys: Uint32Array.from(matKeys), matVals: Uint32Array.from(matVals),
+    wholeKeys: Uint32Array.from(wholeKeys), wholeVals: Uint32Array.from(wholeVals),
     window0BoundsMin: resolved ? [min[0]! - x, min[2]! - z, y - max[1]!] : [-50, -50, -50],
     window0BoundsMax: resolved ? [max[0]! - x, max[2]! - z, y - min[1]!] : [50, 50, 50],
   };
@@ -139,9 +142,9 @@ export async function* scanFile(
     });
     if (binner.tiles.length > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
     const { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
-      voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals } = out;
+      voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, wholeKeys, wholeVals } = out;
     return { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
-      voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, ...tile };
+      voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, wholeKeys, wholeVals, ...tile };
   }
 
   const scanner = new UnboundedStreamScanner(false);

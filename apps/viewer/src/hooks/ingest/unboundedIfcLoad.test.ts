@@ -380,7 +380,7 @@ async function makeWarmFixture(name: string) {
       boundsMinYup: [0, 0, 0] as const, boundsMaxYup: [1, 1, 1] as const, tileCount: 1,
       totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
       preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
-      tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+      tableFences: { props: empty, types: empty, voids: empty, wholes: empty, styles: empty, materials: empty, tileProducts: empty,
         guid: { count: 0, fenceHi: [], fenceLo: [] } },
       tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
     },
@@ -501,7 +501,7 @@ it('preserves stale warm-index cold rebuild after initial loader cleanup aborts 
                 schema: 'IFC4', lengthScale: 0.001, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
                 preamble, blocks, firstProductIds: emptyU32, repMapIds: emptyU32,
                 voidKeys: emptyU32, voidVals: emptyU32, styleKeys: emptyU32, styleVals: emptyU32,
-                matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32,
+                matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32, wholeKeys: emptyU32, wholeVals: emptyU32,
                 window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
               } } }));
             } else if (msg.kind === 'scanFull') coldScanStarted();
@@ -726,7 +726,7 @@ it('preserves complete previews and custom camera poses across remounts during f
                   schema: 'IFC4', lengthScale: 0.001, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
                   preamble, blocks, firstProductIds: mode === 'no-preview-unmounted-at-complete' ? emptyU32 : Uint32Array.of(1), repMapIds: emptyU32,
                   voidKeys: emptyU32, voidVals: emptyU32, styleKeys: emptyU32, styleVals: emptyU32,
-                  matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32,
+                  matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32, wholeKeys: emptyU32, wholeVals: emptyU32,
                   window0BoundsMin: [0, 0, 0], window0BoundsMax: [5, 5, 5],
                 } } }));
               } else if (msg.kind === 'mesh') {

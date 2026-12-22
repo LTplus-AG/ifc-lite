@@ -47,10 +47,12 @@ export async function meshPreviewTile(
   file: File, scout: ScoutResult, frame: TileFrame, signal: AbortSignal, onWarning: (error: Error) => void,
 ): Promise<{ buffer: ArrayBuffer; complete: boolean } | null> {
   if (!scout.firstProductIds.length) return null;
-  const { blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals } = scout;
+  const {
+    blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals, wholeKeys, wholeVals,
+  } = scout;
   const meshers = new RecyclingMesherPool({
     file, blocks, frame, wasmModule: null,
-    scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals },
+    scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals, wholeKeys, wholeVals },
   });
   try {
     const result = await meshers.mesh({

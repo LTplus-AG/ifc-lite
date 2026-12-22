@@ -48,6 +48,7 @@ interface ActiveSession {
   props: SortedU32PairTable;
   types: SortedU32PairTable;
   voids: SortedU32PairTable;
+  wholes: SortedU32PairTable;
   styles: SortedU32PairTable;
   materials: SortedU32PairTable;
   tileProducts: SortedU32PairTable;
@@ -85,6 +86,7 @@ export class OpfsStorageController {
       const props = await makePair('props', 8);
       const types = await makePair('types', 2);
       const voids = await makePair('voids', 1);
+      const wholes = await makePair('wholes', 1);
       const styles = await makePair('styles', 4);
       const materials = await makePair('materials', 1);
       const tileProducts = await makePair('tile_products', 4);
@@ -96,7 +98,8 @@ export class OpfsStorageController {
         ringHandles.push(rh);
       }
       return {
-        key, dir, phase: withRunFiles ? 'cold-building' : 'ready', handles, props, types, voids, styles, materials, tileProducts, guid,
+        key, dir, phase: withRunFiles ? 'cold-building' : 'ready', handles, props, types, voids, wholes, styles, materials,
+        tileProducts, guid,
         tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null,
       };
     } catch (err) {
@@ -148,6 +151,7 @@ export class OpfsStorageController {
       s.props.loadExisting(tf.props.count, Uint32Array.from(tf.props.fences));
       s.types.loadExisting(tf.types.count, Uint32Array.from(tf.types.fences));
       s.voids.loadExisting(tf.voids.count, Uint32Array.from(tf.voids.fences));
+      s.wholes.loadExisting(tf.wholes.count, Uint32Array.from(tf.wholes.fences));
       s.styles.loadExisting(tf.styles.count, Uint32Array.from(tf.styles.fences));
       s.materials.loadExisting(tf.materials.count, Uint32Array.from(tf.materials.fences));
       s.tileProducts.loadExisting(tf.tileProducts.count, Uint32Array.from(tf.tileProducts.fences));
@@ -202,6 +206,7 @@ export class OpfsStorageController {
       { table: s.props, keys: msg.propKeys, vals: msg.propVals, name: 'props' },
       { table: s.types, keys: msg.typeKeys, vals: msg.typeVals, name: 'types' },
       { table: s.voids, keys: msg.voidKeys, vals: msg.voidVals, name: 'voids' },
+      { table: s.wholes, keys: msg.wholeKeys, vals: msg.wholeVals, name: 'wholes' },
       { table: s.styles, keys: msg.styleKeys, vals: msg.styleVals, name: 'styles' },
       { table: s.materials, keys: msg.matKeys, vals: msg.matVals, name: 'materials' },
       { table: s.tileProducts, keys: msg.tileKeys, vals: msg.tileProductIds, name: 'tileProducts' },
@@ -244,6 +249,7 @@ export class OpfsStorageController {
       const propsRes = s.props.finalize();
       const typesRes = s.types.finalize();
       const voidsRes = s.voids.finalize();
+      const wholesRes = s.wholes.finalize();
       const stylesRes = s.styles.finalize();
       const materialsRes = s.materials.finalize();
       const tileProdRes = s.tileProducts.finalize();
@@ -263,6 +269,7 @@ export class OpfsStorageController {
           props: { count: propsRes.totalRecords, fences: Array.from(propsRes.fences) },
           types: { count: typesRes.totalRecords, fences: Array.from(typesRes.fences) },
           voids: { count: voidsRes.totalRecords, fences: Array.from(voidsRes.fences) },
+          wholes: { count: wholesRes.totalRecords, fences: Array.from(wholesRes.fences) },
           styles: { count: stylesRes.totalRecords, fences: Array.from(stylesRes.fences) },
           materials: { count: materialsRes.totalRecords, fences: Array.from(materialsRes.fences) },
           tileProducts: { count: tileProdRes.totalRecords, fences: Array.from(tileProdRes.fences) },
@@ -335,6 +342,7 @@ export class OpfsStorageController {
     styleKeys: Uint32Array; styleVals: Uint32Array;
     matKeys: Uint32Array; matVals: Uint32Array;
     typeKeys: Uint32Array; typeVals: Uint32Array;
+    wholeKeys: Uint32Array; wholeVals: Uint32Array;
   } {
     const s = this.requireReadySession();
     // Bound each reply while reading the table, before allocating transferable arrays.
@@ -343,11 +351,13 @@ export class OpfsStorageController {
     const styles = s.styles.lookupSortedKeys(sortedIds, maxPairs);
     const types = s.types.lookupSortedKeys(sortedIds, maxPairs);
     const mats = s.materials.lookupSortedKeys(sortedIds, maxPairs);
+    const wholes = s.wholes.lookupSortedKeys(sortedIds, maxPairs);
     return {
       voidKeys: voids.keys, voidVals: voids.vals,
       styleKeys: styles.keys, styleVals: styles.vals,
       matKeys: mats.keys, matVals: mats.vals,
       typeKeys: types.keys, typeVals: types.vals,
+      wholeKeys: wholes.keys, wholeVals: wholes.vals,
     };
   }
 

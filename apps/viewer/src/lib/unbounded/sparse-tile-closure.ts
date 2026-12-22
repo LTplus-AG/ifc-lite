@@ -87,8 +87,59 @@ export function scoutLookup(columns: SideData): LookupSides {
     const [styleKeys, styleVals] = select(columns.styleKeys, columns.styleVals);
     const [matKeys, matVals] = select(columns.matKeys, columns.matVals);
     const [typeKeys, typeVals] = select(columns.typeKeys, columns.typeVals);
-    return { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals };
+    const [wholeKeys, wholeVals] = select(columns.wholeKeys, columns.wholeVals);
+    return {
+      voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals, wholeKeys, wholeVals,
+    };
   };
+}
+
+function addPairs(to: Map<number, number[]>, keys: Uint32Array, values: Uint32Array): void {
+  for (let i = 0; i < keys.length; i++) {
+    const list = to.get(keys[i]!);
+    if (list) list.push(values[i]!); else to.set(keys[i]!, [values[i]!]);
+  }
+}
+
+/**
+ * The openings that cut each product: its own and those of every whole above
+ * it (#845), each once and ascending, as the full prepass orders them. A whole
+ * only lends its openings and never joins the tile. Beyond a limit this throws,
+ * so the batch is split and a lone product is reported as failed.
+ */
+async function collectVoids(products: ReadonlySet<number>, own: SideData, lookup: LookupSides) {
+  const openingsOf = new Map<number, number[]>(), wholesOf = new Map<number, number[]>();
+  const known = new Set(products);
+  let sides = own;
+  for (let level = 0; ; level++) {
+    addPairs(openingsOf, sides.voidKeys, sides.voidVals);
+    addPairs(wholesOf, sides.wholeKeys, sides.wholeVals);
+    const above = new Set(sides.wholeVals);
+    for (const whole of above) if (known.has(whole)) above.delete(whole);
+    if (above.size === 0) break;
+    for (const whole of above) known.add(whole);
+    if (level >= MAX_ROUNDS || known.size > MAX_IDS) throw new RangeError('IFC tile dependency budget exceeded');
+    sides = await lookup(Uint32Array.from(above).sort());
+  }
+  const hosts: number[] = [], openings: number[] = [];
+  let remaining = MAX_IDS;
+  for (const product of products) {
+    const cuts = new Set<number>();
+    // Iterating a Set also visits what the loop adds, and a cycle adds nothing new.
+    const chain = new Set([product]);
+    for (const host of chain) {
+      const wholes = wholesOf.get(host) ?? [], lent = openingsOf.get(host) ?? [];
+      remaining -= wholes.length + lent.length;
+      if (remaining < 0) throw new RangeError('IFC tile dependency budget exceeded');
+      for (const whole of wholes) chain.add(whole);
+      for (const opening of lent) cuts.add(opening);
+    }
+    for (const opening of [...cuts].sort((a, b) => a - b)) {
+      hosts.push(product);
+      openings.push(opening);
+    }
+  }
+  return packVoidArgs(products, Uint32Array.from(hosts), Uint32Array.from(openings));
 }
 
 // sparseExpand already returns ascending IDs. Preserve that buffer on the
@@ -189,7 +240,8 @@ export async function installTileClosure(
 
   async function lookup(ids: Uint32Array): Promise<SideData> {
     const sides = await source.lookup(ids);
-    remainingEdges -= sides.styleKeys.length + sides.matKeys.length + sides.voidKeys.length + sides.typeKeys.length;
+    remainingEdges -= sides.styleKeys.length + sides.matKeys.length + sides.voidKeys.length + sides.typeKeys.length
+      + sides.wholeKeys.length;
     if (remainingEdges < 0) throw new RangeError('IFC tile inverse edge budget exceeded');
     return sides;
   }
@@ -241,7 +293,7 @@ export async function installTileClosure(
       if (seen.size + next.size > MAX_IDS) throw new RangeError('IFC tile dependency budget exceeded');
     };
     if (round === 0) {
-      voids = packVoidArgs(seen, sides.voidKeys, sides.voidVals);
+      voids = await collectVoids(seen, sides, lookup);
       for (const opening of voids.openingIds) enqueue(opening);
     }
     // The prepass reads RelatingType by ID. Query its material without

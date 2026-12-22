@@ -67,6 +67,9 @@ export interface UnboundedScanChunk {
     aggChildren: Uint32Array;
     spatialContainIds: Uint32Array;
     spatialContainCounts: Uint32Array;
+    /** Every (part, whole) pair of `IfcRelAggregates`, unlike the capped `aggParents`/`aggChildren` tree. */
+    wholeKeys: Uint32Array;
+    wholeVals: Uint32Array;
     prodWorldXyz: Float32Array;
     sharedPlaceMats: Float64Array;
     spatialNodeKinds: Uint8Array;

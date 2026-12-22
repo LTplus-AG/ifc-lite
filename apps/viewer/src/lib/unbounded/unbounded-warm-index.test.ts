@@ -24,7 +24,7 @@ function warmRecord() {
     boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], tileCount: 1,
     totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
     preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
-    tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+    tableFences: { props: empty, types: empty, voids: empty, wholes: empty, styles: empty, materials: empty, tileProducts: empty,
       guid: { count: 0, fenceHi: [], fenceLo: [] } },
     tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
   };

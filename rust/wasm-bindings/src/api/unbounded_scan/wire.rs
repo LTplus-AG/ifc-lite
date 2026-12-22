@@ -126,9 +126,12 @@ pub const COL_AGG_CHILDREN: usize = 32;
 pub const COL_SPATIAL_CONTAIN_IDS: usize = 33;
 #[cfg(test)]
 pub const COL_SPATIAL_CONTAIN_COUNTS: usize = 34;
-pub const U32_COL_COUNT: usize = 35;
+pub const COL_WHOLE_KEYS: usize = 35;
+#[cfg(test)]
+pub const COL_WHOLE_VALS: usize = 36;
+pub const U32_COL_COUNT: usize = 37;
 
-pub const U32_KEYS_PIPE: &str = "blockMinIds|blockMaxIds|blockStartLo|blockStartHi|blockLens|guidHashLo|guidHashHi|guidIds|propKeys|propVals|typeKeys|typeVals|voidKeys|voidVals|styleKeys|styleVals|matKeys|matVals|repMapIds|projectIds|unitAssignIds|prodIds|prodRgba8|prodUnresolvedParent|prodRepMapIds|prodStartLo|prodStartHi|prodLens|sharedPlaceIds|sharedPlaceParents|spatialNodeIds|aggParents|aggChildren|spatialContainIds|spatialContainCounts";
+pub const U32_KEYS_PIPE: &str = "blockMinIds|blockMaxIds|blockStartLo|blockStartHi|blockLens|guidHashLo|guidHashHi|guidIds|propKeys|propVals|typeKeys|typeVals|voidKeys|voidVals|styleKeys|styleVals|matKeys|matVals|repMapIds|projectIds|unitAssignIds|prodIds|prodRgba8|prodUnresolvedParent|prodRepMapIds|prodStartLo|prodStartHi|prodLens|sharedPlaceIds|sharedPlaceParents|spatialNodeIds|aggParents|aggChildren|spatialContainIds|spatialContainCounts|wholeKeys|wholeVals";
 
 pub struct ChunkOutput {
     pub entity_count: u32,

@@ -58,6 +58,7 @@ export function createSerializedOpfsDispatcher(
         post({ id, ok: true, ...side }, [
           side.voidKeys.buffer, side.voidVals.buffer, side.styleKeys.buffer, side.styleVals.buffer,
           side.matKeys.buffer, side.matVals.buffer, side.typeKeys.buffer, side.typeVals.buffer,
+          side.wholeKeys.buffer, side.wholeVals.buffer,
         ]);
       } else if (msg.kind === 'readCachedTile') {
         const buf = controller.readCachedTile(msg.tileId);

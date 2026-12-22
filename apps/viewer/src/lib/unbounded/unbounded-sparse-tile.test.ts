@@ -164,4 +164,62 @@ describe('real scanner to sparse tile (#13165)', { skip }, () => {
     assert.deepEqual([...result.tile.productIds], [24], 'healthy sibling #24 must mesh after splitting around oversized #900');
     assert.deepEqual([...result.failedProducts], [900], 'oversized 5 MiB record #900 must be isolated as failed');
   });
+
+  describe('aggregated walls (#845)', () => {
+    // Wall #100 has no body. Its layers #110 and #120 are 4 x 0.15 x 3 m, #120 through a part of a part.
+    const wall = `
+#200=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.15);
+#201=IFCEXTRUDEDAREASOLID(#200,#4,#2,3.);
+#202=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#201));
+#203=IFCPRODUCTDEFINITIONSHAPE($,$,(#202));
+#204=IFCCARTESIANPOINT((0.,0.,1.));
+#205=IFCAXIS2PLACEMENT3D(#204,#2,#3);
+#206=IFCLOCALPLACEMENT(#5,#205);
+#207=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);
+#208=IFCEXTRUDEDAREASOLID(#207,#4,#2,1.);
+#209=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#208));
+#210=IFCPRODUCTDEFINITIONSHAPE($,$,(#209));
+#100=IFCWALL($,$,$,$,$,#5,$,$);
+#110=IFCBUILDINGELEMENTPART($,$,$,$,$,#5,#203,$,$);
+#115=IFCELEMENTASSEMBLY($,$,$,$,$,#5,$,$,$,$);
+#120=IFCBUILDINGELEMENTPART($,$,$,$,$,#5,#203,$,$);
+#130=IFCRELAGGREGATES($,$,$,$,#100,(#110,#115));
+#131=IFCRELAGGREGATES($,$,$,$,#115,(#120));
+#132=IFCRELVOIDSELEMENT($,$,$,$,#100,#140);`;
+
+    function volume(tile: Awaited<ReturnType<typeof run>>['tile'], product: number): number {
+      const slot = tile.productIds.indexOf(product);
+      let sum = 0;
+      for (const { vertices, indices } of [...tile.opaquePages, ...tile.transparentPages]) {
+        const v = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
+        for (let i = 0; i < indices.length; i += 3) {
+          const [a, b, c] = [0, 1, 2].map(k => 20 * indices[i + k]!) as [number, number, number];
+          if (v.getUint32(a + 16, true) !== slot) continue;
+          const [p, q, r] = [a, b, c].map(o => [0, 4, 8].map(k => v.getFloat32(o + k, true))) as [number[], number[], number[]];
+          sum += (p[0]! * (q[1]! * r[2]! - q[2]! * r[1]!) - p[1]! * (q[0]! * r[2]! - q[2]! * r[0]!)
+            + p[2]! * (q[0]! * r[1]! - q[1]! * r[0]!)) / 6;
+        }
+      }
+      return Math.abs(sum);
+    }
+
+    it('cuts the opening of the wall out of every layer', async () => {
+      const { tile } = await run('#140=IFCOPENINGELEMENT($,$,$,$,$,#206,#210,$,$);', Uint32Array.of(110, 120), geometry + wall);
+      for (const layer of [110, 120]) {
+        const got = volume(tile, layer);
+        assert.ok(Math.abs(got - (4 * 3 - 1) * 0.15) < 1e-4, `layer #${layer} has ${got} m³`);
+      }
+    });
+
+    for (const type of ['IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVOIDINGFEATURE']) {
+      it(type + ' cuts and is not a product of a tile', async () => {
+        const { scoutFile } = await import('./unbounded-file-scan.js');
+        const opening = `#140=${type}($,$,$,$,$,#206,#210,$,$);`;
+        const { tile } = await run(opening, Uint32Array.of(110), geometry + wall);
+        assert.ok(Math.abs(volume(tile, 110) - 1.65) < 1e-4);
+        const scout = await scoutFile(new File([header, geometry, wall, opening, end], 'wall.ifc'));
+        assert.deepEqual([...scout.firstProductIds].sort((a, b) => a - b), [24, 110, 120, 900]);
+      });
+    }
+  });
 });

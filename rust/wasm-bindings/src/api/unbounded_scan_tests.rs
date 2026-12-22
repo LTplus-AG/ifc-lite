@@ -9,6 +9,7 @@ use super::wire::{
     COL_PROD_UNRESOLVED_PARENT, COL_PROP_KEYS, COL_PROP_VALS, COL_SHARED_PLACE_IDS,
     COL_SPATIAL_CONTAIN_COUNTS, COL_SPATIAL_CONTAIN_IDS, COL_SPATIAL_NODE_IDS, COL_STYLE_KEYS,
     COL_STYLE_VALS, COL_TYPE_KEYS, COL_VOID_KEYS, COL_VOID_VALS,
+    COL_WHOLE_KEYS, COL_WHOLE_VALS,
 };
 use super::{UnboundedStreamScanner, SPATIAL_BUILDING, SPATIAL_PROJECT, SPATIAL_SITE, SPATIAL_STOREY};
 
@@ -2107,6 +2108,54 @@ fn forward_maps_survive_large_descriptions_and_streamed_relationships() {
     assert_eq!(prod_maps, vec![20], "forward-referenced #26/#24 must still resolve #20");
     assert_eq!(prop_count, 100_000, "100,000-element IFCRELDEFINESBYPROPERTIES must emit all edges");
     assert_eq!(agg_count, 65_536, "IFCRELAGGREGATES edges must stay strictly capped at 65,536 (<1 MiB spatial summary)");
+}
+
+#[test]
+fn part_to_whole_pairs_are_not_limited_by_the_spatial_tree() {
+    // (#845) A part is cut by the openings of its whole. A file has more parts than the spatial tree has edges.
+    let mut ifc = String::from("DATA;\n");
+    for whole in 0..700u32 {
+        let parts: Vec<String> = (0..100).map(|part| format!("#{}", 100_000 + whole * 100 + part)).collect();
+        ifc.push_str(&format!("#{}=IFCRELAGGREGATES('g',$,$,$,#{},({}));\n", 1 + whole, 1000 + whole, parts.join(",")));
+    }
+    ifc.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let mut scanner = UnboundedStreamScanner::new(false);
+    let (mut parts, mut wholes, mut tree_edges, mut truncated) = (Vec::new(), Vec::new(), 0, 0);
+    for (idx, piece) in ifc.as_bytes().chunks(65_536).enumerate() {
+        let out = scanner.process_chunk_internal(piece, (idx * 65_536) as u64, false);
+        parts.extend_from_slice(out.col(COL_WHOLE_KEYS));
+        wholes.extend_from_slice(out.col(COL_WHOLE_VALS));
+        tree_edges += out.col(COL_AGG_CHILDREN).len();
+        truncated += out.truncated_record_count;
+    }
+    assert_eq!(parts, (100_000..170_000).collect::<Vec<u32>>());
+    assert_eq!(wholes, (0..70_000).map(|i| 1000 + i / 100).collect::<Vec<u32>>());
+    assert_eq!(tree_edges, 65_536, "the tree keeps its own bound");
+    assert_eq!(truncated, 45, "each relation the tree lost edges of is counted once");
+}
+
+#[test]
+fn part_to_whole_pairs_beyond_the_chunk_budget_are_reported() {
+    let refs: Vec<String> = (0..1_048_577u32).map(|i| format!("#{}", 100 + i)).collect();
+    let ifc = format!("DATA;\n#1=IFCRELAGGREGATES('g',$,$,$,#2,({}));\nENDSEC;\nEND-ISO-10303-21;\n", refs.join(","));
+    let out = UnboundedStreamScanner::new(false).process_chunk_internal(ifc.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_WHOLE_KEYS).len(), 1_048_576);
+    assert_eq!(out.truncated_record_count, 1);
+}
+
+#[test]
+fn cutters_are_not_products() {
+    // Every void-cutting volume, as in the native scene: the opening, its subtype and the voiding feature.
+    let mut ifc = String::from(
+        "DATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCLOCALPLACEMENT($,#2);\n",
+    );
+    let types = ["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE", "IFCVOIDINGFEATURE", "IFCPROJECTIONELEMENT", "IFCWALL"];
+    for (i, ty) in types.iter().enumerate() {
+        ifc.push_str(&format!("#{}={ty}('0123456789abcdefghijkl',$,$,$,$,#3,#99,$,$);\n", 10 + i));
+    }
+    ifc.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+    let out = UnboundedStreamScanner::new(false).process_chunk_internal(ifc.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_IDS), &[13, 14]);
 }
 
 #[test]

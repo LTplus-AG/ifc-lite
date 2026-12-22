@@ -10,8 +10,9 @@ import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
 export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
-/** Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206). */
-export const UNBOUNDED_MANIFEST_VERSION = 2;
+/** Bumped to 2 alongside `TMT2` (`suppressHlod`) and `UTL2` (prototype hash) write-format changes (#13206).
+ *  3 adds the `wholes` table: tiles cached before it show parts of an aggregate without the whole's openings (#845). */
+export const UNBOUNDED_MANIFEST_VERSION = 3;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;
@@ -56,6 +57,7 @@ export interface UnboundedManifest {
     props: PairFenceMeta;
     types: PairFenceMeta;
     voids: PairFenceMeta;
+    wholes: PairFenceMeta;
     styles: PairFenceMeta;
     materials: PairFenceMeta;
     tileProducts: PairFenceMeta;
@@ -69,6 +71,7 @@ export interface AppendScanPayload {
   propKeys?: Uint32Array; propVals?: Uint32Array;
   typeKeys?: Uint32Array; typeVals?: Uint32Array;
   voidKeys?: Uint32Array; voidVals?: Uint32Array;
+  wholeKeys?: Uint32Array; wholeVals?: Uint32Array;
   styleKeys?: Uint32Array; styleVals?: Uint32Array;
   matKeys?: Uint32Array; matVals?: Uint32Array;
   tileKeys?: Uint32Array; tileProductIds?: Uint32Array;
@@ -213,7 +216,7 @@ export function isValidUnboundedManifest(
     || !isNonNegSafeInt(cand.tileCount)) return false;
   const tf = cand.tableFences;
   if (!tf || !isValidPairFence(tf.props) || !isValidPairFence(tf.types)
-    || !isValidPairFence(tf.voids) || !isValidPairFence(tf.styles)
+    || !isValidPairFence(tf.voids) || !isValidPairFence(tf.wholes) || !isValidPairFence(tf.styles)
     || !isValidPairFence(tf.materials) || !isValidPairFence(tf.tileProducts)) return false;
   if (!tf.guid || !isNonNegSafeInt(tf.guid.count) || !Array.isArray(tf.guid.fenceHi) || !Array.isArray(tf.guid.fenceLo)) return false;
   return typeof cand.tileRing === 'object' && cand.tileRing !== null && Array.isArray(cand.tileRing.entries);

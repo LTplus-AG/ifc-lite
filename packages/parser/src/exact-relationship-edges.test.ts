@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { buildIfcxDataStore } from './ifcx-data-store.js';
 import {
   EntityTableBuilder,
   RelationshipGraphBuilder,
@@ -13,6 +15,29 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { extractExactRelatedIds, extractExactRelationshipEdges } from './exact-relationship-edges.js';
 
 describe('exact relationship edge display data (#4205)', () => {
+  it('uses the graph class when IFCX relationship ids collide with entity ids (#14267)', async () => {
+    const buffer = new TextEncoder().encode(JSON.stringify({
+      header: { ifcxVersion: 'ifcx_alpha' }, imports: [], schemas: {},
+      data: [
+        { path: 'storey', attributes: { 'bsi::ifc::class': { code: 'IfcBuildingStorey' } }, children: { wall: 'wall' } },
+        { path: 'brick', attributes: { 'bsi::ifc::material': { code: 'BRICK' } } },
+        { path: 'type', attributes: { 'bsi::ifc::class': { code: 'IfcWall' } } },
+        { path: 'wall', attributes: { 'bsi::ifc::class': { code: 'IfcWall' } }, inherits: { wallType: 'type', material: 'brick' } },
+      ],
+    })).buffer;
+    const parsed = await parseIfcx(buffer);
+    const store = buildIfcxDataStore(parsed, buffer);
+    const wall = parsed.pathToId.get('wall')!;
+    const edges = extractExactRelationshipEdges(store, wall);
+    expect(edges).toHaveLength(3);
+    expect(Object.fromEntries(edges.map(e => [parsed.idToPath.get(e.entity.id), e.relationshipType]))).toEqual({
+      brick: 'IfcRelAssociatesMaterial',
+      storey: 'IfcRelContainedInSpatialStructure',
+      type: 'IfcRelDefinesByType',
+    });
+    expect(extractExactRelatedIds(store, parsed.pathToId.get('type')!, 'IfcRelDefinesByType', 'forward')).toEqual([wall]);
+  });
+
   it('canonicalizes an endpoint available only through its raw STEP ref', () => {
     const graph = new RelationshipGraphBuilder();
     graph.addEdge(10, 20, RelationshipType.AssociatesMaterial, 30);
@@ -81,19 +106,23 @@ describe('exact relationship edge display data (#4205)', () => {
     graph.addEdge(10, 20, RelationshipType.Aggregates, 101);
     graph.addEdge(10, 30, RelationshipType.Aggregates, 102);
     graph.addEdge(10, 30, RelationshipType.Nests, 102);
+    // A STEP record still supplies the exact class when only the broad edge is present (#14267).
+    graph.addEdge(10, 40, RelationshipType.Aggregates, 103);
     const strings = new StringTable();
-    const builder = new EntityTableBuilder(2, strings);
+    const builder = new EntityTableBuilder(3, strings);
     builder.add(101, 'IFCRELAGGREGATES', '', '', '', '', false, false);
     builder.add(102, 'IFCRELNESTS', '', '', '', '', false, false);
+    builder.add(103, 'IFCRELNESTS', '', '', '', '', false, false);
     const store = {
+      schemaVersion: 'IFC4',
       entities: builder.build(),
       entityIndex: { byId: new Map(), byType: new Map() },
       relationships: graph.build(),
     } as unknown as IfcDataStore;
 
     expect(extractExactRelatedIds(store, 10, 'IfcRelAggregates', 'forward')).toEqual([20]);
-    expect(extractExactRelatedIds(store, 10, 'IfcRelNests', 'forward')).toEqual([30]);
-    expect(extractExactRelatedIds(store, 10, 'IfcRelNests', 'forward', (id) => id === 102)).toEqual([]);
+    expect(extractExactRelatedIds(store, 10, 'IfcRelNests', 'forward')).toEqual([30, 40]);
+    expect(extractExactRelatedIds(store, 10, 'IfcRelNests', 'forward', (id) => id === 102)).toEqual([40]);
   });
 
   it('infers exact aliases when a server payload omits relationship entity rows', () => {

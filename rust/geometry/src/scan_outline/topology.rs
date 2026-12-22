@@ -145,13 +145,7 @@ fn crossing_edges(rings: &[Vec<[f64; 2]>]) -> Vec<EdgeRef> {
     if edges.len() < 2 || !total_len.is_finite() {
         return Vec::new();
     }
-    // Bucket about twice the mean edge length, with the bucket count capped
-    // at a few per edge so a sparse spread cannot allocate a huge grid.
-    let area = (hi[0] - lo[0]).max(1e-9) * (hi[1] - lo[1]).max(1e-9);
-    let max_buckets = (4 * edges.len()).min(1 << 20) as f64;
-    let size = (2.0 * total_len / edges.len() as f64).max((area / max_buckets).sqrt()).max(1e-9);
-    let cols = ((hi[0] - lo[0]) / size).floor() as usize + 1;
-    let rows = ((hi[1] - lo[1]) / size).floor() as usize + 1;
+    let (size, cols, rows) = bucket_grid(lo, hi, total_len, edges.len());
     let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); cols * rows];
     for (e, &(_, a, b)) in edges.iter().enumerate() {
         let c0 = (((a[0].min(b[0]) - lo[0]) / size).floor() as usize).min(cols - 1);
@@ -192,6 +186,24 @@ fn crossing_edges(rings: &[Vec<[f64; 2]>]) -> Vec<EdgeRef> {
         }
     }
     bad
+}
+
+/// Bucket edge and grid shape for [`crossing_edges`]: about twice the mean
+/// edge length, grown so the grid holds at most `2 * max_buckets + 1` buckets
+/// (a few per edge). `cols * rows` is `area / size² + (w + h) / size + 1`;
+/// the area term alone does not bound a long thin spread (two small rings
+/// far apart), so the linear term is capped too.
+fn bucket_grid(lo: [f64; 2], hi: [f64; 2], total_len: f64, edge_count: usize) -> (f64, usize, usize) {
+    let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let area = w.max(1e-9) * h.max(1e-9);
+    let max_buckets = (4 * edge_count).min(1 << 20) as f64;
+    let size = (2.0 * total_len / edge_count as f64)
+        .max((area / max_buckets).sqrt())
+        .max((w + h) / max_buckets)
+        .max(1e-9);
+    let cols = (w / size).floor() as usize + 1;
+    let rows = (h / size).floor() as usize + 1;
+    (size, cols, rows)
 }
 
 fn y_range_in_slab(a: [f64; 2], b: [f64; 2], x_lo: f64, x_hi: f64) -> (f64, f64) {
@@ -320,6 +332,7 @@ pub(super) fn restore_invalid_rings(
 pub(super) fn drop_collinear_vertices(rings: &mut [Vec<[f64; 2]>], parents: &[Option<usize>]) {
     let expect_outer: Vec<bool> = rings.iter().map(|r| polygon_area(r) > 0.0).collect();
     let before: Vec<Vec<[f64; 2]>> = rings.to_vec();
+    let mut dropped = false;
     for ring in rings.iter_mut() {
         let mut k = 0;
         // Bounded: every pass either removes a vertex or advances `k`.
@@ -333,12 +346,14 @@ pub(super) fn drop_collinear_vertices(rings: &mut [Vec<[f64; 2]>], parents: &[Op
             let straight = dot(ab, bc) > 0.0 && (orientation(a, b, c) == 0 || cross.abs() / len < 1e-9);
             if straight {
                 ring.remove(k);
+                dropped = true;
             } else {
                 k += 1;
             }
         }
     }
-    if !find_violations(rings, parents, &expect_outer).is_empty() {
+    // Nothing dropped leaves the set as it was: no validation to redo.
+    if dropped && !find_violations(rings, parents, &expect_outer).is_empty() {
         rings.clone_from_slice(&before);
     }
 }
@@ -346,3 +361,7 @@ pub(super) fn drop_collinear_vertices(rings: &mut [Vec<[f64; 2]>], parents: &[Op
 fn box_contains(b: &[f64; 4], p: [f64; 2]) -> bool {
     p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3]
 }
+
+#[cfg(test)]
+#[path = "topology_tests.rs"]
+mod tests;

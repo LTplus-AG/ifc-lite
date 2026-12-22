@@ -11,8 +11,8 @@
  * what did or didn't change. `verifyCertificate` never trusts the
  * certificate's own numbers — it re-derives every referenced hash from a
  * caller-supplied `resolver` (an async `nodeId -> payload` lookup) via
- * {@link hashResolvedNode} and fails on any mismatch, tampered claim, or
- * trust-root mismatch.
+ * `hashResolvedNode` (node-hash.ts) and fails on any mismatch, tampered
+ * claim, or trust-root mismatch.
  */
 
 import type { ResolvedNode } from './node-hash.js';

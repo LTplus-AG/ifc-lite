@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Reversing the refused-property count in emit_synthesized_property_sets inside the extracted step/emit_helpers.rs module breaks step_writer_refusals::property_mutations_the_writer_cannot_place_are_counted_7682, proving the extracted helper is exercised by existing main integration tests.",
-  "key": "rust/export/src/step/emit_helpers.rs",
-  "mutation": "tests/evidence/cleanup-p02-export-giant-fns/refused-property-group-count.oracle.patch",
-  "test": "rust/export/tests/step_writer_refusals.rs"
-}

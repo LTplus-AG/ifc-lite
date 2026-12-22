@@ -4,29 +4,37 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityRef, FederatedModel, ViewerState } from '@/store';
-import { collectIfcBuildingStoreyElementsWithIfcSpace, collectSpatialSubtreeElementsWithIfcSpace } from '@/store/basketVisibleSet';
-import { ownedAggregationRelationships } from '@/utils/entity-ownership';
+import { collectIfcBuildingStoreyElementsWithIfcSpace, collectSpatialSubtreeElementsWithIfcSpace, spatialSubtreeRelationships } from '@/store/basketVisibleSet.refs';
 import { containerVisibilityTargets, ownStateRevision, setOwnState, type ContainerVisibilityPlan } from '@/lib/container-visibility';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { resolveTreeGlobalId } from './productTree';
 import { effectiveRowType, overlayViewFor, type TreeOverlay } from './treeOverlay';
 import type { TreeNode } from './types';
 
 export type HierarchyVisibilityAction = 'show' | 'hide';
 
+interface NodeVisibility {
+  nodeHidden: boolean;
+  /** No eye when the row has no visibility targets (#14240). */
+  visibilityAction: HierarchyVisibilityAction | null;
+}
+
 /** A mixed row offers Show, matching its toggle's existing reveal-all action.
  * Only a fully hidden row gets hidden styling. Assemblies use their drawable
- * parts: the shape-less owner's own id never determines visible appearance. */
+ * parts: the shape-less owner's own id never determines visible appearance.
+ * `hidden` is the effective set, see `effectiveGridHides`. */
 export function hierarchyNodeVisibility(
   node: TreeNode,
   elements: readonly number[],
   hidden: ReadonlySet<number>,
   models?: Map<string, FederatedModel>,
-): { nodeHidden: boolean; visibilityAction: HierarchyVisibilityAction } {
+): NodeVisibility {
   const targets = node.assemblyChildGlobalIds?.length ? node.assemblyChildGlobalIds : elements;
   // A row with a container plan reads as hidden when nothing that comes back
   // with it is drawn, and offers Show while any of that is hidden.
   const comesBack = models ? planRowTargets(node, models, 'show') : null;
+  if (node.type === 'IfcProject' || (!comesBack && elements.length === 0)) {
+    return { nodeHidden: false, visibilityAction: null };
+  }
   return {
     nodeHidden: comesBack ? comesBack.every((id) => hidden.has(id)) : targets.length > 0 && targets.every((id) => hidden.has(id)),
     visibilityAction: (comesBack ?? elements).some((id) => hidden.has(id)) ? 'show' : 'hide',
@@ -125,9 +133,9 @@ export function createSpatialSubtreeResolver(
       const modelId = node.modelIds[i];
       const store = models.get(modelId)?.ifcDataStore ?? (modelId === 'legacy' ? ifcDataStore : null);
       if (!store?.spatialHierarchy) return;
-      const relationships = ownedAggregationRelationships(store, overlayViewFor(overlay, modelId));
+      const relationships = spatialSubtreeRelationships(store, overlayViewFor(overlay, modelId));
       for (const id of collect(store.spatialHierarchy, spatialId, relationships) ?? []) {
-        ids.push(resolveTreeGlobalId(modelId, id, models));
+        ids.push(toGlobalIdFromModels(models, modelId, id));
       }
     });
     cache.set(node.id, ids);
@@ -143,19 +151,22 @@ export function createSpatialSubtreeResolver(
  * `isolatedEntities`, so the store's manual isolation alone left Solo's other
  * storeys undimmed. Containers of an isolated element stay normal; `null`
  * means nothing is isolated. A storey, IfcSpace or IfcSpatialZone row also counts its spatial subtree,
- * resolved only when its direct members alone would dim it. */
+ * resolved only when its direct members alone would dim it. A row made up of
+ * `grids` ids (grids and their axes) never dims: isolation leaves them drawn. */
 export function hierarchyNodeAppearance(
   node: TreeNode,
   elements: readonly number[],
   hidden: ReadonlySet<number>,
   isolation: ReadonlySet<number> | null,
   spatialSubtree: (node: TreeNode) => readonly number[],
+  grids: ReadonlySet<number>,
   models?: Map<string, FederatedModel>,
-): { nodeHidden: boolean; visibilityAction: HierarchyVisibilityAction; outsideIsolation: boolean } {
+): NodeVisibility & { outsideIsolation: boolean } {
   let outsideIsolation = isolation !== null && elements.every((id) => !isolation.has(id));
   if (outsideIsolation && isolation) {
     const subtree = spatialSubtree(node);
-    outsideIsolation = elements.length + subtree.length > 0 && subtree.every((id) => !isolation.has(id));
+    outsideIsolation = elements.length + subtree.length > 0 && subtree.every((id) => !isolation.has(id))
+      && !(elements.length > 0 && elements.every((id) => grids.has(id)));
   }
   return { ...hierarchyNodeVisibility(node, elements, hidden, models), outsideIsolation };
 }

@@ -481,6 +481,8 @@ jobs:
               - 'apps/server/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              # check-ifcx-param-pin.mjs reads every tracked lock, also tools/product-edit's.
+              - '**/Cargo.lock'
               - 'rust-toolchain.toml'
               - 'scripts/build-wasm.sh'
               - 'scripts/lib/stitch-wasm-extras.mjs'
@@ -684,6 +686,8 @@ jobs:
               # are rare (dependabot bumps).
               - '.github/workflows/**'
               - 'package.json'
+              # check-ifcx-param-pin.mjs reads every tracked manifest, wherever it is.
+              - '**/package.json'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
               - 'turbo.json'
@@ -1329,6 +1333,12 @@ jobs:
           else
             pnpm test:diff-decode-leaks
           fi
+
+      # The same contracts run in `pnpm test:wasm-contract`, but the fast PR
+      # lane skips the shard that runs it, so a kernel or ifcx-param change
+      # reached the merge queue before a stale contract failed (#14214).
+      - name: Parametric slice contracts (actual WASM, no skips)
+        run: node scripts/test-ifcx-param-slice-contract.mjs
 
       - name: Verify Rust fingerprint vectors against TypeScript
         run: |
@@ -2318,6 +2328,10 @@ jobs:
           exit "$status"
       - name: Check Rust crate version matches the declared major offset
         run: node scripts/check-rust-major-offset.mjs
+      # The npm package and the crate are one evaluator: a package.json on another
+      # version would evaluate a definition differently from the Rust slice.
+      - name: Check every ifcx-param npm pin matches the crate pin
+        run: node scripts/check-ifcx-param-pin.mjs
       # A hidden tab never delivers an animation frame, so an unbounded
       # `await new Promise(r => requestAnimationFrame(r))` in the load pipeline
       # parks finalize / WASM release / setLoading(false) until the user comes
@@ -3914,6 +3928,15 @@ jobs:
           cargo test -p ifc-lite-wasm --lib --features retained-browser retained_browser
           cargo clippy -p ifc-lite-wasm --features retained-browser --all-targets -- -D warnings
 
+      # `ifcx-param-slice` is off by default too: only scripts/build-wasm.sh
+      # compiles it, for the separate pkg-ifcx-param payload. The integration
+      # test includes the source file, so its unit tests run here as well; the
+      # name makes a rename or removal fail the step (#14214).
+      - name: Rust tests and Clippy (ifc-lite-wasm ifcx-param-slice feature)
+        run: |
+          cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice
+          cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings
+
       # rust/python is excluded from the workspace (its own lockfile), so
       # `cargo test --workspace` never runs its unit tests (finite_json, rebar
       # schedule, ...) and the wheel workflow only runs pytest (#7770).
@@ -3995,6 +4018,12 @@ jobs:
 
       - name: Clippy (canonical opening work diagnostic)
         run: cargo clippy -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe -- -D warnings
+
+      # `csg_scaling_bench` requires `csg-capture`, which no other lane turns
+      # on for this crate, so `--all-targets` never compiled it. Its sweep
+      # arithmetic is tested without the feature (tests/csg_scaling_bench_sweep.rs).
+      - name: Clippy (CSG scaling bench example)
+        run: cargo clippy -p ifc-lite-processing --features csg-capture --example csg_scaling_bench -- -D warnings
 
       - name: Rust tests (precise native probe phases)
         run: cargo test --locked -p ifc-lite-processing --features probe-phase-timings --test probe_phase_timings --example perf_probe

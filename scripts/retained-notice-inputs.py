@@ -10,6 +10,11 @@ Workspace versions, formatting and unrelated workflow fields are not evidence.
 import json
 import re
 import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("Retained notices require Python 3.11 or later for tomllib. "
+             f"Found python3 {sys.version.split()[0]}. Put a newer python3 on PATH.")
+
 import tomllib
 from pathlib import Path
 

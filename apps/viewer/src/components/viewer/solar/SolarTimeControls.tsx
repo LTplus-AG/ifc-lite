@@ -6,11 +6,15 @@ import { useId, useState } from 'react';
 import { sunTimes } from '@ifc-lite/solar';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { RangeInput } from '@/components/ui/range-input';
 import { useTranslation } from '@/i18n';
 import { MS_PER_MIN, studyClock } from '@/lib/solar-time';
 import { useViewerStore } from '@/store';
 
 const fieldClass = 'min-w-0 rounded border bg-background px-2 py-1.5';
+/** `Input` brings a fixed height, a larger type size and a shadow; the panel's compact field keeps none of them. */
+const inputClass = `${fieldClass} h-auto text-xs shadow-none`;
 
 const seasonalDates = [
   { date: '03-20', label: 'viewportLighting.sunStudyControls.marchEquinox' },
@@ -91,13 +95,13 @@ export function SolarTimeControls() {
       <div className="grid grid-cols-2 gap-2">
         <label className="flex min-w-0 flex-col gap-1">
           {t('viewportLighting.sunSkyPanel.sunStudy.dateLabel')}
-          <input type="date" className={fieldClass} value={date} aria-invalid={invalidTime}
+          <Input type="date" className={inputClass} value={date} aria-invalid={invalidTime}
             aria-describedby={invalidTime ? errorId : undefined}
             onChange={(event) => changeInstant(clock.compose(event.currentTarget.value, time))} />
         </label>
         <label className="flex min-w-0 flex-col gap-1">
           {t('viewportLighting.sunSkyPanel.sunStudy.timeLabel')}
-          <input type="time" className={fieldClass} value={time} aria-invalid={invalidTime}
+          <Input type="time" className={inputClass} value={time} aria-invalid={invalidTime}
             aria-describedby={invalidTime ? errorId : undefined}
             onChange={(event) => changeInstant(clock.compose(date, event.currentTarget.value))} />
         </label>
@@ -108,10 +112,9 @@ export function SolarTimeControls() {
           {t('viewportLighting.sunStudyControls.scrub')}
           <span className="tabular-nums text-muted-foreground">{clockLabel}</span>
         </span>
-        <input type="range" min={0} max={lastMinute} step={1}
+        <RangeInput min={0} max={lastMinute} step={1}
           value={Math.min(lastMinute, Math.max(0, Math.floor((instant - start) / MS_PER_MIN)))}
           aria-label={t('viewportLighting.sunStudyControls.scrub')} aria-valuetext={`${time} ${clockLabel}`}
-          className="w-full accent-primary"
           onChange={(event) => changeInstant(start + Number(event.currentTarget.value) * MS_PER_MIN)} />
       </label>
       <div className="flex flex-wrap gap-1">
@@ -190,7 +193,7 @@ function TimeZoneOverride({ override }: { override: string | null }) {
       <div className="flex items-end gap-1">
         <label className="flex min-w-0 flex-1 flex-col gap-1">
           {t('viewportLighting.sunStudyControls.timeZoneOverride')}
-          <input type="text" className={fieldClass} name="solarTimeZone" placeholder={detected ?? t('viewportLighting.sunSkyPanel.sunStudy.timezone.utc')} value={draft}
+          <Input type="text" className={inputClass} name="solarTimeZone" placeholder={detected ?? t('viewportLighting.sunSkyPanel.sunStudy.timezone.utc')} value={draft}
             spellCheck={false} autoCapitalize="none" autoComplete="off" aria-invalid={invalid}
             aria-describedby={invalid ? errorId : undefined}
             onChange={(event) => {

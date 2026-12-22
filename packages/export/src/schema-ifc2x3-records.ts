@@ -15,6 +15,7 @@ import { withoutComments } from './step-comment-skip.js';
 import { formatStepReal } from '@ifc-lite/data';
 import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 
 export const LOCAL = 'IFCLOCALPLACEMENT';
 export const GRID_PLACEMENT = 'IFCGRIDPLACEMENT';
@@ -34,9 +35,16 @@ export interface Rec { readonly id: number; readonly type: string; readonly text
 /** A grid placement's frame in its grid's: where it is, and the +X turn, if any. */
 export interface GridFrame { readonly at: Vec3; readonly turn: Vec2 | null }
 
+/**
+ * A reference slot's id, STEP whitespace and comments around it allowed, as
+ * Rust `ref_id` (`slot_ref`) reads it: a comment inside `#/*c*\/5` parts the
+ * token, as core's `parse_ref` reads it, so that is no reference (#14048).
+ */
 export function refId(token: string | undefined): number | null {
-  const m = /^#\s*(\d+)$/.exec(withoutComments(token ?? ''));
-  return m ? Number(m[1]) : null;
+  const text = token ?? '';
+  const start = skipStepTrivia(text, 0);
+  const m = start < 0 ? null : /^#\s*(\d+)/.exec(text.slice(start));
+  return m && skipStepTrivia(text, start + m[0].length) === text.length ? Number(m[1]) : null;
 }
 
 export function num(token: string): number | null {

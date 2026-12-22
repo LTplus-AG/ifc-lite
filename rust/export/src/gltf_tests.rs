@@ -3479,3 +3479,134 @@ fn embedded_image_past_the_buffer_limit_is_too_large_not_a_panic() {
     let err = try_export_glb_from_result(textured(), &opts, &[]).expect_err("the image passes the limit");
     assert!(matches!(err, ExportError::TooLarge { bytes } if bytes > runs), "{err:?}");
 }
+
+/// The in-memory twin of the shared pair in
+/// `far_apart_elements_are_refused_on_the_bounded_path` (#14048): the pair
+/// passes the #3666 reconstruction check in f64, so it IS instanced and its
+/// matrices overflow in the f32 cast. The in-range control proves the route.
+#[test]
+fn far_apart_instanced_elements_are_refused_in_memory() {
+    for quantize in [false, true] {
+        let opts = GltfOptions {
+            quantize,
+            ..GltfOptions::default()
+        };
+        let in_memory = |ifc: &str| {
+            let index = Arc::new(crate::build_entity_index(ifc.as_bytes()));
+            try_export_glb_with_stats_with_index(ifc.as_bytes(), &opts, index)
+        };
+        assert_non_finite_refusal(
+            in_memory(&far_apart_fixture("1.E39", true)),
+            "node transforms",
+            &format!("in-memory, shared shape, quantize={quantize}"),
+        );
+        let (glb, stats) = in_memory(&far_apart_fixture("1.E30", true)).expect("in range");
+        let (json, _) = parse_glb(&glb);
+        let nodes = json["nodes"].as_array().expect("nodes");
+        assert_eq!(
+            stats.meshes, 1,
+            "quantize={quantize}: the shared shape instances"
+        );
+        assert_eq!(
+            nodes.iter().filter(|n| n.get("matrix").is_some()).count(),
+            2
+        );
+        assert_eq!(glb_nulls(&glb), Vec::<String>::new());
+    }
+}
+
+/// The two single-GLB assemblers order parts differently, on purpose (#14048;
+/// see `gltf/build_emit.rs`): in memory, flat parts precede instanced ones;
+/// bounded, parts keep mesh-stream order. Each order is fixed, and the placed
+/// geometry is the same. The model is shape S, shape T, shape S again, so the
+/// two orders cannot coincide.
+#[test]
+fn emission_order_is_fixed_per_assembler_and_places_the_same_geometry() {
+    let third = "#46=IFCLOCALPLACEMENT($,#47);\n\
+#47=IFCAXIS2PLACEMENT3D(#48,$,$);\n\
+#48=IFCCARTESIANPOINT((25.,0.,0.));\n\
+#52=IFCBUILDINGELEMENTPROXY('0elem00000000000000003',$,'C',$,$,#46,#60,$,$);\n\
+#60=IFCPRODUCTDEFINITIONSHAPE";
+    let ifc = far_apart_fixture("10.", false).replacen("#60=IFCPRODUCTDEFINITIONSHAPE", third, 1);
+    let part_ids = |json: &Value| -> Vec<u64> {
+        let nodes = json["nodes"].as_array().expect("nodes");
+        let parts = nodes.iter().filter(|n| n.get("mesh").is_some());
+        parts
+            .map(|n| n["extras"]["expressId"].as_u64().expect("expressId"))
+            .collect()
+    };
+    let element_names = |json: &Value| -> Vec<String> {
+        let scene = json["scenes"][0]["nodes"].as_array().expect("scene nodes");
+        let names = scene
+            .iter()
+            .map(|i| &json["nodes"][i.as_u64().expect("index") as usize]["name"]);
+        names
+            .map(|n| n.as_str().expect("named by GlobalId").to_owned())
+            .collect()
+    };
+    let guid = |n: u32| format!("0elem0000000000000000{n}");
+    for quantize in [false, true] {
+        let opts = GltfOptions {
+            quantize,
+            include_metadata: true,
+            name_by_global_id: true,
+            ..GltfOptions::default()
+        };
+        let in_memory = || {
+            let index = Arc::new(crate::build_entity_index(ifc.as_bytes()));
+            try_export_glb_with_stats_with_index(ifc.as_bytes(), &opts, index)
+                .expect("in memory")
+                .0
+        };
+        let bounded = || {
+            try_export_glb_streaming_bounded(ifc.as_bytes(), &opts)
+                .expect("bounded")
+                .0
+        };
+        let (mem, streamed) = (in_memory(), bounded());
+        assert_eq!(
+            mem,
+            in_memory(),
+            "quantize={quantize}: in-memory bytes repeat"
+        );
+        assert_eq!(
+            streamed,
+            bounded(),
+            "quantize={quantize}: bounded bytes repeat"
+        );
+
+        let ((mem_json, mem_bin), (str_json, str_bin)) = (parse_glb(&mem), parse_glb(&streamed));
+        assert_eq!(
+            part_ids(&mem_json),
+            [51, 50, 52],
+            "quantize={quantize}: flat, then instanced"
+        );
+        assert_eq!(
+            part_ids(&str_json),
+            [50, 51, 52],
+            "quantize={quantize}: stream order"
+        );
+        assert_eq!(element_names(&mem_json), [guid(2), guid(1), guid(3)]);
+        assert_eq!(element_names(&str_json), [guid(1), guid(2), guid(3)]);
+
+        let mem_w = world_totals(&mem_json, &[&mem_bin]);
+        let str_w = world_totals(&str_json, &[&str_bin]);
+        assert_eq!(
+            (mem_w.triangles, str_w.triangles),
+            (3, 3),
+            "quantize={quantize}"
+        );
+        for k in 0..3 {
+            for (a, b) in [
+                (mem_w.min[k], str_w.min[k]),
+                (mem_w.max[k], str_w.max[k]),
+                (mem_w.centroid_sum[k], str_w.centroid_sum[k]),
+            ] {
+                assert!(
+                    (a - b).abs() < 1e-6,
+                    "quantize={quantize} axis {k}: in-memory {a} vs bounded {b}"
+                );
+            }
+        }
+    }
+}

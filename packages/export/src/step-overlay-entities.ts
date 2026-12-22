@@ -48,7 +48,7 @@ import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
 import { retypeArgTokens } from './retype.js';
-import { HAS_PROPERTY_SETS_SLOT } from './type-owned-psets.js';
+import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { detachRelatedObjects } from './step-pset-copy-on-write.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -232,6 +232,8 @@ export function writeOverlayCreatedEntities(
       }
     } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(upperType)) {
       line = narrowNonRelPositionalRefLists(line, isOmittedFromOutput, upperType, pass.sourceSchema);
+    } else if (mayNameOmittedRefs && isTypeClass(upperType)) {
+      line = narrowTypeOwnedPsetLine(line, isOmittedFromOutput);
     }
     if (pass.filterRetypedAssignment && upperType === 'IFCRELDEFINESBYTYPE') {
       line = pass.filterRetypedAssignment(line, entity.expressId, pass.warnings);

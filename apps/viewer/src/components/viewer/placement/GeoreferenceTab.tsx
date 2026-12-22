@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { RotationPivotControls } from './RotationPivotControls';
 import { formatSigned } from './cesium-placement-math';
 import { useCesiumPlacementController } from './useCesiumPlacementController';
 
@@ -73,12 +74,13 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
           )}
 
           <div className="space-y-1">
-            <div className="pb-1 text-2xs leading-snug text-muted-foreground">{t('cesiumGeo.placement.dragHint')}</div>
+            <div className="pb-1 text-2xs leading-snug text-muted-foreground">{t(c.mapAbsoluteActive ? 'cesiumGeo.placement.moveHint' : 'cesiumGeo.placement.dragHint')}</div>
             <PreviewRow label="Eastings" value={`${c.activeDraft.eastings.toFixed(2)} ${c.mapUnitSuffix}`} />
             <PreviewRow label="Northings" value={`${c.activeDraft.northings.toFixed(2)} ${c.mapUnitSuffix}`} />
             <PreviewRow label="OrthogonalHeight" value={`${c.activeDraft.orthogonalHeight.toFixed(2)} ${c.mapUnitSuffix}`} />
-            <PreviewRow label={t('cesiumGeo.placement.xAxisAngleLabel')} value={`${c.activeAngle.toFixed(2)} deg`} />
           </div>
+
+          <RotationPivotControls controller={c} />
 
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1 text-2xs">
             <span className="text-muted-foreground uppercase tracking-wider">{t('cesiumGeo.placement.nudgeOneMeter')}</span>
@@ -97,15 +99,15 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
 
           <div className="flex items-center gap-1 text-2xs">
             <span className="mr-auto text-muted-foreground uppercase tracking-wider">{t('cesiumGeo.placement.rotateLabel')}</span>
-            <NudgeButton onClick={() => c.nudgeRotation(-1)} aria-label={t('cesiumGeo.placement.rotateNegAriaLabel')}>{t('cesiumGeo.placement.rotateNegLabel')}</NudgeButton>
-            <NudgeButton onClick={() => c.nudgeRotation(1)} aria-label={t('cesiumGeo.placement.rotatePosAriaLabel')}>{t('cesiumGeo.placement.rotatePosLabel')}</NudgeButton>
+            <NudgeButton disabled={c.mapAbsoluteActive} onClick={() => c.nudgeRotation(-1)} aria-label={t('cesiumGeo.placement.rotateNegAriaLabel')}>{t('cesiumGeo.placement.rotateNegLabel')}</NudgeButton>
+            <NudgeButton disabled={c.mapAbsoluteActive} onClick={() => c.nudgeRotation(1)} aria-label={t('cesiumGeo.placement.rotatePosAriaLabel')}>{t('cesiumGeo.placement.rotatePosLabel')}</NudgeButton>
           </div>
 
           <div className="flex items-center gap-2 pt-1">
             <Button size="sm" className="flex-1 gap-1.5" disabled={!c.dirty} onClick={c.handleApply}>
               <Check className="h-3 w-3" />{t('cesiumGeo.placement.applyButton')}
             </Button>
-            <Button size="sm" variant="outline" className="gap-1" disabled={!c.dirty} onClick={c.handleReset}>
+            <Button size="sm" variant="outline" className="gap-1" disabled={!c.dirty && !c.activeDraft.rotationPivot && !c.activeDraft.pickingRotationPivot} onClick={c.handleReset}>
               <RotateCcw className="h-3 w-3" />{t('cesiumGeo.placement.resetButton')}
             </Button>
           </div>
@@ -133,7 +135,7 @@ function PreviewRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function NudgeButton({ children, onClick, ...rest }: { children: React.ReactNode; onClick: () => void } & Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'>) {
+function NudgeButton({ children, onClick, ...rest }: { children: React.ReactNode; onClick: () => void } & Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'disabled'>) {
   return (
     <Button type="button" variant="outline" size="sm" className="h-7 px-2 font-bold tracking-wider" onClick={onClick} {...rest}>
       {children}

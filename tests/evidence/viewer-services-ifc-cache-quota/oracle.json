@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skip the PER_ENTRY_MAX_BYTES ceiling check in ensureRoomForEntry (ifc-cache-quota.ts) so oversized records are permitted and fail 'refuses an oversized record (per-entry ceiling) without allocating it' in ifc-cache.test.ts.",
-  "key": "apps/viewer/src/services/ifc-cache-quota.ts",
-  "mutation": "tests/evidence/viewer-services-ifc-cache-quota/skip-per-entry-ceiling.oracle.patch",
-  "test": "apps/viewer/src/services/ifc-cache.test.ts"
-}

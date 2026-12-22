@@ -41,7 +41,7 @@ full = ["core", "extras"]
 # Without either bundle selector, keep the original geometry and authoring
 # surface available to Rust consumers that disable default features.
 core = []
-extras = ["export", "landxml", "clash", "scan", "pdf-vector", "appearance", "tools"]
+extras = ["export", "landxml", "city-model", "clash", "scan", "pdf-vector", "appearance", "tools"]
 # Standalone browser payload for the M0.5 evaluator. The main engine omits it.
 ifcx-param-slice = ["dep:ifcx-param", "dep:ifc-lite-ifcx-kernel"]
 # Domain-format exporters (`export*` methods): glTF/GLB, OBJ, STEP, IFC5,
@@ -49,6 +49,8 @@ ifcx-param-slice = ["dep:ifcx-param", "dep:ifc-lite-ifcx-kernel"]
 export = ["dep:ifc-lite-export"]
 # LandXML import/streaming (and, with `export`, LandXML terrain export).
 landxml = ["dep:ifc-lite-landxml"]
+# Shared bounded city-model import.
+city-model = ["dep:ifc-lite-city-model"]
 # Clash detection (triangle and solid).
 clash = ["dep:ifc-lite-clash"]
 # Point-cloud scan operations: registration, segmentation, element proposals,
@@ -101,6 +103,7 @@ ifc-lite-clash = { workspace = true, optional = true }
 # encoder out of the default engine; native exporters retain the feature.
 ifc-lite-export = { workspace = true, default-features = false, optional = true }
 ifc-lite-landxml = { workspace = true, optional = true }
+ifc-lite-city-model = { workspace = true, optional = true }
 ifc-lite-ifcx-kernel = { workspace = true, optional = true }
 ifcx-param = { workspace = true, optional = true }
 js-sys = "=0.3.107"

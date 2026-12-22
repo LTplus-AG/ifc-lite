@@ -116,17 +116,36 @@ fn issue_7955_m4_band_and_cap_data_partition_instance_keys() {
     assert_ne!(key::instance_key(16, &b), capped);
 }
 
-// #7955 M4: the band and pre-cap arms write nothing for `None`, so the two
-// `Some` arms share the tag byte 1 and the stream is not length-delimited
-// there. A banded part with u16 index 0 and material 80 and a band-less part
-// whose capped volume has the bytes [0,0,80,0,0,0,1,0] then put the same
-// bytes into SHA-256 once the later fields absorb the 2-byte skew: B's single
-// position (bits 10 << 16) is read by C as an empty position list and ten
-// indices, and C's ten indices cover B's face table. The parts differ, so the
-// keys must differ. Not reachable today: real parts hold whole triangles and
-// open band products are not shared. The framing is still ambiguous.
+// #14170: preserve the v1 bytes of an ordinary mapped product. The reference
+// is the original layout for map 16 and part(), with no normals or face table.
 #[test]
-#[ignore = "instancing_key.rs lines 14 and 22 write no tag for a None layer or capped volume, so a banded and a capped part can hash the same bytes; production fix pending"]
+fn ordinary_instance_key_stays_compatible_14170() {
+    assert_eq!(key::instance_key(16, &part()), [
+        0xa9, 0x40, 0xfe, 0x2e, 0xd1, 0xa2, 0xa1, 0x9b, 0x71, 0xa5, 0x78, 0x8a, 0x2e, 0x20, 0xb2, 0x26,
+        0xa0, 0x50, 0xb3, 0xa9, 0x13, 0x17, 0xef, 0xee, 0x57, 0x31, 0x25, 0x59, 0x49, 0x69, 0x77, 0xdc,
+    ]);
+}
+
+#[test]
+fn layer_and_cap_both_contribute_when_present_14170() {
+    use ifc_lite_geometry::program::transactions::ShapeLayer;
+    let mut a = part();
+    a.layer = Some(ShapeLayer { index: 0, material_id: 80 });
+    let layer = key::instance_key(16, &a);
+    a.capped_volume_m3 = Some(0.);
+    let both = key::instance_key(16, &a);
+    assert_ne!(both, layer);
+    a.capped_volume_m3 = Some(1.);
+    assert_ne!(key::instance_key(16, &a), both);
+    a.capped_volume_m3 = Some(0.);
+    a.layer = None;
+    assert_ne!(key::instance_key(16, &a), both);
+}
+
+// #14170: the old encoder omitted absent fields and used the same tag for
+// both present fields. The synthetic lists below absorbed the two-byte
+// length difference. Production currently excludes layered parts from sharing.
+#[test]
 fn issue_7955_m4_band_and_cap_arms_are_framed_apart() {
     use ifc_lite_geometry::program::transactions::ShapeLayer;
     let empty = || ShapePart { positions: vec![], indices: vec![], revision_local_faces: vec![], ..part() };

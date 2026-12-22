@@ -182,3 +182,17 @@ hang/abort, truncated pages, the auth gate, and cursor scoping), and
 `packages/source-dalux/test/conformance.test.ts` for the kit run against a
 second, independently written provider — the check that keeps its assertions
 honest about the contract rather than about this fixture.
+
+## Consumers
+
+Verified on `main` on 2026-12-19. Every consumer takes this package as a
+devDependency, so it adds no runtime dependency edge:
+
+- `@ifc-lite/source-dalux`, `@ifc-lite/source-msgraph`,
+  `@ifc-lite/source-dropbox` and `@ifc-lite/source-buildagil` run the
+  conformance kit in their `test/conformance.test.ts`.
+- `apps/viewer` uses the fixture provider in
+  `src/services/sources/model-writeback-fixture.test.ts`.
+
+`@ifc-lite/source-autodesk` and `@ifc-lite/source-bimcollab` do not run the
+conformance kit.

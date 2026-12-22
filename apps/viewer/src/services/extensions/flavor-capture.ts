@@ -128,7 +128,7 @@ export function createNativeFlavor(
 
 /** Snapshot the current clash rule-set + detection settings for a flavor's
  *  `settings.clash` blob, so each profile carries its own clash config. */
-export function captureClashConfig(): FlavorJsonValue {
+function captureClashConfig(): FlavorJsonValue {
   const s = useViewerStore.getState();
   return toJsonValue(serializeClashConfig(s.clashPresets, { mode: s.clashMode, tolerance: s.clashTolerance, clearance: s.clashClearance, duplicateTolerance: s.clashDuplicateTolerance, clusterEpsilon: s.clashClusterEpsilon, reportTouch: s.clashReportTouch, groupBy: s.clashGroupBy }));
 }

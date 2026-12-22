@@ -28,6 +28,13 @@ export function completeTile(result: EncodedTile): boolean {
   return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
 }
 
+const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
+
+function isPermanentTileBudgetError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return PERMANENT_TILE_BUDGET_PATTERN.test(message);
+}
+
 /** The diagnostic mesh has one requested root. Flat pages use the product
  * table, but mapped occurrences carry their own little-endian u32 Express ID
  * after the transform and colour. A shared prototype cannot identify a pick. */
@@ -61,6 +68,7 @@ export class TileDemand {
   private readonly resident = new Set<number>();
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
+  private readonly permanentFailed = new Set<number>();
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -94,13 +102,20 @@ export class TileDemand {
       (forward === last.forward || forward?.every((v, i) => v === last.forward?.[i]))) return;
     this.last = { eye: [...eye], height, forward };
     this.lastRefresh = now;
+    this.cameraTargets = this.rankCameraTargets(eye, height, forward);
+    this.refreshTargets();
+  }
+
+  private rankCameraTargets(eye: Point, height: number, forward?: Point): UnboundedTileMeta[] {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
-    this.cameraTargets = selectDemandTiles({
+    // Exclude permanently failed tiles so they cannot starve healthy tiles.
+    return selectDemandTiles({
       tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
-      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES, hasTile: () => false, isInFlight: () => false,
+      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
+      hasTile: id => this.permanentFailed.has(id),
+      isInFlight: () => false,
     });
-    this.refreshTargets();
   }
 
   /** Keep a requested probe tile first under the same read and residency budgets. */
@@ -145,11 +160,23 @@ export class TileDemand {
     });
   }
 
-  private refreshTargets(): void {
-    const probe = this.probeTile;
-    this.targets = probe
+  private buildTargets(): UnboundedTileMeta[] {
+    const probe = this.probeTile && !this.permanentFailed.has(this.probeTile.tileId) ? this.probeTile : undefined;
+    return probe
       ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
       : this.cameraTargets;
+  }
+
+  private markPermanentFailure(id: number): void {
+    this.permanentFailed.add(id);
+    if (this.last) {
+      this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
+    }
+    this.targets = this.buildTargets();
+  }
+
+  private refreshTargets(): void {
+    this.targets = this.buildTargets();
     this.attempted.clear();
     this.pump();
   }
@@ -170,11 +197,14 @@ export class TileDemand {
     for (const tile of this.targets) {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
-      if (this.running.has(id) || this.attempted.has(id) || layer.hasTile(id)) continue;
+      if (this.running.has(id) || this.attempted.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
       this.running.add(id);
       this.attempted.add(id);
       void this.load(tile).catch(error => {
-        if (!signal.aborted) onWarning(error instanceof Error ? error : new Error(String(error)));
+        if (signal.aborted) return;
+        const err = error instanceof Error ? error : new Error(String(error));
+        if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
+        onWarning(err);
       }).finally(() => {
         this.running.delete(id);
         this.pump();
@@ -206,9 +236,18 @@ export class TileDemand {
       payload = decodeTilePayload(result.buffer);
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
       if (completeTile(result)) save = result.buffer;
-      else onWarning(new Error('Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
-        ' missing references, ' + result.missingProducts.length + ' missing products, ' +
-        result.failedProducts.length + ' failed products)'));
+      else {
+        const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
+          ' missing references, ' + result.missingProducts.length + ' missing products, ' +
+          result.failedProducts.length + ' failed products)';
+        // Keep the HLOD proxy visible & pickable if an incomplete tile produced zero drawable geometry.
+        if (!payload.flatTriangles && !payload.instanceCount) {
+          this.markPermanentFailure(id);
+          onWarning(new Error(message));
+          return;
+        }
+        onWarning(new Error(message));
+      }
     }
     if (!this.wanted(id)) return;
     for (const existing of this.resident) {

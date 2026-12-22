@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Stop rootIn on shadow-dead ancestors instead of explicitDeleted roots so deep subtree escalation fails (#13375).",
-  "key": "packages/merge/src/shadow-escalation.ts",
-  "mutation": "tests/evidence/merge-shadow-escalation/root-walk.oracle.patch",
-  "test": "packages/merge/src/resurrect.test.ts"
-}

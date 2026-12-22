@@ -1,0 +1,48 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { Catalogue } from '../../registry';
+
+export const paramDefinitionFr = {
+  'paramDefinition.mode': 'Code à modifier',
+  'paramDefinition.mode.script': 'Script',
+  'paramDefinition.mode.definition': 'Définition paramétrique',
+  'paramDefinition.open': 'Ouvrir un fichier de définition',
+  'paramDefinition.fromModel': 'Copier depuis le modèle',
+  'paramDefinition.fromModel.reading': 'Lecture du modèle…',
+  'paramDefinition.fromModel.none': 'Les modèles IFCX chargés ne contiennent aucune définition.',
+  'paramDefinition.fromModel.failed': 'Impossible de lire les définitions : {reason}',
+  'paramDefinition.save': 'Enregistrer dans un fichier',
+  'paramDefinition.unsaved': 'modifications non enregistrées',
+  'paramDefinition.editor': 'Texte de la définition',
+  'paramDefinition.empty.title': 'Aucune définition ouverte',
+  'paramDefinition.empty.description': 'Ouvrir une définition ifcx-param (JSON) pour modifier son texte et voir ses erreurs. Le modèle chargé reste inchangé.',
+  'paramDefinition.replace.description': '{name} contient des modifications non enregistrées. Ouvrir une autre définition les supprime.',
+  'paramDefinition.replace.confirm': 'Ignorer et ouvrir',
+  'paramDefinition.tooLarge': 'La définition dépasse 4 Mio, la taille maximale vérifiable.',
+  'paramDefinition.fileTooLarge': "{name} n'a pas été ouvert : le fichier dépasse 4 Mio.",
+  'paramDefinition.unreadable': "{name} n'a pas été ouvert : ce n'est pas du texte UTF-8.",
+  'paramDefinition.status.checking': 'Vérification…',
+  'paramDefinition.status.clean': 'Aucune erreur',
+  'paramDefinition.status.errors': { one: '{count} erreur', other: '{count} erreurs' },
+  'paramDefinition.status.notes': { one: '{count} remarque', other: '{count} remarques' },
+  'paramDefinition.status.listed': 'Les {count} premières sont affichées.',
+  'paramDefinition.status.pending': "La vérification s'est arrêtée à {path} faute de temps ou de mémoire ; le résultat est donc inconnu.",
+  'paramDefinition.status.failed': "La vérification n'a pas pu s'exécuter : {reason}",
+  'paramDefinition.messages': 'Messages',
+  'paramDefinition.severity.info': 'Remarque',
+  'paramDefinition.position': 'Ligne {line}, colonne {column}',
+  'paramDefinition.unsupported': 'Pas encore pris en charge par cet évaluateur : {detail}',
+  'paramDefinition.problem.end': 'Le texte JSON se termine trop tôt',
+  'paramDefinition.problem.member': 'Nom de membre entre guillemets doubles attendu',
+  'paramDefinition.problem.colon': '":" attendu après le nom du membre',
+  'paramDefinition.problem.comma': '"," ou le crochet fermant attendu',
+  'paramDefinition.problem.value': 'Valeur JSON attendue',
+  'paramDefinition.problem.trailing': 'Texte inattendu après la fin du document',
+  'paramDefinition.problem.control': 'Les sauts de ligne et caractères de contrôle doivent être échappés dans une chaîne',
+  'paramDefinition.problem.escape': "Séquence d'échappement non valide dans une chaîne",
+  'paramDefinition.problem.number': 'Le nombre est trop grand',
+  'paramDefinition.problem.duplicate': 'Ce nom de membre figure deux fois dans le même objet',
+  'paramDefinition.problem.depth': "Le document dépasse 600 niveaux d'imbrication",
+} satisfies Catalogue;

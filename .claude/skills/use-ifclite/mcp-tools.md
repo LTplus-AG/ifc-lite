@@ -78,11 +78,15 @@ rule set), `review_findings`, `cost_evaluate`.
 `ids_read`, `ids_apply_ops`, `ids_write`, `ids_lint`, `ids_audit`, `ids_diff`,
 `ids_preview`, `ids_test`, `ids_coverage`, `ids_infer`.
 
+**Parametric definitions** (ifcx-param; no model needed, nothing saved) —
+`param_examples`, `param_check`, `param_edit`, `param_flex`, `param_cases`,
+`param_preview`, `param_explain`, `param_print`, `param_pin`.
+
 **Clash** — `clash_check`, `clash_matrix`.
 
 **bSDD** — `bsdd_search`, `bsdd_class`, `bsdd_match`, `bsdd_property_sets`.
 
-**Mutations** (hidden under `--read-only`) — `entity_create`, `entity_delete`,
+**Mutations** (hidden under `--read-only`, except read-scoped `mutation_diff`, `storey_plan_add`, `storey_plan_edit`) — `entity_create`, `entity_delete`,
 `entity_set_attribute`, `entity_set_property`, `entity_delete_property`,
 `georeferencing_write` (set/update/remove IfcMapConversion + IfcProjectedCRS, or `site`
 for IfcSite RefLatitude/RefLongitude; refuses rather than guess a CRS, unit or scale),

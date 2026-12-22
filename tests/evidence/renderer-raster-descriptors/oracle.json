@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "packages/renderer/src/raster-pipeline-descriptors.ts",
-  "mutation": "tests/evidence/renderer-raster-descriptors/selection-depth-compare.oracle.patch",
-  "test": "packages/renderer/src/pipeline-descriptors.test.ts",
-  "why": "the scene raster pipeline descriptors move out of the RenderPipeline constructor into raster-pipeline-descriptors.ts, with every pipeline still built from them; the mutation makes the selection highlight test depth with 'greater', so a highlight coincident with its base mesh would z-fight or vanish instead of drawing on top."
-}

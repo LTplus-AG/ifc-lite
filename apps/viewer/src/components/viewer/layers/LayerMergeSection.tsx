@@ -13,6 +13,7 @@ import { useTranslation } from '@/i18n';
 import type { UseTranslationResult } from '@/i18n';
 import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
+import { Input } from '@/components/ui/input';
 import type { MergeConflict, ResolutionInput, Waiver } from '@ifc-lite/merge';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { LayerRegistryClient } from '@/lib/layers/registry-client';
@@ -337,13 +338,12 @@ export function LayerMergeSection() {
                       <span className="truncate">{check.spec}</span>
                     </span>
                     {!check.passing && (
-                      <input
-                        type="text"
+                      <Input
                         value={waiverReasons.get(check.spec) ?? ''}
                         onChange={(e) => setWaiverReasons((prev) => new Map(prev).set(check.spec, e.target.value))}
                         placeholder={t('layersPanel.merge.waiverPlaceholder')}
                         aria-label={t('layersPanel.merge.waiverAriaLabel', { spec: check.spec })}
-                        className="h-6 rounded border bg-background px-1.5 text-2xs placeholder:text-muted-foreground/60"
+                        className="h-6 rounded bg-background px-1.5 text-2xs shadow-none"
                       />
                     )}
                   </div>

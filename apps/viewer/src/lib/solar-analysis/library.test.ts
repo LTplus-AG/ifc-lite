@@ -4,22 +4,30 @@
 
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
+import { initSync } from '@ifc-lite/wasm/solar';
 import { IDBFactory } from 'fake-indexeddb';
 import { useViewerStore } from '@/store';
+import { emptySurroundings, installSolarWorker } from '@/test/solar-worker-fixture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { deleteStudy, listStudies, loadStudy, modelFingerprint, rebindStudy, saveStudy } from './library';
+import { normaliseOsm } from './surroundings';
 import type { Study } from './types';
 
+initSync({ module: readFileSync(new URL('ifc-lite-solar_bg.wasm', import.meta.resolve('@ifc-lite/wasm/solar'))) });
 const initial = useViewerStore.getInitialState();
+let restoreWorker: () => void;
 const originalIndexedDB = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
 
 beforeEach(() => {
+  restoreWorker = installSolarWorker();
   useViewerStore.setState(fixtureModels(roof('roof-original')));
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: new IDBFactory() });
 });
 
 afterEach(() => {
+  restoreWorker();
   if (originalIndexedDB) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDB);
   else Reflect.deleteProperty(globalThis, 'indexedDB');
   useViewerStore.setState(initial, true);
@@ -41,6 +49,25 @@ function study(): Study {
     models: ['Roof.ifc'], spec: { width: 1, height: 1, watts: 430, count: 1, margin: 0, gap: 0 },
     placements: [panel], pinned: [panel], excluded: [], metric: 'hours', active: panel.key, viewpoint: null,
   };
+}
+
+/** Write a record past `saveStudy`, as an older or different program could have. */
+async function store(record: { name: string }): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('studies', 'readwrite');
+      tx.objectStore('studies').put(record, record.name);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 test('local study storage snapshots data, replaces by name and deletes', async () => {
@@ -67,26 +94,22 @@ test('invalid solar grids and corrupt stored records are rejected', async () => 
   await assert.rejects(saveStudy(draft), /Invalid solar study/);
   assert.deepEqual(await loadStudy('Annual'), study());
 
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error);
-  });
-  try {
-    // #13855 Read records written outside saveStudy through the same validation.
-    for (const record of [{ ...study(), version: 2 }, { ...study(), fingerprint: 'malformed' }]) {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction('studies', 'readwrite');
-        tx.objectStore('studies').put(record, 'Annual');
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-      });
-      await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
-    }
-  } finally {
-    db.close();
+  // #13855 Read records written outside saveStudy through the same validation.
+  for (const record of [{ ...study(), version: 2 }, { ...study(), fingerprint: 'malformed' }]) {
+    await store(record);
+    await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
   }
 });
+
+const relation = (parts: [role: string, points: number[][]][]) => JSON.stringify({ elements: [{ type: 'relation', id: 20, tags: { type: 'multipolygon', building: 'yes' },
+  members: parts.map(([role, points], i) => ({ type: 'way', ref: i + 1, role, geometry: points.map(([lat, lon]) => ({ lat, lon })) })) }] });
+const ring = (role: string, ...parts: number[][][]) => relation(parts.map(points => [role, points]));
+// Around the site itself, because the solver leaves out buildings beyond the radius.
+const circle = (count: number, size = 5e-4) => Array.from({ length: count + 1 }, (_, i) => {
+  const angle = (i % count) / count * 2 * Math.PI;
+  return [47 + size * Math.sin(angle), 8 + size * Math.cos(angle)];
+});
+const courtyard = (hole: number[][]) => relation([['outer', [[0, 0], [0, 2], [2, 2], [2, 0], [0, 0]]], ['inner', hole]]);
 
 test('study storage round-trips bounded surroundings and source shadow hours', async () => {
   const draft = study();
@@ -110,6 +133,31 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
   assert.deepEqual(await loadStudy(draft.name), draft);
   const invalid: ((coverage: typeof context) => void)[] = [
     coverage => { coverage.snapshot.osm = 'é'.repeat(8 * 1024 * 1024 + 1); },
+    // #14190 Surroundings that the study worker could not parse are not reusable.
+    ...['{', 'null', '[]', '{"elements":{}}', '{"elements":[null]}',
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"nodes":[1,2,3]}]}',
+      '{"elements":[{}]}',
+      '{"elements":[{"type":"way","tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"yes","height":8},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      // Forms the Rust reader refuses: numeric or null roles, null members, text geometry, an unresolved member, a lone surrogate.
+      ...['"role":5,', '"role":null,'].map(role => `{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"members":[{"type":"way","ref":1,${role}"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}]}`),
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"yes"},"members":null,"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      '{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"geometry":"x","members":[{"type":"way","ref":1,"role":"outer","geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}]}',
+      '{"elements":[{"type":"relation","id":2,"tags":{"building":"yes"},"members":[{"type":"way","ref":1,"role":"outer"}]}]}',
+      '{"elements":[{"type":"way","id":1,"tags":{"building":"\\ud800"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1},{"lat":1,"lon":1},{"lat":0,"lon":0}]}]}',
+      // Readable text with an outline the solver cannot build: two points, inner members only, beyond the pole, an outer that never closes.
+      '{"elements":[{"type":"way","id":10,"tags":{"building":"yes"},"geometry":[{"lat":0,"lon":0},{"lat":0,"lon":1}]}]}',
+      ring('inner', [[0, 0], [0, 1], [1, 1], [0, 0]]), ring('outer', [[0, 0], [0, 1], [91, 1], [0, 0]]), ring('outer', [[0, 0], [0, 1], [1, 1]]),
+      courtyard([[3, 3], [3, 4], [4, 4], [3, 3]]),
+      // Within the size limit, but over the solver's budgets for one polygon, for comparisons and for coordinates.
+      relation([['outer', circle(2046)], ['inner', circle(3, 1e-4)]]),
+      JSON.stringify({ elements: [1, 2].map(id => ({ type: 'way', id, tags: { building: 'yes' }, geometry: circle(2001).map(([lat, lon]) => ({ lat, lon })) })) }),
+      relation(Array.from({ length: 301 }, () => ['', circle(1000)])),
+      // Repeated references are merged before the outer is joined, which leaves half an outline.
+      relation([['outer', [[0, 0], [0, 1], [1, 1]]], ['outer', [[0, 0], [1, 0], [1, 1]]]]).replace('"ref":2', '"ref":1'),
+    ].map(osm => (coverage: typeof context) => { coverage.snapshot.osm = osm; }),
+    coverage => { coverage.snapshot.latitude = 46; },
+    coverage => { coverage.snapshot.longitude = 9; },
     coverage => { coverage.snapshot.terrain.near.size = 1415; },
     coverage => { coverage.snapshot.terrain.near.heights[0] = Infinity; },
     coverage => { coverage.snapshot.terrain.far.heights.pop(); },
@@ -127,10 +175,67 @@ test('study storage round-trips bounded surroundings and source shadow hours', a
     mutate(copy);
     await assert.rejects(saveStudy({ ...draft, context: copy }), /Invalid solar study/);
   }
+  // #14190 Saving and opening ask the solver, and pass on its reason.
+  const unbuildable = structuredClone(draft);
+  unbuildable.name = 'Unbuildable';
+  unbuildable.context!.snapshot.osm = courtyard([[3, 3], [3, 4], [4, 4], [3, 3]]);
+  await assert.rejects(saveStudy(unbuildable), /Invalid solar study surroundings: \S/);
+  await store(unbuildable);
+  await assert.rejects(loadStudy(unbuildable.name), /Invalid saved solar study surroundings: \S/);
+  // `out body; >; out skel qt;` repeats a tagged member way without its tags, so it is stored inline.
+  // A relation with inline members can also repeat a tagged way that came with node references.
+  const nodes = [[0, 0], [0, 1], [1, 1], [1, 0]].map(([lat, lon], i) => ({ type: 'node', id: i + 1, lat, lon }));
+  const way = { type: 'way', id: 10, nodes: [1, 2, 3, 4, 1], tags: { building: 'yes', height: '8', name: 'a\\ud800' } };
+  const shared = (geometry?: object[]) => ({ type: 'relation', id: 20, tags: { type: 'multipolygon', building: 'yes' },
+    members: [{ type: 'way', ref: 10, role: 'outer', ...(geometry && { geometry }) }] });
+  for (const elements of [
+    [way, shared(), ...nodes, { type: 'way', id: 10, nodes: way.nodes }],
+    [way, shared(way.nodes.map(id => ({ lat: nodes[id - 1].lat, lon: nodes[id - 1].lon }))), ...nodes],
+  ]) {
+    const imported = structuredClone(draft);
+    imported.name = 'Imported surroundings';
+    imported.context!.snapshot.osm = normaliseOsm(JSON.stringify({ elements }));
+    assert.notEqual(normaliseOsm(imported.context!.snapshot.osm), imported.context!.snapshot.osm, 'normalising again changes this text');
+    await saveStudy(imported);
+    assert.deepEqual(await loadStudy(imported.name), imported);
+  }
+  // Outers split across ways close only once joined, in any direction, and may touch at a point.
+  for (const osm of [
+    ring('outer', [[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1]]),
+    ring('outer', [[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]], [[0, 0], [0, -1], [-1, -1], [0, 0]]),
+    courtyard([[0, 0], [0, 1], [1, 1], [0, 0]]),
+    ring('outer', [[1, 1], [0, 1]], [[0, 1], [0, 0], [1, 1]], [[1, 1], [2, 1], [2, 2]], [[2, 2], [1, 1]]),
+    // type=building relations name their outer `outline`, and one relation may arrive in two records.
+    ring('outline', [[0, 0], [0, 1], [1, 1], [0, 0]]).replace('multipolygon', 'building'),
+    JSON.stringify({ elements: [[[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1]]].flatMap((points, i) =>
+      JSON.parse(ring('outer', points).replace('"ref":1', `"ref":${i + 1}`)).elements) }),
+  ]) {
+    const split = structuredClone(draft);
+    split.name = 'Split outers';
+    split.context!.snapshot.osm = osm;
+    await saveStudy(split);
+    assert.deepEqual(await loadStudy(split.name), split);
+  }
   const badGrid = structuredClone(draft);
   badGrid.faces[0].values.buildingShadow = [];
   await assert.rejects(saveStudy(badGrid), /Invalid solar study/);
   assert.deepEqual(await loadStudy(draft.name), draft);
+});
+
+test('#14190 a saved grid must match its face as the solver sizes it', async () => {
+  const draft = study();
+  const sized = (width: number, cellSize: number, nx: number) => {
+    const copy = structuredClone(draft);
+    Object.assign(copy.faces[0], { width, cellSize, nx, height: cellSize, areas: Array<number>(nx).fill(cellSize ** 2),
+      values: { hours: Array<number>(nx).fill(1), shadow: Array<number>(nx).fill(0) } });
+    return copy;
+  };
+  for (const [width, cell, nx] of [[1, 1, 2], [1, 0.5, 1], [2, 0.5, 5]]) {
+    await assert.rejects(saveStudy(sized(width, cell, nx)), /Invalid solar study/);
+  }
+  await saveStudy(sized(1.2, 0.5, 3));
+  // Rounding gives this width a fourth, empty column in the solver too.
+  await saveStudy(sized(0.30000000000000004, 0.1, 4));
 });
 
 function roof(id: string, idOffset = 0, duplicate = false) {
@@ -284,20 +389,61 @@ test('#14186 rejects studies with no roof faces while allowing empty active on n
   await saveStudy(noActive);
   assert.deepEqual(await loadStudy(noActive.name), noActive);
 
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open('ifc-lite-solar-analysis', 1);
-    open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error);
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('studies', 'readwrite');
-      tx.objectStore('studies').put(empty, 'Annual');
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-    });
-    await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
-  } finally {
-    db.close();
+  await store(empty);
+  await assert.rejects(loadStudy('Annual'), /Invalid saved solar study/);
+});
+
+/** A worker that never answers by itself, but fails the way the test says. */
+function failingWorker(fail: (worker: { onerror: ((event: object) => void) | null; onmessageerror: (() => void) | null }) => void) {
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    onerror = null; onmessageerror = null;
+    postMessage() { queueMicrotask(() => fail(this)); }
+    terminate() { terminated++; }
+  } });
+}
+let terminated = 0;
+
+test('#14190 a study worker that fails or hangs fails the save with a message and stores nothing', async t => {
+  const draft = study();
+  failingWorker(() => assert.fail('a study without surroundings needs no worker'));
+  await saveStudy(draft);
+  draft.name = 'With surroundings';
+  draft.context = emptySurroundings(draft.options.site);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [fail, message] of [
+    [worker => worker.onerror?.({ message: 'worker crashed' }), /worker crashed/],
+    // A script that cannot be loaded reports an event without a message.
+    [worker => worker.onerror?.({}), /could not be started/],
+    [worker => worker.onmessageerror?.(), /unreadable message/],
+    [() => t.mock.timers.tick(120_000), /stopped responding/],
+  ] satisfies [Parameters<typeof failingWorker>[0], RegExp][]) {
+    terminated = 0;
+    failingWorker(fail);
+    await assert.rejects(saveStudy(draft), message);
+    assert.equal(terminated, 1);
   }
+  t.mock.timers.reset();
+  assert.deepEqual(await listStudies(), ['Annual']);
+  restoreWorker();
+  restoreWorker = installSolarWorker();
+  await saveStudy(draft); // a failed save does not hold up the next one
+  assert.deepEqual(await loadStudy(draft.name), draft);
+});
+
+test('#14190 saves and deletes take effect in the order they were asked for', async () => {
+  const slowFirst = () => {
+    restoreWorker();
+    restoreWorker = installSolarWorker({ hold: worker => worker === 0 ? new Promise(resolve => setTimeout(resolve, 50)) : undefined });
+  };
+  const older = study();
+  older.context = emptySurroundings(older.options.site);
+  const newer = { ...older, metric: 'shadow' as const };
+  slowFirst();
+  const saves = [saveStudy(older), saveStudy(newer)];
+  assert.equal((await loadStudy(older.name)).metric, 'shadow', 'opening waits for the pending saves');
+  await Promise.all(saves);
+  assert.equal((await loadStudy(older.name)).metric, 'shadow');
+  slowFirst();
+  await Promise.all([saveStudy(older), deleteStudy(older.name)]);
+  assert.deepEqual(await listStudies(), []);
 });

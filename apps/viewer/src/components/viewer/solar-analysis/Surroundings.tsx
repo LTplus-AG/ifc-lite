@@ -6,6 +6,7 @@ import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } 
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
 import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
@@ -22,9 +23,10 @@ interface SurroundingsProps {
 }
 
 export function Surroundings({site, onLoadingChange}: SurroundingsProps) {
-  const model = useViewerStore(({ models, anchorModelIdOverride }) =>
-    (site.sourceModelId && models.get(site.sourceModelId)) ||
-    (anchorModelIdOverride && models.get(anchorModelIdOverride)) || models.values().next().value);
+  const model = useViewerStore(({ models, anchorModelIdOverride, siteContextModels }) =>
+    (site.sourceModelId && !siteContextModels.has(site.sourceModelId) && models.get(site.sourceModelId)) ||
+    (anchorModelIdOverride && !siteContextModels.has(anchorModelIdOverride) && models.get(anchorModelIdOverride)) ||
+    [...models].find(([id]) => !siteContextModels.has(id))?.[1]);
   const placement = useViewerStore(s => model && s.modelPlacement.placements.get(model.id));
   const info = model?.geometryResult?.coordinateInfo;
   const center = viewerFrameCenter(info);
@@ -120,7 +122,7 @@ function FrameControls({site,frame,defaults,onLoadingChange}: SurroundingsProps 
         <summary className="cursor-pointer">{t('solarAnalysis.manualGround')}</summary>
         <p>{t('solarAnalysis.ground')}</p>
         <div className="grid grid-cols-3 gap-1">{settings.origin.map((n,i)=>
-          <label key={i+":"+n}>{'XYZ'[i]}<input type="number" step="any" className={field} defaultValue={n}
+          <label key={i+":"+n}>{'XYZ'[i]}<Input type="number" step="any" className={`${field} h-auto text-xs shadow-none`} defaultValue={n}
             onBlur={e=>{
               const v=e.target.valueAsNumber;
               if (!Number.isFinite(v)) {e.target.value=String(n);return;}
@@ -132,7 +134,7 @@ function FrameControls({site,frame,defaults,onLoadingChange}: SurroundingsProps 
       </details>
       {thirdParty && <details>
         <summary className="cursor-pointer">{t('solarAnalysis.osmFile')}</summary>
-        <input ref={fileInput} type="file" accept=".json" className="w-full" aria-label={t('solarAnalysis.osmFile')}
+        <Input ref={fileInput} type="file" accept=".json" className="h-auto w-full text-xs shadow-none" aria-label={t('solarAnalysis.osmFile')}
           onChange={()=>update({excluded:[],overrides:{}})}/>
         <p>{t('solarAnalysis.osmWarning')}</p>
       </details>}

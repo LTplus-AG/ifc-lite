@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Make the parse drop guard never signal in cancellation.rs so cancellation_tests.rs sees the abandoned parse hold its admission slot.",
-  "key": "apps/server/src/routes/parse/cancellation.rs",
-  "mutation": "tests/evidence/server-parse-cancellation/drop-never-cancels.oracle.patch",
-  "test": "apps/server/src/routes/parse/cancellation_tests.rs"
-}

@@ -4,7 +4,7 @@
 
 import type { EffectiveEntityOverlay, IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
-import { resolveEffectiveEntityRecord, type EffectiveEntityRecord } from './effective-entity-record.js';
+import { resolveEffectiveEntityRecord, type EffectiveEntityRecord, type MaterializationGuard } from './effective-entity-record.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
 import { createSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
@@ -43,9 +43,29 @@ export function cacheableReadView<V>(view: V | null | undefined): V | undefined 
   return view && (view as unknown) !== SOURCE_ONLY_VIEW ? view : undefined;
 }
 
-interface EffectiveMetadataMemo {
-  revision: number;
+export interface SourceIndexScope {
   source: IfcDataStore['source'];
+  entityIndex: IfcDataStore['entityIndex'];
+  deferredEntityIndex: IfcDataStore['deferredEntityIndex'];
+}
+
+export function sourceIndexScope(store: IfcDataStore): SourceIndexScope {
+  return {
+    source: store.source,
+    entityIndex: store.entityIndex,
+    deferredEntityIndex: store.deferredEntityIndex,
+  };
+}
+
+export function matchesSourceIndexScope(scope: SourceIndexScope | undefined, store: IfcDataStore): boolean {
+  return scope !== undefined
+    && scope.source === store.source
+    && scope.entityIndex === store.entityIndex
+    && scope.deferredEntityIndex === store.deferredEntityIndex;
+}
+
+interface EffectiveMetadataMemo extends SourceIndexScope {
+  revision: number;
   rows: Map<number, EffectiveEntityRecord | null>;
   names: SchemaEntityNameSnapshot;
 }
@@ -113,9 +133,26 @@ export function retypedSourceType(store: IfcDataStore, expressId: number, view: 
   return entityTypeMutation(view, expressId) ?? ref.type;
 }
 
+/** Give a cached row the aggregate checks an uncached read applies while
+ * copying, so an answer never depends on which reader decoded the row first. */
+function checkCachedAggregates(attributes: readonly unknown[], guard: MaterializationGuard): void {
+  const check = guard(attributes);
+  const seen = new Set<readonly unknown[]>([attributes]);
+  // Set iteration also visits the lists added here. Only checked lists are scanned.
+  for (const values of seen) {
+    for (const value of values) if (Array.isArray(value) && !seen.has(value) && check(value)) seen.add(value);
+  }
+}
+
 /** sourceRecord is the immutable source snapshot already decoded during
  * coverage accounting; applying the view must not fetch those bytes twice. */
-export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, view?: MetadataReadView, sourceRecord?: EffectiveEntityRecord): EffectiveEntityRecord | null {
+export function effectiveMetadataRecord(
+  store: IfcDataStore,
+  expressId: number,
+  view?: MetadataReadView,
+  sourceRecord?: EffectiveEntityRecord,
+  beforeMaterialize?: MaterializationGuard,
+): EffectiveEntityRecord | null {
   if (view?.isDeleted(expressId)) return null;
   const cacheableView = cacheableReadView(view);
   let memo: EffectiveMetadataMemo | undefined;
@@ -124,11 +161,15 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
     if (!modelRecords) { modelRecords = new WeakMap(); records.set(store, modelRecords); }
     const revision = cacheableView.getMutationRevision();
     memo = modelRecords.get(cacheableView);
-    if (!memo || memo.revision !== revision || memo.source !== store.source) {
-      memo = { revision, source: store.source, rows: new Map(), names: schemaNames(store.schemaVersion) };
+    if (!memo || memo.revision !== revision || !matchesSourceIndexScope(memo, store)) {
+      memo = { revision, ...sourceIndexScope(store), rows: new Map(), names: schemaNames(store.schemaVersion) };
       modelRecords.set(cacheableView, memo);
     }
-    if (memo.rows.has(expressId)) return memo.rows.get(expressId) ?? null;
+    if (memo.rows.has(expressId)) {
+      const record = memo.rows.get(expressId) ?? null;
+      if (record && beforeMaterialize) checkCachedAggregates(record.attributes, beforeMaterialize);
+      return record;
+    }
   }
   const created = view && viewNewEntity(view, expressId);
   // Source-empty stores cannot reveal source attributes through a stale accessor closure.
@@ -138,13 +179,23 @@ export function effectiveMetadataRecord(store: IfcDataStore, expressId: number, 
   }));
   if (!base) return null;
   const retype = view ? entityTypeMutation(view, expressId) : undefined;
+  let complete = true;
+  const guard: MaterializationGuard | undefined = beforeMaterialize && ((attributes) => {
+    const check = beforeMaterialize(attributes);
+    return (array) => {
+      const kept = check(array);
+      complete &&= kept;
+      return kept;
+    };
+  });
   const result = resolveEffectiveEntityRecord(base, {
     retype,
     named: view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [],
     positional: [...(view?.getPositionalMutationsForEntity(expressId) ?? [])].map(([index, value]) => [index, positionalMetadataValue(value)] as const),
-  }, store.schemaVersion, memo?.names);
+  }, store.schemaVersion, memo?.names, guard);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
-  memo?.rows.set(expressId, normalized);
+  // A row with a skipped aggregate is one caller's view, not the shared record.
+  if (complete) memo?.rows.set(expressId, normalized);
   return normalized;
 }
 

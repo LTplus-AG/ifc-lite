@@ -20,7 +20,17 @@ import { uniqueAggregate } from './unique-aggregate.js';
 export function conformsText(kind: 'STRING' | 'BINARY', text: string, width?: number, fixed = false): boolean {
   if (kind === 'BINARY' && !/^(?:0|1[0-7]|2[0-3]|3[01])[0-9a-f]*$/i.test(text)) return false;
   if (width === undefined) return true;
-  const length = kind === 'STRING' ? Array.from(text).length : (text.length - 1) * 4 - Number(text[0]);
+  let length = 0;
+  if (kind === 'STRING') {
+    // A surrogate pair counts once. Lone surrogates each count once, as in the string iterator.
+    for (let i = 0; i < text.length; i++) {
+      if (++length > width) return false;
+      const codePoint = text.codePointAt(i);
+      if (codePoint !== undefined && codePoint > 0xffff) i++;
+    }
+  } else {
+    length = (text.length - 1) * 4 - Number(text[0]);
+  }
   return fixed ? length === width : length <= width;
 }
 

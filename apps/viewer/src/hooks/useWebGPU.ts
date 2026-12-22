@@ -68,6 +68,15 @@ export function getWebGPUStatus(): WebGPUStatus {
     : CHECKING_STATUS;
 }
 
+/** How long a load waits for a cold viewport: it loads its chunk and starts WebGPU before the renderer exists (#14146). */
+export const RENDERER_START_MS = 30_000;
+
+/** No renderer can come: the API is missing, or the probe settled without an adapter. A running probe is not an answer. */
+export function webGPUUnavailable(): boolean {
+  const status = getWebGPUStatus();
+  return !navigator.gpu || (!status.checking && !status.supported);
+}
+
 function probeWebGPU(force = false): Promise<WebGPUStatus> {
   const gpu = navigator.gpu;
   const secureContext = window.isSecureContext;

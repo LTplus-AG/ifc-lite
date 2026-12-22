@@ -32,14 +32,21 @@ export const CRAFTED_VERTEX_VIEWER: readonly [number, number, number] = [1, 3, -
 
 type Rhino = Awaited<ReturnType<typeof rhino3dm>>;
 
+/** rhino3dm 9 defaults to archive 90. These fixtures exercise Rhino 8 imports. */
+export function rhino8Bytes(rhino: Rhino, file: InstanceType<Rhino['File3dm']>): Uint8Array {
+  const options = new rhino.File3dmWriteOptions();
+  options.version = 8;
+  return file.toByteArray(options);
+}
+
 /** An axis-aligned triangle with its right angle at `origin`, so an assertion reads one vertex. */
 function triangle(rhino: Rhino, origin: readonly [number, number, number], size: number) {
   const mesh = new rhino.Mesh();
-  const vertices = mesh.vertices();
-  vertices.addPoint3d(origin[0], origin[1], origin[2]);
-  vertices.addPoint3d(origin[0] + size, origin[1], origin[2]);
-  vertices.addPoint3d(origin[0] + size, origin[1] + size, origin[2]);
-  mesh.faces().addTriFace(0, 1, 2);
+  const vertices = mesh.vertices;
+  vertices.add(origin[0], origin[1], origin[2]);
+  vertices.add(origin[0] + size, origin[1], origin[2]);
+  vertices.add(origin[0] + size, origin[1] + size, origin[2]);
+  mesh.faces.addFace(0, 1, 2);
   return mesh;
 }
 
@@ -51,12 +58,13 @@ function triangle(rhino: Rhino, origin: readonly [number, number, number], size:
 export async function craftRhino3dm(): Promise<Uint8Array> {
   const rhino = await rhino3dm();
   const file = new rhino.File3dm();
-  file.settings().modelUnitSystem = rhino.UnitSystem.Millimeters;
+  file.settings.modelUnitSystem = rhino.UnitSystem.Millimeters;
 
   const layer = new rhino.Layer();
   layer.name = 'Walls';
   layer.color = { r: 255, g: 0, b: 0, a: 255 };
-  const layerIndex = file.layers().add(layer);
+  file.layers.add(layer);
+  const layerIndex = file.layers.count - 1;
 
   const wall = new rhino.ObjectAttributes();
   wall.layerIndex = layerIndex;
@@ -70,15 +78,15 @@ export async function craftRhino3dm(): Promise<Uint8Array> {
     ['Pset_WallCommon::IsExternal', 'TRUE'],
     ['Comment', 'left as written'],
   ]) wall.setUserString(key, value);
-  file.objects().addMesh(triangle(rhino, CRAFTED_VERTEX_MM, 100), wall);
+  file.objects.addMesh(triangle(rhino, CRAFTED_VERTEX_MM, 100), wall);
 
   const byLayer = new rhino.ObjectAttributes();
   byLayer.layerIndex = layerIndex;
   byLayer.name = 'Bracket';
   byLayer.colorSource = rhino.ObjectColorSource.ColorFromLayer;
-  file.objects().addMesh(triangle(rhino, [0, 0, 0], 100), byLayer);
+  file.objects.addMesh(triangle(rhino, [0, 0, 0], 100), byLayer);
 
-  return file.toByteArray();
+  return rhino8Bytes(rhino, file);
 }
 
 /** The storey GlobalId and elevation the stamped crafted file states. */
@@ -109,7 +117,7 @@ async function craftLayeredRhino3dm(
 ): Promise<Uint8Array> {
   const rhino = await rhino3dm();
   const file = new rhino.File3dm();
-  file.settings().modelUnitSystem = rhino.UnitSystem.Meters;
+  file.settings.modelUnitSystem = rhino.UnitSystem.Meters;
 
   const indexOf = new Map<string, number>();
   const idOf = new Map<string, string>();
@@ -117,12 +125,13 @@ async function craftLayeredRhino3dm(
     const layer = new rhino.Layer();
     layer.name = spec.name;
     layer.color = { r: 0, g: 0, b: 0, a: 255 };
-    layer.visible = spec.visible ?? true;
+    layer.isVisible = spec.visible ?? true;
     if (spec.parent !== undefined) layer.parentLayerId = idOf.get(spec.parent)!;
     for (const [key, value] of spec.userStrings ?? []) layer.setUserString(key, value);
-    const index = file.layers().add(layer);
+    file.layers.add(layer);
+    const index = file.layers.count - 1;
     indexOf.set(spec.name, index);
-    idOf.set(spec.name, file.layers().get(index).id);
+    idOf.set(spec.name, file.layers.get(index).id);
   }
 
   for (const [at, spec] of objects.entries()) {
@@ -131,10 +140,10 @@ async function craftLayeredRhino3dm(
     attributes.name = spec.name;
     if (spec.hidden) attributes.visible = false;
     for (const [key, value] of spec.userStrings ?? []) attributes.setUserString(key, value);
-    file.objects().addMesh(triangle(rhino, [at, 0, 0], 1), attributes);
+    file.objects.addMesh(triangle(rhino, [at, 0, 0], 1), attributes);
   }
 
-  return file.toByteArray();
+  return rhino8Bytes(rhino, file);
 }
 
 /**
@@ -344,13 +353,12 @@ export function craftRhinoStoreyObjectAboveItsLayer(): Promise<Uint8Array> {
 export async function craftRhinoPartlyHidden(): Promise<Uint8Array> {
   const rhino = await rhino3dm();
   const file = new rhino.File3dm();
-  file.settings().modelUnitSystem = rhino.UnitSystem.Meters;
+  file.settings.modelUnitSystem = rhino.UnitSystem.Meters;
   const layer = new rhino.Layer();
   layer.name = 'Model';
-  file.layers().add(layer);
-  const group = new rhino.Group();
-  group.name = CRAFTED_GLOBAL_ID;
-  file.groups().add(group);
+  file.layers.add(layer);
+  const groups = file.allGroups;
+  groups.get(groups.addGroup()).name = CRAFTED_GLOBAL_ID;
 
   const attributes = (name: string, hidden: boolean, part: boolean) => {
     const a = new rhino.ObjectAttributes();
@@ -363,13 +371,13 @@ export async function craftRhinoPartlyHidden(): Promise<Uint8Array> {
     }
     return a;
   };
-  file.objects().addMesh(triangle(rhino, [0, 0, 0], 1), attributes('Shown part', false, true));
-  file.objects().addMesh(triangle(rhino, [2, 0, 0], 1), attributes('Hidden part', true, true));
+  file.objects.addMesh(triangle(rhino, [0, 0, 0], 1), attributes('Shown part', false, true));
+  file.objects.addMesh(triangle(rhino, [2, 0, 0], 1), attributes('Hidden part', true, true));
   const cloud = new rhino.PointCloud();
-  cloud.add([5, 0, 0]);
-  file.objects().addPointCloud(cloud, attributes('Hidden cloud', true, true));
-  file.objects().addMesh(triangle(rhino, [8, 0, 0], 1), attributes('Hidden alone', true, false));
-  return file.toByteArray();
+  cloud.add({ X: 5, Y: 0, Z: 0 });
+  file.objects.addPointCloud(cloud, attributes('Hidden cloud', true, true));
+  file.objects.addMesh(triangle(rhino, [8, 0, 0], 1), attributes('Hidden alone', true, false));
+  return rhino8Bytes(rhino, file);
 }
 
 /** One part of `craftRhinoMergedParts`: what it is, whether its layer is off, whether it is hidden on its own. */
@@ -383,16 +391,15 @@ export interface CraftedPart { name: string; kind: 'mesh' | 'curve' | 'cloud'; l
 export async function craftRhinoMergedParts(parts: CraftedPart[], alone?: CraftedPart): Promise<Uint8Array> {
   const rhino = await rhino3dm();
   const file = new rhino.File3dm();
-  file.settings().modelUnitSystem = rhino.UnitSystem.Meters;
+  file.settings.modelUnitSystem = rhino.UnitSystem.Meters;
   for (const [name, visible] of [['On', true], ['Off', false]] as const) {
     const layer = new rhino.Layer();
     layer.name = name;
-    layer.visible = visible;
-    file.layers().add(layer);
+    layer.isVisible = visible;
+    file.layers.add(layer);
   }
-  const group = new rhino.Group();
-  group.name = CRAFTED_GLOBAL_ID;
-  file.groups().add(group);
+  const groups = file.allGroups;
+  groups.get(groups.addGroup()).name = CRAFTED_GLOBAL_ID;
 
   const add = (part: CraftedPart, x: number, merged: boolean) => {
     const a = new rhino.ObjectAttributes();
@@ -403,17 +410,17 @@ export async function craftRhinoMergedParts(parts: CraftedPart[], alone?: Crafte
       a.addToGroup(0);
       a.setUserString('IFC::GlobalId', CRAFTED_GLOBAL_ID);
     }
-    if (part.kind === 'mesh') file.objects().addMesh(triangle(rhino, [x, 0, 0], 1), a);
-    else if (part.kind === 'curve') file.objects().addPolyline([[x, 0, 0], [x + 1, 0, 0]], a);
+    if (part.kind === 'mesh') file.objects.addMesh(triangle(rhino, [x, 0, 0], 1), a);
+    else if (part.kind === 'curve') file.objects.addPolyline([{ X: x, Y: 0, Z: 0 }, { X: x + 1, Y: 0, Z: 0 }], a);
     else {
       const cloud = new rhino.PointCloud();
-      cloud.add([x, 0, 0]);
-      file.objects().addPointCloud(cloud, a);
+      cloud.add({ X: x, Y: 0, Z: 0 });
+      file.objects.addPointCloud(cloud, a);
     }
   };
   parts.forEach((part, i) => add(part, 2 * i, true));
   if (alone) add(alone, 2 * parts.length, false);
-  return file.toByteArray();
+  return rhino8Bytes(rhino, file);
 }
 
 /**

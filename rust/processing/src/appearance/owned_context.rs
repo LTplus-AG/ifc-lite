@@ -26,8 +26,13 @@ pub(super) struct Styles {
 
 impl From<ResolvedPrepass> for Styles {
     fn from(value: ResolvedPrepass) -> Self {
+        // Single-colour IfcIndexedColourMaps never split a body, so their RGB
+        // and Opacity reach a mesh only through the style index, as in every
+        // load pipeline; styled items keep precedence (#913, #14048).
+        let mut geometry_style_index = value.geometry_style_index;
+        crate::prepass::merge_indexed_colours(&mut geometry_style_index, &value.indexed_colour_index);
         Self {
-            geometry_style_index: Arc::new(value.geometry_style_index),
+            geometry_style_index: Arc::new(geometry_style_index),
             indexed_colour_full: Arc::new(value.indexed_colour_full),
             element_material_colors: Arc::new(value.element_material_colors),
             void_index: Arc::new(value.void_index),

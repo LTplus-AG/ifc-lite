@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "perf_probe skipped a missing fixture named on the command line and exited 0. (#14048)",
+  "key": "rust/processing/examples/perf_probe/summary.rs",
+  "mutation": "tests/evidence/b229-perf-probe-missing-fixture/behaviour.oracle.patch",
+  "test": "rust/processing/tests/perf_probe_cli.rs"
+}

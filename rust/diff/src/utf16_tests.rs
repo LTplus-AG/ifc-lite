@@ -21,8 +21,10 @@ fn stable_hash_matches_v8_on_ascii() {
 #[test]
 fn stable_hash_consumes_utf16_code_units_not_utf8_bytes() {
     // An astral character is two code units in JS and four bytes in UTF-8, so
-    // a byte-wise FNV would disagree here. This pins the UTF-16 reading.
-    assert_eq!(stable_hash("\u{1F600}"), stable_hash("\u{1F600}"));
+    // a byte-wise FNV would disagree here. This pins the UTF-16 reading:
+    //   node -e 'let h=0xcbf29ce484222325n;const s="\u{1F600}";for(let i=0;i<s.length;i++)h=(h^BigInt(s.charCodeAt(i)))*0x100000001b3n&0xffffffffffffffffn;console.log(h.toString(16))'
+    // UTF-8 bytes would give feff073875020288, one scalar value b115bd4c88e32ddf.
+    assert_eq!(stable_hash("\u{1F600}"), "e5e45a0a241b88d8");
     assert_ne!(stable_hash("\u{1F600}"), stable_hash("\u{E000}\u{E000}"));
 }
 

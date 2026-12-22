@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { appearanceSelectClass } from './AppearanceSourceFields.js';
 import type { AppearanceDraftSettings } from './types.js';
 import { useTranslation } from '@/i18n';
@@ -68,8 +69,8 @@ export function AppearanceMappingFields({ settings: s, onChange, disabled, onInv
         {(box || calibrated) && field('offsetW', calibrated ? t('appearance.mapping.pointAZ') : t('appearance.mapping.offsetZm'))}
       </div>
       {!calibrated && <div className="mt-3 flex gap-4 text-2xs">
-        <label className="flex items-center gap-1.5"><input type="checkbox" checked={s.repeatS} onChange={event => onChange({ repeatS: event.target.checked })} />{t('appearance.mapping.tileU')}</label>
-        <label className="flex items-center gap-1.5"><input type="checkbox" checked={s.repeatT} onChange={event => onChange({ repeatT: event.target.checked })} />{t('appearance.mapping.tileV')}</label>
+        <label className="flex items-center gap-1.5"><Checkbox checked={s.repeatS} onCheckedChange={checked => onChange({ repeatS: checked })} />{t('appearance.mapping.tileU')}</label>
+        <label className="flex items-center gap-1.5"><Checkbox checked={s.repeatT} onCheckedChange={checked => onChange({ repeatT: checked })} />{t('appearance.mapping.tileV')}</label>
       </div>}
     </details>
   </fieldset>;

@@ -12,6 +12,8 @@ import { RotateCcw } from 'lucide-react';
 import { ACTIVE_BORDERED_STATE_CLASS } from '@/components/ui/active-state';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PlainButton } from '@/components/ui/plain-button';
+import { ColorInput } from '@/components/ui/color-input';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import type { RGBA, TaskPaletteKey } from './schedule-animator';
@@ -71,10 +73,9 @@ export interface StyleTileProps {
 
 export function StyleTile({ icon, label, description, active, onSelect }: StyleTileProps) {
   return (
-    <button
-      type="button"
+    <PlainButton
       onClick={onSelect}
-      className={cn('flex flex-col gap-0.5 rounded-md border p-2 text-left transition-colors', active ? ACTIVE_BORDERED_STATE_CLASS : 'border-input hover:bg-muted/40')}
+      className={cn('flex flex-col gap-0.5 rounded-md border p-2 text-left', active ? ACTIVE_BORDERED_STATE_CLASS : 'border-input hover:bg-muted/40')}
       aria-pressed={active}
     >
       <span className="flex items-center gap-1.5">
@@ -82,7 +83,7 @@ export function StyleTile({ icon, label, description, active, onSelect }: StyleT
         <span className="text-xs font-medium">{label}</span>
       </span>
       <span className="text-2xs text-muted-foreground">{description}</span>
-    </button>
+    </PlainButton>
   );
 }
 
@@ -142,14 +143,13 @@ export function PaletteRow({ label, colorKey, rgba, onChange, onResetEntry, isDe
       {!isDefault && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <button
-              type="button"
+            <PlainButton
               onClick={() => onResetEntry(colorKey)}
               className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
               aria-label={t('schedule.animation.resetEntryAriaLabel', { label })}
             >
               <RotateCcw className="h-3 w-3" />
-            </button>
+            </PlainButton>
           </TooltipTrigger>
           <TooltipContent>{t('schedule.animation.resetToDefault')}</TooltipContent>
         </Tooltip>
@@ -175,9 +175,9 @@ export interface PaletteSwatchProps {
 export function PaletteSwatch({ colorKey, rgba, onChange }: PaletteSwatchProps) {
   const { t } = useTranslation();
   return (
-    <label
+    <div
       className={cn(
-        'relative h-5 w-5 rounded border-2 border-border shrink-0 cursor-pointer overflow-hidden',
+        'relative h-5 w-5 rounded shrink-0 cursor-pointer overflow-hidden',
         'hover:ring-2 hover:ring-primary/50 focus-within:ring-2 focus-within:ring-primary/60',
         'transition-shadow',
       )}
@@ -188,20 +188,20 @@ export function PaletteSwatch({ colorKey, rgba, onChange }: PaletteSwatchProps) 
         backgroundSize: '6px 6px',
         backgroundPosition: '0 0, 0 3px, 3px -3px, -3px 0px',
       }}
-      title={t('schedule.animation.swatchTitle', { colorKey })}
-      aria-label={t('schedule.animation.swatchAriaLabel', { colorKey })}
     >
+      {/* The border sits on this layer so the input above covers all 20 px, edge included. */}
       <span
-        className="absolute inset-0 rounded-sm"
+        className="absolute inset-0 rounded border-2 border-border"
         style={{ backgroundColor: rgbaToCss(rgba) }}
         aria-hidden
       />
-      <input
-        type="color"
+      <ColorInput
+        title={t('schedule.animation.swatchTitle', { colorKey })}
+        aria-label={t('schedule.animation.swatchAriaLabel', { colorKey })}
         value={rgbaToHex(rgba)}
         onChange={(e) => onChange(colorKey, e.target.value)}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        className="absolute inset-0 size-full opacity-0"
       />
-    </label>
+    </div>
   );
 }

@@ -31,7 +31,7 @@ pub(crate) fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnume
     }
     if let Some(unit) = prop.unit.as_deref().filter(|u| !u.is_empty()) {
         let preferred = normalize_map_unit_name(unit);
-        let requested = find_length_unit_reference(&preferred, pass.src, &|id| pass.is_deleted(id))?;
+        let requested = find_length_unit_reference(&preferred, pass)?;
         if source.unit_ref != Some(requested) || !pass.will_be_emitted(requested) || pass.skip.contains(&requested) {
             return None;
         }

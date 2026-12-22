@@ -47,16 +47,21 @@ export function entityOwnership(
   };
 }
 
-/** The session's own `IfcRelAggregates` edges, and the parsed rows they replace. */
-interface OverlayAggregates {
-  store: IfcDataStore;
-  revision: number;
+interface OverlayEdges {
   forward: Map<number, number[]>;
   inverse: Map<number, number[]>;
+}
+
+/** The session's own `IfcRelAggregates` and containment edges, and the parsed rows they replace. */
+interface OverlayRelations {
+  store: IfcDataStore;
+  revision: number;
+  aggregates: OverlayEdges;
+  containment: OverlayEdges;
   supersededSourceIds: ReadonlySet<number>;
 }
 
-const overlayAggregatesByView = new WeakMap<MutablePropertyView, OverlayAggregates>();
+const overlayRelationsByView = new WeakMap<MutablePropertyView, OverlayRelations>();
 
 function pushEdge(edges: Map<number, number[]>, from: number, to: number): void {
   const targets = edges.get(from);
@@ -65,25 +70,42 @@ function pushEdge(edges: Map<number, number[]>, from: number, to: number): void 
 }
 
 /** One resolve per overlay revision: the trees ask once per row, and resolving walks the whole overlay. */
-function overlayAggregatesOf(store: IfcDataStore, view: MutablePropertyView): OverlayAggregates {
+function overlayRelationsOf(store: IfcDataStore, view: MutablePropertyView): OverlayRelations {
   const revision = view.getMutationRevision();
-  const known = overlayAggregatesByView.get(view);
+  const known = overlayRelationsByView.get(view);
   if (known?.store === store && known.revision === revision) return known;
   const overlay = effectiveMutationRelationships(store, view);
-  const forward = new Map<number, number[]>();
-  const inverse = new Map<number, number[]>();
+  const aggregates: OverlayEdges = { forward: new Map(), inverse: new Map() };
+  const containment: OverlayEdges = { forward: new Map(), inverse: new Map() };
   for (const relation of overlay.relationships) {
-    if (relation.relationshipType.toUpperCase() !== 'IFCRELAGGREGATES') continue;
+    const type = relation.relationshipType.toUpperCase();
+    const edges = type === 'IFCRELAGGREGATES' ? aggregates : type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE' ? containment : null;
+    if (!edges) continue;
     for (const parent of relation.relating) {
       for (const child of relation.related) {
-        pushEdge(forward, parent, child);
-        pushEdge(inverse, child, parent);
+        pushEdge(edges.forward, parent, child);
+        pushEdge(edges.inverse, child, parent);
       }
     }
   }
-  const resolved = { store, revision, forward, inverse, supersededSourceIds: overlay.supersededSourceIds };
-  overlayAggregatesByView.set(view, resolved);
+  const resolved = { store, revision, aggregates, containment, supersededSourceIds: overlay.supersededSourceIds };
+  overlayRelationsByView.set(view, resolved);
   return resolved;
+}
+
+/**
+ * Everything in the session that can change which entity holds which: the
+ * folded edges, the parsed rows they replace, deletions, and the class of a
+ * created or retyped entity. Equal keys mean equal spatial structure (#14428).
+ */
+export function spatialEditKey(store: IfcDataStore, view: MutablePropertyView): string {
+  const { aggregates, containment, supersededSourceIds } = overlayRelationsOf(store, view);
+  return JSON.stringify([
+    [...aggregates.forward], [...aggregates.inverse], [...containment.forward], [...containment.inverse],
+    [...supersededSourceIds], [...view.getTombstones()],
+    [...view.getTypeMutations()].map(([id, { newType }]) => [id, newType]),
+    Array.from(view.readNewEntityKinds(), ({ expressId, type }) => [expressId, type]),
+  ]);
 }
 
 /**
@@ -91,7 +113,8 @@ function overlayAggregatesOf(store: IfcDataStore, view: MutablePropertyView): Ov
  * retained, missing and deleted endpoints excluded, and an aggregate written
  * this session counts. The parsed graph never receives authored edges, so a
  * curtain wall, whose meshes all sit on its overlay-aggregated parts, otherwise
- * reads as a shapeless element (#9026).
+ * reads as a shapeless element (#9026). Containment edges are folded the same
+ * way: a room can hang off its storey by containment alone (#1075, #14240).
  */
 export function ownedAggregationRelationships(
   store: IfcDataStore | null | undefined,
@@ -104,17 +127,19 @@ export function ownedAggregationRelationships(
   return {
     getRelated(id, type, direction) {
       if (!owns(id)) return [];
-      if (type !== RelationshipType.Aggregates || !view?.hasPendingChanges()) {
+      const folded = type === RelationshipType.Aggregates ? 'aggregates'
+        : type === RelationshipType.ContainsElements ? 'containment' : null;
+      if (!folded || !view?.hasPendingChanges()) {
         return relationships.getRelated(id, type, direction).filter(owns);
       }
-      const overlay = overlayAggregatesOf(store, view);
+      const overlay = overlayRelationsOf(store, view);
       const superseded = (relationshipId: number) =>
         view.isDeleted(relationshipId) || overlay.supersededSourceIds.has(relationshipId);
       const source = (direction === 'forward' ? relationships.forward : relationships.inverse)
         .getEdges(id, type)
         .filter((edge) => edgeSurvives(edge, superseded))
         .map((edge) => edge.target);
-      const authored = (direction === 'forward' ? overlay.forward : overlay.inverse).get(id) ?? [];
+      const authored = overlay[folded][direction].get(id) ?? [];
       return [...new Set([...source, ...authored])].filter(owns);
     },
   };

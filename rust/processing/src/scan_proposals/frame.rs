@@ -38,6 +38,10 @@ pub(crate) struct Similarity {
 }
 
 const ORTHONORMAL_TOLERANCE: f64 = 1e-6;
+/// Uniform scales outside this range are not unit conversions; beyond it
+/// areas (`s^2`) of ordinary detections overflow.
+const MIN_SCALE: f64 = 1e-6;
+const MAX_SCALE: f64 = 1e6;
 
 impl Similarity {
     /// From a row-major 4x4 matrix.
@@ -56,6 +60,9 @@ impl Similarity {
             return fail("must not reflect or collapse space");
         }
         let s = det.cbrt();
+        if !(MIN_SCALE..=MAX_SCALE).contains(&s) {
+            return fail("scale must lie within 1e-6..=1e6");
+        }
         let rotation = linear.map(|row| row.map(|v| v / s));
         for a in 0..3 {
             for b in 0..3 {
@@ -148,39 +155,70 @@ pub(crate) struct Detections {
     pub tubes: Vec<Tube>,
 }
 
-/// Move every plane and cylinder of `report` into the model frame.
-pub(crate) fn to_model(report: &ScanSegmentationReport, t: &Similarity) -> Detections {
+fn finite(points: &[V3], scalars: &[f64]) -> bool {
+    points.iter().flatten().chain(scalars).all(|v| v.is_finite())
+}
+
+/// Move every plane and cylinder of `report` into the model frame. The
+/// report crosses a public boundary (WASM JSON), so a detection that is not
+/// finite in the model frame, a zero normal or axis, a negative area, radius
+/// or rms, or an arc outside 0..=360 degrees is refused rather than poisoning
+/// every later stage with NaN.
+pub(crate) fn to_model(report: &ScanSegmentationReport, t: &Similarity) -> Result<Detections, String> {
     let faces = report
         .planes
         .iter()
         .enumerate()
-        .map(|(index, p)| Face {
-            index: index as u32,
-            normal: unit(t.direction(p.normal)),
-            centroid: t.point(p.centroid),
-            corners: p.extent.corners.map(|c| t.point(c)),
-            area: p.area_square_metres * t.scale * t.scale,
-            rms: p.rms_metres * t.scale,
-            inlier_points: p.inlier_points,
-            inlier_voxels: p.inlier_voxels,
-            scanner_facing: p.normal_source == NormalSource::Scanner,
+        .map(|(index, p)| {
+            let normal = ifc_lite_geometry::math::v3::normalize(t.direction(p.normal), 1e-12);
+            let face = Face {
+                index: index as u32,
+                normal: normal.unwrap_or([0.; 3]),
+                centroid: t.point(p.centroid),
+                corners: p.extent.corners.map(|c| t.point(c)),
+                area: p.area_square_metres * t.scale * t.scale,
+                rms: p.rms_metres * t.scale,
+                inlier_points: p.inlier_points,
+                inlier_voxels: p.inlier_voxels,
+                scanner_facing: p.normal_source == NormalSource::Scanner,
+            };
+            let ok = normal.is_some()
+                && finite(&[face.centroid, face.corners[0], face.corners[1], face.corners[2], face.corners[3]], &[face.area, face.rms])
+                && face.area >= 0.
+                && face.rms >= 0.;
+            ok.then_some(face).ok_or_else(|| {
+                format!("Scan proposal plane {index} must be finite in the model frame, with a non-zero normal and non-negative area and rms")
+            })
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let tubes = report
         .cylinders
         .iter()
         .enumerate()
-        .map(|(index, c)| Tube {
-            index: index as u32,
-            start: t.point(c.axis_start),
-            end: t.point(c.axis_end),
-            radius: c.radius * t.scale,
-            faces: c.faceted.as_ref().map(|f| f.faces),
-            arc_degrees: c.arc_degrees,
-            rms: c.rms_metres * t.scale,
-            inlier_points: c.inlier_points,
-            inlier_voxels: c.inlier_voxels,
+        .map(|(index, c)| {
+            let tube = Tube {
+                index: index as u32,
+                start: t.point(c.axis_start),
+                end: t.point(c.axis_end),
+                radius: c.radius * t.scale,
+                faces: c.faceted.as_ref().map(|f| f.faces),
+                arc_degrees: c.arc_degrees,
+                rms: c.rms_metres * t.scale,
+                inlier_points: c.inlier_points,
+                inlier_voxels: c.inlier_voxels,
+            };
+            let ok = finite(&[tube.start, tube.end], &[tube.radius, tube.rms, tube.arc_degrees])
+                && ifc_lite_geometry::math::v3::normalize(sub(tube.end, tube.start), 1e-12).is_some()
+                && tube.radius > 0.
+                && tube.rms >= 0.
+                && (0. ..=360.).contains(&tube.arc_degrees);
+            ok.then_some(tube).ok_or_else(|| {
+                format!(
+                    "Scan proposal cylinder {index} must be finite in the model frame, with a non-zero axis, a positive radius, \
+                     a non-negative rms and an arc within 0..=360 degrees"
+                )
+            })
         })
-        .collect();
-    Detections { faces, tubes }
+        .collect::<Result<_, _>>()?;
+    Ok(Detections { faces, tubes })
 }

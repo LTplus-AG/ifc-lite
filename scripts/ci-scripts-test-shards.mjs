@@ -10,11 +10,15 @@
  *
  *   node scripts/ci-scripts-test-shards.mjs --shard=<1|2> --of=<2> [--test-reporter[-destination]=...] <files...>
  *
- * Shard 1 is a PINNED list of the heaviest files by measured time (run
- * 43115735242); shard 2 is EVERYTHING ELSE, so a test file added tomorrow runs
- * on shard 2 without anyone editing this file, and every file in the list runs
- * on exactly one shard. A pinned list rather than a duration manifest such as
- * viewer-test-shards.mjs's: at two shards the pins are the whole plan.
+ * Shard 1 is a PINNED list by measured time (runs 50662748968, 50671048486,
+ * 50682205371, 50733248532, 50747980692): `check-ci-path-coverage.test.mjs`
+ * (the single dominant file, ~490s uncontended / ~672s under shard-2
+ * contention) plus the two `DIST_WRITERS` (~59s + ~11s, parallel in CI via
+ * `IFCLITE_USE_PREBUILT_DIST=1`). Shard 2 is EVERYTHING ELSE, so a test file
+ * added tomorrow runs on shard 2 without anyone editing this file, and every
+ * file in the list runs on exactly one shard. A pinned list rather than a
+ * duration manifest such as viewer-test-shards.mjs's: at two shards the pins
+ * are the whole plan.
  *
  * Refuses a shard count other than SHARD_COUNT (the matrix changed without
  * this file), a shard that would run nothing, duplicates, and any flag that
@@ -38,10 +42,9 @@ const DIST_WRITERS = Object.freeze([
 
 /** Shard 1's files. Re-measure and re-pin when shard 1 stops being the heavier half. */
 export const PINNED = Object.freeze([
-  'scripts/check-unused-locals-baseline.test.mjs',
+  'scripts/check-ci-path-coverage.test.mjs',
   'scripts/docs/build-api-reference.test.mjs',
   'scripts/check-codegen-sync.test.mjs',
-  'scripts/check-packed-workflows.test.mjs',
 ]);
 
 export class ShardError extends Error {}

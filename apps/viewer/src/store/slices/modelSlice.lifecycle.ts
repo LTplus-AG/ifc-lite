@@ -16,6 +16,26 @@ import { releaseAllModelSessions, releaseRemovedModelSession } from './modelSlic
 
 type ModelSliceSet = (partial: Partial<ViewerState> | ((state: ViewerState) => Partial<ViewerState>)) => void;
 
+function modelHasMutationFootprint(state: Partial<ViewerState>, modelId: string): boolean {
+  const prefix = `${modelId}:`;
+  const hasPrefixedKey = (map?: ReadonlyMap<string, unknown>) => {
+    if (!map) return false;
+    for (const key of map.keys()) if (key.startsWith(prefix)) return true;
+    return false;
+  };
+  return Boolean(
+    state.dirtyModels?.has(modelId)
+    || state.georefMutations?.has(modelId)
+    || state.storeEditors?.has(modelId)
+    || (state.undoStacks?.get(modelId)?.length ?? 0) > 0
+    || (state.redoStacks?.get(modelId)?.length ?? 0) > 0
+    || state.scheduleSourceModelId === modelId
+    || (state.mutationViews?.get(modelId)?.getMutations().length ?? 0) > 0
+    || hasPrefixedKey(state.removedNewEntities)
+    || hasPrefixedKey(state.removedMeshes),
+  );
+}
+
 export function removeModelFromState(get: () => ViewerState, set: ModelSliceSet, modelId: string): void {
   // A removal that removes nothing must do nothing. `syncSourceModel` and the
   // collab room teardown can both re-enter with an id that has already gone,
@@ -34,8 +54,14 @@ export function removeModelFromState(get: () => ViewerState, set: ModelSliceSet,
   // now-empty view entry so the count stops iterating it. Both are existing,
   // separately-tested actions on the mutation slice (cross-slice via get()).
   // Typed as Partial<ViewerState> so isolated-slice tests still find optional fields safely.
+  // Read-only site-context layers with no mutation footprint skip clearMutations so
+  // removing or replacing visual context does not spuriously bump mutationVersion
+  // and falsely mark an active unsaved Solar study stale.
   const cross: Partial<ViewerState> = get();
-  cross.clearMutations?.(modelId);
+  const isSiteContext = cross.siteContextModels?.has(modelId) ?? false;
+  if (!isSiteContext || modelHasMutationFootprint(cross, modelId)) {
+    cross.clearMutations?.(modelId);
+  }
   cross.clearMutationView?.(modelId); clearModelLayouts(modelId); // the Room tool's filed layouts (wasm plates)
   // Drop the model's cloud-source provenance tag (sourcesSlice) so the
   // sources UI stops offering "Sync from source" for a model that no

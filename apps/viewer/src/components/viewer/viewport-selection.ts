@@ -45,10 +45,12 @@ export function toggleGlobalIdInSelection(globalId: number): void {
   const entityRef = resolveEntityRef(globalId);
   const state = useViewerStore.getState();
   // The first multi-select click keeps the existing single selection.
-  if (state.selectedEntitiesSet.size === 0 && state.selectedEntity) {
+  // Skip after a deselect (`selectPickedGlobalId(null)` or `clearSelection()`),
+  // which nulls `selectedEntityId` while intentionally keeping `selectedEntity`.
+  if (state.selectedEntitiesSet.size === 0 && state.selectedEntityId !== null && state.selectedEntity) {
     state.addEntityToSelection(state.selectedEntity);
     // Seed the global-id set too, so the renderer highlights both.
-    if (state.selectedEntityId !== null) state.toggleSelection(state.selectedEntityId);
+    state.addToSelection(state.selectedEntityId);
   }
   state.toggleEntitySelection(entityRef);
   state.toggleSelection(globalId);

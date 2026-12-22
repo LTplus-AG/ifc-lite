@@ -16,7 +16,8 @@ import type { EntityState } from '../src/merge-model.js';
 const SEED = 20260724;
 
 describe('buildBaseModel', () => {
-  /** Bounds of an entity's single mesh (the base model never cuts or multi-meshes). */
+  /** Bounds of an entity's single mesh (the base model never cuts or
+   *  multi-meshes). */
   const boundsOf = (entity: EntityState): Aabb => aabbFromMesh([...entity.meshes.values()][0]!);
 
   it('lays out 2 storeys x 12 grid elements, every other one hosting an opening strictly inside it (B4.2; pinned for the #13375 workload move)', () => {
@@ -24,8 +25,8 @@ describe('buildBaseModel', () => {
     expect(base.storeyIds).toEqual(['S0', 'S1']);
 
     const entities = [...base.entities.entries()];
-    // One mesh each, which keeps merge-model.ts's multi-mesh host rule (and so
-    // the published B4.2 numbers) out of the battery's reach.
+    // One mesh each, which keeps merge-model-footprint.ts's multi-mesh host
+    // rule (and so the published B4.2 numbers) out of the battery's reach.
     for (const [, entity] of entities) expect(entity.meshes.size).toBe(1);
     const gridElements = entities.filter(([, e]) => e.hostId === undefined);
     const openings = entities.filter(([, e]) => e.hostId !== undefined);

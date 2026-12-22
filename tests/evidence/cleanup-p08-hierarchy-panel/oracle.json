@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "The #13380 HierarchyPanel extraction must keep toggling model visibility in useHierarchyActions when clicking a model row's visibility button.",
-  "key": "apps/viewer/src/components/viewer/hierarchy/useHierarchyActions.ts",
-  "mutation": "tests/evidence/cleanup-p08-hierarchy-panel/skip-model-visibility-toggle.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/HierarchyPanel.actions.test.tsx"
-}

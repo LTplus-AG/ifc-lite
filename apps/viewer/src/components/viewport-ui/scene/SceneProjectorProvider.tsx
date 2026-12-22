@@ -18,6 +18,14 @@ import { RendererProjectorSource } from './renderer-source';
 /** Exported for tests that need to drive a `SceneProjector` directly (a fake source, no real renderer). Production code should use `useSceneProjector`. */
 export const SceneProjectorContext = createContext<SceneProjector | null>(null);
 
+/** Live mounted projectors — woken on programmatic camera commands (Fit all, Home, ViewCube) without adding a perpetual rAF loop. */
+const mountedProjectors = new Set<SceneProjector>();
+
+/** Wake every mounted `SceneProjector` after a programmatic camera move or tween starts. */
+export function wakeSceneProjectors(): void {
+  mountedProjectors.forEach((projector) => projector.wake());
+}
+
 /** Pointer/wheel event types that can mean "the camera might start moving". */
 const WAKE_EVENTS = ['pointerdown', 'pointermove', 'wheel', 'pointerup'] as const;
 
@@ -53,7 +61,9 @@ export function SceneProjectorProvider({ containerRef, children }: SceneProjecto
   }
 
   useEffect(() => {
+    mountedProjectors.add(projector);
     return () => {
+      mountedProjectors.delete(projector);
       cleanupListenersRef.current?.();
       cleanupListenersRef.current = null;
       projector.stop();

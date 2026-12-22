@@ -66,7 +66,11 @@ pub fn parse_module(bytes: &[u8]) -> Result<ParsedSections<'_>, String> {
                 for imp in reader.into_imports() {
                     let imp = imp.map_err(|e| e.to_string())?;
                     match imp.ty {
-                        wasmparser::TypeRef::Func(_) => parsed.imported_func_count += 1,
+                        // An exact import still takes a function index, so the
+                        // `charge` helper must be placed after it too.
+                        wasmparser::TypeRef::Func(_) | wasmparser::TypeRef::FuncExact(_) => {
+                            parsed.imported_func_count += 1
+                        }
                         wasmparser::TypeRef::Global(_) => parsed.imported_global_count += 1,
                         wasmparser::TypeRef::Table(t) => parsed.table_elem_types.push(t.element_type),
                         _ => {}

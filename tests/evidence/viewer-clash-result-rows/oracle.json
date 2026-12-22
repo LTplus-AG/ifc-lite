@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "key": "apps/viewer/src/components/viewer/clash/ClashResultRows.tsx",
-  "mutation": "tests/evidence/viewer-clash-result-rows/expand-detail-row.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/ClashPanel.part1.test.tsx",
-  "why": "ClashResultRows extraction preserves expanding a clash row to inspect A/B elements and review controls; surgical mutation disconnects the expand button so the ClashPanel DOM witness observes the regression."
-}

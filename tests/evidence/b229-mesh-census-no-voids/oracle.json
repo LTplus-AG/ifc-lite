@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "mesh_census --no-voids used IgnoreAll, which still cuts every host in a model without windows or doors. (#14048)",
+  "key": "rust/processing/examples/mesh_census/cli.rs",
+  "mutation": "tests/evidence/b229-mesh-census-no-voids/behaviour.oracle.patch",
+  "test": "rust/processing/tests/mesh_census_cli.rs"
+}

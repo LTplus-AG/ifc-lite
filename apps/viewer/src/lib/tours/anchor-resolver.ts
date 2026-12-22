@@ -31,6 +31,12 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
+/** The anchor, unless it sits in a part its panel keeps mounted but hidden (the Script panel's two editors). */
+function shownAnchor(selector: string): HTMLElement | null {
+  const el = document.querySelector<HTMLElement>(selector);
+  return el?.closest('[hidden]') ? null : el;
+}
+
 /**
  * @param isCurrent Bail-out check: resolution is abandoned when the step it
  *   was started for is no longer the active one.
@@ -49,7 +55,7 @@ export async function resolveAnchor(
     const s = store.getState();
     const detached = s.floatingPanels.some((p) => p.id === step.panel)
       || s.poppedOutIds.includes(step.panel);
-    if (detached || !document.querySelector(selector)) {
+    if (detached || !shownAnchor(selector)) {
       s.showWorkspacePanel(step.panel, 'programmatic');
       redocked = detached;
     }
@@ -69,7 +75,7 @@ export async function resolveAnchor(
   const deadline = performance.now() + RESOLVE_TIMEOUT_MS;
   while (performance.now() < deadline) {
     if (!isCurrent()) return { el: null, redocked };
-    const el = document.querySelector<HTMLElement>(selector);
+    const el = shownAnchor(selector);
     if (el && el.isConnected) return { el, redocked };
     await nextFrame();
   }

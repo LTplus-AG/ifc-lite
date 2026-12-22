@@ -77,27 +77,15 @@
  * that bound.
  *
  * ONE MORE EXCLUSION: every `IfcTypeObject` subtype (`IfcWallType`,
- * `IfcDoorStyle`, …) is skipped ENTIRELY, not just at its
- * `HasPropertySets` attribute. `HasPropertySets` — `SET [1:?] OF
- * IfcPropertySetDefinition` — already has a DEDICATED, tested owner:
- * `type-owned-psets.ts`'s `HAS_PROPERTY_SETS_SLOT` plus
- * `anonymize-scrub.ts`'s `keepPropertySets` option, which writes this exact
- * slot BEFORE `StepExporter` runs. `keepPropertySets: true`'s documented
- * contract is to preserve the ORIGINAL list verbatim, dangling ref and all
- * (`anonymize-scrub.test.ts`, "keeps the original HasPropertySets list").
- * A first version of this derivation tried excluding only the
- * `HasPropertySets` attribute by name — and still broke that contract,
- * because `IfcWallType` (through `IfcTypeProduct`) ALSO carries
- * `RepresentationMaps : SET [1:?] OF IfcRepresentationMap`, which
- * legitimately qualifies on its own. `narrowNonRelPositionalRefLists` reads
- * and rewrites a source line's slots as a whole (`readStepSlots` over every
- * parenthesised attribute), with no per-slot exemption mechanism — once a
- * line is in scope for ANY slot, EVERY slot on it is narrowed, including
- * `HasPropertySets`. So the only choice that actually keeps
- * `keepPropertySets`'s contract is to exclude the whole `IfcTypeObject`
- * family from this set, trading away narrowing's reach onto
- * `RepresentationMaps` (a pre-existing gap this change does not close,
- * not a regression) for correctness on the slot that already has an owner.
+ * `IfcDoorStyle`, …) is skipped here because `HasPropertySets` —
+ * `OPTIONAL SET [1:?] OF IfcPropertySetDefinition` at slot 5 — already has a
+ * DEDICATED canonical owner: `type-owned-psets.ts` (`HAS_PROPERTY_SETS_SLOT`
+ * and `narrowTypeOwnedPsetLine`, applied across `step-source-iteration.ts`,
+ * `step-property-sets.ts`, and `step-overlay-entities.ts`), alongside
+ * `anonymize-scrub.ts`'s `keepPropertySets` redaction. Keeping the whole
+ * `IfcTypeObject` family out of this syntactic sweep avoids running two
+ * separate rewriters on the same line (and keeps `RepresentationMaps` outside
+ * this change's scope).
  */
 import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from '@ifc-lite/parser';
 

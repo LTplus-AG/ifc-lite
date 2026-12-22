@@ -142,9 +142,17 @@ The read model preserves ordered `CostValues`, direct `CostQuantities`, shared
 references, and the original `IfcRelNests`/assignment relationship endpoints.
 Rates use only `IfcCostItem.CostQuantities`; product Qto values are never used as
 an implicit fallback. Direct quantities make the item's values unit costs even
-when `UnitBasis` is absent. IFC4 and IFC4X3 support exact-decimal arithmetic,
+when `UnitBasis` is absent. IFC4 and IFC4X3 support exact-decimal arithmetic
+(`ADD`, `SUBTRACT`, `MULTIPLY`, `DIVIDE`, plus `MODULO` in IFC4X3 only),
 currencies, compatible `UnitBasis` conversion, and named or `*` nested-category
-totals. Invalid quantities or incompatible dimensions produce diagnostics and
+totals. The [IFC4X3_ADD2 informal proposition for IfcAppliedValue](https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcAppliedValue.htm)
+requires two positive integer operands for `MODULO`. As a parser extension,
+a single operand passes through unchanged, longer lists fold left to right,
+and decimal or negative operands use truncated remainder with the dividend’s
+sign. Evaluation requires compatible units and currencies and diagnoses zero
+divisors (`DIVISION_BY_ZERO`) and sub-exponent underflow (`INVALID_NUMBER`).
+In IFC4, the parser withholds the result of `MODULO` and reports
+`UNSUPPORTED_APPLIED_VALUE`. Invalid quantities or incompatible dimensions produce diagnostics and
 withhold the total instead of returning a partial result. IFC2X3 cost metadata and legacy
 relationships remain inspectable, with an explicit partial-read diagnostic;
 IFC2X3 evaluation is intentionally unsupported.

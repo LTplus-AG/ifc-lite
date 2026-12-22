@@ -304,8 +304,19 @@ fn inside_radius(polygon: &Polygon, radius: f64) -> bool {
 }
 
 pub fn buildings(input: &Value) -> Result<Value, String> {
-    let mut input: Input = serde_json::from_value(input.clone())
-        .map_err(|e| format!("Invalid building input: {e}"))?;
+    serde_json::to_value(solve(input, true)?).map_err(|e| e.to_string())
+}
+
+/// Refuse surroundings that `buildings` cannot build, on the same path but
+/// without drawing. Its limit on drawn triangles is left out, and the comparisons
+/// with IFC roofs count only if the caller has the `footprints`. A saved study has
+/// none, so `buildings` can still refuse it with a message for a larger model.
+pub fn check(input: &Value) -> Result<Value, String> {
+    solve(input, false).map(|_| Value::Null)
+}
+
+fn solve(input: &Value, draw: bool) -> Result<Vec<Row>, String> {
+    let mut input = Input::deserialize(input).map_err(|e| format!("Invalid building input: {e}"))?;
     input.validate()?;
     let mut remaining = MAX_COMPARISONS;
     input.osm.expand_groups(&mut input.excluded, &mut input.overrides, &mut remaining)?;
@@ -346,7 +357,7 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
                 continue;
             }
             duplicate = false;
-            if !building.excluded && !polygon.excluded && !polygon.outline {
+            if draw && !building.excluded && !polygon.excluded && !polygon.outline {
                 roof.append(
                     &input,
                     polygon,
@@ -356,6 +367,9 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
                     &mut values,
                 )?;
             }
+        }
+        if !draw {
+            continue;
         }
         rows.push(Row {
             name: building
@@ -371,7 +385,7 @@ pub fn buildings(input: &Value) -> Result<Value, String> {
             triangles,
         });
     }
-    serde_json::to_value(rows).map_err(|e| e.to_string())
+    Ok(rows)
 }
 
 #[cfg(test)]

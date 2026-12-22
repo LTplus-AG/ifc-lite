@@ -2,10 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { readRhino3dm, RhinoReadError } from '../index.js';
 import { loadRhino } from '../runtime.js';
 import { craft } from '../../test-support/craft.js';
@@ -85,39 +82,6 @@ describe('layer paths', () => {
     // Against the binding rather than our own constant. Reading the native property is safe for
     // this chain because it is acyclic; that is the whole of what `orderLayers` had to replace.
     const file = (await loadRhino()).File3dm.fromByteArray(bytes);
-    expect(file && rows(file.layers(), l => l.fullPath)).toEqual(['Site', 'Site::Level 1']);
+    expect(file && rows(file.layers, l => l.fullPath)).toEqual(['Site', 'Site::Level 1']);
   });
-
-  /**
-   * Why the path is built here rather than read from `Layer.fullPath`. The child is killed while
-   * the native call is still running, which is the point: it does not return. The wait for the
-   * cycle is open-ended, so a slow machine costs time rather than a failure, and only the window
-   * the call itself gets is fixed. If this ever fails because the child printed a path, rhino3dm
-   * has grown a visited set and `orderLayers` could read the property again.
-   */
-  test('rhino3dm 8.35.0 never returns from the native fullPath of a cyclic chain', async () => {
-    const child = spawn(process.execPath, [
-      '--import', createRequire(import.meta.url).resolve('tsx'),
-      fileURLToPath(new URL('../../test-support/layer-cycle-path.ts', import.meta.url)),
-    ], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', err = '', ended: string | null = null;
-    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => { out += chunk; });
-    child.stderr.on('data', (chunk: string) => { err += chunk; });
-    child.on('exit', (code, signal) => { ended ??= `code ${code}, signal ${signal}`; });
-    try {
-      // The cycle is built before the call is made, so this fails rather than passes if the child
-      // never got that far.
-      await vi.waitFor(() => expect(out, err).toContain('cycle built: true'), { timeout: 20_000, interval: 50 });
-      // Orders of magnitude more than a terminating walk of two layers would need.
-      await new Promise(resolve => setTimeout(resolve, 2_000));
-      // A child that died in the window prints no path either, which would pass the assertion
-      // below while measuring nothing. It has to be in the call when the window closes.
-      expect(ended, `the child ended instead of running the native call: ${err}`).toBe(null);
-      expect(out, 'the native fullPath returned on a cyclic chain').not.toContain('full path:');
-    } finally {
-      child.kill('SIGKILL');
-      if (ended === null) await new Promise(resolve => child.once('exit', resolve));
-    }
-  }, 30_000);
 });

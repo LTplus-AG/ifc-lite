@@ -4,18 +4,24 @@
 
 import { useCallback } from 'react';
 import { useTranslation } from '@/i18n';
+import { PlainButton } from '@/components/ui/plain-button';
 import { coversPoint } from './roof-coverage';
 import { colour } from '@/lib/solar-analysis/metrics';
 import { patch, useAnalysis } from '@/lib/solar-analysis/session';
 import type { Metric, Study, Surface } from '@/lib/solar-analysis/types';
 
+// Whole pixels round up, so the canvas can reach slightly past the face.
+function planSize(face: Surface) {
+  const scale=800/Math.max(face.width,face.height);
+  return {scale, width:Math.max(1,Math.ceil(face.width*scale)), height:Math.max(1,Math.ceil(face.height*scale))};
+}
 function draw(canvas: HTMLCanvasElement, study: Study, face: Surface, metric: Metric, range: [number,number], panels: boolean, cell: number|null) {
   const ctx=canvas.getContext('2d');
   const values=face.values[metric];
   if (!ctx || !values) return;
-  const scale=800/Math.max(face.width,face.height);
-  canvas.width=Math.max(1,Math.ceil(face.width*scale));
-  canvas.height=Math.max(1,Math.ceil(face.height*scale));
+  const {scale,width,height}=planSize(face);
+  canvas.width=width;
+  canvas.height=height;
   ctx.setTransform(scale,0,0,-scale,0,canvas.height);
   ctx.beginPath();
   const t=face.triangles;
@@ -49,7 +55,7 @@ export function RoofPlan({study,face,metric,range,caption}:{study:Study;face:Sur
   },[study,face,metric,range,panels,cell]);
   return <figure className="min-w-0 flex-1">
     <figcaption className="truncate py-1" title={caption}>{caption}</figcaption>
-    <button type="button" className="flex w-full justify-center rounded bg-muted p-1" aria-label={t('solarAnalysis.cell')}
+    <PlainButton className="flex w-full justify-center rounded bg-muted p-1" aria-label={t('solarAnalysis.cell')}
       onKeyDown={e=>{
         const offset=({ArrowLeft:-1,ArrowRight:1,ArrowUp:face.nx,ArrowDown:-face.nx} as Record<string,number>)[e.key];
         if(!offset)return;
@@ -74,8 +80,9 @@ export function RoofPlan({study,face,metric,range,caption}:{study:Study;face:Sur
         const rect=canvas.getBoundingClientRect();
         if(rect.width<=0 || rect.height<=0 || e.clientX<rect.left || e.clientX>=rect.right ||
           e.clientY<rect.top || e.clientY>=rect.bottom)return;
-        const u=(e.clientX-rect.left)/rect.width*face.width;
-        const v=(rect.bottom-e.clientY)/rect.height*face.height;
+        const plan=planSize(face);
+        const u=(e.clientX-rect.left)/rect.width*plan.width/plan.scale;
+        const v=(rect.bottom-e.clientY)/rect.height*plan.height/plan.scale;
         if (!coversPoint(face.triangles, u, v)) return;
         const step=face.cellSize ?? study.options.step;
         const x=Math.floor(u/step), y=Math.floor(v/step);
@@ -83,6 +90,6 @@ export function RoofPlan({study,face,metric,range,caption}:{study:Study;face:Sur
         if(x>=0 && x<face.nx && face.areas[index]) patch({cell:index, pick:{x:u,y:v}});
       }}>
       <canvas className="h-auto max-h-52 w-auto max-w-full cursor-crosshair" ref={paint}/>
-    </button>
+    </PlainButton>
   </figure>;
 }

@@ -33,6 +33,16 @@ async function start(page: Page, loaded = false, context: (typeof contexts)[numb
     localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
     localStorage.setItem('ifc-lite:tours:v1', JSON.stringify({ inviteDismissedAt: '2026-01-01T00:00:00Z', tours: {} }));
   }, context.theme);
+  // The viewer compiles its quantized pipelines only after the first loaded
+  // frame. On CI's SwiftShader that takes ~10 s and stalls frames and the main
+  // thread for seconds, which held the palette's frame-deferred Hide and the
+  // renderer's visibility input past their 5 s polls (C1242). Listen before
+  // startup, as reopen-held-pick does, and let that admission finish first.
+  const admitted = loaded && page.waitForEvent('console', {
+    predicate: msg => msg.text().startsWith('[Viewport] quantized vertices'), timeout: 180_000,
+  });
+  // Handled here so a failed load reports its own error, not a stray rejection.
+  if (admitted) admitted.catch(() => {});
   await page.goto(loaded ? '/?lang=en&model=/samples/building-architecture.ifc' : '/?lang=en');
   await expect(page.getByRole('button', { name: /Commands…|More actions/ }).first()).toBeVisible();
   if (context.theme === 'dark') await expect(page.locator('html')).toHaveClass(/\bdark\b/);
@@ -42,6 +52,7 @@ async function start(page: Page, loaded = false, context: (typeof contexts)[numb
     return s?.models.size === 1 && !s.loading && !s.geometryStreamingActive &&
       [...s.models.values()].every(m => m.ifcDataStore && (m.geometryResult?.meshes.length ?? 0) > 0);
   }, undefined, { timeout: 180_000 });
+  if (admitted) await admitted;
 }
 async function find(page: Page, id: string, query: string) {
   if (!await palette(page).isVisible()) await page.keyboard.press('ControlOrMeta+k');

@@ -13,12 +13,33 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { foldContexts } from '../../src/github/check-run-fold.js';
 import { readiness } from '../../src/core/readiness.js';
 import { combineSources, toPrState, type RawContext, type RawPr } from '../../src/github/read-world-query.js';
 import { POLICY } from '../helpers.js';
 import { headCommit, rawPr } from './github-fixture.js';
 
 type Node = RawContext;
+
+it('#14086 accepts only the fence-aware Actions commit status for a release', () => {
+  const name = 'Version Packages freshness v2';
+  const valid = { __typename: 'StatusContext', context: name, state: 'SUCCESS', description: 'Base ' + 'a'.repeat(40), creator: { __typename: 'Bot', login: 'github-actions', databaseId: 41898282 } } as const;
+  expect(foldContexts([valid])[name]).toBe('success');
+  expect(toPrState(withCla(valid)).releaseFreshnessBase).toBe('a'.repeat(40));
+  for (const description of [null, 'Base aaaaaaa', 'Base ' + 'z'.repeat(40)]) {
+    expect(toPrState(withCla({ ...valid, description })).releaseFreshnessBase).toBeNull();
+  }
+  expect(toPrState(withCla(valid, valid)).releaseFreshnessBase).toBeNull();
+  for (const creator of [{ ...valid.creator, __typename: 'User' }, { ...valid.creator, databaseId: 1 }, { login: 'github-actions[bot]' }]) {
+    expect(foldContexts([{ ...valid, creator }])[name]).toBe('failure');
+  }
+  expect(foldContexts([{ ...valid, context: 'Version Packages freshness' }])[name]).toBeUndefined();
+  for (const conclusion of ['NEUTRAL', 'SUCCESS']) {
+    expect(foldContexts([{ __typename: 'CheckRun', name, status: 'COMPLETED', conclusion }])[name]).toBeUndefined();
+  }
+  expect(foldContexts([{ ...valid, creator: null }])[name]).toBe('failure');
+  expect(foldContexts([{ ...valid, creator: { login: 'other' } }])[name]).toBe('failure');
+});
 
 const run = (conclusion: string | null, status = 'COMPLETED'): Node => ({ __typename: 'CheckRun', name: 'CLA', status, conclusion });
 const status = (state: string): Node => ({ __typename: 'StatusContext', context: 'CLA', state });

@@ -2,6 +2,11 @@
 //! Preregistered closed-form authorities; unused rows of a compared fixture are errors.
 use serde::{Deserialize, Deserializer, de::{self, MapAccess, Visitor}};
 use std::{collections::{BTreeMap, BTreeSet}, fmt};
+// Each harness module is also compiled on its own by integration tests, so the
+// shared helper is declared here rather than once at the example root.
+#[allow(clippy::duplicate_mod)]
+#[path = "paths.rs"]
+mod paths;
 pub const REGISTERED: &str = include_str!("../../../../tests/fixtures/cli-retained/m6-hand-volumes.json");
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,11 +53,20 @@ impl HandVolumes {
         }
         Ok(Self { remaining, visited: BTreeSet::new() })
     }
+    /// The registered fixture a model path names: a manifest can spell it absolutely,
+    /// with `./`, `a/./b`, `a//b` or backslashes, and a row must not silently miss its
+    /// product under any of them.
+    fn key(&self, path: &str) -> String {
+        self.remaining.keys().map(|(fixture, _)| fixture).chain(&self.visited)
+            .find(|fixture| paths::names(path, fixture))
+            .cloned().unwrap_or_else(|| paths::canonical(path))
+    }
     /// Marks a fixture as compared, so its unused rows are stale at `finish`.
-    pub fn visit(&mut self, path: &str) { self.visited.insert(path.to_owned()); }
+    pub fn visit(&mut self, path: &str) { let key = self.key(path); self.visited.insert(key); }
     pub fn take(&mut self, path: &str, id: u32) -> Option<f64> {
-        self.visit(path);
-        self.remaining.remove(&(path.to_owned(), id))
+        let key = self.key(path);
+        self.visited.insert(key.clone());
+        self.remaining.remove(&(key, id))
     }
     /// Rows of fixtures outside this run's universe (a `--manifest` corpus run)
     /// are not stale; rows of a compared fixture that no product consumed are.
@@ -60,5 +74,12 @@ impl HandVolumes {
         let stale = self.remaining.keys().filter(|(path, _)| self.visited.contains(path)).collect::<Vec<_>>();
         if stale.is_empty() { Ok(()) }
         else { Err(format!("stale/unseen hand-volume rows: {stale:?}")) }
+    }
+    /// `finish` for the committed universe, which must compare every registered
+    /// fixture: a row whose fixture left the universe is unconsumed, not out of scope.
+    pub fn finish_committed(&self) -> Result<(), String> {
+        let unconsumed = self.remaining.keys().collect::<Vec<_>>();
+        if unconsumed.is_empty() { Ok(()) }
+        else { Err(format!("stale/unseen hand-volume rows in the committed universe: {unconsumed:?}")) }
     }
 }

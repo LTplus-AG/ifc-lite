@@ -41,6 +41,7 @@ import {
   type SavedFilterPreset,
 } from '@/lib/search/saved-filters';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
 import { FilterGroupEditor, type FilterGroupEditorModel, type FilterGroupEditorState } from './FilterGroupEditor';
 import { SearchModalFilterSelector, useActiveSchemaVersion } from './SearchModal.filter.selector';
 import { readSelector } from '@/lib/search/selector-to-rules';
@@ -155,7 +156,7 @@ export function SearchModalFilterBuilder() {
     if (reading.unsupported.length > 0) {
       toast.info(t('searchModal.filterBuilder.addedWithoutParts', { unsupported: reading.unsupported.join('; ') }));
     }
-  }, [addFilterRule, schemaVersion, searchQuery]);
+  }, [addFilterRule, schemaVersion, searchQuery, t]);
 
   // ── Preset handlers ─────────────────────────────────────────────────
 
@@ -186,7 +187,7 @@ export function SearchModalFilterBuilder() {
     if (!result.persisted) {
       toast.error(t('searchModal.filterBuilder.deleteFilterFailed'));
     }
-  }, []);
+  }, [t]);
 
   return (
     <div className="flex flex-col">
@@ -322,8 +323,7 @@ function PresetMenu({
                 {p.groups.length > 1 ? t('filterGroups.groupCountOr', { count: p.groups.length }) : p.combinator}
               </span>
             </div>
-            <button
-              type="button"
+            <PlainButton
               aria-label={t('searchModal.filterBuilder.deletePresetAriaLabel', { name: p.name })}
               onClick={(e) => {
                 e.stopPropagation();
@@ -332,7 +332,7 @@ function PresetMenu({
               className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
             >
               <Trash2 className="h-3 w-3" />
-            </button>
+            </PlainButton>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

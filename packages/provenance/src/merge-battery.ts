@@ -43,8 +43,9 @@
  * showed that under the v0 op model the SPATIAL half of the conflict
  * predicate could not produce a true conflict at all: application was purely
  * per-node, so node-disjoint ops always commuted byte-identically, and every
- * spatial-only flag was false by construction. merge-model.ts now carries
- * host/opening coupling (containment rejection + lazy void re-cut), so the
+ * spatial-only flag was false by construction. The op model now carries
+ * host/opening coupling (containment rejection + lazy void re-cut, in
+ * merge-model-hosting.ts, applied by `applyOp` in merge-model.ts), so the
  * workload's base model (`merge-battery-workload.ts`) plants real hosts with
  * real openings and its client generator edits both sides of that relationship.
  *

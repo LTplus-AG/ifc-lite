@@ -21,6 +21,7 @@ import { AlertTriangle, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useLoadErrorCard } from '@/hooks/useLoadErrorCard';
 import { useViewerStore } from '@/store';
+import { Button } from '@/components/ui/button';
 
 export function ViewportLoadErrorCard() {
   const { t } = useTranslation();
@@ -48,22 +49,22 @@ export function ViewportLoadErrorCard() {
         </div>
         <div className="mt-3 flex items-center gap-2">
           {canRetry && (
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
               onClick={retry}
-              className="inline-flex items-center rounded-md border px-2.5 py-1 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               {t('viewportLighting.container.loadErrorCard.retry')}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={dismiss}
-            className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <X aria-hidden="true" />
             {t('viewportLighting.container.loadErrorCard.dismiss')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

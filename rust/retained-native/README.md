@@ -32,7 +32,7 @@ and publish with marker `final`. Products with remaining obligations retain thei
 affine finals and contracting curved finals when the existing SDK operations succeed;
 source-predicted uncertifiable affine finals (partial arcs, oblique extrusions, swept
 disks) refuse `incomplete` before invocation.
-The intermediate witness’s `require_final_product` still refuses before presentation.
+An intermediate witness publishes only through `publish_shape`, after the presentation slices run.
 
 Build the real worker using `native/smlib-adapter/README.md`, then run from the
 repository root:

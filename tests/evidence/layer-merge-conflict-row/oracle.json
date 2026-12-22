@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Mounted LayerMergeSection conflicts test verifies parseEditedAttributes rejects invalid JSON instead of allowing execution",
-  "key": "apps/viewer/src/components/viewer/layers/LayerMergeConflictRow.tsx",
-  "mutation": "tests/evidence/layer-merge-conflict-row/accept-invalid-edited-json.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/layers/LayerMergeSection.conflicts.test.tsx"
-}

@@ -3,5 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Grouping and ray casting must agree on which triangles form the receiver plane.
-export const PLANE_TOLERANCE = 0.0002;
+// The grid in `rust/solar/src/grid.rs` uses the same tolerance.
+export const PLANE_TOLERANCE = 0.000005;
 export const PLANE_ALIGNMENT = 1 - 1e-6;

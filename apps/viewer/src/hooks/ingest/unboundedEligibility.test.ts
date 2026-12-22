@@ -16,48 +16,61 @@ it('opts in only eligible local STEP loads (#13165)', () => {
   }
 });
 
-it('automatically streams standalone local STEP at the exact whole-source limit (#13165)', () => {
+it('automatically streams standalone local STEP at >= 500 MiB by default and honors explicit kill switch below 2 GiB (#13165, #13627)', () => {
   const file = new File(['ISO-10303-21;'], 'Site.IFC');
   const input = { file, primary: true, exact: true, merging: false, overlays: false };
-  for (const size of [2 ** 31 - 1, 2 ** 31, 2 ** 31 + 1, 100 * 2 ** 30]) {
+  const minDefaultBytes = 500 * 1024 * 1024;
+
+  // Below 500 MiB stays on full-edit loader by default and under 500mib variants.
+  Object.defineProperty(file, 'size', { configurable: true, value: minDefaultBytes - 1 });
+  for (const flag of [undefined, null, '', '500mib', '500MiB', '500mb', '500m', false, '0', 'false']) {
+    assert.equal(wantsLocalStreaming(input, flag), false, `flag=${String(flag)} must not stream below 500 MiB`);
+  }
+  assert.equal(wantsLocalStreaming(input, true), true);
+
+  // 500 MiB .. < 2 GiB streams by default (unset/null/500mib), with explicit 0/false kill switch.
+  for (const size of [minDefaultBytes, 1024 * 1024 * 1024, 2 ** 31 - 1]) {
     Object.defineProperty(file, 'size', { configurable: true, value: size });
-    for (const off of [false, '0', 'false', null]) {
-      assert.equal(wantsLocalStreaming(input, off), size >= 2 ** 31);
+    for (const on of [undefined, null, '', '500mib', '500MiB', '500mb', '500m', true, '1']) {
+      assert.equal(wantsLocalStreaming(input, on), true, `flag=${String(on)} must stream ${size} bytes`);
     }
-    assert.equal(wantsLocalStreaming(input, true), true);
+    for (const off of [false, '0', 'false', 0]) {
+      assert.equal(wantsLocalStreaming(input, off), false, `explicit kill switch ${String(off)} must opt out below 2 GiB`);
+    }
+    for (const patch of [{ primary: false }, { exact: false }, { merging: true }, { overlays: true }]) {
+      assert.equal(wantsLocalStreaming({ ...input, ...patch }, undefined), false);
+    }
+  }
+
+  // >= 2 GiB streams unconditionally even when explicit kill switch is set.
+  for (const size of [2 ** 31, 2 ** 31 + 1, 100 * 2 ** 30]) {
+    Object.defineProperty(file, 'size', { configurable: true, value: size });
+    for (const off of [false, '0', 'false', 0, null, undefined]) {
+      assert.equal(wantsLocalStreaming(input, off), true, `>= 2 GiB (${size}) must always stream`);
+    }
     for (const patch of [{ primary: false }, { exact: false }, { merging: true }, { overlays: true }]) {
       assert.equal(wantsLocalStreaming({ ...input, ...patch }, false), false);
     }
   }
   for (const name of ['site.ifcZIP', 'site.ifcx', 'site.ifc.bak']) {
     Object.defineProperty(file, 'name', { configurable: true, value: name });
-    assert.equal(wantsLocalStreaming(input, false), false);
+    assert.equal(wantsLocalStreaming(input, undefined), false);
   }
 });
 
-it('gates the optional 500 MiB PostHog rollout variant strictly to 500 MiB..2 GiB (#13627)', () => {
-  const file = new File(['ISO-10303-21;'], 'Campus.ifc');
+it('skips optional 500 MiB..<2 GiB streaming when allowOptional is false (federated scene restoration) while keeping mandatory >=2 GiB', async () => {
+  const mod = await import('./unboundedEligibility.js');
+  assert.equal(typeof mod.localStreamingMode, 'function', 'localStreamingMode must be exported');
+  const file = new File(['ISO-10303-21;'], 'FirstInFederation.ifc');
   const input = { file, primary: true, exact: true, merging: false, overlays: false };
-  const minPosthogBytes = 500 * 1024 * 1024;
-  const below = minPosthogBytes - 1;
-  const atMin = minPosthogBytes;
-  const mid = 1024 * 1024 * 1024;
-  const belowGa = 2 ** 31 - 1;
 
-  for (const variant of ['500mib', '500MiB', '500mb', '500m']) {
-    Object.defineProperty(file, 'size', { configurable: true, value: below });
-    assert.equal(wantsLocalStreaming(input, variant), false, `${variant} must not stream files under 500 MiB`);
+  Object.defineProperty(file, 'size', { configurable: true, value: 600 * 1024 * 1024 });
+  assert.equal(mod.localStreamingMode(input, undefined), 'optional');
+  assert.equal(mod.localStreamingMode({ ...input, allowOptional: false }, undefined), 'off');
+  assert.equal(wantsLocalStreaming({ ...input, allowOptional: false }, undefined), false);
+  assert.equal(mod.localStreamingMode({ ...input, allowOptional: false }, true), 'mandatory');
 
-    for (const size of [atMin, mid, belowGa]) {
-      Object.defineProperty(file, 'size', { configurable: true, value: size });
-      assert.equal(wantsLocalStreaming(input, variant), true, `${variant} must opt in ${size} bytes`);
-      assert.equal(wantsLocalStreaming(input, false), false, `default off must remain unchanged at ${size} bytes`);
-      assert.equal(wantsLocalStreaming(input, undefined), false, `default unset must remain unchanged at ${size} bytes`);
-    }
-  }
-
-  Object.defineProperty(file, 'size', { configurable: true, value: atMin });
-  for (const patch of [{ primary: false }, { exact: false }, { merging: true }, { overlays: true }]) {
-    assert.equal(wantsLocalStreaming({ ...input, ...patch }, '500mib'), false);
-  }
+  Object.defineProperty(file, 'size', { configurable: true, value: 2 ** 31 });
+  assert.equal(mod.localStreamingMode({ ...input, allowOptional: false }, undefined), 'mandatory');
+  assert.equal(wantsLocalStreaming({ ...input, allowOptional: false }, false), true);
 });

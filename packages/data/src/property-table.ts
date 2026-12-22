@@ -16,6 +16,8 @@ import {
   __resetListParseWarningLatch,
 } from './property-table-value.js';
 
+import { literalUnitId } from './literal-unit.js';
+
 export { comparePropertyValues, __resetListParseWarningLatch };
 
 export interface PropertySet {
@@ -55,6 +57,8 @@ export interface PropertyTable {
   valueInt: Int32Array;
   valueBool: Uint8Array;
   unitId: Int32Array;
+  /** See {@link PropertyTableColumns.dataType}. */
+  dataType?: Uint32Array;
   entityIndex: Map<number, number[]>;
   psetIndex: Map<number, number[]>;
   propIndex: Map<number, number[]>;
@@ -99,6 +103,7 @@ export class PropertyTableBuilder {
     const valueInt = new Int32Array(count);
     const valueBool = new Uint8Array(count).fill(255); // 255 = null
     const unitId = new Int32Array(count).fill(-1);
+    const dataType = this.rows.some((row) => row.dataType) ? new Uint32Array(count) : undefined;
 
     // Fill arrays
     for (let i = 0; i < count; i++) {
@@ -138,9 +143,12 @@ export class PropertyTableBuilder {
           break;
       }
 
-      if (row.unitId !== undefined) {
+      if (row.unitSymbol) {
+        unitId[i] = literalUnitId(row.unitSymbol, this.strings);
+      } else if (row.unitId !== undefined) {
         unitId[i] = row.unitId;
       }
+      if (dataType && row.dataType) dataType[i] = this.strings.intern(row.dataType);
     }
 
     return propertyTableFromColumns(
@@ -156,6 +164,7 @@ export class PropertyTableBuilder {
         valueInt,
         valueBool,
         unitId,
+        ...(dataType ? { dataType } : {}),
       },
       this.strings,
     );
@@ -179,6 +188,8 @@ export interface PropertyTableColumns {
   valueInt: Int32Array;
   valueBool: Uint8Array;
   unitId: Int32Array;
+  /** String index of each row's IFC measure type ({@link Property.dataType}), 0 for none. Absent when no row has one. */
+  dataType?: Uint32Array;
 }
 
 /** Rebuild a live `PropertyTable` (closures + indices) from column data. */
@@ -195,6 +206,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     valueInt,
     valueBool,
     unitId,
+    dataType,
   } = columns;
 
   const entityIndex = new Map<number, number[]>();
@@ -218,6 +230,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
     valueInt,
     valueBool,
     unitId,
+    ...(dataType ? { dataType } : {}),
     entityIndex,
     psetIndex,
     propIndex,
@@ -232,6 +245,8 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
         propType,
         strings,
         (idx) => getPropertyValue(table, idx, strings),
+        dataType,
+        unitId,
       );
     },
 
@@ -284,6 +299,7 @@ export function propertyTableToColumns(table: PropertyTable): PropertyTableColum
     valueInt: table.valueInt,
     valueBool: table.valueBool,
     unitId: table.unitId,
+    ...(table.dataType ? { dataType: table.dataType } : {}),
   };
 }
 
@@ -295,6 +311,8 @@ interface PropertyRow {
   propType: PropertyValueType;
   value: PropertyValue;
   unitId?: number;
+  unitSymbol?: string;
+  dataType?: string;
 }
 
 function addToIndex(index: Map<number, number[]>, key: number, value: number): void {

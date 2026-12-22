@@ -83,7 +83,7 @@ describe('instances', () => {
       const green = c.layer('Green', { color: [0, 255, 0, 255] });
       const inner = c.block('Inner', [unit(c)]);
       const mixed = c.block('Mixed',
-        [unit(c), unit(c), unit(c), new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]]), c.textDot('tag', [0, 0, 2]), c.reference(inner), c.reference(inner)],
+        [unit(c), unit(c), unit(c), c.polyline([[0, 0, 0], [1, 0, 0]]), c.textDot('tag', [0, 0, 2]), c.reference(inner), c.reference(inner)],
         [{ colorSource: 'ColorFromParent' }, { color: [9, 8, 7, 255] }, { colorSource: 'ColorFromLayer', layer: green },
           { colorSource: 'ColorFromParent' }, { color: [1, 1, 1, 255] }, { colorSource: 'ColorFromParent' }, { color: [50, 60, 70, 255] }]);
       c.addInstance(mixed, translation(10, 0, 0), { color: [200, 0, 0, 255] });
@@ -111,7 +111,7 @@ test('a member whose colour is by a material that is by parent takes the instanc
   const build = (c: Craft) => {
     const glass = c.material('Glass', [0, 0, 255, 255], 0.5), green = c.layer('Green', { color: [0, 255, 0, 255] });
     const spec = { layer: green, colorSource: 'ColorFromMaterial', materialSource: 'MaterialFromParent' } as const;
-    const block = c.block('Pane', [unit(c), new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]])], [spec, spec]);
+    const block = c.block('Pane', [unit(c), c.polyline([[0, 0, 0], [1, 0, 0]])], [spec, spec]);
     c.addInstance(block, undefined, { layer: green, color: [255, 0, 0, 255], colorSource: 'ColorFromObject', material: glass, materialSource: 'MaterialFromObject' });
   };
   const bytes = await craft(build), blue = [0, 0, 1, 0.5];
@@ -127,7 +127,7 @@ test('a "by parent" member with a transparent material of its own takes the inst
   const build = (c: Craft) => {
     const glass = c.material('Glass', [0, 0, 255, 255], 0.75);
     const spec = { colorSource: 'ColorFromParent', material: glass, materialSource: 'MaterialFromObject' } as const;
-    const block = c.block('Pane', [unit(c), new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]]), unit(c)], [spec, spec, { colorSource: 'ColorFromParent' }]);
+    const block = c.block('Pane', [unit(c), c.polyline([[0, 0, 0], [1, 0, 0]]), unit(c)], [spec, spec, { colorSource: 'ColorFromParent' }]);
     c.addInstance(block, translation(3, 0, 0), { color: [200, 0, 0, 255] });
   };
   const bytes = await craft(build), red = [200 / 255, 0, 0, 1], faded = [200 / 255, 0, 0, 0.25];
@@ -238,7 +238,7 @@ describe('guards', () => {
     // 300 points are charged as 100 triangles.
     const bytes = await craft(c => {
       const cloud = new c.rhino.PointCloud();
-      for (let i = 0; i < 300; i++) cloud.add([i, 0, 0]);
+      for (let i = 0; i < 300; i++) cloud.add({ X: i, Y: 0, Z: 0 });
       const scan = c.block('Scan', [cloud]);
       for (let i = 0; i < 10; i++) c.addInstance(scan, translation(0, i, 0), { name: `scan ${i}` });
     });
@@ -358,7 +358,7 @@ describe('guards', () => {
   test.each([false, true])('text dots in a block are still drawn after another member spent the triangle budget (bakeInstances %s)', async bakeInstances => {
     const result = await readRhino3dm(await craft(c => {
       const leaf = c.block('Leaf', [unit(c), c.textDot('leaf', [0, 0, 2])]);
-      const labelled = c.block('Labelled', [unit(c), new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]]), c.textDot('label', [0, 0, 1]), c.reference(leaf, translation(3, 0, 0))]);
+      const labelled = c.block('Labelled', [unit(c), c.polyline([[0, 0, 0], [1, 0, 0]]), c.textDot('label', [0, 0, 1]), c.reference(leaf, translation(3, 0, 0))]);
       c.addInstance(labelled, undefined, { name: 'first' });
       c.addInstance(labelled, translation(0, 5, 0), { name: 'second' });
     }), { bakeInstances, maxTriangles: 12 });
@@ -387,7 +387,7 @@ describe('guards', () => {
   test('references that draw nothing are charged to the placement budget too', async () => {
     // 2^13 leaves of 200 references to a block that is not in the file: 1.6 million skips unless they are charged.
     const bytes = await craft(c => {
-      let block = c.block('Leaf', [new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]]), ...Array.from({ length: 200 }, () => c.reference(PLACEHOLDER))]);
+      let block = c.block('Leaf', [c.polyline([[0, 0, 0], [1, 0, 0]]), ...Array.from({ length: 200 }, () => c.reference(PLACEHOLDER))]);
       for (let level = 1; level <= 13; level++) block = c.block(`Level ${level}`, [c.reference(block), c.reference(block, translation(level, 0, 0))]);
       c.addInstance(block, undefined, { name: 'fan' });
     });
@@ -462,7 +462,7 @@ describe('guards', () => {
 
   test('a reference that could never be drawn keeps its own reason after the placement budget is spent', async () => {
     const bytes = await craft(c => {
-      let block = c.block('Level 0', [new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]])]);
+      let block = c.block('Level 0', [c.polyline([[0, 0, 0], [1, 0, 0]])]);
       for (let level = 1; level <= 20; level++) block = c.block(`Level ${level}`, [c.reference(block), c.reference(block, translation(level, 0, 0))]);
       c.addInstance(block, undefined, { name: 'fan' });
       c.addInstance(PLACEHOLDER, undefined, { name: 'dangling' });
@@ -473,7 +473,7 @@ describe('guards', () => {
   test('a fan-out of empty blocks stops at the placement budget and reports it', async () => {
     // Twenty levels that each reference the next twice: 2^20 placements with no triangle to charge.
     const bytes = await craft(c => {
-      let block = c.block('Level 0', [new c.rhino.PolylineCurve([[0, 0, 0], [1, 0, 0]])]);
+      let block = c.block('Level 0', [c.polyline([[0, 0, 0], [1, 0, 0]])]);
       for (let level = 1; level <= 20; level++) block = c.block(`Level ${level}`, [c.reference(block), c.reference(block, translation(level, 0, 0))]);
       c.addInstance(block, undefined, { name: 'fan' });
       c.addMesh(unit(c), { name: 'bystander' });

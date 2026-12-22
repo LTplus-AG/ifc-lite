@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "pdf_fill_regions::author_fill_regions must emit inner hole boundaries on IfcAnnotationFillArea rather than dropping them to Null.",
-  "key": "rust/processing/src/appearance/pdf_fill_regions.rs",
-  "mutation": "tests/evidence/cleanup-p02-appearance-giant-fns/fill-hole-rings.oracle.patch",
-  "test": "rust/processing/src/appearance/pdf_fill_tests.rs"
-}

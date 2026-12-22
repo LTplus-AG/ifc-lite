@@ -10,15 +10,17 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./draco_decoder.wasm": "./dist/draco_decoder.wasm"
+    "./draco_decoder.wasm": "./dist/draco_decoder.wasm",
+    "./context_metadata.wasm": "./dist/metadata-wasm/ifc_lite_context_bg.wasm"
   },
   "sideEffects": false,
   "scripts": {
-    "build": "pnpm exec tsc && node scripts/copy-draco-wasm.mjs",
+    "build": "node scripts/build-metadata-wasm.mjs && pnpm exec tsc && node scripts/copy-draco-wasm.mjs && node scripts/copy-metadata-wasm.mjs",
     "typecheck": "node ../../scripts/typecheck-tests.mjs",
     "dev": "pnpm exec tsc --watch",
     "test": "vitest run",
-    "smoke:live": "pnpm build && node scripts/live-smoke.mjs"
+    "smoke:live": "pnpm build && node scripts/live-smoke.mjs",
+    "prepublishOnly": "node scripts/validate-metadata-publication.mjs"
   },
   "dependencies": {
     "draco3d": "1.5.9"

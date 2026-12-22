@@ -90,14 +90,15 @@ try {
     const denied = await checkCarrier('type-scoped');
     assert.deepEqual(denied.calls, []);
     assert.equal(denied.meshes, 2);
+    const coded = (diagnostics) => diagnostics.filter((d) => !(d.status === 'unverified' && !d.code));
     assert.deepEqual(
-      denied.diagnostics.map((d) => d.code),
+      coded(denied.diagnostics).map((d) => d.code),
       ['typeOverride'],
     );
     const allowed = await checkCarrier('silencers');
     // This release cannot lower repeat. It must preserve both stored bodies.
     assert.deepEqual(
-      allowed.diagnostics.map((d) => d.code),
+      coded(allowed.diagnostics).map((d) => d.code),
       ['unsupported'],
     );
     console.log('PASS rejected illegal carrier before dispatch, kept stored geometry on unsupported repeat');

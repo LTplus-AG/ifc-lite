@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "perf_probe rendered and printed the --json report before the verdict, so a run with nothing measured put [\\n] on stdout and exited 1. (#14048)",
+  "key": "rust/processing/examples/perf_probe/summary.rs",
+  "mutation": "tests/evidence/b229-perf-probe-empty-report/behaviour.oracle.patch",
+  "test": "rust/processing/tests/perf_probe_cli.rs"
+}

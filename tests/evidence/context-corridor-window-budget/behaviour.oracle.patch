@@ -1,0 +1,11 @@
+--- a/rust/context/src/corridor.rs
++++ b/rust/context/src/corridor.rs
+@@ -144,7 +144,7 @@
+         while let Some((start, end)) = stack.pop() {
+             if cancelled() { plan.stop = CorridorStop::Cancelled; break 'intervals; }
+             if plan.evaluations + 5 > request.max_evaluations || work.saturating_mul(5) > request.max_work_units - plan.work_units { plan.stop = CorridorStop::EvaluationLimit; break 'intervals; }
+-            if false { plan.stop = CorridorStop::WindowLimit; break 'intervals; }
++            if plan.windows.len() == request.max_windows { plan.stop = CorridorStop::WindowLimit; break 'intervals; }
+             let mut points = Vec::with_capacity(5);
+             for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                 if cancelled() { plan.stop = CorridorStop::Cancelled; break 'intervals; }

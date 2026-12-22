@@ -9,6 +9,7 @@ pub mod panels;
 pub mod schedule;
 pub mod terrain;
 pub mod types;
+mod vec3;
 pub mod weather;
 
 #[cfg(target_arch = "wasm32")]

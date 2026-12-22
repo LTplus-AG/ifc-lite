@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "For #13918, recording cumulative bytes as the largest emitted batch hides the difference between streaming and full retention.",
-  "key": "rust/processing/examples/native_memory_probe/products.rs",
-  "mutation": "tests/evidence/native-memory-probe/cumulative.oracle.patch",
-  "test": "rust/processing/tests/native_memory_probe.rs"
-}

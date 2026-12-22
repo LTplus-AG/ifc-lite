@@ -26,6 +26,15 @@ pub(crate) type Result<T> = std::result::Result<T, LandXmlError>;
 pub(crate) type Attributes = Vec<(String, String)>;
 pub(crate) type Namespaces = HashMap<String, String>;
 
+/// Only namespace declarations are excluded. Names such as `xmlnsTag` are
+/// ordinary data in terrain, pipe and plan records (#14048, #14201).
+pub(crate) fn properties(attributes: &[(String, String)]) -> crate::LandXmlProperties {
+    attributes.iter()
+        .filter(|(name, _)| name != "xmlns" && !name.starts_with("xmlns:"))
+        .cloned()
+        .collect()
+}
+
 /// Maximum raw bytes processed between cooperative cancellation checks.
 ///
 /// Normalization and the preflight scanner use this bound before quick-xml is

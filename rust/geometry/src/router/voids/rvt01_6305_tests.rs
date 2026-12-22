@@ -8,6 +8,7 @@
 
 use super::*;
 use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
+use nalgebra::Matrix4;
 
 type Triangle = [Point3<f64>; 3];
 

@@ -144,3 +144,26 @@ fn a_cyclic_aggregate_ends_the_map_walk() {
     assert_eq!(map.get(&121).copied(), Some(100), "{map:?}");
     assert_eq!(voids.get(&121).map(Vec::as_slice), Some(&[200u32][..]));
 }
+
+#[test]
+fn placement_does_not_own_a_layer_part_but_geometry_does_13373() {
+    let content = ifc(
+        "#80=IFCCARTESIANPOINT((0.,0.,0.));
+#81=IFCAXIS2PLACEMENT3D(#80,$,$);
+#82=IFCLOCALPLACEMENT($,#81);
+#100=IFCWALL('wall',$,$,$,$,$,#51,$,$);
+#110=IFCELEMENTASSEMBLY('group',$,$,$,$,#82,$,$,.NOTDEFINED.,.NOTDEFINED.);
+#111=IFCBUILDINGELEMENTPART('placed',$,$,$,$,#82,$,$,$);
+#112=IFCBUILDINGELEMENTPART('solid',$,$,$,$,$,#51,$,$);
+#300=IFCRELAGGREGATES('outer',$,$,$,#100,(#110));
+#301=IFCRELAGGREGATES('inner',$,$,$,#110,(#111,#112));
+",
+    );
+    let (map, voids) = run(&content, &[(100, vec![200, 201]), (112, vec![201, 202])]);
+    // Both descendants receive the openings. Only the represented part can
+    // be suppressed when drawing the merged wall.
+    assert_eq!(map.len(), 1);
+    assert_eq!(map[&112], 100);
+    assert_eq!(voids[&111], [200, 201]);
+    assert_eq!(voids[&112], [201, 202, 200]);
+}

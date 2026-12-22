@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Corridor window limits stop work and report the omitted chainage.",
+  "key": "rust/context/src/corridor.rs",
+  "mutation": "tests/evidence/context-corridor-window-budget/behaviour.oracle.patch",
+  "test": "rust/context/src/corridor_tests.rs"
+}

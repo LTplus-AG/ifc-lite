@@ -13,6 +13,7 @@
 import { useState, useCallback } from 'react';
 import { ChevronDown, ChevronRight, Zap, Wrench, Plus } from 'lucide-react';
 import { useTranslation } from '@/i18n';
+import { PlainButton } from '@/components/ui/plain-button';
 
 const TYPE_CONFIG = {
   feature: { icon: Plus, className: 'text-foreground' },
@@ -116,9 +117,10 @@ export function WhatsNewTab() {
         const totalHighlights = release.entries.reduce((s, e) => s + e.highlights.length, 0);
         return (
           <div key={release.version}>
-            <button
+            <PlainButton row
+              aria-expanded={isExpanded}
               onClick={() => toggleVersion(release.version)}
-              className="flex items-center gap-2 w-full py-1.5 px-1 text-left hover:bg-muted/40 transition-colors rounded"
+              className="flex items-center gap-2 py-1.5 px-1 hover:bg-muted/40 rounded"
             >
               {isExpanded ? (
                 <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -134,7 +136,7 @@ export function WhatsNewTab() {
               <span className="text-xs text-muted-foreground ml-auto">
                 {t('keyboardShortcuts.whatsNew.changeCount', { count: totalHighlights })}
               </span>
-            </button>
+            </PlainButton>
             {isExpanded && (
               <div className="ml-5 pb-2 space-y-2">
                 {release.entries.map(({ pkg, highlights }) => (

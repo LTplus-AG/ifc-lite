@@ -25,9 +25,7 @@ pub(super) fn build(plans: &[PlanBucket], buckets: &Buckets) -> Option<Mesh> {
         let source = partition(tris)?;
         // Use the SAME dominant-coordinate projection as the nonoverlap proof,
         // avoiding another rotated projection's rounding of source boundaries.
-        let n = tris.first()?.normal.map(f64::abs);
-        let axes = if n.x >= n.y && n.x >= n.z { (1,2) }
-            else if n.y >= n.z { (2,0) } else { (0,1) };
+        let axes = supported_cells::projection_axes(&tris.first()?.normal);
         certify_height_span(&source, 3-axes.0-axes.1)?;
         let xy: Vec<_> = source.points.iter().map(|p| [p[axes.0],p[axes.1]]).collect();
         let mut projected = BTreeMap::new();

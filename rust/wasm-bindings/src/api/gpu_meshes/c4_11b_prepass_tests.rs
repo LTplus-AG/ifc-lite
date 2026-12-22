@@ -89,6 +89,8 @@ mod allocations {
     use std::cell::Cell;
 
     thread_local! { static COUNTS: Cell<Option<(usize, usize)>> = const { Cell::new(None) }; }
+    // Live and peak bytes on this thread since `peak_live` started (#14048).
+    thread_local! { static LIVE: Cell<Option<(isize, isize)>> = const { Cell::new(None) }; }
     struct Counting;
     // This installs the allocator for the entire wasm-bindings unit-test binary,
     // not just this module. Reuse it if another test needs allocation counting;
@@ -103,18 +105,37 @@ mod allocations {
             }
         });
     }
+    fn live(delta: isize) {
+        let _ = LIVE.try_with(|c| {
+            if let Some((live, peak)) = c.get() {
+                c.set(Some((live + delta, peak.max(live + delta))));
+            }
+        });
+    }
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             record(layout.size());
+            live(layout.size() as isize);
             unsafe { System.alloc(layout) }
         }
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            live(-(layout.size() as isize));
             unsafe { System.dealloc(ptr, layout) }
         }
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
             record(size);
+            // A moving realloc briefly holds both blocks.
+            live(size as isize);
+            live(-(layout.size() as isize));
             unsafe { System.realloc(ptr, layout, size) }
         }
+    }
+    /// Peak bytes live on this thread while `f` runs, above its starting level.
+    fn peak_live<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        LIVE.with(|c| c.set(Some((0, 0))));
+        let result = f();
+        let peak = LIVE.with(|c| c.replace(None).map_or(0, |(_, peak)| peak));
+        (result, peak as usize)
     }
     fn measured<T>(f: impl FnOnce() -> T) -> (T, (usize, usize)) {
         COUNTS.with(|c| c.set(Some((0, 0))));
@@ -161,5 +182,30 @@ mod allocations {
                 compare(name, &bytes);
             }
         }
+    }
+
+    /// #14048: alignment overlays stream, parsing, sampling and dropping one
+    /// curve at a time. 200 alignments sharing one 5,000-point axis must peak at
+    /// about one parsed curve plus the growing output buffer, not hold all 200
+    /// parsed curves (~100 MiB) until the scan ends. Lives here because this
+    /// module owns the unit-test binary's only global allocator.
+    #[cfg(feature = "core")]
+    #[test]
+    fn issue_14048_alignment_extraction_streams_one_curve_at_a_time() {
+        let mut content = String::from("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X1'));\nENDSEC;\nDATA;\n");
+        for i in 0..5_000 {
+            content.push_str(&format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 1, i % 2));
+        }
+        let points: Vec<String> = (1..=5_000).map(|i| format!("#{i}")).collect();
+        content.push_str(&format!("#6000=IFCPOLYLINE(({}));\n", points.join(",")));
+        for i in 0..200 {
+            content.push_str(&format!("#{}=IFCALIGNMENT('{i:022}',$,'A',$,$,$,$,#6000,$);\n", 7_000 + i));
+        }
+        content.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+        let frame = Some(ifc_lite_processing::MeshFrame::RawIfc);
+        let (verts, peak) = peak_live(|| crate::api::alignment_lines::extract_alignment_line_vertices(&content, frame));
+        assert!(!verts.is_empty());
+        let output = verts.capacity() * std::mem::size_of::<f32>();
+        assert!(peak < 2 * output + (16 << 20), "peak {peak} B for a {output} B output buffer");
     }
 }

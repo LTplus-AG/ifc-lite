@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useFederationSetup, type FederationSetupSnapshot } from '@/hooks/useFederationSetup';
@@ -208,18 +209,14 @@ export function FederationSetupControls({
   return (
     <>
       {!hostManaged && <ModelTagsCommand />}
-      {enabled && <>{!hostManaged && <input
+      {enabled && <>{!hostManaged && <HiddenFileInput
         ref={setupFileInputRef}
-        type="file"
         accept=".json,application/json"
-        className="hidden"
         onChange={handleSetupFileSelected}
       />}
-      <input
+      <HiddenFileInput
         ref={modelFilesInputRef}
-        type="file"
         multiple
-        className="hidden"
         onChange={handleModelFilesSelected}
       /></>}
       <Dialog open={pendingSetup !== null} onOpenChange={(open) => { if (!open && !applying) closeReview(); }}>

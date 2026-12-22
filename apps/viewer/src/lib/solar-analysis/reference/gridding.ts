@@ -6,7 +6,7 @@
 import type { Face, Source, Vec3 } from '../types.js';
 
 import { PLANE_TOLERANCE, PLANE_ALIGNMENT } from './receiver-plane.js';
-import { clip, polygonArea, unionArea, type UV } from './polygon-union.js';
+import { clipCell, polygonArea, unionArea, type UV } from './polygon-union.js';
 type Edge = { key: string; start: string; direction: Vec3; triangle: number };
 type Triangle = { points: [Vec3, Vec3, Vec3]; normal: Vec3; edges: Edge[] };
 
@@ -267,8 +267,7 @@ export function gridFaces(sources: Source[], step: number): Face[] {
         const x = cell % nx, y = Math.floor(cell / nx);
         const pieces: UV[][] = [];
         for (const index of members) {
-          const row = clip(clip(polygons[index], 1, y * step, 1), 1, (y + 1) * step, -1);
-          const piece = clip(clip(row, 0, x * step, 1), 0, (x + 1) * step, -1);
+          const piece = clipCell(polygons[index], x, y, step);
           if (polygonArea(piece) > 0) pieces.push(piece);
         }
         areas[cell] = unionArea(pieces, spend);

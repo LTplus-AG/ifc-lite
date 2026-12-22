@@ -5,6 +5,7 @@
 import type { StringTable } from './string-table.js';
 import type { QuantitySet, Quantity } from './quantity-table.js';
 import type { QuantityType } from './types.js';
+import { readLiteralUnit } from './literal-unit.js';
 
 /**
  * Group a row-index list into `QuantitySet`s keyed on `(qsetName, qsetGlobalId)`,
@@ -28,6 +29,7 @@ export function groupQuantitySetsByInstance(
   value: Float64Array,
   formula: Uint32Array,
   strings: StringTable,
+  unitId?: Int32Array,
 ): QuantitySet[] {
   const qsets = new Map<string, QuantitySet>();
   for (const idx of rowIndices) {
@@ -38,7 +40,9 @@ export function groupQuantitySetsByInstance(
       qsets.set(key, { name: qsetNameStr, globalId: qsetGlobalIdStr, quantities: [] });
     }
     const qset = qsets.get(key)!;
+    const unit = readLiteralUnit(unitId?.[idx], strings);
     const quant: Quantity = {
+      ...(unit ? { unit } : {}),
       name: strings.get(quantityName[idx]),
       type: quantityType[idx] as QuantityType,
       value: value[idx],

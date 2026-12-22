@@ -207,6 +207,8 @@ export const pack25De = {
   'lists.builder.valuePlaceholder.model': 'Modell / Datei',
   'lists.builder.valuePlaceholder.material': 'Material',
   'lists.builder.valuePlaceholder.classification': 'Code oder Name',
+  'lists.builder.classificationSystemAriaLabel': 'Klassifikationssystem',
+  'lists.builder.allClassificationSystems': 'Alle Systeme',
   'lists.builder.valuePlaceholder.boolean': 'true / false',
   'lists.builder.valuePlaceholder.volume': 'Volumen',
   'lists.builder.valuePlaceholder.zoneBreakdown': 'Zone: Wert, …',

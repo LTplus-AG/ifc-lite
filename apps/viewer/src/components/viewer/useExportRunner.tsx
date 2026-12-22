@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
+import { PlainButton } from '@/components/ui/plain-button';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import type { CsvExportType, ExportCommandId, ExportDialogComponent } from './toolbar/export-commands';
 import { useExportCommands } from './toolbar/useExportCommands';
@@ -71,9 +72,8 @@ function AutoOpenTrigger({
     return () => cancelAnimationFrame(frameId);
   }, [isOpen, returnFocusTo]);
   return (
-    <button
+    <PlainButton
       {...props}
-      type="button"
       hidden
       tabIndex={-1}
       ref={(node) => {

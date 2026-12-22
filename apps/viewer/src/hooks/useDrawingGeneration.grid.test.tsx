@@ -14,9 +14,10 @@
 import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { contiguousSourceBytes, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
@@ -107,6 +108,8 @@ interface Scene {
   /** The parsed store as a federated model with this id offset and displayed IFC translation. */
   owner?: { idOffset?: number; translation?: [number, number, number]; visible?: boolean };
   lensHidden?: Set<number>;
+  /** The store the stream was parsed from, when the test needs its entities. */
+  store?: IfcDataStore;
 }
 
 interface DrawingOutcome {
@@ -131,7 +134,7 @@ async function runDrawing(scene: Scene = {}): Promise<DrawingOutcome> {
     };
     return worker as unknown as Worker;
   });
-  const store = { source: contiguousSourceBytes(new TextEncoder().encode('grid drawing #12776')) } as unknown as IfcDataStore;
+  const store = scene.store ?? { source: contiguousSourceBytes(new TextEncoder().encode('grid drawing #12776')) } as unknown as IfcDataStore;
   useViewerStore.getState().clearDrawing2D();
   const models = new Map();
   const placements = new Map();
@@ -222,6 +225,25 @@ describe('IfcGridAxis in the plan (#12776)', () => {
   it('drops the grid of a hidden model and an axis a lens hides', async () => {
     assert.deepEqual(await grid(PLAN_AXIS, { owner: { visible: false } }), []);
     assert.deepEqual(await grid(PLAN_AXIS, { owner: { idOffset: 1000 }, lensHidden: new Set([AXIS + 1000]) }), []);
+  });
+
+  // Hiding a storey hides the IfcGrid it contains, not the axes, which the spatial tree does not list.
+  it('drops the axes of a grid hidden by its own id, as the 3D overlay does (#14108)', async () => {
+    const bytes = await readFile(new URL('../../../../rust/processing/tests/fixtures/issue_14108_indexed_grid.ifc', import.meta.url));
+    const store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
+    const gridId = 80, slabId = 96;
+    const axes = [52, 55, 58, 62].map((id, i) => ({ ...PLAN_AXIS, id, from: [-3, 30 + i] as [number, number], to: [12, 30 + i] as [number, number], tag: `T${id}` }));
+    const tags = async (hidden: number[], lensHidden: number[] = []) => {
+      const { gridSymbols } = await drawingFor({
+        flat: symbolic([WALL_LINE, ...axes]), store, owner: { idOffset: 1000 },
+        hidden: new Set(hidden.map((id) => id + 1000)), lensHidden: new Set(lensHidden.map((id) => id + 1000)),
+      });
+      return gridSymbols?.map((symbol) => symbol.tag);
+    };
+    assert.deepEqual(await tags([slabId]), ['T52', 'T55', 'T58', 'T62']);
+    assert.deepEqual(await tags([gridId, slabId]), []);
+    assert.deepEqual(await tags([], [gridId]), []);
+    assert.deepEqual(await tags([55]), ['T52', 'T58', 'T62']);
   });
 
   it('moves the grid with its model\'s displayed placement, like the cut meshes', async () => {

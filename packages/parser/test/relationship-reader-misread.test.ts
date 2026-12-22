@@ -73,6 +73,8 @@ describe('#9192 extractRelFast records nothing for a record it would misread', (
     ['RelatedObjects without parentheses', '#10,#11', '#40'],
     ['a value after RelatingType, the last attribute', '(#10,#11)', '#40,#41'],
     ['two entities in RelatingType', '(#10,#11)', '(#40,#41)'],
+    ['a null member before RelatingType', '(#10,#11)', '($,#40)'],
+    ['a null member after RelatingType', '(#10,#11)', '(#40,$)'],
     ['members without a comma', '(#10 #11)', '#40'],
     ['a number member', '(#10,14)', '#40'],
     ['a string member', "(#10,'#14')", '#40'],
@@ -89,6 +91,7 @@ describe('#9192 extractRelFast records nothing for a record it would misread', (
     ['a plain record', '(#10,#11)', '#40', [10, 11]],
     ['comments and line breaks', '( #10 ,\n/* ) */ #11 )', ' #40 /* c */', [10, 11]],
     ['an empty member, which no decoder reads as a reference', '(#10,$,#11)', '#40', [10, 11]],
+    ['a leading empty member in RelatedObjects', '($,#10)', '#40', [10]],
     ['RelatingType written as a one-entity list', '(#10,#11)', '(#40)', [10, 11]],
     ['one bare related reference', '#10', '#40', [10]],
   ])('keeps %s', (_label, members, type, related) => {
@@ -155,6 +158,8 @@ describe('#9192 extractPropertyRelFast records nothing for a record it would mis
 describe('#9192 an association records nothing for a record it would misread', () => {
   it.each([
     ['two entities in the relating value', '(#20)', '(#40,#41)'],
+    ['a null member beside the relating entity', '(#20)', '($,#40)'],
+    ['a trailing null member beside the relating entity', '(#20)', '(#40,$)'],
     ['one entity written twice', '(#20)', '(#40,#40)'],
     ['a nested relating value', '(#20)', '((#40))'],
     ['a string beside the relating entity', '(#20)', "(#40,'x')"],

@@ -100,3 +100,40 @@ fn ifc_lite_rejects_an_empty_extrusion() {
         other => panic!("expected a rejection, got {other:?}"),
     }
 }
+
+/// An outline its own frame placed comes with its cap triangulated. The kernel keeps that cap: the
+/// one here is not the one clipping these points would give.
+#[test]
+fn a_placed_outline_keeps_its_cap() {
+    let cap = vec![[1, 2, 3], [1, 3, 0]];
+    let placed = Outline::PlacedPolygon {
+        points: square(1.0),
+        cap: cap.clone(),
+    };
+    let mesh = IfcLiteKernel
+        .extrude(&placed, [0.0, 2.0])
+        .expect("extrudes");
+    assert_eq!(mesh.points.len(), 8);
+    assert_eq!(mesh.triangles.len(), 12);
+    let top: Vec<_> = cap.iter().map(|t| t.map(|i| i + 4)).collect();
+    assert_eq!(mesh.triangles[2..4], top);
+
+    let clipped = IfcLiteKernel
+        .extrude(&Outline::Polygon(square(1.0)), [0.0, 2.0])
+        .expect("extrudes");
+    assert_ne!(mesh.triangles[2..4], clipped.triangles[2..4]);
+}
+
+/// A full turn has no caps, so a placed outline arrives there with an empty one.
+#[test]
+fn a_placed_outline_turns_fully_without_a_cap() {
+    let points = square(1.0).into_iter().map(|[u, v]| [u + 1.0, v]).collect();
+    let placed = Outline::PlacedPolygon {
+        points,
+        cap: Vec::new(),
+    };
+    let mesh = IfcLiteKernel
+        .revolve(&placed, std::f64::consts::TAU)
+        .expect("revolves");
+    assert!(!mesh.triangles.is_empty());
+}

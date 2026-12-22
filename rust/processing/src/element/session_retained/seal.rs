@@ -12,8 +12,9 @@ impl<R: NumericalReceipt> IssuedRetainedOperation<R> {
             live_bytes: kind.buffer_bytes().map_err(runtime_fault)?, ..Default::default()
         }).map_err(RetainedExecutionError::Stopped))?;
         let empty = match (kind.evidence(), self) {
-            // Both runtimes reject empty source constructions.
-            (ReceiptEvidence::Construction(_), Self::Construction { .. }) => false,
+            // Both runtimes reject empty source constructions. Record what this
+            // receipt actually holds so validation refuses one that slips through.
+            (ReceiptEvidence::Construction(completion), Self::Construction { .. }) => completion.tessellation.indices.is_empty(),
             (ReceiptEvidence::Boolean { empty, .. }, Self::Boolean { .. }) => empty,
             (ReceiptEvidence::Affine { .. }, Self::Affine { input, .. }) => input.is_empty(),
             _ => return Err(protocol(ReceiptFailure::NumericalResultKindMismatch)),

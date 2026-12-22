@@ -31,6 +31,7 @@ import { QUEUE_PUSH_REF_PREFIX } from './queue-ref.mjs';
  * (check-native-adapter-triggers.mjs's audit holds that).
  */
 export const BATCH_EXCLUDE = [
+  'rust/city-model/**',
   'rust/clash/**',
   'rust/core/**',
   'rust/export/**',

@@ -1,0 +1,11 @@
+--- a/rust/processing/examples/perf_probe/measurement.rs
++++ b/rust/processing/examples/perf_probe/measurement.rs
+@@ -132,7 +132,7 @@ pub(super) fn run(
+             census: want_census.then(summarize_census),
+             result_fingerprint: want_result_fingerprint
+                 .then(|| ifc_lite_processing::result_fingerprint(&result, true)),
+-            entities: if cold { result.metadata.entity_count } else { build_entity_index(&content).len() },
++            entities: result.metadata.entity_count,
+             phase_timings,
+             stats: result.stats,
+         });

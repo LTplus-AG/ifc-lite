@@ -127,6 +127,14 @@ export const NO_MARKER_REQUIRED = new Map([
     'argument.',
   ],
   [
+    // The grid-aware hidden set and Show shared by the hierarchy rows and the Properties header (#14108).
+    'apps/viewer/src/components/viewer/hierarchy/useEffectiveHidden.ts',
+    'showIds receives either useHierarchyActions getNodeElements() ids (covered by that entry) or the ' +
+    'Properties header\'s selected grid/axis id. gridShowPlan only ever adds an IfcGrid or its own ' +
+    'IfcGridAxis ids to show, and hides only sibling axes of a grid the user did not ask for, so every ' +
+    'id it hides or shows is a grid or axis by construction, never an assembly needing expansion.',
+  ],
+  [
     'apps/viewer/src/hooks/useClash.ts',
     'installClashIsolation only ever receives a clash PAIR\'s element refs (clash.a.ref / ' +
     'clash.b.ref), and clash detection tests actual mesh triangles for intersection -- an ' +
@@ -182,7 +190,7 @@ export const NO_MARKER_REQUIRED = new Map([
     'arguments, which the store action does not have.',
   ],
   [
-    'apps/viewer/src/hooks/useIfcLoader.ts',
+    'apps/viewer/src/hooks/ingest/geometryStreamState.ts',
     'Applies cumulativeColorUpdates accumulated DURING parsing/streaming -- colours the loader ' +
     'computed per mesh as the meshes themselves arrived, keyed by ids that by construction own a ' +
     'mesh. Nothing here originates from an entity a user or a host script named.',

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { eagerScripts, resolveAsset } from './perf-ratchet/measure-bundle.mjs';
 
@@ -25,6 +25,17 @@ const LEAK_REMEDY = 'The default (VITE_RETAINED_GEOMETRY unset) build must resol
   + '@ifc-lite/viewer-retained to src/lib/retained/off.ts; find the import that pulls '
   + 'retained code or engine assets into the default graph and route it through that alias.';
 
+// The viewer emits assets/[hash].js, optionally under a deployment id.
+// An embedded "smlib" can be random hash text (#14324). Keep the name
+// check for directories, explicit names and all other asset types.
+function retainedName(entry, parent) {
+  if (/retained/i.test(entry.name)) return true;
+  if (!/smlib/i.test(entry.name)) return false;
+  const chunk = entry.isFile() && /^assets(?:\/dpl_[A-Za-z0-9]+)?$/.test(parent)
+    && /^[A-Za-z0-9_-]{8}\.js$/.test(entry.name);
+  return !chunk || /(?:^|[-_])smlib/i.test(entry.name);
+}
+
 /** Inspect every emitted byte (including maps/wasm), not just entry chunks. */
 export async function checkRetainedFree(directory) {
   const index = await stat(join(directory, 'index.html')).catch(() => null);
@@ -34,9 +45,10 @@ export async function checkRetainedFree(directory) {
   }
   let files = 0;
   async function walk(dir) {
+    const parent = relative(directory, dir).split(sep).join('/');
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const file = join(dir, entry.name);
-      if (/retained|smlib/i.test(entry.name)) throw new Error(`Retained asset in default dist: ${file}. ${LEAK_REMEDY}`);
+      if (retainedName(entry, parent)) throw new Error(`Retained asset in default dist: ${file}. ${LEAK_REMEDY}`);
       if (entry.isDirectory()) { await walk(file); continue; }
       if (!entry.isFile()) throw new Error(`Non-regular viewer asset: ${file}. Remove symlinks/special files from the dist; the gate only accepts regular files.`);
       const bytes = await readFile(file);

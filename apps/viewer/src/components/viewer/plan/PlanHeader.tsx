@@ -18,6 +18,7 @@ import { HudSegmented } from '../../viewport-ui/hud';
 import { WorkspaceStoreyControl } from '../model/WorkspaceStoreyChip';
 import { PlanWorkplaneHeight } from '../model/WorkplaneHeightControl';
 import { leaveModelWorkspace } from '../model/leave-model-workspace';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export interface PlanHeaderProps {
   grid: boolean;
@@ -34,7 +35,7 @@ export interface PlanHeaderProps {
   layout: ModelLayout;
 }
 
-const iconButton = 'inline-flex h-5 w-5 items-center justify-center rounded-sm transition-colors';
+const iconButton = 'inline-flex h-5 w-5 items-center justify-center rounded-sm';
 
 export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, failed, onRetry, layout }: PlanHeaderProps) {
   const { t } = useTranslation();
@@ -54,14 +55,13 @@ export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, fai
       {failed && (
         <span data-plan-status="failed" className="flex shrink-0 items-center gap-1 text-2xs text-status-danger">
           {t('modelWorkspace.plan.cutFailed')}
-          <button type="button" onClick={onRetry} className="rounded-sm px-1 underline hover:bg-accent">
+          <PlainButton onClick={onRetry} className="rounded-sm px-1 underline hover:bg-accent">
             {t('modelWorkspace.plan.retry')}
-          </button>
+          </PlainButton>
         </span>
       )}
       <span className="flex-1" />
-      <button
-        type="button"
+      <PlainButton
         aria-pressed={grid}
         aria-label={t('modelWorkspace.plan.grid')}
         title={t('modelWorkspace.plan.grid')}
@@ -69,16 +69,15 @@ export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, fai
         className={cn(iconButton, grid ? 'bg-overlay-accent-soft text-overlay-accent' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
       >
         <Grid3x3 aria-hidden className="h-3.5 w-3.5" />
-      </button>
-      <button
-        type="button"
+      </PlainButton>
+      <PlainButton
         aria-label={t('modelWorkspace.plan.fit')}
         title={t('modelWorkspace.plan.fit')}
         onClick={onFit}
         className={cn(iconButton, 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
       >
         <Maximize aria-hidden className="h-3.5 w-3.5" />
-      </button>
+      </PlainButton>
       <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
       <HudSegmented<ModelLayout>
         aria-label={t('modelWorkspace.layout.aria')}
@@ -90,11 +89,11 @@ export function PlanHeader({ grid, onToggleGrid, onFit, loading, simplified, fai
           { value: '3d', ariaLabel: t('modelWorkspace.layout.3d'), label: <>{t('modelWorkspace.layout.3d')} <kbd aria-hidden className="ml-1 rounded-sm border border-current/30 px-1 font-sans text-2xs">3</kbd></> },
         ]}
       />
-      <button type="button" data-workspace-leave onClick={leaveModelWorkspace} aria-keyshortcuts={leaveKey}
+      <PlainButton data-workspace-leave onClick={leaveModelWorkspace} aria-keyshortcuts={leaveKey}
         className="shrink-0 rounded-sm px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground">
         {t('modelWorkspace.leave')}
         <span aria-hidden className="ml-1 opacity-60">{t('modelWorkspace.tool.shortcutHint', { key: leaveKey })}</span>
-      </button>
+      </PlainButton>
     </div>
   );
 }

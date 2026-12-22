@@ -1,8 +1,0 @@
-{
-  "SPDX-License-Identifier": "MPL-2.0",
-  "issue": 7955,
-  "why": "Inverting the file length factor when creating a router with an origin offset distorts millimetre translations (#13373).",
-  "key": "rust/geometry/src/router/setup.rs",
-  "mutation": "tests/evidence/cleanup-p01-routing/unit-conversion.oracle.patch",
-  "test": "rust/geometry/src/router/tests.rs"
-}

@@ -73,7 +73,10 @@ impl<'a, R: NumericalReceipt> RuntimeProductExecution<'a, R> {
         Ok(())
     }
     pub(super) fn finish_current_program(&mut self, outer: WorkRequest) -> Result<(), RetainedExecutionError> {
-        let result = self.complete_current_program(outer).map_err(|e| self.opening_error(e));
+        // Completing an opening body takes the opening phase before it can fail:
+        // name the opening from the phase as it stood when the program finished.
+        let opening = self.current_opening();
+        let result = self.complete_current_program(outer).map_err(|e| super::openings::with_opening(e, opening));
         if result.is_err() { self.failed = true; }
         result
     }

@@ -1,3 +1,19 @@
 {
-  "excluded": []
+  "excluded": [
+    {
+      "path": "cost/buildingsmart-cost-composition.ifc",
+      "reason": "Cost composition fixture. Its single IfcWall is a non-geometric cost-assignment target with an unset Representation.",
+      "evidence": "https://github.com/LTplus-AG/ifc-lite/issues/14348, native corpus shard 5, SHA-256 31ad577a5bf502e3d35a70185e5ae1f44b0d60bfb772c7a08c03b56421c3786c"
+    },
+    {
+      "path": "ifcopenshell/generated_structural_coverage_ifc4_reinforcement.ifc",
+      "reason": "Resource-only IFC4 example for IfcSurfaceReinforcementArea. It declares no product representation for native geometry comparison.",
+      "evidence": "https://github.com/LTplus-AG/ifc-lite/issues/14348, native corpus shard 3, SHA-256 ff8860d43998ca921bae44e3e7710e97dde8eb3f656b5bb68cdb11be67f9ce47"
+    },
+    {
+      "path": "various/revit-walls-3.ifc",
+      "reason": "Representation-free Revit IFC metadata fixture. Its single IfcWall has an unset Representation and the model defines no shape representation.",
+      "evidence": "https://github.com/LTplus-AG/ifc-lite/issues/14348, native corpus shard 6, SHA-256 67fd60b6db9591f870a159f57a9960fd873b501d98a95adffd292b21bdc3737f"
+    }
+  ]
 }

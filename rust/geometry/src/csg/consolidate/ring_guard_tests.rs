@@ -107,3 +107,20 @@ fn issue_7292_guard_preserves_other_region_original_footprint(){
     assert_eq!(clean.len(),2);assert_eq!(clean[0].outer,current_a);
     assert_eq!(clean[1].outer,b,"later cleanup cannot cross another region's source footprint");
 }
+
+// #7292: an earlier rejected region still protects its skipped hole.
+#[test]
+fn skipped_hole_keeps_its_source_footprint() {
+    let ear = outer();
+    let hole = vec![[1024.-1./512.,-1./128.],[1024.+1./512.,-1./128.],[1024.,-3./256.]];
+    let area = 4194320.;
+    let alone = clean_shapes(&[vec![ear.clone()]], area, 1.);
+    assert_eq!(alone[0].outer.len(), 4);
+    let cleaned = clean_shapes(&[vec![vec![], hole.clone()], vec![ear.clone()]], area, 1.);
+    assert_eq!(cleaned.len(), 1);
+    assert_eq!(cleaned[0].outer, points(&ear));
+    // At centimetre scale the triangle is rejected for its narrow width alone.
+    let rejected = clean_shapes(&[vec![hole], vec![ear.clone()]], area, 0.01);
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].outer, points(&ear));
+}

@@ -4,7 +4,7 @@
 
 import { parseIDS } from '@ifc-lite/ids';
 import { strToU8, zipSync } from 'fflate';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fromIdsDocument } from '../document/from-ids.js';
 import { readIdsz, writeIdsz } from './idsz.js';
 import {
@@ -156,5 +156,19 @@ describe('#7168 studio.json content snapshot', () => {
     const sidecar = createSidecar(doc, xml);
     const mismatched = { ...sidecar, snapshot: { version: 1, ids: { ...doc.ids, specifications: doc.ids.specifications.slice(1) } } };
     expect(attachSidecar(parseIDS(editElsewhere(xml)), parseSidecar(JSON.stringify(mismatched))).binding).toBe('fresh');
+  });
+
+  it('logs why a snapshot could not be matched before using fresh ids (#13382)', () => {
+    const { doc } = annotated();
+    const sidecar = createSidecar(doc, xml);
+    // Passes the shape check, which does not read names; the matcher does.
+    const nameless = { ...sidecar, snapshot: { version: 1, ids: { ...doc.ids, specifications: doc.ids.specifications.map((s) => ({ ...s, name: undefined })) } } };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(attachSidecar(parseIDS(editElsewhere(xml)), parseSidecar(JSON.stringify(nameless))).binding).toBe('fresh');
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('snapshot could not be matched'), expect.any(Error));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

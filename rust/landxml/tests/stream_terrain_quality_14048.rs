@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! #14048 (packet B202): streamed derived records and faceless TIN synthesis.
+//! #14048 (packet B202): streamed alignment point and refusal budgets.
 //! Each test names the behaviour it pins.
 
 use ifc_lite_landxml::{

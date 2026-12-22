@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Bypass the hash cache probe in client-streams.ts so parseParquetStream uploads the model instead of replaying by hash and fails parse-parquet-stream-probe.test.ts (#13375).",
-  "key": "packages/server-client/src/client-streams.ts",
-  "mutation": "tests/evidence/server-client-streams/skip-stream-hash-probe.oracle.patch",
-  "test": "packages/server-client/src/parse-parquet-stream-probe.test.ts"
-}

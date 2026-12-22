@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Disable the live Enter-flush check in useInlineSearchController.ts so pressing Enter inside the 80ms debounce window commits stale debounced results and fails SearchInline.controller.test.tsx.",
-  "key": "apps/viewer/src/components/viewer/useInlineSearchController.ts",
-  "mutation": "tests/evidence/cleanup-p08-search-inline/live-enter-flush.oracle.patch",
-  "test": "apps/viewer/src/components/viewer/SearchInline.controller.test.tsx"
-}

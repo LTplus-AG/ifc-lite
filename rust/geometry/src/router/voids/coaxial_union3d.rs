@@ -9,23 +9,17 @@ use super::super::admission::accept_cut;
 use super::super::sweep::mesh_to_keep;
 use crate::{ClippingProcessor, GeometryRouter, Mesh};
 
-/// Most alignment work one cluster's fuse may need, in triangles visited.
-///
-/// `union_many` first aligns every operand with all the others
-/// (`plane_weld::promote_operands_mutually`), which no exact-work budget
-/// counts. The local corpus' largest fuse that was ever kept needs about
-/// 2 400. The reduced slab part of #14136 needed 123 million: minutes of
-/// alignment for a union that then tripped its budget and was discarded.
-const MAX_FUSE_WORK: usize = 1 << 18;
-
-/// Whether aligning `operands` meshes of `tris` triangles in total costs more
-/// than a fuse is worth, so the cluster belongs to the exact path.
-///
-/// One alignment pass visits all other triangles once per operand to index
-/// them, and once per vertex to scan them; a scan visit measured two to three
-/// orders cheaper, hence the divisor. A count, not a clock: native == wasm.
-pub(super) fn too_large_to_fuse(operands: usize, tris: usize) -> bool {
-    tris.saturating_mul(operands.saturating_add(tris / 256)) > MAX_FUSE_WORK
+/// Run a speculative cut and, unless it is kept, discard the failures it
+/// recorded. The cluster then falls back to the sequential exact path, which
+/// records its own; a refused attempt's failures reached `post::finish` as
+/// phantoms and blocked the cut cache (#14048).
+pub(super) fn rolled_back(clipper: &ClippingProcessor, attempt: impl FnOnce() -> bool) -> bool {
+    let checkpoint = clipper.failure_count();
+    let kept = attempt();
+    if !kept {
+        clipper.truncate_failures(checkpoint);
+    }
+    kept
 }
 
 pub(super) fn subtract(
@@ -34,9 +28,15 @@ pub(super) fn subtract(
     members: &[usize],
     clipper: &ClippingProcessor,
 ) -> bool {
-    if too_large_to_fuse(members.len(), members.iter().map(|&m| cands[m].mesh.triangle_count()).sum()) {
-        return false;
-    }
+    rolled_back(clipper, || subtract_union(result, cands, members, clipper))
+}
+
+fn subtract_union(
+    result: &mut Mesh,
+    cands: &[UnionCand],
+    members: &[usize],
+    clipper: &ClippingProcessor,
+) -> bool {
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| c.coaxial_union_attempts = c.coaxial_union_attempts.saturating_add(1));
     let extended: Vec<Mesh> = members
@@ -75,4 +75,23 @@ pub(super) fn subtract(
     #[cfg(feature = "opening-perf-trace")]
     crate::opening_perf_trace::record(|c| c.coaxial_commits = c.coaxial_commits.saturating_add(u64::from(accepted)));
     accepted
+}
+
+/// Most alignment work one cluster's fuse may need, in triangles visited.
+///
+/// `union_many` first aligns every operand with all the others
+/// (`plane_weld::promote_operands_mutually`), which no exact-work budget
+/// counts. The local corpus' largest fuse that was ever kept needs about
+/// 2 400. The reduced slab part of #14136 needed 123 million: minutes of
+/// alignment for a union that then tripped its budget and was discarded.
+const MAX_FUSE_WORK: usize = 1 << 18;
+
+/// Whether aligning `operands` meshes of `tris` triangles in total costs more
+/// than a fuse is worth, so the cluster belongs to the exact path.
+///
+/// One alignment pass visits all other triangles once per operand to index
+/// them, and once per vertex to scan them; a scan visit measured two to three
+/// orders cheaper, hence the divisor. A count, not a clock: native == wasm.
+pub(super) fn too_large_to_fuse(operands: usize, tris: usize) -> bool {
+    tris.saturating_mul(operands.saturating_add(tris / 256)) > MAX_FUSE_WORK
 }

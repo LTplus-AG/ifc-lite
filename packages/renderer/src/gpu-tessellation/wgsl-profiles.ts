@@ -31,6 +31,13 @@ fn pushArc(pts: ptr<function, array<vec2<f32>, ${MAX_PARAM_POLY_VERTS}>>, n: ptr
   }
 }
 
+// Metal can return zero for atan2(±radius, 0) on a fillet tangent.
+// Use the exact angle on the vertical axis so the arc follows the intended quadrant.
+fn atan2Axis(y: f32, x: f32) -> f32 {
+  if (x == 0.0 && y != 0.0) { return select(-HALF_PI, HALF_PI, y >= 0.0); }
+  return atan2(y, x);
+}
+
 fn roundCorner(pts: ptr<function, array<vec2<f32>, ${MAX_PARAM_POLY_VERTS}>>, n: ptr<function, u32>,
                prev: vec2<f32>, corner: vec2<f32>, next: vec2<f32>, r: f32, segs: u32, overflow: ptr<function, bool>) {
   if (r <= 1e-9) { pushDedup(pts, n, corner, overflow); return; }
@@ -46,8 +53,8 @@ fn roundCorner(pts: ptr<function, array<vec2<f32>, ${MAX_PARAM_POLY_VERTS}>>, n:
   let tIn = corner - uin * r;
   let tOut = corner + uout * r;
   let ctr = corner - uin * r + uout * r;
-  let a0 = atan2(tIn.y - ctr.y, tIn.x - ctr.x);
-  var a1 = atan2(tOut.y - ctr.y, tOut.x - ctr.x);
+  let a0 = atan2Axis(tIn.y - ctr.y, tIn.x - ctr.x);
+  var a1 = atan2Axis(tOut.y - ctr.y, tOut.x - ctr.x);
   if (a1 - a0 > PI) { a1 = a1 - TAU; }
   if (a0 - a1 > PI) { a1 = a1 + TAU; }
   pushArc(pts, n, ctr.x, ctr.y, r, a0, a1, segs, overflow);

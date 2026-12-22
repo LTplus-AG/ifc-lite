@@ -249,7 +249,7 @@ export const viewportLightingDe = {
   "solarAnalysis.minutes": "Intervall (min)",
   "solarAnalysis.weather": "Wetterdatei (EPW)",
   "solarAnalysis.optional": "Für Sonnen- und Schattenstunden optional. Für Einstrahlungs- und PV-Schätzungen ein typisches Wetterjahr laden.",
-  "solarAnalysis.leap": "Die Wetterdaten umfassen 365 Tage. Der 29. Februar zählt nur für geometrisch berechnete Sonnen- und Schattenstunden.",
+  "solarAnalysis.leap": "Die Wetterdaten umfassen 365 Tage. Für die Energie am 29. Februar wird das Wetter vom 28. Februar wiederholt.",
   "solarAnalysis.remove": "Entfernen",
   "solarAnalysis.preview": "Flächen prüfen",
   "solarAnalysis.running": "Studie wird vorbereitet",

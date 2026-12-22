@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { addDraftComment, deleteDraftTopic, editDraftTopic, removeDraftMember, splitDraftTopic, type DraftEditResult, type DraftFieldEdit }
   from '@/lib/bcf-drafts/draft-edit';
@@ -43,7 +44,7 @@ export function BCFDraftTopicEditor({ batch, topic, users, publication, mergeSel
   return (
     <section className="rounded-md border border-border p-2 text-xs" aria-label={t('bcfDrafts.topic.region', { title: topic.title })}>
       <div className="flex items-start gap-2">
-        <input type="checkbox" className="mt-2" checked={mergeSelected} onChange={() => onToggleMerge(topic.guid)}
+        <Checkbox className="mt-2" checked={mergeSelected} onCheckedChange={() => onToggleMerge(topic.guid)}
           aria-label={t('bcfDrafts.topic.selectForMerge', { title: topic.title })} />
         <div className="grid min-w-0 flex-1 grid-cols-2 gap-1 sm:grid-cols-4">
           <div className="col-span-2"><FieldInput key={`t${topic.title}`} label={t('bcfDrafts.topic.title')} value={topic.title} onCommit={title => title && field({ title })} /></div>
@@ -70,8 +71,8 @@ export function BCFDraftTopicEditor({ batch, topic, users, publication, mergeSel
             const identity = findingIdentity(member);
             const label = `${member.a.name ?? member.a.tag} ↔ ${member.b.name ?? member.b.tag} · ${member.rule}`;
             return <li key={identity} className="flex items-center gap-1">
-              <input type="checkbox" checked={splitSet.has(identity)} aria-label={t('bcfDrafts.topic.selectForSplit', { member: label })}
-                onChange={() => setSplitSet(current => { const next = new Set(current); if (!next.delete(identity)) next.add(identity); return next; })} />
+              <Checkbox checked={splitSet.has(identity)} aria-label={t('bcfDrafts.topic.selectForSplit', { member: label })}
+                onCheckedChange={() => setSplitSet(current => { const next = new Set(current); if (!next.delete(identity)) next.add(identity); return next; })} />
               <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
               <Button size="sm" variant="ghost" className="h-5 w-5 p-0" aria-label={t('bcfDrafts.topic.removeMember', { member: label })}
                 onClick={() => onEdit(removeDraftMember(batch, topic.guid, identity))}><X className="h-3 w-3" /></Button>

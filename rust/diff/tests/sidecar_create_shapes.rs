@@ -95,8 +95,9 @@ fn issue_14048_lineage_lists_spread_string_code_points() {
 }
 
 #[test]
-fn issue_14048_lineage_duplicate_key_keeps_null_and_empty_list_apart() {
-    // Both malformed, so validation still rejects; the tuple must not merge them.
+fn issue_14048_lineage_rejects_malformed_claims_and_keeps_first_provenance() {
+    // Both inputs are malformed. The pre-validation test in claims_tests
+    // checks that the distinct keys survive deduplication.
     let base_list = json!({"relation": "identity", "base": [], "head": ["h"], "reason": "r"});
     let base_null = json!({"relation": "identity", "base": null, "head": ["h"], "reason": "r"});
     for entries in [json!([base_list, base_null]), json!([base_null, base_list])] {

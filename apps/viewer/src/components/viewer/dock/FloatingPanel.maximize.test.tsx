@@ -88,7 +88,7 @@ describe('FloatingPanel maximize', () => {
   it('a snap button ends maximize, so the next click maximizes again', () => {
     const { ui, button, live, shownRect } = mount();
     click(button);
-    click(ui.querySelector<HTMLButtonElement>('button[title="Snap left (overlay)"]')!);
+    click(ui.querySelector<HTMLButtonElement>('button[aria-label="Snap left (overlay)"]')!);
     assert.equal(live.panel.snap, 'left');
     assert.equal(button.getAttribute('aria-pressed'), 'false');
     click(button);
@@ -109,7 +109,7 @@ describe('FloatingPanel maximize', () => {
   it('Free float while maximized returns to the saved size', () => {
     const { ui, button, shownRect } = mount();
     click(button);
-    click(ui.querySelector<HTMLButtonElement>('button[title="Free float"]')!);
+    click(ui.querySelector<HTMLButtonElement>('button[aria-label="Free float"]')!);
     assert.equal(button.getAttribute('aria-pressed'), 'false');
     assert.deepEqual(shownRect(), { x: 80, y: 96, w: 360, h: 460 });
   });

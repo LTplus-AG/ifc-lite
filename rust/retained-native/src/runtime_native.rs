@@ -175,4 +175,25 @@ mod tests {
         let expected = RuntimeFault::contract(error.to_string());
         assert_eq!(fault(error), expected);
     }
+    /// #14048 (B259): the integration tests inject `RuntimeFault::kernel` directly, so no
+    /// test crossed the real worker-error arms. A typed status (4) and an untyped one (8)
+    /// both keep their status here; processing alone decides which one is a refusal.
+    #[test]
+    fn every_worker_error_keeps_its_fault_class() {
+        type Expected = fn(String) -> RuntimeFault;
+        let kernel = |status| WorkerError::Kernel { status, message: "refused".into() };
+        let cases: [(WorkerError, Expected); 7] = [
+            (kernel(4), |m| RuntimeFault::kernel(4, m)),
+            (kernel(8), |m| RuntimeFault::kernel(8, m)),
+            (WorkerError::WrongWorker, RuntimeFault::retired),
+            (WorkerError::ResourceLimit("mesh bytes"), RuntimeFault::resource_limit),
+            (WorkerError::Unqualified("no witness"), RuntimeFault::unqualified),
+            (WorkerError::Protocol("short frame"), RuntimeFault::transport),
+            (WorkerError::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe)), RuntimeFault::transport),
+        ];
+        for (error, expected) in cases {
+            let message = error.to_string();
+            assert_eq!(fault(error), expected(message));
+        }
+    }
 }

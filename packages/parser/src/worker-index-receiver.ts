@@ -13,6 +13,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { fromTransport } from './data-store-transport.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { LazyPackedIdListMap } from './packed-id-list-map.js';
+import { defineOnFirstRead } from './packed-id-pairs.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import type {
   ColumnsByTypeIndex,
@@ -21,9 +22,33 @@ import type {
   WorkerStorePayload,
 } from './worker-index-types.js';
 
-function unpackIdListMap(packed: PackedIdListMap | undefined): Map<number, number[]> | undefined {
-  if (!packed) return undefined;
-  return new LazyPackedIdListMap(packed);
+/** The plain `Map` the columns stand for, in its original insertion order. */
+function unpackIdListMap({ keys, offsets, values, order }: PackedIdListMap): Map<number, number[]> {
+  if (offsets.length !== keys.length + 1 || offsets[0] !== 0 || offsets[keys.length] !== values.length) {
+    throw new Error('Invalid packed id list columns');
+  }
+  const map = new Map<number, number[]>();
+  for (let i = 0; i < keys.length; i++) {
+    const row = order ? order[i] : i;
+    const start = offsets[row];
+    const list = new Array<number>(offsets[row + 1] - start);
+    for (let at = 0; at < list.length; at++) list[at] = values[start + at];
+    map.set(keys[row], list);
+  }
+  return map;
+}
+
+const ON_DEMAND_MAPS = [
+  ['property', 'onDemandPropertyMap'],
+  ['quantity', 'onDemandQuantityMap'],
+  ['classification', 'onDemandClassificationMap'],
+  ['material', 'onDemandMaterialMap'],
+  ['document', 'onDemandDocumentMap'],
+] as const;
+
+/** A function of its own: a closure made inside `hydrate` would keep the whole payload until every map has been read. */
+function deferIdListMap(store: IfcDataStore, field: typeof ON_DEMAND_MAPS[number][1], packed: Parameters<typeof unpackIdListMap>[0]): void {
+  defineOnFirstRead(store, field, () => unpackIdListMap(packed));
 }
 
 /** One instance per parse request, never a federation/global cache. */
@@ -38,14 +63,15 @@ export class WorkerIndexReceiver {
 
   hydrate(payload: WorkerStorePayload, source: IfcSourceBytes): IfcDataStore {
     const index = payload.entityIndex;
+    // The `lazyIndexes` opt-in keeps its on-demand maps as lazy views for good. An
+    // ordinary load promises plain `Map`s, built when something first reads them.
     const applyPackedMaps = (store: IfcDataStore): IfcDataStore => {
-      const packed = payload.packedOnDemand;
-      if (!packed) return store;
-      if (packed.property) store.onDemandPropertyMap = unpackIdListMap(packed.property);
-      if (packed.quantity) store.onDemandQuantityMap = unpackIdListMap(packed.quantity);
-      if (packed.classification) store.onDemandClassificationMap = unpackIdListMap(packed.classification);
-      if (packed.material) store.onDemandMaterialMap = unpackIdListMap(packed.material);
-      if (packed.document) store.onDemandDocumentMap = unpackIdListMap(packed.document);
+      for (const [name, field] of ON_DEMAND_MAPS) {
+        const packed = payload.packedOnDemand?.[name];
+        if (!packed) continue;
+        if (payload.plainOnDemand) deferIdListMap(store, field, packed);
+        else store[field] = new LazyPackedIdListMap(packed);
+      }
       return store;
     };
     if (!('format' in index)) return applyPackedMaps(fromTransport({ ...payload, entityIndex: index }, source));

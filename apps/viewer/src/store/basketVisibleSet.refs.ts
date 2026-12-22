@@ -19,6 +19,7 @@ import type { ViewerState } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
 import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveSpatialMembers } from '../lib/effective-spatial-members.js';
+import { effectiveSpatialChildren } from '../lib/effective-spatial-children.js';
 
 type ViewerStateSnapshot = ViewerState;
 
@@ -63,7 +64,10 @@ function findSpatialNode(root: SpatialNode, expressId: number): SpatialNode | nu
 
 interface SpatialSubtreeRelationships extends AggregationRelationships {
   membersOf?: (containerId: number) => number[];
+  /** Spatial containers under one container this session, given its parsed ones. */
+  childrenOf?: (containerId: number, parsed: readonly number[]) => number[];
   isNewStorey?: (containerId: number) => boolean;
+  isNewSpace?: (containerId: number) => boolean;
 }
 
 /** Use the same model and edit session for containment and decomposition (#14246).
@@ -75,10 +79,13 @@ export function spatialSubtreeRelationships(
 ): SpatialSubtreeRelationships | undefined {
   const relationships = ownedAggregationRelationships(store, view);
   if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
+  const isNew = (id: number, type: string) => !view.isDeleted(id) && view.getNewEntity(id)?.type.toUpperCase() === type;
   return {
     ...relationships,
     membersOf: id => effectiveSpatialMembers(store, view, id),
-    isNewStorey: id => !view.isDeleted(id) && view.getNewEntity(id)?.type.toUpperCase() === 'IFCBUILDINGSTOREY',
+    childrenOf: effectiveSpatialChildren(store, view, relationships),
+    isNewStorey: id => isNew(id, 'IFCBUILDINGSTOREY'),
+    isNewSpace: id => isNew(id, 'IFCSPACE'),
   };
 }
 
@@ -265,14 +272,21 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     }
   };
 
-  // A newly authored storey only has overlay members until the next parse.
-  if (!startNode) addMembers(expressId, []);
-  const stack = startNode ? [startNode] : [];
+  // A container authored this session has no parsed node: its members and
+  // children come from the overlay alone. `visited` ends an authored cycle.
+  const visited = new Set<number>();
+  const stack: Array<[id: number, node: SpatialNode | null]> = [[expressId, startNode]];
   while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (current.type === IfcTypeEnum.IfcSpace) add(current.expressId);
-    addMembers(current.expressId, current.elements ?? []);
-    for (const child of current.children || []) stack.push(child);
+    const [id, node] = stack.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.isNewSpace?.(id)) add(id);
+    addMembers(id, node?.elements ?? []);
+    const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
+    for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {
+      // A child without a parsed node here was authored or moved this session.
+      stack.push([child, parsed.get(child) ?? findSpatialNode(hierarchy.project, child)]);
+    }
   }
 
   return combined;

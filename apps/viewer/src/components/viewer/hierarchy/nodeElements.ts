@@ -9,18 +9,15 @@ import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { collectSpatialSubtreeElementsWithIfcSpace, spatialSubtreeRelationships } from '@/store/basketVisibleSet.refs';
 import { entityOwnership } from '@/utils/entity-ownership';
-import type { TreeNode, UnifiedStorey } from './types';
+import { isSpatialContainer, type TreeNode, type UnifiedStorey } from './types';
 
-/** IFC4.3 facilities and their parts. Each row stands for its whole spatial
- *  subtree with aggregated parts, as basket and isolation already resolve them,
- *  so its eye hides and shows what it contains (#14231). */
-const FACILITY_ROWS = new Set<TreeNode['type']>([
-  'IfcFacility', 'IfcBridge', 'IfcRoad', 'IfcRailway', 'IfcMarineFacility',
-  'IfcFacilityPart', 'IfcBridgePart', 'IfcRoadPart', 'IfcRailwayPart', 'IfcMarinePart', 'IfcFacilityPartCommon',
-]);
+/** Sites, buildings, facilities and their parts stand for their entire subtree,
+ *  even when the storeys appear in a separate list (#14231, #14240). */
+function isSubtreeRow(type: TreeNode['type']): boolean {
+  return type !== 'IfcProject' && isSpatialContainer(type);
+}
 
-/** Rows whose elements come from spatial membership; the rest carry theirs on the node. */
-const MEMBERSHIP_ROWS = new Set<TreeNode['type']>(['unified-storey', 'IfcBuildingStorey', 'IfcSpace', 'IfcSpatialZone', ...FACILITY_ROWS]);
+const DIRECT_MEMBERSHIP_ROWS = new Set<TreeNode['type']>(['unified-storey', 'IfcBuildingStorey', 'IfcSpace', 'IfcSpatialZone']);
 
 /**
  * The elements a row stands for (type groups, ifc-type, unified storeys,
@@ -92,14 +89,14 @@ export function createNodeElementsResolver(
         const localIds = effectiveSpatialMembers(model.ifcDataStore, mutationViews.get(modelId), spaceId);
         return [...node.globalIds, ...toGlobalIdsForModel(modelId, localIds)];
       }
-    } else if (FACILITY_ROWS.has(node.type)) {
-      const facilityId = node.expressIds[0];
+    } else if (isSubtreeRow(node.type)) {
+      const spatialId = node.expressIds[0];
       const modelId = node.modelIds[0];
       const legacy = modelId === 'legacy' && !models.has(modelId);
       const store = legacy ? ifcDataStore : models.get(modelId)?.ifcDataStore;
       const view = legacy ? legacyView : mutationViews.get(modelId);
       // Contained ids are filtered too: a dangling containment id would alias another model's element once offset (#7890).
-      const localIds = collectSpatialSubtreeElementsWithIfcSpace(store?.spatialHierarchy, facilityId, spatialSubtreeRelationships(store, view))
+      const localIds = collectSpatialSubtreeElementsWithIfcSpace(store?.spatialHierarchy, spatialId, spatialSubtreeRelationships(store, view))
         ?.filter(entityOwnership(store, view));
       if (localIds) return legacy ? localIds : toGlobalIdsForModel(modelId, localIds);
     } else if (node.type === 'element') {
@@ -109,14 +106,14 @@ export function createNodeElementsResolver(
         ? [...node.globalIds, ...node.assemblyChildGlobalIds]
         : node.globalIds;
     }
-    // Project, Site and Building rows and top-level models have no direct element visibility toggle
+    // Project and top-level model rows have no element visibility toggle.
     return [];
   };
   /** Row id to [views' revisions, elements]. */
   const resolved = new Map<string, [string, number[]]>();
   return (node) => {
     // Only a model's contribution header inside a unified storey has a `contrib-` id (treeDataBuilder).
-    if (!MEMBERSHIP_ROWS.has(node.type) && !node.id.startsWith('contrib-')) return resolve(node);
+    if (!DIRECT_MEMBERSHIP_ROWS.has(node.type) && !isSubtreeRow(node.type) && !node.id.startsWith('contrib-')) return resolve(node);
     // SDK raw, skip-history and remote writes advance the views' revisions without a viewer mutationVersion.
     const revision = node.modelIds.map((id) => mutationViews.get(id)?.getMutationRevision()).join();
     const legacyRevision = node.modelIds.includes('legacy') ? legacyView?.getMutationRevision() : undefined;

@@ -220,7 +220,7 @@ const modelExtract: Tool = {
   name: 'model_extract',
   title: 'Extract entities to a standalone IFC',
   description:
-    'Extract, isolate or cut out selected products into a small valid standalone IFC that keeps their full reference closure, openings and fillers, spatial ancestors and project context. Records are copied byte-for-byte, so a suspect element reproduces outside its source file; with unsaved edits the model is re-serialized first and records are no longer the source bytes. Selectors are unioned.',
+    'Extract a standalone IFC from the union of selectors. Keeps referenced records, hosted openings and fillers, spatial ancestors, project context and attached metadata including materials, property/quantity sets, types and documents. Extraction is not redaction. Use model_anonymize and inspect before sharing. Unsaved edits cause reserialization.',
   scope: 'export',
   annotations: FILE_WRITE_ANNOTATIONS,
   inputSchema: {

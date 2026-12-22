@@ -23,7 +23,7 @@ import { AgentBridgeStatusSlot } from '@/components/agent-bridge/AgentBridgeStat
 import { ActivityTrayButton } from './activity/ActivityTray';
 import { FpsMemoryStats, TriangleCount } from './PerformanceStats';
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
-import { collectMeshedIds, countShapedObjects, createShapePredicate } from '@/lib/object-count';
+import { collectMeshedIds, countShapedObjects, sharedMeshedIds, createShapePredicate } from '@/lib/object-count';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -38,7 +38,7 @@ import { effectiveStoreyMemberIds } from './EntityContextMenu.effective-storey';
 interface CountedModel {
   modelId: string;
   store: IfcDataStore;
-  meshedIds: Set<number>;
+  meshedIds: ReadonlySet<number>;
   geometryReady: boolean;
 }
 
@@ -91,7 +91,9 @@ export function StatusBar() {
         out.push({
           modelId: model.id,
           store: model.ifcDataStore,
-          meshedIds: collectMeshedIds(model.geometryResult, toLocalId),
+          // Without an id offset the drawn ids are the model's own: share the hierarchy's scan of them.
+          meshedIds: model.geometryResult && model.idOffset === 0
+            ? sharedMeshedIds(model.geometryResult) : collectMeshedIds(model.geometryResult, toLocalId),
           geometryReady: model.geometryResult != null,
         });
       }
@@ -102,7 +104,7 @@ export function StatusBar() {
     return { countedModels: [{
       modelId: 'legacy',
       store: ifcDataStore,
-      meshedIds: collectMeshedIds(geometryResult),
+      meshedIds: geometryResult ? sharedMeshedIds(geometryResult) : new Set<number>(),
       geometryReady: geometryResult != null,
     }], heldModels: 0 };
   }, [countSource, loadHold]);

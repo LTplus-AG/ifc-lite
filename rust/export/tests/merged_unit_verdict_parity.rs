@@ -79,7 +79,8 @@ fn merged_unit_verdict_parity_vectors() {
         let dropped = (!case.dropped.is_empty()).then(|| format!("1 model(s) were merged into the first model's project although these units differ: {}. The merge does not convert them, so the values are now read in the first model's units.", case.dropped.join(", ")));
         let warnings: Vec<String> = federated.into_iter().chain(dropped).collect();
         let got = (written("IFCPROJECT"), written("IFCWALL"), written("IFCBUILDINGSTOREY"), stats.federated_model_count, stats.unit_rescale_required);
-        let want = if apart { (2, 3, 3, 1, normalize) } else { (1, 2, 2, 0, false) };
+        let projects = if case.later.second_project.is_some() { 3 } else { 2 };
+        let want = if apart { (projects, 3, 3, 1, normalize) } else { (1, 2, 2, 0, false) };
         if got != want || stats.warnings != warnings {
             failures.push(format!("{}: {got:?} {:?}, not {want:?} {warnings:?}", case.name, stats.warnings));
         }

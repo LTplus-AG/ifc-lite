@@ -66,7 +66,7 @@ export class UnboundedDataStore implements IfcDataStore {
   lengthUnitScale = 1.0;
 
   private readonly file: UnboundedFileReader;
-  private blocks: EntityBlockIndex;
+  blocks: EntityBlockIndex;
   private readonly opfs: UnboundedOpfsLookup;
   private indexReadyResolve: (() => void) | null = null;
   private readonly indexReadyPromise: Promise<void>;

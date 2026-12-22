@@ -41,6 +41,8 @@ import { useViewerStore } from '@/store/index.js';
 import type { FederatedModel } from '@/store/types.js';
 import { ExtensionHostService } from '@/services/extensions/host.js';
 import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider.js';
+import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
+import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js';
 import { StatusBar } from './StatusBar.js';
 import {
   FIXTURE_MODEL,
@@ -166,6 +168,22 @@ beforeEach(async () => {
     showPerformanceStats: false,
     mutationViews: new Map(),
     mutationVersion: 0,
+  });
+});
+
+describe('StatusBar — streamed model', () => {
+  it('shows a dash, not 0, for a model whose objects are never counted', () => {
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), {
+      lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+    });
+    useViewerStore.setState({
+      ifcDataStore: store, selectedStoreys: new Set<number>(),
+      models: new Map([['m1', { ...federatedModel('m1', store, 0), isUnboundedStreaming: true }]]),
+    });
+    const count = render().querySelector('[data-testid="status-element-count"]');
+    assert.equal(count?.textContent, '— elements');
+    assert.equal(count?.getAttribute('aria-busy'), null);
+    assert.equal(count?.getAttribute('title'), 'Not available while streaming');
   });
 });
 

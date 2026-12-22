@@ -26,6 +26,7 @@ import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
+import { undoClearsGeorefField } from './georef-edit-notes.js';
 import { isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
@@ -68,7 +69,7 @@ function replayGeorefStep(set: Set, modelId: string, mutation: Mutation, directi
 export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation, direction: Direction): Partial<ViewerState> {
   const [, entityKey, field] = mutation.attributeName!.split('.');
   const entity = entityKey as 'projectedCRS' | 'mapConversion';
-  const value = direction === 'undo' ? mutation.oldValue : mutation.newValue;
+  const value = direction === 'redo' ? mutation.newValue : undoClearsGeorefField(mutation) ? undefined : mutation.oldValue;
   const georefMutations = new Map(s.georefMutations);
   const modelMuts = { ...georefMutations.get(modelId) };
   const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;

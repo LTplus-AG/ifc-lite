@@ -280,6 +280,10 @@ export const pack13En = {
   'modelingCommand.closeAria': 'Leave the command',
   'modelingCommand.aim.tag': 'On workplane',
   "modelingCommand.snap.increment": "Increment {step} · Alt to suspend",
+  'modelingCommand.snap.skippedGridAxes': {
+    one: '{count} grid axis on this storey is curved or unreadable: points do not snap to it',
+    other: '{count} grid axes on this storey are curved or unreadable: points do not snap to them',
+  },
   'modelingCommand.aim.holdAlt': 'Hold {key} to ignore snaps and surfaces: the point lands on the workplane',
   'modelingCommand.aim.altHeld': '{key} held: the point lands on the workplane, ignoring snaps and surfaces in front',
   'modelingCommand.aim.snapOff': 'Snapping is off: the point lands on the workplane, ignoring surfaces in front',

@@ -139,6 +139,11 @@ pub struct ProcessingRequest {
     pub retain_meshes: bool,
     /// #1623 "don't-bake" instancing; needs `retain_meshes`.
     pub instancing: bool,
+    /// Leave out a mesh with a position or origin that is not finite, and count
+    /// its element in `ProcessingStats::refused_input_elements`. A placement
+    /// can be too far out for an `f32` vertex and still be a finite REAL. Off
+    /// by default, because the glTF writers refuse such a model as a whole.
+    pub drop_non_finite: bool,
     pub(crate) door_topology: bool,
     pub(crate) spatial_topology: bool,
     /// Restrict meshing to these express ids. `None` is the unfiltered pass;
@@ -211,6 +216,11 @@ impl ProcessingRequest {
         self
     }
 
+    pub fn drop_non_finite(mut self, on: bool) -> Self {
+        self.drop_non_finite = on;
+        self
+    }
+
     pub fn ids(mut self, ids: Option<Arc<HashSet<u32>>>) -> Self {
         self.entity_ids = ids;
         self
@@ -258,6 +268,7 @@ impl ProcessingRequest {
             },
             retain_meshes: options.retain_emitted_meshes,
             instancing: options.enable_instancing,
+            drop_non_finite: false,
             door_topology: false,
             spatial_topology: false,
             entity_ids: None,

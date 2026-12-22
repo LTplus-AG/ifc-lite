@@ -11,7 +11,7 @@ use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType}
 
 use super::conic::Conic;
 use super::primitives::SymbolicPolyline;
-use super::transform::{compose_transforms, push_finite_point, Transform2D};
+use super::transform::{compose_transforms, is_refused, push_finite_point, Transform2D};
 
 /// Tessellate an `IfcTrimmedCurve` whose `BasisCurve` is an `IfcCircle`.
 /// Honours `PLANEANGLEUNIT` scaling, `SenseAgreement`, and wrap-around so
@@ -76,16 +76,20 @@ pub(super) fn extract_trimmed_curve(
         .get_bool(slot::IfcTrimmedCurve::SENSE_AGREEMENT.index())
         .unwrap_or(true);
 
-    let start_angle = raw_trim1.unwrap_or(0.0);
-    let mut end_angle = raw_trim2.unwrap_or(std::f64::consts::TAU);
-    if sense && end_angle < start_angle {
-        end_angle += std::f64::consts::TAU;
-    } else if !sense && end_angle > start_angle {
-        end_angle -= std::f64::consts::TAU;
-    }
+    // An ABSENT trim takes the basis domain bound, as the mesh sampler does.
+    // An authored trim that resolves to no angle (a refused or dangling point,
+    // one at the centre) rejects the curve instead of fabricating that bound.
+    let (Some(start_angle), Some(end_angle)) = (
+        raw_trim1.resolve_or(0.0),
+        raw_trim2.resolve_or(std::f64::consts::TAU),
+    ) else {
+        return;
+    };
     if !start_angle.is_finite() || !end_angle.is_finite() {
         return;
     }
+    let measured = matches!(raw_trim1, Trim::Point(_)) || matches!(raw_trim2, Trim::Point(_));
+    let end_angle = sweep_end(start_angle, end_angle, sense, !measured);
 
     // Trims are read in the authored curve frame; only then compose its
     // complete 3D Position with the product frame before projecting (#7779).
@@ -176,6 +180,77 @@ fn chord_is_monotone(circle: &Conic, start: f64, end: f64, dx: f64, dy: f64) -> 
     (a >= 0.0 && b >= 0.0) || (a <= 0.0 && b <= 0.0)
 }
 
+/// The end angle of the arc from `start` toward the trim angle `end`, swept
+/// counter-clockwise when `sense` holds and clockwise otherwise.
+///
+/// Trims within one turn of each other need at most one seam wrap. Trims
+/// further apart are reduced modulo a turn: a circle's parameter is periodic,
+/// so 450 degrees is the point at 90. Distinct trims on the same angle
+/// (`0..TAU` with either sense) are one full turn; equal trims stay a
+/// stationary point.
+///
+/// An authored parameter carries the file's degree factor, often rounded, so
+/// `0..360` lands just short of the turn (`0.0174532925199`) or just past it
+/// (`0.0174533`); both are the full turn. `parametric` says both angles are
+/// such parameters. Angles measured from points get no slack at the short end:
+/// two near-coincident points either side of the +-PI seam bound a short arc.
+///
+/// Parameters that span a turn or more along the sense and end barely past it
+/// are a full turn too, written with rounded numbers: `0..6.2832`, or `0..360`
+/// under a factor of `0.0175`. The rounding adds up with each turn, so the
+/// allowance does too, up to ten turns: `-360..360` under that factor is one
+/// full turn as well. An authored `0..361` in degrees reads the same.
+fn sweep_end(start: f64, end: f64, sense: bool, parametric: bool) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    /// 360 degrees at a factor of six significant digits is 3e-6 off.
+    const FULL_TURN_SLACK: f64 = 1e-5;
+    /// Per whole turn: 360 degrees at a factor of 0.0175 is 0.0168 past it.
+    const ROUNDED_TURN_EXCESS: f64 = 0.02;
+    /// Ten turns allow 0.2 rad, far from the quarter turn of a real arc.
+    const MAX_ROUNDED_TURNS: f64 = 10.0;
+    let turn = if sense { TAU } else { -TAU };
+    let along = |to: f64| if sense { to - start } else { start - to };
+    let authored = along(end);
+    let excess = ROUNDED_TURN_EXCESS * (authored / TAU).floor().min(MAX_ROUNDED_TURNS);
+    if parametric && authored >= TAU && authored.rem_euclid(TAU) <= excess {
+        return start + turn;
+    }
+    let mut swept = if along(end) < 0.0 { end + turn } else { end };
+    if !(0.0..=TAU + FULL_TURN_SLACK).contains(&along(swept)) {
+        swept = start + turn.signum() * along(end).rem_euclid(TAU);
+    }
+    let slack = if parametric { FULL_TURN_SLACK } else { 0.0 };
+    let same_angle = along(swept) <= slack && (end - start).abs() > PI;
+    if same_angle || along(swept) > TAU {
+        start + turn
+    } else {
+        swept
+    }
+}
+
+/// One resolved `IfcTrimmingSelect`.
+#[derive(Clone, Copy)]
+enum Trim {
+    /// No trim authored: the caller uses the basis domain bound.
+    Absent,
+    /// An authored `IfcParameterValue`, scaled to radians.
+    Parameter(f64),
+    /// The angle of an authored `IfcCartesianPoint`.
+    Point(f64),
+    /// Authored, but no usable angle: refused, dangling, or the centre point.
+    Unusable,
+}
+
+impl Trim {
+    fn resolve_or(self, default: f64) -> Option<f64> {
+        match self {
+            Trim::Absent => Some(default),
+            Trim::Parameter(angle) | Trim::Point(angle) => Some(angle),
+            Trim::Unusable => None,
+        }
+    }
+}
+
 /// Resolve one `IfcTrimmingSelect` SET to an angle in RADIANS on the circle.
 ///
 /// `IfcTrimmingSelect` is `IfcParameterValue | IfcCartesianPoint`, and the
@@ -196,15 +271,22 @@ fn resolve_trim(
     unit_scale: f64,
     angle_scale: f64,
     prefer_cartesian: bool,
-) -> Option<f64> {
-    let members = attr?.as_list()?;
+) -> Trim {
+    let Some(members) = attr.and_then(|a| a.as_list()).filter(|m| !m.is_empty()) else {
+        return Trim::Absent;
+    };
     let mut from_parameter = None;
     let mut from_cartesian = None;
     for member in members {
         match member {
             AttributeValue::EntityRef(id) => {
                 if from_cartesian.is_none() {
-                    from_cartesian = cartesian_trim_angle(*id, decoder, basis, unit_scale);
+                    match cartesian_trim_angle(*id, decoder, basis, unit_scale) {
+                        Ok(angle) => from_cartesian = angle,
+                        // A refused point drops the curve (#7678 D15).
+                        Err(e) if is_refused(&e) => return Trim::Unusable,
+                        Err(_) => {}
+                    }
                 }
             }
             other => {
@@ -216,21 +298,25 @@ fn resolve_trim(
             }
         }
     }
-    if prefer_cartesian {
-        from_cartesian.or(from_parameter)
+    let point = from_cartesian.map(Trim::Point);
+    let parameter = from_parameter.map(Trim::Parameter);
+    let trim = if prefer_cartesian {
+        point.or(parameter)
     } else {
-        from_parameter.or(from_cartesian)
-    }
+        parameter.or(point)
+    };
+    trim.unwrap_or(Trim::Unusable)
 }
 
 /// Angle of an `IfcCartesianPoint` trim, measured in the circle's local basis.
+/// `Ok(None)` for a point without a direction from the centre.
 fn cartesian_trim_angle(
     point_id: u32,
     decoder: &mut EntityDecoder,
     basis: &Transform2D,
     unit_scale: f64,
-) -> Option<f64> {
-    let [px, py, pz] = decoder.point3(point_id).ok()?;
+) -> ifc_lite_core::Result<Option<f64>> {
+    let [px, py, pz] = decoder.point3(point_id)?;
     let dx = px * unit_scale - basis.tx;
     let dy = py * unit_scale - basis.ty;
     let dz = pz * unit_scale - if basis.tz.is_nan() { 0.0 } else { basis.tz };
@@ -239,7 +325,7 @@ fn cartesian_trim_angle(
     let local_x = basis.m00 * dx + basis.m10 * dy + basis.m20 * dz;
     let local_y = basis.m01 * dx + basis.m11 * dy + basis.m21 * dz;
     if !local_x.is_finite() || !local_y.is_finite() || (local_x == 0.0 && local_y == 0.0) {
-        return None;
+        return Ok(None);
     }
-    Some(local_y.atan2(local_x))
+    Ok(Some(local_y.atan2(local_x)))
 }

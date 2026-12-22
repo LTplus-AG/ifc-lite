@@ -348,6 +348,7 @@
     "resolve_void_index": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "rotation_angle_about_z": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "sample_alignment_axes": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "sample_indexed_segments": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "sanitize_contours": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "scale_segments": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "set_alt_triangulator": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

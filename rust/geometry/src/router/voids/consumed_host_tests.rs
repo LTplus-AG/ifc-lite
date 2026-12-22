@@ -282,6 +282,106 @@ fn an_opening_beside_a_wall_off_the_grid_keeps_it_on_the_fast_path() {
     }
 }
 
+/// The same for walls only the fast path repairs: one lacks a triangle, the other has an
+/// edge that is split on one side. If the opening sent them to the kernel, they would
+/// come out open.
+#[test]
+fn an_opening_beside_a_damaged_wall_off_the_grid_leaves_it_closed() {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    let mut moved_outwards = 0;
+    for thickness in [0.24, 0.1, 0.115, 0.13, 0.175, 0.2, 0.22, 0.3, 0.365, 0.4] {
+        for (x, y) in [(0.0, 0.0), (3.3, 1.7), (-12.1, 7.45), (0.6, -21.3), (41.9, 33.05)] {
+            let whole = GeometryRouter::make_box_mesh(Point3::new(x, y, 0.0), Point3::new(x + 4.0, y + thickness, 3.0));
+            let face = f64::from(whole.bounds().1.y);
+            let welded = f64::from(crate::facet_weld::weld_near_coplanar_facets(&whole).bounds().1.y);
+            moved_outwards += usize::from(welded - face > 2e-6);
+            let opening = |x0: f64, x1: f64, from: f64, z0: f64, z1: f64| {
+                rect([x + x0, from, z0], [x + x1, y + thickness + 0.2, z1])
+            };
+            let front = y - 0.2;
+            let mut lacking = whole.clone();
+            lacking.indices.drain(0..3);
+            split(&mut lacking, 5, [1.0 / 3.0; 3]);
+            let mut uneven = whole;
+            split(&mut uneven, 4, [0.5, 0.5, 0.0]);
+            let window = || opening(0.5, 1.5, front, 1.0, 2.0);
+            for (name, host, openings) in [
+                ("lacks a triangle", lacking, vec![window(), opening(2.0, 3.0, face, 1.0, 2.0)]),
+                ("split edge", uneven, vec![window(), opening(1.5, 1.8, front, 2.0, 2.5), opening(2.0, 3.0, face, 1.0, 2.0)]),
+            ] {
+                let what = format!("{name}, {thickness} m thick at {x}, {y}");
+                let router = GeometryRouter::new();
+                let bounds = world_host_bounds(&host);
+                let cut = router.cut_in_frame(host, &context(openings, None), ID, bounds, true);
+                assert_eq!(router.take_rect_fast_stats().fired, 1, "{what}");
+                let edges = EdgeLedger::build(&cut, VertexKey::BitsZeroFolded, Degenerate::Reject);
+                assert!(edges.directed_closed(), "{what}: {} open edges", edges.unbalanced().count());
+            }
+        }
+    }
+    assert!(moved_outwards >= 10, "only {moved_outwards} of 50 walls moved outwards");
+}
+
+/// Split triangle `t` at the point with these weights on its corners: in three, or in two
+/// if the point lies on the first edge.
+fn split(mesh: &mut Mesh, t: usize, weights: [f32; 3]) {
+    let [a, b, c]: [u32; 3] = std::array::from_fn(|k| mesh.indices[t * 3 + k]);
+    let point = (mesh.positions.len() / 3) as u32;
+    for k in 0..3 {
+        let at = |i: u32| mesh.positions[i as usize * 3 + k];
+        let value = if at(a) == at(b) && at(b) == at(c) {
+            at(a)
+        } else {
+            at(a) * weights[0] + at(b) * weights[1] + at(c) * weights[2]
+        };
+        mesh.positions.push(value);
+        mesh.normals.push(mesh.normals[a as usize * 3 + k]);
+    }
+    mesh.indices[t * 3 + 1] = point;
+    mesh.indices.extend([point, b, c]);
+    if weights[2] > 0.0 {
+        mesh.indices.extend([a, b, point]);
+    }
+}
+
+/// A box with a corner cut off and the sloped face missing has eleven triangles and three
+/// open edges too. It is not filled up: 2.325 m3 stay, where the whole box has 2.825.
+#[test]
+fn a_box_with_a_cut_off_corner_is_not_filled_up() {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    let corners: [[f32; 3]; 8] = [
+        [0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.25, 0.0], [0.0, 0.25, 0.0], // bottom
+        [0.0, 0.0, 3.0], [2.0, 0.0, 3.0], [4.0, 0.25, 3.0], [0.0, 0.25, 3.0], // top
+    ];
+    let faces: [([u32; 3], [f32; 3]); 11] = [
+        ([0, 3, 2], [0.0, 0.0, -1.0]), ([0, 2, 1], [0.0, 0.0, -1.0]),
+        ([4, 5, 6], [0.0, 0.0, 1.0]), ([4, 6, 7], [0.0, 0.0, 1.0]),
+        ([0, 1, 5], [0.0, -1.0, 0.0]), ([0, 5, 4], [0.0, -1.0, 0.0]),
+        ([2, 3, 7], [0.0, 1.0, 0.0]), ([2, 7, 6], [0.0, 1.0, 0.0]),
+        ([0, 4, 7], [-1.0, 0.0, 0.0]), ([0, 7, 3], [-1.0, 0.0, 0.0]),
+        ([1, 2, 6], [1.0, 0.0, 0.0]),
+    ];
+    let mut host = Mesh::new();
+    for (corner_ids, normal) in faces {
+        for i in corner_ids {
+            host.indices.push((host.positions.len() / 3) as u32);
+            host.positions.extend(corners[i as usize]);
+            host.normals.extend(normal);
+        }
+    }
+    let open = |m: &Mesh| {
+        EdgeLedger::build(m, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
+    };
+    assert_eq!((host.triangle_count(), open(&host)), (11, 3));
+    let router = GeometryRouter::new();
+    let window = context(vec![rect([0.5, -0.1, 0.5], [1.2, 0.35, 1.5])], None);
+    let cut = router.apply_void_context(host, &window, ID);
+    assert_eq!(router.take_rect_fast_stats().fired, 0);
+    assert_eq!(open(&cut), 3);
+    let volume = crate::mesh_check::signed_volume(&cut);
+    assert!((volume - 2.325).abs() < 1e-3, "{volume} m3");
+}
+
 /// On the axes the wall's own coordinates show its rounding. An opening that enters
 /// by more is a thin recess and goes to the exact kernel, however far out. The wall is
 /// 0.25 m thick, on the kernel's grid, so the facet weld does not move its faces.

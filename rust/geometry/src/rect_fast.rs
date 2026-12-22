@@ -251,12 +251,18 @@ fn covers_box_once(mesh: &Mesh, outward: Vec<u32>, min: [f64; 3], max: [f64; 3],
 /// The exact kernel would keep the hole and leave more open edges where an opening
 /// meets it. No edge runs twice the same way: a triangle that is listed twice in place
 /// of a missing one is a broken mesh. With fewer triangles than a box needs, exactly
-/// three edges may lack a partner. That is a missing triangle of a plain box, or a corner
-/// of a finer one that lacks its triangle on each of the three faces there.
+/// three edges may lack a partner, all in one plane along the axes: a triangle is missing
+/// on one face. Three edges across a corner are a box with that corner cut off.
 fn is_damaged_box(squared: &Mesh) -> bool {
     let edges = EdgeLedger::build(squared, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle);
+    let one_triangle_missing = || {
+        let open: Vec<_> = edges.unbalanced().collect();
+        let on_one_plane =
+            |k: usize| open.iter().all(|(a, b, _)| a[k] == open[0].0[k] && b[k] == open[0].0[k]);
+        open.len() == 3 && (0..3).any(on_one_plane)
+    };
     edges.each_direction_once()
-        && (squared.triangle_count() >= BOX_TRIANGLES || edges.unbalanced().count() == 3)
+        && (squared.triangle_count() >= BOX_TRIANGLES || one_triangle_missing())
 }
 
 /// Result of the cut: a watertight `Mesh`, or `None` to defer to the exact
@@ -322,11 +328,10 @@ pub(crate) fn subtract_rect_openings_from_world(
     let near_eps = (mag * (1.0 / 2_097_152.0)).max(SNAP_GRID);
     // At most two f32 steps at that magnitude: rounding alone moves a face this far.
     let rounding = world_rounding.max(mag * f64::from(f32::EPSILON));
-    // An opening on a face before or after the weld only touches the host.
+    // The faces the openings were made for decide whether one of them enters.
     let (umin, umax) = unwelded.bounds();
-    let (umin, umax) = ([umin.x, umin.y, umin.z], [umax.x, umax.y, umax.z]);
-    let inner_min: [f64; 3] = std::array::from_fn(|k| bx.min[k].max(f64::from(umin[k])));
-    let inner_max: [f64; 3] = std::array::from_fn(|k| bx.max[k].min(f64::from(umax[k])));
+    let umin = [umin.x, umin.y, umin.z].map(f64::from);
+    let umax = [umax.x, umax.y, umax.z].map(f64::from);
 
     // Clamp every opening to the host shell (a cutter extended through the wall
     // pokes past) and keep only those that overlap on all 3 axes. An opening
@@ -354,8 +359,8 @@ pub(crate) fn subtract_rect_openings_from_world(
                 overlaps = false;
             }
             misses |= omx[k] <= omn[k]
-                || omx[k] - inner_min[k] <= rounding
-                || inner_max[k] - omn[k] <= rounding;
+                || omx[k] - umin[k] <= rounding
+                || umax[k] - omn[k] <= rounding;
             // Does the clamped opening reach the host edge-to-edge on this axis?
             if cmn[k] > smin[k] + near_eps || cmx[k] < smax[k] - near_eps {
                 covers_full = false;

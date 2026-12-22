@@ -504,32 +504,41 @@ fn a_box_without_one_triangle_is_cut_as_the_whole_box() {
     assert!(fires(&off));
 }
 
-/// A box of eleven triangles is taken only if exactly three edges have no partner. It
-/// lacks one on each of three faces here, and one of the others is in three parts. Three
-/// edges are left open where the missing ones meet at a corner, five or more elsewhere.
+/// A box of eleven triangles is taken only if one triangle is missing on one face. These
+/// lack one on each of three faces, which leaves three edges open at a corner and five or
+/// more elsewhere, or most of a single face, which leaves five or seven open in one plane.
 #[test]
-fn a_box_of_eleven_triangles_with_a_larger_hole_defers() {
+fn a_box_of_eleven_triangles_with_another_hole_defers() {
     let base = [0.0; 3];
     let window = opening(base, 1.5, 2.5, 0.5, 2.0);
-    let (mut corners, mut refused) = (0, 0);
+    let open_after = |mut host: Mesh, lost: [usize; 3]| {
+        for t in lost.into_iter().rev() {
+            host.indices.drain(t * 3..t * 3 + 3);
+        }
+        host
+    };
+    let refused = |host: &Mesh, what: &str| {
+        assert_eq!(host.triangle_count(), 11, "{what}");
+        assert!(signed_volume(host) / 2.4 > 0.7, "{what}: not refused for its volume");
+        assert!(subtract_rect_openings(host, &[window], &mut RectFastStats::default()).is_none(), "{what}");
+        EdgeLedger::build(host, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
+    };
+    let mut at_a_corner = 0;
     for lost in (0..12).flat_map(|c| (0..c).flat_map(move |b| (0..b).map(move |a| [a, b, c]))) {
         if lost[0] / 2 == lost[1] / 2 || lost[1] / 2 == lost[2] / 2 {
             continue; // two on one face
         }
-        let mut host = wall(base);
-        for t in lost.into_iter().rev() {
-            host.indices.drain(t * 3..t * 3 + 3);
-        }
+        let mut host = open_after(wall(base), lost);
         split_in_three(&mut host, 0);
-        assert_eq!(host.triangle_count(), 11);
-        assert!((signed_volume(&host) / 2.4 - 0.75).abs() < 1e-3, "not refused for its volume");
-        let edges = EdgeLedger::build(&host, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle);
-        let one_corner = edges.unbalanced().count() == 3;
-        let cut = subtract_rect_openings(&host, &[window], &mut RectFastStats::default());
-        assert_eq!(cut.is_some(), one_corner, "without {lost:?}");
-        *(if one_corner { &mut corners } else { &mut refused }) += 1;
+        at_a_corner += usize::from(refused(&host, &format!("without {lost:?}")) == 3);
     }
-    assert!(corners > 0 && refused > 0, "{corners} at a corner, {refused} elsewhere");
+    assert_eq!(at_a_corner, 1);
+    // The first face in four triangles, 0, 1, 12 and 13, of which one of the small ones stays.
+    for (lost, open) in [([0, 1, 12], 7), ([0, 1, 13], 5), ([1, 12, 13], 5)] {
+        let mut host = wall(base);
+        split_in_three(&mut host, 0);
+        assert_eq!(refused(&open_after(host, lost), &format!("one face without {lost:?}")), open);
+    }
 }
 
 /// A surface with holes is the box only while it keeps more than half the volume. Each

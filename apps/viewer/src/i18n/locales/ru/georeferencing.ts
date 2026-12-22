@@ -47,6 +47,7 @@ export const georeferencingRu = {
   "properties.georef.unsupportedSchemaNotice": "Для редактирования геопривязки требуется IFC4 или более поздняя версия. IFC2X3 не поддерживает IfcProjectedCRS или IfcMapConversion.",
   "properties.georef.showFullWellKnownText": "Показать полное определение WKT",
   "properties.georef.coordinateOperationReadOnlyNotice": "Геопривязка задана через IfcRigidOperation или определение CRS IfcWellKnownText (IFC4X3). Этот вид доступен только для чтения.",
+  "properties.georef.geographicCrsReadOnly": "Модель размещена в IfcGeographicCRS (долгота и широта). Изменения CRS или системы высот нельзя сохранить в файле IFC. Положение по-прежнему можно редактировать.",
   "properties.georef.noProjectedCrs": "Нет проекционной CRS",
   "properties.georef.epsgButton": "EPSG",
   "properties.georef.doubleGeorefHeading": "Данная модель имеет двойную географическую привязку. IFClite исправил это.",

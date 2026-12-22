@@ -103,6 +103,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     fields: Array<{ field: string; value: string | number; oldValue?: string | number }>,
     /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
     batch?: string,
+    /** `keepPlace`: a CRS edit in another map unit converts the position and Scale, so the model stays where it is. */
+    options?: { keepPlace?: boolean },
   ) => void;
   /** Get merged georef mutations for a model */
   getGeorefMutations: (modelId: string) => GeorefMutationData | undefined;

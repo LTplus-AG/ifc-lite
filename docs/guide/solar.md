@@ -2,12 +2,12 @@
 
 IFClite includes pure, dependency-free solar math for BIM sun studies. The `@ifc-lite/solar` package computes solar position, sunrise and sunset times, and 3D sun-path geometry (day arcs, hourly analemmas, and a dome graticule) from just a date and a site latitude/longitude.
 
-Accuracy is about 0.01 degrees for the years 1900 to 2100, using the NOAA algorithms (truncated Meeus/VSOP).
+The equations are those of the [NOAA solar calculation spreadsheets](https://gml.noaa.gov/grad/solcalc/calcdetails.html). NOAA calls the approximations very good for the years 1800 to 2100. For sunrise and sunset it states an accuracy of 1 minute up to 72 degrees latitude and 10 minutes beyond. It states none for azimuth and altitude.
 
 ## Conventions
 
 - **Azimuth** - degrees clockwise from true north, 0 to 360
-- **Altitude** - degrees above the horizon (negative when the sun is below it)
+- **Altitude** - degrees above the horizon (negative when the sun is below it), without atmospheric refraction
 - **Dates** - a `Date` is treated as an absolute UTC instant; latitude is north-positive, longitude east-positive, both plain numbers (there is no location object type)
 - **Geometry** - all path generators return unit direction vectors in ENU (east, north, up) as `{ e, n, u }`; a renderer scales them by a dome radius and adds the site origin
 
@@ -35,14 +35,14 @@ import { sunTimes } from '@ifc-lite/solar';
 // sunTimes(date: Date, latitude: number, longitude: number): SunTimes
 const times = sunTimes(new Date('2024-06-21T12:00:00Z'), 51.4769, -0.0005);
 
-times.sunrise;    // Date | null (null during polar night)
-times.sunset;     // Date | null (null during midnight sun)
+times.sunrise;    // Date | null (null when the sun does not rise that day)
+times.sunset;     // Date | null (null when the sun does not set that day)
 times.solarNoon;  // Date, always defined
-times.alwaysUp;   // true if the sun never sets that UTC day
+times.alwaysUp;   // true if the sun neither rises nor sets and stays up
 times.alwaysDown; // true if it never rises
 ```
 
-Times are computed for the UTC calendar day containing `date`, with the standard refraction-corrected zenith of 90.833 degrees.
+The UTC calendar day of `date` names the solar day: its noon is 12:00 local mean solar time on that date. Far from Greenwich, sunrise or sunset can therefore fall on the UTC day before or after. Each event uses the position of the sun at the event itself, with the standard refraction-corrected zenith of 90.833 degrees. At the start and end of the midnight sun a day can have a sunrise without a sunset, or the reverse.
 
 ## Worked Example: Sun Position and Sun-Path Geometry
 

@@ -52,7 +52,7 @@ export function indexSpatialNodes(root: SpatialNode): Map<number, SpatialNode> {
   return nodes;
 }
 
-/** Direct rows for a spatial node, excluding contents rolled up under spaces. */
+/** Direct rows for a spatial node whose child containers get rows of their own. */
 export function getSpatialNodeElements(
   spatialNode: SpatialNode,
   dataStore: IfcDataStore,
@@ -60,14 +60,19 @@ export function getSpatialNodeElements(
   descendantSpaceCache: Map<number, Set<number>>,
   view?: MutablePropertyView | null,
 ): number[] {
-  const elements = directElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view);
+  const elements = directSpatialElements(spatialNode, dataStore, nodeType, descendantSpaceCache, view);
   if (!elements.length || !spatialNode.children?.length) return elements;
   // A contained room retyped to a product already has a row of its own (#14441).
   const containers = new Set(spatialNode.children.map((child) => child.expressId));
   return elements.filter((id) => !containers.has(id));
 }
 
-function directElements(
+/**
+ * What a spatial node holds directly, excluding contents rolled up under spaces.
+ * The shared storey list of several models shows only these, with no rows for
+ * child containers, so a contained room retyped to a product stays in here.
+ */
+export function directSpatialElements(
   spatialNode: SpatialNode,
   dataStore: IfcDataStore,
   nodeType: NodeType,

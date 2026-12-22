@@ -154,6 +154,23 @@ it('with several models open, a retyped storey is in the storey list or the tree
   assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2], levels: [SITE, BUILDING, ANNEX] });
 });
 
+it('with several models open, a contained room retyped to a wall has one row in the storey list (#14441)', () => {
+  const contributed = () => {
+    const models = new Map([...useViewerStore.getState().models, ['empty', fixtureModel('empty')]]);
+    const overlay = (modelId: string) => modelId === 'm' ? view : null;
+    const unified = buildUnifiedStoreys(models, undefined, undefined, undefined, undefined, overlay);
+    const storey = unified.flatMap(level => level.storeys).find(({ storeyId }) => storeyId === STOREY_1)!;
+    const rows = buildTreeData(models, null, { has: () => true }, true, unified, undefined, undefined, undefined, undefined, overlay);
+    return {
+      rows: sorted(rows.filter(row => LEVEL_1.includes(row.expressIds[0])).flatMap(row => row.expressIds)),
+      counted: storey.objects.counted,
+    };
+  };
+  assert.deepEqual(contributed(), { rows: [WALL], counted: 1 }, 'the storey list shows no rooms');
+  retype(CONTAINED_ROOM, 'IfcWall');
+  assert.deepEqual(contributed(), { rows: LEVEL_1, counted: 2 });
+});
+
 it('a wall retyped to IfcSpace counts as a room of its storey (#14441)', () => {
   retype(WALL, 'IfcSpace');
   assert.deepEqual(panel(), PARSED);

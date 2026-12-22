@@ -24,7 +24,7 @@ export const pack19Fr = {
   "hierarchy.layerGrouping.unavailable": "Classification indisponible",
   "hierarchy.classification.noSystem": "Sans source de classification",
   "hierarchy.classification.editionNotSpecified": "non précisée",
-  "hierarchy.classification.editions": { one: "{name} ({count} édition)", other: "{name} ({count} éditions)" },
+  "hierarchy.classification.editions": { one: "{name} ({count} édition)", many: "{name} ({count} éditions)", other: "{name} ({count} éditions)" },
   "hierarchy.node.repositionAriaLabel": "Repositionner le modèle {name}",
   "hierarchy.node.repositionTooltip": "Repositionner le modèle",
   "hierarchy.node.hideModelAriaLabel": "Masquer le modèle {name}",

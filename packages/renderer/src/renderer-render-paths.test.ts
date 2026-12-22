@@ -22,6 +22,10 @@ import { sectionExclusions } from './section-exclusions.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import type { GaussianBackend } from './gaussian/gaussian-backend.js';
 
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
+
 async function requireColorTable() {
     const module = await import('./entity-color-table.js').catch(() => null);
     assert.ok(module, 'the renderer provides the entity colour table');

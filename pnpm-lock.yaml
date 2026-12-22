@@ -266,7 +266,7 @@ importers:
         version: 0.18.0(patch_hash=2dc5f813da4ef73613a500b3a1cda5980828c30ae22d2d8024774d6f8991fd27)
       '@anthropic-ai/sdk':
         specifier: ^1.8.0
-        version: 1.23.0(zod@4.6.7)
+        version: 1.14.0(zod@4.6.7)
       '@aws-sdk/client-s3':
         specifier: ^3.1169.0
         version: 3.1194.0
@@ -296,7 +296,7 @@ importers:
         version: 6.7.6
       '@codemirror/view':
         specifier: ^6.43.15
-        version: 6.44.3
+        version: 6.44.2
       '@floating-ui/dom':
         specifier: ^1.8.0
         version: 1.8.1
@@ -572,7 +572,7 @@ importers:
         version: 4.4.0
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
       geotiff:
         specifier: ^3.0.5
         version: 3.0.5
@@ -1164,7 +1164,7 @@ importers:
         version: link:../encoding
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
       jszip:
         specifier: ^3.10.2
         version: 3.10.2
@@ -1792,7 +1792,7 @@ importers:
         version: 21.2.0
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
       parquet-wasm:
         specifier: ^0.9.0
         version: 0.9.0
@@ -1826,7 +1826,7 @@ importers:
         version: 8.3.5
       fflate:
         specifier: ^0.8.2
-        version: 0.8.4
+        version: 0.8.3
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
@@ -1851,7 +1851,7 @@ importers:
         version: link:../parser
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
@@ -2012,7 +2012,7 @@ importers:
         version: link:../wasm-lifecycle
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8
@@ -2122,7 +2122,7 @@ importers:
     devDependencies:
       '@anthropic-ai/sdk':
         specifier: ^1.8.0
-        version: 1.23.0(zod@4.6.7)
+        version: 1.14.0(zod@4.6.7)
       '@mergifyio/vitest':
         specifier: ^2026.11.8
         version: 2026.12.21(vitest@5.1.2(@edge-runtime/vm@3.2.0)(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))
@@ -2155,7 +2155,7 @@ importers:
         version: link:../regex-guard
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -2542,7 +2542,7 @@ importers:
         version: 10.6.0
       fflate:
         specifier: ^0.8.3
-        version: 0.8.4
+        version: 0.8.3
       jszip:
         specifier: ^3.10.2
         version: 3.10.2
@@ -3319,8 +3319,8 @@ packages:
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
 
-  '@anthropic-ai/sdk@1.23.0':
-    resolution: {integrity: sha512-R0eEORr+MLywbXVkUHniDBcCpsan3kLsBrgTS9UUkrCXpO63ZNkN45CfbfRYGZQb47bg2tsBkjYESmUgxJad9A==}
+  '@anthropic-ai/sdk@1.14.0':
+    resolution: {integrity: sha512-nADYXUd5fn9Zgw2nHi1iKyt/kb1UUt1cN3RbdxEI6XjTDTxbx4LLG4GnMrxWyS9GgXQllFOyAKSiFM3joDNK9A==}
     hasBin: true
     peerDependencies:
       zod: ^4.6.6
@@ -3676,8 +3676,8 @@ packages:
   '@codemirror/streamparser@6.0.0':
     resolution: {integrity: sha512-JTFPF6xrfjt0mnfGPgzcLiMwYmvIyNaoizp8BYzv8FE8KrT6GBGDZ190rtt+O7Wke3gG/MFHyiY9YGNeimof4w==}
 
-  '@codemirror/view@6.44.3':
-    resolution: {integrity: sha512-mPhbIjcKO7ZM87ewSWnpQzatJgteDP9MQ8SFUtn0rluXiCPPot18Cu1PNlcrg+Ckt0+1uO2L0/2HqTC0eboi+g==}
+  '@codemirror/view@6.44.2':
+    resolution: {integrity: sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg==}
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -6945,8 +6945,8 @@ packages:
   fflate@0.4.9:
     resolution: {integrity: sha512-zdxgIEddhfsyCaWpJ2SdXEP8ZMrKJ6+5jl4OupODcywU0IhRk6gdXuVGcPICyfx2H97hVK7xmJtRLPjkxAX8Vw==}
 
-  fflate@0.8.4:
-    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
 
   find-replace@3.0.0:
     resolution: {integrity: sha512-6Tb2myMioCAgv5kfvP5/PkZZ/ntTpVK39fHY7WkWBgvbeE+VHd/tZuZ4mrC+bxh4cfOZeYKVPaJIZtZXV7GNCQ==}
@@ -9010,7 +9010,7 @@ snapshots:
       package-manager-detector: 1.10.0
       tinyexec: 1.6.0
 
-  '@anthropic-ai/sdk@1.23.0(zod@4.6.7)':
+  '@anthropic-ai/sdk@1.14.0(zod@4.6.7)':
     dependencies:
       '@opentelemetry/api': 1.10.0
       json-schema-to-ts: 3.1.1
@@ -9519,14 +9519,14 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.3
+      '@codemirror/view': 6.44.2
       '@lezer/common': 1.5.7
 
   '@codemirror/commands@6.11.2':
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.3
+      '@codemirror/view': 6.44.2
       '@lezer/common': 1.5.7
 
   '@codemirror/lang-javascript@6.2.5':
@@ -9535,7 +9535,7 @@ snapshots:
       '@codemirror/language': 6.13.1
       '@codemirror/lint': 6.9.8
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.3
+      '@codemirror/view': 6.44.2
       '@lezer/common': 1.5.7
       '@lezer/javascript': 1.5.4
 
@@ -9548,7 +9548,7 @@ snapshots:
     dependencies:
       '@codemirror/state': 6.7.6
       '@codemirror/streamparser': 6.0.0
-      '@codemirror/view': 6.44.3
+      '@codemirror/view': 6.44.2
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
       '@lezer/lr': 1.4.11
@@ -9557,13 +9557,13 @@ snapshots:
   '@codemirror/lint@6.9.8':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.3
+      '@codemirror/view': 6.44.2
       crelt: 1.0.7
 
   '@codemirror/search@6.7.3':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.3
+      '@codemirror/view': 6.44.2
       crelt: 1.0.7
 
   '@codemirror/state@6.7.6':
@@ -9572,7 +9572,7 @@ snapshots:
 
   '@codemirror/streamparser@6.0.0': {}
 
-  '@codemirror/view@6.44.3':
+  '@codemirror/view@6.44.2':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -9795,7 +9795,7 @@ snapshots:
       '@ifc-lite/mutations': 4.2.3
       '@ifc-lite/parser': 11.4.3
       apache-arrow: 21.2.0
-      fflate: 0.8.4
+      fflate: 0.8.3
       parquet-wasm: 0.9.0
 
   '@ifc-lite/geo@0.2.0':
@@ -9851,7 +9851,7 @@ snapshots:
       '@ifc-lite/wasm': 14.1.1
       '@ifc-lite/wasm-lifecycle': 0.3.0
       decimal.js: 10.6.0
-      fflate: 0.8.4
+      fflate: 0.8.3
       jszip: 3.10.2
 
   '@ifc-lite/parser@11.4.3':
@@ -9863,7 +9863,7 @@ snapshots:
       '@ifc-lite/wasm': 16.0.0
       '@ifc-lite/wasm-lifecycle': 0.3.0
       decimal.js: 10.6.0
-      fflate: 0.8.4
+      fflate: 0.8.3
       jszip: 3.10.2
 
   '@ifc-lite/pointcloud@0.16.0':
@@ -11643,7 +11643,7 @@ snapshots:
       '@tweenjs/tween.js': 23.1.3
       '@types/stats.js': 0.17.4
       '@types/webxr': 0.5.24
-      fflate: 0.8.4
+      fflate: 0.8.3
       meshoptimizer: 1.1.1
 
   '@types/trusted-types@2.0.7': {}
@@ -12482,7 +12482,7 @@ snapshots:
 
   fflate@0.4.9: {}
 
-  fflate@0.8.4: {}
+  fflate@0.8.3: {}
 
   find-replace@3.0.0:
     dependencies:
@@ -12760,7 +12760,7 @@ snapshots:
     dependencies:
       '@babel/runtime': 7.29.2
       fast-png: 6.4.0
-      fflate: 0.8.4
+      fflate: 0.8.3
     optionalDependencies:
       canvg: 3.0.11
       core-js: 3.49.0

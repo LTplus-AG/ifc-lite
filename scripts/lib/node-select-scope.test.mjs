@@ -50,7 +50,7 @@ function readers(changed, sources, outsideFiles = {}) {
 
 test('a file is read by the package that names it: relative, from the root, by directory, by template', () => {
   assert.deepEqual(readers('docs/architecture/ledger.md', { 'packages/sdk/src/a.test.ts': "new URL('docs/architecture/ledger.md', root)" }), ['packages/sdk']);
-  assert.deepEqual(readers('rust/diff/tests/dedup_vectors.json', { 'packages/diff/src/a.test.ts': 'new URL(`../../../rust/diff/tests/${name}_vectors.json`, import.meta.url)' }), ['packages/diff']);
+  assert.deepEqual(readers('rust/diff/tests/dedup_vectors.json', { 'packages/diff/src/a.test.ts': `new URL(\`../../../rust/diff/tests/\${name}_vectors.json\`, import.meta.url)` }), ['packages/diff']);
   assert.deepEqual(readers('apps/viewer/src/lib/flow/examples/01.json', { 'packages/cli/src/commands/a.test.ts': "resolve(here, '../../../../apps/viewer/src/lib/flow/examples')" }), ['packages/cli']);
   assert.deepEqual(readers('scripts/make.mjs', { 'packages/ifcx/package.json': '  "build": "node ../../scripts/make.mjs --verify && tsc"' }), ['packages/ifcx']);
 });

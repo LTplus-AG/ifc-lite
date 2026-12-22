@@ -15,16 +15,21 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
-import type { SiteContextFeature, SiteContextLayer } from '@ifc-lite/site-context';
+import type { ContextSnapshot, SiteContextFeature, SiteContextLayer } from '@ifc-lite/site-context';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { cleanup, click, render } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { SiteContextCard } from '@/components/viewer/properties/SiteContextCard';
+import { readPushPullTarget } from '@/lib/push-pull/push-pull-target';
+import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
 import { subjectOf } from '@/hooks/ingest/siteContextLoad';
 import { applyInitialHiddenState } from '@/hooks/ingest/initialHiddenState';
 import { siteContextViewerModel, siteContextModelName } from './site-context-model';
 import { isAllowedSwisstopoUrl } from '@ifc-lite/site-context';
 import { buildingsReadBudget } from './site-context-job';
+import { hiddenContextBuildingCount, hideContextBuilding, restoreContextBuildings } from './building-visibility';
 import { createSiteContextResponseCache, tilesCacheView } from './response-cache';
 
 const initial = useViewerStore.getState();
@@ -99,6 +104,178 @@ test('the hidden subject is listed on the card and can be shown and hidden again
   assert.equal(useViewerStore.getState().hiddenEntities.has(globalId), false, 'shown again');
   click(notice.querySelector('button')!);
   assert.ok(useViewerStore.getState().hiddenEntities.has(globalId), 'and hidden again');
+});
+
+test('worldwide context can hide a duplicate building without restoring other hidden buildings (#14163)', async (t) => {
+  const layer = buildingsLayer(1);
+  const { geometryResult, dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0);
+  // Hiding clears the entity selection and renders model metadata.
+  const file = { loadedAt: Date.UTC(2026, 0, 1), fileSize: 0 };
+  const anchor = { ...fixtureModel('project', {
+    idOffset: federationRegistry.registerModel('project', 1),
+    entities: [{ expressId: 1, type: 'IfcBuilding' }],
+  }), ...file, ifcDataStore: { ...dataStore } };
+  const maxExpressId = Math.max(...dataStore.entities.expressId);
+  const buildings = {
+    ...fixtureModel('context', { idOffset: federationRegistry.registerModel('context', maxExpressId) }),
+    ...file, geometryResult, ifcDataStore: dataStore, maxExpressId,
+  };
+  t.after(() => {
+    federationRegistry.unregisterModel(buildings.id);
+    federationRegistry.unregisterModel(anchor.id);
+  });
+  const state = useViewerStore.getState();
+  useViewerStore.setState(fixtureModels(anchor, buildings));
+  state.registerSiteContextModel(buildings.id, {
+    kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
+    worldwideAnchor: { modelId: anchor.id, declaration: 'placement', radius: 100, approximate: true },
+  });
+  const current = useViewerStore.getState();
+  assert.equal(readPushPullTarget(current, buildings.id, 1), null);
+  assert.ok(!useViewerStore.getState().mutationViews.has(buildings.id), 'the context model has no edits');
+  const duplicate = state.toGlobalId(buildings.id, 1);
+  // The real federated renderer stores global mesh IDs, while the inspector
+  // receives the model-local EXPRESS id.
+  for (const mesh of geometryResult.meshes) mesh.expressId = state.toGlobalId(buildings.id, mesh.expressId);
+  const hiddenSubject = state.toGlobalId(buildings.id, 2);
+  applyInitialHiddenState(buildings.id, [2]);
+  state.setSelectedEntityId(duplicate);
+  state.setSelectedEntity({ modelId: buildings.id, expressId: 1 });
+  const pick = render(<PropertiesPanel />);
+  const hide = [...pick.querySelectorAll('button')].find(button => button.textContent === 'Hide context building');
+  assert.ok(hide, 'selecting source geometry offers the action in Properties');
+  assert.equal(useViewerStore.getState().mutationViews.has(buildings.id), false, 'inspecting context building in Properties must not allocate a mutation view');
+  click(hide);
+  assert.equal(useViewerStore.getState().mutationViews.has(buildings.id), false, 'hiding context building must not allocate a mutation view');
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, new Set([hiddenSubject, duplicate]));
+  cleanup();
+
+  // Control: selecting a regular IFC entity in Properties still creates its mutation view and allows regular IFC property edits.
+  await ensureMutationAuthoringRuntime();
+  const anchorGlobal = state.toGlobalId(anchor.id, 1);
+  act(() => {
+    useViewerStore.setState({ editEnabled: true });
+    useViewerStore.getState().setSelectedEntityId(anchorGlobal);
+    useViewerStore.getState().setSelectedEntity({ modelId: anchor.id, expressId: 1 });
+  });
+  render(<PropertiesPanel />);
+  assert.equal(useViewerStore.getState().mutationViews.has(anchor.id), true, 'inspecting regular IFC entity still creates its mutation view');
+  act(() => {
+    useViewerStore.getState().setProperty(anchor.id, 1, 'Pset_BuildingCommon', 'Reference', 'Edited-A1');
+  });
+  assert.equal(
+    useViewerStore.getState().getMutationView(anchor.id)?.getPropertyValue(1, 'Pset_BuildingCommon', 'Reference'),
+    'Edited-A1',
+    'regular IFC property editing still works',
+  );
+  cleanup();
+
+  const settings = render(<SiteContextCard model={buildings} />);
+  const restore = () => [...settings.querySelectorAll('button')].find(button => button.textContent === 'Restore hidden context buildings (1)');
+  const button = restore();
+  assert.ok(button, 'hidden buildings can be restored');
+  click(button);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, new Set([hiddenSubject]));
+  assert.equal(restore() === undefined, true, 'nothing is left to restore');
+});
+
+test('worldwide context building hide/restore also supports IfcBuildingElementProxy (3DBAG / CityGML / England)', (t) => {
+  const base = buildingsLayer(null);
+  const layer: SiteContextLayer = {
+    ...base,
+    features: base.features.map(feature => ({ ...feature, ifcType: 'IfcBuildingElementProxy' })),
+  };
+  const { geometryResult, dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0);
+  const file = { loadedAt: Date.UTC(2026, 0, 1), fileSize: 0 };
+  const anchor = { ...fixtureModel('project-proxy', {
+    idOffset: federationRegistry.registerModel('project-proxy', 1),
+    entities: [{ expressId: 1, type: 'IfcBuilding' }],
+  }), ...file };
+  const maxExpressId = Math.max(...dataStore.entities.expressId);
+  const buildings = {
+    ...fixtureModel('context-proxy', { idOffset: federationRegistry.registerModel('context-proxy', maxExpressId) }),
+    ...file, geometryResult, ifcDataStore: dataStore, maxExpressId,
+  };
+  t.after(() => {
+    federationRegistry.unregisterModel(buildings.id);
+    federationRegistry.unregisterModel(anchor.id);
+  });
+  const state = useViewerStore.getState();
+  useViewerStore.setState(fixtureModels(anchor, buildings));
+  state.registerSiteContextModel(buildings.id, {
+    kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
+    worldwideAnchor: { modelId: anchor.id, declaration: 'placement', radius: 100, approximate: true },
+  });
+  const targetGlobal = state.toGlobalId(buildings.id, 1);
+  for (const mesh of geometryResult.meshes) mesh.expressId = state.toGlobalId(buildings.id, mesh.expressId);
+  state.setSelectedEntityId(targetGlobal);
+  state.setSelectedEntity({ modelId: buildings.id, expressId: 1 });
+  const pick = render(<PropertiesPanel />);
+  const hide = [...pick.querySelectorAll('button')].find(button => button.textContent === 'Hide context building');
+  assert.ok(hide, 'IfcBuildingElementProxy context building offers Hide context building in Properties');
+  click(hide);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, new Set([targetGlobal]));
+  assert.equal(readPushPullTarget(useViewerStore.getState(), buildings.id, 1), null);
+  cleanup();
+
+  const settings = render(<SiteContextCard model={buildings} />);
+  const restoreBtn = [...settings.querySelectorAll('button')].find(button => button.textContent === 'Restore hidden context buildings (1)');
+  assert.ok(restoreBtn, 'hidden buildings can be restored');
+  click(restoreBtn);
+  assert.equal(useViewerStore.getState().hiddenEntities.size, 0);
+});
+
+test('worldwide buildings: the card shows no record id as a name and claims no Swiss heights (#14151)', () => {
+  const layer = buildingsLayer(1);
+  const id = 'e1c66433-fa2d-41e3-aa96-6e00f10ec797';
+  Object.assign(layer.features[1], { name: id, sourceId: 'overture', sourceObjectId: id });
+  const model = fixtureModel('buildings', { idOffset: 1000 });
+  useViewerStore.setState({ ...fixtureModels(model) });
+  const info = { kind: 'buildings' as const, attribution: [], issues: [], complete: true, origin: DOC.origin, heightAssumed: true, hiddenSubject: subjectOf(layer)! };
+  const snapshot = {
+    frame: { crs: 'EPSG:32618', verticalCrs: null, origin: DOC.origin, axes: 'east-north-up' as const, unit: 'metre' as const }, sources: [],
+    coverage: { status: 'unknown' as const, requestedExtent: null, receivedExtent: null, reasons: [] },
+  };
+  act(() => { useViewerStore.getState().registerSiteContextModel('buildings', { ...info, snapshot }); });
+  const host = render(<SiteContextCard model={model} />);
+  assert.match(host.querySelector('[data-testid="site-context-subject"]')?.textContent ?? '', /own building was found among the neighbours \(.*83 %/);
+  assert.doesNotMatch(host.textContent ?? '', /e1c66433|LN02/);
+  act(() => { useViewerStore.getState().registerSiteContextModel('buildings', { ...info, legacySwiss: true }); });
+  assert.match(host.textContent ?? '', /LN02/, 'the Swiss context still says so');
+});
+
+test('hiding one part of a split context building hides the whole building and counts it once', (t) => {
+  const base = buildingsLayer(null);
+  const [whole, partA] = base.features;
+  const source = { sourceId: 'overture', ifcType: 'IfcBuildingElementProxy' };
+  const features = [
+    { ...whole, ...source, sourceObjectId: 'tower' },
+    { ...partA, ...source, sourceObjectId: 'a', parentSourceObjectIds: ['tower'] },
+    { ...partA, ...source, id: 'b', sourceObjectId: 'b', parentSourceObjectIds: ['tower'] },
+    { ...partA, ...source, id: 'neighbour', sourceObjectId: 'neighbour' },
+  ];
+  const layer = { ...base, features } as unknown as ContextSnapshot['layers'][number];
+  const { dataStore } = siteContextViewerModel(DOC, layer, new ArrayBuffer(0), 0, {}, { layers: [layer] } as unknown as ContextSnapshot);
+  const maxExpressId = Math.max(...dataStore.entities.expressId);
+  const buildings = {
+    ...fixtureModel('context-parts', { idOffset: federationRegistry.registerModel('context-parts', maxExpressId) }),
+    ifcDataStore: dataStore, maxExpressId,
+  };
+  t.after(() => federationRegistry.unregisterModel(buildings.id));
+  useViewerStore.setState(fixtureModels(buildings));
+  const state = useViewerStore.getState();
+  state.registerSiteContextModel(buildings.id, {
+    kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
+    worldwideAnchor: { modelId: 'project', declaration: 'placement', radius: 100, approximate: true },
+  });
+  const ids = (...local: number[]) => new Set(local.map(id => state.toGlobalId(buildings.id, id)));
+  applyInitialHiddenState(buildings.id, [3]);
+
+  hideContextBuilding(buildings.id, 2);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, ids(3, 1, 2), 'the neighbour stays');
+  assert.equal(hiddenContextBuildingCount(useViewerStore.getState(), buildings.id), 1, 'one building, not its parts');
+  restoreContextBuildings(buildings.id);
+  assert.deepEqual(useViewerStore.getState().hiddenEntities, ids(3), 'what was hidden before stays hidden');
 });
 
 test('swissBUILDINGS3D\'s host is allowed, look-alikes and other hosts are not', () => {

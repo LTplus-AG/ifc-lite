@@ -73,6 +73,7 @@ export function createModelInitializer(ctx: ModelInitializerContext) {
     if (target.kind !== 'primary' || session.primaryCommitted) return;
     options?.beforePrimaryReset?.();
     releaseCanceller.commit(); session.currentSession = ++loadSessionRef.current; sessionOwner.value = session.currentSession; session.primaryCommitted = true;
+    primarySession?.claimIds();
     clearDirectSnapshotOwner(); // release the old GPU scene only after admitting the replacement
   };
   const initializeModel = (mode?: 'unbounded') => {

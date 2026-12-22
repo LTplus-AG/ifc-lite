@@ -40,6 +40,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -244,7 +245,7 @@ export function IDSCorrectionDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="sm:max-w-lg max-h-[80vh] flex flex-col">
+      <DialogContent scrollBody className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Wrench className="h-5 w-5" />
@@ -266,7 +267,7 @@ export function IDSCorrectionDialog({
             </AlertDescription>
           </Alert>
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden">
+          <DialogBody className="space-y-4 p-1">
             {correctable.length > 1 && (
               <div className="space-y-1">
                 <Label className="text-xs text-muted-foreground">{t('idsPanel.correction.requirement')}</Label>
@@ -301,11 +302,11 @@ export function IDSCorrectionDialog({
               />
             </div>
 
-            <div className="space-y-1 flex-1 min-h-0 flex flex-col">
+            <div className="space-y-1">
               <Label className="text-xs text-muted-foreground">
                 {t('idsPanel.correction.failedEntitiesLabel', { selected: effectiveSelection.size, total: failedEntities.length })}
               </Label>
-              <ScrollArea className="border rounded-md flex-1 min-h-0 max-h-48">
+              <ScrollArea className="border rounded-md max-h-48">
                 <div className="divide-y">
                   {failedEntities.map((entity) => {
                     const result = results?.find((r) => r.expressId === entity.expressId);
@@ -356,7 +357,7 @@ export function IDSCorrectionDialog({
                 </AlertDescription>
               </Alert>
             )}
-          </div>
+          </DialogBody>
         )}
 
         <DialogFooter>

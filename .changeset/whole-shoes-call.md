@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/mutations": major
+"@ifc-lite/mutations": minor
 "@ifc-lite/parser": patch
 "@ifc-lite/export": minor
 ---

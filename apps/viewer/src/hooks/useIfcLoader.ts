@@ -20,7 +20,7 @@ import type { ModelLoadOptions } from './modelLoadOptions.js';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
-import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
+import { finalizeInIdOrder, pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart } from './ingest/geometryEventSource.js';
 import { beginEarlyGeometryScout } from './ingest/earlyScoutSlot.js';
 import { createStreamingFileOocSession, type StreamingFileOocSession } from './ingest/streamingFileOoc.js';
@@ -294,7 +294,7 @@ export function useIfcLoader() {
         get gpuParamModelGen() { return gpuParamModelGen; }, get modelCompletion() { return modelCompletion; },
       };
       // One finalizer owns publication and georeference alignment for every load (ingest/modelFinalize.ts).
-      const finalizeModel = createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live });
+      const finalizeModel = finalizeInIdOrder(createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live }), primarySession, metadataAbort.signal);
       const isResourceRetryLoad = options?.isResourceRetry === true;
       const sourceIdentity: LoadSourceIdentity = {
         get modelSourceIdentity() { return modelSourceIdentity; }, set modelSourceIdentity(id) { modelSourceIdentity = id; },

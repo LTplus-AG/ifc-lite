@@ -25,13 +25,15 @@ enum Body {
     LShaped,
     /// A rectangular plate as a faceted BREP.
     Brep,
+    /// The same plate with every face loop reversed: all faces point inward.
+    BrepReversed,
 }
 
 /// The outline of the host, 4 x 4 m. The L lacks a 0.8 x 0.8 m corner.
 fn outline(body: Body) -> &'static [[f64; 2]] {
     match body {
         Body::LShaped => &[[-2., -2.], [2., -2.], [2., 1.2], [1.2, 1.2], [1.2, 2.], [-2., 2.]],
-        Body::Brep => &[[-2., -2.], [2., -2.], [2., 2.], [-2., 2.]],
+        Body::Brep | Body::BrepReversed => &[[-2., -2.], [2., -2.], [2., 2.], [-2., 2.]],
     }
 }
 
@@ -57,13 +59,16 @@ fn model((keyword, tail): (&str, &str), body: Body, axis: &str, thickness: f64, 
             lines.push("#201=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#200);".into());
             format!("IFCEXTRUDEDAREASOLID(#201,#5,#3,{thickness:?})")
         }
-        Body::Brep => {
+        Body::Brep | Body::BrepReversed => {
             for (k, [x, y]) in ring.iter().enumerate() {
                 lines.push(format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?},0.));", 100 + k));
                 lines.push(format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?},{thickness:?}));", 120 + k));
             }
             let mut faces = vec![(0..n).rev().map(|k| 100 + k).collect::<Vec<_>>(), (120..120 + n).collect()];
             faces.extend((0..n).map(|k| vec![100 + k, 100 + (k + 1) % n, 120 + (k + 1) % n, 120 + k]));
+            if body == Body::BrepReversed {
+                faces.iter_mut().for_each(|face| face.reverse());
+            }
             for (f, face) in faces.iter().enumerate() {
                 let id = 140 + 3 * f;
                 lines.push(format!("#{id}=IFCPOLYLOOP(({}));", refs(face)));
@@ -75,7 +80,7 @@ fn model((keyword, tail): (&str, &str), body: Body, axis: &str, thickness: f64, 
             "IFCFACETEDBREP(#201)".into()
         }
     };
-    let kind = if body == Body::Brep { "Brep" } else { "SweptSolid" };
+    let kind = if body == Body::LShaped { "SweptSolid" } else { "Brep" };
     let depth = thickness - 2.0 * GAP;
     format!(
         "ISO-10303-21;
@@ -158,6 +163,44 @@ fn a_slab_opening_short_of_both_faces_stays_a_cavity_14136() {
         assert!((removed - authored).abs() < 1.0e-4, "{what}: removed {removed}, authored {authored}");
         let faces = face_area(&result, 2);
         assert!((faces - 2.0 * outline_area(body)).abs() < 1.0e-3, "{what}: no hole in either face, area {faces}");
+    }
+}
+
+/// A shaft of 0.4 x 0.4 m through the slab, clear of the other opening.
+fn with_shaft(model: &str) -> String {
+    let shaft = format!(
+        "#60=IFCCARTESIANPOINT((-1.2,-1.2));
+#61=IFCAXIS2PLACEMENT2D(#60,$);
+#62=IFCRECTANGLEPROFILEDEF(.AREA.,$,#61,0.4,0.4);
+#63=IFCCARTESIANPOINT((0.,0.,-0.1));
+#64=IFCAXIS2PLACEMENT3D(#63,$,$);
+#65=IFCEXTRUDEDAREASOLID(#62,#64,#3,0.6);
+#66=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#65));
+#67=IFCPRODUCTDEFINITIONSHAPE($,$,(#66));
+#70=IFCOPENINGELEMENT('0000000000000000000005',$,'Shaft',$,$,#7,#67,$,$);
+#71=IFCRELVOIDSELEMENT('0000000000000000000006',$,$,$,#{HOST},#70);
+ENDSEC;
+END-ISO"
+    );
+    model.replace("ENDSEC;\nEND-ISO", &shaft)
+}
+
+/// The direction the slab's faces point in the file changes nothing: a cavity
+/// is told from a solid by its winding against the slab's, so one that ignores
+/// the slab adds its volume. The shaft makes another opening cut the same slab.
+#[test]
+fn a_cavity_is_removed_from_a_slab_whose_faces_all_point_inward_14136() {
+    const THICKNESS: f64 = 0.4;
+    let enclosed = 0.5 * 0.5 * (THICKNESS - 2.0 * GAP);
+    for (body, what) in [(Body::Brep, "outward"), (Body::BrepReversed, "inward")] {
+        let model = model(("IFCSLAB", "$,.FLOOR."), body, "(0.,0.,1.)", THICKNESS, 0.5);
+        for (content, what, authored) in [
+            (model.clone(), format!("{what} slab"), enclosed),
+            (with_shaft(&model), format!("{what} slab with a shaft"), enclosed + 0.4 * 0.4 * THICKNESS),
+        ] {
+            let removed = outline_area(body) * THICKNESS - volume(&processed(&content, &what), HOST);
+            assert!((removed - authored).abs() < 1.0e-4, "{what}: removed {removed}, authored {authored}");
+        }
     }
 }
 

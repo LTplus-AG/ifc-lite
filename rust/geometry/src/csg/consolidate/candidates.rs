@@ -6,7 +6,7 @@
 use super::{
     buckets::Buckets,
     complete_conformed_candidate,
-    conform::{build_seam_map, conform_plans, count_open_boundary_edges_at, emit_plans},
+    conform::{build_seam_map, close_needle_gaps, conform_plans, count_open_boundary_edges_at, emit_plans},
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
@@ -87,6 +87,8 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
         // The established retries keep their output. Only a failed conform
         // tries the certified original source-boundary partition.
         if !accepted {
+            // `output` still is the unconformed one here.
+            close_needle_gaps(&mut output, plans);
             if let Some(candidate) = source_boundary::build(plans, buckets) {
                 let source_indices = candidate.indices.clone();
                 if let Some(candidate) = complete_conformed_candidate(candidate, true, true) {

@@ -99,7 +99,7 @@ export const pack03En = {
   'anonymizedExport.typeCategoryBar.includedTitle': 'Included — click to block',
   // AnonymizedExportDialog
   'anonymizedExport.dialog.title': 'Export Anonymized Subset',
-  "anonymizedExport.dialog.description": "Objects highlighted in the 3D view on the right are exported. Only categories selected for anonymization are anonymized; categories set to Keep retain their original values. Local transformations are preserved.",
+  "anonymizedExport.dialog.description": "Objects highlighted in the 3D view are exported. Only categories selected for anonymization are anonymized; categories set to Keep retain their original values. Local transformations are preserved.",
   'anonymizedExport.dialog.otherModelSeedsExcluded': {
     one: '{count} selected object in other models not included',
     other: '{count} selected objects in other models not included',

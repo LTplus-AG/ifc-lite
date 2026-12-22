@@ -10,7 +10,7 @@ import {
   type SpatialHierarchy,
 } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { ownedAggregationRelationships } from '../utils/entity-ownership.js';
+import { entityOwnership, ownedAggregationRelationships } from '../utils/entity-ownership.js';
 import { getLegacySourceMutationView } from '../sdk/adapters/model-compat.js';
 import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityRef } from './types.js';
@@ -191,7 +191,7 @@ export function getSelectedStoreyElementRefs(state: ViewerStateSnapshot): Entity
       for (const storeyId of state.selectedStoreys) {
         const localStoreyId = selectedStoreyLocalId(state, modelId, storeyId);
         if (localStoreyId === null) continue;
-        const storeyElementIds = effectiveSpatialMembers(modelStore, state.mutationViews.get(modelId), localStoreyId);
+        const storeyElementIds = storeyContents(modelStore, state.mutationViews.get(modelId), localStoreyId);
         for (const localId of storeyElementIds) {
           refs.push({ modelId, expressId: localId });
         }
@@ -199,7 +199,7 @@ export function getSelectedStoreyElementRefs(state: ViewerStateSnapshot): Entity
     }
   } else if (state.ifcDataStore?.spatialHierarchy) {
     for (const storeyId of state.selectedStoreys) {
-      const storeyElementIds = effectiveSpatialMembers(state.ifcDataStore, state.getMutationView('legacy') ?? undefined, storeyId);
+      const storeyElementIds = storeyContents(state.ifcDataStore, state.getMutationView('legacy') ?? undefined, storeyId);
       for (const id of storeyElementIds) {
         refs.push({ modelId: 'legacy', expressId: id });
       }
@@ -261,6 +261,16 @@ export function collectIfcBuildingStoreyElementsWithIfcSpace(
 ): number[] | null {
   if (!hierarchy.byStorey.has(storeyId) && !relationships?.isLiveStorey?.(storeyId)) return null;
   return collectSpatialSubtreeElementsWithIfcSpace(hierarchy, storeyId, relationships);
+}
+
+/**
+ * What a storey stands for in the eye and in the basket: the set its isolation
+ * uses, with rooms, their contents and assembly parts (#14441). A storey that a
+ * partial source keeps out of the project tree has only its direct members.
+ */
+export function storeyContents(store: IfcDataStore, view: MutablePropertyView | null | undefined, storeyId: number): number[] {
+  const subtree = collectSpatialSubtreeElementsWithIfcSpace(store.spatialHierarchy, storeyId, spatialSubtreeRelationships(store, view));
+  return [...new Set([...effectiveSpatialMembers(store, view, storeyId), ...(subtree ?? []).filter(entityOwnership(store, view))])];
 }
 
 export function collectSpatialSubtreeElementsWithIfcSpace(

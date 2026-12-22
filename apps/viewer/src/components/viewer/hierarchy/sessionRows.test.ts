@@ -15,7 +15,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { createVisibilityAdapter } from '@/sdk/adapters/visibility-adapter';
 import { useViewerStore } from '@/store';
-import { expandRefToElements } from '@/store/basketVisibleSet.refs';
+import { expandRefToElements, getSelectedStoreyElementRefs } from '@/store/basketVisibleSet.refs';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy';
 import { unregisterAuthoredElement } from '@/store/slices/authoredTreeEntry';
@@ -24,7 +24,7 @@ import { createNodeElementsResolver } from './nodeElements';
 import { createSpatialSubtreeResolver } from './nodeVisibility';
 import { buildTreeData } from './treeDataBuilder';
 import type { TreeNode } from './types';
-import { buildUnifiedStoreys } from './unifiedStoreys';
+import { buildUnifiedStoreys, getUnifiedStoreyElements } from './unifiedStoreys';
 
 // Site 2 > Building 3 > storey 4 (wall 6, room 95 by containment) and storey 5 (walls 7, 17, room 91 with wall 92).
 // Site 2 > empty Building 89. Building 97 > storey 98 (wall 99) has no parent, so the tree does not list it.
@@ -52,7 +52,7 @@ beforeEach(async () => {
   view = new MutablePropertyView(null, 'm');
   view.setExpressIdWatermark(MAX_ID);
   const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
-  useViewerStore.setState({ models, mutationViews: new Map([['m', view]]), editEnabled: true, storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map() });
+  useViewerStore.setState({ selectedStoreys: new Set(), models, mutationViews: new Map([['m', view]]), editEnabled: true, storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map() });
 });
 
 const sorted = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b);
@@ -107,7 +107,8 @@ function panel(): Record<number, number[]> {
     const basket = expandRefToElements(useViewerStore.getState(), { modelId: 'm', expressId: id }).map(ref => ref.expressId);
     assert.deepEqual(sorted(basket.filter(other => other !== id)), listed, `basket of #${id}`);
     assert.deepEqual(isolate(id), listed.length ? listed : [id], `isolate #${id}`);
-    if (row.type === 'IfcBuildingStorey') assert.deepEqual(sorted(subtree(row)), listed, `eye of #${id}`);
+    assert.deepEqual(eye(row), listed, `eye of #${id}`);
+    if (row.type === 'IfcBuildingStorey') assert.deepEqual(sorted(subtree(row)), listed, `isolation dimming of #${id}`);
   });
   return contents;
 }
@@ -144,6 +145,55 @@ it('a Building retyped to IfcBuildingStorey is a storey row, in the storey list 
   assert.deepEqual(panel(), PARSED);
   assert.equal(treeRows().find(row => row.expressIds[0] === ANNEX)?.type, 'IfcBuildingStorey');
   assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2, ANNEX], levels: [SITE, BUILDING] });
+});
+
+it('a container retyped to IfcBuildingStorey keeps its row and its eye if it holds containers or is a room (#14441)', () => {
+  for (const [id, row] of [[BUILDING, 'IfcBuilding'], [SITE, 'IfcSite'], [ROOM, 'IfcSpace'], [CONTAINED_ROOM, 'IfcSpace']] as const) {
+    const before = eye(treeRows().find(({ expressIds }) => expressIds[0] === id)!);
+    retype(id, 'IfcBuildingStorey');
+    assert.deepEqual(panel(), PARSED, `#${id}`);
+    const after = treeRows().find(({ expressIds }) => expressIds[0] === id)!;
+    assert.equal(after.type, row, `#${id}`);
+    assert.deepEqual(eye(after), before, `eye of #${id}`);
+    assert.ok(before.length, `#${id} has an eye`);
+    assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2], levels: [SITE, BUILDING, ANNEX] }, `#${id} with two models`);
+    view.removeTypeMutation(id);
+    store.entities.setTypeOverride(id, null);
+  }
+});
+
+it('a Building retyped to IfcBuildingStorey is not in the storey list as well once a storey is added (#14441)', () => {
+  retype(BUILDING, 'IfcBuildingStorey');
+  const { expressId } = view.createEntity('IfcBuildingStorey', [guid(nextGuid++), null, 'New', null, null, null, null, null, '.ELEMENT.', 6]);
+  assert.deepEqual(federated().storeys, [STOREY_1, STOREY_2, expressId], 'not in the tree');
+  aggregate(BUILDING, expressId);
+  assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2, expressId], levels: [SITE, BUILDING, ANNEX] });
+});
+
+it('every storey eye and the basket of a solo storey cover its rooms and assembly parts (#14441)', () => {
+  const PART = view.createEntity('IfcWall', [guid(nextGuid++), null, 'Part', null, null, null, null, null]).expressId;
+  aggregate(7, PART);
+  const contents = sorted([...LEVEL_2, PART]);
+  const models = new Map([...useViewerStore.getState().models, ['empty', fixtureModel('empty')]]);
+  const overlay = (modelId: string) => modelId === 'm' ? view : null;
+  const unified = buildUnifiedStoreys(models, undefined, undefined, undefined, undefined, overlay);
+  const rows = buildTreeData(models, null, { has: () => true }, true, unified, undefined, undefined, undefined, undefined, overlay);
+  const eyeOf = createNodeElementsResolver(models, null, unified, level => getUnifiedStoreyElements(level, models), (_modelId, ids) => ids, new Map([['m', view]]));
+  const storeyRows = rows.filter(row => row.expressIds[0] === STOREY_2);
+  assert.deepEqual(storeyRows.map(row => row.type), ['unified-storey', 'model-header']);
+  for (const row of storeyRows) assert.deepEqual(sorted(eyeOf(row)), contents, row.type);
+  assert.deepEqual(eye(treeRows().find(row => row.expressIds[0] === STOREY_2)!), contents);
+  assert.deepEqual(isolate(STOREY_2), contents);
+  useViewerStore.setState({ selectedStoreys: new Set([STOREY_2]) });
+  assert.deepEqual(sorted(getSelectedStoreyElementRefs(useViewerStore.getState()).map(ref => ref.expressId)), contents);
+});
+
+it('a wall retyped to IfcBuildingStorey hides and shows with its own row (#14441)', () => {
+  retype(WALL, 'IfcBuildingStorey');
+  aggregate(BUILDING, WALL);
+  const row = treeRows().find(({ expressIds }) => expressIds[0] === WALL)!;
+  assert.equal(row.type, 'IfcBuildingStorey');
+  assert.deepEqual(eye(row), [WALL]);
 });
 
 it('with several models open, a retyped storey is in the storey list or the tree, not both (#14441)', () => {

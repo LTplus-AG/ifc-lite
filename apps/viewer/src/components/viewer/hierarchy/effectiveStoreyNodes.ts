@@ -18,7 +18,7 @@ import { derivedState } from '@/lib/derived-state';
 import { parsedSpatialNodes, sessionSpatialStructure } from '@/lib/effective-spatial-children';
 import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
@@ -60,22 +60,26 @@ function rebuildSpatialProject(
   });
 
   // A retyped container shows its new class if that is a Site, Building, storey
-  // or facility; as a room or product it keeps the row it had (#14441).
+  // or facility; as a room or product it keeps the row it had (#14441). A storey
+  // row stands for a level: a room, or a container of other containers, that is
+  // retyped to a storey keeps its row too, else what it holds has none when
+  // several models are open.
   const retyped = new Map([...view.getTypeMutations()].map(([id, { newType }]) => [id, normalizeIfcTypeName(newType)]));
-  const typeOf = ({ expressId, type }: SpatialNode): IfcTypeEnum => {
+  const typeOf = ({ expressId, type }: SpatialNode, holdsContainers: boolean): IfcTypeEnum => {
     const now = expressId === project.expressId ? undefined : retyped.get(expressId);
+    if (now === 'IfcBuildingStorey' && (holdsContainers || isSpaceLikeSpatialType(type))) return type;
     return now && isSpatialStructureTypeName(now) && !isSpaceLikeSpatialTypeName(now) && now !== 'IfcProject'
       ? IfcTypeEnumFromString(now) : type;
   };
 
   const rebuild = (parsed: SpatialNode): SpatialNode | null => {
-    const type = typeOf(parsed);
+    const held = structure.get(parsed.expressId);
+    const current = held ? held.map((id) => parsedNodes.get(id) ?? created(id)) : parsed.children ?? [];
+    const type = typeOf(parsed, current.length > 0);
     const node = type === parsed.type ? parsed : { ...parsed, type };
     const storey = type === IfcTypeEnum.IfcBuildingStorey;
     const record = live.get(node.expressId);
     if (storey && !record && !retyped.has(node.expressId)) return null;
-    const held = structure.get(node.expressId);
-    const current = held ? held.map((id) => parsedNodes.get(id) ?? created(id)) : node.children ?? [];
     let changed = held !== undefined;
     const children: SpatialNode[] = [];
     for (const child of current) {
@@ -132,7 +136,7 @@ export function addedStoreyRows(
   if (!view || !view.getNewEntities().some((entity) => entity.type.toUpperCase() === 'IFCBUILDINGSTOREY')) return [];
   const inventory = readStoreyInventory(store, view);
   return inventory.storeys
-    .filter((storey) => !hierarchy.byStorey.has(storey.expressId))
+    .filter((storey) => view.getNewEntity(storey.expressId) && !hierarchy.byStorey.has(storey.expressId))
     .map((storey) => [storey.expressId, [...new Set((inventory.outgoing.get(storey.expressId) ?? [])
       .filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children))], undefined]);
 }
@@ -148,7 +152,8 @@ export interface LiveStoreyRow {
 /**
  * Every storey row of a model with its live name and elevation (#9013): the
  * parsed or effective-tree rows, plus storeys added this session that neither
- * lists (e.g. under a building a partial tree omits). A row with no live node
+ * lists (e.g. under a building a partial tree omits). A container the tree
+ * shows under its parsed class is not a storey row as well. A row with no live node
  * reads the session's edits directly; one deleted this session is dropped.
  */
 export function liveStoreyRows(
@@ -163,7 +168,7 @@ export function liveStoreyRows(
     listed.add(id);
     listedRows.push([id, effectiveSpatialMembers(store, view, id), undefined]);
   }
-  const rows = [...listedRows, ...addedStoreyRows(store, view, hierarchy).filter(([id]) => !listed.has(id))];
+  const rows = [...listedRows, ...addedStoreyRows(store, view, hierarchy).filter(([id]) => !listed.has(id) && !index.has(id))];
   const out: LiveStoreyRow[] = [];
   for (const [storeyId, elements, live] of rows) {
     if (!live && view?.isDeleted(storeyId)) continue;

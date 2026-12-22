@@ -30,19 +30,23 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { initSync } from '@ifc-lite/wasm';
 import { IfcParser } from '@ifc-lite/parser';
 import type { Clash, ClashRule } from '@ifc-lite/clash';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
+import { Scene } from '../../../../packages/renderer/src/scene.js';
 import type { Lens } from '@ifc-lite/lens';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
 import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
 import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
+import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
+import { clashElementCache } from '@/lib/clash/element-cache';
+import { useLevelDisplayEffect } from './useLevelDisplayEffect.js';
 import { useClash } from './useClash.js';
 
 const wasmPath = join(
@@ -66,6 +70,20 @@ const BODY = [
   "#2=IFCWALL('0bbbTW4LLX4xv5uCqZZG05',$,'Wall B',$,$,$,$,$,.STANDARD.);",
   "#3=IFCWALL('0cccTW4LLX4xv5uCqZZG05',$,'Wall C',$,$,$,$,$,.STANDARD.);",
 ].join('\n');
+/** The same walls on the upper of two storeys, at 0 m and 3 m. */
+const GROUND = 14;
+const STOREY_BODY = [
+  BODY,
+  "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+  "#11=IFCUNITASSIGNMENT((#10));",
+  "#12=IFCPROJECT('0pppTW4LLX4xv5uCqZZG05',$,'P',$,$,$,$,$,#11);",
+  "#13=IFCBUILDING('0qqqTW4LLX4xv5uCqZZG05',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);",
+  "#14=IFCBUILDINGSTOREY('0rrrTW4LLX4xv5uCqZZG05',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);",
+  "#15=IFCBUILDINGSTOREY('0sssTW4LLX4xv5uCqZZG05',$,'Upper',$,$,$,$,$,.ELEMENT.,3.);",
+  "#16=IFCRELAGGREGATES('0tttTW4LLX4xv5uCqZZG05',$,$,$,#12,(#13));",
+  "#17=IFCRELAGGREGATES('0uuuTW4LLX4xv5uCqZZG05',$,$,$,#13,(#14,#15));",
+  "#18=IFCRELCONTAINEDINSPATIALSTRUCTURE('0vvvTW4LLX4xv5uCqZZG05',$,$,$,(#1,#2,#3),#15);",
+].join('\n');
 
 function ifc4(body: string): string {
   return ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('','',(''),(''),'','','');",
@@ -73,7 +91,7 @@ function ifc4(body: string): string {
 }
 
 /** A unit box spanning `[dx, dx + 1]` on x and `[0, 1]` on y and z. */
-function boxMesh(expressId: number, dx: number): MeshData {
+function boxMesh(expressId: number, dx: number, origin?: [number, number, number]): MeshData {
   const positions = new Float32Array([
     dx, 0, 0, dx + 1, 0, 0, dx + 1, 1, 0, dx, 1, 0,
     dx, 0, 1, dx + 1, 0, 1, dx + 1, 1, 1, dx, 1, 1,
@@ -82,7 +100,7 @@ function boxMesh(expressId: number, dx: number): MeshData {
     0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1,
     1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0,
   ]);
-  return { expressId, ifcType: 'IfcWall', positions, normals: new Float32Array(positions.length), indices, color: [0.5, 0.5, 0.5, 1] };
+  return { expressId, ifcType: 'IfcWall', positions, normals: new Float32Array(positions.length), indices, color: [0.5, 0.5, 0.5, 1], ...(origin && { origin }) };
 }
 
 const ALL_RULE: ClashRule = { id: 'all-clashes', name: 'All elements', a: '*', mode: 'hard' };
@@ -96,14 +114,49 @@ function Probe(): null {
   return null;
 }
 
+/** What the viewport mounts to lift the storeys: the offsets, drained into a real scene that moves the meshes in place. */
+function StoreyLift(): null {
+  useLevelDisplayEffect();
+  const pending = useViewerStore((s) => s.pendingMeshTranslations);
+  const clearPending = useViewerStore((s) => s.clearPendingMeshTranslations);
+  const rendererRef = useRef<Renderer | null>(null);
+  if (!rendererRef.current) {
+    const scene = new Scene();
+    for (const model of useViewerStore.getState().models.values()) {
+      for (const mesh of model.geometryResult?.meshes ?? []) scene.addMeshData(mesh);
+    }
+    rendererRef.current = {
+      getScene: () => scene, getGPUDevice: () => ({}), getPipeline: () => ({}), clearCaches() {}, requestRender() {},
+    } as unknown as Renderer;
+  }
+  usePlacementMutationDrain({ rendererRef, isInitialized: true, gpuRecoveryEpoch: 0, kind: 'translations', pending, clearPending });
+  return null;
+}
+
+/** Lowest and highest y of a flat xyz list, to the millimetre. */
+function heights(xyz: ArrayLike<number>, y0 = 0): [number, number] {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 1; i < xyz.length; i += 3) { lo = Math.min(lo, xyz[i]); hi = Math.max(hi, xyz[i]); }
+  return [Math.round((lo + y0) * 1000) / 1000, Math.round((hi + y0) * 1000) / 1000];
+}
+/** Where the pair is drawn now; both walls are equally high. */
+function pairHeights(clash: Clash): [number, number] {
+  const [a, b] = pairOf(clash).map((id) => {
+    const mesh = useViewerStore.getState().models.get('A')!.geometryResult!.meshes.find((m) => m.expressId === id)!;
+    return heights(mesh.positions, mesh.origin?.[1] ?? 0);
+  });
+  assert.deepEqual(a, b);
+  return a;
+}
+
 /** Walls A and B overlap by half a metre (a solid overlap); wall C is clear of both. */
-async function seed(): Promise<Clash> {
+async function seed({ body = BODY, origin }: { body?: string; origin?: [number, number, number] } = {}): Promise<Clash> {
   useViewerStore.getState().clearAllModels();
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ifc4(BODY)).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ifc4(body)).buffer as ArrayBuffer, { disableWorkerScan: true });
   const offset = useViewerStore.getState().registerModelOffset('A', 99);
   const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 4, y: 1, z: 1 } };
   const coordinateInfo: CoordinateInfo = { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
-  const meshes = [boxMesh(1, 0), boxMesh(2, 0.5), boxMesh(WALL_C, 3)];
+  const meshes = [boxMesh(1, 0, origin), boxMesh(2, 0.5, origin), boxMesh(WALL_C, 3, origin)];
   const model = {
     id: 'A', name: 'A.ifc', ifcDataStore: store,
     geometryResult: { meshes, totalTriangles: 12 * meshes.length, totalVertices: 8 * meshes.length, coordinateInfo },
@@ -133,7 +186,7 @@ afterEach(async () => {
   useViewerStore.setState({
     lensAppliedColors: null, pendingColorUpdates: null, savedLenses: [], activeLensId: null,
     selectedStoreys: new Set<number>(), levelDisplayMode: 'stacked', classFilter: null,
-    appliedStoreyOffsets: new Map(), pendingMeshTranslations: null, cameraCallbacks: {},
+    appliedStoreyOffsets: new Map(), appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null, cameraCallbacks: {},
   });
 });
 
@@ -142,6 +195,18 @@ const LENS_GREEN: [number, number, number, number] = [0, 0.8, 0.2, 1];
 function applyLens(): void {
   const lens = new Map([1, 2, WALL_C].map((id) => [id, LENS_GREEN] as const));
   useViewerStore.setState({ lensAppliedColors: lens, pendingColorUpdates: lens });
+}
+
+const WALL_LENS: Lens = {
+  id: 'walls', name: 'Walls', rules: [{
+    id: 'walls', name: 'Walls', enabled: true, action: 'colorize', color: '#00CC33',
+    groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', op: 'in', values: ['IfcWall'] }] }],
+  }],
+};
+/** The same through the real lens evaluation, which also runs again on every edit. */
+async function applyWallLens(): Promise<void> {
+  useViewerStore.setState({ savedLenses: [WALL_LENS], activeLensId: WALL_LENS.id });
+  assert.equal(applyNativeLensResult(WALL_LENS, await evaluateNativeLens(WALL_LENS)), true);
 }
 
 /** The renderer draws a coloured element solid, so a ghosted one must not carry a lens colour. */
@@ -289,6 +354,9 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     const { after } = await focus(clash, 'highlight', () => useViewerStore.getState().setGhostExceptEntities(new Set([99])));
     assert.deepEqual(sorted(after.ghostExceptEntities), [99], 'setup: the X-ray is on');
     assertNoGhostedElementIsPainted(clash, after);
+    useViewerStore.getState().clearGhost();
+    assert.deepEqual(useViewerStore.getState().pendingColorUpdates?.get(WALL_C), LENS_GREEN, 'X-ray off: the lens colour is back');
+    assertPairKeepsItsColours(clash);
   });
 
   for (const mode of ['highlight', 'isolate'] as const) {
@@ -375,24 +443,33 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     });
   }
 
-  it('one element of the pair is framed only after the exploded storeys are back in place', async (t) => {
-    if (!ensureWasm(t)) return;
-    const clash = await seed();
-    let framed = 0;
-    useViewerStore.setState({
-      levelDisplayMode: 'exploded', appliedStoreyOffsets: new Map([['A', new Map([[44, 8]])]]),
-      cameraCallbacks: { frameSelection: () => { framed += 1; return true; } },
+  for (const mode of ['stacked', 'exploded'] as const) {
+    it(`the solid and the contact lines sit at the pair with the storeys ${mode}`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed({ body: STOREY_BODY, origin: [0, 0.25, 0] });
+      const container = document.createElement('div');
+      const lift = createRoot(container);
+      try {
+        await act(async () => { lift.render(<StoreyLift />); });
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: mode, explodedGap: 4 }); });
+        // A storey filter on top of Exploded goes; Exploded itself hides nothing and stays.
+        await act(async () => { useViewerStore.setState({ selectedStoreys: new Set([GROUND]) }); });
+        clashElementCache.current = new Map(); // as after a worker run: the pair is read from the shown meshes
+        const lifted = mode === 'exploded' ? 1 : 0; // the upper storey goes from 3 m to 4 m
+        const { before, after } = await focus(clash, 'highlight');
+        assert.deepEqual(pairHeights(clash), [lifted + 0.25, lifted + 1.25], 'the pair is where it was before the click');
+        assert.deepEqual(heights(before.clashContactLines!.vertices), pairHeights(clash), 'the contact lines are at the pair');
+        assert.deepEqual(heights(after.clashSolidMesh!.positions), pairHeights(clash), 'the solid is at the pair');
+        assert.equal(after.selectedStoreys.size, 0, 'the storey filter is off');
+        await act(async () => { api!.selectElement(clash.a, 'highlight'); });
+        await act(async () => { api!.clearHighlight(); });
+        assert.equal(useViewerStore.getState().levelDisplayMode, mode, 'the level display survives the focus');
+        assert.deepEqual(pairHeights(clash), [lifted + 0.25, lifted + 1.25]);
+      } finally {
+        await act(async () => lift.unmount());
+      }
     });
-    const frames = async (n: number) => {
-      for (let i = 0; i < n; i++) await act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
-    };
-    await act(async () => { api!.selectElement(clash.a, 'highlight'); });
-    await frames(3);
-    assert.equal(framed, 0, 'the storeys are still lifted');
-    useViewerStore.setState({ appliedStoreyOffsets: new Map() });
-    await frames(5);
-    assert.equal(framed, 1);
-  });
+  }
 
   it('emphasises the pair only while no lens colours lie under it', async (t) => {
     if (!ensureWasm(t)) return;
@@ -410,14 +487,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     if (!ensureWasm(t)) return;
     const clash = await seed();
     await focus(clash, 'highlight');
-    const lens: Lens = {
-      id: 'walls', name: 'Walls', rules: [{
-        id: 'walls', name: 'Walls', enabled: true, action: 'colorize', color: '#00CC33',
-        groups: [{ combinator: 'AND', rules: [{ kind: 'ifcType', op: 'in', values: ['IfcWall'] }] }],
-      }],
-    };
-    useViewerStore.setState({ savedLenses: [lens], activeLensId: lens.id });
-    const apply = async () => assert.equal(applyNativeLensResult(lens, await evaluateNativeLens(lens)), true);
+    const apply = applyWallLens;
     await apply();
     assertPairKeepsItsColours(clash);
     assert.ok(useViewerStore.getState().pendingColorUpdates?.has(WALL_C), 'the rest of the model takes the lens colours');
@@ -436,6 +506,30 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     clearLensOutput();
     assert.equal(useViewerStore.getState().pendingColorUpdates?.size, 0);
   });
+
+  // The X-ray is clash's own Ghost, or one switched on over Highlight.
+  for (const mode of ['ghost', 'highlight'] as const) {
+    it(`X-ray off brings back the lens colours after the lens was applied again (${mode})`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed();
+      await applyWallLens();
+      await focus(clash, mode);
+      if (mode === 'highlight') useViewerStore.getState().setGhostExceptEntities(new Set(pairOf(clash)));
+      await applyWallLens();
+      const s = useViewerStore.getState;
+      assert.ok(s().ghostExceptEntities, 'setup: the X-ray is on');
+      assert.equal(s().pendingColorUpdates?.has(WALL_C), false, 'the X-ray fades wall C, so it carries no colour');
+      s().clearGhost();
+      assert.deepEqual(s().pendingColorUpdates?.get(WALL_C), s().lensAppliedColors!.get(WALL_C), 'the lens colour is back');
+      assertPairKeepsItsColours(clash);
+      // Once something else has painted, an X-ray change leaves that paint alone.
+      s().setGhostExceptEntities(new Set(pairOf(clash)));
+      await applyWallLens();
+      s().setPendingColorUpdates(new Map());
+      s().clearGhost();
+      assert.equal(s().pendingColorUpdates?.size, 0);
+    });
+  }
 
   it('switching to Highlight after Isolate releases the clash isolation it installed', async (t) => {
     if (!ensureWasm(t)) return;

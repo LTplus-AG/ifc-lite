@@ -10,7 +10,7 @@ import { evaluateLensGroups } from './evaluate-lens-groups';
 import { customGroupingsFromLenses } from './custom-groupings';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '../model-tags/evaluator-models';
 import { planLensHiddenSync } from '@/components/viewer/lens-visibility-ownership';
-import { clashPaintOverLens } from '@/lib/clash/ghost-color-overrides';
+import { paintClashOverLens } from '@/lib/clash/clash-overlay-paint';
 export function nativeLensGroupingSource(lens: Lens | null, savedLenses: readonly Lens[]) {
   return lens?.rules.some(rule => rule.groups?.some(group => group.rules.some(rule => rule.kind === 'customGrouping')))
     ? savedLenses : null;
@@ -42,11 +42,11 @@ export function hasCurrentNativeLensResult(state: ReturnType<typeof useViewerSto
   return !!previous && previous.lensId === state.activeLensId && inputsMatch(previous.inputs, state);
 }
 
-/** Replace the overlay with the lens colours, keeping a focused clash's colours on top (#13864). */
+/** Replace the overlay with the lens colours just set, keeping a focused clash's colours on top (#13864). */
 function paintLensColors(lens: Map<number, [number, number, number, number]>): void {
-  const { clashHighlightColors, ghostExceptEntities, setPendingColorUpdates } = useViewerStore.getState();
-  setPendingColorUpdates(clashHighlightColors?.size
-    ? clashPaintOverLens(lens, ghostExceptEntities, clashHighlightColors) : lens);
+  const { clashHighlightColors, setPendingColorUpdates } = useViewerStore.getState();
+  if (clashHighlightColors?.size) paintClashOverLens(clashHighlightColors);
+  else setPendingColorUpdates(lens);
 }
 
 export function clearLensOutput(): void {

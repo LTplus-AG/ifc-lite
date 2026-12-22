@@ -11,9 +11,8 @@ import { buildClashPairColors, CLASH_COLOR_A } from '@/lib/clash/clash-colors';
 import { clashFramingBounds } from '@/lib/clash/clash-framing';
 import { contactLineList } from '@/lib/clash/contact-lines';
 import { computeClashIntersectionSolid } from '@/lib/clash/intersection-solid';
-import { clashPaintOverLens } from '@/lib/clash/ghost-color-overrides';
+import { paintClashOverLens } from '@/lib/clash/clash-overlay-paint';
 import { focusClashGroup } from '@/lib/clash/group-focus';
-import { scheduleClashFrame } from '@/lib/clash/group-focus-framing';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
 import { resolveClashElementOnDemand } from '@/lib/clash/clash-focus-resolve';
@@ -55,9 +54,11 @@ export function createClashFocus(options: {
   };
   const applyFocusMode = (globalIds: number[], mode: ClashFocusMode): void => {
     // A storey or class filter hides elements on its own channel, so in every
-    // mode it could leave out the pair the camera frames (#13864).
+    // mode it could leave out the pair the camera frames (#13864). Exploded hides
+    // nothing and stays on: the solid and lines are cut from the lifted geometry.
     const shown = useViewerStore.getState();
-    if (shown.selectedStoreys.size > 0 || shown.levelDisplayMode !== 'stacked') applyLevelDisplayMode('stacked');
+    if (shown.levelDisplayMode === 'solo') applyLevelDisplayMode('stacked');
+    else if (shown.selectedStoreys.size > 0) shown.clearStoreySelection();
     if (shown.classFilter !== null) shown.clearClassFilter();
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
@@ -69,14 +70,6 @@ export function createClashFocus(options: {
       state.clearGhost();
       state.setClashVisibilityOwned(null);
     }
-  };
-  /**
-   * Paint the pair over the lens colours. Call it after the visibility is set:
-   * a ghosted element must not get its lens colour back, which would draw it solid.
-   */
-  const paintPair = (colors: ReadonlyMap<number, [number, number, number, number]>): void => {
-    const state = useViewerStore.getState();
-    state.setPendingColorUpdates(clashPaintOverLens(state.lensAppliedColors, state.ghostExceptEntities, colors));
   };
   /** `signal`: a capture that owns this focus; its cancellation drops the pending framing. */
   const focusClashes = (clashes: readonly Clash[], mode: ClashFocusMode = 'highlight', signal?: AbortSignal) =>
@@ -120,7 +113,7 @@ export function createClashFocus(options: {
       state.setClashOverlapBox(clash.bounds ? { min: clash.bounds.min, max: clash.bounds.max } : null);
     }
     applyFocusMode(globalIds, mode);
-    paintPair(colors);
+    paintClashOverLens(colors);
     state.setClashSelectedId(clash.id);
     const framing = clash.bounds ? clashFramingBounds(clash.bounds) : null;
     requestAnimationFrame(() => {
@@ -155,7 +148,7 @@ export function createClashFocus(options: {
             // Keep the pair's two clash colours: drawn see-through, they still
             // tell which two elements clash, with the solid inside them.
             s.setClashHighlightColors(colors);
-            paintPair(colors);
+            paintClashOverLens(colors);
             s.setClashContactLines(null);
             s.setClashOverlapBox(null);
           } else {
@@ -184,11 +177,8 @@ export function createClashFocus(options: {
     state.setClashOverlapBox(null);
     state.setClashContactLines(null);
     state.clearClashSolid();
-    const wasExploded = state.levelDisplayMode === 'exploded';
     applyFocusMode([el.ref], mode);
-    // Leaving Exploded moves the element back: frame it only once it is there.
-    if (wasExploded) scheduleClashFrame(true, false, () => {});
-    else requestAnimationFrame(() => state.cameraCallbacks.frameSelection?.());
+    requestAnimationFrame(() => state.cameraCallbacks.frameSelection?.());
     return true;
   };
   const highlightAll = (): void => {

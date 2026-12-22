@@ -357,3 +357,18 @@ digit_width_fuzz!(digit_width_i256, 4);
 digit_width_fuzz!(digit_width_i512, 8);
 digit_width_fuzz!(digit_width_i1024, 16);
 digit_width_fuzz!(digit_width_i2048, 32);
+
+#[test]
+fn carry_into_the_sign_bit_is_checked_after_propagation_13373() {
+    let one = <FixedInt<4> as One>::one();
+    let low = FixedInt::from_limbs([u64::MAX, u64::MAX, u64::MAX, 0]);
+    let high = FixedInt::from_limbs([0, 0, 0, 1]);
+    assert_eq!(CheckedAdd::checked_add(&low, &one), Some(high));
+    assert_eq!(CheckedSub::checked_sub(&high, &one), Some(low));
+
+    let max = FixedInt::from_limbs([u64::MAX, u64::MAX, u64::MAX, u64::MAX >> 1]);
+    let min = FixedInt::from_limbs([0, 0, 0, 1 << 63]);
+    assert_eq!(CheckedAdd::checked_add(&max, &one), None);
+    assert_eq!(CheckedSub::checked_sub(&min, &one), None);
+    assert_eq!(CheckedAdd::checked_add(&max, &min), Some(-one));
+}

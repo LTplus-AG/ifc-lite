@@ -192,18 +192,16 @@ export function instancedShardModelEpoch(modelId: string): number { return model
 const modelDiscards = new Map<string, number>();
 function discardsOf(modelId: string): number { return modelDiscards.get(modelId) ?? 0; }
 
-/** Loads that held a shard that could not be decoded, kept per load: removing the model does not make its data whole. */
+/** Loads the user was already told are missing a part, per load. */
 const unreadableLoads = new Set<string>();
 const loadKey = (modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>) => `${from.generation}/${from.discards}/${modelId}`;
-/** Record that `modelId`'s current load is incomplete. True the first time in a load, so the user is told once. */
+/** Note that a part of `modelId`'s current load could not be read. True the first time in a load, so the user is told once. */
 export function markInstancedShardsUnreadable(modelId: string): boolean {
   const key = loadKey(modelId, instancedShardSupplyToken(modelId));
   if (unreadableLoads.has(key)) return false;
   unreadableLoads.add(key);
   return true;
 }
-/** Whether the load that captured `token` is missing a part that could not be read: it must not be stored. */
-export function hasUnreadableInstancedShards(modelId: string, token: InstancedShardSupplyToken): boolean { return unreadableLoads.has(loadKey(modelId, token)); }
 
 /** Captured by a producer when its load begins: the queue generation, the model's epoch and its discards. */
 export interface InstancedShardSupplyToken { readonly generation: number; readonly epoch: number; readonly discards: number }

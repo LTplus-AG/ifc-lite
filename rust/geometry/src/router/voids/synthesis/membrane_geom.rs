@@ -5,7 +5,10 @@
 //! Cap-triangle geometry for `membrane.rs`: the triangle and region records,
 //! sample and probe points, and the point-on-cap test. Split out to keep
 //! `membrane.rs` under its line budget.
+use crate::math::{v2, v3};
 use crate::Mesh;
+use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
 
 /// A triangle's corners, its (unnormalised) normal and that normal's length.
 pub(super) type TriGeometry = ([[f64; 3]; 3], [f64; 3], f64);
@@ -19,20 +22,8 @@ pub(super) fn tri_geometry(m: &Mesh, tri: &[u32]) -> Option<TriGeometry> {
         Some([v[0] as f64, v[1] as f64, v[2] as f64])
     };
     let corners = [p(tri[0])?, p(tri[1])?, p(tri[2])?];
-    let (n, nl) = normal_of(&corners);
-    Some((corners, n, nl))
-}
-
-/// The (unnormalised) normal of a triangle and its length.
-fn normal_of([a, b, c]: &[[f64; 3]; 3]) -> ([f64; 3], f64) {
-    let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-    let n = [
-        e1[1] * e2[2] - e1[2] * e2[1],
-        e1[2] * e2[0] - e1[0] * e2[2],
-        e1[0] * e2[1] - e1[1] * e2[0],
-    ];
-    (n, (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt())
+    let n = v3::tri_normal(corners[0], corners[1], corners[2]);
+    Some((corners, n, v3::norm(n)))
 }
 
 /// A cap triangle: its index in the cutter, plane bucket, facing (1 along the
@@ -107,17 +98,15 @@ impl CapTri {
 
     /// Sum of the edge lengths.
     pub(super) fn perimeter(&self) -> f64 {
-        let q = &self.corners;
-        let length = |a: [f64; 3], b: [f64; 3]| {
-            ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt()
-        };
-        length(q[0], q[1]) + length(q[1], q[2]) + length(q[2], q[0])
+        let [a, b, c] = self.corners;
+        v3::dist(a, b) + v3::dist(b, c) + v3::dist(c, a)
     }
 }
 
 impl CapFace {
     pub(super) fn new(corners: &[[f64; 3]; 3], uv: &[[f64; 3]; 2], cell: f64) -> Self {
-        let (n, nl) = normal_of(corners);
+        let n = v3::tri_normal(corners[0], corners[1], corners[2]);
+        let nl = v3::norm(n);
         let normal = n.map(|x| x / nl);
         let lateral = corners.map(|q| project(uv, q));
         let (mut lo, mut hi) = (lateral[0], lateral[0]);
@@ -129,9 +118,7 @@ impl CapFace {
         }
         CapFace {
             normal,
-            offset: normal[0] * corners[0][0]
-                + normal[1] * corners[0][1]
-                + normal[2] * corners[0][2],
+            offset: v3::dot(normal, corners[0]),
             inv_area: 1.0 / signed_area(&lateral),
             lateral,
             bounds: [lo.map(|x| x - cell), hi.map(|x| x + cell)],
@@ -145,21 +132,46 @@ impl CapFace {
         if !(at[0] >= lo[0] && at[0] <= hi[0] && at[1] >= lo[1] && at[1] <= hi[1]) {
             return false;
         }
-        let off = self.normal[0] * s[0] + self.normal[1] * s[1] + self.normal[2] * s[2];
-        (off - self.offset).abs() <= tol
+        (v3::dot(self.normal, s) - self.offset).abs() <= tol
+    }
+}
+
+/// What the passes over the caps read: the caps, each bucket's caps by facing,
+/// and the faces of the caps in the buckets that are sampled.
+pub(super) struct Seams<'a> {
+    pub caps: &'a [CapTri],
+    pub sides: &'a FxHashMap<i64, [Vec<usize>; 2]>,
+    pub faces: Vec<Option<CapFace>>,
+    pub uv: &'a [[f64; 3]; 2],
+    /// One bucket cell: how far apart caps of the same plane may be.
+    pub tol: f64,
+    pub cutter: &'a Mesh,
+    /// [`Seams::slack`], which reads every position: only once it is needed.
+    pub rounding: OnceCell<f64>,
+}
+
+impl Seams<'_> {
+    /// [`rounding_slack`] of the cutter.
+    pub(super) fn slack(&self) -> f64 {
+        *self
+            .rounding
+            .get_or_init(|| rounding_slack(&self.cutter.positions, self.tol))
     }
 
-    /// Whether `s` (lateral `at`) is within `tol` of this cap's plane and
-    /// inside it.
-    pub(super) fn holds(&self, s: [f64; 3], at: [f64; 2], tol: f64) -> bool {
-        self.on_plane(s, at, tol) && inside(self, at)
+    /// Whether `s` (lateral `at`) is on the plane of cap `o` and inside it.
+    pub(super) fn holds(&self, o: usize, s: [f64; 3], at: [f64; 2]) -> bool {
+        self.faces[o]
+            .as_ref()
+            .is_some_and(|o| o.on_plane(s, at, self.tol) && inside(o, at))
     }
 
-    /// As [`CapFace::holds`], or at most `slack` (no more than `tol`) outside
+    /// As [`Seams::holds`], or at most `reach` (no more than `tol`) outside
     /// one of the cap's edges.
-    pub(super) fn nearly_holds(&self, s: [f64; 3], at: [f64; 2], tol: f64, slack: f64) -> bool {
-        let gap = |e: usize| segment_gap(self.lateral[e], self.lateral[(e + 1) % 3], at);
-        self.on_plane(s, at, tol) && (inside(self, at) || (0..3).any(|e| gap(e) <= slack))
+    pub(super) fn nearly_holds(&self, o: usize, s: [f64; 3], at: [f64; 2], reach: f64) -> bool {
+        self.faces[o].as_ref().is_some_and(|o| {
+            let gap = |e: usize| segment_gap(o.lateral[e], o.lateral[(e + 1) % 3], at);
+            o.on_plane(s, at, self.tol) && (inside(o, at) || (0..3).any(|e| gap(e) <= reach))
+        })
     }
 }
 
@@ -198,7 +210,7 @@ impl Region {
 
 /// `q` in the lateral basis `uv`.
 pub(super) fn project(uv: &[[f64; 3]; 2], q: [f64; 3]) -> [f64; 2] {
-    [q[0] * uv[0][0] + q[1] * uv[0][1] + q[2] * uv[0][2], q[0] * uv[1][0] + q[1] * uv[1][1] + q[2] * uv[1][2]]
+    [v3::dot(q, uv[0]), v3::dot(q, uv[1])]
 }
 
 /// Slack on a normalised barycentric weight: a point this far outside a
@@ -216,7 +228,7 @@ const ROUNDING_REL: f64 = 8.0 * f32::EPSILON as f64;
 
 /// [`ROUNDING_REL`] at the largest coordinate of a cutter's `positions`, at
 /// most a bucket cell.
-pub(super) fn rounding_slack(positions: &[f32], cell: f64) -> f64 {
+fn rounding_slack(positions: &[f32], cell: f64) -> f64 {
     let far = positions
         .iter()
         .fold(0.0_f32, |a, x| if x.abs() > a { x.abs() } else { a });
@@ -240,14 +252,12 @@ pub(super) fn lateral_inset(q: &[[f64; 3]; 3], cell: f64) -> f64 {
 /// no cap.
 pub(super) fn edge_probes(q: &[[f64; 3]; 3], e: usize, reach: f64) -> [[f64; 3]; 3] {
     let (p, r, w) = (q[e], q[(e + 1) % 3], q[(e + 2) % 3]);
-    let edge: [f64; 3] = std::array::from_fn(|k| r[k] - p[k]);
-    let to_w: [f64; 3] = std::array::from_fn(|k| w[k] - p[k]);
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let along = dot(to_w, edge) / dot(edge, edge);
-    let inward: [f64; 3] = std::array::from_fn(|k| to_w[k] - edge[k] * along);
-    let scale = reach / dot(inward, inward).sqrt();
-    let end = (reach / dot(edge, edge).sqrt()).min(0.5);
-    [0.5, end, 1.0 - end].map(|t| std::array::from_fn(|k| p[k] + edge[k] * t - inward[k] * scale))
+    let (edge, to_w) = (v3::sub(r, p), v3::sub(w, p));
+    let along = v3::dot(to_w, edge) / v3::dot(edge, edge);
+    let inward = v3::sub(to_w, v3::scale(edge, along));
+    let out = v3::scale(inward, reach / v3::norm(inward));
+    let end = (reach / v3::norm(edge)).min(0.5);
+    [0.5, end, 1.0 - end].map(|t| v3::sub(v3::add(p, v3::scale(edge, t)), out))
 }
 
 /// Points spread across a triangle: its corners pulled `inset` toward the
@@ -255,28 +265,25 @@ pub(super) fn edge_probes(q: &[[f64; 3]; 3], e: usize, reach: f64) -> [[f64; 3];
 /// centroid to each corner and to each edge midpoint. The corners catch a cap
 /// that overhangs its partner by more than the inset at a corner.
 pub(super) fn samples(q: &[[f64; 3]; 3], inset: f64) -> [[f64; 3]; 10] {
-    let lerp = |a: [f64; 3], b: [f64; 3], t: f64| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
-    let mid = |a: [f64; 3], b: [f64; 3]| lerp(a, b, 0.5);
-    let g: [f64; 3] = std::array::from_fn(|k| (q[0][k] + q[1][k] + q[2][k]) / 3.0);
-    let corner = |a: [f64; 3]| {
-        let len = ((g[0] - a[0]).powi(2) + (g[1] - a[1]).powi(2) + (g[2] - a[2]).powi(2)).sqrt();
-        lerp(a, g, (inset / len).min(0.5))
-    };
+    let lerp = |a: v3::V3, b: v3::V3, t: f64| v3::add(a, v3::scale(v3::sub(b, a), t));
+    let mid = |a: v3::V3, b: v3::V3| lerp(a, b, 0.5);
+    let g = v3::add(v3::add(q[0], q[1]), q[2]).map(|x| x / 3.0);
+    let corner = |a: v3::V3| lerp(a, g, (inset / v3::dist(g, a)).min(0.5));
     [corner(q[0]), corner(q[1]), corner(q[2]), g, mid(g, q[0]), mid(g, q[1]), mid(g, q[2]),
         mid(g, mid(q[0], q[1])), mid(g, mid(q[1], q[2])), mid(g, mid(q[2], q[0]))]
 }
 
 /// Twice the signed area of a lateral triangle.
 fn signed_area(t: &[[f64; 2]; 3]) -> f64 {
-    (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])
+    v2::cross(v2::sub(t[1], t[0]), v2::sub(t[2], t[0]))
 }
 
 /// Distance from `p` to the segment `a`-`b`. NaN, so near nothing, when the
 /// segment is a point.
 fn segment_gap(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
-    let (d, q) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
-    let t = ((q[0] * d[0] + q[1] * d[1]) / (d[0] * d[0] + d[1] * d[1])).clamp(0.0, 1.0);
-    ((q[0] - d[0] * t).powi(2) + (q[1] - d[1] * t).powi(2)).sqrt()
+    let (d, q) = (v2::sub(b, a), v2::sub(p, a));
+    let t = (v2::dot(q, d) / v2::dot(d, d)).clamp(0.0, 1.0);
+    v2::norm(v2::sub(q, v2::scale(d, t)))
 }
 
 /// Whether `p` lies in the cap's lateral triangle, edges included (a sample on
@@ -284,7 +291,7 @@ fn segment_gap(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
 /// infinite or NaN `inv_area` and holds nothing.
 fn inside(c: &CapFace, p: [f64; 2]) -> bool {
     let t = &c.lateral;
-    let cross = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let cross = |a: v2::P2, b: v2::P2| v2::cross(v2::sub(b, a), v2::sub(p, a));
     c.inv_area.is_finite()
         && [cross(t[0], t[1]), cross(t[1], t[2]), cross(t[2], t[0])]
             .iter()

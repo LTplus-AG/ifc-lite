@@ -8,12 +8,10 @@ use super::super::{GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;
 use crate::union_find::UnionFind;
 use crate::{Mesh, Vector3};
-use geom::{
-    edge_probes, lateral_inset, project, rounding_slack, samples, tri_geometry, CapFace, CapTri,
-    Region, TriGeometry,
-};
-use rustc_hash::FxHashMap;
-use std::cell::LazyCell;
+use geom::{tri_geometry, CapFace, CapTri, Region, Seams, TriGeometry};
+use passes::{cover, overhanging};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 
 fn penetration_axis(opening_mesh: &Mesh, axis_dir: Vector3<f64>) -> Vector3<f64> {
     // Penetration axis: the cutter's cylinder/extrusion axis, along which the
@@ -70,7 +68,7 @@ impl GeometryRouter {
     /// same area, and its two facings have the same outline: where their
     /// outline edges differ, no opposite cap may reach past one where its own
     /// facing does not (see [`membrane_tris`]). Areas and outlines may differ by
-    /// what a few f32 steps move them ([`rounding_slack`]), since the two solids
+    /// what a few f32 steps move them ([`Seams::slack`]), since the two solids
     /// can be written, placed or rounded apart. Comparing lateral footprints is not enough.
     /// Centroid boxes made differently triangulated disks (a centre fan against
     /// two diagonals) disagree and left half a membrane. Vertex boxes plus equal
@@ -180,7 +178,7 @@ impl GeometryRouter {
             caps.push(CapTri::new(t, bk, facing, geometry, cell));
         }
         // Same plane means within one bucket cell of it.
-        let remove = membrane_tris(&caps, &sides, &opening_mesh.positions, &uv, cell);
+        let remove = membrane_tris(opening_mesh, &caps, &sides, &uv, cell);
         if !remove.contains(&true) {
             return opening_mesh.clone();
         }
@@ -204,6 +202,8 @@ impl GeometryRouter {
 
 #[path = "membrane_geom.rs"]
 mod geom;
+#[path = "membrane_passes.rs"]
+mod passes;
 
 /// Past this many opposite-facing pairs, summed over the buckets that need
 /// sampling, triangles that do not repeat an opposite one (to `KEY_CELLS`)
@@ -218,18 +218,16 @@ const PAIR_BUDGET: usize = 1 << 20;
 /// (within `tol`). Covering links triangles into regions, and a region goes
 /// only when every triangle in it is covered, both facings give up the same
 /// area, and the two facings have the same outline, both up to
-/// [`rounding_slack`], the distance rounding may have moved an outline by. A
+/// [`Seams::slack`], the distance rounding may have moved an outline by. A
 /// stepped cutter's step face stays, and two mirrored steps sharing a bucket
 /// cannot cancel each other's imbalance.
 fn membrane_tris(
+    cutter: &Mesh,
     caps: &[CapTri],
     sides: &FxHashMap<i64, [Vec<usize>; 2]>,
-    positions: &[f32],
     uv: &[[f64; 3]; 2],
     tol: f64,
 ) -> Vec<bool> {
-    // Reads every position; a seam of exactly repeated pairs does not need it.
-    let slack = LazyCell::new(|| rounding_slack(positions, tol));
     let mut exact: FxHashMap<(i64, usize, [[i64; 3]; 3]), usize> = FxHashMap::default();
     for (t, c) in caps.iter().enumerate() {
         exact.entry((c.bucket, c.facing, c.key)).or_insert(t);
@@ -237,50 +235,34 @@ fn membrane_tris(
     // A repeated pair cancels exactly. Buckets where any triangle repeats none
     // are sampled, within one budget for the whole mesh.
     let mut regions = UnionFind::new(caps.len());
-    let (mut covered, mut matched) = (vec![false; caps.len()], vec![false; caps.len()]);
-    let mut mixed = FxHashMap::<i64, ()>::default();
+    let mut matched = vec![false; caps.len()];
+    let mut mixed = FxHashSet::<i64>::default();
     for (t, c) in caps.iter().enumerate() {
         match exact.get(&(c.bucket, 1 - c.facing, c.key)) {
             Some(&o) => {
-                (covered[t], matched[t]) = (true, true);
+                matched[t] = true;
                 regions.union(o as u32, t as u32);
             }
-            None => _ = mixed.insert(c.bucket, ()),
+            None => _ = mixed.insert(c.bucket),
         }
     }
-    let pairs = sides.iter().filter(|(b, _)| mixed.contains_key(b));
+    let pairs = sides.iter().filter(|(b, _)| mixed.contains(b));
     let pairs = pairs.fold(0_usize, |n, (_, s)| n.saturating_add(s[0].len().saturating_mul(s[1].len())));
-    let sampled = |c: &CapTri| pairs <= PAIR_BUDGET && mixed.contains_key(&c.bucket);
-    let faces: Vec<Option<CapFace>> = caps
+    let sampled = |c: &CapTri| pairs <= PAIR_BUDGET && mixed.contains(&c.bucket);
+    let faces = caps
         .iter()
         .map(|c| sampled(c).then(|| CapFace::new(&c.corners, uv, tol)))
         .collect();
-    let lies_on = |o: usize, s: [f64; 3], at: [f64; 2]| {
-        faces[o].as_ref().is_some_and(|o| o.holds(s, at, tol))
+    let seams = Seams {
+        caps,
+        sides,
+        faces,
+        uv,
+        tol,
+        cutter,
+        rounding: OnceCell::new(),
     };
-    for (t, c) in caps.iter().enumerate() {
-        let Some(side) = sides.get(&c.bucket).filter(|_| sampled(c) && !matched[t]) else {
-            continue;
-        };
-        // Every sample is tried, so a triangle that is only partly covered
-        // still joins the region of the caps it overlaps. Neighbouring
-        // samples usually land on the same partner: try it first.
-        let (mut all, mut last) = (true, usize::MAX);
-        for s in samples(&c.corners, lateral_inset(&c.corners, tol)) {
-            let at = project(uv, s);
-            if last != usize::MAX && lies_on(last, s, at) {
-                continue;
-            }
-            match side[1 - c.facing].iter().copied().find(|&o| lies_on(o, s, at)) {
-                Some(o) => {
-                    regions.union(o as u32, t as u32);
-                    last = o;
-                }
-                None => all = false,
-            }
-        }
-        covered[t] = all;
-    }
+    let covered = cover(&seams, &matched, &mut regions);
     let roots: Vec<usize> = (0..caps.len())
         .map(|t| regions.find(t as u32) as usize)
         .collect();
@@ -301,67 +283,17 @@ fn membrane_tris(
         region.covered &= covered[t];
         region.sampled |= !matched[t];
     }
-    // Moving an outline by `slack` changes its area by at most about `slack`
-    // times its length, which the triangles' perimeters bound: half their sum,
-    // as both facings add theirs. Only a region the area rule alone would keep
-    // needs it, and adding stops once it goes.
+    // Moving an outline by the slack changes its area by at most about the
+    // slack times its length, which the triangles' perimeters bound: half their
+    // sum, as both facings add theirs. Only a region the area rule alone would
+    // keep needs it, and adding stops once it goes.
     for (t, c) in caps.iter().enumerate() {
         let region = &mut verdict[roots[t]];
         if region.covered && !region.goes() {
-            region.rounding += 0.5 * *slack * c.perimeter();
+            region.rounding += 0.5 * seams.slack() * c.perimeter();
         }
     }
-    // Repeated pairs alone have the same outline on both facings.
-    let outlined = |r: &Region| r.sampled && r.goes();
-    // A sampled region about to go: each facing's outline is its edges used
-    // once (corner keys to `KEY_CELLS`). An outline edge the other facing
-    // does not also use once is probed just outside: an opposite cap there,
-    // where no cap of its own facing is (to `slack`), means the outlines
-    // differ, and both regions stay. Equal outlines need no probe.
-    let mut edges: FxHashMap<(usize, usize, [[i64; 3]; 2]), u32> = FxHashMap::default();
-    for (t, c) in caps.iter().enumerate() {
-        if !outlined(&verdict[roots[t]]) {
-            continue;
-        }
-        for e in 0..3 {
-            *edges.entry((roots[t], c.facing, c.edge(e))).or_default() += 1;
-        }
-    }
-    let (mut keep, mut budget) = (vec![false; caps.len()], PAIR_BUDGET.saturating_sub(pairs));
-    for (t, c) in caps.iter().enumerate() {
-        let root = roots[t];
-        let Some(side) = sides
-            .get(&c.bucket)
-            .filter(|_| !keep[root] && outlined(&verdict[root]))
-        else {
-            continue;
-        };
-        let inset = lateral_inset(&c.corners, tol);
-        let once = |facing: usize, e: usize| edges.get(&(root, facing, c.edge(e))) == Some(&1);
-        for e in (0..3).filter(|&e| once(c.facing, e) && !once(1 - c.facing, e)) {
-            let Some(left) = budget.checked_sub(3 * (side[0].len() + side[1].len())) else {
-                keep[root] = true;
-                break;
-            };
-            budget = left;
-            for s in edge_probes(&c.corners, e, 2.0 * inset) {
-                let at = project(uv, s);
-                // At most half the reach, so an edge never hides its own probes.
-                let own = |o: usize| {
-                    faces[o]
-                        .as_ref()
-                        .is_some_and(|o| o.nearly_holds(s, at, tol, slack.min(inset)))
-                };
-                if side[c.facing].iter().any(|&o| own(o)) {
-                    continue;
-                }
-                if let Some(o) = side[1 - c.facing].iter().copied().find(|&o| lies_on(o, s, at)) {
-                    keep[root] = true;
-                    keep[roots[o]] = true;
-                }
-            }
-        }
-    }
+    let keep = overhanging(&seams, &roots, &verdict, PAIR_BUDGET.saturating_sub(pairs));
     roots
         .iter()
         .map(|&root| verdict[root].goes() && !keep[root])

@@ -64,9 +64,11 @@ fn issue_7779_line_does_not_replace_bad_direction_with_unit_x() {
 #[test]
 fn issue_7779_cartesian_trim_sense_and_parameter_fallback_survive() {
     let source = "#1=IFCCARTESIANPOINT((1.,2.));#2=IFCDIRECTION((1.,0.));#3=IFCVECTOR(#2,2.);#4=IFCLINE(#1,#3);#5=IFCCARTESIANPOINT((4.,5.,6.));#8=IFCTRIMMEDCURVE(#4,(#1),(#5),.F.,.CARTESIAN.);#9=IFCTRIMMEDCURVE(#4,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.)),.T.,.PARAMETER.);";
+    // Trim1 starts the curve in either sense, as on an arc (#14574): this used
+    // to come back reversed, and a composite edge then ran over it twice.
     assert_eq!(
         sample(source, 8).unwrap(),
-        [Point3::new(4., 5., 6.), Point3::new(1., 2., 0.)]
+        [Point3::new(1., 2., 0.), Point3::new(4., 5., 6.)]
     );
     assert_eq!(
         sample(source, 9).unwrap(),
@@ -145,5 +147,320 @@ fn shared_conic_sampler_keeps_full_and_clockwise_trimmed_profiles_distinct_14118
         assert_eq!(arc.last(), Some(&Point3::new(0., -minor, 0.)));
         assert!(arc.iter().any(|p| p.x > 0. && p.y < 0.));
         assert!(arc.iter().all(|p| p.x >= -1e-12 && p.y <= 1e-12));
+    }
+}
+
+/// Three basis curves off the origin and turned, in a file whose plane angle
+/// unit is the degree: circle #20, ellipse #21, and line #22 whose vector is
+/// 0.3048 long.
+const DEGREE_CURVES: &str = "\
+    #1=IFCPROJECT('p',$,$,$,$,$,$,$,#2);#2=IFCUNITASSIGNMENT((#3,#4));#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\
+    #4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\
+    #6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.017453292519943295),#7);#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\
+    #10=IFCCARTESIANPOINT((3.,4.,5.));#11=IFCDIRECTION((0.,-1.,0.));#12=IFCDIRECTION((0.6,0.,0.8));\
+    #13=IFCAXIS2PLACEMENT3D(#10,#11,#12);#14=IFCVECTOR(#12,0.3048);\
+    #20=IFCCIRCLE(#13,4.);#21=IFCELLIPSE(#13,4.,2.);#22=IFCLINE(#10,#14);";
+
+/// The point of a basis in [`DEGREE_CURVES`] at `t`, by the IFC parametrisation.
+fn point_at(basis: u32, t: f64) -> [f64; 3] {
+    // Local X is RefDirection, local Y is Axis x RefDirection.
+    let (x, y) = match basis {
+        22 => (0.3048 * t, 0.),
+        _ => {
+            let (sin, cos) = t.to_radians().sin_cos();
+            (4. * cos, if basis == 20 { 4. } else { 2. } * sin)
+        }
+    };
+    [3. + 0.6 * x - 0.8 * y, 4., 5. + 0.8 * x + 0.6 * y]
+}
+
+/// `basis` trimmed to `t1`..`t2`, each bound written as `forms` states: `pt`
+/// is the matching point, `par` the parameter, anything else as given.
+fn trimmed(
+    basis: u32,
+    (t1, t2): (f64, f64),
+    forms: &str,
+    sense: char,
+    master: &str,
+) -> Vec<Point3<f64>> {
+    let point = |t: f64| {
+        let [x, y, z] = point_at(basis, t);
+        format!("IFCCARTESIANPOINT(({x:.17E},{y:.17E},{z:.17E}))")
+    };
+    let bound = |id: u32, t: f64| {
+        forms
+            .replace("pt", &format!("#{id}"))
+            .replace("par", &format!("IFCPARAMETERVALUE({t:.17E})"))
+    };
+    let source = format!(
+        "{DEGREE_CURVES}#30={};#31={};#40=IFCTRIMMEDCURVE(#{basis},({}),({}),.{sense}.,.{master}.);",
+        point(t1), point(t2), bound(30, t1), bound(31, t2)
+    );
+    sample(&source, 40).unwrap()
+}
+
+fn assert_same(got: &[Point3<f64>], want: &[Point3<f64>], case: &str) {
+    assert_eq!(got.len(), want.len(), "{case}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).norm() < 1e-9, "{case}: {g:?} must be {w:?}");
+    }
+}
+
+#[test]
+fn parameter_trims_draw_what_the_matching_points_draw_14574() {
+    for (basis, spans) in [
+        (20, [(30., 100.), (300., 45.)]),
+        (21, [(30., 100.), (300., 45.)]),
+        (22, [(-2., 12.5), (12.5, -2.)]),
+    ] {
+        for (t1, t2) in spans {
+            for sense in ['T', 'F'] {
+                let case = format!("#{basis} {t1}..{t2} .{sense}.");
+                let points = trimmed(basis, (t1, t2), "pt", sense, "CARTESIAN");
+                assert_same(
+                    &trimmed(basis, (t1, t2), "par", sense, "PARAMETER"),
+                    &points,
+                    &case,
+                );
+                // Trim1 starts the curve and Trim2 ends it, in either sense.
+                assert!(
+                    (points[0] - Point3::from(point_at(basis, t1))).norm() < 1e-9,
+                    "{case}: {points:?}"
+                );
+                assert!(
+                    (points[points.len() - 1] - Point3::from(point_at(basis, t2))).norm() < 1e-9,
+                    "{case}"
+                );
+            }
+        }
+    }
+    // The sense picks the way round: 30 to 100 degrees is a 70 degree arc, or
+    // the other 290, which alone passes 200.
+    let passes_200 = |sense| {
+        let opposite = Point3::from(point_at(20, 200.));
+        trimmed(20, (30., 100.), "par", sense, "PARAMETER")
+            .iter()
+            .any(|p| (p - opposite).norm() < 0.5)
+    };
+    assert!(!passes_200('T') && passes_200('F'));
+}
+
+#[test]
+fn master_representation_picks_the_trim_when_both_forms_are_given_14574() {
+    for basis in [20, 21, 22] {
+        // The parameters run 10 to 60, the points stand at 20 and 50.
+        let (parameters, points) = ((10., 60.), (20., 50.));
+        for forms in ["#30,IFCPARAMETERVALUE(par)", "IFCPARAMETERVALUE(par),#30"] {
+            let both = |master: &str| {
+                let bound =
+                    |id: &str, t: f64| forms.replace("par", &format!("{t:.1}")).replace("#30", id);
+                let point = |t: f64| {
+                    let [x, y, z] = point_at(basis, t);
+                    format!("IFCCARTESIANPOINT(({x:.17E},{y:.17E},{z:.17E}))")
+                };
+                let source = format!(
+                    "{DEGREE_CURVES}#30={};#31={};#40=IFCTRIMMEDCURVE(#{basis},({}),({}),.T.,.{master}.);",
+                    point(points.0), point(points.1), bound("#30", parameters.0), bound("#31", parameters.1)
+                );
+                sample(&source, 40).unwrap()
+            };
+            let case = format!("#{basis} {forms}");
+            assert_same(
+                &both("CARTESIAN"),
+                &trimmed(basis, points, "pt", 'T', "CARTESIAN"),
+                &case,
+            );
+            let by_parameter = trimmed(basis, parameters, "par", 'T', "PARAMETER");
+            for master in ["PARAMETER", "UNSPECIFIED"] {
+                assert_same(&both(master), &by_parameter, &case);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_whole_turn_in_parameters_stays_a_whole_turn_under_a_rounded_degree_factor_14574() {
+    // 360 degrees at a factor of six digits ends 3e-6 rad past the start: read
+    // as an angle alone, that is a sliver and not a circle.
+    let rounded = DEGREE_CURVES.replace("0.017453292519943295", "0.0174533");
+    for (t1, t2, sense) in [(0., 360., 'T'), (360., 0., 'F'), (360., 0., 'T'), (0., 360., 'F')] {
+        let source = format!(
+            "{rounded}#40=IFCTRIMMEDCURVE(#20,(IFCPARAMETERVALUE({t1:.1})),(IFCPARAMETERVALUE({t2:.1})),.{sense}.,.PARAMETER.);"
+        );
+        let points = sample(&source, 40).unwrap();
+        let centre = Point3::new(3., 4., 5.);
+        let mean = points[1..]
+            .iter()
+            .fold(nalgebra::Vector3::zeros(), |sum, p| sum + (p - centre))
+            / (points.len() - 1) as f64;
+        assert!(
+            points.len() > 20 && mean.norm() < 1e-3,
+            "{t1}..{t2}: {points:?}"
+        );
+    }
+}
+
+/// The ends of a short arc on a large circle are closer than two points may be
+/// to count as apart, but their parameters differ.
+#[test]
+fn a_short_arc_in_parameters_is_not_a_whole_turn_14574() {
+    let (radius, sweep) = (10000., 5e-7);
+    for (t1, t2, sense) in [(0., sweep, 'T'), (sweep, 0., 'F'), (1., 1. + sweep, 'T'),
+        // Across the zero angle.
+        (std::f64::consts::TAU - 2.5e-7, 2.5e-7, 'T'), (2.5e-7, std::f64::consts::TAU - 2.5e-7, 'F')] {
+        for conic in ["IFCCIRCLE(#1,10000.)", "IFCELLIPSE(#1,10000.,10000.)"] {
+            let source = format!(
+                "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);#2={conic};\
+                 #40=IFCTRIMMEDCURVE(#2,(IFCPARAMETERVALUE({t1:.17E})),(IFCPARAMETERVALUE({t2:.17E})),.{sense}.,.PARAMETER.);"
+            );
+            let points = sample(&source, 40).unwrap();
+            let length: f64 = points.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+            assert!(
+                (length - radius * sweep).abs() < 1e-6,
+                "{conic} {t1}..{t2}: {length}"
+            );
+        }
+    }
+    // Against the sense the same two parameters are all but the whole circle.
+    let source = "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);#2=IFCCIRCLE(#1,10000.);\
+        #40=IFCTRIMMEDCURVE(#2,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(5.E-7)),.F.,.PARAMETER.);";
+    assert!(sample(source, 40).unwrap().iter().any(|p| p.x < -9000.));
+}
+
+#[test]
+fn a_parameter_trim_without_a_usable_basis_invents_no_ends_14574() {
+    let trims =
+        "#40=IFCTRIMMEDCURVE(#2,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(1.)),.T.,.PARAMETER.);";
+    let placement = "#10=IFCCARTESIANPOINT((0.,0.,0.));#1=IFCAXIS2PLACEMENT3D(#10,$,$);";
+    for conic in [
+        "#2=IFCCIRCLE(#1,0.);",
+        "#2=IFCCIRCLE($,4.);",
+        "#2=IFCELLIPSE(#1,4.,0.);",
+    ] {
+        assert_eq!(
+            sample(&format!("{placement}{conic}{trims}"), 40).unwrap(),
+            [],
+            "{conic}"
+        );
+    }
+    for line in [
+        "#2=IFCLINE(#10,#3);#3=IFCVECTOR(#4,1.);#4=IFCDIRECTION((0.,0.));",
+        "#2=IFCLINE(#10,#99);",
+    ] {
+        assert!(
+            sample(&format!("{placement}{line}{trims}"), 40).is_err(),
+            "{line}"
+        );
+    }
+}
+
+/// The same fault one basis further: a B-spline with parameters only ran over
+/// its whole knot span.
+#[test]
+fn a_bspline_trimmed_by_parameters_alone_keeps_to_its_subspan_14574() {
+    // A straight quadratic along X over the knots 0..2, so x = 5 t.
+    let curve = |trims: &str| {
+        format!(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((5.,0.,0.));#3=IFCCARTESIANPOINT((10.,0.,0.));\
+         #4=IFCCARTESIANPOINT((2.5,0.,0.));#5=IFCCARTESIANPOINT((7.5,0.,0.));\
+         #11=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,2.),.UNSPECIFIED.);\
+         #40=IFCTRIMMEDCURVE(#11,{trims});"
+    )
+    };
+    for (alone, with_points) in [
+        (
+            "(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(1.5)),.T.,.PARAMETER.",
+            "(IFCPARAMETERVALUE(0.5),#4),(IFCPARAMETERVALUE(1.5),#5),.T.,.CARTESIAN.",
+        ),
+        (
+            "(IFCPARAMETERVALUE(1.5)),(IFCPARAMETERVALUE(0.5)),.F.,.PARAMETER.",
+            "(IFCPARAMETERVALUE(1.5),#5),(IFCPARAMETERVALUE(0.5),#4),.F.,.CARTESIAN.",
+        ),
+        // The points are selected and the parameters say something else, or
+        // nothing: the curve keeps to its points and does not double back.
+        (
+            "(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(1.5)),.T.,.PARAMETER.",
+            "(IFCPARAMETERVALUE(0.),#4),(IFCPARAMETERVALUE(2.),#5),.T.,.CARTESIAN.",
+        ),
+        (
+            "(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(1.5)),.T.,.PARAMETER.",
+            "(#4),(#5),.T.,.CARTESIAN.",
+        ),
+        (
+            "(IFCPARAMETERVALUE(0.5)),(IFCPARAMETERVALUE(1.5)),.T.,.PARAMETER.",
+            "(#4),(IFCPARAMETERVALUE(1.5)),.T.,.PARAMETER.",
+        ),
+    ] {
+        let points = sample(&curve(alone), 40).unwrap();
+        assert!(
+            points.iter().all(|p| p.x > 2.5 - 1e-9 && p.x < 7.5 + 1e-9),
+            "{points:?}"
+        );
+        let rises = points[0].x < points[1].x;
+        assert!(
+            points.windows(2).all(|w| (w[0].x < w[1].x) == rises),
+            "one way only: {points:?}"
+        );
+        assert_near(&sample(&curve(with_points), 40).unwrap(), &points, with_points);
+    }
+}
+
+/// [`assert_same`], to the precision a point is found on a curve with.
+fn assert_near(got: &[Point3<f64>], want: &[Point3<f64>], case: &str) {
+    assert_eq!(got.len(), want.len(), "{case}: {got:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).norm() < 1e-5, "{case}: {g:?} must be {w:?}");
+    }
+}
+
+/// On a closed curve one point is both the first and the last parameter.
+#[test]
+fn a_closed_bspline_trimmed_at_its_seam_follows_the_sense_14574() {
+    // A square with the corners (0,0), (4,0), (4,4), (0,4) at 0, 1, 2, 3 and 4.
+    let square = |trims: &str| {
+        let master = if trims.contains("VALUE") { ".PARAMETER." } else { ".CARTESIAN." };
+        let source = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((4.,0.,0.));#3=IFCCARTESIANPOINT((4.,4.,0.));\
+             #4=IFCCARTESIANPOINT((0.,4.,0.));\
+             #11=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#1),.UNSPECIFIED.,.T.,.F.,(2,1,1,1,2),(0.,1.,2.,3.,4.),.UNSPECIFIED.);\
+             #40=IFCTRIMMEDCURVE(#11,{trims},{master});"
+        );
+        let points = sample(&source, 40).unwrap();
+        points.windows(2).map(|w| (w[1] - w[0]).norm()).sum::<f64>()
+    };
+    for (trims, length) in [
+        ("(#1),(#2),.T.", 4.),
+        ("(#1),(#2),.F.", 12.),
+        ("(#2),(#1),.T.", 12.),
+        ("(#2),(#1),.F.", 4.),
+        ("(#1),(#1),.T.", 16.),
+        // Over the seam, which neither point is.
+        ("(#4),(#3),.T.", 12.),
+        ("(#3),(#4),.F.", 12.),
+        ("(#4),(#3),.F.", 4.),
+        ("(#4),(#2),.T.", 8.),
+        ("(IFCPARAMETERVALUE(4.)),(IFCPARAMETERVALUE(0.)),.T.", 16.),
+    ] {
+        let got = square(trims);
+        assert!((got - length).abs() < 0.1, "{trims}: {got}, not {length}");
+    }
+}
+
+/// A trim point is found in the knot span it lies in, however short that is.
+#[test]
+fn a_bspline_trimmed_by_points_finds_them_in_short_knot_spans_14574() {
+    let source = |weights: &str| {
+        let kind = if weights.is_empty() { "IFCBSPLINECURVEWITHKNOTS" } else { "IFCRATIONALBSPLINECURVEWITHKNOTS" };
+        format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((0.,10.,0.));#3=IFCCARTESIANPOINT((10.,10.,0.));\
+             #4=IFCCARTESIANPOINT((0.,11.,0.));\
+             #11={kind}(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(0.,0.001,0.002,1.),.UNSPECIFIED.{weights});\
+             #40=IFCTRIMMEDCURVE(#11,(#3),(#4),.T.,.CARTESIAN.);"
+        )
+    };
+    for weights in ["", ",(1.,2.,3.,1.)"] {
+        let points = sample(&source(weights), 40).unwrap();
+        let length: f64 = points.windows(2).map(|w| (w[1] - w[0]).norm()).sum();
+        assert!((length - 101f64.sqrt()).abs() < 1e-6, "{weights}: {points:?}");
     }
 }

@@ -26,9 +26,10 @@ pub(super) static REPORT_SINK: OnceLock<fn(&str)> = OnceLock::new();
 /// Every diagnostic emitted so far in this process, from any thread.
 static EMITTED: AtomicU64 = AtomicU64::new(0);
 
-/// The number of scan diagnostics emitted so far in this process. A result
-/// cache must not store a pass that emitted one: a replay never scans, so the
-/// host would silently lose the "this file may be incomplete" warning.
+/// The number of diagnostics emitted so far in this process: scan reports and
+/// unknown SI prefixes (#14565). A result cache must not store a pass that
+/// emitted one: a replay never scans or reads units, so the host would silently
+/// lose the "this file may be incomplete" or "this unit is a guess" warning.
 pub fn scan_report_events() -> u64 {
     EMITTED.load(Ordering::SeqCst)
 }

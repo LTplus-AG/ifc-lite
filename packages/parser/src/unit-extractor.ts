@@ -15,7 +15,7 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
-import { declared, defaulted, unknownUnitMessage, type ResolvedLengthUnit } from './length-unit-source.js';
+import { declared, defaulted, unknownUnitMessage, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
@@ -146,10 +146,10 @@ const warnedEntityIndexes = new WeakSet<object>();
  * without this, a millimetre model whose unit declaration is malformed reads
  * as metres with no signal that the value is a guess rather than a fact.
  */
-function warnUnknownUnit(entityIndex: object, reason: string): void {
+function warnUnknownUnit(entityIndex: object, message: string): void {
   if (warnedEntityIndexes.has(entityIndex)) return;
   warnedEntityIndexes.add(entityIndex);
-  console.warn(`[UnitExtractor] ${unknownUnitMessage(reason)}`);
+  console.warn(`[UnitExtractor] ${message}`);
 }
 
 /**
@@ -207,8 +207,9 @@ export function resolveLengthUnit(
     ? defaulted('No IFCPROJECT found')
     : resolveLengthUnitForProjectId(resolvedProjectId, source, entityIndex);
   if (resolved.reason !== undefined) {
-    warnUnknownUnit(entityIndex, resolved.reason);
-    onDiagnostic?.(`units: ${unknownUnitMessage(resolved.reason)}`);
+    const message = unknownUnitMessage(resolved.reason, resolved.assumption);
+    warnUnknownUnit(entityIndex, message);
+    onDiagnostic?.(`units: ${message}`);
   }
   return resolved;
 }
@@ -274,9 +275,7 @@ function resolveLengthUnitForProjectId(
 
   let unknownPrefix: string | undefined;
   const onUnknownPrefix = (prefix: string) => { unknownPrefix = prefix; };
-  const resolvedAs = (scale: number) => unknownPrefix === undefined
-    ? declared(scale)
-    : defaulted(`Unrecognized SI prefix "${unknownPrefix}"`, scale);
+  const unknownPrefixReason = () => `Unrecognized SI prefix "${unknownPrefix}"`;
 
   // Search for length unit
   for (const unitRef of unitsList) {
@@ -303,7 +302,8 @@ function resolveLengthUnitForProjectId(
 
       if (!isLengthUnit) continue;
 
-      return resolvedAs(siPrefixScale(unitAttrs[2], onUnknownPrefix));
+      const scale = siPrefixScale(unitAttrs[2], onUnknownPrefix);
+      return unknownPrefix === undefined ? declared(scale) : defaulted(unknownPrefixReason());
     }
 
     // Handle IFCCONVERSIONBASEDUNIT (imperial units)
@@ -329,9 +329,8 @@ function resolveLengthUnitForProjectId(
       const measure = read(unitAttrs[3])?.attributes ?? [];
       const scale = conversionValue(measure[0]) * (componentLengthScale(read, measure[1], onUnknownPrefix) ?? 1.0);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
-      return Number.isFinite(scale) && scale > 0
-        ? resolvedAs(scale)
-        : defaulted('ConversionFactor is not a positive finite number');
+      if (!Number.isFinite(scale) || scale <= 0) return defaulted('ConversionFactor is not a positive finite number');
+      return unknownPrefix === undefined ? declared(scale) : withoutPrefix(unknownPrefixReason(), scale);
     }
   }
 

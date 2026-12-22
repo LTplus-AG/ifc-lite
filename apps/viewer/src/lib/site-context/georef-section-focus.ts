@@ -3,13 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * "Take me to it" for the sections at the bottom of a model's Georeference
- * panel (Site context, Surface runoff). A command
- * opens the Properties panel on the model and arms a focus request; the
- * section it names, once mounted for that model, scrolls into view, takes a
- * brief highlight and consumes the request. Before this, the palette's
- * "Load site context" only un-collapsed a panel and left the user to find a
- * section at the very bottom of it (or a section that was not rendered).
+ * "Take me to it" for the sections of the Site panel (Site context, Surface
+ * runoff, adding a georeference). A command opens the panel on the right tab
+ * and arms a focus request; the section it names, once mounted for that model,
+ * scrolls into view, takes a brief highlight and consumes the request.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
@@ -65,7 +62,7 @@ export function useGeorefSectionFocus(modelId: string, section: GeorefSection, r
     const element = ref.current;
     if (!matches || !ready || !element) return;
     pending = null;
-    element.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    element.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     element.setAttribute(GEOREF_FOCUS_ATTRIBUTE, '');
     (element.querySelector<HTMLElement>('button:not([disabled])') ?? element).focus({ preventScroll: true });
     if (highlight.current) clearTimeout(highlight.current);

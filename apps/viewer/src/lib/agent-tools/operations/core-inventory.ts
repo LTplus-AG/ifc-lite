@@ -20,6 +20,13 @@ export const coreControlInventory = [
     { control: 'Unloading a model with unexported changes', operations: [], classification: 'native-confirmation-boundary', reason: 'The native discard-confirmation dialog stays the approval; model.unload refuses such a model.' },
     { control: 'Native grouping, selection and visibility; basket sources, replace/add/remove/clear and isolation', operations: ['hierarchy.mode', 'selection.read', 'selection.replace', 'selection.clear', 'visibility.hide', 'visibility.show', 'visibility.isolate', 'visibility.reset', 'basket.read', 'basket.replace', 'basket.add', 'basket.remove', 'basket.hierarchySource', 'basket.clear', 'basket.show'] },
   ], notes: ['Native unload of a model with unexported changes retains the existing discard-confirmation dialog.', 'Tree expansion, local search, row sorting, scroll position and resizing are panel presentation state; domain queries and target operations are available independently.'] },
+  { owner: 'site', controls: [
+    { control: 'Choice of the model the panel works on', operations: ['models.list', 'model.activate'] },
+    { control: 'Show/hide of each loaded surroundings layer', operations: ['model.visibility'] },
+    { control: 'Environment tab', operations: ['environment.read', 'environment.exposure', 'environment.hardness', 'environment.softness', 'environment.sky', 'environment.shadows', 'environment.sunAngle', 'environment.sunTime', 'environment.sunTimeEnabled', 'environment.configurePreset'] },
+    { control: 'Loading surroundings, site plan, base map and runoff map', operations: [], classification: 'native-confirmation-boundary', reason: 'Each sends the site area to third-party services, so it stays a click in the panel.' },
+    { control: 'Tabs and regional coverage list', operations: [], classification: 'presentation-only' },
+  ], notes: [] },
   { owner: 'preferences', controls: [
     { control: 'Theme, navigation, wheel, load-time geometry, layer merge and display settings', operations: ['preferences.read', 'preferences.theme', 'preferences.navigation', 'preferences.wheel', 'preferences.geometry', 'preferences.mergeLayers', 'preferences.performanceStats', 'preferences.visualEnhancements', 'preferences.centreline', 'preferences.ribbonCollapsed', 'preferences.ribbonContext', 'preferences.tooltips'] },
     { control: 'Curated display-unit alternatives, per-type override and reset', operations: ['preferences.unitOptions', 'preferences.unitOverride', 'preferences.unitReset'] },

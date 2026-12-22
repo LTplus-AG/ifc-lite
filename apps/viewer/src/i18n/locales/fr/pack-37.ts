@@ -385,7 +385,6 @@ export const pack37Fr = {
   "siteContext.trust.declaredFrame": "Système de coordonnées déclaré",
   "siteContext.trust.contextualAssumed": "Placement contextuel (supposé/non vérifié)",
   "siteContext.trust.rmse": "RMSE {xy} m XY / {z} m Z",
-  "siteContext.card.drapeSatellite": "Draper l’imagerie satellite",
   "siteContext.world3d.toggle": "Monde 3D (Photoréaliste / OSM)",
   "siteContext.world3d.source": "Tuiles 3D",
   "siteContext.world3d.photorealistic": "Photoréaliste",

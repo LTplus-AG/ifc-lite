@@ -14,7 +14,6 @@ import {
   footprintGroundPolicy,
   footprintServiceMode,
   worldwideContextServices,
-  worldwideImageryAllowed,
 } from './context-services';
 import { siteContextSpatialReference } from './site-context-model';
 import { clearWorldwideContextPlanCache, resolveWorldwideContextPlan } from './worldwide-context-plan';
@@ -95,15 +94,6 @@ test('configuredContextServices distinguishes optional operator relays from brow
     approximatePreview: true,
     suppresses3dWithoutGround: true,
   });
-});
-
-test('Esri World Imagery outside Switzerland stays off unless explicitly confirmed', () => {
-  assert.equal(worldwideImageryAllowed(undefined), false);
-  assert.equal(worldwideImageryAllowed(''), false);
-  assert.equal(worldwideImageryAllowed('true'), false);
-  assert.equal(worldwideImageryAllowed('1'), false);
-  assert.equal(worldwideImageryAllowed('confirmed'), true);
-  assert.equal(worldwideImageryAllowed(' confirmed '), true);
 });
 
 test('a static deployment plans direct city sources and browser-direct global fallback', async () => {

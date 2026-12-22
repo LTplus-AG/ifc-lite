@@ -10,7 +10,7 @@
 
 import proj4 from 'proj4';
 import { localViewerToProjected } from '@ifc-lite/geometry';
-import { useViewerStore, type FederatedModel } from '@/store';
+import type { FederatedModel } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { resolveProjectionOperation } from '@/lib/geo/reproject.js';
 import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster.js';
@@ -19,23 +19,8 @@ import {
   MAX_MOSAIC_TILES_PER_SIDE, validateTileSource, wmsRequest, xyzPlacement, xyzTileRange, xyzTileUrl,
   type PlanBounds, type TileSourceSpec,
 } from '@/lib/terrain-imagery/tile-source.js';
-import { isFeatureEnabled } from '@/lib/features';
 import { drapeRasterOnTerrains, type DrapeOutcome } from './terrainImageryDrape.js';
-import { worldwideImageryAllowed } from '@/lib/site-context/context-services';
 import { siteContextTerrainCrs, terrainCrsOf } from './terrainImageryPlan.js';
-
-/** Default worldwide satellite XYZ tile template (Esri World Imagery, Web Mercator). */
-const WORLDWIDE_SATELLITE_XYZ_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-
-/** Shown in the viewport while the imagery is draped; Esri asks for both parts. */
-export const WORLDWIDE_SATELLITE_ATTRIBUTION = {
-  datasetId: 'esri-world-imagery',
-  text: 'Powered by Esri · Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
-  licence: 'Esri terms, confirmation pending',
-  termsUrl: 'https://developers.arcgis.com/documentation/esri-and-data-attribution/',
-  restrictions: ['Esri terms confirmation pending'],
-  termsVerifiedOn: null,
-};
 
 /** The plan extent of a terrain's rendered surfaces, native units, easting/northing. */
 export function terrainPlanBounds(
@@ -194,40 +179,4 @@ export async function drapeTileSource(model: FederatedModel, spec: TileSourceSpe
     texture: async (border) => borderedTexture(bitmap, placement.width, placement.height, border),
   }, [model.id]);
   return { ok: true, value: outcomes };
-}
-
-/** Pick the sharpest XYZ zoom (10..19) keeping the mosaic within the GPU tile cap, then drape satellite imagery. */
-export async function drapeWorldwideSatelliteImagery(modelId: string): Promise<Parsed<DrapeOutcome[]>> {
-  if (!isFeatureEnabled('privacy.third-party')) return { ok: false, reason: 'Third-party imagery services are disabled by privacy settings.' };
-  if (!worldwideImageryAllowed()) return { ok: false, reason: 'Worldwide aerial imagery is not enabled in this build.' };
-  const model = useViewerStore.getState().models.get(modelId);
-  if (!model) return { ok: false, reason: 'Terrain model is no longer loaded.' };
-  const crs = model.landXmlDocument ? terrainCrsOf(model.landXmlDocument) : siteContextTerrainCrs(model.spatialReference);
-  if (!crs.ok) return crs;
-  const bounds = terrainPlanBounds(model);
-  if (!bounds) return { ok: false, reason: 'The terrain has no rendered surface to request imagery for.' };
-  const operation = await resolveProjectionOperation(crs.value);
-  if (operation.kind === 'refused') {
-    return { ok: false, reason: `${crs.value} cannot be resolved (${operation.reason.replace(/-/g, ' ')}).` };
-  }
-  const toLonLat = proj4(operation.definition, 'EPSG:4326');
-  const [minX, minY, maxX, maxY] = bounds;
-  const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map((c) => toLonLat.forward(c) as number[]);
-  const lonLatBounds: PlanBounds = [
-    Math.min(...corners.map(([lon]) => lon!)), Math.min(...corners.map(([, lat]) => lat!)),
-    Math.max(...corners.map(([lon]) => lon!)), Math.max(...corners.map(([, lat]) => lat!)),
-  ];
-  let zoom = 19;
-  while (zoom > 10) {
-    const range = xyzTileRange(lonLatBounds, zoom);
-    if (range.xMax - range.xMin + 1 <= MAX_MOSAIC_TILES_PER_SIDE && range.yMax - range.yMin + 1 <= MAX_MOSAIC_TILES_PER_SIDE) break;
-    zoom -= 1;
-  }
-  const result = await drapeTileSource(model, { kind: 'xyz', urlTemplate: WORLDWIDE_SATELLITE_XYZ_URL, zoom });
-  const state = useViewerStore.getState();
-  const draped = state.models.get(modelId)?.terrainImagery;
-  if (result.ok && draped && state.siteContextModels.has(modelId)) {
-    state.updateSiteContextModel(modelId, { imagery: { attribution: WORLDWIDE_SATELLITE_ATTRIBUTION, groundSampleDistance: draped.displayedGsd } });
-  }
-  return result;
 }

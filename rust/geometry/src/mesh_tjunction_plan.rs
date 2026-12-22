@@ -313,24 +313,34 @@ fn valid_splits(
     thin: f64,
     fold: bool,
 ) -> Splits {
-    let mut joined: FxHashSet<(Key, Key)> = FxHashSet::default();
+    let chains: Vec<Vec<Key>> = long_edges.iter().map(LongEdge::chain).collect();
+    // The only edges asked for below, so no others are measured and stored.
+    let links: FxHashSet<Side> =
+        chains.iter().flat_map(|c| c.windows(2)).map(|l| canon(l[0], l[1])).collect();
+    let mut joined: FxHashSet<Side> = FxHashSet::default();
     for t in kept.chunks_exact(3) {
         if t.iter().filter(|&&i| on_chain[i as usize]).count() < 2 {
             continue; // no edge can lie on a chain
         }
-        if thin > 0.0 {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| pos_of(mesh, i));
-            if height(a, b, c).is_none_or(|h| h < thin) {
+        let mut tall = thin <= 0.0;
+        for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if !on_chain[u as usize] || !on_chain[v as usize] {
                 continue;
             }
-        }
-        for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            if on_chain[u as usize] && on_chain[v as usize] {
-                joined.insert(canon(key_of(mesh, u, fold), key_of(mesh, v, fold)));
+            let side = canon(key_of(mesh, u, fold), key_of(mesh, v, fold));
+            if !links.contains(&side) {
+                continue;
             }
+            if !tall {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| pos_of(mesh, i));
+                if height(a, b, c).is_none_or(|h| h < thin) {
+                    break;
+                }
+                tall = true;
+            }
+            joined.insert(side);
         }
     }
-    let chains: Vec<Vec<Key>> = long_edges.iter().map(LongEdge::chain).collect();
     loop {
         let mut grew = false;
         for (le, chain) in long_edges.iter_mut().zip(&chains) {

@@ -141,9 +141,12 @@ export class CoordinateHandler {
     /**
      * The model's box. A model moved to the origin, known or inferred, leaves
      * out what lies beyond RTC_LOCAL_LIMIT_M, unless all its geometry lies out
-     * there: a box around that is of more use than none.
+     * there. For a known move that is only certain at the end of the load:
+     * until then the box stays empty, so no camera is framed on a stray that
+     * arrived before the building.
      */
-    private modelBounds(): AABB {
+    private modelBounds(loadEnded: boolean): AABB {
+        if (this.wasmRtcApplied === true && !loadEnded) return this.localBounds;
         const local = this.wasmRtcApplied === true || this.localFrameInferred;
         return local && hasValidBounds(this.localBounds) ? this.localBounds : this.allBounds;
     }
@@ -280,7 +283,11 @@ export class CoordinateHandler {
 
     /** Get current coordinate info (for incremental updates) */
     getCurrentCoordinateInfo(): CoordinateInfo | null {
-        const bounds = this.modelBounds();
+        return this.coordinateInfo(false);
+    }
+
+    private coordinateInfo(loadEnded: boolean): CoordinateInfo | null {
+        const bounds = this.modelBounds(loadEnded);
         if (!hasValidBounds(bounds)) return null;
 
         const hasLargeCoordinates =
@@ -301,7 +308,7 @@ export class CoordinateHandler {
      * Get final coordinate info after incremental processing
      */
     getFinalCoordinateInfo(): CoordinateInfo {
-        const current = this.getCurrentCoordinateInfo();
+        const current = this.coordinateInfo(true);
         if (current) {
             return current;
         }

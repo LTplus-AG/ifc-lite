@@ -397,7 +397,12 @@ which batches arrive. The handler keeps two boxes:
 A model already moved to the origin (`wasmRtcApplied`, or inferred for a native producer)
 reports the local box. That keeps out stray vertices that missed the move and still sit at
 their map coordinates. If all its geometry lies beyond 100 km, it reports the box over all
-geometry. Every other model always reports that box.
+geometry; when WASM is known to have moved the model, only once the load has ended, so no
+camera is framed on a stray that arrives before the building. Every other model always
+reports the box over all geometry.
+
+A single shard with a very large number of placed vertices counts by the box corners of its
+templates, so its box can be slightly larger than the geometry.
 
 The 100 km limit has two known gaps. A real part more than 100 km from the origin is left
 out, and a stray nearer than that is counted.

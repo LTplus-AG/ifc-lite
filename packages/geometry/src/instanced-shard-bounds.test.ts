@@ -178,22 +178,47 @@ describe('bounds of GPU-instanced occurrences (#14443)', () => {
     expect(await loadBounds([solids(transforms.slice(0, 90)), solids(transforms.slice(90))])).toEqual(expected);
   });
 
-  it('counts by box corners in a shard with a very large number of placed vertices', async () => {
-    // 60,000 vertices on a diagonal, 1,000 times: the box corner (10, 0) lies off the line.
-    const positions = new Float32Array(180_000);
-    for (let i = 0; i < 60_000; i++) positions[i * 3] = positions[i * 3 + 1] = (10 * i) / 59_999;
+  describe('in a shard with a very large number of placed vertices', () => {
     const c = Math.fround(Math.SQRT1_2);
-    const place = (count: number): Batch => ({
-      meshes: [], instancedOccurrences: count,
-      instancedShards: [encodeInstancedShard(
-        [{ positions, normals: new Float32Array(positions.length), indices: new Uint32Array([0, 1, 2]), origin: [0, 0, 0] }],
-        Array.from({ length: count }, (_, i) => ({ templateIndex: 0, entityId: i + 1, color: [1, 1, 1, 1] as const,
-          transform: [c, -c, 0, 0, c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
-      )],
+    /** 60,000 vertices on the diagonal from (0, 0) to (10, 10), turned by 45 degrees at each `x`. */
+    const diagonals = (count: number, x: (i: number) => number, edit?: (positions: Float32Array) => void): Batch => {
+      const positions = new Float32Array(180_000);
+      for (let i = 0; i < 60_000; i++) positions[i * 3] = positions[i * 3 + 1] = (10 * i) / 59_999;
+      edit?.(positions);
+      return {
+        meshes: [], instancedOccurrences: count,
+        instancedShards: [encodeInstancedShard(
+          [{ positions, normals: new Float32Array(positions.length), indices: new Uint32Array([0, 1, 2]), origin: [0, 0, 0] }],
+          Array.from({ length: count }, (_, i) => ({ templateIndex: 0, entityId: i + 1, color: [1, 1, 1, 1] as const,
+            transform: [c, -c, 0, x(i), c, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
+        )],
+      };
+    };
+    const moved = { movedBy: [2_600_000, 1_200_000, 0] as [number, number, number] };
+
+    it('counts by box corners', async () => {
+      // Turned, the diagonal runs along one axis, while the box corners reach 7.07 to each side of it.
+      expect((await loadBounds([diagonals(1, () => 0)])).max.x).toBeCloseTo(0, 5);
+      expect((await loadBounds([diagonals(1_000, () => 0)])).max.x).toBeCloseTo(10 * c, 5);
     });
-    // Turned by 45 degrees the diagonal runs along one axis, while the box corners reach 7.07 to each side of it.
-    expect((await loadBounds([place(1)])).max.x).toBeCloseTo(0, 5);
-    expect((await loadBounds([place(1_000)])).max.x).toBeCloseTo(10 * c, 5);
+
+    it('cuts the corner box off at 100 km instead of losing part of it', async () => {
+      // The vertices lie at 99,997; the box corners reach from 99,989.9 to 100,004.1.
+      const { min, max } = await loadBounds([diagonals(1_000, () => 99_997)], moved);
+      expect(min.x).toBeCloseTo(99_997 - 10 * c, 2);
+      expect(max.x).toBe(100_000);
+      expect(min.z).toBeCloseTo(-20 * c, 4);
+    });
+
+    it('leaves out an occurrence whose whole box lies beyond 100 km', async () => {
+      const { max } = await loadBounds([diagonals(1_000, (i) => (i === 500 ? 500_000 : 0))], moved);
+      expect(max.x).toBeCloseTo(10 * c, 5);
+    });
+
+    it('keeps the finite vertices of a template that holds a corrupt one', async () => {
+      const { max } = await loadBounds([diagonals(1_000, () => 0, (positions) => { positions[30] = Number.NaN; })]);
+      expect(max.x).toBeCloseTo(10 * c, 5);
+    });
   });
 
   it.each([2, 3])('gives the box of one worker with %i workers', async (workers) => {

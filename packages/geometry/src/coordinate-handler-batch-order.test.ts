@@ -92,6 +92,19 @@ describe('model already moved to the origin: one limit in every batch (#14443)',
     }
   });
 
+  it('reports nothing while only geometry beyond the limit has arrived', () => {
+    const handler = new CoordinateHandler();
+    handler.setWasmMetadata(1, RTC);
+    handler.processMeshesIncremental([mesh(1, 1, [500_000, 0, 0])]);
+    expect(handler.getCurrentCoordinateInfo()).toBeNull();
+    const far = handler.getFinalCoordinateInfo().shiftedBounds;
+    expect([far.min.x, far.max.x]).toEqual([500_000, 500_001]);
+
+    handler.processMeshesIncremental([building()]);
+    expect(handler.getCurrentCoordinateInfo()?.shiftedBounds.max.x).toBe(40);
+    expect(handler.getFinalCoordinateInfo().shiftedBounds.max.x).toBe(40);
+  });
+
   it('keeps a 30 km railway whole, whichever end arrives first', () => {
     const pieces = [() => reach(1, 1_000), () => reach(2, 15_000), () => reach(3, 30_000)];
     for (const [a, b, c] of ORDERS) {

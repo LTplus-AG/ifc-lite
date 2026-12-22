@@ -8164,6 +8164,7 @@
     "DivergentAttribute: interface",
     "EXPORTED_VALUES_PREFIX: const",
     "EnumRestrictions: interface",
+    "EvaluationFile: interface",
     "EvaluationMesh: interface",
     "EvaluationRequest: interface",
     "EvaluationResult: type",
@@ -16480,6 +16481,7 @@
   ],
   "@ifc-lite/wasm/ifcx-param": [
     "IfcxParamBakedChild: interface",
+    "IfcxParamFile: class",
     "IfcxParamSliceResult: type",
     "InitInput: type",
     "InitOutput: interface",

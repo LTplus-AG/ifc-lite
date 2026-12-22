@@ -50,7 +50,9 @@ export function effectiveSpatialChildren(
   const namedInSource = (parent: number, child: number) => [Aggregates, ContainsElements]
     .some(type => store.relationships.inverse.getEdges(child, type).some(edge => edge.target === parent));
 
+  const root = store.spatialHierarchy?.project?.expressId;
   const isContainer = (child: number) => {
+    if (child === root) return false; // The root stays the root, even retyped.
     const type = effectiveContextType(store, view, child);
     return isSpatialStructureTypeName(type) && type !== 'IfcProject';
   };
@@ -94,15 +96,17 @@ export function sessionSpatialStructure(
   if (known?.root === root && known.graph === store.relationships && known.key === key) return known.changed;
   const nodes = parsedNodes();
   const childrenOf = effectiveSpatialChildren(store, view, relationships);
-  const visited = new Set<number>();
+  // Each container is placed once, so the result is a tree whatever the edits relate.
+  const placed = new Set([root.expressId]);
   const stack = [root.expressId];
   for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
-    if (visited.has(id)) continue;
-    visited.add(id);
     const parsed = (nodes.get(id)?.children ?? []).map(child => child.expressId);
-    const children = childrenOf(id, parsed);
+    const children = childrenOf(id, parsed).filter(child => !placed.has(child));
     if (children.length !== parsed.length || children.some((child, i) => child !== parsed[i])) changed.set(id, children);
-    for (const child of children) stack.push(child);
+    for (const child of children) {
+      placed.add(child);
+      stack.push(child);
+    }
   }
   structures.set(view, { root, graph: store.relationships, key, changed });
   return changed;

@@ -20,12 +20,13 @@ import { expandRefToElements } from '@/store/basketVisibleSet.refs';
 import { commitStoreyOp } from '@/store/slices/mutation-storey';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_MODEL, guid } from '../anonymized-export/anonymized-export-fixture.test-support';
-import { effectiveSpatialProject } from './effectiveStoreyNodes';
+import { effectiveSpatialProject, liveStoreyRows } from './effectiveStoreyNodes';
+import { indexSpatialNodes } from './spatialElements';
 import { buildTreeData } from './treeDataBuilder';
 import { buildUnifiedStoreys } from './unifiedStoreys';
 
 // Fixture: Project 1 > Site 2 > Building 3 > Storeys 4 (wall 6) and 5 (walls 7, 17); #87 aggregates the storeys.
-const SITE = 2, BUILDING = 3, STOREY_1 = 4, STOREY_2 = 5, REL_STOREYS = 87, ANNEX = 89, MAX_ID = 90;
+const SITE = 2, BUILDING = 3, STOREY_1 = 4, STOREY_2 = 5, REL_BUILDING = 86, REL_STOREYS = 87, ANNEX = 89, MAX_ID = 90;
 const SOURCE = FIXTURE_MODEL.replace('ENDSEC;\nEND-ISO', `#${ANNEX}=IFCBUILDING('${guid(ANNEX)}',$,'Annex',$,$,$,$,$,.ELEMENT.,$,$,$);
 #90=IFCRELAGGREGATES('${guid(90)}',$,$,$,#${SITE},(#${ANNEX}));
 ENDSEC;\nEND-ISO`);
@@ -49,6 +50,8 @@ const newBuilding = (Name = 'New building') => view.createEntity('IfcBuilding',
 const setStoreys = (storeys: number[]) => view.setPositionalAttribute(REL_STOREYS, 5, storeys.map(id => `#${id}`));
 
 const project = () => effectiveSpatialProject(store, view)!;
+const storeyRows = () => liveStoreyRows(store, view, store.spatialHierarchy!, project(), indexSpatialNodes(project()))
+  .map(row => row.storeyId).sort((a, b) => a - b);
 function nodesOf(root: SpatialNode): SpatialNode[] {
   const nodes: SpatialNode[] = [];
   const stack = [root];
@@ -167,8 +170,8 @@ it('an aggregation cycle neither hangs nor duplicates rows (#14428)', () => {
   assert.deepEqual(panel(), PARSED);
 });
 
-it('containers a partial source nests without relationships stay put (#14428)', () => {
-  // The tree lists Building 3 and its storeys, but no relationship behind them exists.
+/** A source whose tree nests containers with no relationship behind them. */
+function usePartialSource(): void {
   const graph = store.relationships;
   const spatial = new Set([1, SITE, BUILDING, ANNEX, STOREY_1, STOREY_2]);
   const strip = (direction: typeof graph.forward) => Object.assign(Object.create(Object.getPrototypeOf(direction)), direction, {
@@ -179,10 +182,67 @@ it('containers a partial source nests without relationships stay put (#14428)', 
   }) };
   const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
   useViewerStore.setState({ models });
+}
+
+it('containers a partial source nests without relationships stay put (#14428)', () => {
+  usePartialSource();
   view.setAttribute(6, 'Name', 'Renamed wall');
   assert.deepEqual(panel(), PARSED);
   aggregate(ANNEX, [STOREY_2]);
   assert.deepEqual(panel(), { 1: [SITE], [SITE]: [BUILDING, ANNEX], [BUILDING]: [STOREY_1], [ANNEX]: [STOREY_2] });
+});
+
+it('a project root retyped to a container stays the root (#14428)', () => {
+  // One storey in the annex, so a walk climbing through the root would leave the Building.
+  setStoreys([STOREY_1]);
+  const moved = aggregate(ANNEX, [STOREY_2]);
+  const expected = { 1: [SITE], [SITE]: [BUILDING, ANNEX], [BUILDING]: [STOREY_1], [ANNEX]: [STOREY_2] };
+  view.setEntityType(1, 'IfcBuilding');
+  assert.deepEqual(panel(), expected);
+  const held = aggregate(STOREY_1, [1]);
+  assert.deepEqual(panel(), expected);
+  assert.deepEqual(storeyRows(), [STOREY_1, STOREY_2]);
+
+  for (const rel of [held, moved]) view.deleteEntity(rel);
+  view.removeTypeMutation(1);
+  view.removePositionalMutation(REL_STOREYS, 5);
+  assert.strictEqual(project(), store.spatialHierarchy!.project, 'undone');
+});
+
+it('containers that hold themselves or each other are listed at most once (#14428)', () => {
+  aggregate(ANNEX, [ANNEX]);
+  assert.deepEqual(panel(), PARSED, 'a parsed Building holding itself');
+  const [a, b] = [newBuilding('A'), newBuilding('B')];
+  aggregate(SITE, [a]);
+  aggregate(a, [b]);
+  aggregate(b, [a]);
+  assert.deepEqual(panel(), { ...PARSED, [SITE]: [BUILDING, ANNEX, a], [a]: [b] }, 'two new Buildings holding each other');
+});
+
+it('a container two parents claim is listed once (#14428)', () => {
+  aggregate(ANNEX, [STOREY_2]);
+  assert.deepEqual(panel(), PARSED, 'the parsed parent keeps it');
+  const created = newBuilding();
+  aggregate(ANNEX, [created]);
+  aggregate(SITE, [created]);
+  assert.deepEqual(panel(), { ...PARSED, [ANNEX]: [created] }, 'the first declared parent wins otherwise');
+});
+
+it('storeys in a loop cut off from the project keep their rows (#14428)', () => {
+  view.deleteEntity(REL_BUILDING);
+  aggregate(STOREY_1, [BUILDING]);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [ANNEX] });
+  assert.deepEqual(storeyRows(), [STOREY_1, STOREY_2]);
+});
+
+it('a loop closed through nesting a partial source gives no relationship for ends (#14428)', () => {
+  usePartialSource();
+  view.setEntityType(1, 'IfcBuilding');
+  aggregate(STOREY_1, [1]);
+  assert.deepEqual(panel(), PARSED);
+  aggregate(STOREY_1, [BUILDING]);
+  assert.deepEqual(panel(), { 1: [SITE], [SITE]: [ANNEX] });
+  assert.deepEqual(storeyRows(), [STOREY_1, STOREY_2]);
 });
 
 it('a storey no container holds any more keeps its row among the unified storeys (#14428)', () => {

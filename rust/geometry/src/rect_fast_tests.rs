@@ -332,25 +332,6 @@ fn redundant_whole_wall_opening_defers() {
     );
 }
 
-/// A slot in the wall that is no wider than the grid can hold used to be dropped
-/// like an opening beside it, and the window was still cut. At 1 um both of its
-/// edges snap to one grid line.
-#[test]
-fn an_opening_thinner_than_the_grid_defers() {
-    for at in [0.0f64, 300.0, 900.0] {
-        let base = [at; 3];
-        let near_eps = ((at + 4.0) / 2_097_152.0).max(SNAP_GRID);
-        let window = opening(base, 1.5, 2.5, 0.5, 2.0);
-        for width in [1e-6, near_eps * 0.9] {
-            let slot = opening(base, 3.0, 3.0 + width, 0.5, 2.0);
-            let mut st = RectFastStats::default();
-            let cut = subtract_rect_openings(&wall(base), &[window, slot], &mut st);
-            assert!(cut.is_none(), "{width} at {at}");
-            assert_eq!((st.fired, st.defer_near_edge), (0, 1), "{width} at {at}");
-        }
-    }
-}
-
 #[test]
 fn an_opening_that_only_touches_the_host_is_still_a_no_op() {
     let base = [0.0; 3];

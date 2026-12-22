@@ -7,6 +7,24 @@ use super::stack::VisualLayer;
 use crate::csg::{ClippingProcessor, Plane};
 use crate::mesh::{SubMesh, SubMeshCollection};
 use crate::Mesh;
+use nalgebra::Point3;
+
+/// Whether a triangle of `mesh` lies on one of `planes`, within the tolerance the
+/// slabs are cut with.
+pub(super) fn has_interface_face(mesh: &Mesh, planes: &[Plane]) -> bool {
+    let clipper = ClippingProcessor::new();
+    planes.iter().any(|plane| {
+        let eps = clipper.clip_eps(mesh, plane);
+        let on_plane = |&index: &u32| {
+            let at = index as usize * 3;
+            mesh.positions.get(at..at + 3).is_some_and(|p| {
+                let point = Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+                plane.signed_distance(&point).abs() <= eps
+            })
+        };
+        mesh.indices.chunks_exact(3).any(|triangle| triangle.iter().all(on_plane))
+    })
+}
 
 /// Cut `mesh` into one slab per layer using the pre-computed interface
 /// planes. Returns a [`SubMeshCollection`] where each entry's
@@ -50,7 +68,8 @@ pub(super) fn slice_mesh_into_layers(
     //
     //  - A face that lies on an interface, such as the back of a recess as deep as
     //    a layer, goes to the one layer it bounds. In both, two materials would
-    //    lie on each other there and the area would count twice.
+    //    lie on each other there and the area would count twice. The winding says
+    //    which one, so the caller hands in a host with such a face wound outward.
     //
     // `clip_half` keeps the half-space the plane normal points INTO and builds a
     // fresh `Mesh` (origin [0,0,0]); the input mesh + planes are in the element's

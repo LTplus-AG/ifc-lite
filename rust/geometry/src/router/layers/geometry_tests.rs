@@ -268,3 +268,58 @@ fn the_back_of_a_recess_on_an_interface_belongs_to_the_layer_behind_it() {
         }
     }
 }
+
+/// The wall as a face set that doesn't say whether it is closed, with a groove
+/// 1 m wide over its full height and as deep as its first layer. An inward
+/// winding is kept until the wall is sliced.
+#[test]
+fn the_back_of_a_groove_belongs_to_the_layer_behind_it_in_either_winding() {
+    let plan = [(-2., -0.15), (-0.5, -0.15), (-0.5, -0.1), (0.5, -0.1), (0.5, -0.15), (2., -0.15), (2., 0.15), (-2., 0.15)];
+    let points: Vec<String> =
+        [0., 3.].iter().flat_map(|z| plan.iter().map(move |(x, y)| format!("({x:?},{y:?},{z:?})"))).collect();
+    // Indices from 1: the plan at the bottom, then the same at the top.
+    let mut outward = Vec::new();
+    for [a, b, c] in [[1, 2, 8], [2, 3, 8], [3, 4, 8], [4, 7, 8], [4, 5, 7], [5, 6, 7]] {
+        outward.extend([[a, c, b], [a + 8, b + 8, c + 8]]);
+    }
+    for a in 1..=8 {
+        let b = a % 8 + 1;
+        outward.extend([[a, b, b + 8], [a, b + 8, a + 8]]);
+    }
+    let extrusion = "#6=IFCEXTRUDEDAREASOLID(#4,#2,#5,3);";
+    let content = wall(1., [0.; 3], false, false);
+    assert!(content.contains(extrusion));
+    for inward in [false, true] {
+        let triangles: Vec<String> = outward
+            .iter()
+            .map(|&[a, b, c]| if inward { format!("({a},{c},{b})") } else { format!("({a},{b},{c})") })
+            .collect();
+        let face_set = format!(
+            "#6=IFCTRIANGULATEDFACESET(#17,$,$,({}),$);\n#17=IFCCARTESIANPOINTLIST3D(({}));",
+            triangles.join(","),
+            points.join(",")
+        );
+        let content = content.replace(extrusion, &face_set);
+        let mut decoder = EntityDecoder::new(&content);
+        let element = decoder.decode_by_id(9).unwrap();
+        let output = GeometryRouter::new()
+            .process_element_with_material_layers(&element, &mut decoder, &buildup(1.), &FxHashMap::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.sub_meshes.iter().map(|sub| sub.geometry_id).collect::<Vec<_>>(), [200, 201, 200]);
+        let mut back = [0.; 3];
+        for (layer, sub) in output.sub_meshes.iter().enumerate() {
+            for triangle in sub.mesh.indices.chunks_exact(3) {
+                let points: [crate::Vector3<f64>; 3] =
+                    std::array::from_fn(|i| local_point(&sub.mesh, triangle[i], false));
+                if points.iter().all(|point| (point.y + 0.1).abs() < 1e-5) {
+                    // Positive where the face looks out of the wall, into the groove.
+                    back[layer] -= (points[1] - points[0]).cross(&(points[2] - points[0])).y * 0.5;
+                }
+            }
+        }
+        for (found, expected) in back.iter().zip([0., 3., 0.]) {
+            assert!((found - expected).abs() < 1e-4, "inward {inward}: the layers have {back:?} m2 of the back, not [0, 3, 0]");
+        }
+    }
+}

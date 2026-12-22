@@ -447,8 +447,9 @@ impl ClippingProcessor {
 
     /// One half of a closed mesh that is cut in two along `plane`: like
     /// [`Self::clip_mesh`], except that a face lying ON the plane stays only
-    /// with the half whose material it bounds. `clip_mesh` keeps such a face in
-    /// both halves, because each counts the plane as its own.
+    /// with the half whose material it bounds, read from its winding: `mesh` has
+    /// to be wound outward. `clip_mesh` keeps such a face in both halves, because
+    /// each counts the plane as its own.
     pub(crate) fn clip_half(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
         self.clip_mesh_with_eps(mesh, plane, true)
             .map(|(clipped, _)| clipped)

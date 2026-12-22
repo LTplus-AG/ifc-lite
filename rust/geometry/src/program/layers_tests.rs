@@ -23,7 +23,12 @@ const WALL: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$
 
 /// Two 0.15 layers across the wall's thickness.
 fn router() -> GeometryRouter {
-    let index = MaterialLayerIndex::from_flat(&[9], &[2], &[2], &[1.], &[-0.15], &[100, 101], &[0.15, 0.15]);
+    layered(-0.15, [0.15, 0.15])
+}
+
+/// Layers 100 and 101, `thicknesses` thick, from `offset` on.
+fn layered(offset: f64, thicknesses: [f64; 2]) -> GeometryRouter {
+    let index = MaterialLayerIndex::from_flat(&[9], &[2], &[2], &[1.], &[offset], &[100, 101], &thicknesses);
     let mut router = GeometryRouter::new();
     router.set_material_layer_index(Arc::new(index.unwrap()));
     router
@@ -62,6 +67,39 @@ fn a_layer_attempt_slices_numerically_and_publishes_at_accept() {
     for (sub, gateway) in sliced.sub_meshes.iter().zip(&expected.sub_meshes) {
         assert_eq!(sub.mesh.positions, gateway.mesh.positions);
         assert_eq!(sub.mesh.indices, gateway.mesh.indices);
+    }
+}
+
+/// A layer that lies outside the wall and only touches it gets nothing, and the
+/// wall keeps the material of the other one. If the layers don't touch the wall
+/// where they meet, it keeps its single solid.
+#[test]
+fn a_wall_beside_a_layer_that_only_touches_it_keeps_its_own_layer() {
+    let ok = "ok:sliced";
+    // The wall is 0.3 thick, from -0.15 to 0.15.
+    for (offset, thicknesses, id, diag) in [
+        (-0.15, [0.3, 0.1], 100, ok),
+        (-0.25, [0.1, 0.3], 101, ok),
+        (-0.15, [0.4, 0.1], 6, "skip:cut-produced-<2"),
+    ] {
+        let router = layered(offset, thicknesses);
+        let mut decoder = EntityDecoder::new(WALL);
+        let wall = decoder.decode_by_id(9).unwrap();
+        let output = router.process_element_with_submeshes(&wall, &mut decoder).unwrap();
+        let ids: Vec<u32> = output.sub_meshes.iter().map(|sub| sub.geometry_id).collect();
+        assert_eq!(ids, [id], "layers {thicknesses:?} from {offset}");
+        assert_eq!(router.take_layer_slice_diag(), [(9, diag)]);
+        let area: f64 = output.sub_meshes[0].mesh.indices.chunks_exact(3)
+            .map(|t| {
+                let [a, b, c]: [crate::Point3<f64>; 3] = std::array::from_fn(|i| {
+                    let at = t[i] as usize * 3;
+                    let p = &output.sub_meshes[0].mesh.positions[at..at + 3];
+                    crate::Point3::new(p[0].into(), p[1].into(), p[2].into())
+                });
+                (b - a).cross(&(c - a)).norm() * 0.5
+            })
+            .sum();
+        assert!((area - 28.2).abs() < 1e-4, "layers {thicknesses:?} from {offset}: {area} m2, not 28.2");
     }
 }
 

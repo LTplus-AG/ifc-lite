@@ -22,8 +22,8 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder};
 /// Where the attempt's buildup comes from, and what a decline means.
 #[derive(Clone, Copy)]
 enum Mode<'a> {
-    /// The router's material-layer index; a failed host or fewer than two
-    /// slices keep the single solid, and kept slices are cleaned.
+    /// The router's material-layer index; a failed host or too few slices keep
+    /// the single solid, and kept slices are cleaned.
     Index,
     /// An explicit buildup: a failed host is the attempt's error and the
     /// published slices are returned as they are.
@@ -288,13 +288,13 @@ impl<'a> LayerControl<'a> {
         }
     }
 
-    fn sliced(&self, collection: SubMeshCollection) -> State<'a> {
+    fn sliced(&self, (collection, sliced): (SubMeshCollection, bool)) -> State<'a> {
         let id = self.element.id;
         let count = collection.sub_meshes.len();
         if matches!(self.mode, Mode::Buildup(_)) {
             return State::Complete(Ok(Some(collection)));
         }
-        if count < 2 {
+        if !sliced {
             crate::diag::diag_warn!(
                 { element_id = id, sub_meshes = count, reason = "fewer-than-two-sub-meshes",
                   "material-layers: sliceable element produced too few sub-meshes, keeping single solid" }

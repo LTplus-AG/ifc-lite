@@ -10,12 +10,14 @@
 
 use super::Mesh;
 
-/// Shared welding implementation backing `Mesh::welded_by_position`.
+/// The welding implementation backing `Mesh::welded_by_position`.
 ///
-/// The dedupe key is `quantized_position` only. `average_normals=true`
-/// accumulates contributing normals into the welded vertex and
-/// renormalizes at the end.
-pub(super) fn weld_impl(mesh: &Mesh, position_eps: f32, average_normals: bool) -> Mesh {
+/// The dedupe key is `quantized_position` only. When the normals are complete
+/// (one per position) the welded vertex takes the sum of its contributors'
+/// normals, accumulated in f64 in vertex order and normalized once at the end;
+/// a sum that cancels falls back to up-Z. Absent or incomplete normals are not
+/// accumulated at all and the welded mesh carries none.
+pub(super) fn weld_impl(mesh: &Mesh, position_eps: f32) -> Mesh {
     use rustc_hash::FxHashMap;
 
     let n_verts = mesh.positions.len() / 3;
@@ -32,77 +34,45 @@ pub(super) fn weld_impl(mesh: &Mesh, position_eps: f32, average_normals: bool) -
     let mut canonical: FxHashMap<Key, u32> = FxHashMap::default();
     let mut old_to_new: Vec<u32> = Vec::with_capacity(n_verts);
     let mut new_positions: Vec<f32> = Vec::with_capacity(n_verts * 3);
-    let mut new_normals: Vec<f32> = Vec::with_capacity(n_verts * 3);
-    // For the average-normals path, accumulate the un-normalized sum so
-    // a final pass can normalize. The sum buffer is parallel to
-    // `new_positions` chunks.
-    let mut normal_accum: Vec<(f64, f64, f64)> = Vec::new();
-    if average_normals {
-        normal_accum.reserve(n_verts);
-    }
+    // The un-normalized normal sum per welded vertex, parallel to
+    // `new_positions` chunks; empty when the normals are not complete.
+    let mut normal_accum: Vec<[f64; 3]> = Vec::with_capacity(if has_normals { n_verts } else { 0 });
 
     for i in 0..n_verts {
-        let px = mesh.positions[i * 3];
-        let py = mesh.positions[i * 3 + 1];
-        let pz = mesh.positions[i * 3 + 2];
-        let (nx, ny, nz) = if has_normals {
-            (
-                mesh.normals[i * 3],
-                mesh.normals[i * 3 + 1],
-                mesh.normals[i * 3 + 2],
-            )
-        } else {
-            (0.0, 0.0, 0.0)
-        };
-        let key: Key = [q_pos(px), q_pos(py), q_pos(pz)];
-
-        if let Some(&new_idx) = canonical.get(&key) {
-            old_to_new.push(new_idx);
-            if average_normals {
-                let slot = &mut normal_accum[new_idx as usize];
-                slot.0 += nx as f64;
-                slot.1 += ny as f64;
-                slot.2 += nz as f64;
-            }
-        } else {
-            let new_idx = (new_positions.len() / 3) as u32;
-            canonical.insert(key, new_idx);
-            old_to_new.push(new_idx);
-            new_positions.push(px);
-            new_positions.push(py);
-            new_positions.push(pz);
+        let p = [mesh.positions[i * 3], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2]];
+        let key: Key = p.map(q_pos);
+        let new_idx = *canonical.entry(key).or_insert_with(|| {
+            new_positions.extend_from_slice(&p);
             if has_normals {
-                new_normals.push(nx);
-                new_normals.push(ny);
-                new_normals.push(nz);
+                normal_accum.push([-0.0; 3]);
             }
-            if average_normals {
-                normal_accum.push((nx as f64, ny as f64, nz as f64));
+            (new_positions.len() / 3 - 1) as u32
+        });
+        old_to_new.push(new_idx);
+        if has_normals {
+            // `-0.0 + n` is `n` exactly, signed zeros included, so the first
+            // contributor seeds the sum bit for bit as a direct store would.
+            let slot = &mut normal_accum[new_idx as usize];
+            for k in 0..3 {
+                slot[k] += f64::from(mesh.normals[i * 3 + k]);
             }
         }
     }
 
-    // For average-normals path: normalize the accumulated sums and
-    // write them back over the first-vertex-wins values stored above.
-    if average_normals && has_normals {
-        new_normals.clear();
-        new_normals.reserve(normal_accum.len() * 3);
-        for (sx, sy, sz) in &normal_accum {
+    let new_normals: Vec<f32> = normal_accum
+        .iter()
+        .flat_map(|&[sx, sy, sz]| {
             let len_sq = sx * sx + sy * sy + sz * sz;
             if len_sq > 1e-24 {
                 let inv = 1.0 / len_sq.sqrt();
-                new_normals.push((*sx * inv) as f32);
-                new_normals.push((*sy * inv) as f32);
-                new_normals.push((*sz * inv) as f32);
+                [(sx * inv) as f32, (sy * inv) as f32, (sz * inv) as f32]
             } else {
                 // Degenerate accumulation (opposing normals cancelled);
                 // fall back to a neutral up-Z so consumers don't see NaN.
-                new_normals.push(0.0);
-                new_normals.push(0.0);
-                new_normals.push(1.0);
+                [0.0, 0.0, 1.0]
             }
-        }
-    }
+        })
+        .collect();
 
     // Re-index triangles, dropping degenerates and out-of-bound input
     // triangles the same way `validate_indices` does so a malformed

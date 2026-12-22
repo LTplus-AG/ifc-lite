@@ -29,7 +29,6 @@ import { deferred, type Deferred } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { arriveInScene, expectSceneMatchesCategories } from '@/test/site-context-scene';
 import { fixtureModel } from '@/test/store-fixture';
-import { SiteContextSection } from './SiteContextSection';
 import { WorldwideContextSection } from './WorldwideContextSection';
 
 let initial = useViewerStore.getState();
@@ -266,7 +265,7 @@ test('the choices survive the panel being mounted again, as it is when a layer a
   assert.deepEqual([pick(again, '200')?.checked, pick(again, 'planar')?.checked, isOn(terrain(again)), isOn(sitePlan(again))], [true, true, false, false]);
   pressLoad(again);
   assert.deepEqual([state().siteContextRequest?.radius, state().siteContextRequest?.categories], [200, ['buildings']]);
-  assert.equal(state().siteContextLastChoice, null, 'the Swiss section keeps its own defaults');
+  assert.equal(state().swissContextChoice.radius, 200, 'the Swiss section keeps its own choice');
   await waitFor(() => state().siteContextAbort === null, 'the load ends');
 });
 
@@ -555,6 +554,21 @@ test('a long list of issues is cut after ten, and says how many are left', async
     [...messages.slice(0, 10), resolve('siteContext.card.issuesMore').replace('{count}', '3')]);
 });
 
+test('surroundings that have to end at 180° longitude are marked as incomplete', async () => {
+  // Taveuni, Fiji: 50 m west of the meridian.
+  const { root, loader } = await openReady(await projectAt({ crs: 'EPSG:32760', east: 819_736, north: 8_140_149, height: 30 }));
+  loader.issues = [{ code: 'own', severity: 'info', message: 'Heights are estimated' }];
+  await loadAll(root);
+  const issues = issuesListed(root);
+  assert.equal(issues.length, 2);
+  for (const listed of issues) {
+    assert.match(listed[0] ?? '', /end at 180° longitude.*may be missing/);
+    assert.equal(listed[1], 'Heights are estimated');
+  }
+  assert.deepEqual(Object.values(state().siteContextCategories).map(category => category?.status), ['partial', 'partial']);
+  assert.deepEqual([...state().siteContextModels.values()].map(model => model.complete), [false, false]);
+});
+
 // ---- The project is moved ---------------------------------------------------
 
 test('moving the project after a load takes the surroundings away, and they can be loaded again', async () => {
@@ -604,14 +618,6 @@ test('approximate layers carry their caveat before anything is loaded', async ()
   assert.ok(says(root, 'siteContext.source.buildingsWorldwide'));
   assert.match(root.textContent ?? '', /© Mapterhorn/, 'the browser asks its tiles');
   assert.equal(loader.calls.length, 0);
-});
-
-test('an editable model placed outside Switzerland still says what to check if it belongs there', async () => {
-  const project = await projectAt(TOKYO);
-  useViewerStore.setState({ models: new Map([[project.id, project]]), activeModelId: project.id });
-  const root = render(<SiteContextSection modelId={project.id} editable />);
-  await waitFor(() => canLoad(root), 'the worldwide panel is offered');
-  assert.ok(says(root, 'siteContext.refusal.outsideHint'));
 });
 
 test('measured layers carry no such caveat, and come from the national source', async () => {

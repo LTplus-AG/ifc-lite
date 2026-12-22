@@ -213,6 +213,7 @@ pub mod space_index;
 pub mod space_portal;
 pub mod space_volume;
 pub(crate) mod triangulation;
+mod twisted_quad;
 mod union_find;
 pub(crate) mod void_index;
 mod void_rels;

@@ -1,0 +1,44 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { buildRegionalCoverageSummary, regionalHeightCandidates } from './regional-coverage';
+
+test('the coverage list names only what the viewer can load', () => {
+  const summary = buildRegionalCoverageSummary();
+  assert.deepEqual(Object.fromEntries(summary.map(entry => [entry.id, entry.layers])), {
+    switzerland: ['terrain', 'buildings', 'parcel'],
+    amsterdam: ['buildings'],
+    london: ['terrain'],
+    paris: ['terrain', 'buildings'],
+    berlin: ['terrain', 'buildings'],
+    helsinki: ['terrain'],
+    global: ['terrain', 'buildings'],
+  });
+});
+
+const around = (lon: number, lat: number): [number, number, number, number] => [lon - 0.003, lat - 0.003, lon + 0.003, lat + 0.003];
+
+test('regionalHeightCandidates lists regional datums first, then EPSG:3855', () => {
+  assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:2154'), ['EPSG:5720', 'EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates(around(4.8922, 52.3731), 'EPSG:28992'), ['EPSG:5709', 'EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates(around(-0.1246, 51.5007), 'EPSG:27700'), ['EPSG:5701', 'EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates(around(139.6917, 35.6895), 'EPSG:32654'), ['EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates(around(16.3731, 48.2085), 'EPSG:31256'), ['EPSG:3855'], 'nothing the viewer loads in Vienna uses its own datum');
+});
+
+test('a neighbouring country is not offered the height reference of a source that reaches past its border', () => {
+  for (const [city, lon, lat, crs] of [
+    ['Antwerp', 4.4025, 51.2194, 'EPSG:31370'], ['Duisburg', 6.7623, 51.4344, 'EPSG:25832'],
+    ['Brussels', 4.3517, 50.8503, 'EPSG:31370'], ['Aachen', 6.0839, 50.7753, 'EPSG:25832'],
+  ] as const) assert.deepEqual(regionalHeightCandidates(around(lon, lat), crs), ['EPSG:3855'], city);
+  assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:3949'), ['EPSG:5720', 'EPSG:3855'], 'Paris in Lambert CC49');
+});
+
+test('regionalHeightCandidates keeps to the federation datum and to sources covering the whole area', () => {
+  assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:2154', 'EPSG:3855'), ['EPSG:3855']);
+  assert.deepEqual(regionalHeightCandidates(around(2.2945, 48.8584), 'EPSG:2154', 'EPSG:5728'), []);
+  assert.equal(regionalHeightCandidates([-40, 48.8, 2.3, 48.9], 'EPSG:2154').includes('EPSG:5720'), false, 'area reaches beyond France');
+});

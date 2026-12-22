@@ -8,6 +8,7 @@
 //! recovery. The walk itself is the common mapping controller's styled walk
 //! (`crate::program::mapping`).
 
+use super::mapped_item::source;
 use super::GeometryRouter;
 use crate::math::mat4;
 use crate::{InstanceMeta, Mesh, Result};
@@ -33,7 +34,7 @@ impl GeometryRouter {
         mapped_repr: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<u32> {
-        let [only] = mapped_repr.get(3)?.as_list()? else {
+        let [only] = source::items(mapped_repr)?.as_list()? else {
             return None;
         };
         let only = decoder.decode_by_id(only.as_entity_ref()?).ok()?;
@@ -202,7 +203,7 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
         budget: &mut crate::program::mapping_budget::LogicalBudget,
     ) -> crate::program::mapping_budget::SourceResult<Vec<DecodedEntity>> {
-        let Some(items_attr) = mapped_repr.get(3) else {
+        let Some(items_attr) = source::items(mapped_repr) else {
             return Ok(Vec::new());
         };
         budget.materialize_items(mapped_repr.id, items_attr.as_list().unwrap_or(&[]))?;

@@ -15,11 +15,13 @@ offers [worldwide surroundings](#worldwide-surroundings) from other public sourc
 
 ## In the viewer
 
-The **Site context** section of a model's Georeference panel (in the
-Information panel) loads the same layers around a georeferenced model. The
-**Site context** ribbon button and the **Load site context** palette command
-open that section; neither fetches anything. Pick a radius (100, 200, 300 or
-500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**, **Vegetation**) and
+The **Site** panel, opened from the View tab, keeps location, placement,
+layers, base map and environment together. Its **Layers** tab loads the same
+layers around a georeferenced model, as does the **Site context** section of
+the Georeference panel in the Information panel. The **Site context** ribbon
+button and the **Load site context** palette command open that tab; neither
+fetches anything. Pick a radius (100, 200, 300 or
+500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**) and
 whether to **Drape aerial imagery**, then choose **Load site context**.
 Requests go from the browser straight to geo.admin.ch, only on that click.
 Each layer arrives as its own federated model that the hierarchy can hide like
@@ -60,14 +62,22 @@ estimates missing heights, **Source heights** raises only buildings with a recor
 height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
 are left out and reported.
 
-- Under each detailed source the panel names the one that is asked if it fails, before you
+- Under **Data**, each detailed source names the one that is asked if it fails, before you
   load. Where the site or a source is placed with a national datum grid, the panel credits
-  that grid beside the position.
+  that grid below **Load site context**.
 - **Source temporarily unavailable** means that the site could not be converted to the
   coordinate system of a detailed source, for example because its datum grid did not
   download. The worldwide source is offered in its place until **Try again** succeeds.
 - Building footprints are never drawn with an approximate datum shift. If the model's own
   coordinate system needs a datum grid and it does not download, the layer says so.
+- The building that stands where the model's own building stands starts hidden, together with
+  its parts, so that the two do not overlap. Its outline and the model's must share at least
+  80 % of the larger one; both are taken without courtyards and notches. swissBUILDINGS3D is
+  matched by the building's EGID first, otherwise by the best match that shares at least 50 % of
+  the smaller outline. The layer's card names
+  the hidden building and can show it again. If several buildings of any other source match,
+  none is hidden and the layer lists a warning. If none matches, for example because the map has an older or simpler
+  outline, nothing is hidden and you can hide the building yourself.
 - Coverage of most sources is only confirmed on load. Where a detailed source fails, the
   viewer loads the next eligible one, usually the approximate worldwide source. The layer
   then says so and describes the source it loaded; the cause is listed under **Issues**. A
@@ -87,10 +97,10 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 ### Site plan
 
-Outside Switzerland, **Load site plan** also draws a 2D plan of streets, water,
+Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. In the
 Netherlands and Helsinki it also draws building outlines. It is on by default. The panel
-lists the services it will ask, with their licences, under the checkbox before you load.
+lists the services it will ask, with their licences, under **Data** before you load.
 Untick it to ask none of them.
 
 | Site | Services |
@@ -117,7 +127,7 @@ and casts no shadows.
 
 ### Surface runoff
 
-Below Site context, the same panel shows a **Surface runoff** section for an
+Below Site context, the same tab shows a **Surface runoff** section for an
 IFC model placed in Switzerland. The **Runoff** ribbon button and the
 **Surface runoff check** palette command open it. It offers two things, each
 only on a click:

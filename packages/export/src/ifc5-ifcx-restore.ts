@@ -13,7 +13,7 @@
 import { asSourceBytes, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { ifcGuidToUuid, isValidIfcGuid } from '@ifc-lite/encoding';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
@@ -26,6 +26,13 @@ interface StoredIfcxPayload {
   meshRefs?: Array<[number, number]>; guidToPath?: Record<string, string>;
   psetNameMap?: Record<string, Record<string, string>>; propKeyMap?: Record<string, Record<string, string>>;
   extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
+}
+
+/** Name of the source set a selective detach picks: by record id once bound, otherwise by name and GlobalId. */
+function detachedSourceSetName(store: IfcDataStore, change: EffectiveChange): string | undefined {
+  return extractPropertiesOnDemand(store, change.entityId).find((set) => change.setExpressId !== undefined
+    ? 'expressId' in set && set.expressId === change.setExpressId
+    : set.name === change.setName && set.globalId === change.setGlobalId)?.name;
 }
 
 const ROOT_PROP_NAMES = new Set(['Name', 'Description', 'ObjectType']);
@@ -310,8 +317,11 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
         if (pset) for (const prop of pset.properties) patch[resolvePropKey(targetPath, change.setName, prop.name)] = prop.value ?? null;
       } else if (change.kind === 'pset-deleted' && change.setName) {
         // Members are keyed by set name. IFCX -> STEP gives each element unique
-        // set names, so a detach by GlobalId removes exactly that set (#13829).
-        const rawPset = resolveRawPset(targetPath, change.setName), prefix = `${V5A_ATTR_PREFIX}${rawPset}::`;
+        // set names, so a detach by GlobalId removes exactly that set. A replayed
+        // selector may match no set, and must then not remove a namesake (#13829).
+        const setName = change.setGlobalId === undefined ? change.setName : detachedSourceSetName(dataStore, change);
+        if (setName === undefined) continue;
+        const rawPset = resolveRawPset(targetPath, setName), prefix = `${V5A_ATTR_PREFIX}${rawPset}::`;
         for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
           if (k.startsWith(prefix)) patch[k] = null;
           else if (rawPset === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX) && !ROOT_PROP_NAMES.has(k.slice(ATTR.PROP_PREFIX.length))) patch[k] = null;

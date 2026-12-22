@@ -32,7 +32,10 @@ export interface GeometryDiagnostics {
    * - 6: `silentNoOps` measures area and volume instead of triangle counts.
    * - 7: `totalCsgFailures` / `failuresByReason` count a failed boolean item
    *   once for every product that uses it, also without a mesh or from the
-   *   item cache, and `productsWithFailures` counts those products.
+   *   item cache, and `productsWithFailures` counts those products. Two cases
+   *   differ: a product placed from an `IfcMappedItem` source or instanced
+   *   template that another product meshed does not repeat the failures inside
+   *   it, and a failed boolean inside an `IfcCsgSolid` raises the totals only.
    *
    * REQUIRED, not optional: the Rust field is a plain `u32` serialized
    * unconditionally, so every producer since #1514 writes the key. A value of

@@ -85,6 +85,46 @@ fn extrusion(id: u32, ring: &[[f64; 2]], at: [f64; 3], depth: f64, unit: f64) ->
         + &profile(id + 3, ring, unit)
 }
 
+/// The faces of an upright solid over a ring of four, as indices from 0 into
+/// [`corners`], seen from outside.
+const FACES: [[usize; 4]; 6] = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+
+/// `ring` at the height of `at` and `depth` above it.
+fn corners(ring: &[[f64; 2]], at: [f64; 3], depth: f64) -> Vec<String> {
+    let drawn = moved(ring, at);
+    [at[2], at[2] + depth].iter().flat_map(|&z| drawn.iter().map(move |p| list(&[p[0], p[1], z]))).collect()
+}
+
+/// The same solid as [`extrusion`] of a ring of four, as a triangulated face
+/// set `#id`, in metres.
+fn face_set(id: u32, ring: &[[f64; 2]], at: [f64; 3], depth: f64) -> String {
+    let points: Vec<_> = corners(ring, at, depth).iter().map(|p| format!("({p})")).collect();
+    let triangles: Vec<_> = FACES
+        .iter()
+        .flat_map(|&[a, b, c, d]| [[a, b, c], [a, c, d]])
+        .map(|t| format!("({},{},{})", t[0] + 1, t[1] + 1, t[2] + 1))
+        .collect();
+    format!("#{id}=IFCTRIANGULATEDFACESET(#{},$,.T.,({}),$);\n", id + 1, triangles.join(","))
+        + &format!("#{}=IFCCARTESIANPOINTLIST3D(({}));\n", id + 1, points.join(","))
+}
+
+/// The same solid as an `IfcFacetedBrep` `#id` (records up to `id + 30`).
+fn brep(id: u32, ring: &[[f64; 2]], at: [f64; 3], depth: f64) -> String {
+    let mut text = String::new();
+    for (k, p) in corners(ring, at, depth).iter().enumerate() {
+        text += &format!("#{}=IFCCARTESIANPOINT(({p}));\n", id + 2 + k as u32);
+    }
+    let mut faces = Vec::new();
+    for (k, face) in FACES.iter().enumerate() {
+        let first = id + 10 + 3 * k as u32;
+        let points = face.map(|p| format!("#{}", id + 2 + p as u32)).join(",");
+        text += &format!("#{first}=IFCFACE((#{}));\n#{}=IFCFACEOUTERBOUND(#{},.T.);\n", first + 1, first + 1, first + 2);
+        text += &format!("#{}=IFCPOLYLOOP(({points}));\n", first + 2);
+        faces.push(format!("#{first}"));
+    }
+    format!("#{id}=IFCFACETEDBREP(#{});\n#{}=IFCCLOSEDSHELL(({}));\n", id + 1, id + 1, faces.join(",")) + &text
+}
+
 /// The length unit `#4`, of which a metre has `unit`.
 fn length_unit(unit: f64) -> String {
     let si = |id: u32, prefix: &str| format!("#{id}=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},.METRE.);\n");
@@ -513,6 +553,24 @@ fn other_survey_solids_on_a_moved_site_keep_their_size() {
                 + &extrusion(20, &ring, at, 3.0, 1.0)
                 + &block;
             solid("boolean", EXTRA, holed, 4.2);
+        }
+    }
+    cases.finish();
+}
+
+/// Items that list their vertices are read by the same rule.
+#[test]
+fn listed_survey_bodies_on_a_moved_site_keep_their_size() {
+    let mut cases = Cases::default();
+    for (grid, thick, at) in [("Swiss grid", 0.3, SWISS), ("UTM", 0.3, UTM), ("UTM", 0.2, UTM), ("20 km", 0.3, NEARER[0])] {
+        let ring = rect(0.0, 0.0, 5.0, thick);
+        for (site, angle) in SITES {
+            let world = turned(&moved(&ring, at), angle);
+            let lowest = [site[0], site[1], site[2] + at[2]];
+            for (kind, records) in [("face set", face_set(20, &ring, at, 3.0)), ("brep", brep(20, &ring, at, 3.0))] {
+                let name = format!("{grid}, {thick} m, {kind}, site at {site:?} turned by {angle}");
+                cases.wall(&name, &on_site(&model(20, &records, 1.0), site, angle), &world, lowest, 15.0 * thick);
+            }
         }
     }
     cases.finish();

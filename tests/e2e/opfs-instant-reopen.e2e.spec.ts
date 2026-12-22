@@ -45,6 +45,7 @@ interface E2EWindow {
   };
   __ifc_lite_render_frame__?: () => { timestamp: number; batchesDrawn: number; instancedDrawn: number } | undefined;
   __ifc_lite_compact_stats__?: () => { pages: number; decoded: { meshes: number } } | null;
+  __ifc_lite_render_stats__?: () => { gpu: { meshes: number } };
   __e2e_finalize_hold__?: { held(): number; release(): void };
 }
 
@@ -98,7 +99,7 @@ async function waitForOpfsWrite(page: Page): Promise<Record<string, unknown> | u
 }
 
 /**
- * Hold the scene's finalize once its last upload is done, until `pickBeforeFinalize` releases it. The app starts it from
+ * Hold the scene's finalize once its last upload is done, until `finalizeDuringPick` releases it. The app starts it from
  * a zero-delay timer; only that timer is kept back, and one the app cancels meanwhile never runs. Call before `goto`.
  */
 async function holdFinalize(page: Page): Promise<void> {
@@ -116,24 +117,41 @@ async function holdFinalize(page: Page): Promise<void> {
     Object.assign(globalThis, { setTimeout: holdingSet, clearTimeout: holdingClear });
     (globalThis as unknown as E2EWindow).__e2e_finalize_hold__ = {
       held: () => held.size,
-      release: () => { released = true; for (const run of held.values()) nativeSet(run, 0); held.clear(); },
+      release: () => { released = true; const runs = [...held.values()]; held.clear(); for (const run of runs) run(); },
     };
   });
 }
 
 /**
- * Select an element after the last upload and before the finalize, then let the finalize run. The copies the pick and the
- * highlight leave behind must not cost the load its saved scene (#14580).
+ * Click after the last upload and let the finalize run while that pick is still in flight: its mesh copies are in the
+ * scene, and they must not cost the load its saved scene (#14580). A finished pick would already have freed most of them,
+ * so the finalize starts in the very step that sees them. The pick itself is void once the finalize fits the camera.
  */
-async function pickBeforeFinalize(page: Page): Promise<void> {
-  const holding = () => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.held());
-  await expect.poll(holding, { timeout: LOAD_TIMEOUT_MS, message: '#14580 the finalize waits for the pick' }).toBe(1);
-  await pickOnCanvas(page);
-  expect(await holding(), '#14580 the pick landed before the finalize').toBe(1);
-  await page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.release());
+async function finalizeDuringPick(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.held()),
+    { timeout: LOAD_TIMEOUT_MS, message: '#14580 the finalize waits for the click' }).toBe(1);
+  const box = await page.locator('canvas[data-viewport="main"]').boundingBox();
+  if (!box) throw new Error('Render canvas missing');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForFunction(() => {
+    const g = globalThis as unknown as E2EWindow;
+    const copyBytes = g.__ifc_lite_render_stats__!().gpu.meshes;
+    if (copyBytes === 0) return false;
+    console.log(`[e2e] finalize released with ${copyBytes} bytes of pick copies`);
+    g.__e2e_finalize_hold__!.release();
+    return true;
+  }, null, { timeout: 30_000 });
 }
 
-/** Call while the finalize is held or once the scene has settled (written or adopted): its last camera fit voids a pick in flight. */
+/**
+ * Open a cold file only once the viewport can stream. The viewer keeps no scene of a load that ends before its renderer
+ * has started (`not-armed`, `not-streamed`); that is a separate matter from what these tests check.
+ */
+async function waitForRenderer(page: Page): Promise<void> {
+  await page.waitForFunction(() => typeof (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__ === 'function', null, { timeout: LOAD_TIMEOUT_MS });
+}
+
+/** Call once the scene has settled (written or adopted): the finalize's last camera fit voids a pick in flight. */
 async function pickOnCanvas(page: Page, preferred?: [number, number]): Promise<{ fraction: [number, number]; expressId: number }> {
   const canvas = page.locator('canvas[data-viewport="main"]');
   const box = await canvas.boundingBox();
@@ -197,11 +215,12 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       const coldPage = await context.newPage();
       await holdFinalize(coldPage);
       await coldPage.goto('/?perfTrace=1');
+      await waitForRenderer(coldPage);
       const readColdIdentity = await observeFileIdentity(coldPage);
       await openAndWaitComplete(coldPage, tempIfc);
       const coldIdentity = await readColdIdentity();
       expect(coldIdentity).toBe(JSON.stringify(['AC20-FZK-Haus-e2e.ifc', originalBytes.length, stamp.getTime()]));
-      await pickBeforeFinalize(coldPage);
+      await finalizeDuringPick(coldPage);
       const writeAttrs = await waitForOpfsWrite(coldPage);
       expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
       const coldPick = await pickOnCanvas(coldPage);
@@ -294,8 +313,9 @@ test.describe('OPFS instant reopen and offline app shell', () => {
     const coldPage = await context.newPage();
     await holdFinalize(coldPage);
     await coldPage.goto('/?perfTrace=1');
+    await waitForRenderer(coldPage);
     await openAndWaitComplete(coldPage, fixturePath, { hideSymbolic: true }); // annotations overlay the centre
-    await pickBeforeFinalize(coldPage);
+    await finalizeDuringPick(coldPage);
     const writeAttrs = await waitForOpfsWrite(coldPage);
     expect(writeAttrs).toMatchObject({ outcome: 'written', storage: 'opfs' });
     const coldPick = await pickOnCanvas(coldPage); // the compact roof mesh

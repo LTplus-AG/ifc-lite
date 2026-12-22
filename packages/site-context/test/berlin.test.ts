@@ -7,7 +7,7 @@ import { createCrsEngine } from '@ifc-lite/geo';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as context from '../src/index.js';
 import { parseContextCatalog } from '../src/catalog/validate.js';
-import { BERLIN_DGM1_DATASET, BERLIN_LOD2_DATASET } from '../src/providers/berlin/catalog.js';
+import { BERLIN_DGM1_DATASET, BERLIN_LOD2_DATASET, berlinSource } from '../src/providers/berlin/catalog.js';
 import type { CityModelData } from '../src/city-model.js';
 
 const { berlinLod2Snapshot, fetchBerlinDgm1, fetchBerlinLod2 } = context;
@@ -166,6 +166,26 @@ describe('Berlin official city context', () => {
     const empty: CityModelData = { version: '1.0', metadata: { referenceSystem: compound }, complete: true, diagnostics: [], features: [] };
     const [layer] = (await berlinLod2Snapshot(result, () => empty)).layers;
     expect(layer.issues.map(issue => issue.message)).toEqual(result.coverage.reasons);
+  });
+
+  it('counts the remarks it leaves out together with those the decoder left out, and takes none from a refused page', async () => {
+    const result = { pages: [1, 2, 3].map(page => Uint8Array.of(page)), source: berlinSource(BERLIN_LOD2_DATASET, 'CityGML', {}),
+      coverage: { status: 'complete' as const, requestedExtent: bounds, receivedExtent: bounds, reasons: [] },
+      usage: { requests: 0, bytes: 0, tiles: 1, buildings: 2 } };
+    const entry = (code: string, object_id: string | null) => ({ code, object_id, message: 'open' });
+    const [layer] = (await berlinLod2Snapshot(result, ([page]) => ({
+      version: '1.0', metadata: { referenceSystem: page === 3 ? 'EPSG:4326' : compound }, complete: true, features: [],
+      diagnostics: [
+        ...Array.from({ length: 300 }, () => entry('surface_quantization_accepted', 'a')),
+        ...Array.from({ length: 700 }, (_, i) => entry('surface_refused', `page-${page}-${i}`)),
+        { ...entry('diagnostics_not_listed', null), count: 5 },
+      ],
+    }))).layers;
+    expect(layer.issues.filter(issue => issue.code === 'surface_refused')).toHaveLength(1000);
+    expect(layer.issues.slice(1000).map(({ code, count }) => [code, count])).toEqual([
+      ['surface_quantization_accepted', 600], ['diagnostics_not_listed', 410], ['berlin-lod2-gap', undefined],
+    ]);
+    expect(JSON.stringify(layer.issues)).not.toContain('page-3-');
   });
 
   it('preserves WCS half-metre centres, north/south row order and missing samples', async () => {

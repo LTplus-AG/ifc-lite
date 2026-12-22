@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ContextBounds } from '../../catalog/types.js';
-import { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from '../../city-model.js';
+import { contextSnapshotFromCityModel, decoderIssues, type CityModelData, type CityModelSource } from '../../city-model.js';
 import { jsonObject, spend } from '../../snapshot-validation-data.js';
 import { validateContextSnapshot } from '../../snapshot-validate.js';
 import { BERLIN_COMPOUND, BERLIN_LOD2_DATASET, LOD2_FEED, LOD2_ROOT, berlinSource } from './catalog.js';
@@ -18,6 +18,7 @@ const PAGE_BYTES = 2 * 1024 * 1024;
 const MAX_MEMBER = 2 * 1024 * 1024;
 const MAX_OBJECTS = 3000;
 const HALO = 150;
+const MAX_REMARKS = 1000;
 const START = '<core:cityObjectMember>';
 const END = '</core:cityObjectMember>';
 const CLOSE = '</core:CityModel>';
@@ -226,6 +227,7 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
   snapshot.layers.push(layer);
   const reasons = [...result.coverage.reasons];
   const decodedIds = new Set<string>();
+  const diagnostics: CityModelData['diagnostics'][] = [];
   let scalars = 0;
   let metadataRemaining = 1_750_000;
   for (const [index, page] of result.pages.entries()) {
@@ -242,10 +244,13 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
         break;
       }
       const imported = await contextSnapshotFromCityModel({
-        ...decoded, metadata, diagnostics: decoded.diagnostics.slice(0, 1000 - layer.issues.length),
+        ...decoded, metadata, diagnostics: [],
       }, horizontalSource);
       const loaded = imported.layers.find(entry => entry.kind === 'buildings');
-      if (!loaded) continue;
+      if (!loaded) {
+        diagnostics.push(decoded.diagnostics);
+        continue;
+      }
       const budget = { remaining: metadataRemaining };
       for (const [i, feature] of loaded.features.entries()) {
         // Persist display part ranges and coarse surface provenance. Per-surface decoder ledgers are transient.
@@ -261,6 +266,7 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
         layer.features.push(feature);
       }
       layer.issues.push(...loaded.issues);
+      diagnostics.push(decoded.diagnostics);
       if (!decoded.complete) reasons.push(`Berlin LoD2 decoder omitted geometry in page ${index + 1}.`);
     } catch (error) {
       reasons.push(`Berlin LoD2 page ${index + 1} omitted: ${berlinError(error)}`);
@@ -272,6 +278,8 @@ export async function berlinLod2Snapshot(result: BerlinLod2Result, parseCityGml:
     const [w, s, e, n] = result.coverage.requestedExtent;
     snapshot.frame.origin = [(w + e) / 2, (s + n) / 2, 0];
   }
+  // Counted over all pages.
+  layer.issues.push(...decoderIssues(diagnostics.flat(), MAX_REMARKS));
   // The panel lists issues, so every gap has to appear there too.
   layer.issues.push(...reasons.map(message => ({ code: 'berlin-lod2-gap', severity: 'warning' as const, message })));
   layer.complete = reasons.length === 0 && result.coverage.status === 'complete';

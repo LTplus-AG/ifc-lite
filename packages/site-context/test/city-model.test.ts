@@ -107,6 +107,16 @@ it('says what is too large for a GLB', async () => {
   await expect(context.encodeContextSnapshotGlb(snapshot)).rejects.toThrow('snapshot metadata (attributes, provenance, names and issues) exceeds validation work budget');
 }, 30_000);
 
+it('adds up the remarks that several files no longer list', async () => {
+  const raw = model();
+  const unlisted = (count: number) => ({ code: 'diagnostics_not_listed', object_id: null, message: `${count} more`, count });
+  raw.diagnostics = [{ code: 'surface_refused', object_id: 'building-1', message: 'open' }, unlisted(30), unlisted(12)];
+  const [layer] = (await context.contextSnapshotFromCityModel(raw, { id: 'source', name: 'local.json' })).layers;
+  expect(layer.issues.filter(issue => issue.code === 'diagnostics_not_listed')).toEqual([
+    { code: 'diagnostics_not_listed', severity: 'warning', message: '42 further decoder remarks are not listed.', count: 42 },
+  ]);
+});
+
 it.each(['EPSG:4326', 'EPSG:2263', 'EPSG:999999'])('refuses unadmitted coordinate frames without relabeling them: %s', async reference => {
   await expect(context.contextSnapshotFromCityModel(model(reference), { id: 'source', name: 'source.json' })).rejects.toThrow();
 });

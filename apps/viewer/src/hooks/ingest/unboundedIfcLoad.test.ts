@@ -11,6 +11,8 @@ import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef }
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { useViewerStore } from '@/store/index.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
+import type { UnboundedManifest } from '../../lib/unbounded/opfs-storage-host.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
 
@@ -375,19 +377,21 @@ async function makeWarmFixture(name: string, maxId = 1) {
   blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
   const blocks = blockIndex.finalize();
   const empty = { count: 0, fences: [] };
+  const manifest: UnboundedManifest = {
+    version: UNBOUNDED_MANIFEST_VERSION, geometryRevision: GEOMETRY_OUTPUT_REVISION,
+    fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
+    schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
+    knownRepMapIds: [], rtcZup: [0, 0, 0], needsShift: false,
+    boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], tileCount: 1,
+    totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+    preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
+    tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+      guid: { count: 0, fenceHi: [], fenceLo: [] } },
+    tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
+  };
   const warmPayload = {
     hit: true,
-    manifest: {
-      version: UNBOUNDED_MANIFEST_VERSION, fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
-      schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
-      knownRepMapIds: [], rtcZup: [0, 0, 0] as const, needsShift: false,
-      boundsMinYup: [0, 0, 0] as const, boundsMaxYup: [1, 1, 1] as const, tileCount: 1,
-      totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
-      preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
-      tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
-        guid: { count: 0, fenceHi: [], fenceLo: [] } },
-      tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
-    },
+    manifest,
     blocksBuf: serializeBlocksToBuffer(blocks),
     tilesMetaBuf: serializeTilesMeta([{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }]),
     spatialTreeBuf: serializeSpatialTree({ nodes: [] }),

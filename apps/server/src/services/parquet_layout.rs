@@ -20,13 +20,13 @@
 /// Serving a smaller payload is not worth silently drawing the wrong building.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 pub enum ParquetLayout {
-    /// `-parquet-v10`: one block of vertices per mesh row, no rotation columns.
+    /// `-parquet-v12`: one block of vertices per mesh row, no rotation columns.
     /// `v10` = `v8`'s schema with the meshes corrected by #14116, #14195, #14198 and the geometry
-    /// fixes released with them.
+    /// fixes released with them; `v12` = the same schema with the next round of geometry fixes.
     #[default]
     #[serde(rename = "flat")]
     Flat,
-    /// `-parquet-v11`: occurrences of one shape share a block of vertices,
+    /// `-parquet-v13`: occurrences of one shape share a block of vertices,
     /// placed by `world = origin + R * p` via the `rot0..rot8` columns. `v7` =
     /// `v6`'s schema plus a second, content-hash sharing stage
     /// (`ShapePlan::shared_shapes`, issue #5130): `v6` only ran the
@@ -34,7 +34,7 @@ pub enum ParquetLayout {
     /// not `IfcMappedItem`/`IfcRepresentationMap` occurrences (the common case
     /// on models with no instancing metadata at all) shared nothing and paid
     /// for nine all-identity `rot*` columns on every row for nothing. `v11` = `v9`'s schema with the
-    /// same corrected meshes as flat `v10`.
+    /// same corrected meshes as flat `v10`, `v13` with those of `v12`.
     #[serde(rename = "shared-shapes")]
     SharedShapes,
 }
@@ -53,8 +53,8 @@ impl ParquetLayout {
     /// The cache-key suffix naming this layout.
     pub(crate) fn cache_suffix(self) -> &'static str {
         match self {
-            Self::Flat => "parquet-v10",
-            Self::SharedShapes => "parquet-v11",
+            Self::Flat => "parquet-v12",
+            Self::SharedShapes => "parquet-v13",
         }
     }
 }

@@ -552,7 +552,10 @@ fn extrusion_local_transform_is_bit_identical_to_pre_refactor() {
         // inward. It is now the same solid swept back from the far cap: the
         // shear by -d then a translation by depth * d, from the same unit
         // components, so still bit for bit.
-        if let Some(m) = want.as_mut().filter(|m| m[(2, 2)] < 0.0 && m[(2, 3)] == 0.0) {
+        if let Some(m) = want
+            .as_mut()
+            .filter(|m| m[(2, 2)] < 0.0 && m[(2, 3)] == 0.0)
+        {
             for row in 0..3 {
                 m[(row, 3)] = depth * m[(row, 2)];
                 m[(row, 2)] = -m[(row, 2)];

@@ -762,7 +762,10 @@ fn gpu_extrusions_admit_every_outward_wound_extrusion_sense_12952() {
         for dz in [-0.8, 0.8, -1.0] {
             let (emitted, mesh) = extrusion_admission(profile, [0.; 2], 0., dz, 200., 0.);
             assert!(emitted, "ExtrudedDirection z={dz}");
-            assert!(crate::mesh_check::signed_volume(&mesh) > 0., "ExtrudedDirection z={dz}");
+            assert!(
+                crate::mesh_check::signed_volume(&mesh) > 0.,
+                "ExtrudedDirection z={dz}"
+            );
         }
     }
 }

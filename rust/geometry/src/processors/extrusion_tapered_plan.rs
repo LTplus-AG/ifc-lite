@@ -115,7 +115,9 @@ impl TaperedExtrusionPlan {
                 for (start, end) in start_regions.iter().zip(end_regions) {
                     // The loft's Z = 0 profile, then its Z = depth one.
                     let (swept_from, swept_to) = if downward { (end, start) } else { (start, end) };
-                    mesh.merge(&extrude_profile_lofted(swept_from, swept_to, *depth, transform)?);
+                    mesh.merge(&extrude_profile_lofted(
+                        swept_from, swept_to, *depth, transform,
+                    )?);
                 }
                 mesh
             }

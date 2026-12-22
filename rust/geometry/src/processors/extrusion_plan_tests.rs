@@ -259,7 +259,10 @@ fn oblique_downward_holed_plan_is_wound_outward() {
         .collect();
     assert!(!at_plane.is_empty());
     assert_eq!(at_plane.iter().copied().fold(f32::INFINITY, f32::min), 9.);
-    assert_eq!(at_plane.iter().copied().fold(f32::NEG_INFINITY, f32::max), 13.);
+    assert_eq!(
+        at_plane.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+        13.
+    );
 }
 
 /// Every non-degenerate sense of the axis gives a positive, closed solid of
@@ -310,6 +313,12 @@ fn upward_local_transform_is_still_the_plain_shear() {
     assert!(m.determinant() > 0.);
     let p0 = m.transform_point(&nalgebra::Point3::new(1., 2., 0.));
     let p1 = m.transform_point(&nalgebra::Point3::new(1., 2., 5.));
-    assert!((p0 - nalgebra::Point3::new(1., 5., -4.)).norm() < 1e-12, "{p0}");
-    assert!((p1 - nalgebra::Point3::new(1., 2., 0.)).norm() < 1e-12, "{p1}");
+    assert!(
+        (p0 - nalgebra::Point3::new(1., 5., -4.)).norm() < 1e-12,
+        "{p0}"
+    );
+    assert!(
+        (p1 - nalgebra::Point3::new(1., 2., 0.)).norm() < 1e-12,
+        "{p1}"
+    );
 }

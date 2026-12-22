@@ -124,11 +124,23 @@ fn downward_frustum_keeps_swept_area_at_the_profile_plane() {
         "#3=IFCDIRECTION((0.,0.,-1.));",
     );
     let mesh = lower(&source).unwrap().evaluate().unwrap();
-    let z: Vec<_> = mesh.positions.chunks_exact(3).map(|point| point[2]).collect();
+    let z: Vec<_> = mesh
+        .positions
+        .chunks_exact(3)
+        .map(|point| point[2])
+        .collect();
     assert_eq!(z.iter().copied().fold(f32::INFINITY, f32::min), 10.);
     assert_eq!(z.iter().copied().fold(f32::NEG_INFINITY, f32::max), 13.);
-    assert_eq!(half_width_at(&mesh, 13., 7.), 2., "SweptArea (4x4) at the plane");
-    assert_eq!(half_width_at(&mesh, 10., 7.), 1., "EndSweptArea (2x2) at the far end");
+    assert_eq!(
+        half_width_at(&mesh, 13., 7.),
+        2.,
+        "SweptArea (4x4) at the plane"
+    );
+    assert_eq!(
+        half_width_at(&mesh, 10., 7.),
+        1.,
+        "EndSweptArea (2x2) at the far end"
+    );
     let volume = crate::mesh_check::signed_volume(&mesh);
     assert!((volume - 28.).abs() < 1e-9, "outward winding: {volume}");
     assert!((volume - self::volume(&mesh)).abs() < 1e-9);
@@ -142,7 +154,10 @@ fn sheared_frustum_is_wound_outward_in_both_senses() {
     // height 3 * sqrt(3)/2; the far end moves 1.5 along X in both senses.
     let height = 3. * 0.866_025_403_784_438_6;
     let want = height / 3. * (16. + 4. + 8.);
-    for (ratios, far_z) in [("(0.5,0.,0.8660254037844386)", 13. + height), ("(0.5,0.,-0.8660254037844386)", 13. - height)] {
+    for (ratios, far_z) in [
+        ("(0.5,0.,0.8660254037844386)", 13. + height),
+        ("(0.5,0.,-0.8660254037844386)", 13. - height),
+    ] {
         let source = SOURCE.replace(
             "#3=IFCDIRECTION((0.,0.,1.));",
             &format!("#3=IFCDIRECTION({ratios});"),
@@ -151,8 +166,15 @@ fn sheared_frustum_is_wound_outward_in_both_senses() {
         let volume = crate::mesh_check::signed_volume(&mesh);
         assert!((volume - want).abs() < 1e-4, "{ratios}: {volume} != {want}");
         assert!(crate::mesh_check::is_watertight(&mesh), "{ratios}");
-        assert_eq!(half_width_at(&mesh, 13., 7.), 2., "{ratios}: SweptArea at the plane");
-        assert!((half_width_at(&mesh, far_z as f32, 8.5) - 1.).abs() < 1e-4, "{ratios}: EndSweptArea at the far end");
+        assert_eq!(
+            half_width_at(&mesh, 13., 7.),
+            2.,
+            "{ratios}: SweptArea at the plane"
+        );
+        assert!(
+            (half_width_at(&mesh, far_z as f32, 8.5) - 1.).abs() < 1e-4,
+            "{ratios}: EndSweptArea at the far end"
+        );
     }
 }
 
@@ -167,7 +189,14 @@ fn upward_frustum_transform_is_unchanged_bit_for_bit() {
             &format!("#3=IFCDIRECTION({ratios});"),
         );
         let plan = lower(&source).unwrap();
-        let TaperedExtrusionPlan::Regions { start_regions, end_regions, direction, depth, position } = &plan else {
+        let TaperedExtrusionPlan::Regions {
+            start_regions,
+            end_regions,
+            direction,
+            depth,
+            position,
+        } = &plan
+        else {
             panic!("regions")
         };
         let local = direction.normalize();
@@ -211,12 +240,15 @@ fn end_swept_area_budget_refusal_refuses_the_solid() {
         + &fan(13, 12);
     let error = lower(&source).unwrap_err();
     assert!(
-        error.to_string().contains("Composite profile exceeds 4096 regions"),
+        error
+            .to_string()
+            .contains("Composite profile exceeds 4096 regions"),
         "{error}"
     );
     // The same composite one level shallower (729 areas) is within budget:
     // it does not pair with the single start area, so it still falls back.
-    let source = SOURCE.replace("3.,#2)", "3.,#12)") + "\n" + &fan(10, 2) + &fan(11, 10) + &fan(12, 11);
+    let source =
+        SOURCE.replace("3.,#2)", "3.,#12)") + "\n" + &fan(10, 2) + &fan(11, 10) + &fan(12, 11);
     let plan = lower(&source).unwrap();
     let TaperedExtrusionPlan::Regions { end_regions, .. } = &plan else {
         panic!("regions")
@@ -240,9 +272,22 @@ fn both_ends_share_one_composite_budget() {
             + &areas(21, 2, count)
     };
     let error = lower(&source(2100)).unwrap_err();
-    assert!(error.to_string().contains("Composite profile exceeds 4096 regions"), "{error}");
-    let TaperedExtrusionPlan::Regions { start_regions, end_regions, .. } = lower(&source(2000)).unwrap() else {
+    assert!(
+        error
+            .to_string()
+            .contains("Composite profile exceeds 4096 regions"),
+        "{error}"
+    );
+    let TaperedExtrusionPlan::Regions {
+        start_regions,
+        end_regions,
+        ..
+    } = lower(&source(2000)).unwrap()
+    else {
         panic!("regions")
     };
-    assert_eq!((start_regions.len(), end_regions.map(|end| end.len())), (2000, Some(2000)));
+    assert_eq!(
+        (start_regions.len(), end_regions.map(|end| end.len())),
+        (2000, Some(2000))
+    );
 }

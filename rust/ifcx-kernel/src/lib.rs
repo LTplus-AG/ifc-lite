@@ -4,80 +4,116 @@
 
 //! The ifcx-param [`Kernel`] over ifc-lite geometry.
 //!
-//! `ifcx-param` evaluates a parametric definition to records and bakes them through a
-//! [`Kernel`]; this crate is the kernel ifc-lite brings. Callers pass [`IfcLiteKernel`] to
-//! `Evaluation::bake` and learn nothing about ifc-lite's profiles or meshes.
+//! `ifcx-param` evaluates a parametric definition to records and bakes them. It meshes a `block`,
+//! `extrude` or `revolve` itself, by the rules of its `spec/ops.md`, and asks a [`Kernel`] only
+//! for a `difference` or a `union`. This crate is the kernel ifc-lite brings: callers pass
+//! [`IfcLiteKernel`] to `Evaluation::bake` and learn nothing about ifc-lite's meshes.
 //!
-//! For `block` and `extrude` the spec fixes the mesh exactly (ifcx-param `spec/ops.md`,
-//! Solids) and the bake rejects any other, so the kernel returns the crate's rules mesh. ifc-lite
-//! still extrudes the outline first, and a solid it cannot build is rejected. An outline its
-//! profile's own frame placed comes with its cap triangulated, which is never clipped again, so
-//! ifc-lite does not extrude that one. Nothing here meters work, so no call is left pending.
+//! - **Coordinates** stay f64. They are snapped to 2^-20 m, less than a micrometre, so a point on
+//!   a whole micrometre comes back as itself once bake has rounded the result.
+//! - **Near faces**: a cutter's face, or a face of another operand of a union, that runs within
+//!   about 8 micrometres of a parallel one is taken to lie in its plane. From 32 m off the origin
+//!   on, that distance grows with the coordinates.
+//! - **Triangles** are the kernel's own. Flat faces are not merged again (provisional).
+//! - **Failures**: a spent work budget leaves the instance pending. An arrangement that does not
+//!   conform, and a result that is open or whose volume its operands rule out, are rejections.
 
-use ifc_lite_geometry::{ensure_cw, extrude_profile, Point2, Profile2D};
-use ifcx_param::kernel::{spec_mesh, Kernel, KernelFailure, Mesh, Outline};
+mod check;
+
+use std::collections::HashMap;
+
+use ifc_lite_geometry::kernel::arrangement::Tri;
+use ifc_lite_geometry::kernel::mesh_bridge::{subtract_solid, union_solids, SolidBooleanFailure};
+use ifcx_param::kernel::{Kernel, KernelFailure, Mesh};
+
+/// Kernel units per metre. The kernel's grid is 2^-16 of its unit; 16 makes that 2^-20 m. A power
+/// of two, so scaling there and back changes no digit.
+const UNITS_PER_METRE: f64 = 16.0;
 
 /// The ifc-lite [`Kernel`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct IfcLiteKernel;
 
 impl Kernel for IfcLiteKernel {
-    fn extrude(&mut self, outline: &Outline, levels: [f64; 2]) -> Result<Mesh, KernelFailure> {
-        if matches!(outline, Outline::PlacedPolygon { .. }) {
-            return spec_mesh(outline, levels);
-        }
-        let solid = extrude_profile(&profile(outline)?, levels[1] - levels[0], None)
-            .map_err(|e| KernelFailure::Rejected(format!("ifc-lite extrusion: {e}")))?;
-        if solid.indices.is_empty() {
-            return Err(KernelFailure::Rejected(
-                "ifc-lite extrusion gave no triangles".into(),
-            ));
-        }
-        spec_mesh(outline, levels)
+    fn difference(&mut self, first: &Mesh, others: &[Mesh]) -> Result<Mesh, KernelFailure> {
+        let host = to_kernel(first)?;
+        let cutters = all_to_kernel(others)?;
+        // The kernel does not intersect a cutter with another, so they become one solid first.
+        let united;
+        let cutter = match cutters.as_slice() {
+            [] => return Ok(first.clone()),
+            [one] => one,
+            many => {
+                united = union(many)?;
+                &united
+            }
+        };
+        let out = subtract_solid(&host, cutter).map_err(failure)?;
+        check::difference(&host, cutter, &out).map_err(rejected)?;
+        from_kernel(&out)
+    }
+
+    fn union(&mut self, operands: &[Mesh]) -> Result<Mesh, KernelFailure> {
+        from_kernel(&union(&all_to_kernel(operands)?)?)
     }
 }
 
-/// The outline as an ifc-lite profile: a hollow outline's inner ring becomes a clockwise hole.
-fn profile(outline: &Outline) -> Result<Profile2D, KernelFailure> {
-    let ring = |r: &[[f64; 2]]| {
-        r.iter()
-            .map(|&[u, v]| Point2::new(u, v))
-            .collect::<Vec<_>>()
+fn union(operands: &[Vec<Tri>]) -> Result<Vec<Tri>, KernelFailure> {
+    let out = union_solids(operands).map_err(failure)?;
+    check::union(operands, &out).map_err(rejected)?;
+    Ok(out)
+}
+
+fn failure(why: SolidBooleanFailure) -> KernelFailure {
+    match why {
+        SolidBooleanFailure::BudgetTripped => KernelFailure::Pending,
+        SolidBooleanFailure::Nonconforming => {
+            rejected("the faces could not be split along their intersections")
+        }
+    }
+}
+
+fn rejected(what: &str) -> KernelFailure {
+    KernelFailure::Rejected(format!("ifc-lite boolean: {what}"))
+}
+
+fn all_to_kernel(meshes: &[Mesh]) -> Result<Vec<Vec<Tri>>, KernelFailure> {
+    meshes.iter().map(to_kernel).collect()
+}
+
+/// The mesh's triangles in kernel units.
+fn to_kernel(mesh: &Mesh) -> Result<Vec<Tri>, KernelFailure> {
+    let corner = |i: u32| {
+        let point = mesh.points.get(i as usize)?;
+        Some(point.map(|v| v * UNITS_PER_METRE))
     };
-    Ok(match outline {
-        Outline::Polygon(r) | Outline::Circle { ring: r, .. } => Profile2D::new(ring(r)),
-        Outline::Hollow { outer, inner } => {
-            let mut p = Profile2D::new(ring(outer));
-            p.add_hole(ensure_cw(&ring(inner)));
-            p
-        }
-        other => {
-            return Err(KernelFailure::Rejected(format!(
-                "outline kind not supported: {other:?}"
-            )))
-        }
-    })
+    mesh.triangles
+        .iter()
+        .map(|&[a, b, c]| Some([corner(a)?, corner(b)?, corner(c)?]))
+        .collect::<Option<_>>()
+        .ok_or_else(|| rejected("a triangle of an operand has no such point"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ifc_lite_geometry::compute_signed_area;
-
-    /// The inner ring becomes one clockwise hole whichever way it winds.
-    #[test]
-    fn a_hollow_inner_ring_is_a_clockwise_hole() {
-        let outer = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        let ccw = vec![[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]];
-        let cw: Vec<_> = ccw.iter().rev().copied().collect();
-        for inner in [ccw, cw] {
-            let p = profile(&Outline::Hollow {
-                outer: outer.clone(),
-                inner,
-            })
-            .expect("a profile");
-            assert_eq!(p.holes.len(), 1);
-            assert!(compute_signed_area(&p.holes[0]) < 0.0);
+/// The triangles as an indexed mesh in metres: each point once, in the order the triangles name
+/// it. A triangle whose corners the f64 coordinates bring together has no area and is left out.
+fn from_kernel(tris: &[Tri]) -> Result<Mesh, KernelFailure> {
+    let mut mesh = Mesh::default();
+    let mut index: HashMap<[u64; 3], u32> = HashMap::new();
+    for tri in tris {
+        let mut corners = [0; 3];
+        for (corner, point) in corners.iter_mut().zip(tri) {
+            // `+ 0.0` writes -0 as 0, which is the same place.
+            let point = point.map(|v| v / UNITS_PER_METRE + 0.0);
+            let next = u32::try_from(mesh.points.len()).map_err(|_| rejected("too many points"))?;
+            *corner = *index.entry(point.map(f64::to_bits)).or_insert(next);
+            if *corner == next {
+                mesh.points.push(point);
+            }
+        }
+        let [a, b, c] = corners;
+        if a != b && b != c && c != a {
+            mesh.triangles.push(corners);
         }
     }
+    Ok(mesh)
 }

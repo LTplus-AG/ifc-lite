@@ -6,9 +6,10 @@
 //! baked, the pins every target must give, and the bake writer that turns them into
 //! `param-slice.ifcx`. Shared by path with the `bake_writer` example, so the two cannot drift.
 //!
-//! The pinned digests and node paths are the ones the ifcx-param 0.4.0 examples carry
-//! (`docs/examples/casement-in-wall.ifcx`, `catalog-products.ifcx`; unchanged since 0.2.0). The basin `Body` is pinned
-//! from the crate's own test instead: the example's `Body` predates the mesh rules.
+//! The pinned digests and node paths are the ones the ifcx-param 0.5.0 examples carry
+//! (`docs/examples/casement-in-wall.ifcx`, `catalog-products.ifcx`; unchanged since 0.2.0). The
+//! basin `Body` is pinned from the crate's own test instead: the example's `Body` predates the
+//! mesh rules.
 
 // tests/kernel.rs and examples/bake_writer.rs include this module by path and each uses part of it.
 #![allow(dead_code)]
@@ -22,7 +23,7 @@ use ifcx_param::jcs::{canonical_string, parse, Value};
 
 /// The evaluator name a derived record states (Annex C item 21). Moves with the `ifcx-param`
 /// pin in the root Cargo.toml, by hand, so a bump is an edit beside [`PARAM_SLICE_DIGEST`].
-pub const EVALUATOR: &str = "ifcx-param@0.4.0";
+pub const EVALUATOR: &str = "ifcx-param@0.5.0";
 
 /// The digest of [`write_slice`]'s bytes. A change to the bake, the writer or [`EVALUATOR`]
 /// moves it.
@@ -91,7 +92,7 @@ pub const BASIN: Instance = Instance {
     pins: &[
         (
             "Body",
-            "sha256-0597f039ab1085541a8a2601fd3862e3482bc38966443604e0cc6ba1eac7bcbb",
+            "sha256-88f0683f919260e0d30b67525fa15b034395d167619d6719a21b21b493c418f2",
             None,
         ),
         (
@@ -256,7 +257,7 @@ pub fn write_slice() -> String {
             data.push(node(
                 child.path.clone(),
                 vec![
-                    ("attributes", Value::Object(child.attributes.clone())),
+                    ("attributes", Value::Object(child.to_attributes())),
                     ("inherits", Value::Object(inherits)),
                 ],
             ));

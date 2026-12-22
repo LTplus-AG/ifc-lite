@@ -106,4 +106,11 @@ export function runIfcxParamSliceContracts(test, skip) {
     assert.equal(plain.status, 'ok', plain.message);
     assert.deepEqual(plain.children.map(child => child.name), ['Body']);
   });
+
+  test('#13035 a difference is baked by the ifc-lite kernel to the native pin', () => {
+    const plate = readFileSync(new URL('../../rust/ifcx-kernel/tests/fixtures/drilled-plate.json', import.meta.url), 'utf8');
+    const result = evaluateIfcxParamSlice(plate, '{}', ['Body']);
+    assert.equal(result.status, 'ok', result.message);
+    assert.equal(result.children[0].outputDigest, 'sha256-0000000000000000000000000000000000000000000000000000000000000001');
+  });
 }

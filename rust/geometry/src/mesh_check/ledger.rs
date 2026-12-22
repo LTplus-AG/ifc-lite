@@ -304,12 +304,8 @@ impl EdgeLedger {
 
     /// How often the edge is used `(a -> b, b -> a)`.
     pub(crate) fn directed_uses(&self, a: Key3, b: Key3) -> (u32, u32) {
-        if a < b {
-            self.uses.get(&(a, b)).copied().unwrap_or_default()
-        } else {
-            let (f, r) = self.uses.get(&(b, a)).copied().unwrap_or_default();
-            (r, f)
-        }
+        let (f, r) = self.uses.get(&(a.min(b), a.max(b))).copied().unwrap_or_default();
+        if a < b { (f, r) } else { (r, f) }
     }
 
     /// Edges with a net directed tally, oriented so the tally is positive.

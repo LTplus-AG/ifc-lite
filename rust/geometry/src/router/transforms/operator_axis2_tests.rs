@@ -429,9 +429,10 @@ fn axis2_builds_the_same_frame_at_every_scale_14257() {
     );
 }
 
-// In an axis-aligned frame Z × X has two exact zeros, so nothing in the tilt can
-// be rounding: the sign of the one ratio left decides, however small it is and at
-// ordinary magnitude too. An absolute 1e-6 dropped the mirrors below it.
+// In an axis-aligned frame Z × X has two exact zeros, so our own arithmetic adds no
+// rounding to the tilt: the sign of the one ratio left decides, however small it is
+// and at ordinary magnitude too, even where an exporter's rounding wrote it. An
+// absolute 1e-6 dropped the mirrors below it.
 #[test]
 fn a_tiny_tilt_in_an_axis_aligned_frame_is_a_mirror_14257() {
     for tilt in ["1.E-5", "1.E-7", "1.E-16", "1.E-300"] {
@@ -478,9 +479,9 @@ fn a_mirror_survives_beside_a_huge_ratio_14257() {
 }
 
 // An axis that loses a small ratio at unit length must not make an Axis2 along
-// it, or on the unmirrored side of it, look tilted to the mirrored side: Axis2
-// loses the ratio with it. Each row is a large ratio, the small one beside it in
-// that axis, and the small one in Axis2.
+// it, or on the unmirrored side of it, look tilted to the mirrored side. Each row
+// is a large ratio, the small one beside it in that axis, and the small one in
+// Axis2.
 #[test]
 fn an_axis2_along_an_axis_that_lost_a_ratio_is_no_mirror_14257() {
     for (large, axis_small, axis2_small) in [
@@ -589,5 +590,156 @@ fn ordinary_axis2_keeps_its_output_bits_14257() {
                 "{axis1} {axis2}: {m:?}"
             );
         }
+    }
+}
+
+// With an oblique Axis3 the small ratio an exporter leaves in Axis1 (cos 90° is
+// 6.1E-17) is rounded away while X and Z × X are computed, so an Axis2 equal to
+// Axis1 seemed to lie off it, at ordinary length. The axes as authored decide.
+#[test]
+fn an_axis2_equal_to_a_noisy_axis1_is_no_mirror_14257() {
+    let small = [
+        "6.123233995736766E-17",
+        "1.E-17",
+        "1.2246467991473532E-16",
+        "1.E-20",
+        "1.E-200",
+    ];
+    let mut rows = vec![
+        ("0.,6.123233995736766E-17,1.".to_string(), "1.,2.,3."),
+        ("1.,-1.E-17,0.".to_string(), "1.,1.,1."),
+        ("1.,-2.E-17,0.".to_string(), "1.,1.,1."),
+        ("1.E6,-1.E-12,0.".to_string(), "1.,1.,1."),
+        ("10.,-1.877527055812E-15,0.".to_string(), "-2.,3.,1."),
+        ("1.E12,-1.E-6,0.".to_string(), "1.,1.,1."),
+        ("1.E100,-1.,0.".to_string(), "1.,1.,1."),
+        // Longer than a square can hold, and with Axis3 as long.
+        ("1.E308,-1.E291,0.".to_string(), "1.,1.,1."),
+        ("1.E150,-1.E133,0.".to_string(), "1.E150,1.E150,1.E150"),
+    ];
+    for axis3 in [
+        "1.,1.,1.",
+        "1.,2.,3.",
+        "1.,1.,2.",
+        "0.3,-0.7,0.2",
+        "0.4,0.15,-0.34",
+        "3.,0.,-1.",
+        "$",
+    ] {
+        for ratio in small {
+            for (a, b) in [("", ""), ("", "-"), ("-", ""), ("-", "-")] {
+                rows.push((format!("1.,{a}{ratio},{b}{ratio}"), axis3));
+                rows.push((format!("{a}{ratio},1.,{b}{ratio}"), axis3));
+                rows.push((format!("{a}{ratio},{b}{ratio},1."), axis3));
+                rows.push((format!("1.,{a}{ratio},0."), axis3));
+                rows.push((format!("0.,{a}{ratio},1."), axis3));
+            }
+        }
+    }
+    let mut wrong = Vec::new();
+    for (axis1, axis3) in &rows {
+        let m = operator_with_axes(axis1, axis1, axis3);
+        assert_orthonormal(&m, axis1);
+        if (m.determinant() - 1.0).abs() > 1e-12 {
+            wrong.push((axis1, axis3));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} mirrored, first {:?}",
+        wrong.len(),
+        rows.len(),
+        wrong[0]
+    );
+}
+
+// Beside such an Axis1, the side of Axis2 is that of the small ratios together:
+// Axis3 · (Axis1 × Axis2) is +1E-21 for the first row and -1E-21 for the second.
+#[test]
+fn an_axis2_beside_a_noisy_axis1_takes_its_own_side_14257() {
+    for (axis2, det) in [("1.,-0.9E-20,0.", 1.0), ("1.,-1.1E-20,0.", -1.0)] {
+        let m = operator_with_axes("1.,-1.E-20,0.", axis2, "1.,1.,1.");
+        assert_orthonormal(&m, axis2);
+        assert!((m.determinant() - det).abs() < 1e-12, "{axis2}: {m:?}");
+    }
+}
+
+// The control for the first test: a real mirror beside the same small ratios stays
+// one, at every length, and the scales of a non-uniform operator have no part in it.
+#[test]
+fn a_mirror_beside_a_noisy_axis1_stays_a_mirror_14257() {
+    for (axis1, axis2, axis3) in [
+        ("1.,-1.E-17,0.", "0.,-1.,1.", "1.,1.,1."),
+        ("1.,-1.E-17,0.", "1.,-1.01,1.", "1.,1.,1."),
+        ("0.,6.123233995736766E-17,1.", "-2.,1.,0.", "1.,2.,3."),
+        ("1.E308,-1.E291,0.", "0.,-1.,1.", "1.,1.,1."),
+        ("1.,-1.E-17,0.", "0.,-1.,0.", "$"),
+        ("$", "0.,1.,-1.", "0.,-1.,-1."),
+    ] {
+        for k in [-300, -20, 0, 20, 300] {
+            let axis2 = times_ten_to(axis2, k);
+            let m = operator_with_axes(axis1, &axis2, axis3);
+            assert_orthonormal(&m, &axis2);
+            assert!(
+                (m.determinant() + 1.0).abs() < 1e-12,
+                "{axis1} | {axis2} | {axis3}: {m:?}"
+            );
+        }
+        // Subnormal ratios are exact too.
+        let axis2 = times_ten_to(axis2, -318);
+        let m = operator_with_axes(axis1, &axis2, axis3);
+        assert!(
+            (m.determinant() + 1.0).abs() < 1e-12,
+            "{axis1} | {axis2} | {axis3}: {m:?}"
+        );
+    }
+    for (axis2, det) in [("1.,-1.E-17,0.", 30.0), ("0.,-1.,1.", -30.0)] {
+        let content = format!(
+            "#1=IFCDIRECTION((1.,-1.E-17,0.));\n#2=IFCDIRECTION(({axis2}));\n#3=IFCDIRECTION((1.,1.,1.));\n\
+             #4=IFCCARTESIANPOINT((0.,0.,0.));\n\
+             #5=IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM(#1,#2,#4,2.,#3,3.,5.);\n"
+        );
+        let mut decoder = EntityDecoder::new(&content);
+        let entity = decoder.decode_by_id(5).unwrap();
+        let m =
+            parse_transformation_operator(&entity, &mut decoder).expect("operator should parse");
+        assert!(
+            (m.determinant() - det).abs() < 1e-9,
+            "{axis2}: det {}",
+            m.determinant()
+        );
+    }
+}
+
+// An Axis1 too short to be read, or parallel to Axis3, gives way to another axis,
+// and its ratios do not describe the frame. Only a tilt above 1e-6, as a length and
+// as a part of Axis2's largest ratio, chooses a side there. An equal Axis2 never does.
+#[test]
+fn an_axis2_beside_a_replaced_axis_14257() {
+    for (axis1, axis2, axis3, det) in [
+        ("1.E-10,-1.E-12,0.", "1.E-10,-1.E-12,0.", "$", 1.0),
+        ("-8.E-10,0.,1.", "-8.E-10,0.,1.", "$", 1.0),
+        ("-3.E1,2.E7,1.E19", "-3.E1,2.E7,1.E19", "$", 1.0),
+        ("3.E1,-2.E7,-1.E19", "3.E1,-2.E7,-1.E19", "$", 1.0),
+        ("-9.E30,-5.E9,-1.E300", "-9.E30,-5.E9,-1.E300", "$", 1.0),
+        ("9.E30,5.E9,-1.E300", "9.E30,5.E9,-1.E300", "$", 1.0),
+        ("0.,0.,1.", "1.E20,0.,1.E20", "$", 1.0),
+        ("0.,0.,1.", "-1.E20,0.,1.E20", "$", -1.0),
+        ("0.,1.E-10,0.", "0.,-1.,0.", "$", -1.0),
+        (
+            "-6.123233995736766E-17,0.,1.",
+            "-6.123233995736766E-17,0.,1.",
+            "0.,0.,1.",
+            1.0,
+        ),
+        ("1.,0.,0.", "1.,0.,-1.E-9", "0.,1.E-10,0.", 1.0),
+        ("1.,0.,0.", "0.,-1.,0.", "0.,1.E-10,0.", -1.0),
+    ] {
+        let m = operator_with_axes(axis1, axis2, axis3);
+        assert_orthonormal(&m, axis2);
+        assert!(
+            (m.determinant() - det).abs() < 1e-12,
+            "{axis1} | {axis2} | {axis3}: {m:?}"
+        );
     }
 }

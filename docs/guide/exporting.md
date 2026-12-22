@@ -981,12 +981,14 @@ apart, whatever the model's length unit; two equally near storeys match neither.
 
 By default, elevations overrule names in a building whose names are shifted: the
 later model has "Level 0" to "Level 2" where the first has "Level 1" to
-"Level 3". That is, a later storey without a namesake stands where the first
-model has a storey that another later storey, at another height, shares the name
-of, and elevations match at least as many storeys of the building as names do.
+"Level 3". That is, elevations match more storeys of the building than names do,
+and a storey without a namesake, in either model, stands where one is whose
+namesake is at another height. Where names match as many storeys as elevations,
+the names decide and the merge warns: names and elevations alone cannot tell a
+shifted name from another height zero.
 
 `stats.warnings` lists the storeys that joined one at another height: any
-difference for storeys of different names, more than 0.5 m for storeys of one
+difference from 1 mm for storeys of different names, more than 0.5 m for storeys of one
 name. `'by-name'` does not compare heights and does not warn.
 
 #### Dropping empty containers

@@ -12,11 +12,11 @@
 //!    storeys. An IFC4X3 facility counts as a building.
 //! 3. Names go first, for every storey, before any height is looked at. Where a
 //!    building repeats a name, the pairs closest in height go first.
-//!    Unless the names are shifted: a later storey without a namesake stands
-//!    where a storey is that a namesake at another height claims, and heights
-//!    place at least as many storeys of the building as names do ("Level 0" to
-//!    "Level 2" against "Level 1" to "Level 3"). There, a name only counts where
-//!    the heights do not contradict it.
+//!    Unless the names are shifted ("Level 0" to "Level 2" against "Level 1" to
+//!    "Level 3"): heights place more storeys of the building than names do, and
+//!    a storey without a namesake, in either model, stands where one is whose
+//!    namesake is at another height. There, a name only counts where the heights
+//!    do not contradict it. An even count keeps the names, and warns.
 //! 4. Of the rest, two storeys are one when each is the other's single nearest,
 //!    at most [`STOREY_TOLERANCE_METRES`] apart. "Nearest" looks at matched
 //!    storeys too, so a storey never falls through to the next floor. A tie
@@ -30,6 +30,8 @@ use super::spatial::StoreyMergeStrategy;
 const STOREY_TOLERANCE_METRES: f64 = 0.5;
 /// Heights this close are equal: unit conversion rounds the last digits.
 const HEIGHT_NOISE_METRES: f64 = 1e-6;
+/// The least difference a warning shows, since it gives heights to the millimetre.
+const SHOWN_METRES: f64 = 1e-3;
 
 /// One storey as the matcher compares it.
 pub(super) struct StoreyRow {
@@ -137,8 +139,10 @@ fn shifted_names(named: &[(f64, usize, usize)], standing: &[(usize, usize)], fir
         known().filter(|(gap, ..)| *gap > STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES).map(|&(_, i, j)| (i, j)).collect();
     let shifted = |building: Option<u32>| {
         let stands = || standing.iter().filter(|&&(_, j)| first[j].building == building);
-        let displaced = stands().any(|&(i, j)| joined.first_of[i].is_none() && clashing.iter().any(|clash| clash.1 == j));
-        displaced && stands().count() >= known().filter(|&&(_, _, j)| first[j].building == building).count()
+        let displaced = stands().any(|&(i, j)| clashing.iter().any(|&(a, b)| {
+            (b == j && joined.first_of[i].is_none()) || (a == i && !joined.taken.contains(&j))
+        }));
+        displaced && stands().count() > known().filter(|&&(_, _, j)| first[j].building == building).count()
     };
     clashing.iter().copied().filter(|&(_, j)| shifted(first[j].building)).collect()
 }
@@ -232,8 +236,8 @@ pub(super) fn match_storeys(
         let Some(b) = joined.first_of[i].map(|j| &first.rows[j]) else { continue };
         pairs.push((a.id, b.id));
         let gap = height_gap(a, b);
-        let allowed = if same_name(a, b) { STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES } else { HEIGHT_NOISE_METRES };
-        if strategy != StoreyMergeStrategy::ByName && !by_guid[i] && gap.is_finite() && gap > allowed {
+        let differs = if same_name(a, b) { !same_height(a, b) } else { gap >= SHOWN_METRES - HEIGHT_NOISE_METRES };
+        if strategy != StoreyMergeStrategy::ByName && !by_guid[i] && gap.is_finite() && differs {
             moved.push((a.id, format!("{} into {}", describe(a), describe(b))));
         }
     }

@@ -16,11 +16,11 @@
  *    storeys. An IFC4X3 facility counts as a building.
  * 3. Names go first, for every storey, before any height is looked at. Where a
  *    building repeats a name, the pairs closest in height go first.
- *    Unless the names are shifted: a later storey without a namesake stands
- *    where a storey is that a namesake at another height claims, and heights
- *    place at least as many storeys of the building as names do ("Level 0" to
- *    "Level 2" against "Level 1" to "Level 3"). There, a name only counts where
- *    the heights do not contradict it.
+ *    Unless the names are shifted ("Level 0" to "Level 2" against "Level 1" to
+ *    "Level 3"): heights place more storeys of the building than names do, and
+ *    a storey without a namesake, in either model, stands where one is whose
+ *    namesake is at another height. There, a name only counts where the heights
+ *    do not contradict it. An even count keeps the names, and warns.
  * 4. Of the rest, two storeys are one when each is the other's single nearest,
  *    at most {@link STOREY_TOLERANCE_METRES} apart. "Nearest" looks at matched
  *    storeys too, so a storey never falls through to the next floor. A tie
@@ -31,6 +31,8 @@
 const STOREY_TOLERANCE_METRES = 0.5;
 /** Heights this close are equal: unit conversion rounds the last digits. */
 const HEIGHT_NOISE_METRES = 1e-6;
+/** The least difference a warning shows, since it gives heights to the millimetre. */
+const SHOWN_METRES = 1e-3;
 
 /** One storey as the matcher compares it. */
 export interface StoreyRow {
@@ -107,15 +109,18 @@ interface NamePair { a: StoreyRow; b: StoreyRow; gap: number }
  * The name pairs to give up because their building's names are shifted (rule 3).
  * `standing` pairs every later storey with the first model's storey it stands at.
  */
-function shiftedNames(named: NamePair[], standing: Array<Omit<NamePair, 'gap'>>, matches: Map<number, number>): NamePair[] {
+function shiftedNames(
+  named: NamePair[], standing: Array<Omit<NamePair, 'gap'>>, matches: ReadonlyMap<number, number>, taken: ReadonlySet<number>,
+): NamePair[] {
   const known = named.filter(({ gap }) => gap !== Infinity);
   const clashing = known.filter(({ a, b }) => !sameHeight(a, b));
   return [...new Set(clashing.map(({ b }) => b.building))].flatMap(building => {
     const inBuilding = ({ b }: { b: StoreyRow }) => b.building === building;
     const clashes = clashing.filter(inBuilding);
     const stands = standing.filter(inBuilding);
-    const displaced = stands.some(({ a, b }) => !matches.has(a.id) && clashes.some(clash => clash.b === b));
-    return displaced && stands.length >= known.filter(inBuilding).length ? clashes : [];
+    const displaced = stands.some(({ a, b }) => clashes.some(clash =>
+      (clash.b === b && !matches.has(a.id)) || (clash.a === a && !taken.has(b.id))));
+    return displaced && stands.length > known.filter(inBuilding).length ? clashes : [];
   });
 }
 
@@ -188,7 +193,7 @@ export function matchStoreys(
         const b = byGuid.has(a.id) ? undefined : standsAt(a);
         return b && !takenByGuid.has(b.id) ? [{ a, b }] : [];
       });
-      for (const { a, b } of shiftedNames(named, standing, matches)) {
+      for (const { a, b } of shiftedNames(named, standing, matches, taken)) {
         matches.delete(a.id);
         taken.delete(b.id);
       }
@@ -208,7 +213,7 @@ export function matchStoreys(
   for (const a of mode === 'by-name' ? [] : later.rows) {
     const b = byGuid.has(a.id) ? undefined : firstById.get(matches.get(a.id) ?? -1);
     if (!b || heightGap(a, b) === Infinity) continue;
-    if (sameName(a, b) ? !sameHeight(a, b) : heightGap(a, b) > HEIGHT_NOISE_METRES) moved.set(a.id, `${describe(a)} into ${describe(b)}`);
+    if (sameName(a, b) ? !sameHeight(a, b) : heightGap(a, b) >= SHOWN_METRES - HEIGHT_NOISE_METRES) moved.set(a.id, `${describe(a)} into ${describe(b)}`);
   }
   return { matches, moved };
 }

@@ -208,8 +208,9 @@ fn scaled_ratios(ratios: [f64; 3], k: i32) -> String {
 // 2^400 so it is rescaled. Dividing it by its largest ratio rounded each ratio
 // on its own, by as much as the authored difference, and Y left the plane
 // perpendicular to X (X·Y = -0.7071, det -0.7071). The exact rescale builds the
-// frame the unscaled direction builds. That frame is Z × X: a tilt of two ULPs
-// is not a mirror at any magnitude (#14257).
+// frame the unscaled direction builds. That frame is Z × X: off this diagonal
+// Axis1 a tilt of two ULPs may be rounding, so it is not a mirror at any
+// magnitude. Off an axis-aligned Axis1 it is one (#14257, below).
 #[test]
 fn rescaled_axis2_ulps_off_a_diagonal_axis1_builds_the_unscaled_frame_14048() {
     // Parsed, not written as literals: the first is not its shortest form.
@@ -401,6 +402,46 @@ fn axis2_builds_the_same_frame_at_every_scale_14257() {
         wrong.len(),
         &wrong[..wrong.len().min(8)]
     );
+}
+
+// In an axis-aligned frame Z × X has two exact zeros, so nothing in the tilt can
+// be rounding: the sign of the one ratio left decides, however small it is and at
+// ordinary magnitude too. An absolute 1e-6 dropped the mirrors below it.
+#[test]
+fn a_tiny_tilt_in_an_axis_aligned_frame_is_a_mirror_14257() {
+    for tilt in ["1.E-5", "1.E-7", "1.E-16", "1.E-300"] {
+        for (sign, det) in [("-", -1.0), ("", 1.0)] {
+            for (axis1, axis2, axis3) in [
+                ("$", format!("1.,{sign}{tilt},0."), "$"),
+                ("1.,0.", format!("1.,{sign}{tilt}"), "$"),
+                ("0.,3.,0.", format!("0.,1.,{sign}{tilt}"), "2.,0.,0."),
+            ] {
+                let m = operator_with_axes(axis1, &axis2, axis3);
+                assert_orthonormal(&m, &axis2);
+                assert!(
+                    (m.determinant() - det).abs() < 1e-12,
+                    "{axis1} {axis2} {axis3}: det {}",
+                    m.determinant()
+                );
+            }
+        }
+    }
+}
+
+// Axis1 nearly parallel to Axis3 fixes X only to about 1e-8 off perpendicular.
+// Projecting off Z and then X carried that error into Y, enlarged by how close
+// Axis2 lies to X: Y leaned 0.4 degrees towards Z.
+#[test]
+fn a_mirrored_y_is_perpendicular_when_axis1_is_nearly_axis3_14257() {
+    for axis2 in ["-3.0002,-5.9999,5.", "-3.00002,-5.99999,5.", "0.,1.,0."] {
+        let m = operator_with_axes("1.,2.,3.00000001", axis2, "1.,2.,3.");
+        let [x, y, z] = [0, 1, 2].map(|c| Vector3::new(m[(0, c)], m[(1, c)], m[(2, c)]));
+        assert!(m.determinant() < 0.0, "{axis2}: a mirror: {m:?}");
+        for (dot, axis) in [(y.dot(&x), "X"), (y.dot(&z), "Z")] {
+            assert!(dot.abs() < 1e-12, "{axis2}: Y·{axis} is {dot}: {m:?}");
+        }
+        assert!((y.norm() - 1.0).abs() < 1e-12, "{axis2}: |Y| {}", y.norm());
+    }
 }
 
 // The control: an ordinary mirror keeps the bits of the plain projection, and a

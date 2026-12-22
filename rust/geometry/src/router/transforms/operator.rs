@@ -186,13 +186,15 @@ fn second_axis(
     if !mirror {
         return *cross_y;
     }
-    // A mirror. The projection keeps its frozen output bits where it is well
-    // conditioned; a short one is mostly rounding, so it takes the exact line.
+    // A mirror. The projection keeps its frozen output bits where it lies on that
+    // line. A short one is mostly rounding, and one made with an Axis1 nearly
+    // parallel to Axis3 leans out of it, so those take the line itself.
     let projected = raw - z_axis * raw.dot(z_axis);
     let projected = projected - x_axis * projected.dot(x_axis);
-    let length = projected.norm();
-    if length > tol::COARSE_DIRECTION_MIN_LEN * raw.norm().max(1.0) {
-        projected / length
+    let projected = projected / projected.norm();
+    // `<=`, so a projection of no length (NaN) takes the line too.
+    if (projected + cross_y).norm() <= tol::PARALLEL_EPS {
+        projected
     } else {
         -*cross_y
     }

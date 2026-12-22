@@ -167,6 +167,7 @@ export function specPosition(store: IfcDataStore): Metres {
 }
 
 function proxyId(store: IfcDataStore): number {
+  // @raw-entity-enumeration-ok the freshly parsed file has no edits yet; the test measures its one proxy
   const id = store.entityIndex.byType.get('IFCBUILDINGELEMENTPROXY')?.[0];
   assert.ok(id, 'the proxy is in the file');
   return id;

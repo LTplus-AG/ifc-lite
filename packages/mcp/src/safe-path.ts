@@ -26,21 +26,27 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, resolve, sep } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
+import { modelAllowed, type AuthScope } from './auth/scope.js';
 import type { LoadedModel, ServerConfig } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
 import { getLoadedSource } from './loaded-source.js';
 import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
+import { canonicalise, lstatIfPresent, statIfPresent, type PathMode } from './canonical-path.js';
+
+export type { PathMode };
 
 /**
  * The slice of the server context this module actually reads. Only
- * `filePath` is consulted on each listed model, so the registry is described
- * by that member alone — a real `ModelRegistry` satisfies it, and so does a
- * test double that need not fabricate a whole `LoadedModel`.
+ * `filePath` and `id` are consulted on each listed model, so the registry is
+ * described by those members alone — a real `ModelRegistry` satisfies it, and
+ * so does a test double that need not fabricate a whole `LoadedModel`.
  */
 export interface PathContext {
   config: Pick<ServerConfig, 'allowedPaths'>;
-  registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
+  registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'> & Partial<Pick<LoadedModel, 'id'>>> };
+  /** The caller's token. A refusal says nothing about a model it may not read; absent, every model may be named. */
+  scope?: AuthScope;
   /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
   signal?: AbortSignal;
   /** Roots fixed by `pinAllowedRoots`, used as they are in place of `config`: empty allows nothing. */
@@ -56,7 +62,7 @@ export interface PathContext {
  * everything; it never falls back to the default workspace roots.
  */
 export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
-  return { config: {}, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
+  return { config: {}, registry: ctx.registry, scope: ctx.scope, pinnedRoots: await buildAllowedRoots(ctx) };
 }
 
 /**
@@ -93,8 +99,6 @@ const SENSITIVE_HOME_ENTRIES = new Set([
   '.config',
 ]);
 
-export type PathMode = 'read' | 'write';
-
 /**
  * Validate and canonicalise a path supplied by an MCP tool caller.
  *
@@ -109,7 +113,7 @@ export async function resolveSafePath(
   ctx: PathContext,
   mode: PathMode,
 ): Promise<string> {
-  return (await resolveSafePathWithRoots(raw, ctx, mode)).canonical;
+  return (await resolveSafePathWithRoots(raw, ctx, mode, mode === 'write' ? `'${String(raw)}'` : null)).canonical;
 }
 
 /**
@@ -123,8 +127,9 @@ export async function prepareSafeWritePath(
   purpose: PathMode = 'write',
 ): Promise<SafeWritePlan> {
   // A read through the anchored helper (checkpoint load) never overwrites, so
-  // only writes run the loaded-model guard.
-  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write');
+  // only writes run the loaded-model guard. `raw` is resolved already, so it can
+  // be the target of a link the caller named: the refusal does not spell it.
+  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write' ? 'the output file' : null);
   const candidates = roots
     .filter((root) => isWithinRoot(canonical, root))
     .sort((a, b) => b.length - a.length);
@@ -199,11 +204,12 @@ async function closestExistingDirectory(start: string): Promise<string> {
   }
 }
 
+/** `output` is what a refusal to overwrite a loaded model calls the target; null skips that guard. */
 async function resolveSafePathWithRoots(
   raw: unknown,
   ctx: PathContext,
   mode: PathMode,
-  guardLoaded = mode === 'write',
+  output: string | null,
 ): Promise<{ canonical: string; roots: string[] }> {
   if (typeof raw !== 'string' || raw.length === 0) {
     throw new ToolExecutionError({
@@ -219,7 +225,7 @@ async function resolveSafePathWithRoots(
     const canonical = await canonicalise(requested, mode);
     rejectIfSensitiveHome(canonical);
     ensureWithinRoots(canonical, roots);
-    if (guardLoaded) await rejectLoadedModel(canonical, ctx);
+    if (output !== null) await rejectLoadedModel(canonical, ctx, output);
     return { canonical, roots };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -240,43 +246,45 @@ async function writePlan(path: string, anchor: string, fileRoot = false): Promis
   return fileRoot ? { ...plan, fileRoot } : plan;
 }
 
-/** Loaded sources are read-only even inside an explicitly allowed directory. */
-async function rejectLoadedModel(target: string, ctx: PathContext): Promise<void> {
+/**
+ * Loaded sources are read-only even inside an explicitly allowed directory.
+ * The refusal never spells the path of the model, which `output` may only link
+ * to, and mentions a model only when the token may read it.
+ */
+async function rejectLoadedModel(target: string, ctx: PathContext, output: string): Promise<void> {
   const targetStat = await statIfPresent(target);
-  for (const model of ctx.registry.list()) {
+  const readable = (model: { id?: string }) => !ctx.scope || modelAllowed(ctx.scope, model.id ?? '');
+  const models = ctx.registry.list();
+  // Readable models first: when one of them is a reason to refuse, it is the one given.
+  for (const model of [...models.filter(readable), ...models.filter((m) => !readable(m))]) {
     if (!model.filePath) continue;
+    const refusal = (reason: string) => new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: readable(model) ? reason : `Refusing to write to ${output}. Choose a different output file.`,
+    });
     const captured = getLoadedSource(model);
-    const source = captured?.path ?? await canonicalise(resolve(model.filePath), 'write');
-    const sourceStat = captured ?? (targetStat ? await statIfPresent(source) : undefined);
+    let source: string | undefined;
+    let sourceStat: { dev: bigint; ino: bigint } | undefined;
+    try {
+      source = captured?.path ?? await canonicalise(resolve(model.filePath), 'write');
+      sourceStat = captured ?? (targetStat ? await statIfPresent(source) : undefined);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EACCES' || code === 'EPERM') throw error; // reworded by resolveSafePathWithRoots
+      // Anything else spells the path of the model: refused below as one that cannot be verified.
+    }
+    if (source !== undefined && (target === source || (targetStat && sourceStat &&
+        targetStat.dev === sourceStat.dev && targetStat.ino === sourceStat.ino))) {
+      throw refusal(`Refusing to overwrite loaded model: ${output} is its source file. Choose a different output file.`);
+    }
     // Custom registries can supply a model without load-time provenance. If
-    // its source is missing, we cannot rule out a surviving hard link.
-    if (targetStat && !sourceStat) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Cannot verify loaded model '${model.filePath}'. Refusing to overwrite an existing file; restore or unload the missing model, or choose a new output path.`,
-      });
-    }
-    if (target === source || (targetStat && sourceStat &&
-        targetStat.dev === sourceStat.dev && targetStat.ino === sourceStat.ino)) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Refusing to overwrite loaded model '${model.filePath}'. Choose a different output file.`,
-      });
+    // its source is missing or unusable, we cannot rule out a surviving hard link.
+    if (source === undefined || (targetStat && !sourceStat)) {
+      const name = model.id ? `loaded model '${model.id}'` : 'loaded model';
+      throw refusal(`Cannot verify ${name}: its source file is not where it was loaded from. Refusing to overwrite ${output}; restore the file, unload the model, or choose a new output path.`);
     }
   }
 }
-
-/** Missing files have no identity; other filesystem failures must propagate. */
-async function entryIfPresent(path: string, follow: boolean) {
-  try {
-    return follow ? await stat(path, { bigint: true }) : await lstat(path, { bigint: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return undefined;
-  }
-}
-const statIfPresent = (path: string) => entryIfPresent(path, true);
-const lstatIfPresent = (path: string) => entryIfPresent(path, false);
 
 async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
   if (ctx.pinnedRoots) {
@@ -357,44 +365,5 @@ function rejectIfSensitiveHome(absolute: string): void {
       message: `Refusing to access '${absolute}': sensitive home entry '${first}'`,
       details: { reason: 'protected' },
     });
-  }
-}
-
-async function canonicalise(p: string, mode: PathMode): Promise<string> {
-  try {
-    return await realpath(p);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-  }
-  if (mode === 'read') {
-    throw new ToolExecutionError({
-      code: ToolErrorCode.INVALID_INPUT,
-      message: `Path '${p}' does not exist`,
-      details: { reason: 'missing' },
-    });
-  }
-  // Write target: walk up until we find an existing ancestor, realpath it,
-  // then reattach the missing tail. This catches symlinks anywhere along
-  // the existing portion of the path. We use basename() for each segment
-  // so the logic stays correct when an ancestor is the filesystem root
-  // (where slice-by-length arithmetic would be off by one).
-  let cursor = dirname(p);
-  const tail: string[] = [basename(p)];
-  while (true) {
-    try {
-      const real = await realpath(cursor);
-      return resolve(real, ...tail);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.INVALID_INPUT,
-        message: `Path '${p}' has no existing ancestor`,
-      });
-    }
-    tail.unshift(basename(cursor));
-    cursor = parent;
   }
 }

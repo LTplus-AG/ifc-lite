@@ -21,6 +21,14 @@ fn signed_xy(mesh: &Mesh, t: &[u32]) -> f64 {
     ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
 }
 
+/// Bounds with the mesh's own origin added. Local on purpose: `replay.mjs`
+/// builds `common.rs` at commits whose `Mesh` has no `origin`.
+fn placed_bounds(mesh: &ifc_lite_geometry::Mesh) -> ([f64; 3], [f64; 3]) {
+    let ((lo, hi), o) = (mesh.bounds(), mesh.origin);
+    let place = |p: [f32; 3]| std::array::from_fn(|axis| f64::from(p[axis]) + o[axis]);
+    (place([lo.x, lo.y, lo.z]), place([hi.x, hi.y, hi.z]))
+}
+
 proptest! {
     #![proptest_config(super::config())]
 
@@ -395,5 +403,111 @@ proptest! {
         let z1 = z0 + grade * len;
         prop_assert!((f64::from(lo.z) - (z0.min(z1) - r)).abs() <= 0.05, "lo.z={} vs {}", lo.z, z0.min(z1) - r);
         prop_assert!((f64::from(hi.z) - (z0.max(z1) + r)).abs() <= 0.05, "hi.z={} vs {}", hi.z, z0.max(z1) + r);
+    }
+
+    // #7745 (PROC-S2, PROC-S24): a revolved clamped B-spline curve honours
+    // IfcSweptSurface.Position and evaluates to its final control point at t_max
+    // instead of spiking to the origin.
+    #[test]
+    fn surface_of_revolution_honours_position_and_bspline_end(
+        r_min in 1u16..5,
+        bulge in 1u16..4,
+        height in 1u16..6,
+        (dx, dy, dz) in (-12i16..13, -12i16..13, -12i16..13),
+    ) {
+        let (r0, r1, h) = (f64::from(r_min), f64::from(r_min + bulge), f64::from(height));
+        let (dx, dy, dz) = (f64::from(dx), f64::from(dy), f64::from(dz));
+        let content = super::step_file(
+            "IFC4X3_ADD2",
+            &format!(
+                "#1=IFCADVANCEDBREP(#2);#2=IFCCLOSEDSHELL((#3));\n\
+                 #3=IFCADVANCEDFACE((#4),#10,.T.);#4=IFCFACEOUTERBOUND(#5,.T.);#5=IFCEDGELOOP(());\n\
+                 #10=IFCSURFACEOFREVOLUTION(#13,#25,#11);\n\
+                 #11=IFCAXIS1PLACEMENT(#12,#14);#12=IFCCARTESIANPOINT((0.,0.,0.));#14=IFCDIRECTION((0.,0.,1.));\n\
+                 #24=IFCCARTESIANPOINT(({dx:?},{dy:?},{dz:?}));#25=IFCAXIS2PLACEMENT3D(#24,$,$);\n\
+                 #13=IFCARBITRARYOPENPROFILEDEF(.CURVE.,$,#15);\n\
+                 #15=IFCBSPLINECURVEWITHKNOTS(3,(#16,#17,#18,#19),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n\
+                 #16=IFCCARTESIANPOINT(({r0:?},0.,0.));#17=IFCCARTESIANPOINT(({r1:?},0.,{z1:?}));\n\
+                 #18=IFCCARTESIANPOINT(({r1:?},0.,{z2:?}));#19=IFCCARTESIANPOINT(({r0:?},0.,{h:?}));\n\
+                 #20=IFCSHAPEREPRESENTATION($,'Body','AdvancedBrep',(#1));#21=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));\n\
+                 #22=IFCBUILDINGELEMENTPROXY('0000000000000000000027',$,$,$,$,$,#21,$,$);",
+                z1 = h * 0.3,
+                z2 = h * 0.7,
+            ),
+        );
+        let mut decoder = EntityDecoder::new(&content);
+        let product = decoder.decode_by_id(22).unwrap();
+        let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
+        let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert!(!mesh.is_empty());
+        for p in mesh.positions.chunks_exact(3) {
+            let radial = (f64::from(p[0]) - dx).hypot(f64::from(p[1]) - dy);
+            prop_assert!(radial >= r0 - 0.02, "revolved B-spline vertex spiked toward axis: radial={radial} < {r0}");
+        }
+        let (lo, hi) = mesh.bounds();
+        let cx = (f64::from(lo.x) + f64::from(hi.x)) * 0.5;
+        let cy = (f64::from(lo.y) + f64::from(hi.y)) * 0.5;
+        prop_assert!((cx - dx).abs() <= 0.05 && (cy - dy).abs() <= 0.05, "Position offset lost: center=({cx},{cy}) vs ({dx},{dy})");
+        prop_assert!((f64::from(lo.z) - dz).abs() <= 0.05 && (f64::from(hi.z) - (dz + h)).abs() <= 0.05, "z bounds [{}, {}] vs [{dz}, {}]", lo.z, hi.z, dz + h);
+    }
+
+    // #7735 (ROUTER-27): raw national-grid geometry inside an IfcRepresentationMap
+    // rebases in f64 before f32 narrowing so millimetre features do not collapse.
+    #[test]
+    fn mapped_source_rebases_national_grid_geometry_before_narrowing(
+        rtc_x_km in 2000u32..5000,
+        rtc_y_km in 1000u32..4000,
+        dx_mm in 10u16..40,
+        dy_mm in 10u16..40,
+        dz_mm in 10u16..40,
+        shape in 0u8..3,
+    ) {
+        let (rx, ry) = (f64::from(rtc_x_km) * 1000.0, f64::from(rtc_y_km) * 1000.0);
+        let (dx, dy, dz) = (f64::from(dx_mm) * 0.001, f64::from(dy_mm) * 0.001, f64::from(dz_mm) * 0.001);
+        let corners = [
+            [0.4, 0.3, 0.2], [0.4 + dx, 0.3, 0.2], [0.4 + dx, 0.3 + dy, 0.2], [0.4, 0.3 + dy, 0.2],
+            [0.4, 0.3, 0.2 + dz], [0.4 + dx, 0.3, 0.2 + dz], [0.4 + dx, 0.3 + dy, 0.2 + dz], [0.4, 0.3 + dy, 0.2 + dz],
+        ];
+        let faces = [[4, 3, 2, 1], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]];
+        let mut records = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCLOCALPLACEMENT($,#2);\n".to_string();
+        for (i, p) in corners.iter().enumerate() {
+            writeln!(records, "#{}=IFCCARTESIANPOINT(({:.6},{:.6},{:.6}));", 10 + i, rx + p[0], ry + p[1], p[2]).unwrap();
+        }
+        for (i, f) in faces.iter().enumerate() {
+            let refs = f.iter().map(|v| format!("#{}", 9 + v)).collect::<Vec<_>>().join(",");
+            let idx = f.map(|v| v.to_string()).join(",");
+            writeln!(records, "#{a}=IFCPOLYLOOP(({refs}));#{b}=IFCFACEOUTERBOUND(#{a},.T.);#{c}=IFCFACE((#{b}));#{d}=IFCINDEXEDPOLYGONALFACE(({idx}));",
+                a = 200 + i, b = 300 + i, c = 400 + i, d = 100 + i).unwrap();
+        }
+        let coords = corners.iter().map(|p| format!("({:.6},{:.6},{:.6})", rx + p[0], ry + p[1], p[2])).collect::<Vec<_>>().join(",");
+        let tris = faces.iter().flat_map(|f| [(f[0], f[1], f[2]), (f[0], f[2], f[3])])
+            .map(|(a, b, c)| format!("({a},{b},{c})")).collect::<Vec<_>>().join(",");
+        let (item, rep_type) = match shape {
+            0 => (format!("IFCTRIANGULATEDFACESET(#700,$,.T.,({tris}),$)"), "Tessellation"),
+            1 => ("IFCPOLYGONALFACESET(#700,.T.,(#100,#101,#102,#103,#104,#105),$)".into(), "Tessellation"),
+            _ => ("IFCFACETEDBREP(#800)".into(), "Brep"),
+        };
+        write!(
+            records,
+            "#700=IFCCARTESIANPOINTLIST3D(({coords}),$);#800=IFCCLOSEDSHELL((#400,#401,#402,#403,#404,#405));#900={item};\n\
+             #1000=IFCSHAPEREPRESENTATION($,'Body','{rep_type}',(#900));#1003=IFCREPRESENTATIONMAP(#2,#1000);\n\
+             #1004=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);#1005=IFCMAPPEDITEM(#1003,#1004);\n\
+             #1006=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#1005));\n\
+             #1001=IFCPRODUCTDEFINITIONSHAPE($,$,(#1006));\n\
+             #1002=IFCBUILDINGELEMENTPROXY('0000000000000000000028',$,'Box',$,$,#3,#1001,$,$);",
+        ).unwrap();
+        let content = super::step_file("IFC4", &records);
+        let mut decoder = EntityDecoder::new(&content);
+        let product = decoder.decode_by_id(1002).unwrap();
+        let router = GeometryRouter::with_scale_and_rtc(1.0, (rx, ry, 0.0));
+        let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert!(!mesh.is_empty());
+        let (lo, hi) = placed_bounds(&mesh);
+        for (axis, size) in [dx, dy, dz].into_iter().enumerate() {
+            let start = corners[0][axis];
+            prop_assert!((lo[axis] - start).abs() <= 1.0e-4, "axis {axis} starts at {} not {start}", lo[axis]);
+            prop_assert!((hi[axis] - lo[axis] - size).abs() <= 1.0e-4, "axis {axis} spans {} not {size}", hi[axis] - lo[axis]);
+        }
+        prop_assert!((mesh_volume(&mesh) - dx * dy * dz).abs() <= 1.0e-7, "vol {} vs {}", mesh_volume(&mesh), dx * dy * dz);
     }
 }

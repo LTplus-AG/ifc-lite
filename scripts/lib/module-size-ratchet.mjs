@@ -69,9 +69,12 @@ export function isExempt(rel) {
  * An allowlist that parses to ZERO rows throws too. Every gate in this repo
  * that shipped exiting 0 having verified nothing did it by treating "no input"
  * as "no problem"; an allowlist file that got truncated, renamed, or written
- * as pure comments must be loud, not green.
+ * as pure comments must be loud, not green. Only the TypeScript
+ * list passes `allowEmpty`: it may become empty, and `check-module-size.mjs`
+ * walks the whole tree, so a truncated list still fails on the first oversized
+ * file.
  */
-export function parseAllowlist(text, label = 'allowlist') {
+export function parseAllowlist(text, label = 'allowlist', { allowEmpty = false } = {}) {
   if (typeof text !== 'string' || text.trim() === '') {
     throw new Error(`${label}: empty or unreadable`);
   }
@@ -91,7 +94,7 @@ export function parseAllowlist(text, label = 'allowlist') {
     }
     map.set(path, budget);
   }
-  if (map.size === 0) throw new Error(`${label}: parsed 0 rows`);
+  if (map.size === 0 && !allowEmpty) throw new Error(`${label}: parsed 0 rows`);
   return map;
 }
 
@@ -346,7 +349,8 @@ export function planUpdate(files, allowlist, changed = null) {
  */
 export function renderAllowlist(existingText, map) {
   const header = [];
-  for (const raw of String(existingText).split('\n')) {
+  // Without the final newline, a list with no rows does not gain a blank line per run.
+  for (const raw of String(existingText).replace(/\n$/, '').split('\n')) {
     const line = raw.trim();
     if (line === '' || line.startsWith('#')) header.push(raw);
     else break;

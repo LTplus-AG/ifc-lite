@@ -1,0 +1,380 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The official area sources behind the worldwide panel, one layer per request: IGN (France),
+ * Berlin buildings and ground, Helsinki ground and England ground. Only the network is replaced; the source
+ * readers and the WASM decoder are the real ones, and the French and Finnish answers are
+ * recorded ones.
+ */
+
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { crc32, deflateRawSync } from 'node:zlib';
+import { encodeContextSnapshotGlb, type ContextSnapshot } from '@ifc-lite/site-context';
+import { IfcAPI, initSync } from '@ifc-lite/wasm';
+import { decodeRegionalArea } from './regionalAreaDecode';
+import { REGIONAL_AREA_PROVIDERS, type RegionalAreaProvider, type RegionalAreaRequest } from './regionalContextClient';
+
+const wasmPath = fileURLToPath(new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
+const skip = existsSync(wasmPath) ? false : 'Run pnpm build to supply the real WASM engine.';
+if (!skip) initSync({ module: readFileSync(wasmPath) });
+
+type Bounds = RegionalAreaRequest['bounds'];
+const recorded = (name: string) =>
+  Uint8Array.from(readFileSync(new URL(`../../../../../packages/site-context/test/fixtures/${name}`, import.meta.url)));
+
+/** Answer every request with `reply`, and count the requests and the freed decoder handles. */
+function serve(t: TestContext, reply: (url: URL) => Response) {
+  const requested: URL[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = new URL(String(input));
+    requested.push(url);
+    return reply(url);
+  });
+  return { requested, freed: t.mock.method(IfcAPI.prototype, 'free').mock };
+}
+
+const triangles = (layer: ContextSnapshot['layers'][number]) =>
+  layer.features.reduce((sum, feature) => sum + (feature.mesh?.indices.length ?? 0) / 3, 0);
+
+/** Every vertex the layer's triangles use, in source coordinates. */
+function drawnPoints(layer: ContextSnapshot['layers'][number]): number[][] {
+  return layer.features.flatMap(({ mesh, origin }) => mesh
+    ? [...new Set(mesh.indices)].map(index => origin.map((value, axis) => value + mesh.positions[index * 3 + axis]))
+    : []);
+}
+const rounded = (points: number[][]) => points.map(point => point.map(value => value.toFixed(2)).join(',')).sort();
+const range = (points: number[][], axis: number) => [Math.min(...points.map(p => p[axis])), Math.max(...points.map(p => p[axis]))];
+
+/** What the worker does next with a snapshot: it must be a file the loader can read. */
+const assertEncodes = async (snapshot: ContextSnapshot) => assert.ok((await encodeContextSnapshotGlb(snapshot)).byteLength > 0);
+
+// ---- IGN, France -----------------------------------------------------------
+
+const PARIS: Bounds = [653_080, 6_861_880, 653_340, 6_862_140];
+const ignTerrain = (data = recorded('france-paris/terrain.bil')) =>
+  new Response(data, { headers: { 'Content-Type': 'image/x-bil;bits=32' } });
+
+test('IGN buildings load at their Lambert-93 positions, and say which ones have no height', async t => {
+  const { requested, freed } = serve(t, () =>
+    new Response(recorded('france-paris/buildings.json'), { headers: { 'Content-Type': 'application/json' } }));
+  const snapshot = await decodeRegionalArea({ provider: 'ign-france', layer: 'buildings', bounds: PARIS });
+
+  assert.deepEqual(requested.map(url => url.pathname), ['/wfs/ows'], 'the ground is not asked for');
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:2154', 'EPSG:5720']);
+  assert.deepEqual(snapshot.layers.map(layer => layer.kind), ['buildings']);
+  const [layer] = snapshot.layers;
+  assert.equal(layer.features.length, 200);
+  assert.equal(layer.features.filter(feature => !feature.mesh).length, 4);
+  // Whole footprints are kept, so a building may reach past the 130 m half-width.
+  for (const { origin } of layer.features) {
+    assert.ok(Math.abs(origin[0] - 653_210) < 200 && Math.abs(origin[1] - 6_862_010) < 200, `${origin} is at the site`);
+  }
+  assert.equal(layer.complete, false);
+  assert.equal(layer.coverage.status, 'partial');
+  assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-buildings-missing-height', 4]]);
+  assert.equal(freed.callCount(), 0, 'this source needs no WASM decoder');
+  await assertEncodes(snapshot);
+});
+
+test('IGN ground covers the requested area', async t => {
+  const { requested } = serve(t, () => ignTerrain());
+  const snapshot = await decodeRegionalArea({ provider: 'ign-france', layer: 'terrain', bounds: PARIS });
+
+  assert.equal(requested.length, 1);
+  assert.deepEqual(snapshot.layers.map(layer => layer.kind), ['terrain']);
+  const [layer] = snapshot.layers;
+  assert.equal(triangles(layer), 130 * 130 * 2);
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[PARIS[0], PARIS[2]], [PARIS[1], PARIS[3]]]);
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.coverage, { status: 'complete', requestedExtent: PARIS, receivedExtent: PARIS, reasons: [] });
+  await assertEncodes(snapshot);
+});
+
+test('IGN ground leaves out the cells next to a missing sample', async t => {
+  const data = recorded('france-paris/terrain.bil');
+  new DataView(data.buffer).setFloat32(0, -99_999, true);
+  serve(t, () => ignTerrain(data));
+  // Another area: a complete answer for the first one is kept for the session.
+  const bounds: Bounds = [653_180, 6_861_980, 653_440, 6_862_240];
+  const snapshot = await decodeRegionalArea({ provider: 'ign-france', layer: 'terrain', bounds });
+
+  const [layer] = snapshot.layers;
+  assert.equal(triangles(layer), 130 * 130 * 2 - 2);
+  assert.ok(!drawnPoints(layer).some(([e, n]) => e === bounds[0] && n === bounds[3]), 'nothing is drawn at the missing sample');
+  assert.equal(layer.complete, false);
+  assert.equal(layer.coverage.status, 'partial');
+  assert.deepEqual(layer.issues.map(issue => [issue.code, issue.count]), [['ign-terrain-nodata', 1]]);
+  await assertEncodes(snapshot);
+});
+
+// ---- Berlin ----------------------------------------------------------------
+
+const BERLIN: Bounds = [391_844, 5_819_714, 391_846, 5_819_716];
+
+/** The two-by-two metre coverage the ground service returns: rows from north to south. */
+const berlinGround = (rows: string) => new Response(`Grid bounds: GeneralBounds[(391844.0, 5819714.0), (391846.0, 5819716.0)]
+Grid CRS: PROJCS["ETRS89 / UTM zone 33N", AUTHORITY["EPSG","25833"]]
+Grid range: GridEnvelope2D[0..1, 0..1]
+Grid to world: PARAM_MT["Affine",
+  PARAMETER["num_row", 3],
+  PARAMETER["num_col", 3],
+  PARAMETER["elt_0_2", 391844.5],
+  PARAMETER["elt_1_1", -1.0],
+  PARAMETER["elt_1_2", 5819715.5]]
+Contents:
+Band 0:
+${rows}
+`);
+
+test('Berlin ground keeps the sample centres and heights', { skip }, async t => {
+  const { requested, freed } = serve(t, () => berlinGround('35.1 35.2\n35.3 35.4'));
+  const snapshot = await decodeRegionalArea({ provider: 'berlin-dgm1', layer: 'terrain', bounds: BERLIN });
+
+  assert.equal(requested.length, 1);
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:25833', 'EPSG:7837']);
+  assert.deepEqual(snapshot.layers.map(layer => layer.kind), ['terrain']);
+  const [layer] = snapshot.layers;
+  assert.deepEqual(rounded(drawnPoints(layer)), [
+    '391844.50,5819714.50,35.30', '391844.50,5819715.50,35.10',
+    '391845.50,5819714.50,35.40', '391845.50,5819715.50,35.20',
+  ]);
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.coverage, { status: 'complete', requestedExtent: BERLIN, receivedExtent: BERLIN, reasons: [] });
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+test('Berlin ground outside the city raster is a gap, not a height of zero', { skip }, async t => {
+  const { freed } = serve(t, () => berlinGround('35.1 35.2\n0.0 35.4'));
+  const snapshot = await decodeRegionalArea({ provider: 'berlin-dgm1', layer: 'terrain', bounds: BERLIN });
+
+  const [layer] = snapshot.layers;
+  assert.deepEqual(rounded(drawnPoints(layer)),
+    ['391844.50,5819715.50,35.10', '391845.50,5819714.50,35.40', '391845.50,5819715.50,35.20']);
+  assert.equal(layer.complete, false);
+  assert.equal(layer.coverage.status, 'partial');
+  assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && /1 missing samples/.test(issue.message)));
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+const BERLIN_CRS = 'urn:adv:crs:ETRS89_UTM33*DE_DHHN2016_NH';
+
+/** A city tile holding one building with a flat 2 x 2 m roof at 40 m. */
+const berlinCity = (id: string) => `<core:CityModel xmlns:core="http://www.opengis.net/citygml/1.0" xmlns:bldg="http://www.opengis.net/citygml/building/1.0" xmlns:gml="http://www.opengis.net/gml">
+  <gml:boundedBy><gml:Envelope srsName="${BERLIN_CRS}" srsDimension="3"/></gml:boundedBy><core:cityObjectMember><bldg:Building gml:id="${id}"><bldg:boundedBy><bldg:RoofSurface><bldg:lod2MultiSurface><gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList srsDimension="3">391844 5819714 40 391846 5819714 40 391846 5819716 40 391844 5819716 40 391844 5819714 40</gml:posList></gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface></bldg:lod2MultiSurface></bldg:RoofSurface></bldg:boundedBy></bldg:Building></core:cityObjectMember></core:CityModel>`;
+
+/** The one-file deflated ZIP the Berlin download service writes. */
+function zip(name: string, text: string): Uint8Array<ArrayBuffer> {
+  const bytes = Buffer.from(text);
+  const compressed = deflateRawSync(bytes);
+  const start = Buffer.alloc(30);
+  const directory = Buffer.alloc(46);
+  const end = Buffer.alloc(22);
+  for (const [record, offset] of [[start, 0], [directory, 2]] as const) {
+    record.writeUInt16LE(20, offset + 4);
+    record.writeUInt16LE(8, offset + 8);
+    record.writeUInt32LE(crc32(bytes), offset + 14);
+    record.writeUInt32LE(compressed.length, offset + 18);
+    record.writeUInt32LE(bytes.length, offset + 22);
+    record.writeUInt16LE(name.length, offset + 26);
+  }
+  start.writeUInt32LE(0x04034b50);
+  directory.writeUInt32LE(0x02014b50);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(directory.length + name.length, 12);
+  end.writeUInt32LE(start.length + name.length + compressed.length, 16);
+  return Uint8Array.from(Buffer.concat([start, Buffer.from(name), compressed, directory, Buffer.from(name), end]));
+}
+
+const berlinTiles = (url: URL) => url.pathname.endsWith('/0.atom')
+  ? new Response('<link href="https://gdi.berlin.de/data/a_lod2/atom/LoD2_391_5819.zip" rel="section"/>')
+  : new Response(zip('LoD2_33_391_5819_1_BE.xml', berlinCity('DEBE1')));
+
+test('Berlin buildings keep their id and surveyed roof position', { skip }, async t => {
+  const { requested, freed } = serve(t, berlinTiles);
+  const snapshot = await decodeRegionalArea({ provider: 'berlin-lod2', layer: 'buildings', bounds: BERLIN });
+
+  assert.deepEqual(requested.map(url => url.pathname), ['/data/a_lod2/atom/0.atom', '/data/a_lod2/atom/LoD2_391_5819.zip']);
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:25833', 'EPSG:7837']);
+  assert.deepEqual(snapshot.layers.map(layer => layer.kind), ['buildings']);
+  const [layer] = snapshot.layers;
+  assert.deepEqual(layer.features.map(feature => feature.id), ['DEBE1']);
+  assert.deepEqual([...new Set(rounded(drawnPoints(layer)))], [
+    '391844.00,5819714.00,40.00', '391844.00,5819716.00,40.00',
+    '391846.00,5819714.00,40.00', '391846.00,5819716.00,40.00',
+  ]);
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.coverage, { status: 'complete', requestedExtent: BERLIN, receivedExtent: BERLIN, reasons: [] });
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+test('a Berlin tile the decoder cannot read is reported, and the decoder handle is freed', { skip }, async t => {
+  const { freed } = serve(t, berlinTiles);
+  t.mock.method(IfcAPI.prototype, 'parseCityGmlBytes', () => { throw new Error('unreadable tile'); });
+  const snapshot = await decodeRegionalArea({ provider: 'berlin-lod2', layer: 'buildings', bounds: BERLIN });
+
+  const [layer] = snapshot.layers;
+  assert.equal(layer.features.length, 0);
+  assert.equal(layer.coverage.status, 'partial');
+  assert.match(layer.coverage.reasons.join(' '), /unreadable tile/);
+  assert.ok(layer.issues.some(issue => issue.code === 'berlin-lod2-gap' && /unreadable tile/.test(issue.message)));
+  assert.equal(freed.callCount(), 1);
+});
+
+// ---- Helsinki --------------------------------------------------------------
+
+const HELSINKI: Bounds = [25_499_164, 6_670_225, 25_499_169, 6_670_230];
+
+/** The recorded five-by-five crop, with the first `missingRows` rows marked as having no height. */
+function helsinkiGround(missingRows = 0): Response {
+  const data = recorded('helsinki-suomenlinna.tif');
+  const view = new DataView(data.buffer);
+  // One 16 x 16 tile of big-endian floats at byte 405.
+  for (let row = 0; row < missingRows; row++) {
+    for (let col = 0; col < 5; col++) view.setFloat32(405 + 4 * (row * 16 + col), -32_767);
+  }
+  return new Response(data, { headers: { 'Content-Type': 'image/tiff' } });
+}
+
+test('Helsinki ground is drawn on the metre grid around the requested area', { skip }, async t => {
+  const { requested, freed } = serve(t, () => helsinkiGround());
+  const snapshot = await decodeRegionalArea({ provider: 'helsinki', layer: 'terrain', bounds: HELSINKI });
+
+  assert.equal(requested.length, 1);
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:3879', 'EPSG:3900']);
+  assert.deepEqual(snapshot.sources.map(source => [source.providerId, source.datasetId]), [['helsinki', 'elevation-model']]);
+  const [layer] = snapshot.layers;
+  assert.equal(triangles(layer), 4 * 4 * 2);
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[25_499_164.5, 25_499_168.5], [6_670_225.5, 6_670_229.5]]);
+  assert.equal(layer.complete, true);
+  assert.equal(layer.coverage.status, 'complete');
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+/** Answers any request with sloping ground, in the encoding of the recorded crop: its header, then one tile of heights. */
+function helsinkiSlope({ searchParams }: URL): Response {
+  const [width, height] = ['width', 'height'].map(name => Number(searchParams.get(name)));
+  const [west, south, east, north] = (searchParams.get('bbox') ?? '').split(',').map(Number);
+  const heights = 405, data = new Uint8Array(heights + width * height * 4), view = new DataView(data.buffer);
+  data.set(recorded('helsinki-suomenlinna.tif').subarray(0, heights));
+  // Image width and height, then tile width and height.
+  for (const tag of [18, 126]) view.setUint16(tag, width);
+  for (const tag of [30, 138]) view.setUint16(tag, height);
+  view.setUint32(162, width * height * 4);
+  view.setFloat64(236, (east - west) / width);
+  view.setFloat64(276, (south - north) / height);
+  view.setFloat64(260, west);
+  view.setFloat64(292, north);
+  for (let i = 0; i < width * height; i++) view.setFloat32(heights + 4 * i, 10 + i % width / 100);
+  return new Response(data, { headers: { 'Content-Type': 'image/tiff' } });
+}
+
+test('Helsinki ground covers every area the panel offers within what the mesher can draw', { skip }, async t => {
+  // 100, 200 and 300 m around the grid cell of a site.
+  for (const [half, spacing] of [[156, 1], [256, 2], [356, 2]]) {
+    const bounds: Bounds = [25_499_500 - half, 6_670_500 - half, 25_499_500 + half, 6_670_500 + half];
+    serve(t, helsinkiSlope);
+    const [layer] = (await decodeRegionalArea({ provider: 'helsinki', layer: 'terrain', bounds })).layers;
+    const cells = 2 * half / spacing - 1;
+    assert.equal(triangles(layer), cells * cells * 2);
+    assert.deepEqual([layer.complete, layer.coverage.status], [true, 'complete']);
+    const { mesh } = layer.features[0];
+    assert.ok(mesh);
+    const last = mesh.positions.length - 3;
+    assert.deepEqual([0, 1].map(axis => Math.abs(mesh.positions[last + axis] - mesh.positions[axis])), [cells * spacing, cells * spacing]);
+    t.mock.restoreAll();
+  }
+});
+
+test('Helsinki samples without a height leave a gap in the ground', { skip }, async t => {
+  const { freed } = serve(t, () => helsinkiGround(1));
+  const snapshot = await decodeRegionalArea({ provider: 'helsinki', layer: 'terrain', bounds: HELSINKI });
+
+  const [layer] = snapshot.layers;
+  assert.equal(triangles(layer), 3 * 4 * 2);
+  assert.deepEqual(range(drawnPoints(layer), 1), [6_670_225.5, 6_670_228.5], 'the northern row is missing');
+  assert.equal(layer.complete, false);
+  assert.equal(layer.coverage.status, 'partial');
+  assert.ok(layer.issues.some(issue => issue.code === 'native-terrain-gap' && issue.message === 'WCS returned missing terrain samples.'));
+  assert.equal(freed.callCount(), 1);
+  await assertEncodes(snapshot);
+});
+
+test('a Helsinki area without a single height is refused by name', async t => {
+  const { freed } = serve(t, () => helsinkiGround(5));
+  await assert.rejects(decodeRegionalArea({ provider: 'helsinki', layer: 'terrain', bounds: HELSINKI }), /Helsinki elevation unavailable: no-data/);
+  assert.equal(freed.callCount(), 0);
+});
+
+// ---- England ---------------------------------------------------------------
+
+test('England ground is drawn from the published grid, up to the tile that is missing', async t => {
+  const tile = recorded('england-dtm-tile.tif');
+  t.mock.method(globalThis, 'fetch', async (input: string | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/TQ38sw_DTM_1m.tif')) return new Response(null, { status: 404 });
+    if (init?.method === 'HEAD') return new Response(null, { headers: { etag: '"tile"', 'content-length': String(tile.length) } });
+    const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get('range') ?? '');
+    assert.ok(range);
+    const body = tile.slice(Number(range[1]), Number(range[2]) + 1);
+    return new Response(body, { status: 206, headers: {
+      etag: '"tile"', 'content-length': String(body.length), 'content-range': `bytes ${range[1]}-${range[2]}/${tile.length}`,
+    } });
+  });
+  const snapshot = await decodeRegionalArea({ provider: 'england-cog', layer: 'terrain', bounds: [534_960, 182_400, 535_040, 182_480] });
+
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:27700', 'EPSG:5701']);
+  const [layer] = snapshot.layers;
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[534_959.5, 534_999.5], [182_399.5, 182_480.5]]);
+  // Row 2519 and column 4959 of the tile: 215 rows and 95 columns into its block.
+  assert.ok(rounded(points).includes(`534959.50,182480.50,${(215 * 0.5 + 95 * 0.25).toFixed(2)}`));
+  assert.equal(layer.complete, false);
+  assert.ok(layer.issues.some(issue => issue.message === 'TQ38se_DTM_1m: HTTP 404'));
+  await assertEncodes(snapshot);
+});
+
+// ---- A service that does not answer ----------------------------------------
+
+/** Areas no other test loads: IGN keeps complete answers for the session. */
+const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 'provider'> & { says: RegExp }>> = {
+  'ign-france': [
+    { layer: 'terrain', bounds: [653_380, 6_862_180, 653_640, 6_862_440], says: /503/ },
+    { layer: 'buildings', bounds: [653_380, 6_862_180, 653_640, 6_862_440], says: /503/ },
+  ],
+  'berlin-lod2': [{ layer: 'buildings', bounds: BERLIN, says: /Berlin LoD2 catalogue unavailable: .*503/ }],
+  'berlin-dgm1': [{ layer: 'terrain', bounds: BERLIN, says: /Berlin DGM fallback unavailable: .*503/ }],
+  'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
+  helsinki: [{ layer: 'terrain', bounds: HELSINKI, says: /Helsinki elevation unavailable: source-unavailable/ }],
+};
+
+for (const provider of REGIONAL_AREA_PROVIDERS) {
+  for (const { layer, bounds, says } of UNREACHABLE[provider]) {
+    test(`${provider} ${layer}: a service that is down gives a reason and no geometry`, { skip }, async t => {
+      const { requested, freed } = serve(t, () => new Response(null, { status: 503 }));
+      const outcome = await decodeRegionalArea({ provider, layer, bounds }).then(
+        ({ layers }) => {
+          assert.ok(layers.every(entry => !entry.complete && entry.coverage.status !== 'complete'));
+          return { features: layers.flatMap(entry => entry.features).length, reason: layers.flatMap(entry => entry.issues.map(issue => issue.message)).join(' ') };
+        },
+        (error: unknown) => ({ features: 0, reason: error instanceof Error ? error.message : String(error) }),
+      );
+      assert.ok(requested.length > 0);
+      assert.equal(outcome.features, 0);
+      assert.match(outcome.reason, says);
+      // Berlin buildings start their decoder next to the download; the others never reach it.
+      assert.equal(freed.callCount(), provider === 'berlin-lod2' ? 1 : 0);
+    });
+  }
+}

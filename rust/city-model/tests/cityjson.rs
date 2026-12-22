@@ -134,6 +134,80 @@ fn issue_13091_lod_hierarchy_and_attributes() {
     assert_eq!(model.features[0].mesh.parts[0].lod.as_deref(), Some("1.0"));
     assert_eq!(area(&model), 50.0);
 }
+/// #14048: a geometry without a LoD was skipped silently beside one that has one.
+#[test]
+fn a_geometry_left_out_for_want_of_a_lod_is_reported() {
+    let with = |lods: &[Value], preferred: Option<&str>| {
+        let mut v = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
+        let geometry = v["CityObjects"]["building"]["geometry"][0].clone();
+        let geometries = lods.iter().map(|lod| {
+            let mut geometry = geometry.clone();
+            geometry["lod"] = lod.clone();
+            if lod.is_null() {
+                geometry.as_object_mut().unwrap().remove("lod");
+            }
+            geometry
+        });
+        v["CityObjects"]["building"]["geometry"] = geometries.collect();
+        let options = ParseOptions {
+            preferred_lod: preferred.map(str::to_owned),
+            ..Default::default()
+        };
+        let model = parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options).unwrap();
+        assert_eq!(model.complete, model.diagnostics.is_empty());
+        assert!(model.diagnostics.iter().all(|d| d.code == "missing_lod"));
+        let messages = model.diagnostics.into_iter().map(|d| d.message);
+        (
+            model.features[0].mesh.parts.len(),
+            messages.collect::<Vec<_>>(),
+        )
+    };
+    let left_out = |n: usize| format!("Geometries without a LoD left out: {n}");
+    for preferred in [None, Some("2.2")] {
+        let found = with(&[json!("2.2"), json!(null)], preferred);
+        assert_eq!(found, (1, vec![left_out(1)]));
+    }
+    // One message for the object, however many there are.
+    let found = with(&[json!(null), json!("2.2"), json!(null), json!(null)], None);
+    assert_eq!(found, (1, vec![left_out(3)]));
+    let message = format!(
+        r#"Requested LoD Some("2.2") is unavailable. {}"#,
+        left_out(2)
+    );
+    let found = with(&[json!(null), json!(null)], Some("2.2"));
+    assert_eq!(found, (0, vec![message]));
+    let message = r#"Requested LoD Some("3") is unavailable"#.to_owned();
+    assert_eq!(with(&[json!("2.2")], Some("3")), (0, vec![message]));
+    // Without any LoD there is nothing to choose, and another LoD is a choice.
+    assert_eq!(with(&[json!(null), json!(null)], None), (2, Vec::new()));
+    assert_eq!(with(&[json!("2.2"), json!("1.3")], None), (1, Vec::new()));
+}
+/// #14048: CityJSON gives a GeometryInstance no LoD. The type is what is wrong with it.
+#[test]
+fn a_geometry_instance_is_unsupported_whatever_lod_is_selected() {
+    let mut v = source(json!([[[0, 1, 2, 3]]]), "MultiSurface");
+    v["CityObjects"]["building"]["geometry"][0]["lod"] = json!("2.2");
+    let instance = json!({"type": "GeometryInstance", "template": 0, "boundaries": [0]});
+    let geometries = v["CityObjects"]["building"]["geometry"]
+        .as_array_mut()
+        .unwrap();
+    geometries.push(instance);
+    for (preferred, parts, codes) in [
+        (None, 1, vec!["unsupported_geometry"]),
+        (Some("2.2"), 1, vec!["unsupported_geometry"]),
+        (Some("3"), 0, vec!["unsupported_geometry", "missing_lod"]),
+    ] {
+        let options = ParseOptions {
+            preferred_lod: preferred.map(str::to_owned),
+            ..Default::default()
+        };
+        let model = parse_cityjson(&serde_json::to_vec(&v).unwrap(), &options).unwrap();
+        let found: Vec<_> = model.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(found, codes, "{preferred:?}");
+        assert_eq!(model.features[0].mesh.parts.len(), parts);
+        assert!(!model.complete);
+    }
+}
 #[test]
 fn issue_13091_refusals_are_explicit_and_negative_indices_never_alias() {
     let mut value = source(json!([[[-1, 1, 2, 3]]]), "MultiSurface");
@@ -466,6 +540,25 @@ fn diagnostics_count_towards_the_metadata_limit() {
         parse_cityjson(&bytes, &options),
         Err(ifc_lite_city_model::CityError::Limit(_))
     ));
+}
+
+/// #14048: a caller can look up each object with a problem, however many there are.
+#[test]
+fn every_problem_is_listed_with_its_object() {
+    let mut v = source(json!([[[0, 0, 0]]]), "MultiSurface");
+    let building = v["CityObjects"]["building"].take();
+    let objects = (0..1234).map(|i| (format!("b{i:04}"), building.clone()));
+    v["CityObjects"] = Value::Object(objects.collect());
+    let model = parse(&v);
+    let found: Vec<_> = model
+        .diagnostics
+        .iter()
+        .map(|d| (d.code.as_str(), d.object_id.clone().unwrap()))
+        .collect();
+    let wanted: Vec<_> = (0..1234)
+        .map(|i| ("surface_refused", format!("b{i:04}")))
+        .collect();
+    assert_eq!(found, wanted);
 }
 
 /// #14197: every surface repeats its LoD, so a long one multiplies.

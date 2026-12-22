@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/hooks/ingest/serverLoadComplete.ts b/apps/viewer/src/hooks/ingest/serverLoadComplete.ts
+--- a/apps/viewer/src/hooks/ingest/serverLoadComplete.ts
++++ b/apps/viewer/src/hooks/ingest/serverLoadComplete.ts
+@@ -67,7 +67,7 @@ export function createServerLoadCompletion(ctx: ServerLoadCompletionContext) {
+     const state = useViewerStore.getState();
+     const parts = served ? await servedModelParts(served, metadataAbort.signal, isStale, modelId) : { ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, instancedShards: [] };
+     if (!parts) return; // a primary's shards were queued live; a federated slot's go after `addModel` (#11861)
+-    void getViewerSchemaVersion;
++    await finalizeModel(parts.ifcDataStore, parts.geometryResult, getViewerSchemaVersion(parts.ifcDataStore), { loadPath: 'server' }, parts.instancedShards);
+     if (isStale()) return;
+     const serverTotalMs = trace.finish({ loadPath: 'server' });
+     console.log(`[useIfc] TOTAL LOAD TIME (server): ${serverTotalMs.toFixed(0)}ms`);

@@ -14,6 +14,7 @@
 import { useRef, type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { HudSurface } from '@/components/viewport-ui/hud';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
 export const MAX_NOTE_LEN = 2000;
@@ -85,7 +86,7 @@ export function AnnotationAnchoredPopover({
           style={{ width: POPOVER_WIDTH }}
           className={cn(
             // The shared viewport card (#5491): no bespoke hue, border or shadow.
-            'z-[60] overflow-hidden p-0',
+            'z-(--z-modal) overflow-hidden p-0',
             'animate-in fade-in-0 zoom-in-95 duration-150',
           )}
         >
@@ -123,7 +124,7 @@ export function AnnotationNoteField({
 
   return (
     <>
-      <textarea
+      <Textarea
         ref={textareaRef}
         value={value}
         aria-label={ariaLabel}
@@ -133,13 +134,13 @@ export function AnnotationNoteField({
         rows={rows}
         maxLength={MAX_NOTE_LEN + 100}
         className={cn(
-          'w-full resize-none font-mono text-xs leading-relaxed',
+          'inline-block min-h-0 resize-none font-mono text-xs leading-relaxed',
           'bg-background/60 text-popover-foreground',
-          'border border-border rounded-sm',
-          'px-2 py-1.5 outline-none focus:ring-1',
+          'border-border rounded-sm shadow-none',
+          'px-2 py-1.5',
           overHardLimit
-            ? 'focus:ring-red-400 border-danger-border'
-            : 'focus:ring-overlay-accent/50 focus:border-overlay-accent',
+            ? 'focus-visible:ring-danger border-danger-border'
+            : 'focus-visible:ring-overlay-accent/50 focus-visible:border-overlay-accent',
         )}
         spellCheck
         autoCorrect="on"

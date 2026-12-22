@@ -4,7 +4,9 @@
 
 //! Owned, bounded CityJSON 1.1/2.0 admission. Coordinates remain source XYZ;
 //! renderers add each feature's f64 origin before applying their axis/CRS frame.
+mod bag;
 mod citygml;
+mod citygml_attributes;
 mod citygml_geometry;
 mod citygml_lookup;
 mod height_grid;
@@ -21,8 +23,8 @@ pub use citygml::parse_citygml;
 pub use height_grid::{build_height_grid, parse_height_grid, HeightGrid};
 pub use height_grid_seam::{build_height_grid_seam, parse_height_grid_seam, GridLatticeKey, SeamBridgeInput, SeamSide};
 pub use limits::{Limits, ParseOptions};
-pub use parse::parse_cityjson;
-use serde::{Deserialize, Serialize};
+pub use parse::{parse_3dbag_cityjson, parse_cityjson};
+use serde::{ser::SerializeStruct, Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 #[derive(Debug, thiserror::Error)]
@@ -38,16 +40,32 @@ pub struct CityModel {
     pub version: String,
     pub metadata: Value,
     pub features: Vec<CityFeature>,
-    /// False when any source geometry could not be represented.
+    /// False when something that the reader looks for in the source could not be
+    /// represented. The README names what it does not look for.
     pub complete: bool,
     pub diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Diagnostic {
     pub code: String,
     pub object_id: Option<String>,
     pub message: String,
+}
+/// The fields, and for `diagnostics_not_listed` its number as `count`.
+impl Serialize for Diagnostic {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let count = citygml::not_listed(self);
+        let fields = 3 + usize::from(count.is_some());
+        let mut out = serializer.serialize_struct("Diagnostic", fields)?;
+        out.serialize_field("code", &self.code)?;
+        out.serialize_field("object_id", &self.object_id)?;
+        out.serialize_field("message", &self.message)?;
+        if let Some(count) = count {
+            out.serialize_field("count", &count)?;
+        }
+        out.end()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

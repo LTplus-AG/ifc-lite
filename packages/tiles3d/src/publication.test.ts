@@ -2,15 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
+import { skipWithoutContextWasm } from '../test/context-wasm.js';
 
 const artifactDirectory = new URL('../dist/metadata-wasm/', import.meta.url);
-const hasArtifact = existsSync(new URL('ifc_lite_context_bg.wasm', artifactDirectory));
 async function fixture(mode: 'missing' | 'invalid' | 'runnable'): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'tiles-metadata-publication-'));
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
@@ -41,7 +40,7 @@ describe('#13091 metadata WASM publication lifecycle', () => {
     try {const result=invoke(directory);expect(result.status).not.toBe(0);expect(result.stdout+result.stderr).toContain('publication refused: metadata WASM artifact');}
     finally {await rm(directory,{recursive:true,force:true});}
   });
-  it.skipIf(!hasArtifact)('accepts the real built decoder through the configured lifecycle (requires context WASM build)',async()=>{
+  it.skipIf(skipWithoutContextWasm())('accepts the real built decoder through the configured lifecycle',async()=>{
     const directory=await fixture('runnable');
     try {const result=invoke(directory);expect(result.status,result.stdout+result.stderr).toBe(0);expect(result.stdout).toContain('present and runnable');}
     finally {await rm(directory,{recursive:true,force:true});}

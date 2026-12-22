@@ -1,5 +1,13 @@
 # @ifc-lite/lca
 
+## 0.3.2
+
+### Patch Changes
+
+- [#14291](https://github.com/LTplus-AG/ifc-lite/pull/14291) [`dfb7eb3`](https://github.com/LTplus-AG/ifc-lite/commit/dfb7eb3dcc21e72ed16d8081bff304cb85bb1d6f) Thanks [@louistrue](https://github.com/louistrue)! - Pin the model matcher to published @ifc-lite/ai 0.2.4 so LCA can install from npm while the next AI release and its export dependency are unavailable.
+- Updated dependencies []:
+  - @ifc-lite/ai@0.2.6
+
 ## 0.3.1
 
 ### Patch Changes

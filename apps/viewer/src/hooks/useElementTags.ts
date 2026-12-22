@@ -29,6 +29,7 @@ export function useElementTags(drawing: Drawing2D | null, mapping: DrawingViewMa
   const views = useViewerStore(s => s.mutationViews);
   const dragging = useRef<{ id: string; start: Point2D; offset: Point2D } | null>(null);
   // Tags stay in drawing metres like every other markup; the canvas places them through the sheet (#13212).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- resolvedElementTags reads the tags, models and mutation views from the live store, and views are edited in place
   const texts = useMemo(() => drawing ? resolvedElementTags(drawing) : [], [drawing, tags, mutationVersion, models, views]);
   const toDrawing = (e: React.MouseEvent): Point2D | null => {
     const rect = container.current?.getBoundingClientRect();

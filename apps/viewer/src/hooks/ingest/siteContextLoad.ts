@@ -30,13 +30,15 @@ import { toast } from '@/components/ui/toast';
 import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTelemetry.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { sourceArrayBuffer } from './sourceBuffers.js';
+import { removeFederatedModel } from './federationRemove.js';
 import { siteContextHeightRefusal } from './ifcGeorefAssumptions.js';
 import { applyInitialHiddenState } from './initialHiddenState.js';
 import { siteContextViewerModel, siteContextModelName, terrainPlanBox } from '@/lib/site-context/site-context-model';
 import { parcelDisplayWidth } from '@/lib/site-context/parcel-outline';
 import { siteContextFileName } from '@/lib/site-context/site-context-glb';
 import { reserveContextSnapshot, reserveTemporaryContextDecode, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
-import { readViewerContext, encodeViewerCategory, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
+import { readViewerContext, encodeViewerCategory, inspectFootprintGroundState, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
+import { markWorldwideSubject } from '@/lib/site-context/worldwide-context-subject';
 import { siteContextPlacementReference } from '@/lib/site-context/site-context-anchor';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
 import type { SiteContextArrival } from '../modelLoadOptions.js';
@@ -92,8 +94,18 @@ export function subjectOf(layer: SiteContextLayer): { expressIds: number[]; name
 const hasGeometry = (layer: SiteContextLayer): boolean =>
   layer.features.some((feature) => feature.mesh !== null && feature.mesh.indices.length > 0);
 
+/** What is missing comes before remarks on single objects, so that a shortened list still names every gap. */
+function gapsFirst(issues: SiteContextLayer['issues'], reasons: readonly string[]): SiteContextLayer['issues'] {
+  const isGap = (issue: SiteContextLayer['issues'][number]) => reasons.includes(issue.message);
+  return [...issues.filter(isGap), ...issues.filter(issue => !isGap(issue))];
+}
+
 /** Why a category cannot load as a model, in the user's words. */
 function emptyCategoryMessage(layer: SiteContextLayer): string {
+  if (layer.kind === 'buildings') {
+    const ground = inspectFootprintGroundState(layer);
+    if (ground.status === 'ground-unavailable' && ground.groundIssue) return ground.groundIssue.message;
+  }
   const reasons = layer.issues.map((issue) => issue.message).join('; ');
   return `The ${layer.kind} of this site context has no geometry${reasons ? `: ${reasons}` : '.'}`;
 }
@@ -168,14 +180,22 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     if (!anchor && useViewerStore.getState().models.size > (options.targetKind === 'federated' ? 0 : 1)) {
       toast.info('No loaded model is georeferenced, so the site context is shown in its own frame, not around a model.');
     }
+    if (doc.snapshot && options.arrival?.wholeCategory && plan.here.kind === 'buildings') {
+      await markWorldwideSubject(doc.snapshot, plan.here, options.arrival.anchorModelId);
+      if (isStale()) return;
+    }
     // A file holding one category keeps its own bytes as the store's source; a
     // split file gives each model the single-category GLB it was loaded from.
     const own = doc.layers.length === 1 && !options.encodeCategorySource ? source : (await encodeViewerCategory(doc, plan.here)).slice().buffer;
     if (isStale()) return;
     const categoryFile = new File([own], siteContextFileName(plan.here.kind), { type: 'model/gltf-binary' });
     options.onSourcePrepared?.(categoryFile, new Uint8Array(own));
-    if (plan.siblings.length > 0) siblingDecodeLease = reserveTemporaryContextDecode(plan.siblings);
-    lease = reserveContextSnapshot(options.modelId, { layers: [plan.here] }, own.byteLength);
+    // The shared budget is sized for worldwide snapshots. One Swiss 500 m building layer
+    // alone exceeds it, so Swiss documents keep only their radius and per-layer triangle limits (#14395).
+    if (doc.snapshot) {
+      if (plan.siblings.length > 0) siblingDecodeLease = reserveTemporaryContextDecode(plan.siblings);
+      lease = reserveContextSnapshot(options.modelId, { layers: [plan.here] }, own.byteLength);
+    }
     const payload = siteContextViewerModel(
       doc,
       plan.here,
@@ -188,15 +208,22 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       doc.snapshot,
     );
     if (isStale()) return;
-    lease.adopt(payload.geometryResult);
+    lease?.adopt(payload.geometryResult);
     if (options.targetKind === 'primary') options.onPrimary(payload);
     setProgress({ phase: 'Placing site context', percent: 80 });
     await options.finalize(payload.dataStore, payload.geometryResult, 'IFC4', {
       loadPath: 'site-context', spatialReference: payload.spatialReference,
     });
     if (isStale()) return;
-    adopted = true;
     const state = useViewerStore.getState();
+    const alignment = state.models.get(options.modelId)?.federationAlignmentStatus;
+    if (options.arrival?.wholeCategory && alignment !== 'same-crs' && alignment !== 'reprojected' && alignment !== 'identity') {
+      removeFederatedModel(options.modelId);
+      options.onError('site-context-placement', 'Could not place this source in the project’s coordinate frame.');
+      settleLoadUi();
+      return;
+    }
+    adopted = true;
     state.updateModel(options.modelId, { sourceFile: categoryFile, fileSize: own.byteLength });
     if (state.models.get(options.modelId)?.name === options.fileName) state.updateModel(options.modelId, { name: siteContextModelName(plan.here.kind) });
     const record = state.models.get(options.modelId);
@@ -204,29 +231,30 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     const planBox = !doc.snapshot && plan.here.kind === 'terrain' ? terrainPlanBox(plan.here) : null;
     const subject = plan.here.kind === 'buildings' ? subjectOf(plan.here) : null;
     const replacement = terrainReplacementOf(plan.here);
+    const coverage = doc.snapshot?.layers.find((layer) => layer === plan.here)?.coverage;
+    const issues = gapsFirst(plan.here.issues, coverage?.reasons ?? []);
     state.registerSiteContextModel(options.modelId, {
       kind: plan.here.kind,
       attribution: plan.here.attribution,
-      issues: plan.here.issues,
+      issues,
       complete: plan.here.complete,
       origin: doc.origin,
       ...(doc.snapshot?.frame.crs && doc.snapshot.frame.verticalCrs && replacement
         && doc.snapshot.sources.some(source => source.id === replacement.sourceId)
         ? { terrainReplacement: replacement } : {}),
-      ...(doc.snapshot ? { snapshot: {
-        frame: doc.snapshot.frame, sources: doc.snapshot.sources,
-        coverage: doc.snapshot.layers.find((layer) => layer === plan.here)!.coverage,
-      } } : { legacySwiss: true }),
+      ...(doc.snapshot && coverage
+        ? { snapshot: { frame: doc.snapshot.frame, sources: doc.snapshot.sources, coverage } } : { legacySwiss: true }),
       ...(planBox ? { planBox } : {}),
       ...(heightAssumed ? { heightAssumed } : {}),
       ...(subject ? { hiddenSubject: subject } : {}),
+      ...(options.arrival?.worldwideAnchor ? { worldwideAnchor: options.arrival.worldwideAnchor } : {}),
     });
     // The model's own building, as swissBUILDINGS3D has it, would stand where
     // the model stands: it starts hidden through the ordinary per-entity hide
     // state, so the tree and the card can show it again.
     if (subject) applyInitialHiddenState(options.modelId, subject.expressIds);
     // One site context per scene, on every path: this model replaces the loaded one of its kind.
-    await adoptSiteContextModel(options.modelId, plan.here, options.arrival);
+    await adoptSiteContextModel(options.modelId, { ...plan.here, issues }, options.arrival);
     if (heightAssumed && !doc.snapshot) {
       toast.info('The model states no vertical datum, so its heights were taken as LN02 (EPSG:5728) to place the site context.');
     }

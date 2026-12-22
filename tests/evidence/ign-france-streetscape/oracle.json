@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Omitting interior rings from an IGN water surface floods the two real Seine islands in the Paris sample and fails the streetscape geometry witness.",
+  "key": "packages/site-context/src/providers/france-streetscape.ts",
+  "mutation": "tests/evidence/ign-france-streetscape/drop-water-islands.oracle.patch",
+  "test": "packages/site-context/test/france-streetscape.test.ts"
+}

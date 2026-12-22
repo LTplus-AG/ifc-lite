@@ -23,7 +23,7 @@
 //! Either way nothing after it can be found, and the search ends there, so a
 //! hostile run of `/*` costs one pass and no memo is needed.
 
-use crate::parser::lexical::{skip_step_comment, skip_step_trivia};
+use crate::parser::lexical::{is_step_space, skip_step_comment, skip_step_trivia};
 use crate::step_encoding::step_string_literal_end;
 
 /// What must follow a keyword (after trivia) for it to count as found.
@@ -94,6 +94,53 @@ pub fn find_keyword_then(haystack: &[u8], keyword: &[u8], then: Then) -> Option<
         i += 1;
     }
     None
+}
+
+/// The first `DATA` keyword in `window` that can be the section marker:
+/// `DATA;` or the ed.3 `DATA('name',(...));`, found by [`find_keyword_then`].
+///
+/// A `DATA` keyword right after `=`, with no `HEADER;` before it, is a
+/// record's type (`#7=DATA('x');`), not the marker, and the search goes on
+/// past it: a DATA section handed over without its HEADER keeps the records
+/// before it (#12748 follow-up), and a record before `ISO-10303-21;` does
+/// not end the header the schema is read from (#14168). After a `HEADER;`
+/// the hit stands. The scanner's marker search and the header schema reader
+/// both take the header's end from here, so they agree on it.
+pub(crate) fn data_keyword(window: &[u8]) -> Option<KeywordHit> {
+    // Where `HEADER;` is, looked up on the first DATA hit only: a headerless
+    // file with no DATA keyword never pays a second pass over the window.
+    let (mut from, mut header) = (0, None);
+    while let Some(hit) = find_keyword_then(&window[from..], b"DATA", Then::ParenOrSemicolon) {
+        let hit = KeywordHit { start: from + hit.start, then: from + hit.then };
+        let header = *header.get_or_insert_with(|| find_keyword_then(window, b"HEADER", Then::Semicolon).map(|hit| hit.start));
+        if header.is_none_or(|header| header > hit.start) && last_token_byte(window, from, hit.start) == Some(b'=') {
+            from = hit.then;
+            continue;
+        }
+        return Some(hit);
+    }
+    None
+}
+
+/// The last byte in `text[from..to]` outside trivia (a literal's last byte is
+/// its closing `'`).
+fn last_token_byte(text: &[u8], from: usize, to: usize) -> Option<u8> {
+    let (mut i, mut last) = (from, None);
+    while i < to {
+        match text[i] {
+            b'\'' => {
+                i = step_string_literal_end(text, i).unwrap_or(to);
+                last = Some(b'\'');
+            }
+            b'/' if text.get(i + 1) == Some(&b'*') => i = skip_step_comment(text, i).unwrap_or(to),
+            b if is_step_space(b) => i += 1,
+            b => {
+                last = Some(b);
+                i += 1;
+            }
+        }
+    }
+    last
 }
 
 /// Offset of the `)` that closes the `(` at `open`, outside literals and

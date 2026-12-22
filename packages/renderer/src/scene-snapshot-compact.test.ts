@@ -265,7 +265,7 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
   });
 
-  it('an all-compact load whose every group moves to buckets (exact f32, LOD builds off) ends its capture at that finalize', async () => {
+  it('an all-compact load whose every group moves to buckets (exact f32, LOD builds off) is captured, and reopens with those buckets', async () => {
     const gpu = fakeGpu();
     // One grey group spanning 101 m: past the quantized extent, so its bucket batch stays exact f32 and the settle moves it.
     const far = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [100, 0, 0], color: GREY }] as const satisfies readonly Box[];
@@ -273,9 +273,21 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(scene.getCompactStats()?.decodes.exact, 2, 'the settle moved both');
     assert.deepEqual(pages(scene), []);
     assert.deepEqual(ids(buckets(scene)), [11, 12]);
-    assert.equal(captured, null);
-    assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
+    assert.equal(dropped, null);
+    assert.ok(captured, 'the finalize rebuilt exactly the pieces the settle moved');
+    assert.deepEqual([...captured.snapshot.paged], []);
     assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
+
+    const reopen = await newScene();
+    const adoption = reopen.adoptSceneSnapshot(await roundTrip(captured.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption);
+    const drawn = (of: Scene) => buckets(of).map((batch) => [batch.colorKey, batch.expressIds, batch.origin, batch.indexCount,
+      (batch.vertexBuffer as unknown as FakeBuffer).data, (batch.indexBuffer as unknown as FakeBuffer).data]);
+    assert.deepEqual(drawn(reopen), drawn(scene), 'the stored batches are the ones the load drew');
+    assert.equal(reopen.hydrateSceneSnapshot(adoption, far.map(f32Box)), true);
+    flushAll(reopen, gpu);
+    assert.deepEqual(ids(buckets(reopen)), [11, 12]);
+    assert.deepEqual(pages(reopen), []);
   });
 
   it('an all-compact load whose meshes are still queued for pages (admission pending) also ends its capture', async () => {

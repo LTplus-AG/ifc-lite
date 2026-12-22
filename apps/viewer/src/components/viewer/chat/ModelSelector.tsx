@@ -10,7 +10,7 @@
  * inline key prompt in ChatPanel.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { Check, Key } from 'lucide-react';
 import {
   Select,
@@ -41,16 +41,8 @@ export function ModelSelector() {
   const activeModel = useViewerStore((s) => s.chatActiveModel);
   const setActiveModel = useViewerStore((s) => s.setChatActiveModel);
 
-  const [hasAnthropic, setHasAnthropic] = useState(hasAnthropicKey);
-  const [hasOpenai, setHasOpenai] = useState(hasOpenaiKey);
-
-  useEffect(() => {
-    const refresh = () => {
-      setHasAnthropic(hasAnthropicKey());
-      setHasOpenai(hasOpenaiKey());
-    };
-    return subscribeApiKeys(refresh);
-  }, []);
+  const hasAnthropic = useSyncExternalStore(subscribeApiKeys, hasAnthropicKey);
+  const hasOpenai = useSyncExternalStore(subscribeApiKeys, hasOpenaiKey);
 
   // Radix emits '' when the active id is not among the items (e.g. the
   // unconfigured fallback once free models exist); never clear the choice.

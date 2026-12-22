@@ -96,6 +96,7 @@ export function WorkplaneScene() {
     const s = useViewerStore.getState();
     const plane = resolveWorkplane(s, session.modelId, session.workplane);
     return 'refused' in plane ? null : workplaneOutline(s, plane, session.storeyId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolveWorkplane and storeyPlanBounds read the models from the store, so models is their change key.
   }, [session?.modelId, session?.storeyId, session?.workplane, models, mutationVersion, placement]);
 
   if (!outline) return null;

@@ -15,6 +15,8 @@ import type { GridAxisSegment } from '@ifc-lite/create';
  * gate as the 3D overlay and canonical model-qualified entity hides. */
 export function usePlanGridAxes(): readonly GridAxisSegment[] {
   const session = useViewerStore((s) => s.session);
+  const modelId = session?.modelId ?? null;
+  const storeyId = session?.storeyId ?? null;
   const models = useViewerStore((s) => s.models);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
@@ -22,12 +24,12 @@ export function usePlanGridAxes(): readonly GridAxisSegment[] {
   const { grid } = useOverlayChannelGate(false, visible);
   return useMemo(() => {
     void mutationVersion;
-    if (!grid || !session || session.storeyId === null) return [];
-    const model = models.get(session.modelId);
-    const view = useViewerStore.getState().mutationViews.get(session.modelId);
+    if (!grid || modelId === null || storeyId === null) return [];
+    const model = models.get(modelId);
+    const view = useViewerStore.getState().mutationViews.get(modelId);
     if (!model?.ifcDataStore || !view || !model.visible) return [];
     const hidden = gridLineHidden(model.ifcDataStore, view,
-      (id) => hiddenEntities.has(toGlobalIdFromModels(models, session.modelId, id)));
-    return storeyGridAxes(model.ifcDataStore, view, session.storeyId).filter((axis) => !hidden(axis.axisId));
-  }, [session?.modelId, session?.storeyId, models, mutationVersion, hiddenEntities, grid]);
+      (id) => hiddenEntities.has(toGlobalIdFromModels(models, modelId, id)));
+    return storeyGridAxes(model.ifcDataStore, view, storeyId).filter((axis) => !hidden(axis.axisId));
+  }, [modelId, storeyId, models, mutationVersion, hiddenEntities, grid]);
 }

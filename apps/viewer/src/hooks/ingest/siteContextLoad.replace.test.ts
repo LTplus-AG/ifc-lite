@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
-import { encodeSiteContextGlb, type SiteContextDocument } from '@ifc-lite/site-context';
+import { encodeContextSnapshotGlb, encodeSiteContextGlb, type ContextSnapshot, type SiteContextDocument } from '@ifc-lite/site-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
 import { __setSiteContextWorkerFactoryForTest, type SiteContextWorkerLike } from '@/lib/site-context/site-context-client';
@@ -177,36 +177,71 @@ test('a terrain-only load around model B leaves the parcel loaded around model A
   expectSceneMatchesCategories();
 });
 
-test('multi-layer site-context GLB scopes persistent entityIds to plan.here without double-counting siblings', async () => {
-  const mkFeature = (id: string) => ({
-    id,
-    ifcType: 'IfcBuilding',
-    name: id,
-    origin: [2_600_000, 1_200_000, 500] as [number, number, number],
-    mesh: {
-      positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
-      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
-      indices: new Uint32Array([0, 1, 2]),
-    },
-    attributes: {},
-    provenance: {},
+/** One Swiss category with a given number of triangles, no vertices shared, split over its features. */
+function swissLayer(kind: 'terrain' | 'buildings', features: number, triangles: number): Uint8Array {
+  const each = Math.ceil(triangles / features);
+  const positions = new Float32Array(each * 9);
+  const normals = new Float32Array(each * 9);
+  for (let i = 0; i < each; i++) {
+    positions.set([i % 100, 0, 0, (i % 100) + 1, 0, 0, i % 100, 1, 0], i * 9);
+    normals.set([0, 0, 1, 0, 0, 1, 0, 0, 1], i * 9);
+  }
+  const mesh = { positions, normals, indices: Uint32Array.from({ length: each * 3 }, (_, i) => i) };
+  return encodeSiteContextGlb({
+    crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: [2_600_000, 1_200_000, 500],
+    layers: [{
+      kind, attribution: [], issues: [], complete: true,
+      features: Array.from({ length: features }, (_, i) => ({
+        id: `${kind}:${i}`, ifcType: kind === 'terrain' ? 'IfcGeographicElement' : 'IfcBuilding', name: `${kind} ${i}`,
+        origin: [2_600_000, 1_200_000, 500] as [number, number, number], mesh, attributes: {}, provenance: {},
+      })),
+    }],
   });
-  const multiDoc: SiteContextDocument = {
-    crs: 'EPSG:2056',
-    verticalCrs: 'EPSG:5728',
-    origin: [2_600_000, 1_200_000, 500],
-    layers: [
-      { kind: 'terrain', features: [mkFeature('terrain:1')], attribution: [], issues: [], complete: true },
-      {
-        kind: 'buildings',
-        features: Array.from({ length: 10 }, (_, i) => mkFeature(`bldg:${i}`)),
-        attribution: [],
-        issues: [],
-        complete: true,
+}
+
+// Triangle counts measured in central Zurich.
+for (const { radius, terrain, buildings } of [
+  { radius: 200, terrain: 492_000, buildings: 66_000 },
+  { radius: 500, terrain: 504_000, buildings: 539_000 },
+]) {
+  test(`#14395 Swiss terrain and buildings at ${radius} m load, and load again with the same settings`, async () => {
+    const layers = { terrain: swissLayer('terrain', 16, terrain), buildings: swissLayer('buildings', 126, buildings) };
+    for (const round of ['first', 'second']) {
+      for (const [kind, bytes] of Object.entries(layers)) {
+        assert.equal(await load(`${kind}-${round}`, bytes), `${kind}-${round}`, `${kind}, ${round} load`);
+      }
+    }
+    assert.deepEqual(inScene().sort(), ['buildings-second', 'terrain-second']);
+  });
+}
+
+test('multi-layer context snapshot scopes persistent entityIds to plan.here without double-counting siblings', async () => {
+  const origin: [number, number, number] = [500_000, 6_400_000, 100];
+  const extent: [number, number, number, number] = [500_000, 6_400_000, 500_010, 6_400_010];
+  const layer = (kind: 'terrain' | 'buildings', count: number): ContextSnapshot['layers'][number] => ({
+    kind, complete: true, attribution: [], issues: [],
+    coverage: { status: 'complete', requestedExtent: extent, receivedExtent: extent, reasons: [] },
+    features: Array.from({ length: count }, (_, i) => ({
+      id: `${kind}:${i}`, sourceId: 'control', sourceObjectId: `${i}`, name: `${kind} ${i}`,
+      ifcType: kind === 'terrain' ? 'IfcGeographicElement' : 'IfcBuilding', origin, attributes: {}, provenance: {},
+      mesh: {
+        positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: new Uint32Array([0, 1, 2]),
       },
-    ],
-  };
-  const multiBytes = encodeSiteContextGlb(multiDoc);
+    })),
+  });
+  const multiBytes = await encodeContextSnapshotGlb({
+    frame: { crs: 'EPSG:3006', verticalCrs: 'EPSG:5613', origin, axes: 'east-north-up', unit: 'metre' },
+    requiredCapabilities: ['source-provenance', 'usage-policy'],
+    sources: [{
+      id: 'control', providerId: 'synthetic-controls', datasetId: 'control-plane', release: 'v1',
+      frame: { crs: 'EPSG:3006', verticalCrs: 'EPSG:5613', horizontalUnitToMetres: 1, verticalUnitToMetres: 1, axes: ['east', 'north', 'up'] },
+      operation: { kind: 'identity', description: 'Synthetic control plane in its authored frame.', accuracyMetres: null },
+      rights: { display: 'allow', analysis: 'unknown', export: 'unknown', offline: 'allow', cache: 'allow' }, provenance: {},
+    }],
+    layers: [layer('terrain', 1), layer('buildings', 10)],
+  });
   const siblingFiles: File[] = [];
   const beforeIds = contextBudgetLedger.snapshot().used.entityIds;
   await loadSiteContextModel({

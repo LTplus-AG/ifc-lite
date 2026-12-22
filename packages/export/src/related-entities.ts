@@ -47,7 +47,7 @@ const WORK_BUDGET = 5000;
 /**
  * Spatial-structure types the unconditional "climb to `IfcProject`" step
  * (triggered by `IfcRelContainedInSpatialStructure`) is allowed to walk
- * `IfcRelAggregates`-inverse FROM. Mirrors `reference-collector.ts`'s
+ * `IfcRelAggregates`-inverse FROM. Mirrors `entity-type-sets.ts`'s
  * (module-private) `SPATIAL_STRUCTURE_TYPES` minus `IfcProject` (the climb's
  * destination, not a step of it) and `IfcSpace` (a container's CONTENTS, not
  * an ancestor to climb through) — kept local rather than imported because

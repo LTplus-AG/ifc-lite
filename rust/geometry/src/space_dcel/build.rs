@@ -8,6 +8,7 @@
 
 use super::arrangement::Arrangement;
 use super::geom2d::{is_strictly_simple, polygon_area};
+use super::ring_limit::check_ring_len;
 use super::{
     check_finite, BuildOptions, EditError, Face, FaceId, FacePatch, HalfEdge, HalfEdgeId,
     InputSegment, SpacePlate, Vertex, VertexId, EPS,
@@ -231,12 +232,14 @@ impl SpacePlate {
     /// `points` is the ring with no repeated closing vertex; winding is
     /// normalised to CCW. Rejects a ring that is too short, self-intersecting,
     /// or near-zero area (`InvalidPolygon`), and a NaN or infinite coordinate
-    /// (`NonFiniteCoordinate`). Returns the new room's patch.
+    /// (`NonFiniteCoordinate`), and more than `MAX_FACE_VERTICES` points
+    /// (`TooManyVertices`). Returns the new room's patch.
     pub fn add_face(
         &mut self,
         points: &[[f64; 2]],
         source_element: Option<u32>,
     ) -> Result<FacePatch, EditError> {
+        check_ring_len(points.len())?;
         check_finite(points.as_flattened())?;
         // Strict: a ring touching itself at a point would become a face whose
         // boundary meets itself, which `add_face` promises to refuse (#14048).

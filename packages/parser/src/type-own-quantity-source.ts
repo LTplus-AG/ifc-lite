@@ -213,10 +213,10 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
             }
         }
         const decoded = readQuantitySetRecord(store, extractor, set, read, resolveUnit);
-        if (decoded) result.push({ ...decoded, quantities: decoded.quantities.map(quantity => {
+        if (decoded) result.push(Object.defineProperty({ ...decoded, quantities: decoded.quantities.map(quantity => {
             const explicitUnitType = unitTypes.get(quantity.name);
             return explicitUnitType ? { ...quantity, explicitUnitType } : quantity;
-        }) });
+        }) }, 'expressId', { value: id }));
         else if (onlyComplexMembers) {
             // Preserve the native definition identity for the first scalar edit.
             // Opaque members have no numeric projection but are retained by the writer.
@@ -224,7 +224,7 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
             if (typeof name !== 'string' || !name) continue;
             // The writer validates identity only when this definition is affected;
             // unrelated opaque definitions keep their original native graph.
-            result.push({ name, ...(typeof globalId === 'string' && globalId ? { globalId } : {}), quantities: [] });
+            result.push(Object.defineProperty({ name, ...(typeof globalId === 'string' && globalId ? { globalId } : {}), quantities: [] }, 'expressId', { value: id }));
         }
     }
     return result;

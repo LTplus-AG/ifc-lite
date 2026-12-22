@@ -46,7 +46,7 @@ impl GeometryProcessor for BooleanClippingProcessor {
         self.failure_mark()
     }
 
-    /// #4083: reuses `rewind_to` below to retract a redundant record.
+    /// #4083: reuses `rewind_to` below.
     fn truncate_bool_failures_to(&self, since: usize) {
         self.rewind_to(since);
     }
@@ -75,6 +75,14 @@ impl BooleanClippingProcessor {
     /// A mark in the failure log, for [`Self::rewind_to`].
     pub(crate) fn failure_mark(&self) -> usize {
         self.failures.borrow().len()
+    }
+
+    /// Take only what was recorded since `mark`. Earlier records still belong to
+    /// the current attempt and follow the usual retry rules.
+    pub(crate) fn take_failures_since(&self, mark: usize) -> Vec<BoolFailure> {
+        let mut log = self.failures.borrow_mut();
+        let mark = mark.min(log.len());
+        log.split_off(mark)
     }
 
     /// Discard everything recorded since `mark`.

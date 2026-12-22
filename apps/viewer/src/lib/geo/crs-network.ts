@@ -41,6 +41,11 @@ export function createViewerCrsLoaders(skipGrids: boolean): CrsLoaders {
 
 configureCrsLoaders(createViewerCrsLoaders(underNodeTest));
 
+/** Start the projection engine over with its current loaders: a grid that failed to download is otherwise never asked for again. */
+export function restartCrsNetwork(): void {
+  configureCrsLoaders(configureCrsLoaders({}));
+}
+
 configureCrsDiagnostics((message, cause) => {
   if (cause === undefined) console.warn(message);
   else console.warn(message, cause);

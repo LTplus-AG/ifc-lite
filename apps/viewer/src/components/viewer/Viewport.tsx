@@ -276,7 +276,9 @@ export function Viewport({
     return () => {
       aborted = true;
       unregisterAgentViewport();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- The frame to cancel is the latest one, not the one at setup.
       if (refs.animationFrameRef.current !== null) {
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- As above: the latest frame.
         cancelAnimationFrame(refs.animationFrameRef.current);
       }
       if (resizeObserver) {
@@ -292,7 +294,7 @@ export function Viewport({
       clearGlobalRefs();
       clearViewportDebugHooks();
     };
-    // Note: selectedEntityId is intentionally NOT in dependencies
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- One renderer per canvas: a re-run destroys it and drops the model. The callbacks read refs.
   }, [setSelectedEntityId]);
 
   useViewportRuntimeHooks({

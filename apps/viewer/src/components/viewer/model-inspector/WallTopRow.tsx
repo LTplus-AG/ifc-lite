@@ -98,9 +98,15 @@ export function setWallTop(modelId: string, wallId: number, top: WallTop, onErro
 }
 
 export function WallTopRow({ modelId, wallId }: { modelId: string; wallId: number }) {
-  const { t } = useTranslation();
+  const { t, revision } = useTranslation();
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
-  const { top, target } = useMemo(() => { void mutationVersion; return readWallTop(modelId, wallId); }, [modelId, wallId, mutationVersion, t]);
+  // `target.text` is translated while it is read, and `t` keeps its identity
+  // across locale switches, so `revision` is what keys the locale.
+  const { top, target } = useMemo(
+    () => { void mutationVersion; return readWallTop(modelId, wallId); },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- revision re-reads the translated target text after a language switch.
+    [modelId, wallId, mutationVersion, revision],
+  );
   const [error, setError] = useState('');
   const owner = `${modelId}:${wallId}`;
   const picking = useWallTopPick(s => s.owner === owner);

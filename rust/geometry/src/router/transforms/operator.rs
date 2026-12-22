@@ -45,10 +45,9 @@ pub(crate) fn parse_transformation_operator(
 
     // LocalOrigin is mandatory under the leaf rule (#7779 / #7906):
     // missing and unreadable points are refused and counted, never invented.
-    let origin = Point3::from(decoder.point3_at(
-        entity,
-        slot::IfcCartesianTransformationOperator::LOCAL_ORIGIN.index(),
-    )?.ok_or_else(|| decoder.refuse_malformed(entity.id))?);
+    let origin = crate::placement::mesh_point_at(entity, slot::IfcCartesianTransformationOperator::LOCAL_ORIGIN.index(), decoder)?
+        .map(Point3::from)
+        .ok_or_else(|| decoder.refuse_malformed(entity.id))?;
 
     // Get Scale (attribute 3). For IfcCartesianTransformationOperator3DNonUniform
     // this is Scale1 (X axis only); attrs 5+6 supply per-axis Y and Z scales,
@@ -83,12 +82,24 @@ pub(crate) fn parse_transformation_operator(
     // refused and counted, never a ratio of 0.
     let x_axis_raw = decoder
         .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS1.index())?
-        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), Vector3::from);
+        .map_or_else(|| Vector3::new(1.0, 0.0, 0.0), |d| bounded_direction(Vector3::from(d)).0);
 
-    // Get Axis2 (raw local Y, attribute 1), used below only when its
-    // projection is INCONSISTENT with Axis3 × Axis1 (see the y_axis derivation).
-    let y_axis_raw = decoder.direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?.map(Vector3::from);
-
+    // Keep the rescale factor for the absolute projection threshold below.
+    let (y_axis_raw, y_scale) = match decoder
+        .direction3_at(entity, slot::IfcCartesianTransformationOperator::AXIS2.index())?
+    {
+        Some(d) => {
+            // In 2D, Z projects out exactly. Drop it before bounding so it
+            // cannot shrink a usable XY direction until its square is zero.
+            let mut y = Vector3::from(d);
+            if is_2d {
+                y.z = 0.0;
+            }
+            let (v, scale) = bounded_direction(y);
+            (Some(v), scale)
+        }
+        None => (None, 1.0),
+    };
     let x_axis_raw = base_axis_2d_x(entity, is_2d, x_axis_raw, y_axis_raw);
 
     // Get Axis3 (raw local Z, attribute 4 for 3D), defaulting to +Z. The 2D
@@ -99,7 +110,7 @@ pub(crate) fn parse_transformation_operator(
     } else {
         decoder
             .direction3_at(entity, slot::IfcCartesianTransformationOperator3D::AXIS3.index())?
-            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), Vector3::from)
+            .map_or_else(|| Vector3::new(0.0, 0.0, 1.0), |d| bounded_direction(Vector3::from(d)).0)
     };
 
     // Orthonormalize (Gram-Schmidt), guarding every normalize so a malformed
@@ -126,19 +137,7 @@ pub(crate) fn parse_transformation_operator(
         None if !is_2d => Some(Vector3::new(0.0, 1.0, 0.0)),
         authored => authored,
     };
-    let y_axis = match y_arg {
-        Some(raw) => {
-            let projected = raw - z_axis * raw.dot(&z_axis);
-            let projected = projected - x_axis * projected.dot(&x_axis);
-            match projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN) {
-                // Consistent with the right-handed frame (dot ≈ 1): keep the
-                // cross product verbatim.
-                Some(v) if v.dot(&cross_y) < 1.0 - 1e-9 => v,
-                _ => cross_y,
-            }
-        }
-        None => cross_y,
-    };
+    let y_axis = second_axis(y_arg, y_scale, &x_axis, &z_axis, &cross_y);
 
     // Build transformation matrix. Each axis is scaled by its
     // per-axis factor (Scale / Scale2 / Scale3) so non-uniform
@@ -160,6 +159,45 @@ pub(crate) fn parse_transformation_operator(
 Ok(transform)
 }
 
+/// IfcSecondProjAxis: the supplied (or default) Axis2 projected perpendicular to
+/// Z and X when it DISAGREES with Z × X (a mirror), else `cross_y` verbatim.
+/// `y_scale` is the factor [`bounded_direction`] scaled Axis2 down by; the
+/// projection is admitted as the unscaled Axis2 would have been.
+fn second_axis(
+    y_arg: Option<Vector3<f64>>,
+    y_scale: f64,
+    x_axis: &Vector3<f64>,
+    z_axis: &Vector3<f64>,
+    cross_y: &Vector3<f64>,
+) -> Vector3<f64> {
+    match y_arg {
+        Some(raw) => {
+            let projected = raw - z_axis * raw.dot(z_axis);
+            let projected = projected - x_axis * projected.dot(x_axis);
+            // Admit the projection as the unscaled Axis2 would have been
+            // admitted: a rescaled huge Axis2 keeps its authored mirror. Its
+            // projection can be small enough that its squared norm underflows,
+            // so it is brought to unit magnitude by an exact power of two first.
+            let unit = if y_scale == 1.0 {
+                projected.try_normalize(tol::COARSE_DIRECTION_MIN_LEN)
+            } else {
+                let pm = projected.amax();
+                let e = binary_exponent(pm).clamp(-1022, 1022);
+                let u = projected * pow2(-e);
+                (pm > 0.0 && u.norm() * pow2(e) * y_scale > tol::COARSE_DIRECTION_MIN_LEN)
+                    .then(|| u.normalize())
+            };
+            match unit {
+                // Consistent with the right-handed frame (dot ≈ 1): keep the
+                // cross product verbatim.
+                Some(v) if v.dot(cross_y) < 1.0 - 1e-9 => v,
+                _ => *cross_y,
+            }
+        }
+        None => *cross_y,
+    }
+}
+
 /// IfcBaseAxis, 2D form: with no Axis1, an authored Axis2 fixes the frame and
 /// X is its clockwise perpendicular (Axis2.y, -Axis2.x). The 3D form derives X
 /// from Axis3 instead (IfcFirstProjAxis) and never from Axis2. The
@@ -173,9 +211,45 @@ fn base_axis_2d_x(
     let axis1_absent = entity.attr(slot::IfcCartesianTransformationOperator::AXIS1)
         .is_none_or(|attr| matches!(attr, AttributeValue::Null | AttributeValue::Derived));
     match y_axis_raw {
-        Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => Vector3::new(d.y, -d.x, 0.0),
+        Some(d) if is_2d && axis1_absent && d.xy().norm() > 1e-9 => {
+            Vector3::new(d.y, -d.x, 0.0)
+        }
         _ => x_axis_raw,
     }
+}
+
+/// An `IfcDirection` carries only a direction, but its ratios are any finite
+/// reals. Squaring a ratio beyond ~1e154 overflows the norm to +inf, so
+/// `try_normalize` returned a ZERO vector instead of refusing, and the frame
+/// built from it had a NaN or zero column. Scale such a direction down by an
+/// exact power of two, only far enough to bring its largest ratio to ~2^500:
+/// squares stay finite, and the small ratios stay normal, so no ratio is
+/// rounded. Every later product, sum and normalization then carries the same
+/// bits as the unscaled direction wherever that was finite. (Dividing by the
+/// largest ratio rounded each ratio, and pushing it to ~1 made a mixed-magnitude
+/// direction's small ratios subnormal.) Directions up to ~2^500 are untouched
+/// (frozen corpus), and tiny ratios keep the canonical fallback axis (#7955).
+/// Returns the rescaled direction and its factor.
+#[inline]
+fn bounded_direction(v: Vector3<f64>) -> (Vector3<f64>, f64) {
+    let k = binary_exponent(v.amax()) - 500;
+    if k > 0 {
+        (v * pow2(-k), pow2(k))
+    } else {
+        (v, 1.0)
+    }
+}
+
+/// `floor(log2(m))` of a finite positive `m` (-1023 for a subnormal).
+#[inline]
+fn binary_exponent(m: f64) -> i32 {
+    ((m.to_bits() >> 52) & 0x7ff) as i32 - 1023
+}
+
+/// Exactly `2^k`, for `k` in `-1022..=1023`.
+#[inline]
+fn pow2(k: i32) -> f64 {
+    f64::from_bits(((1023 + k) as u64) << 52)
 }
 
 /// A per-axis scale attribute, falling back to `default` when absent or non-finite.

@@ -50,6 +50,9 @@ export interface Mutation {
   renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
   /** Property set or quantity set name */
   psetName?: string;
+  /** Restrict a set deletion to this source GlobalId (#13829). */
+  setGlobalId?: string;
+  setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;
   /** Previous value (for undo) */
@@ -107,6 +110,8 @@ export type SetOverlaySnapshot = {
   setName: string;
   /** Whether a base set of this name is masked by a whole-set deletion. */
   masked: boolean;
+  detachedGlobalIds?: string[];
+  detachedRecords?: Array<[globalId: string, expressId: number]>;
 } & (
   | {
     kind: 'property';
@@ -273,6 +278,8 @@ export interface EffectiveChange {
   kind: EffectiveChangeKind;
   /** Pset/Qset name, for 'property' | 'quantity' | 'pset-added' | 'pset-deleted' | 'qset-added' | 'qset-deleted'. */
   setName?: string;
+  setGlobalId?: string;
+  setExpressId?: number; // Native record pinned at detachment.
   /** Attribute / property / quantity name, where applicable. */
   name?: string;
   /**

@@ -33,7 +33,8 @@ export class NewEntityMap extends Map<number, NewEntity> {
   declare private byReference?: Map<number, Set<number>>;
   declare private referencesById?: Map<number, Set<number>>;
   declare private byType?: Map<string, Map<number, NewEntity>>;
-  declare private exposed?: Set<number>;
+  /** Rows whose arrays escaped, with how many values each had when last indexed. */
+  declare private exposed?: Map<number, number>;
   declare private exposureCallback?: (entity: NewEntity) => void;
   declare private weakSelf?: WeakRef<NewEntityMap>;
   declare private slots?: ReferenceSlotIndex;
@@ -72,7 +73,8 @@ export class NewEntityMap extends Map<number, NewEntity> {
         const map = owner.deref(), id = row.expressId;
         // A replaced row's escaped arrays no longer belong to this index.
         if (map?.peek(id) !== row) return;
-        (map.exposed ??= new Set()).add(id);
+        const exposed = map.exposed ??= new Map();
+        if (!exposed.has(id)) exposed.set(id, 1);
         for (const listener of map.exposureListeners ?? []) listener(id);
       };
     }
@@ -80,12 +82,14 @@ export class NewEntityMap extends Map<number, NewEntity> {
     return this;
   }
 
-  /** Refresh reference projections without re-registering exposure listeners. */
-  private indexReferences(entity: NewEntity): void {
+  /** Refresh reference projections without re-registering exposure listeners.
+   * Returns how many values it read. */
+  private indexReferences(entity: NewEntity): number {
     const expressId = entity.expressId, key = entity.type.toUpperCase();
     this.unindexReferences(expressId);
     const references = new Set<number>(), visited = new Set<unknown[]>(), pending: unknown[] = [withoutEntityExposure(() => entity.attributes)];
-    while (pending.length) {
+    let read = 0;
+    for (; pending.length; read++) {
       const value = pending.pop();
       if (Array.isArray(value) && !visited.has(value)) { visited.add(value); for (const child of value) pending.push(child); }
       // Native relationship readers also accept parsed numeric endpoints.
@@ -106,6 +110,7 @@ export class NewEntityMap extends Map<number, NewEntity> {
       bucket.add(expressId);
     }
     this.slots?.update(entity);
+    return read;
   }
 
   override delete(expressId: number): boolean {
@@ -211,14 +216,20 @@ export class NewEntityMap extends Map<number, NewEntity> {
   /** Mutable aliases require rechecking only the rows whose arrays escaped. */
   refreshReferences(): void {
     withoutEntityExposure(() => {
-      for (const id of this.exposed ?? []) { const row = super.get(id); if (row) this.indexReferences(row); }
+      for (const id of this.exposed?.keys() ?? []) { const row = super.get(id); if (row) this.exposed!.set(id, this.indexReferences(row)); }
     });
+  }
+  /** About how many values `refreshReferences` reads. A row counts as one until its first refresh. */
+  refreshSize(): number {
+    let size = 0;
+    for (const values of this.exposed?.values() ?? []) size += values;
+    return size;
   }
 
   /** Observe existing mutable aliases and arrays exposed during a transaction. */
   watchAttributeExposure(listener: (id: number) => void): () => void {
     (this.exposureListeners ??= new Set()).add(listener);
-    try { for (const id of this.exposed ?? []) listener(id); }
+    try { for (const id of this.exposed?.keys() ?? []) listener(id); }
     catch (error) { this.exposureListeners.delete(listener); throw error; }
     return () => { this.exposureListeners?.delete(listener); };
   }

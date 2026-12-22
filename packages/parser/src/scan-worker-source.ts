@@ -131,6 +131,7 @@ ${WORKER_LEXING}
       // below) cannot leave it stuck armed with nothing left to clear it.
       if (pos >= len) continue;
       if (buf[pos] !== 0x3D) { declOpen = false; continue; }
+      headerOver = true;
       pos++;
 
       // Express-id bound, identical to StepTokenizer.scanEntitiesFast -- this
@@ -325,28 +326,13 @@ ${WORKER_LEXING}
       line++;
       pos++;
     } else if (ch === 0x27) { // quote
-      // Consume a string literal whole. HEADER records carry no '#', so this
-      // loop walks them byte by byte, and a '/*' inside a description would
-      // otherwise open a comment that never closes and take DATA with it.
-      var sp = pos + 1;
-      var closed = false;
-      while (sp < len) {
-        if (buf[sp] === 0x27) {
-          if (isPageQuoteOperandAt(sp)) { sp++; continue; }
-          if (sp + 1 < len && buf[sp + 1] === 0x27) { sp += 2; continue; }
-          sp++;
-          closed = true;
-          break;
-        }
-        if (buf[sp] === 0x0A) { line++; }
-        sp++;
-      }
-      pos = sp;
-      // Ran off the end without a closing quote: everything from the open
-      // quote to EOF was consumed looking for one, so nothing after it was
-      // ever a candidate '#' -- the same "no terminator" shape as inside a
-      // record, just outside one (a HEADER string, most often).
-      if (!closed) { stopped = true; break; }
+      // HEADER records carry no '#', so this loop walks them byte by byte, and
+      // a '/*' inside a description would otherwise open a comment that never
+      // closes and take DATA with it. A quote that never closes ran to EOF, so
+      // nothing after it was ever a candidate '#': the same "no terminator"
+      // shape as inside a record.
+      pos = skipHeaderQuoteAt(pos);
+      if (pos < 0) { stopped = true; break; }
     } else if (opensCommentAt(pos)) {
       // Skip a comment region BETWEEN records. A record that is commented out
       // is still a well-formed #id = TYPE(...), so every check above accepts

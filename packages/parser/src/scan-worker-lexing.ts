@@ -102,6 +102,82 @@ export const WORKER_LEXING = `
     return buf[t] === 0x2C || buf[t] === 0x29 ? 1 : 0;
   }
 
+  // Mirrors skipOutsideRecord in step-header-quotes.ts for a string: where the
+  // scan goes on from the quote at q, or -1 when it never closes. Advances the
+  // line counter over what it passes. The scan sets headerOver at the first
+  // declaration.
+  var headerOver = false;
+  function skipHeaderQuoteAt(q) {
+    var end = headerStringEndAt(q);
+    for (var n = q; n < end; n++) if (buf[n] === 0x0A) line++;
+    return end;
+  }
+  function headerStringEndAt(q) {
+    var savedLine = line;
+    var stray = false;
+    var broken = -1;
+    var declared = -1;
+    var p = q + 1;
+    while (p < len) {
+      if (stray && declared >= 0) return declared;
+      var b = buf[p];
+      if (b === 0x27) {
+        broken = -1;
+        if (isPageQuoteOperandAt(p)) { p++; continue; }
+        if (buf[p + 1] === 0x27) { p += 2; continue; }
+        if (headerOver || stringParameterEndAt(p) !== 0) return p + 1;
+        stray = true;
+        p = pastCommentsAt(p + 1);
+        continue;
+      }
+      if (headerOver || (b !== 0x0A && b !== 0x0D)) { p++; continue; }
+      var lineBreak = p;
+      if (broken < 0) broken = p;
+      while (p < len && isSpaceByteAt(p)) p++;
+      for (;;) {
+        if (declared < 0 && declarationAt(p)) declared = broken;
+        var end = pastWordAt(p, 'ENDSEC');
+        if (end < 0) break;
+        p = pastTriviaAt(end);
+        if (buf[p] !== 0x3B) break;
+        p = pastTriviaAt(p + 1);
+        end = pastWordAt(p, 'DATA');
+        if (end < 0) continue;
+        p = pastTriviaAt(end);
+        if (buf[p] === 0x3B || buf[p] === 0x28) return lineBreak;
+      }
+    }
+    return declared;
+
+    // These leave the line counter as it was.
+    function pastTriviaAt(a) {
+      var t = skipTriviaAt(a);
+      line = savedLine;
+      return t < 0 ? len : t;
+    }
+    function pastCommentsAt(from) {
+      for (var a = from;;) {
+        while (a < len && isSpaceByteAt(a)) a++;
+        var e = opensCommentAt(a) ? skipCommentAt(a) : -1;
+        line = savedLine;
+        if (e < 0) return from;
+        from = a = e;
+      }
+    }
+    function declarationAt(a) {
+      if (buf[a] !== 0x23) return false;
+      var d = a + 1;
+      while (buf[d] >= 0x30 && buf[d] <= 0x39) d++;
+      if (d === a + 1) return false;
+      while (buf[d] === 0x20 || buf[d] === 0x09) d++;
+      return buf[d] === 0x3D;
+    }
+    function pastWordAt(a, word) {
+      for (var k = 0; k < word.length; k++) if ((buf[a + k] & 0xDF) !== word.charCodeAt(k)) return -1;
+      return a + word.length;
+    }
+  }
+
   // Mirrors resyncAtRecordStart in step-record-boundary.ts: the next
   // '#<digits> =' after p that begins a line or follows a ';', or len.
   // Advances the line counter over what it passes.

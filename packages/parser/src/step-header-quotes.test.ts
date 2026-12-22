@@ -1,0 +1,128 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import { MAX_EXPRESS_ID } from './express-id.js';
+import { WORKER_CODE } from './scan-worker-source.js';
+import type { ScannedEntityRef } from './scan-entities-balanced.js';
+import { inspectStepEnvelope } from './step-envelope.js';
+import { StepTokenizer } from './tokenizer.js';
+
+interface Scan { records: { offset: number; length: number; line: number }[]; malformed: number }
+
+function tokenizer(scan: (t: StepTokenizer) => Iterable<ScannedEntityRef>) {
+  return (buf: Uint8Array): Scan => {
+    const t = new StepTokenizer(buf);
+    const records = [...scan(t)];
+    return { records, malformed: t.malformedRecordCount };
+  };
+}
+
+function worker(buf: Uint8Array): Scan {
+  const source = WORKER_CODE.replace('$' + '{MAX_EXPRESS_ID}', String(MAX_EXPRESS_ID));
+  let posted: Record<'offsets' | 'lengths' | 'lines', ArrayBuffer> & { count: number; malformedRecords: number } | undefined;
+  const self = {
+    onmessage: null as ((e: { data: ArrayBuffer }) => void) | null,
+    postMessage(data: NonNullable<typeof posted>) { posted = data; },
+  };
+  new Function('self', source)(self);
+  self.onmessage!({ data: buf.slice().buffer });
+  if (!posted) throw new Error('WORKER_CODE never posted a result');
+  const [offsets, lengths, lines] = [posted.offsets, posted.lengths, posted.lines].map((b) => new Uint32Array(b));
+  const records = Array.from({ length: posted.count }, (_, i) => (
+    { offset: offsets[i], length: lengths[i], line: lines[i] }
+  ));
+  return { records, malformed: posted.malformedRecords };
+}
+
+const FAST = [
+  ['scanEntitiesFast', tokenizer((t) => t.scanEntitiesFast())],
+  ['WORKER_CODE', worker],
+] as const;
+const ALL = [...FAST, ['scanEntities', tokenizer((t) => t.scanEntities())]] as const;
+
+const file = (header: string, data: string): string =>
+  `ISO-10303-21;\nHEADER;\n${header}\nENDSEC;\nDATA;\n${data}ENDSEC;\nEND-ISO-10303-21;\n`;
+
+/** The ids found, with each record's line number checked against the text. */
+function ids(text: string, scan: (buf: Uint8Array) => Scan): { ids: number[]; malformed: number } {
+  const { records, malformed } = scan(new TextEncoder().encode(text));
+  for (const r of records) expect(r.line).toBe(text.slice(0, r.offset).split('\n').length);
+  return { ids: records.map((r) => Number(/^#(\d+)/.exec(text.slice(r.offset))![1])), malformed };
+}
+
+describe('an unescaped apostrophe in the header loses no record', () => {
+  const DATA = "#1=IFCWALL('a');\n#2=IFCWALL($);\n#3=IFCWALL('c');\n";
+
+  describe.each(ALL)('%s', (_label, scan) => {
+    it.each([
+      ['one', "FILE_NAME('Bob's.ifc','2020-01-01',(''),(''),'','','');"],
+      ['two in one string', "FILE_NAME('Rock 'n' roll','',(''),(''),'','','');"],
+      ['one before the closing quote', "FILE_NAME('the Smiths'','',(''),(''),'','','');"],
+      ['one in the last string', "FILE_NAME('a','',(''),(''),'','','Bob's');"],
+      ['one over two lines', "FILE_NAME('Bob's\nfile','',(''),(''),'','','');"],
+      ['one after a path with /*', "FILE_NAME('C:/*/Bob's.ifc','',(''),(''),'','','');"],
+      ['one before a comment', "FILE_NAME('Bob' /* it's */ s.ifc','',(''),(''),'','','');"],
+      ['one, and a missing closing quote', "FILE_NAME('Bob's.ifc);"],
+      ['a missing closing quote', "FILE_NAME('Bob.ifc);"],
+      ['a path with /*, and a missing closing quote', "FILE_NAME('C:/*/Bob's.ifc);"],
+      ['missing parentheses', "FILE_SCHEMA(('IFC4'"],
+      ['a parenthesis in the text', "FILE_NAME('Haus (Bob's Kopie).ifc','',(''),(''),'','','');"],
+      ['a comment with quotes before DATA', "FILE_NAME('Bob's.ifc);\nENDSEC;\n/* it's 'data', */"],
+      ['an ANCHOR section', "FILE_NAME('a','',(''),(''),'','','');\nENDSEC;\nANCHOR;\n<a>='x';\n<b>='y';"],
+      ['none', "FILE_NAME('Bob''s.ifc','',(''),(''),'','','');"],
+    ])('%s', (_name, header) => {
+      expect(ids(file(header, DATA), scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
+    });
+
+    it.each([
+      "'see #9=IFCZ(9);','Bob's'", "'#9=IFCZ(9); Bob's',''", "'No. #9='x' y',''", "'#9=IFCZ('x',$);',''", "'Bob's\n #9 text',''",
+      "'a\n#9=IFCZ(9);',''",
+    ])('text of a header string is not a record: %s', (names) => {
+      expect(ids(file(`FILE_NAME(${names},(''),(''),'','','');`, DATA), scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
+    });
+
+    // Its string would close at one that begins with a comma.
+    it.each(['\nENDSEC;\nDATA;', '\r\n endsec ;data/**/;', "\nENDSEC;\nDATA('it',('IFC4'));"])(
+      'a header string does not run past the start of DATA: %j', (marker) => {
+        for (const name of ["Bob's.ifc", 'a.ifc', "C:/*/Bob's.ifc"]) {
+          const text = `HEADER;\nFILE_NAME('${name});${marker}\n#1=IFCX($);\n#2=IFCX(', ',$);\n/* c */\n#3=IFCX('c');\nENDSEC;\n`;
+          expect(ids(text, scan)).toEqual({ ids: [1, 2, 3], malformed: 0 });
+        }
+      });
+
+    it('without ENDSEC it ends before the first record, and a comment stays one', () => {
+      const text = "HEADER;\nFILE_NAME('Bob's.ifc);\nDATA;\n/*\n#9=IFCX($);\n*/\n#1=IFCX($);\n#2=IFCX(', ',$);\n";
+      expect(ids(text, scan)).toEqual({ ids: [1, 2], malformed: 0 });
+    });
+  });
+
+  // The balanced scan stops at the first refused record, so only these go on.
+  describe.each(FAST)('%s', (_label, scan) => {
+    it('an apostrophe before a file with no other quote', () => {
+      expect(ids(file("FILE_NAME('Bob's.ifc);", '#1=IFCWALL($);\n#2=IFCWALL($);\n'), scan)).toEqual({ ids: [1, 2], malformed: 0 });
+    });
+
+    it('with a second apostrophe in DATA, only that record is dropped, and reported', () => {
+      const data = "#1=IFCWALL('a');\n#2=IFCWALL('it's');\n#3=IFCWALL('c');\n";
+      expect(ids(file("FILE_NAME('Bob's.ifc');", data), scan)).toEqual({ ids: [1, 3], malformed: 1 });
+    });
+
+    it('a header string with no closing quote is still reported', () => {
+      expect(ids("HEADER;\nFILE_NAME('a,$);\nDATA;\n", scan)).toEqual({ ids: [], malformed: 1 });
+    });
+
+    it('a comment that never closes after an apostrophe is still reported', () => {
+      expect(ids("HEADER;\nFILE_NAME('Bob's);\nDATA;\n/* open\n#1=IFCWALL($);\n", scan)).toEqual({ ids: [], malformed: 1 });
+    });
+  });
+
+  it.each([
+    "FILE_NAME('Bob's.ifc','','','','','','');", "FILE_NAME('Haus (Bob's Kopie).ifc','','','','','','');",
+    "FILE_NAME('Bob's.ifc);", "FILE_NAME('Bob's.ifc);\nENDSEC;\n/* it's 'data', */", "FILE_SCHEMA(('IFC4'", "FILE_SCHEMA(('IFC4');",
+  ])('the envelope check still finds DATA and the footer: %j', (header) => {
+    const bytes = new TextEncoder().encode(file(header, DATA));
+    expect(inspectStepEnvelope(bytes)).toEqual({ data: true, footer: true, dataContent: true });
+  });
+});

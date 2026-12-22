@@ -21,9 +21,9 @@ import {
   countNewlines,
   isKeywordLeadByte,
   opensLiteralOrComment,
-  skipLexical,
   skipTrivia,
 } from './step-lexing.js';
+import { skipOutsideRecord } from './step-header-quotes.js';
 import { findEntityLength } from './step-record-boundary.js';
 
 export interface ScannedEntityRef {
@@ -76,6 +76,7 @@ export class BalancedEntityScan {
     // a fresh, equally incomplete attempt that must not report "cut off"
     // just because nothing later happens to clear it.
     let stopped = false;
+    let inHeader = true;
     let declOpen = false;
 
     while (this.position < this.buffer.length) {
@@ -110,6 +111,7 @@ export class BalancedEntityScan {
           this.position++;
           continue;
         }
+        inHeader = false;
         this.position++; // Skip '='
 
         if (this.skipTrivia()) { stopped = true; break; }
@@ -184,8 +186,8 @@ export class BalancedEntityScan {
       } else if (opensLiteralOrComment(this.buffer, this.position, this.buffer.length)) {
         // A commented-out record satisfies every check above, so a comment has
         // to be skipped as a region; a literal has to be skipped so its
-        // contents cannot look like one. See step-lexing.
-        const skip = skipLexical(this.buffer, this.position, this.buffer.length);
+        // contents cannot look like one. See step-header-quotes.
+        const skip = skipOutsideRecord(this.buffer, this.position, this.buffer.length, inHeader);
         this.lineNumber += skip.lines;
         this.position = skip.next;
         if (skip.stop) { stopped = true; break; }

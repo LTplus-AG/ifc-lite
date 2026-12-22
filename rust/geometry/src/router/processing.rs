@@ -53,6 +53,9 @@ pub(crate) enum SourceHygiene {
     /// Boolean inputs also split exactly collinear cap seams at an existing
     /// same-face apex index, without changing vertex arrays (#7292).
     BooleanOperand,
+    /// [`Self::BooleanOperand`] for a host with openings, keeping the small
+    /// parts it would erase until the openings are known (#14427).
+    VoidHost,
 }
 
 impl SourceHygiene {
@@ -63,21 +66,27 @@ impl SourceHygiene {
     }
 
     /// [`Self::apply`] to a mesh merged from items of a recorded origin: under
-    /// `Watertight` a boolean item's triangles keep the grid-based cleanup.
-    /// Returns whether a sub-grid corner was kept: placement can collapse one,
-    /// see [`Mesh::settle_corners`].
+    /// `Watertight` a boolean item's triangles keep the grid-based cleanup. A
+    /// void host with any boolean item keeps no small parts: they may be cut
+    /// remnants. Returns whether a sub-grid corner was kept: placement can
+    /// collapse one, see [`Mesh::settle_corners`]. What a void host keeps is
+    /// cleaned after placement instead.
     pub(crate) fn apply_by_origin(self, mesh: &mut Mesh, origin: &SourceOrigin) -> bool {
-        if self == Self::Watertight { return origin.clean(mesh); }
-        self.apply(mesh);
+        match self {
+            Self::Watertight => return origin.clean(mesh),
+            Self::VoidHost if !origin.all_authored(mesh) => Self::BooleanOperand.apply(mesh),
+            _ => self.apply(mesh),
+        }
         false
     }
 
-    /// `Watertight` here takes the whole mesh as authored.
+    /// `Watertight` and `VoidHost` here take the whole mesh as authored.
     pub(crate) fn apply(self, mesh: &mut Mesh) {
         match self {
             Self::Watertight => { mesh.clean_source_surface(&[]); }
             Self::IndexOnly => mesh.clean_degenerate(),
             Self::BooleanOperand => mesh.clean_degenerate_exact_indexed(),
+            Self::VoidHost => super::voids::small_parts::clean_host(mesh),
         }
     }
 }

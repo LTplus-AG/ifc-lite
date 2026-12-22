@@ -61,6 +61,7 @@ pub(crate) mod prism_cut;
 pub(crate) mod probe;
 mod representation;
 mod post;
+pub(crate) mod small_parts;
 mod staged;
 mod strategy;
 #[cfg(test)]

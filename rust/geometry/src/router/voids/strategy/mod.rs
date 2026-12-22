@@ -30,6 +30,8 @@ mod prism;
 mod rect_fast;
 mod wall_local_frame;
 
+pub(super) use exact::prepare::triangle_intersects_inset_box;
+
 /// A whole-host strategy, tried on the host as it reached
 /// [`Execution::apply_void_context`], before any frame change.
 #[derive(Clone, Copy)]

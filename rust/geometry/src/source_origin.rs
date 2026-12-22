@@ -42,6 +42,11 @@ impl SourceOrigin {
         }
     }
 
+    /// Whether every triangle of `mesh` is known to be authored.
+    pub(crate) fn all_authored(&self, mesh: &Mesh) -> bool {
+        self.len == mesh.indices.len() && self.cut.is_empty()
+    }
+
     /// Source cleanup of `mesh`, each triangle by its own origin.
     /// Returns whether it kept a sub-grid corner.
     pub(crate) fn clean(&self, mesh: &mut Mesh) -> bool {

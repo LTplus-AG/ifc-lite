@@ -348,7 +348,7 @@ impl<'a> ProductControl<'a> {
 /// treats every origin alike, or the styled mapping walk marks each item.
 fn own_origins(hygiene: SourceHygiene, styled: Option<Styled<'_>>, item: &DecodedEntity,
     offset: &Result<Option<(f64, f64, f64)>>) -> bool {
-    hygiene != SourceHygiene::Watertight
+    !matches!(hygiene, SourceHygiene::Watertight | SourceHygiene::VoidHost)
         || styled.is_some() && item.ifc_type == IfcType::IfcMappedItem && matches!(offset, Ok(None))
 }
 

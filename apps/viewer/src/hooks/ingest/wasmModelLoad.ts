@@ -114,7 +114,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
 
   // From here the WASM tessellation path runs, so a resource-limit failure
   // downstream (stall / worker crash / OOM) is one a lower tier can help —
-  // record the tier we attempted for the retry decision in the catch.
+  // record the tier we attempted for the retry decision (tryResourceRetry).
   b.attemptedTessellationTier = geometryKernel.kind === 'exact' ? loadTessellationTier : null;
 
   // The load's geometry engine (ingest/geometryEngineSetup.ts): configured from the cache key's snapshot.

@@ -305,7 +305,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     await loadGlbModel({ ...branch, buffer, appearanceLoad: b.appearanceLoad });
     return;
   }
-  if (b.format === '3dm') { await (await import('./rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` below aborts `metadataAbort`, which would cancel the read mid-flight.
+  if (b.format === '3dm') { await (await import('./rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` in `loadFile` aborts `metadataAbort`, which would cancel the read mid-flight.
 
   await loadWasmModel({
     ...ctx, headBuf, mergeLayersAtLoad, streamingFileOoc, textureBitmaps, sourceKeyFingerprint, fileReadMs, opfsSizeEligible, branch,
@@ -337,7 +337,7 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
   const kind = classifyLoadError(err, 'ifc_model_load');
 
   // Resource-limit recovery — see tryResourceRetry. A failure that reaches
-  // this outer catch (rather than the streaming loop's inner one) still
+  // `loadFile`'s outer catch (not the streaming loop's inner one) still
   // qualifies, e.g. an allocation failure outside the stream.
   if (await tryResourceRetry(err, kind, 'ifc_model_load')) return;
 
@@ -352,7 +352,7 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
   // Flat, and enough to identify the failure WITHOUT a stack: a fetch
   // rejection ("Load failed" / "Failed to fetch") carries no frames of
   // ours, so `load_stage` + `error_type` + `online` are all the triage
-  // signal there is. See errorCaptureProps in ../lib/load-errors.ts.
+  // signal there is. See errorCaptureProps in ../../lib/load-errors.ts.
   const capture = posthog.captureException(err, {
     context: 'ifc_model_load',
     ...errorCaptureProps(err, 'ifc_model_load'),

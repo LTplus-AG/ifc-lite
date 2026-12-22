@@ -232,7 +232,7 @@ export function useIfcLoader() {
     // never pointlessly retried for a load it cannot help.
     let attemptedTessellationTier: TessellationQuality | null | undefined = null;
     // Geometry diagnostics from the stream's `complete` event, hoisted so the
-    // `ifc_model_loaded` capture below can attribute a triangle-count anomaly
+    // `ifc_model_loaded` capture (ingest/wasmLoadTelemetry.ts) can attribute a triangle-count anomaly
     // to CSG fallbacks instead of guessing (#2388). `null` = no producer sent
     // any, which the capture reports as absent rather than as a zero.
     let loadDiagnostics: GeometryDiagnostics | null = null;
@@ -246,7 +246,7 @@ export function useIfcLoader() {
     /**
      * Frees the geometry processor's WASM handle (#1959). Declared at function
      * scope so the outer `finally` reaches it from every exit — the cache,
-     * server and error paths above return before a processor exists, and it
+     * server and error paths return before a processor exists, and it
      * stays unset for those (ingest/geometryEngineSetup.ts arms it).
      */
     let geometryHandle: GeometryProcessorDisposer | undefined;

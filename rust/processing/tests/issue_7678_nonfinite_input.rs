@@ -376,8 +376,8 @@ fn positioned_wall(id: u32, location: &str) -> String {
     )
 }
 
-/// [`wall`] placed 5 m along a 100 m line, `vertical` above it.
-fn linear_wall(id: u32, vertical: &str) -> String {
+/// [`wall`] placed `station` along a 100 m line, `vertical` above it.
+fn linear_wall(id: u32, station: &str, vertical: &str) -> String {
     let i = |k: u32| id + k;
     let (start, end, line, at, axis) = (i(10), i(11), i(12), i(13), i(14));
     let body = wall(id, "4.", "3.", "0.,0.,1.", "1.,2.,0.");
@@ -387,7 +387,7 @@ fn linear_wall(id: u32, vertical: &str) -> String {
         "{}#{start}=IFCCARTESIANPOINT((0.,0.,0.));
 #{end}=IFCCARTESIANPOINT((100.,0.,0.));
 #{line}=IFCPOLYLINE((#{start},#{end}));
-#{at}=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(5.),$,{vertical},$,#{line});
+#{at}=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE({station}),$,{vertical},$,#{line});
 #{axis}=IFCAXIS2PLACEMENTLINEAR(#{at},$,$);
 ",
         body.replace(&local, &format!("IFCLINEARPLACEMENT(#21,#{axis},$)"))
@@ -433,7 +433,8 @@ fn a_placement_beyond_the_f32_range_refuses_its_element() {
             ("ObjectPlacement", at("1.E39,2.,0."), true),
             ("solid Position", positioned_wall(200, "0.,-1.E39,0."), true),
             ("mapped LocalOrigin", mapped_wall(200, "0.,0.,1.E39"), true),
-            ("linear offset", linear_wall(200, "1.E39"), true),
+            ("linear offset", linear_wall(200, "5.", "1.E39"), true),
+            ("linear station", linear_wall(200, "1.E39", "1."), true),
             ("ordinary ObjectPlacement", at("1.,2.,0."), false),
             (
                 "ordinary solid Position",
@@ -445,7 +446,7 @@ fn a_placement_beyond_the_f32_range_refuses_its_element() {
                 mapped_wall(200, "0.,0.,1."),
                 false,
             ),
-            ("ordinary linear offset", linear_wall(200, "1."), false),
+            ("ordinary linear offset", linear_wall(200, "5.", "1."), false),
         ],
     );
     assert!(wrong.is_empty(), "{wrong:#?}");

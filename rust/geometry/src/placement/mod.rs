@@ -226,6 +226,16 @@ pub(crate) fn mesh_point_at(
     Ok(point)
 }
 
+/// The rule of [`mesh_point_at`] for a computed frame: a linear or grid origin
+/// is sampled, not read as a Location. `at` is the record that is counted.
+fn admit_mesh_range(
+    values: impl IntoIterator<Item = f64>,
+    at: u32,
+    decoder: &EntityDecoder,
+) -> PlacementResult<()> {
+    admit_f32_range(values).map_err(|_| decoder.refuse_record(at).into())
+}
+
 /// A refused mandatory attribute (`$` or absent), counted once per record
 /// (D3, D30). Everything that refuses a placement goes through here or
 /// [`unsupported`], so the counter and the error cannot drift apart.

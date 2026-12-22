@@ -9,10 +9,6 @@ import {
     setRendererModelTranslation, setRendererPointCloudOptions, setRendererPointClouds, setRendererPointCloudTransform,
     setRendererPointCloudTranslation, setRendererPointCloudVisibility, type RendererGeometryUploadHost, type RendererPointCloudHost,
 } from './renderer-uploads-and-clouds.js';
-import { sectionExclusions } from './section-exclusions.js';
-import { PickClipRevision } from './pick-clip-revision.js';
-import { PickSourceRevision } from './pick-source-revision.js';
-import { RendererGpuTessellation } from './renderer-gpu-tessellation.js';
 /**
  * The `Renderer` and the surface both package entries publish. The root entry
  * (`index.ts`) adds point-cloud rendering and scan deviation on top;
@@ -23,13 +19,12 @@ import { RendererGpuTessellation } from './renderer-gpu-tessellation.js';
  */
 
 export * from './renderer-exports.js';
-import { deferOpaqueVisibilityFrame, setFrameLeadCommands } from './opaque-visibility-pass.js';
+import { deferOpaqueVisibilityFrame } from './opaque-visibility-pass.js';
 import type { AppearancePreview } from './appearance-preview.js';
-import { createReferenceImageManager } from './reference-image-host.js';
-import { CanvasCssSize, MAX_DRAWING_BUFFER_PIXEL_RATIO, measureDrawingBuffer, resizeRendererViewport, syncDrawingBuffer, type DrawingBufferHost } from './renderer-viewport.js';
+import { measureDrawingBuffer, resizeRendererViewport, syncDrawingBuffer } from './renderer-viewport.js';
 import { flushMeshUniforms } from './mesh-uniform-arena.js';
-import { DEFAULT_OVERLAY_THEME, type OverlayTheme } from './overlay-theme.js';
-import { GaussianSplatLayer, type GaussianSplatApi } from './gaussian/gaussian-splat-layer.js';
+import type { OverlayTheme } from './overlay-theme.js';
+import type { GaussianSplatApi } from './gaussian/gaussian-splat-layer.js';
 import { unionBounds } from './gaussian/gaussian-frame.js';
 import {
     applyRendererOverlayTheme,
@@ -39,41 +34,24 @@ import {
     teardownRendererResources,
 } from './renderer-lifecycle-helpers.js';
 import { modelPlacementBounds, sceneMeshBounds } from './model-placement-bounds.js';
-import { configureRendererGpuTiming, readRendererGpuTiming, releaseRendererGpuTiming, beginRendererGpuTiming, submitRendererGpuTiming } from './renderer-frame-timing.js';
-import { WebGPUDevice, type AdapterInfoSnapshot } from './device.js';
-import { RenderPipeline } from './pipeline.js';
+import { configureRendererGpuTiming, readRendererGpuTiming, releaseRendererGpuTiming, submitRendererGpuTiming } from './renderer-frame-timing.js';
+import type { AdapterInfoSnapshot } from './device.js';
+import type { RenderPipeline } from './pipeline.js';
 import { ensureMeshUniform } from './mesh-uniform-resources.js';
-import { Camera } from './camera.js';
-import { Scene } from './scene.js';
+import type { Camera } from './camera.js';
 import type { SceneContents } from './scene-contents.js';
 import { Picker } from './picker.js';
-import { FrameDepthProbe } from './frame-depth-probe.js';
+import type { FrameDepthProbe } from './frame-depth-probe.js';
 import { reportableItemId } from './pick-resolve.js';
 import { rteFrustum, sourceFrustumFromRte } from './rte-frustum.js';
 import { addClipJitter } from './relative-to-eye.js';
 import type { MeshData } from '@ifc-lite/geometry';
-import type {
-    RenderOptions,
-    PickOptions,
-    PickResult,
-    PickClipState,
-    ClipBox,
-    ExtraClipPlane,
-    Mesh,
-    BatchedMesh,
-} from './types.js';
-import { normalizeFrameClearColor, prepareRendererFramePasses, type PreparedRendererFramePassesInput, type RendererFramePassesHost } from './renderer-frame-setup.js';
-import { prepareRendererFrameVisibility, type RendererFrameVisibilityHost } from './renderer-frame-visibility.js';
-import { VisualEnhancementResolver } from './visual-enhancement.js';
+import type { RenderOptions, PickOptions, PickResult, PickClipState, Mesh, BatchedMesh } from './types.js';
+import { normalizeFrameClearColor, prepareRendererFramePasses, type PreparedRendererFramePassesInput } from './renderer-frame-setup.js';
+import { prepareRendererFrameVisibility } from './renderer-frame-visibility.js';
 import { resolveSectionPlaneFrames, type SectionFrameInput, type SectionPlaneFrame } from './section-plane-frames.js';
-import {
-    MESH_FLAGS_BYTE_OFFSET,
-    MESH_UNIFORM_FLOATS,
-    MESH_UNIFORM_OFFSET,
-} from './mesh-rte-uniforms.js';
 import type { CutPolygon2D, DrawingLine2D, LineOverlayChannel, LineOverlayOptions } from './section-2d-overlay.js';
 import type { SymbolicFillInput, SymbolicTextInput } from './symbolic-overlay-pipelines.js';
-import { RendererOverlays } from './renderer-overlays.js';
 import {
     activateRendererRasterPipeline, applyRendererRasterResolveOptions, createDefaultLivePipeline,
     createDefaultPickingDepthProbe, hasRendererActiveClipping, pickRendererAt, pickRendererRect,
@@ -82,37 +60,23 @@ import {
 import { resolveSectionPlaneFrame } from './render-section-plane.js';
 import type { Intersection } from './raycaster.js';
 import type { SnapTarget, SnapOptions, EdgeLockInput, MagneticSnapResult } from './snap-detector.js';
-import { PickingManager } from './picking-manager.js';
-import { RaycastEngine } from './raycast-engine.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import type { RenderDegradationInfo } from './render-degradation.js';
-import { RendererFrameFailures } from './renderer-frame-failures.js';
-import type { PostPassChain } from './post-pass-chain.js';
-import { HoverMeshCache } from './hover-mesh-cache.js';
-import { HoverBatches } from './batch-highlight.js';
 import { addMergedSelectionMeshes } from './selection-hydration.js';
 import { recordSelectionSource } from './selection-hydration-order.js';
-import { SelectionHighlight, SelectionSnapshot } from './selection-highlight.js';
-import { InteractionEffectsGovernor } from './interaction-effects-governor.js';
 import { renderTargetBytes, type RenderTargetBytes } from './render-target-bytes.js';
-import { LastingVisibility, VisibilityEpochTracker } from './visibility-epoch.js';
 import { isEntityVisible } from './entity-visibility.js';
-import { ModelBoundsTracker, type ModelBoundsBox } from './model-bounds-tracker.js';
-import { FullDetailBatches } from './full-detail-batches.js';
 import type { FrameStats } from './render-stats.js';
-import type { SkyPass } from './sky-pass.js';
-import type { ShadowPass } from './shadow-pass.js';
-import { encodeSunShadowPass, packIndividualMeshUniforms } from './renderer-environment-passes.js';
 import { emptyFrameDrawCounters, encodeGeometryPasses } from './renderer-geometry-pass.js';
-import { drawMainPassOverlays, endMainPass, openMainPass, type RendererMainPassHost } from './renderer-main-pass.js';
-import { encodeFramePost, recordCaptureDiagnostics, resolveFrameOutline, type RendererFramePostHost } from './renderer-frame-post.js';
-import { poolCullParams } from './gpu-instance-cull.js';
+import { drawMainPassOverlays, endMainPass, openMainPass } from './renderer-main-pass.js';
+import { encodeFramePost, recordCaptureDiagnostics, resolveFrameOutline } from './renderer-frame-post.js';
 import { shadowOccluderBatches } from './shadow-occluder-batches.js';
-import { BatchVisibilityCache } from './batch-visibility.js';
-import { FrameEntityVisibility } from './entity-visibility-table.js';
 import { captureRendererScreenshot } from './renderer-screenshot.js';
-import { traceRendererColorFrameEncoder, beginRendererColorFrameCapture, cancelRendererColorFrame, discardRendererColorFrameReadback, encodeRendererColorFrameCapture, requestRendererColorFrame, retryRendererColorFrame, settleRendererColorFrameCapture, type RendererColorFrame, type RendererColorFrameCapture } from './renderer-color-readback.js';
-import { XRayAlpha, XRayEpochTracker } from './xray-alpha.js';
+import {
+    beginRendererColorFrameCapture, cancelRendererColorFrame, discardRendererColorFrameReadback,
+    encodeRendererColorFrameCapture, requestRendererColorFrame, retryRendererColorFrame, settleRendererColorFrameCapture,
+    type RendererColorFrame, type RendererColorFrameCapture,
+} from './renderer-color-readback.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import {
     captureRendererColorFrame, clearRendererSection2DExtraOverlays, clearRendererSection2DOverlay, destroyRenderer,
@@ -121,375 +85,41 @@ import {
     setRendererGpuInstancing, setRendererLineOverlay, uploadRendererAnnotationFills3D,
     uploadRendererAnnotationTexts3D, uploadRendererSection2DOverlay,
 } from './renderer-overlays-and-readiness.js';
-import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import type { PointCloudRenderer, PointCloudAssetHandle } from './pointcloud/point-cloud-renderer.js';
 import { loadRasterRuntime } from './raster-runtime.js';
 import type { RasterResolve, RasterResolveOptions } from './raster-resolve.js';
 export type { RasterResolveOptions, RasterToneMapping } from './raster-resolve.js';
-import { pointCloudSupport } from './point-cloud-support.js';
 import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
-import { appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl, endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl, type PointCloudStreamHost } from './pointcloud/point-cloud-stream-lifecycle.js';
+import {
+    appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl,
+    endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl,
+    removePointCloudChunk as removePointCloudChunkImpl,
+} from './pointcloud/point-cloud-stream-lifecycle.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
-import type { DeviationComputer, DeviationComputeContext, DeviationComputeOptions, DeviationComputeResult } from './deviation/deviation-computer.js';
+import type { DeviationComputer, DeviationComputeOptions, DeviationComputeResult } from './deviation/deviation-computer.js';
 export type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import {
-    awaitRendererReady, createDefaultDepthProbe, createDefaultRenderPipeline, markRendererReady,
-    rejectRendererReadyWaiters, runRendererInitOnce, scheduleRendererInit, subscribeRendererDeviceLost,
-    type DeviceLostInfo, type ReadyWaiter, type RendererLifecycleHost,
+    awaitRendererReady, createDefaultDepthProbe, createDefaultRenderPipeline, markRendererReady, rejectRendererReadyWaiters,
+    runRendererInitOnce, scheduleRendererInit, subscribeRendererDeviceLost, type DeviceLostInfo,
 } from './renderer-init-lifecycle.js';
 import type { DeviationDistances } from './deviation/deviation-statistics.js';
 export type { DeviationAssetRange, DeviationAssetSummary, DeviationAsyncOptions, DeviationDistances, DeviationHistogram, DeviationHistogramRange, DeviationStatistics, DeviationStatisticsOptions, DeviationToleranceShare } from './deviation/deviation-statistics.js';
 import { runGuardedGpuUpload, isDeviceLossThrow, type GpuUploadOutcome } from './gpu-upload-guard.js';
 import { cancelDeferredQuantizedProbe, deferRendererQuantizedBatches, enableRendererQuantizedBatches, flushDeferredQuantizedProbe } from './quantized-lifecycle.js';
-import { recoverRendererDevice, rendererDestroyedError, rendererDeviceLostError, type DeviceRecoveryOmission, type DeviceRecoveryResult, type RendererRecoveryHost } from './device-recovery.js';
+import {
+    recoverRendererDevice, rendererDestroyedError, rendererDeviceLostError, type DeviceRecoveryResult,
+    type RendererRecoveryHost,
+} from './device-recovery.js';
 import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
-import { RendererDrawStream } from './draw-stream-frame.js';
 import type { DrawStreamConfig } from './draw-stream-config.js';
-import { pickRectWithExternalTileLayer, pickWithExternalTileLayer, type ExternalTileLayer } from './external-tile-layer.js';
+import type { ExternalTileLayer } from './external-tile-layer.js';
+import { RendererHosts } from './renderer-layer-hosts.js';
 
 /**
  * Main renderer class
  */
-export class Renderer {
-    private device: WebGPUDevice;
-    private pipeline: RenderPipeline | null = null;
-    private camera: Camera;
-    private scene: Scene;
-    private picker: Picker | null = null; private pickerReady = false;
-    private depthProbe: FrameDepthProbe | null = null; // #8769: the last frame's depth under a point
-    private canvas: HTMLCanvasElement; private readonly canvasCssSize: CanvasCssSize; // frame-loop layout reads (renderer-viewport.ts)
-    // The overlay theme (#5484), kept so a pre-init `setOverlayTheme` call
-    // (and a later re-init) still lands — `init()` re-applies it to `pipeline`.
-    private overlayTheme: OverlayTheme = DEFAULT_OVERLAY_THEME;
-    /**
-     * Section-plane gizmo, 2D section drawing/cap, and the standalone 3D line
-     * + symbolic annotation overlays (issue #2425). Created here rather than in
-     * `init()` so a pre-init `setOverlayTheme` still lands — the GPU
-     * objects inside stay null until `init()` calls `overlays.init()`.
-     */
-    private readonly overlays = new RendererOverlays({
-        getModelBounds: () => this.getModelBounds(),
-        expandModelBoundsWithFlatVertices: (positions, stride) =>
-            this.modelBoundsTracker.expandWithFlatVertices(positions, stride),
-        expandModelBoundsWithAnchoredLineVertices: (positions, origin, stride) =>
-            this.modelBoundsTracker.expandWithAnchoredVertices(positions, origin, stride),
-        syncCameraSceneBounds: () => { const next = this.modelBoundsTracker.resolveOverlayCameraBounds(this.camera.getSceneBounds()); if (next) this.camera.setSceneBounds(next, { preservePerspectivePick: true }); },
-        requestRender: () => this.requestRender(),
-    });
-    private readonly referenceImages = createReferenceImageManager(this, () => {
-        if (this.parkedPipeline) void this.setLiveRendering(false);
-    });
-    getReferenceImages(): import('./reference-image-types.js').ReferenceImages { return this.referenceImages; }
-    // Ambient occlusion, separation lines and eye-dome lighting (post-pass-chain.ts),
-    // created on the first rendered frame.
-    private postPasses: PostPassChain | null = null;
-    private rasterResolve: RasterResolve | null = null;
-    private rasterResolveOptions: RasterResolveOptions = {};
-    private readonly rasterHdr: boolean;
-    private parkedPipeline: RenderPipeline | null = null;
-    private liveTicket = 0;
-    private liveExit?: () => void;
-
-    private notifyLiveExit(): void {
-        const callback = this.liveExit;
-        this.liveExit = undefined;
-        try { callback?.(); }
-        catch (error) { console.warn('[Renderer] Live exit handler failed', error); }
-    }
-    /** GPU copies of the hovered entity for the hover outline (#5390); see hover-mesh-cache.ts. */
-    private readonly hoverMeshes = new HoverMeshCache();
-    private readonly hoverBatches = new HoverBatches();
-    private readonly fullDetail = new FullDetailBatches(); // highlighted entities' batches: never LOD1 or HLOD, so the highlight ties with them
-    private readonly warnedHighlightUploads = new Set<string>();
-    /** Device px per CSS px in the drawing buffer; CSS-px sizes scale by it (#5383). */
-    private pixelRatio = 1;
-    private maxPixelRatio = MAX_DRAWING_BUFFER_PIXEL_RATIO;
-    private readonly interactionEffects = new InteractionEffectsGovernor();
-    // Procedural sky background — created lazily on the first frame that
-    // enables it (most sessions never do).
-    private skyPass: SkyPass | null = null;
-    // Sun shadow-map depth pre-pass (#2670, Phase 2) — created lazily on the
-    // first frame that enables `RenderOptions.sunShadows`. Off by default.
-    private shadowPass: ShadowPass | null = null;
-    // Whether the shadow map was wired into the environment bind group last
-    // frame — lets a toggle-off write `enabled = 0` and drop the depth view
-    // exactly once instead of every frame.
-    private shadowsWired = false;
-    private shadowScratch = new Float32Array(24); // lightViewProj(16) + params(4) + params2(4)
-    private edlOptions: { enabled: boolean; strength: number; radiusPx: number; highQuality: boolean } = {
-        enabled: false,
-        strength: 1,
-        radiusPx: 1,
-        highQuality: true,
-    };
-    private pointCloudRenderer: PointCloudRenderer | null = null; private pendingPointCloudOptions: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions | null = null;
-    private pointCloudStreamEpoch = 0;
-    private pointCloudStreamEpochs = new Map<number, number>(); // handle id → epoch; cleanup rebuilds `{ id }`, cleared per epoch
-    private pointCloudNextHandleId = 1; // watermark carried across teardown() so a replacement never reissues an id
-    /** Set true at the end of the LATEST `init()`; gates `whenReady()` and
-     * `isReady()`. Revoked synchronously by `init()` and by `destroy()`, and
-     * overridden (not cleared) by a device loss — see `deviceLost`, which the
-     * two readiness methods consult alongside this flag because the loss can
-     * land in the middle of the init that is about to set it.
-     */
-    private ready = false;
-    private readyWaiters: ReadyWaiter[] = [];
-
-    /**
-     * Set by the public `destroy()`, cleared synchronously by `init()`. It is
-     * the difference between "not ready YET" and "never going to be ready":
-     * `whenReady()` parks for the first and rejects for the second.
-     *
-     * Without it a caller parked across the teardown waits forever, because
-     * nothing after `destroy()` will ever reach `markReady()` — the host's
-     * remount builds a NEW Renderer rather than re-initialising this one. The
-     * private `teardown()` deliberately does NOT set it: the teardown
-     * `initOnce()` runs on the previous init's objects is part of an init that
-     * IS going to publish readiness, and its waiters must survive to be flushed.
-     */
-    private destroyed = false;
-
-    /**
-     * The tail of the GPU lifecycle queue. `init()` and `recoverDevice()` chain
-     * onto this rather than running immediately, so overlapping calls cannot
-     * both mutate the shared device/pipeline fields while one is awaiting its
-     * adapter. Always settled fulfilled — a rejected operation is swallowed
-     * HERE (never for its caller) so one failure cannot deadlock later work.
-     */
-    private initChain: Promise<void> = Promise.resolve();
-
-    /**
-     * Incremented synchronously by every `init()` / `recoverDevice()` call and
-     * by every public `destroy()`. It stamps the lifecycle event an in-flight
-     * operation belongs to: stale work must neither allocate nor publish
-     * readiness.
-     *
-     * Both bumps are load-bearing, for the same reason. Because the queue above
-     * defers the body, an init can finish while a later one is still waiting its
-     * turn; that later call is about to tear down everything the earlier one
-     * built, so the earlier one must not publish readiness. And a host that calls
-     * `destroy()` while an init is parked on `await device.init(...)` gets the
-     * same hazard from the other direction: without the bump that init resumes,
-     * allocates a full replacement GPU stack nothing references, and re-publishes
-     * `ready` against a renderer that has already been torn down (#2465).
-     *
-     * The teardown `initOnce()` runs as part of its OWN re-init deliberately does
-     * NOT bump it — see `destroy()` vs `teardown()`. Bumping there would make
-     * every re-init invalidate itself, and nothing would ever become ready again.
-     */
-    private initGeneration = 0;
-
-    /**
-     * Set once the GPU device is lost for a non-intentional reason (driver
-     * reset / VRAM exhaustion — see `WebGPUDevice`). Every GPU resource is then
-     * dead, so `render()` becomes a no-op (it would only spew validation errors)
-     * and the renderer stops reporting itself ready (`isReady()` goes false,
-     * `whenReady()` rejects) until the host re-initialises it. Consumers learn
-     * of this via `onDeviceLost` and typically respond by reloading the model.
-     *
-     * Two signals set it: the async `device.lost` promise (Chromium), and a
-     * frame throwing a `DOMException` out of `render()` (Safari 26.5, which
-     * reports the loss synchronously — issue #2229). Whichever arrives first
-     * latches. A frame throwing anything else does NOT latch (see
-     * `isDeviceLossThrow`) — that class is host memory pressure on a live
-     * device, and it must cost one frame, not the session.
-     */
-    private deviceLost = false;
-    /**
-     * The lifecycle generation the latched loss belongs to (see
-     * `initGeneration`); null until the first loss, and never cleared
-     * afterwards. It is only ever read next to `deviceLost`, which is what
-     * makes a stale stamp harmless — and that pairing is required, not
-     * cosmetic: a loss that latched between `init()` bumping the generation and
-     * its queued body running is stamped with the CURRENT generation, and only
-     * the flag that body clears says the renderer has moved on.
-     *
-     * `whenReady()` rejects only while this still equals the CURRENT generation,
-     * which is what re-arms the wait the instant a host calls `init()` — before
-     * the queued body has had a chance to clear `deviceLost` itself. Without
-     * that, `renderer.init(); await renderer.whenReady();` — the recovery shape
-     * `init()` already revokes readiness synchronously for — would reject inside
-     * the microtask window on a renderer that is being brought back up.
-     *
-     * Scoping it here rather than clearing `deviceLost` in `init()` keeps the
-     * flag meaning exactly one thing everywhere else: `render()`, the pick path
-     * and `getGPUDevice()` must stay shut for the OLD device across that same
-     * window, and clearing early would let frames run against dead GPU objects
-     * (and, on Safari, re-latch and re-notify the loss they already reported).
-     */
-    private deviceLostGeneration: number | null = null;
-    /** Retained so a listener registered AFTER the loss still learns of it. */
-    private deviceLostInfo: DeviceLostInfo | null = null;
-    private deviceLostListeners = new Set<(info: DeviceLostInfo) => void>();
-    private deviceLossSequence = 0;
-    private readonly recovery = {
-        inFlight: null as Promise<DeviceRecoveryResult> | null, lostReferenceImages: false, quantizedBatchesRequested: false, omissions: new Set<DeviceRecoveryOmission>(), pointCloudOptions: null as PointCloudRenderOptions | null, replacementLostInfo: null as { message: string; reason: string } | null, releasedRebuild: null as ReleasedSceneRebuild | null, initStartedGeneration: 0,
-    };
-    /** BIM ↔ scan deviation: owns the compute pipeline + its BVH cache. Null under `@ifc-lite/renderer/core`. */
-    private deviationComputer: DeviationComputer | null = pointCloudSupport()?.createDeviationComputer() ?? null;
-    private readonly gaussianLayer = new GaussianSplatLayer({ lifetime: () => ({ ready: this.isReady(), lost: this.deviceLost, disposed: this.destroyed, generation: this.initGeneration }), // #8564
-        rasterHdr: () => this.rasterHdr || !!this.parkedPipeline, device: () => this.getGPUDevice(), adapter: () => this.device.getAdapter(), modelTranslation: (i) => this.scene.getModelTranslation(i), requestRender: () => this.requestRender(),
-        extentChanged: (b) => this.camera.setDepthOnlyBounds(b && { min: { x: b.min[0], y: b.min[1], z: b.min[2] }, max: { x: b.max[0], y: b.max[1], z: b.max[2] } }) }); // depth range only; never model/fit bounds
-    private readonly visualEnhancementResolver = new VisualEnhancementResolver();
-
-    // Model bounds for fitToView, section planes, camera. The value itself
-    // lives in ModelBoundsTracker (issue #2425) so the four writers — point
-    // cloud upload, mesh load, overlay upload, and the public setModelBounds —
-    // share one owner instead of a private field. Camera notification stays at
-    // the call sites: they do not all push under the same policy.
-    private readonly modelBoundsTracker = new ModelBoundsTracker({
-        meshBounds: () => this.computeMeshBounds(),
-        pointCloudBounds: () => this.pointCloudRenderer?.getBounds() ?? null,
-    });
-
-    /** Read-only view of the tracked scene AABB (live reference, not a copy). */
-    private get modelBounds(): ModelBoundsBox | null {
-        return this.modelBoundsTracker.get();
-    }
-
-    // Composition: delegate to extracted managers
-    private pickingManager: PickingManager;
-    private raycastEngine: RaycastEngine;
-
-    private readonly frameFailures = new RendererFrameFailures();
-    // An encode failure returns normally from renderFrame. Keep the retry streak
-    // intact in that case, just as for an outer frame failure (#2417).
-    private frameContainedThrow = false;
-
-    // Diagnostic counters for mobile debugging
-    private _renderCallCount: number = 0;
-    private _renderSkipCount: number = 0;
-    /** Snapshot of the last completed render() — see getFrameStats(). */
-    private _lastFrameStats: FrameStats | null = null;
-    /** Flat-batch draw stream (draw-stream.ts): takes the plain opaque batches once the batch set settles. */
-    private readonly drawStream = new RendererDrawStream(); private externalTileLayer: ExternalTileLayer | null = null;
-    // Dirty flag: set by requestRender(), consumed by the animation loop.
-    // Centralises all render scheduling — callers never call render() directly.
-    private _renderRequested: boolean = false;
-
-    // ─── Visibility-change bookkeeping (per-frame perf + leak fixes) ─────────
-    // Hide/isolate changes are detected by CONTENT (snapshot compare in the
-    // tracker), so callers may either mutate the same Set in place or pass a
-    // fresh Set per frame — see the RenderOptions.hiddenIds contract.
-    // `_visibilityVersion` drives the per-batch visibility cache;
-    // `_partialBatchEpoch` additionally folds colour-override and X-Ray changes
-    // so the partial sub-batch cache fast path stays correct.
-    private readonly _visibilityEpochs = new VisibilityEpochTracker(); private readonly _markerVisibility = new LastingVisibility(); // corner markers ignore capture frames (#12126)
-    private readonly _xrayEpochs = new XRayEpochTracker();
-    private _visibilityVersion: number = 0;
-    private _partialBatchEpoch: number = 0;
-    private _xrayAlpha: XRayAlpha | null = null;
-    private _xrayAlphaEpoch: number = -1;
-    private _lastColorOverrideGen: number = -1;
-    private _xrayVersion: number = 0;
-    private _lastHadPartialSources: boolean = false;
-    // Per-batch hide/isolate class for the current visibility epoch, shared by
-    // the colour and shadow passes (batch-visibility.ts, #10264 S2).
-    private readonly _batchVisibility = new BatchVisibilityCache();
-    // This frame's write into the shared GPU visibility table; false when the
-    // table cannot hold the sets, so partly hidden batches stay undrawn.
-    private readonly _frameVisibility = new FrameEntityVisibility();
-    private _gpuVisibility = false;
-    // The selection and its highlight meshes, kept across frames so a frame of an
-    // unchanged selection does no work per selected entity (#9835).
-    private readonly _selection = new SelectionSnapshot();
-    private readonly _selectionHighlight = new SelectionHighlight();
-
-    // One-shot log guard — prints Y-up clip bounds on first section-enable so
-    // users can confirm the slider is operating on the intended range.
-    private _loggedSectionBounds: boolean = false;
-
-    // One 336-byte buffer serves all frame batches/meshes (84 floats including RTE lanes).
-    private readonly uniformScratch = new Float32Array(MESH_UNIFORM_FLOATS);
-    private readonly uniformScratchU32 = new Uint32Array(this.uniformScratch.buffer, MESH_FLAGS_BYTE_OFFSET, 4);
-    // overrideParams: full entity anchor for clipping, plus colour-override mode (#6076).
-    private readonly uniformOverrideU32 = new Uint32Array(this.uniformScratch.buffer, MESH_UNIFORM_OFFSET.overrideParams * 4, 4);
-
-    // What the last render() actually clipped, so the GPU picker can mirror it and section/crop-clipped
-    // geometry stays unpickable, not just invisible. Updated every render; read by pick()/pickRect(). null = nothing clipped that frame.
-    private _activePickSection: { normal: [number, number, number]; distance: number; flipped: boolean } | null = null;
-    private _activePickClipBox: ClipBox | null = null;
-    private _sectionExcludedIds: ReadonlySet<number> = new Set();
-    /** Snapshot of the extra planes the last frame clipped against (#7545), mirrored by the pickers. */
-    private _activePickExtraPlanes: ExtraClipPlane[] | null = null;
-    private readonly _pickClipRevision = new PickClipRevision(); // see getPickClipRevision()
-    private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
-    private _sectionFrameInput: SectionFrameInput | null = null;
-    private readonly gpuTessellation: RendererGpuTessellation;
-    private readonly _recoveryHost: RendererLifecycleHost;
-    private readonly _pointCloudStreamHost: PointCloudStreamHost;
-    constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
-        this.rasterHdr = rasterHdr; this.gpuTessellation = new RendererGpuTessellation(gpuTessellation);
-        this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
-        this.device = new WebGPUDevice(); this.camera = new Camera();
-        this.scene = new Scene(() => this.requestRender(), (withInstanced) => this.picker?.canPickLanes(withInstanced) === true, (error) => this.reportUploadLoss(error));
-        this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
-        this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.parkedPipeline ? null : this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
-        this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
-        this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
-        this._recoveryHost = Renderer.createRecoveryHost(this);
-        this._pointCloudStreamHost = Renderer.createPointCloudStreamHost(this);
-    }
-
-    private static createRecoveryHost(owner: Renderer): RendererLifecycleHost {
-        return {
-            get device() { return owner.device; },
-            set device(value) { owner.device = value; },
-            get pipeline() { return owner.pipeline; },
-            set pipeline(value) { owner.pipeline = value; },
-            get scene() { return owner.scene; },
-            set scene(value) { owner.scene = value; },
-            get overlays() { return owner.overlays; },
-            get pointCloudRenderer() { return owner.pointCloudRenderer; },
-            get recovery() { return owner.recovery; },
-            get deviceLost() { return owner.deviceLost; },
-            set deviceLost(value) { owner.deviceLost = value; },
-            get destroyed() { return owner.destroyed; },
-            set destroyed(value) { owner.destroyed = value; },
-            get ready() { return owner.ready; },
-            set ready(value) { owner.ready = value; },
-            get initGeneration() { return owner.initGeneration; },
-            set initGeneration(value) { owner.initGeneration = value; },
-            get deviceLostGeneration() { return owner.deviceLostGeneration; },
-            set deviceLostGeneration(value) { owner.deviceLostGeneration = value; },
-            get initChain() { return owner.initChain; },
-            set initChain(value) { owner.initChain = value; },
-            get deviceLossSequence() { return owner.deviceLossSequence; },
-            set deviceLossSequence(value) { owner.deviceLossSequence = value; },
-            get deviceLostInfo() { return owner.deviceLostInfo; },
-            set deviceLostInfo(value) { owner.deviceLostInfo = value; },
-            get readyWaiters() { return owner.readyWaiters; },
-            set readyWaiters(value) { owner.readyWaiters = value; },
-            get deviceLostListeners() { return owner.deviceLostListeners; },
-            observeCanvasCssSize: () => owner.canvasCssSize.observe(),
-            getExternalTileLayer: () => owner.getExternalTileLayer(),
-            setPointCloudOptions: (opts) => owner.setPointCloudOptions(opts),
-            rejectReadyWaiters: (error) => owner.rejectReadyWaiters(error),
-            teardown: (clearScene) => owner.teardown(clearScene),
-            initOnce: (generation, options) => owner.initOnce(generation, options),
-            markReady: (generation) => owner.markReady(generation),
-            refreshPlacementBounds: () => owner.refreshPlacementBounds(),
-            requestRender: () => owner.requestRender(),
-        };
-    }
-
-    private static createPointCloudStreamHost(owner: Renderer): PointCloudStreamHost {
-        return {
-            get deviceLost() { return owner.deviceLost; },
-            set deviceLost(value) { owner.deviceLost = value; },
-            get pointCloudRenderer() { return owner.pointCloudRenderer; },
-            set pointCloudRenderer(value) { owner.pointCloudRenderer = value; },
-            get pointCloudStreamEpoch() { return owner.pointCloudStreamEpoch; },
-            set pointCloudStreamEpoch(value) { owner.pointCloudStreamEpoch = value; },
-            get pointCloudStreamEpochs() { return owner.pointCloudStreamEpochs; },
-            get pickSources() { return owner.pickSources; },
-            get modelBoundsTracker() { return owner.modelBoundsTracker; },
-            get camera() { return owner.camera; },
-            get modelBounds() { return owner.modelBounds; },
-            requestRender: () => owner.requestRender(),
-            refreshPlacementBounds: () => owner.refreshPlacementBounds(),
-        };
-    }
+export class Renderer extends RendererHosts {
     isGpuTessellationEnabled(): boolean { return this.gpuTessellation.isEnabled(); }
     setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellation.setEnabled(enabled); }
     getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { return this.gpuTessellation.get(() => this.isReady(), () => this.initGeneration, () => this.device.getDevice()); }
@@ -518,7 +148,7 @@ export class Renderer {
         return scheduleRendererInit(this._recoveryHost);
     }
 
-    private initOnce(
+    /* @internal */ protected initOnce(
         generation: number,
         options: { clearDeviceLost?: boolean; publishReady?: boolean } = {},
     ): Promise<void> {
@@ -590,11 +220,11 @@ export class Renderer {
         return awaitRendererReady(this._recoveryHost);
     }
 
-    private markReady(generation: number): void {
+    /* @internal */ protected markReady(generation: number): void {
         markRendererReady(this._recoveryHost, generation);
     }
 
-    private rejectReadyWaiters(error: Error): void {
+    /* @internal */ protected rejectReadyWaiters(error: Error): void {
         rejectRendererReadyWaiters(this._recoveryHost, error);
     }
 
@@ -654,7 +284,7 @@ export class Renderer {
      * `isDeviceLost()` would keep answering false and every later upload on
      * this path would keep failing against the same dead device.
      */
-    private reportUploadLoss(error: unknown): void {
+    /* @internal */ protected reportUploadLoss(error: unknown): void {
         this.handleDeviceLost({
             message: error instanceof Error ? error.message : String(error),
             reason: 'gpu-upload-exception',
@@ -836,7 +466,7 @@ export class Renderer {
     }
 
     /** Bounds across flat draw batches. */
-    private computeMeshBounds() { return sceneMeshBounds(this.scene); }
+    /* @internal */ protected computeMeshBounds() { return sceneMeshBounds(this.scene); }
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
@@ -867,7 +497,7 @@ export class Renderer {
         setRendererPointCloudVisibility(this.pointCloudHost(), handle, visible);
     }
 
-    private refreshPlacementBounds(): void {
+    /* @internal */ protected refreshPlacementBounds(): void {
         refreshRendererPlacementBounds(this.pointCloudHost());
     }
 
@@ -898,8 +528,6 @@ export class Renderer {
     private requireDeviationComputer(): DeviationComputer {
         return requireRendererDeviationComputer(this.pointCloudHost());
     }
-
-    private readonly deviationContext = (): DeviationComputeContext => ({ device: this.device, scene: this.scene, pointCloudRenderer: this.pointCloudRenderer, requestRender: () => this.requestRender() });
 
     /** Toggle Eye-Dome Lighting and tune its strength. */
     setEdlOptions(opts: { enabled?: boolean; strength?: number; radiusPx?: number; highQuality?: boolean }): void {
@@ -955,7 +583,7 @@ export class Renderer {
     getSectionRangeBounds(options: RenderOptions): ReturnType<typeof resolveSectionPlaneFrame>['bounds'] {
         return this.resolveSectionFrame(options).bounds;
     }
-    private resolveSectionFrame(options: RenderOptions, logSectionBounds = false) {
+    /* @internal */ protected resolveSectionFrame(options: RenderOptions, logSectionBounds = false) {
         const meshes = options.sectionPlane || options.extraSectionPlanes?.length
             ? this.scene.getMeshes().filter((mesh) => isEntityVisible(mesh.expressId, options.hiddenIds, options.isolatedIds)) : [];
         return resolveSectionPlaneFrame({ options, batchedMeshes: this.scene.getBatchedMeshes(), meshes,
@@ -969,7 +597,7 @@ export class Renderer {
     }
 
     /** The batched occluders the sun shadow pass casts (shadow-occluder-batches.ts). */
-    private shadowOccluderBatches(options: RenderOptions, device: GPUDevice): BatchedMesh[] {
+    /* @internal */ protected shadowOccluderBatches(options: RenderOptions, device: GPUDevice): BatchedMesh[] {
         const visibility = (batch: BatchedMesh) => this._batchVisibility.classify(batch, this._visibilityVersion, options.hiddenIds, options.isolatedIds);
         return shadowOccluderBatches(this.scene, device, this.pipeline, visibility, this._gpuVisibility);
     }
@@ -984,7 +612,7 @@ export class Renderer {
     }
 
     /** The source batch's frame for an individual copy of `meshData` (see individual-mesh-upload.ts). */
-    private individualMeshFrame(meshData: MeshData): IndividualMeshFrame {
+    /* @internal */ protected individualMeshFrame(meshData: MeshData): IndividualMeshFrame {
         return this.scene.getIndividualMeshFrame(meshData);
     }
 
@@ -1022,12 +650,12 @@ export class Renderer {
     }
 
     /** Guarded like createMeshFromData: one merged highlight per colour and frame (#9192). */
-    private createMergedMeshes(pieces: readonly MeshData[], merged: NonNullable<Mesh['mergedSelection']>): boolean {
+    /* @internal */ protected createMergedMeshes(pieces: readonly MeshData[], merged: NonNullable<Mesh['mergedSelection']>): boolean {
         return this.guardedHighlightUpload('merged selection highlight', () => { addMergedSelectionMeshes(this.scene, this.device.getDevice(), pieces, merged, (m) => this.individualMeshFrame(m)); return true; }) === true;
     }
 
     /** A highlight upload that fails leaves nothing behind and is retried next frame; it warns once per kind (#9192). */
-    private guardedHighlightUpload<T>(kind: string, run: () => T): T | undefined {
+    /* @internal */ protected guardedHighlightUpload<T>(kind: string, run: () => T): T | undefined {
         return guardedRendererHighlightUpload(
             { isDeviceLost: () => this.isDeviceLost(), reportUploadLoss: (error) => this.reportUploadLoss(error), warnedHighlightUploads: this.warnedHighlightUploads },
             kind,
@@ -1400,85 +1028,6 @@ export class Renderer {
         }
     }
 
-    /** The frame hosts, built once. Every field is read through `owner`: the constructor assigns some of them later, and recovery replaces the device. */
-    private readonly _frameVisibilityHost = Renderer.createFrameVisibilityHost(this);
-    private static createFrameVisibilityHost(owner: Renderer): RendererFrameVisibilityHost {
-        return {
-            get canvas() { return owner.canvas; }, get scene() { return owner.scene; }, get pipeline() { return owner.pipeline; },
-            get visualEnhancementResolver() { return owner.visualEnhancementResolver; }, get interactionEffects() { return owner.interactionEffects; },
-            get selection() { return owner._selection; }, get selectionHighlight() { return owner._selectionHighlight; },
-            get visibilityEpochs() { return owner._visibilityEpochs; }, get markerVisibility() { return owner._markerVisibility; },
-            get xrayEpochs() { return owner._xrayEpochs; }, get raycastEngine() { return owner.raycastEngine; },
-            get visibilityVersion() { return owner._visibilityVersion; }, set visibilityVersion(v) { owner._visibilityVersion = v; },
-            get lastColorOverrideGen() { return owner._lastColorOverrideGen; }, set lastColorOverrideGen(v) { owner._lastColorOverrideGen = v; },
-            get xrayVersion() { return owner._xrayVersion; }, set xrayVersion(v) { owner._xrayVersion = v; },
-            get partialBatchEpoch() { return owner._partialBatchEpoch; }, set partialBatchEpoch(v) { owner._partialBatchEpoch = v; },
-            get lastHadPartialSources() { return owner._lastHadPartialSources; }, set lastHadPartialSources(v) { owner._lastHadPartialSources = v; },
-            get xrayAlpha() { return owner._xrayAlpha; }, set xrayAlpha(v) { owner._xrayAlpha = v; },
-            get xrayAlphaEpoch() { return owner._xrayAlphaEpoch; }, set xrayAlphaEpoch(v) { owner._xrayAlphaEpoch = v; },
-            createMeshFromData: (piece) => owner.createMeshFromData(piece), createMergedMeshes: (pieces, merged) => owner.createMergedMeshes(pieces, merged),
-            ensureMeshResources: () => owner.ensureMeshResources(), requestRender: () => owner.requestRender(), getSectionExclusions: sectionExclusions,
-        };
-    }
-    private readonly _framePassesHost = Renderer.createFramePassesHost(this);
-    private static createFramePassesHost(owner: Renderer): RendererFramePassesHost {
-        return {
-            get canvas() { return owner.canvas; }, get device() { return owner.device; }, get camera() { return owner.camera; },
-            get scene() { return owner.scene; }, get raycastEngine() { return owner.raycastEngine; }, get pipeline() { return owner.pipeline; },
-            get frameVisibility() { return owner._frameVisibility; }, get pickClipRevision() { return owner._pickClipRevision; }, get pixelRatio() { return owner.pixelRatio; },
-            get uniformScratch() { return owner.uniformScratch; }, get uniformScratchU32() { return owner.uniformScratchU32; },
-            get uniformOverrideU32() { return owner.uniformOverrideU32; }, get shadowScratch() { return owner.shadowScratch; },
-            get rasterResolve() { return owner.rasterResolve; }, get rasterResolveOptions() { return owner.rasterResolveOptions; },
-            get loggedSectionBounds() { return owner._loggedSectionBounds; }, get visibilityVersion() { return owner._visibilityVersion; },
-            get sectionFrameInput() { return owner._sectionFrameInput; }, set sectionFrameInput(v) { owner._sectionFrameInput = v; },
-            get activePickSection() { return owner._activePickSection; }, set activePickSection(v) { owner._activePickSection = v; },
-            get sectionExcludedIds() { return owner._sectionExcludedIds; }, set sectionExcludedIds(v) { owner._sectionExcludedIds = v; },
-            get gpuVisibility() { return owner._gpuVisibility; }, set gpuVisibility(v) { owner._gpuVisibility = v; },
-            get activePickExtraPlanes() { return owner._activePickExtraPlanes; }, set activePickExtraPlanes(v) { owner._activePickExtraPlanes = v; },
-            get activePickClipBox() { return owner._activePickClipBox; }, set activePickClipBox(v) { owner._activePickClipBox = v; },
-            get shadowPass() { return owner.shadowPass; }, set shadowPass(v) { owner.shadowPass = v; },
-            get shadowsWired() { return owner.shadowsWired; }, set shadowsWired(v) { owner.shadowsWired = v; },
-            resolveSectionFrame: (opts, log) => owner.resolveSectionFrame(opts, log),
-            activePickClip: () => owner.activePickClip(), getModelBounds: () => owner.getModelBounds(),
-            shadowOccluderBatches: (opts, dev) => owner.shadowOccluderBatches(opts, dev), requestRender: () => owner.requestRender(),
-            traceColorFrameEncoder: traceRendererColorFrameEncoder, beginGpuTiming: (dev, enc) => beginRendererGpuTiming(owner, dev, enc),
-            packIndividualMeshUniforms, poolCullParams, setFrameLeadCommands, encodeSunShadowPass, getSectionExclusions: sectionExclusions,
-        };
-    }
-    private readonly _frameEncodeHost = Renderer.createFrameEncodeHost(this);
-    private static createFrameEncodeHost(owner: Renderer): DrawingBufferHost & RendererMainPassHost & RendererFramePostHost {
-        return {
-            get canvas() { return owner.canvas; }, get canvasCssSize() { return owner.canvasCssSize; }, get device() { return owner.device; },
-            get camera() { return owner.camera; }, get scene() { return owner.scene; }, get pipeline() { return owner.pipeline; },
-            get parkedPipeline() { return owner.parkedPipeline; }, get maxPixelRatio() { return owner.maxPixelRatio; },
-            get pixelRatio() { return owner.pixelRatio; }, set pixelRatio(v) { owner.pixelRatio = v; },
-            get rasterResolve() { return owner.rasterResolve; }, get gaussianLayer() { return owner.gaussianLayer; },
-            get externalTileLayer() { return owner.externalTileLayer; }, get pointCloudRenderer() { return owner.pointCloudRenderer; },
-            get referenceImages() { return owner.referenceImages; }, get overlays() { return owner.overlays; },
-            get activePickSection() { return owner._activePickSection; }, get activePickExtraPlanes() { return owner._activePickExtraPlanes; },
-            get activePickClipBox() { return owner._activePickClipBox; }, get hoverBatches() { return owner.hoverBatches; },
-            get hoverMeshes() { return owner.hoverMeshes; }, get edlOptions() { return owner.edlOptions; }, get overlayTheme() { return owner.overlayTheme; },
-            get postPasses() { return owner.postPasses; }, set postPasses(v) { owner.postPasses = v; },
-            getSkyPass: () => owner.skyPass, setSkyPass: (skyPass) => { owner.skyPass = skyPass; },
-            activePickClip: () => owner.activePickClip(), getModelBounds: () => owner.getModelBounds(),
-            guardedHighlightUpload: (kind, run) => owner.guardedHighlightUpload(kind, run),
-            individualMeshFrame: (meshData) => owner.individualMeshFrame(meshData), requestRender: () => owner.requestRender(),
-        };
-    }
-
-    /** Built once; every field reads the live Renderer, because recovery replaces the device and the layer can change mid-pick. */
-    private readonly _pickingHost = Renderer.createPickingHost(this);
-    private static createPickingHost(owner: Renderer) {
-        return {
-            pickPathAlive: () => owner.pickPathAlive(), activePickClip: () => owner.activePickClip(),
-            getExternalTileLayer: () => owner.externalTileLayer, getDepthProbe: () => owner.depthProbe,
-            get device() { return owner.device; }, get canvas() { return owner.canvas; }, get camera() { return owner.camera; },
-            get pickingManager() { return owner.pickingManager; },
-            pickWithExternalTileLayer, pickRectWithExternalTileLayer,
-            readCanvasCssSize: () => owner.canvasCssSize.read(),
-        };
-    }
-
     /**
      * Pick object at screen coordinates
      *
@@ -1514,7 +1063,7 @@ export class Renderer {
      * call is never issued, so no error is being hidden. Consumers that want to
      * react to the loss subscribe to `onDeviceLost()`.
      */
-    private pickPathAlive(): boolean {
+    /* @internal */ protected pickPathAlive(): boolean {
         return !this.deviceLost && this.device.isInitialized();
     }
 
@@ -1522,7 +1071,7 @@ export class Renderer {
      * Section plane + clip box from the last render(), so the picker discards the
      * same fragments and clipped-away geometry can't be selected.
      */
-    private activePickClip(): PickClipState {
+    /* @internal */ protected activePickClip(): PickClipState {
         return { sectionExcludedIds: this._sectionExcludedIds, sectionPlane: this._activePickSection, extraPlanes: this._activePickExtraPlanes, clipBox: this._activePickClipBox };
     }
 
@@ -1971,7 +1520,7 @@ export class Renderer {
      * in-flight init. Callers: the public `destroy()` (which invalidates first)
      * and `initOnce()`, tearing down the previous init before building its own.
      */
-    private teardown(clearScene: boolean = true): void {
+    /* @internal */ protected teardown(clearScene: boolean = true): void {
         this.ready = false; cancelRendererColorFrame(this);
         if (clearScene) { this.scene.clear(); this._loggedSectionBounds = false; }
         teardownRendererResources({

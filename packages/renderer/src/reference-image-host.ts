@@ -4,8 +4,10 @@
 import type { Renderer } from './index.js';
 import { ReferenceImageManager } from './reference-images.js';
 
+type ReferenceImageRenderer = Pick<Renderer, 'requestRender' | 'isDeviceLost' | 'getCanvas' | 'getCamera' | 'pick' | 'raycastScene'>;
+
 /** Reuse the renderer camera and scene raycast, including occurrence placement. */
-export function createReferenceImageManager(renderer: Renderer, onInstalled: () => void): ReferenceImageManager {
+export function createReferenceImageManager(renderer: ReferenceImageRenderer, onInstalled: () => void): ReferenceImageManager {
   return new ReferenceImageManager({
     onInstalled,
     requestRender: () => renderer.requestRender(),

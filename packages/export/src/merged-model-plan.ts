@@ -34,7 +34,7 @@ import type {
 import { buildSpatialLookup, unifySpatialEntities } from './merged-spatial-unify.js';
 import { readDeclaredUnits } from './merged-declared-units.js';
 import { differingUnits, droppedUnits } from './merged-unit-verdict.js';
-import { holdsValueIn } from './merged-unit-values.js';
+import { holdsValueIn, type ValueUnit } from './merged-unit-values.js';
 
 import { validateStepTargetSchema } from '@ifc-lite/data';
 
@@ -129,14 +129,14 @@ export function resolveModelMode(
 ): ModelMode {
   const modelScale = resolveUnitScale(model);
   const first = isFirstModel ? undefined : setup.primaryDeclared;
-  const [declared, ...others] = first ? readDeclaredUnits(model.dataStore) : [undefined];
+  const holds = (unitType: ValueUnit) => holdsValueIn(model.dataStore, unitType);
   // Every project of an already merged model must fit, as they all fold into the first model's.
-  const projects = declared ? [{ units: declared, length: modelScale }, ...others.filter(units => units.size > 0)
-    .map(units => ({ units, length: units.get('LENGTHUNIT')?.scale ?? 1 }))] : [];
-  const oneLength = projects.every(({ length }) => unitScalesEqual(length, modelScale));
-  const differing = first ? differingUnits(projects, { units: first, length: setup.primaryScale },
-    unitType => holdsValueIn(model.dataStore, unitType)) : [];
-  const dropped = (normalized: boolean) => (first && declared ? droppedUnits(declared, first, normalized) : []);
+  // One without units says nothing about its lengths; its other values are read in SI.
+  const projects = (first ? readDeclaredUnits(model.dataStore) : []).map((units, i) =>
+    ({ units, length: i === 0 || units.size === 0 ? modelScale : units.get('LENGTHUNIT')?.scale ?? 1 }));
+  const differing = first ? differingUnits(projects, { units: first, length: setup.primaryScale }, holds) : [];
+  const dropped = (normalized: boolean) =>
+    (first ? [...new Set(projects.flatMap(({ units }) => droppedUnits(units, first, normalized)))].sort() : []);
   const anglesAgree = !differing.includes('plane angle');
   if (differing.length === 0 || (setup.normalize && anglesAgree && !differing.includes('length'))) {
     return {
@@ -149,7 +149,8 @@ export function resolveModelMode(
       dropped: [...differing.map(unit => `${unit.toUpperCase()}UNIT`), ...dropped(false)],
     };
   }
-  if (setup.normalize && anglesAgree && oneLength) {
+  // The factors come from the model's first project, so the others must agree with it.
+  if (setup.normalize && anglesAgree && differingUnits(projects.slice(1), projects[0], holds).length === 0) {
     const factors = contentUnitFactors(
       readProfileProjectUnits(model.dataStore),
       setup.primaryUnits,
@@ -171,7 +172,7 @@ export function resolveModelMode(
       };
     }
   }
-  return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false, differing, projects: 1 + others.length };
+  return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false, differing, projects: projects.length };
 }
 
 /** One written rel per single-valued inverse (#5471, #5726, #5774). */

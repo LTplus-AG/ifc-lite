@@ -7,11 +7,13 @@
 //!    GlobalId on one storey only. It is not when the two agree in neither name
 //!    nor height and another storey of the matched building agrees in both: two
 //!    projects from one template share GlobalIds without sharing storeys.
+//!    `ByName` leaves the heights out of that.
 //! 2. Otherwise it only matches inside its own building: the first model's
 //!    building its building was matched to. A building kept apart keeps its
 //!    storeys. An IFC4X3 facility counts as a building.
 //! 3. Names go first, for every storey, before any height is looked at. Where a
-//!    building repeats a name, the pairs closest in height go first.
+//!    building repeats a name, the pairs closest in height go first; of equally
+//!    close ones the lower storey, then the lesser GlobalId.
 //!    Unless the names are shifted ("Level 0" to "Level 2" against "Level 1" to
 //!    "Level 3"): heights place more storeys of the building than names do, and
 //!    a storey without a namesake, in either model, stands where one is whose
@@ -22,7 +24,10 @@
 //!    storeys too, so a storey never falls through to the next floor. A tie
 //!    matches nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+};
 
 use super::spatial::StoreyMergeStrategy;
 
@@ -71,6 +76,24 @@ fn same_height(a: &StoreyRow, b: &StoreyRow) -> bool {
 
 fn same_name(a: &StoreyRow, b: &StoreyRow) -> bool {
     a.name.is_some() && a.name == b.name
+}
+
+/// To the micrometre, so unit conversion does not decide an order; an unknown
+/// height is last.
+fn rounded(metres: Option<f64>) -> f64 {
+    metres.map_or(f64::INFINITY, |metres| (metres / HEIGHT_NOISE_METRES + 0.5).floor())
+}
+
+/// The order in which name pairs are joined. No two records' order in a file
+/// decides it.
+fn closest_first(p: (&StoreyRow, &StoreyRow), q: (&StoreyRow, &StoreyRow)) -> Ordering {
+    let by = |p: Option<f64>, q: Option<f64>| rounded(p).total_cmp(&rounded(q));
+    let by_guid = |p: &StoreyRow, q: &StoreyRow| p.guid.is_none().cmp(&q.guid.is_none()).then_with(|| p.guid.cmp(&q.guid));
+    by(Some(height_gap(p.0, p.1)), Some(height_gap(q.0, q.1)))
+        .then_with(|| by(p.1.metres, q.1.metres))
+        .then_with(|| by(p.0.metres, q.0.metres))
+        .then_with(|| by_guid(p.1, q.1))
+        .then_with(|| by_guid(p.0, q.0))
 }
 
 fn describe(row: &StoreyRow) -> String {
@@ -173,12 +196,16 @@ pub(super) fn match_storeys(
 
     let by_guid = |rows: &[StoreyRow]| by_unique_guid(rows.iter().enumerate().map(|(i, row)| (row.guid.clone(), i)));
     let first_by_guid = by_guid(&first.rows);
+    let name_only = strategy == StoreyMergeStrategy::ByName;
     for (guid, i) in by_guid(&later.rows) {
         let Some(&j) = first_by_guid.get(&guid) else { continue };
         let (a, b) = (&later.rows[i], &first.rows[j]);
         let is_another = !same_name(a, b)
-            && !same_height(a, b)
-            && first.rows.iter().any(|other| same_building(a, other) && same_name(a, other) && same_height(a, other));
+            && (name_only || !same_height(a, b))
+            && first
+                .rows
+                .iter()
+                .any(|other| same_building(a, other) && same_name(a, other) && (name_only || same_height(a, other)));
         if !is_another {
             joined.join(i, j);
         }
@@ -203,8 +230,7 @@ pub(super) fn match_storeys(
                 }
             }
         }
-        // Stable, so equal gaps keep record order, as in TypeScript.
-        pairs.sort_by(|p, q| p.0.total_cmp(&q.0));
+        pairs.sort_by(|p, q| closest_first((&later.rows[p.1], &first.rows[p.2]), (&later.rows[q.1], &first.rows[q.2])));
         pairs.retain(|&(_, i, j)| {
             let joins = joined.is_free(i, j);
             joined.join(i, j);

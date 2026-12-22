@@ -1193,14 +1193,14 @@ ifc-lite merge a.ifc b.ifc --out merged.ifc --json
 ifc-lite merge metric.ifc imperial.ifc --unit-reconciliation normalize --out merged.ifc
 ```
 
-The merger unifies spatial hierarchy (sites, buildings, storeys) by name and elevation, and offsets entity IDs to avoid collisions. Models that share the first file's length, plane angle, area and volume units merge into a single IfcProject; a model with another length unit, or with values in another plane angle, area or volume unit, is federated (kept as its own project) unless `--unit-reconciliation normalize` rescales it into the first file's unit. Angles are not converted, so a model with values in another plane angle unit stays its own project (see [Mixed units](exporting.md#mixed-units)). Values in other units, such as mass or currency, are not converted; a warning names the units that differ. The per-container matching strategy can be pinned down with `--merge-sites` / `--merge-buildings` / `--merge-storeys` (see [Spatial matching strategy](exporting.md#spatial-matching-strategy)).
+The merger unifies spatial hierarchy (sites, buildings, storeys) by name and elevation, and offsets entity IDs to avoid collisions. Models that share the first file's length, plane angle, area and volume units merge into a single IfcProject; a model with another length unit, or with values in another plane angle, area or volume unit, is federated (kept as its own project). `--unit-reconciliation normalize` rescales a model with another length unit into the first file's units, areas and volumes included. It converts nothing in a model with the same length unit: one whose areas or volumes alone are in another unit is merged with its numbers as they are, and a warning names those units. Angles are never converted, so a model with values in another plane angle unit stays its own project (see [Mixed units](exporting.md#mixed-units)). Values in other units, such as mass or currency, are not converted; a warning names the units that differ. The per-container matching strategy can be pinned down with `--merge-sites` / `--merge-buildings` / `--merge-storeys` (see [Spatial matching strategy](exporting.md#spatial-matching-strategy)).
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--schema <ver>` | Target schema (`IFC2X3`, `IFC4`, `IFC4X3`) |
-| `--unit-reconciliation <mode>` | Mixed-unit handling: `auto` (default, federate differing units), `normalize` (rescale into the first file's unit → one single-unit project), `assume-shared` (force one project without rescaling) |
+| `--unit-reconciliation <mode>` | Mixed-unit handling: `auto` (default, federate differing units), `normalize` (rescale models with another length unit into the first file's units; angles are not converted), `assume-shared` (force one project without rescaling) |
 | `--merge-sites <mode>` | IfcSite matching across models: `single` (unify iff each model has exactly one site, Name ignored) or `by-name` (Name match only, no single-instance fallback). Omitted: Name match, else single-instance fallback |
 | `--merge-buildings <mode>` | Same modes as `--merge-sites`, applied to IfcBuilding |
 | `--merge-storeys <mode>` | IfcBuildingStorey matching within the matched building: `by-name`, `by-elevation` (nearest, at most 0.5 m apart), or `by-name-then-elevation` (default) |

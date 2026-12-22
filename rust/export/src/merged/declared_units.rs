@@ -6,7 +6,11 @@
 //! `IfcContextDependentUnit` as undeclared, and does not say which unit it could
 //! not resolve.
 
-use std::{borrow::Cow, cell::RefCell, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+};
 
 use ifc_lite_core::{resolve_unit_by_ref, slot, DecodedEntity, EntityDecoder, EntityScanner};
 
@@ -64,7 +68,7 @@ impl DeclaredUnits {
             let Some((unit_type, mut name, has_scale)) = identify(&unit) else { continue };
             let derived = unit.ifc_type.as_str() == "IFCDERIVEDUNIT";
             let resolved = if has_scale { resolve_unit_by_ref(decoder, id) } else { None };
-            let resolved = resolved.filter(|_| !derived || elements_resolve(decoder, &unit));
+            let resolved = resolved.filter(|_| parts_resolve(decoder, id));
             let scale = resolved.map_or(f64::NAN, |(_, unit, _)| unit.si_scale);
             let scale = if scale.is_finite() && scale > 0.0 { scale } else { f64::NAN };
             if derived && scale.is_nan() {
@@ -85,15 +89,36 @@ fn assigned_units(decoder: &mut EntityDecoder, project: u32) -> Option<Vec<u32>>
     Some(assignment.attr(slot::IfcUnitAssignment::UNITS)?.as_list()?.iter().filter_map(|unit| unit.as_entity_ref()).collect())
 }
 
-/// Whether every factor of a derived unit resolves. Core leaves out the ones
-/// that do not, and the product of the rest is not this unit's scale.
-fn elements_resolve(decoder: &mut EntityDecoder, derived: &DecodedEntity) -> bool {
-    let Some(elements) = derived.attr(slot::IfcDerivedUnit::ELEMENTS).and_then(|e| e.as_list()) else { return false };
-    elements.iter().all(|element| {
-        let element = element.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok());
-        let unit = element.and_then(|element| element.ref_at(slot::IfcDerivedUnitElement::UNIT));
-        unit.is_some_and(|unit| resolve_unit_by_ref(decoder, unit).is_some())
-    })
+/// Whether every unit this one's scale is made of resolves, also the ones a
+/// conversion factor is given in. Core leaves out the elements of a derived unit
+/// that do not, and the product of the rest is not its scale.
+fn parts_resolve(decoder: &mut EntityDecoder, unit: u32) -> bool {
+    let (mut pending, mut seen) = (vec![unit], HashSet::from([unit]));
+    while let Some(id) = pending.pop() {
+        let Some(parts) = resolve_unit_by_ref(decoder, id).and_then(|_| parts_of(decoder, id)) else { return false };
+        pending.extend(parts.into_iter().filter(|&part| seen.insert(part)));
+    }
+    true
+}
+
+/// The units the scale of `unit` is made of, or none when a record on the way to
+/// one cannot be read.
+fn parts_of(decoder: &mut EntityDecoder, unit: u32) -> Option<Vec<u32>> {
+    let unit = decoder.decode_by_id(unit).ok()?;
+    match unit.ifc_type.as_str() {
+        "IFCDERIVEDUNIT" => {
+            let elements = unit.attr(slot::IfcDerivedUnit::ELEMENTS)?.as_list()?;
+            elements
+                .iter()
+                .map(|element| decoder.decode_by_id(element.as_entity_ref()?).ok()?.ref_at(slot::IfcDerivedUnitElement::UNIT))
+                .collect()
+        }
+        "IFCCONVERSIONBASEDUNIT" => {
+            let factor = decoder.decode_by_id(unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR)?).ok()?;
+            Some(vec![factor.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?])
+        }
+        _ => Some(Vec::new()),
+    }
 }
 
 /// The key the merge compares unit records by, from the source bytes.
@@ -130,6 +155,6 @@ fn identify(unit: &DecodedEntity) -> Option<(String, String, bool)> {
         "IFCDERIVEDUNIT" => (unit.enum_at(slot::IfcDerivedUnit::UNIT_TYPE), None, true),
         _ => return None,
     };
-    let token = |text: &str| text.replace('.', "").trim().to_uppercase();
+    let token = |text: &str| text.trim().to_uppercase();
     Some((token(unit_type?), token(name.unwrap_or_default()), has_scale))
 }

@@ -27,6 +27,11 @@ const TYPED_VALUES: Readonly<Record<ValueUnit, RegExp>> = {
   AREAUNIT: /IFCAREAMEASURE/i,
   VOLUMEUNIT: /IFCVOLUMEMEASURE/i,
 };
+/** Their parameters or points are angles unless their basis, the first attribute, is straight or flat. */
+const CURVES_ON_A_BASIS = new Set(['IFCTRIMMEDCURVE', 'IFCPCURVE']);
+const STRAIGHT_BASES = new Set(['IFCLINE', 'IFCPLANE']);
+/** Alignment segments of IFC4X1, whose attributes no schema registry here lists: a start point, then a direction. */
+export const SEGMENTS_2D: readonly string[] = ['IFCCIRCULARARCSEGMENT2D', 'IFCLINESEGMENT2D', 'IFCTRANSITIONCURVESEGMENT2D'];
 const ANGLE_TYPES = new Set(['IfcPlaneAngleMeasure', 'IfcPositivePlaneAngleMeasure', 'IfcParameterValue']);
 
 /**
@@ -35,6 +40,7 @@ const ANGLE_TYPES = new Set(['IfcPlaneAngleMeasure', 'IfcPositivePlaneAngleMeasu
  */
 export function getAngleSlots(typeUpper: string, legacySchema?: 'IFC2X3'): number[] {
   if (isRescaleExcluded(typeUpper)) return [];
+  if (SEGMENTS_2D.includes(typeUpper)) return [1];
   const attributes = sourceAttributes(typeUpper, legacySchema);
   // Types only IFC4X3 has, such as an alignment segment.
   return (attributes?.length || legacySchema ? attributes ?? [] : sourceAttributes(typeUpper, 'IFC4X3') ?? []).flatMap((attribute, i) => {
@@ -73,10 +79,10 @@ function findValue(dataStore: IfcDataStore, unitType: ValueUnit): boolean {
     const typeUpper = type.toUpperCase();
     if (isRescaleExcluded(typeUpper)) continue;
     const text = source.decodeUtf8(byteOffset, byteOffset + byteLength);
-    if (TYPED_VALUES[unitType].test(text)) {
-      // The parameters of a trimmed line are not angles.
-      const basis = typeUpper === 'IFCTRIMMEDCURVE' ? singleRef(readStepSlots(text)?.slots[0] ?? '') : null;
-      if (basis === null || index.get(basis)?.type.toUpperCase() !== 'IFCLINE') return true;
+    // The points of a curve on a cylinder are pairs of an angle and a length, without a type.
+    if (TYPED_VALUES[unitType].test(text) || (unitType === 'PLANEANGLEUNIT' && typeUpper === 'IFCPCURVE')) {
+      const basis = CURVES_ON_A_BASIS.has(typeUpper) ? singleRef(readStepSlots(text)?.slots[0] ?? '') : null;
+      if (basis === null || !STRAIGHT_BASES.has(index.get(basis)?.type.toUpperCase() ?? '')) return true;
     }
     const indices = slotsOf(typeUpper);
     if (indices.length === 0) continue;

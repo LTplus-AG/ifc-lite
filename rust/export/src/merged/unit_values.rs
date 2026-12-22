@@ -49,22 +49,28 @@ fn contains(record: &[u8], token: &[u8]) -> bool {
 /// records that define units.
 pub(super) fn holds_value_in(content: &[u8], unit: ComparedUnit) -> bool {
     let ifc2x3 = canon(&detect_schema(content)) == "IFC2X3";
-    // The parameters of a trimmed line are not angles.
-    let (mut lines, mut trimmed) = (HashSet::new(), Vec::new());
+    // The parameters or points of these curves are angles unless their basis is straight or flat.
+    let (mut straight, mut bases) = (HashSet::new(), Vec::new());
     let mut scanner = EntityScanner::new(content);
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
         let ty = keyword.to_ascii_uppercase();
         if is_rescale_excluded(&ty) {
             continue;
         }
-        if ty == "IFCLINE" {
-            lines.insert(id);
+        if ty == "IFCLINE" || ty == "IFCPLANE" {
+            straight.insert(id);
         }
         let bytes = &content[start..end];
-        if typed_values(unit).iter().any(|token| contains(bytes, token)) {
-            let basis = StepRecord::parse(bytes).filter(|_| ty == "IFCTRIMMEDCURVE");
-            match basis.and_then(|curve| curve.ref_at(slot::IfcTrimmedCurve::BASIS_CURVE.index())) {
-                Some(basis) => trimmed.push(basis),
+        // The points of a curve on a cylinder are pairs of an angle and a length, without a type.
+        let on_surface = unit == ComparedUnit::PlaneAngle && ty == "IFCPCURVE";
+        if on_surface || typed_values(unit).iter().any(|token| contains(bytes, token)) {
+            let basis_slot = match ty.as_str() {
+                "IFCTRIMMEDCURVE" => Some(slot::IfcTrimmedCurve::BASIS_CURVE.index()),
+                "IFCPCURVE" => Some(slot::IfcPcurve::BASIS_SURFACE.index()),
+                _ => None,
+            };
+            match basis_slot.and_then(|basis| StepRecord::parse(bytes)?.ref_at(basis)) {
+                Some(basis) => bases.push(basis),
                 None => return true,
             }
         }
@@ -77,5 +83,5 @@ pub(super) fn holds_value_in(content: &[u8], unit: ComparedUnit) -> bool {
             return true;
         }
     }
-    trimmed.iter().any(|basis| !lines.contains(basis))
+    bases.iter().any(|basis| !straight.contains(basis))
 }

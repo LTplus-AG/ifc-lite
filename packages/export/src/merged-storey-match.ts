@@ -11,11 +11,13 @@
  *    GlobalId on one storey only. It is not when the two agree in neither name
  *    nor height and another storey of the matched building agrees in both: two
  *    projects from one template share GlobalIds without sharing storeys.
+ *    `by-name` leaves the heights out of that.
  * 2. Otherwise it only matches inside its own building: the first model's
  *    building its building was matched to. A building kept apart keeps its
  *    storeys. An IFC4X3 facility counts as a building.
  * 3. Names go first, for every storey, before any height is looked at. Where a
- *    building repeats a name, the pairs closest in height go first.
+ *    building repeats a name, the pairs closest in height go first; of equally
+ *    close ones the lower storey, then the lesser GlobalId.
  *    Unless the names are shifted ("Level 0" to "Level 2" against "Level 1" to
  *    "Level 3"): heights place more storeys of the building than names do, and
  *    a storey without a namesake, in either model, stands where one is whose
@@ -103,6 +105,18 @@ function singleNearest(row: StoreyRow, among: StoreyRow[], comparable: (other: S
   return gap <= STOREY_TOLERANCE_METRES + HEIGHT_NOISE_METRES && runnerUp - gap > HEIGHT_NOISE_METRES ? nearest : undefined;
 }
 
+/** To the micrometre, so unit conversion does not decide an order; an unknown height is last. */
+const rounded = (metres: number | null): number => (metres === null ? Infinity : Math.floor(metres / HEIGHT_NOISE_METRES + 0.5));
+const compare = <T extends number | string>(p: T, q: T): number => (p < q ? -1 : p > q ? 1 : 0);
+/** After every GlobalId, whose characters are ASCII. */
+const NO_GUID = '\u007f';
+
+/** The order in which name pairs are joined. No two records' order in a file decides it. */
+const closestFirst = (p: NamePair, q: NamePair): number =>
+  compare(rounded(p.gap), rounded(q.gap))
+  || compare(rounded(p.b.metres), rounded(q.b.metres)) || compare(rounded(p.a.metres), rounded(q.a.metres))
+  || compare(p.b.guid ?? NO_GUID, q.b.guid ?? NO_GUID) || compare(p.a.guid ?? NO_GUID, q.a.guid ?? NO_GUID);
+
 interface NamePair { a: StoreyRow; b: StoreyRow; gap: number }
 
 /**
@@ -162,8 +176,9 @@ export function matchStoreys(
   for (const [guid, a] of byUniqueGuid(later.rows, guidOf)) {
     const b = firstByGuid.get(guid);
     if (!b) continue;
-    const isAnother = !sameName(a, b) && !sameHeight(a, b)
-      && first.rows.some(other => sameBuilding(a, other) && sameName(a, other) && sameHeight(a, other));
+    const nameOnly = mode === 'by-name';
+    const isAnother = !sameName(a, b) && (nameOnly || !sameHeight(a, b))
+      && first.rows.some(other => sameBuilding(a, other) && sameName(a, other) && (nameOnly || sameHeight(a, other)));
     if (!isAnother) join(a, b);
   }
 
@@ -181,8 +196,7 @@ export function matchStoreys(
         if (free(a, b) && sameBuilding(a, b)) pairs.push({ a, b, gap: heightGap(a, b) });
       }
     }
-    // Two unknown heights are both Infinity, whose difference is NaN.
-    pairs.sort((p, q) => (p.gap === q.gap ? 0 : p.gap - q.gap));
+    pairs.sort(closestFirst);
     const named = pairs.filter(({ a, b }) => {
       const joins = free(a, b);
       if (joins) join(a, b);

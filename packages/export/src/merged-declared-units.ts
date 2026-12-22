@@ -7,11 +7,11 @@
  * `rust/export/src/merged/declared_units.rs`.
  *
  * Not the parser's `ProjectUnits`: that reader takes a conversion factor given
- * in another conversion-based unit (`GON` as 0.9 `DEGREE`) at face value, and
- * does not say which unit it could not resolve.
+ * in another conversion-based unit (`GON` as 0.9 `DEGREE`, a foot as 12 inches)
+ * at face value, and does not say which unit it could not resolve.
  */
 
-import { EntityExtractor, extractProjectUnits, SI_PREFIX_MULTIPLIERS, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, SI_PREFIX_MULTIPLIERS, type IfcDataStore } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
 
 export interface DeclaredUnit {
@@ -26,55 +26,68 @@ export type DeclaredUnits = ReadonlyMap<string, DeclaredUnit>;
 
 export const CURRENCY = 'MONETARYUNIT';
 
-/** Longer conversion chains, and cyclic ones, are unresolved. */
-const MAX_CHAIN = 16;
+/** The bounds of core's `UnitWalk`: the units on one path, and the records read for one declared unit. */
+const MAX_PATH = 16;
+const MAX_READS = 256;
 
-/** SI unit names whose prefix is raised to a power, or whose own scale is not 1. */
+/** SI unit names whose prefix is raised to a power. */
 const PREFIX_POWER: Readonly<Record<string, number>> = { SQUARE_METRE: 2, CUBIC_METRE: 3 };
 const GRAM_IN_KILOGRAMS = 1e-3;
 
-const token = (value: unknown): string => (typeof value === 'string' ? value.replace(/\./g, '').trim().toUpperCase() : '');
-const usable = (scale: number | undefined): number => (scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : NaN);
+const nameOf = (value: unknown): string => (typeof value === 'string' ? value.trim().toUpperCase() : '');
+/** An enumeration value, without the dots it is written between. */
+const token = (value: unknown): string => nameOf(value).replace(/^\.|\.$/g, '');
+const usable = (scale: number): number => (Number.isFinite(scale) && scale > 0 ? scale : NaN);
 
 type ReadEntity = (id: unknown) => { type: string; attributes: readonly unknown[] } | null;
 
 function siScale(attributes: readonly unknown[]): number {
   const [prefix, name] = [token(attributes[2]), token(attributes[3])];
   const base = name === 'GRAM' ? GRAM_IN_KILOGRAMS : 1;
-  // Kelvin and degrees Celsius share a scale but not a zero.
-  return name === '' || name === 'DEGREE_CELSIUS' ? NaN
-    : base * (prefix === '' ? 1 : SI_PREFIX_MULTIPLIERS[prefix] ?? NaN) ** (PREFIX_POWER[name] ?? 1);
+  return name === '' ? NaN : base * (prefix === '' ? 1 : SI_PREFIX_MULTIPLIERS[prefix] ?? NaN) ** (PREFIX_POWER[name] ?? 1);
 }
 
-/** The SI scale of a conversion-based unit, following the units its factor is given in. */
-function conversionScale(read: ReadEntity, attributes: readonly unknown[], depth = 0): number {
-  const factor = read(attributes[3]);
-  if (depth >= MAX_CHAIN || factor?.type.toUpperCase() !== 'IFCMEASUREWITHUNIT') return NaN;
-  const typed = factor.attributes[0];
-  const value = Array.isArray(typed) && typed.length === 2 ? typed[1] : typed;
-  const unit = read(factor.attributes[1]);
-  if (typeof value !== 'number' || !unit) return NaN;
-  switch (unit.type.toUpperCase()) {
-    case 'IFCSIUNIT': return usable(value) * siScale(unit.attributes);
-    case 'IFCCONVERSIONBASEDUNIT': return usable(value) * conversionScale(read, unit.attributes, depth + 1);
-    case 'IFCDERIVEDUNIT': return usable(value) * derivedScale(read, unit.attributes, depth + 1);
-    default: return NaN;
-  }
-}
+/**
+ * The SI scale of a unit, following the units it is made of: a square foot as
+ * 0.0929 metres to the power of 2. NaN when any of them cannot be read, or when
+ * the file's references run in a circle or past the bounds.
+ */
+function unitScale(readAny: ReadEntity, declared: unknown): number {
+  const path = new Set<unknown>();
+  let reads = 0;
+  const read: ReadEntity = id => (++reads > MAX_READS ? null : readAny(id));
 
-/** The SI scale of a derived unit a conversion factor is given in: a square foot as 0.0929 metres to the power of 2. */
-function derivedScale(read: ReadEntity, attributes: readonly unknown[], depth: number): number {
-  if (!Array.isArray(attributes[0]) || attributes[0].length === 0) return NaN;
-  return attributes[0].reduce((product: number, id: unknown) => {
-    const element = read(id);
-    const unit = element && read(element.attributes[0]);
-    const exponent = element?.attributes[1];
-    if (!unit || typeof exponent !== 'number') return NaN;
+  const conversionScale = ([, , , factorId]: readonly unknown[]): number => {
+    const factor = read(factorId);
+    if (factor?.type.toUpperCase() !== 'IFCMEASUREWITHUNIT') return NaN;
+    const typed = factor.attributes[0];
+    const value = Array.isArray(typed) && typed.length === 2 ? typed[1] : typed;
+    return typeof value === 'number' ? usable(value) * scaleOf(factor.attributes[1]) : NaN;
+  };
+  const derivedScale = ([elements]: readonly unknown[]): number => {
+    if (!Array.isArray(elements) || elements.length === 0) return NaN;
+    let product = 1;
+    for (const id of elements) {
+      const [unit, exponent] = read(id)?.attributes ?? [];
+      const scale = typeof exponent === 'number' ? scaleOf(unit) : NaN;
+      if (Number.isNaN(scale)) return NaN;
+      product *= scale ** (exponent as number);
+    }
+    return product;
+  };
+  const scaleOf = (id: unknown): number => {
+    if (path.has(id) || path.size >= MAX_PATH) return NaN;
+    const unit = read(id);
+    if (!unit) return NaN;
+    path.add(id);
     const type = unit.type.toUpperCase();
     const scale = type === 'IFCSIUNIT' ? siScale(unit.attributes)
-      : type === 'IFCCONVERSIONBASEDUNIT' ? conversionScale(read, unit.attributes, depth + 1) : NaN;
-    return product * scale ** exponent;
-  }, 1);
+      : type === 'IFCCONVERSIONBASEDUNIT' ? conversionScale(unit.attributes)
+      : type === 'IFCDERIVEDUNIT' ? derivedScale(unit.attributes) : NaN;
+    path.delete(id);
+    return scale;
+  };
+  return usable(scaleOf(declared));
 }
 
 /** The units of each project of the model: an already merged file can have several. The first is the one its length scale comes from. */
@@ -91,17 +104,13 @@ export function readDeclaredUnits({ source, entityIndex }: IfcDataStore): [Decla
     const ref = entityIndex.byId.get(id);
     return ref && source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
   };
-  const parsed = extractProjectUnits(source, entityIndex);
   // @raw-entity-enumeration-ok the same snapshot's own projects
   const [first, ...others] = entityIndex.byType.get('IFCPROJECT') ?? [];
-  const unitsOf = (project: number | undefined, isFirst: boolean) =>
-    projectUnits(read(read(project)?.attributes[8])?.attributes[0], read, text, isFirst ? parsed : undefined);
-  return [unitsOf(first, true), ...others.map(id => unitsOf(id, false))];
+  const unitsOf = (project: number | undefined) => projectUnits(read(read(project)?.attributes[8])?.attributes[0], read, text);
+  return [unitsOf(first), ...others.map(unitsOf)];
 }
 
-function projectUnits(
-  members: unknown, read: ReadEntity, text: (id: number) => string | undefined, parsed: ReturnType<typeof extractProjectUnits> | undefined,
-): DeclaredUnits {
+function projectUnits(members: unknown, read: ReadEntity, text: (id: number) => string | undefined): DeclaredUnits {
   const declared = new Map<string, DeclaredUnit>();
   if (!Array.isArray(members)) return declared;
   for (const member of members) {
@@ -110,20 +119,21 @@ function projectUnits(
     const { attributes } = unit;
     let unitType = token(attributes[1]);
     let scale = NaN;
-    let name = token(attributes[2]);
+    let name = nameOf(attributes[2]);
     switch (unit.type.toUpperCase()) {
       case 'IFCMONETARYUNIT':
         [unitType, name] = [CURRENCY, token(attributes[0])];
         break;
       case 'IFCSIUNIT':
-        [scale, name] = [siScale(attributes), token(attributes[3])];
+        name = token(attributes[3]);
+        // Kelvin and degrees Celsius share a scale but not a zero.
+        scale = name === 'DEGREE_CELSIUS' ? NaN : unitScale(read, member);
         break;
       case 'IFCCONVERSIONBASEDUNIT':
-        scale = conversionScale(read, attributes);
+        scale = unitScale(read, member);
         break;
       case 'IFCDERIVEDUNIT':
-        // The table's entry is the first of this type in the first project, and so is the one kept here.
-        scale = parsed ? usable(parsed.resolvedForUnitType(unitType)?.siScale) : derivedScale(read, attributes, 0);
+        scale = unitScale(read, member);
         name = Number.isNaN(scale) ? stepContentKey(text(member) ?? '', text) ?? '' : '';
         break;
       case 'IFCCONVERSIONBASEDUNITWITHOFFSET':
@@ -132,7 +142,7 @@ function projectUnits(
       default:
         continue;
     }
-    if (unitType !== '' && !declared.has(unitType)) declared.set(unitType, { scale: usable(scale), name });
+    if (unitType !== '' && !declared.has(unitType)) declared.set(unitType, { scale, name });
   }
   return declared;
 }

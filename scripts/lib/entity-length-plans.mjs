@@ -41,7 +41,7 @@ function formatRow(legacy, typeUpper, slots) {
  * types whose `getEntityLengthPlan(type, 'IFC2X3')` differs (including `&[]`
  * when IFC2X3 has no dimensional slots).
  */
-export function entityLengthPlanSection({ getEntityLengthPlan, getAngleSlots, universe }) {
+export function entityLengthPlanSection({ getEntityLengthPlan, getAngleSlots, angleOnlyTypes, universe }) {
   const defaultRows = [];
   const legacyRows = [];
   const angleRows = [[], []];
@@ -50,6 +50,8 @@ export function entityLengthPlanSection({ getEntityLengthPlan, getAngleSlots, un
     const leg = encodePlan(getEntityLengthPlan(typeUpper, 'IFC2X3'));
     if (def.length > 0) defaultRows.push(formatRow(false, typeUpper, def));
     if (JSON.stringify(leg) !== JSON.stringify(def)) legacyRows.push(formatRow(true, typeUpper, leg));
+  }
+  for (const typeUpper of [...universe.keys(), ...angleOnlyTypes].sort()) {
     [undefined, 'IFC2X3'].forEach((schema, i) => {
       const slots = getAngleSlots(typeUpper, schema);
       if (slots.length > 0) angleRows[i].push(`    (${i === 1}, ${JSON.stringify(typeUpper)}, &[${slots.join(', ')}]),`);

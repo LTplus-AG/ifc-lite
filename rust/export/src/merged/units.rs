@@ -87,10 +87,11 @@ pub fn resolve_model_modes(
             // model's unit space: report `primary_scale`, not the model's own.
             let Some(first) = first.as_ref().filter(|_| i > 0) else { return unified(primary_scale, Vec::new()) };
             // Every project of an already merged model must fit, as they all fold into the first model's.
+            // One without units says nothing about its lengths; its other values are read in SI.
             let projects: Vec<_> = DeclaredUnits::read(model.content).into_iter().enumerate()
-                .filter(|(project, units)| *project == 0 || !units.is_empty())
                 .map(|(project, units)| {
-                    let length = if project == 0 { source_scale } else { units.get("LENGTHUNIT").map_or(1.0, |unit| unit.scale) };
+                    let own = project == 0 || units.is_empty();
+                    let length = if own { source_scale } else { units.get("LENGTHUNIT").map_or(1.0, |unit| unit.scale) };
                     (units, length)
                 })
                 .collect();
@@ -100,9 +101,9 @@ pub fn resolve_model_modes(
             // without rescaling their areas and volumes (#12720).
             let agree = |unit: &ComparedUnit| normalize && matches!(unit, ComparedUnit::Area | ComparedUnit::Volume);
             if differing.iter().all(agree) {
-                let mut dropped = dropped_units(&projects[0].0, first);
+                let mut dropped: BTreeSet<String> = projects.iter().flat_map(|(units, _)| dropped_units(units, first)).collect();
                 dropped.extend(differing.iter().map(|unit| format!("{}UNIT", unit.name().to_uppercase())));
-                return unified(source_scale, dropped);
+                return unified(source_scale, dropped.into_iter().collect());
             }
             ModelUnitMode {
                 compatible: false,

@@ -71,7 +71,7 @@ const NONREL_REF_LIST_TYPES = getNonRelRefListTypes();
 const NONREL_REF_LIST_REGISTRY_NAMES = getNonRelRefListRegistryNames();
 const { STYLE_RESCUE_TYPES } = await src('packages/export/src/style-closure.ts');
 const { getEntityLengthPlan } = await src('packages/export/src/unit-normalize.ts');
-const { getAngleSlots } = await src('packages/export/src/merged-unit-values.ts');
+const { getAngleSlots, SEGMENTS_2D } = await src('packages/export/src/merged-unit-values.ts');
 const { entityLengthPlanSection } = await import('./lib/entity-length-plans.mjs');
 const { resolveExpressBase } = await src('packages/export/src/step-serialization.ts');
 const { getAttributeNamesForSchema, getAllAttributesForEntity, SCHEMA_REGISTRY, getSchemaRegistryForVersion } = await src('packages/parser/dist/index.js');
@@ -249,7 +249,7 @@ const listRows = [...lists.keys()].map((key) => {
   const names = key.split('\u0000');
   return `    &[${names.map((n) => JSON.stringify(n)).join(', ')}],`;
 });
-const dimensionalSection = entityLengthPlanSection({ getEntityLengthPlan, getAngleSlots, universe });
+const dimensionalSection = entityLengthPlanSection({ getEntityLengthPlan, getAngleSlots, angleOnlyTypes: SEGMENTS_2D, universe });
 
 const text = `// This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this

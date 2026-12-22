@@ -163,13 +163,16 @@ pub(crate) fn primitive_root_mesh(
     quality: TessellationQuality,
     rtc_file_units: Option<(f64, f64, f64)>,
 ) -> Result<Mesh> {
-    match root.ifc_type {
-        IfcType::IfcBlock => mesh_in_rtc_frame(&BlockProcessor::new(), root, decoder, schema, quality, rtc_file_units),
-        IfcType::IfcSphere => mesh_in_rtc_frame(&SphereProcessor::new(), root, decoder, schema, quality, rtc_file_units),
-        ref other => Err(Error::geometry(format!(
-            "Unsupported IfcCsgSolid TreeRootExpression: {other}"
-        ))),
-    }
+    let processor: &dyn GeometryProcessor = match root.ifc_type {
+        IfcType::IfcBlock => &BlockProcessor,
+        IfcType::IfcSphere => &SphereProcessor,
+        ref other => {
+            return Err(Error::geometry(format!(
+                "Unsupported IfcCsgSolid TreeRootExpression: {other}"
+            )))
+        }
+    };
+    mesh_in_rtc_frame(processor, root, decoder, schema, quality, rtc_file_units)
 }
 
 impl GeometryProcessor for CsgSolidProcessor {

@@ -5,7 +5,7 @@
 //! Circular/curved boundaries may already be sampled at the selected quality;
 //! this plan does not claim an analytic retained surface representation.
 
-use crate::processors::swept_frame::{far_profile_anchor, rebase_position, shift_regions};
+use crate::processors::swept_frame::{anchor_far_profile, rebase_position};
 use crate::{
     extrusion::{apply_transform, extrude_regions},
     profile::Profile2D,
@@ -76,10 +76,7 @@ pub(super) fn lower(
         decoder,
         "ExtrudedAreaSolid",
     )?;
-    let anchor = far_profile_anchor(&regions, decoder);
-    if let Some(anchor) = anchor {
-        shift_regions(&mut regions, anchor);
-    }
+    let anchor = anchor_far_profile(&mut regions, decoder);
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,

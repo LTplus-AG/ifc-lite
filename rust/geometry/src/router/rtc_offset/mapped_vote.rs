@@ -10,7 +10,7 @@
 //! placement, the median stays zero and the source is narrowed to f32 at
 //! survey magnitude: a 12 mm feature collapses onto the ~0.25 m f32 grid.
 
-use super::{GeometryRouter, VertexSource};
+use super::{GeometryRouter, SampledVertex, VertexSource};
 use crate::representation::{
     Flow, MappedLevel, NestedMaps, RepresentationWalk, Select, WalkCtx, WalkRefusal, WalkVisitor,
 };
@@ -20,7 +20,7 @@ use nalgebra::{Matrix4, Point3};
 impl GeometryRouter {
     /// First vertex of a mapped item's source, in the frame of the
     /// representation holding `item` (raw file units, like the direct items'
-    /// vertices `sample_first_geometry_vertex` returns).
+    /// vertices `sample_vertex` returns).
     ///
     /// Follows `MappingSource → MappedRepresentation → Items` to the first item
     /// that yields a vertex, composing each level's `mapped_item_transform`
@@ -36,27 +36,26 @@ impl GeometryRouter {
         &self,
         item: &DecodedEntity,
         element: &DecodedEntity,
-        source: VertexSource,
         decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        let mut vote = FirstVertex { router: self, element, source, transform: Matrix4::identity(), vertex: None, abstain: false };
+    ) -> Option<SampledVertex> {
+        let mut vote = FirstVertex { router: self, element, transform: Matrix4::identity(), vertex: None, abstain: false };
         let walk = RepresentationWalk {
             select: Select::Any,
             nested: NestedMaps::FirstChain { max_depth: MAX_MAPPED_ITEM_DEPTH },
         };
         walk.mapped_item(item, decoder, &mut vote);
-        vote.vertex.filter(|_| !vote.abstain)
+        vote.vertex
     }
 }
 
 /// Composes each level's `mapped_item_transform` along the chain and takes the
-/// first item that yields a vertex. A level whose transform fails abstains.
+/// first item that lists its vertices, or without one the first whose vertex is
+/// computed. A level whose transform fails abstains.
 struct FirstVertex<'a> {
     router: &'a GeometryRouter,
     element: &'a DecodedEntity,
-    source: VertexSource,
     transform: Matrix4<f64>,
-    vertex: Option<(f64, f64, f64)>,
+    vertex: Option<SampledVertex>,
     abstain: bool,
 }
 
@@ -80,18 +79,20 @@ impl WalkVisitor for FirstVertex<'_> {
     }
 
     fn item(&mut self, item: &DecodedEntity, _at: &WalkCtx<'_>, decoder: &mut EntityDecoder) -> Flow {
-        let vertex = match item.ifc_type == ifc_lite_core::IfcType::IfcFace
-            && self.router.member_face_selected(item, self.element)
-        {
-            true => self.router.face_first_vertex(item, decoder),
-            false => self.router.item_vertex(item, self.source, decoder),
-        };
-        let Some((x, y, z)) = vertex else {
+        if self.abstain {
+            return Flow::Stop;
+        }
+        let Some(((x, y, z), source)) = self.router.item_vertex(item, self.element, decoder) else {
             return Flow::Continue;
         };
         let p = self.transform.transform_point(&Point3::new(x, y, z));
-        self.vertex = Some((p.x, p.y, p.z));
-        Flow::Stop
+        let vertex = ((p.x, p.y, p.z), source);
+        if source == VertexSource::Listed {
+            self.vertex = Some(vertex);
+            return Flow::Stop;
+        }
+        self.vertex.get_or_insert(vertex);
+        Flow::Continue
     }
 }
 
@@ -115,9 +116,9 @@ mod tests {
             );
             let mut decoder = EntityDecoder::new(&model);
             let root = decoder.decode_by_id(10).unwrap();
-            let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, VertexSource::Listed, &mut decoder);
+            let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, &mut decoder);
             if items == ",(#1)" {
-                assert_eq!(vote, Some((5000000., 2., 3.)), "valid first-chain control");
+                assert_eq!(vote, Some(((5000000., 2., 3.), VertexSource::Listed)), "valid first-chain control");
             } else {
                 assert_eq!(vote, None, "malformed nested Items must abstain");
             }

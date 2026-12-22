@@ -37,59 +37,38 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
         // A boolean is meshed in the frame of the solid it starts from.
-        let base = match swept_vertex::is_boolean(&item.ifc_type) {
-            true => Some(swept_vertex::boolean_base(item, decoder)?),
-            false => None,
-        };
-        let mut computed = base.is_some();
-        let item = base.as_ref().unwrap_or(item);
-        let point = match item.ifc_type {
-            IfcType::IfcFacetedBrep
-            | IfcType::IfcFacetedBrepWithVoids
-            | IfcType::IfcAdvancedBrep
-            | IfcType::IfcAdvancedBrepWithVoids => self.brep_first_vertex(item, decoder),
+        let base = swept_vertex::boolean_base(item, decoder)?;
+        let listed = match base.ifc_type {
             // Probed for every IfcFace; whether one meshes (a structural
             // member's, #9668) is decided by the callers.
-            IfcType::IfcFaceSurface | IfcType::IfcAdvancedFace | IfcType::IfcFace => {
-                self.face_first_vertex(item, decoder)
-            }
-            // A structural member's tube rebases its edge points in f64 (#12087).
-            IfcType::IfcEdge | IfcType::IfcEdgeCurve | IfcType::IfcOrientedEdge => {
-                crate::processors::structural_edge::first_vertex(item, decoder)
-            }
-            IfcType::IfcTriangulatedFaceSet
-            | IfcType::IfcTriangulatedIrregularNetwork
-            | IfcType::IfcPolygonalFaceSet => self.tessellated_first_vertex(item, decoder),
+            IfcType::IfcFace => self.face_first_vertex(&base, decoder),
             // First control point: a B-spline surface lies in its net's hull,
             // so the net's magnitude is the surface's (#5698). Rebase probe
             // only; RTC detection deliberately abstains on these (#1526).
             IfcType::IfcBSplineSurfaceWithKnots
             | IfcType::IfcRationalBSplineSurfaceWithKnots => {
-                let rows = item.get(2)?.as_list()?;
+                let rows = base.get(2)?.as_list()?;
                 let point_id = rows.first()?.as_list()?.first()?.as_entity_ref()?;
                 decoder.get_cartesian_point_fast(point_id)
             }
             // Position applied to the first curve point (#7688): the processor
             // rebases in f64 through `process_in_rtc_frame`.
             IfcType::IfcSurfaceOfLinearExtrusion => {
-                crate::processors::SurfaceOfLinearExtrusionProcessor::first_vertex(item, decoder)
+                crate::processors::SurfaceOfLinearExtrusionProcessor::first_vertex(&base, decoder)
             }
             IfcType::IfcCurveBoundedPlane | IfcType::IfcCurveBoundedSurface | IfcType::IfcRectangularTrimmedSurface => {
-                crate::processors::BoundedSurfaceProcessor::precision_probe(item, decoder)
+                crate::processors::BoundedSurfaceProcessor::precision_probe(&base, decoder)
             }
-            IfcType::IfcFaceBasedSurfaceModel | IfcType::IfcShellBasedSurfaceModel => {
-                let shells = item.get(0)?.as_list()?;
-                let shell_id = shells.first()?.as_entity_ref()?;
-                let shell = decoder.decode_by_id(shell_id).ok()?;
-                self.shell_first_vertex(&shell, decoder)
-            }
-            // Swept solids and CSG primitives fold the offset into Position,
-            // or into the directrix, in f64.
-            _ => {
-                computed = true;
-                swept_vertex::first_vertex(item, decoder)
-            }
-        }?;
+            // A point item is not meshed.
+            IfcType::IfcCartesianPoint => None,
+            // The kinds the RTC vote reads too, a structural member's edges
+            // (#12087) among them.
+            _ => self.item_first_vertex(&base, decoder),
+        };
+        let computed = listed.is_none() || base.id != item.id;
+        // Swept solids and CSG primitives fold the offset into Position, or
+        // into the directrix, in f64.
+        let point = listed.or_else(|| swept_vertex::first_vertex(&base, decoder))?;
         let point = (
             point.0 * self.unit_scale(),
             point.1 * self.unit_scale(),

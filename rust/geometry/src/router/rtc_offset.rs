@@ -8,23 +8,26 @@
 use super::GeometryRouter;
 use crate::coord_is_large;
 use crate::processors::{structural_edge, swept_frame::is_survey_coordinate, swept_vertex};
-use crate::representation::{is_drawing_camera_annotation, product_shape, Select};
+use crate::representation::{is_drawing_camera_annotation, product_shape, ProductShape, Select};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 mod mapped_vote;
 pub(in crate::router) mod raw_coordinate;
 mod sample_window;
 
-/// Which items a vertex sample reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Where a sampled vertex comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VertexSource {
-    /// Items that list their vertices: they vote wherever they are.
+    /// An item that lists its vertices: it votes wherever it is.
     Listed,
-    /// Swept solids, CSG primitives and booleans, whose vertices are computed.
-    /// They vote only with survey coordinates, see
+    /// A swept solid, CSG primitive or boolean, whose vertices are computed.
+    /// It votes only with survey coordinates, see
     /// [`GeometryRouter::sample_element_translation`].
     Computed,
 }
+
+/// A sampled vertex in raw file units.
+type SampledVertex = ((f64, f64, f64), VertexSource);
 
 impl GeometryRouter {
     /// Compute median-based RTC offset from sampled translations.
@@ -109,16 +112,16 @@ impl GeometryRouter {
                 let p = transform.transform_point(&nalgebra::Point3::new(vx * unit, vy * unit, vz * unit));
                 (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some((p.x, p.y, p.z))
             };
-            if let Some(vertex) = self.sample_first_geometry_vertex(entity, decoder).and_then(world) {
-                return Some(vertex);
-            }
+            let shape = product_shape(entity, decoder).ok()??;
             // A swept solid carries survey coordinates in its Position, its
             // profile or its directrix. It votes with them only when they are
             // that: any other keeps the placement vote below, so the anchor
             // of a model that has no such solid is what it always was.
-            let computed = self.sample_vertex(entity, decoder, VertexSource::Computed).and_then(world);
-            if let Some(vertex) = computed.filter(|vertex| is_survey_coordinate(*vertex)) {
-                return Some(vertex);
+            let vote = self.sample_vertex(&shape, entity, decoder).and_then(|(vertex, source)| {
+                world(vertex).filter(|vertex| source == VertexSource::Listed || is_survey_coordinate(*vertex))
+            });
+            if vote.is_some() {
+                return vote;
             }
             // Placement sits at the origin and we could not cheaply read a body
             // vertex. If this element has NO meshable body/surface representation
@@ -136,7 +139,7 @@ impl GeometryRouter {
             // origin-local building models with a far georef datum from falling
             // through to the placement-bounds fallback (which would re-base
             // them off-screen).
-            if !self.element_has_body_representation(entity, decoder) {
+            if !self.element_has_body_representation(&shape, entity, decoder) {
                 return None;
             }
         }
@@ -156,12 +159,10 @@ impl GeometryRouter {
     /// differ for meshable surfaces such as `Surface3D` (#1526).
     fn element_has_body_representation(
         &self,
+        shape: &ProductShape,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> bool {
-        let Ok(Some(shape)) = product_shape(entity, decoder) else {
-            return false;
-        };
         let mut votable = shape.select(entity, Select::RtcVotable);
         votable.any(|rep| crate::representation::casts_origin_vote(rep, decoder))
     }
@@ -179,22 +180,16 @@ impl GeometryRouter {
     ///   → first coordinate triple
     /// - **Mapped** (#7690 ROUTER-27): an `IfcMappedItem` votes its source's
     ///   first vertex carried through the map, see `mapped_vote.rs`.
-    fn sample_first_geometry_vertex(
-        &self,
-        entity: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        self.sample_vertex(entity, decoder, VertexSource::Listed)
-    }
-
+    ///
+    /// The first listed vertex wins over every computed one, wherever its item
+    /// stands; without one the first computed vertex answers.
     fn sample_vertex(
         &self,
+        shape: &ProductShape,
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
-        source: VertexSource,
-    ) -> Option<(f64, f64, f64)> {
-        let shape = product_shape(entity, decoder).ok()??;
-
+    ) -> Option<SampledVertex> {
+        let mut computed = None;
         // The drawn tier's body and surface reps (not the annotation shapes beside
         // them) first: a terrain's `Surface3D` vertex votes, unlike (0,0,0).
         let drawn: smallvec::SmallVec<[&DecodedEntity; 2]> = shape.drawn_body(entity).collect();
@@ -203,7 +198,7 @@ impl GeometryRouter {
             for item_id in crate::representation::structural::rep_item_ids(shape_rep) {
                 // Try fast CartesianPoint extraction (if item itself is a point)
                 if let Some(coords) = decoder.get_cartesian_point_fast(item_id) {
-                    return Some(coords);
+                    return Some((coords, VertexSource::Listed));
                 }
 
                 let item = match decoder.decode_by_id(item_id) {
@@ -211,40 +206,54 @@ impl GeometryRouter {
                     Err(_) => continue,
                 };
                 let vertex = if item.ifc_type == IfcType::IfcMappedItem {
-                    self.mapped_item_first_vertex(&item, entity, source, decoder)
-                } else if item.ifc_type == IfcType::IfcFace && self.member_face_selected(&item, entity) {
-                    // A structural member's bare IfcFace meshes (#9668), so it
-                    // votes like a face surface; elsewhere it stays unread. The
-                    // type compare is on purpose: face surfaces already vote
-                    // through `item_first_vertex` for every product, as on main.
-                    self.face_first_vertex(&item, decoder)
+                    self.mapped_item_first_vertex(&item, entity, decoder)
                 } else {
-                    self.item_vertex(&item, source, decoder)
+                    self.item_vertex(&item, entity, decoder)
                 };
-                if vertex.is_some() {
-                    return vertex;
+                match vertex {
+                    Some((_, VertexSource::Listed)) => return vertex,
+                    _ => computed = computed.or(vertex),
                 }
             }
         }
-        None
+        computed
     }
 
-    /// One non-mapped item's vertex for `source`. A boolean answers with the
-    /// solid it cuts, whichever way that one's vertices are read.
+    /// [`Self::sample_vertex`] of an element, whatever the vertex comes from.
+    #[cfg(test)]
+    fn sample_first_geometry_vertex(
+        &self,
+        entity: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+    ) -> Option<(f64, f64, f64)> {
+        let shape = product_shape(entity, decoder).ok()??;
+        self.sample_vertex(&shape, entity, decoder).map(|(vertex, _)| vertex)
+    }
+
+    /// One non-mapped item's vertex. A boolean answers with the solid it cuts,
+    /// whichever way that one's vertices are read.
     fn item_vertex(
         &self,
         item: &DecodedEntity,
-        source: VertexSource,
+        element: &DecodedEntity,
         decoder: &mut EntityDecoder,
-    ) -> Option<(f64, f64, f64)> {
-        if source == VertexSource::Listed {
-            return self.item_first_vertex(item, decoder);
-        }
-        if !swept_vertex::is_boolean(&item.ifc_type) {
-            return swept_vertex::first_vertex(item, decoder);
+    ) -> Option<SampledVertex> {
+        // A structural member's bare IfcFace meshes (#9668), so it votes like a
+        // face surface; elsewhere it stays unread. The type compare is on
+        // purpose: face surfaces already vote through `item_first_vertex` for
+        // every product, as on main.
+        let listed = if item.ifc_type == IfcType::IfcFace && self.member_face_selected(item, element) {
+            self.face_first_vertex(item, decoder)
+        } else {
+            self.item_first_vertex(item, decoder)
+        };
+        if let Some(vertex) = listed {
+            return Some((vertex, VertexSource::Listed));
         }
         let base = swept_vertex::boolean_base(item, decoder)?;
-        swept_vertex::first_vertex(&base, decoder).or_else(|| self.item_first_vertex(&base, decoder))
+        swept_vertex::first_vertex(&base, decoder)
+            .or_else(|| self.item_first_vertex(&base, decoder))
+            .map(|vertex| (vertex, VertexSource::Computed))
     }
 
     /// First vertex (raw file units, the item's own frame) of one non-mapped

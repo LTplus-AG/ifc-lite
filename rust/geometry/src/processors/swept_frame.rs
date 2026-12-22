@@ -30,9 +30,11 @@ pub(crate) fn is_survey_coordinate(point: (f64, f64, f64)) -> bool {
     [point.0, point.1, point.2].into_iter().any(|v| v.abs() > SURVEY_COORD_THRESHOLD_METERS)
 }
 
-/// Where a profile drawn at survey coordinates is anchored: its first outer
-/// point. `None` for every nearer profile, which is swept as authored.
-pub(super) fn far_profile_anchor(regions: &[Profile2D], decoder: &mut EntityDecoder) -> Option<Vector2<f64>> {
+/// Move a profile drawn at survey coordinates to its first outer point, and
+/// return that point. `None` for every nearer profile, which is swept as
+/// authored.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn anchor_far_profile(regions: &mut [Profile2D], decoder: &mut EntityDecoder) -> Option<Vector2<f64>> {
     let first = regions.first()?.outer.first()?.coords;
     // The unit is looked up only for a profile that could be that far out: no
     // length unit in use is longer than a metre.
@@ -40,19 +42,24 @@ pub(super) fn far_profile_anchor(regions: &[Profile2D], decoder: &mut EntityDeco
         return None;
     }
     let scale = decoder.length_unit_scale();
-    (is_survey_coordinate((first.x * scale, first.y * scale, 0.0)) && first.x.is_finite() && first.y.is_finite())
-        .then_some(first)
+    if !is_survey_coordinate((first.x * scale, first.y * scale, 0.0)) || !first.x.is_finite() || !first.y.is_finite() {
+        return None;
+    }
+    shift_regions(regions, first);
+    Some(first)
 }
 
 /// Move every ring of `regions` by `-anchor`.
-pub(super) fn shift_regions(regions: &mut [Profile2D], anchor: Vector2<f64>) {
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn shift_regions(regions: &mut [Profile2D], anchor: Vector2<f64>) {
     for region in regions {
         region.outer.iter_mut().chain(region.holes.iter_mut().flatten()).for_each(|point| *point -= anchor);
     }
 }
 
 /// `Position * T(anchor) - rtc`, or `position` itself when there is neither.
-pub(super) fn rebase_position(
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn rebase_position(
     position: Option<Matrix4<f64>>,
     anchor: Option<Vector2<f64>>,
     rtc_file_units: Option<(f64, f64, f64)>,

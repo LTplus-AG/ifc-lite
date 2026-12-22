@@ -7,6 +7,7 @@
 //! (`sample_rtc_anchor_for_ids`).
 
 use super::GeometryRouter;
+use crate::coord_is_large;
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::{is_geometry_job, EntityDecoder, RtcVerdict};
 
@@ -70,13 +71,23 @@ impl GeometryRouter {
         // budget. Otherwise a file that emits 50+ alignment segments before its
         // real large-coordinate solids would fill the window with abstentions,
         // sample zero positions, and miss the re-basing the solids need.
-        let translations: Vec<(f64, f64, f64)> = file_geometry_spans(content)
-            .filter_map(|(_id, start, end)| {
-                let entity = decoder.decode_at_uncached(start, end).ok()?;
-                self.sample_element_translation(&entity, decoder)
-            })
-            .take(MAX_SAMPLES)
-            .collect();
+        //
+        // The window also ends once more than half of a full one is near, which
+        // decides the verdict: on every axis those votes lie within the
+        // threshold and the ones still to come (24 of 50 at most) are too few
+        // to move the median past them on either side. Reading on would only
+        // cost the scan and the probes.
+        let mut translations = Vec::new();
+        let mut near = 0;
+        for (_id, start, end) in file_geometry_spans(content) {
+            let Ok(entity) = decoder.decode_at_uncached(start, end) else { continue };
+            let Some(translation) = self.sample_element_translation(&entity, decoder) else { continue };
+            near += usize::from(!coord_is_large(translation));
+            translations.push(translation);
+            if translations.len() == MAX_SAMPLES || near > MAX_SAMPLES / 2 {
+                break;
+            }
+        }
         (!translations.is_empty()).then(|| Self::rtc_offset_from_translations(&translations))
     }
 
@@ -125,3 +136,7 @@ fn file_geometry_spans(content: &[u8]) -> impl Iterator<Item = (u32, usize, usiz
         is_geometry_job(type_name, &content[start..end]).then_some((id, start, end))
     })
 }
+
+#[cfg(test)]
+#[path = "sample_window_tests.rs"]
+mod tests;

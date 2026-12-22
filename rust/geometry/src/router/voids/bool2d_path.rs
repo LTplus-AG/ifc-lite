@@ -45,6 +45,7 @@ use super::{world_host_bounds, VoidContext};
 use crate::bool2d::{subtract_multiple_2d_counted, subtract_staged_2d_counted};
 use crate::extrusion::{apply_transform, extrude_profile, extrude_profile_watertight};
 use crate::mesh::Mesh;
+use crate::processors::swept_frame::{is_survey_coordinate, rebase_position, shift_regions};
 use crate::profile::Profile2D;
 use crate::program::openings::execute::Execution;
 use nalgebra::{Matrix4, Point2, Vector3};
@@ -110,16 +111,12 @@ impl Bool2dCut {
         };
         let moved: [f64; 3] =
             std::array::from_fn(|row| self.wt[(row, 0)] * anchor.x + self.wt[(row, 1)] * anchor.y);
-        if !crate::processors::swept_frame::is_survey_coordinate((moved[0], moved[1], moved[2])) || moved.iter().any(|v| !v.is_finite()) {
+        if !is_survey_coordinate((moved[0], moved[1], moved[2])) || moved.iter().any(|v| !v.is_finite()) {
             return self;
         }
-        let rings = self.host_profile.holes.iter_mut().chain(&mut self.footprints);
-        for ring in std::iter::once(&mut self.host_profile.outer).chain(rings) {
-            ring.iter_mut().for_each(|point| *point -= anchor);
-        }
-        for (row, step) in moved.into_iter().enumerate() {
-            self.wt[(row, 3)] += step;
-        }
+        shift_regions(std::slice::from_mut(&mut self.host_profile), anchor);
+        self.footprints.iter_mut().flatten().for_each(|point| *point -= anchor);
+        self.wt = rebase_position(Some(self.wt), Some(anchor), None).unwrap_or(self.wt);
         self
     }
 }

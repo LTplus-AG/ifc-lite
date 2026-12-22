@@ -15,39 +15,30 @@ use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType}
 use nalgebra::{Matrix4, Point3, Vector3};
 use rustc_hash::FxHashSet;
 
-/// Profile and curve references followed to the first point: composites of
+/// References followed from a profile or curve to its first point: composites of
 /// composites and trims of trims. A longer chain, or a cycle, has no answer.
-const MAX_REFERENCE_STEPS: usize = 32;
+const MAX_REFERENCE_STEPS: usize = 128;
 
 /// A point of `item` (file units, the item's own frame): `Position` applied to
 /// the first profile point, or the start of a disk's directrix. `None` for an
 /// item that is not one of these solids or whose frame does not read.
 pub(crate) fn first_vertex(item: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<(f64, f64, f64)> {
-    let point = match item.ifc_type {
+    let (position_index, start) = match item.ifc_type {
         IfcType::IfcExtrudedAreaSolid
         | IfcType::IfcExtrudedAreaSolidTapered
         | IfcType::IfcRevolvedAreaSolid => {
-            let frame = position(item, slot::IfcSweptAreaSolid::POSITION.index(), decoder)?;
-            let start = item
-                .get_ref(slot::IfcSweptAreaSolid::SWEPT_AREA.index())
-                .and_then(|id| profile_point(id, decoder))
-                .unwrap_or_else(Point3::origin);
-            frame.transform_point(&start)
+            (slot::IfcSweptAreaSolid::POSITION.index(), item.get_ref(slot::IfcSweptAreaSolid::SWEPT_AREA.index()))
         }
         IfcType::IfcSweptDiskSolid => {
-            curve_point(item.get_ref(slot::IfcSweptDiskSolid::DIRECTRIX.index())?, decoder)?
+            return first_point(item.get_ref(slot::IfcSweptDiskSolid::DIRECTRIX.index())?, decoder);
         }
-        IfcType::IfcBlock | IfcType::IfcSphere => {
-            position(item, slot::IfcCsgPrimitive3D::POSITION.index(), decoder)?.transform_point(&Point3::origin())
-        }
+        IfcType::IfcBlock | IfcType::IfcSphere => (slot::IfcCsgPrimitive3D::POSITION.index(), None),
         _ => return None,
     };
+    let frame = position(item, position_index, decoder)?;
+    let (x, y, z) = start.and_then(|id| first_point(id, decoder)).unwrap_or_default();
+    let point = frame.transform_point(&Point3::new(x, y, z));
     Some((point.x, point.y, point.z))
-}
-
-/// Whether [`boolean_base`] has a chain to follow from this item.
-pub(crate) fn is_boolean(kind: &IfcType) -> bool {
-    matches!(kind, IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult | IfcType::IfcCsgSolid)
 }
 
 /// The solid a boolean or `IfcCsgSolid` starts from: down the FirstOperand and
@@ -57,14 +48,14 @@ pub(crate) fn boolean_base(item: &DecodedEntity, decoder: &mut EntityDecoder) ->
     let mut visited = FxHashSet::default();
     let mut current = item.clone();
     loop {
-        if !visited.insert(current.id) {
-            return None;
-        }
         let next = match current.ifc_type {
             IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult => slot::IfcBooleanResult::FIRST_OPERAND.index(),
             IfcType::IfcCsgSolid => slot::IfcCsgSolid::TREE_ROOT_EXPRESSION.index(),
             _ => return Some(current),
         };
+        if !visited.insert(current.id) {
+            return None;
+        }
         current = decoder.decode_by_id(current.get_ref(next)?).ok()?;
     }
 }
@@ -78,81 +69,57 @@ fn position(item: &DecodedEntity, index: usize, decoder: &mut EntityDecoder) -> 
     if placement.ifc_type != IfcType::IfcAxis2Placement3D {
         return None;
     }
-    let location = point(placement.get_ref(slot::IfcPlacement::LOCATION.index())?, decoder)?;
-    let mut direction = |index: usize| {
-        let entity = decoder.decode_by_id(placement.get_ref(index)?).ok()?;
-        EntityDecoder::direction3_of(&entity).map(Vector3::from)
+    // The point reader takes any record that lists numbers, an IfcDirection too.
+    let mut numbers = |index: usize| {
+        let (x, y, z) = decoder.get_cartesian_point_fast(placement.get_ref(index)?)?;
+        Some(Vector3::new(x, y, z))
     };
-    let axis = direction(slot::IfcAxis2Placement3D::AXIS.index()).unwrap_or_else(Vector3::z);
-    let reference = direction(slot::IfcAxis2Placement3D::REF_DIRECTION.index()).unwrap_or_else(Vector3::x);
-    Some(build_axis2_matrix(location, axis, reference))
+    let location = numbers(slot::IfcPlacement::LOCATION.index())?;
+    let axis = numbers(slot::IfcAxis2Placement3D::AXIS.index()).unwrap_or_else(Vector3::z);
+    let reference = numbers(slot::IfcAxis2Placement3D::REF_DIRECTION.index()).unwrap_or_else(Vector3::x);
+    Some(build_axis2_matrix(location.into(), axis, reference))
 }
 
-/// The first point of a profile in its plane (z = 0).
-fn profile_point(id: u32, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
-    let mut id = id;
+/// The first point of a profile (z = 0) or curve, or the centre of a conic or a
+/// parameterized profile, from the first member of every composite.
+fn first_point(mut id: u32, decoder: &mut EntityDecoder) -> Option<(f64, f64, f64)> {
     for _ in 0..MAX_REFERENCE_STEPS {
-        let profile = decoder.decode_by_id(id).ok()?;
-        match profile.ifc_type {
-            IfcType::IfcArbitraryClosedProfileDef | IfcType::IfcArbitraryProfileDefWithVoids => {
-                return curve_point(profile.get_ref(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE.index())?, decoder);
-            }
-            IfcType::IfcCompositeProfileDef => id = first_ref(&profile, slot::IfcCompositeProfileDef::PROFILES.index())?,
-            ref other if other.is_subtype_of(IfcType::IfcParameterizedProfileDef) => {
-                return placement_location(profile.get_ref(slot::IfcParameterizedProfileDef::POSITION.index())?, decoder);
-            }
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// A point on, or for a conic at the centre of, the first piece of a curve.
-fn curve_point(id: u32, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
-    let mut id = id;
-    for _ in 0..MAX_REFERENCE_STEPS {
-        let curve = decoder.decode_by_id(id).ok()?;
-        id = match curve.ifc_type {
-            IfcType::IfcPolyline => return point(first_ref(&curve, slot::IfcPolyline::POINTS.index())?, decoder),
-            IfcType::IfcIndexedPolyCurve => {
-                let list = decoder.decode_by_id(curve.get_ref(slot::IfcIndexedPolyCurve::POINTS.index())?).ok()?;
-                let first = list.get_list(slot::IfcCartesianPointList2D::COORD_LIST.index())?.first()?.as_list()?;
-                let at = |k: usize| first.get(k).and_then(AttributeValue::as_float);
-                return Some(Point3::new(at(0)?, at(1)?, at(2).unwrap_or(0.0)));
+        let entity = decoder.decode_by_id(id).ok()?;
+        let first_ref = |index: usize| entity.get_list(index)?.first()?.as_entity_ref();
+        id = match entity.ifc_type {
+            // These end at a point.
+            IfcType::IfcPolyline => {
+                return decoder.get_cartesian_point_fast(first_ref(slot::IfcPolyline::POINTS.index())?);
             }
             IfcType::IfcBSplineCurveWithKnots | IfcType::IfcRationalBSplineCurveWithKnots => {
-                return point(first_ref(&curve, slot::IfcBSplineCurve::CONTROL_POINTS_LIST.index())?, decoder);
+                return decoder.get_cartesian_point_fast(first_ref(slot::IfcBSplineCurve::CONTROL_POINTS_LIST.index())?);
             }
-            IfcType::IfcLine => return point(curve.get_ref(slot::IfcLine::PNT.index())?, decoder),
-            IfcType::IfcCircle | IfcType::IfcEllipse => {
-                return placement_location(curve.get_ref(slot::IfcConic::POSITION.index())?, decoder);
+            IfcType::IfcLine => return decoder.get_cartesian_point_fast(entity.get_ref(slot::IfcLine::PNT.index())?),
+            IfcType::IfcAxis2Placement2D | IfcType::IfcAxis2Placement3D => {
+                return decoder.get_cartesian_point_fast(entity.get_ref(slot::IfcPlacement::LOCATION.index())?);
             }
-            IfcType::IfcTrimmedCurve => curve.get_ref(slot::IfcTrimmedCurve::BASIS_CURVE.index())?,
-            IfcType::IfcCompositeCurve => {
-                let segment = first_ref(&curve, slot::IfcCompositeCurve::SEGMENTS.index())?;
-                let segment = decoder.decode_by_id(segment).ok()?;
-                if segment.ifc_type != IfcType::IfcCompositeCurveSegment {
-                    return None;
-                }
-                segment.get_ref(slot::IfcCompositeCurveSegment::PARENT_CURVE.index())?
+            IfcType::IfcCartesianPointList2D | IfcType::IfcCartesianPointList3D => {
+                let first = entity.get_list(slot::IfcCartesianPointList2D::COORD_LIST.index())?.first()?.as_list()?;
+                let at = |k: usize| first.get(k).and_then(AttributeValue::as_float);
+                return Some((at(0)?, at(1)?, at(2).unwrap_or(0.0)));
+            }
+            // These name the record that does.
+            IfcType::IfcArbitraryClosedProfileDef | IfcType::IfcArbitraryProfileDefWithVoids => {
+                entity.get_ref(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE.index())?
+            }
+            IfcType::IfcCompositeProfileDef => first_ref(slot::IfcCompositeProfileDef::PROFILES.index())?,
+            IfcType::IfcIndexedPolyCurve => entity.get_ref(slot::IfcIndexedPolyCurve::POINTS.index())?,
+            IfcType::IfcCircle | IfcType::IfcEllipse => entity.get_ref(slot::IfcConic::POSITION.index())?,
+            IfcType::IfcTrimmedCurve => entity.get_ref(slot::IfcTrimmedCurve::BASIS_CURVE.index())?,
+            IfcType::IfcCompositeCurve => first_ref(slot::IfcCompositeCurve::SEGMENTS.index())?,
+            IfcType::IfcCompositeCurveSegment => entity.get_ref(slot::IfcCompositeCurveSegment::PARENT_CURVE.index())?,
+            ref other if other.is_subtype_of(IfcType::IfcParameterizedProfileDef) => {
+                entity.get_ref(slot::IfcParameterizedProfileDef::POSITION.index())?
             }
             _ => return None,
         };
     }
     None
-}
-
-fn first_ref(entity: &DecodedEntity, index: usize) -> Option<u32> {
-    entity.get_list(index)?.first()?.as_entity_ref()
-}
-
-fn placement_location(id: u32, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
-    let placement = decoder.decode_by_id(id).ok()?;
-    point(placement.get_ref(slot::IfcPlacement::LOCATION.index())?, decoder)
-}
-
-fn point(id: u32, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
-    decoder.get_cartesian_point_fast(id).map(|(x, y, z)| Point3::new(x, y, z))
 }
 
 #[cfg(test)]

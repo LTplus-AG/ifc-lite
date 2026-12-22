@@ -4,7 +4,7 @@
 //! production admission. Lengths and Position remain in IFC file units; an RTC
 //! frame and the anchor of a profile drawn far out are folded into Position.
 
-use crate::processors::swept_frame::{far_profile_anchor, rebase_position, shift_regions};
+use crate::processors::swept_frame::{anchor_far_profile, rebase_position, shift_regions};
 use crate::{
     extrusion::{apply_transform, extrude_profile_lofted, extrude_regions},
     profile::Profile2D,
@@ -80,9 +80,8 @@ pub(super) fn lower(
         };
 
     // One anchor for both ends: the taper is the offset between them.
-    let anchor = far_profile_anchor(&start_regions, decoder);
+    let anchor = anchor_far_profile(&mut start_regions, decoder);
     if let Some(anchor) = anchor {
-        shift_regions(&mut start_regions, anchor);
         shift_regions(end_regions_opt.as_deref_mut().unwrap_or_default(), anchor);
     }
     Ok(TaperedExtrusionPlan::Regions {

@@ -7,7 +7,7 @@
 
 use super::Revolution;
 use crate::placement::{Axis1Placement, Axis2Placement};
-use crate::processors::swept_frame::{far_profile_anchor, rebase_position, shift_regions};
+use crate::processors::swept_frame::{anchor_far_profile, rebase_position};
 use crate::processors::tessellated::PolygonalFaceSetProcessor;
 use crate::{
     extrusion::apply_transform, profile::Profile2D, profiles::ProfileProcessor, scale_segments,
@@ -136,9 +136,8 @@ pub(super) fn lower(
     )?;
 
     // Profile and axis move together: the sweep only sees their offset.
-    let anchor = far_profile_anchor(&regions, decoder);
+    let anchor = anchor_far_profile(&mut regions, decoder);
     if let Some(anchor) = anchor {
-        shift_regions(&mut regions, anchor);
         axis_location -= Vector3::new(anchor.x, anchor.y, 0.0);
     }
     Ok(RevolvedPlan::Regions {

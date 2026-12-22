@@ -128,6 +128,7 @@ pub trait GeometryProcessor {
 /// Mesh `entity` with `rtc_file_units` subtracted from its coordinates: in f64
 /// where `processor` can, or from the finished mesh, which then shares the
 /// frame but not the precision. `None` is a plain [`GeometryProcessor::process`].
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn mesh_in_rtc_frame(
     processor: &dyn GeometryProcessor,
     entity: &DecodedEntity,

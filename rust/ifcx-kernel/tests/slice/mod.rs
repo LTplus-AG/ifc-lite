@@ -28,7 +28,7 @@ pub const EVALUATOR: &str = "ifcx-param@0.5.0";
 /// The digest of [`write_slice`]'s bytes. A change to the bake, the writer or [`EVALUATOR`]
 /// moves it.
 pub const PARAM_SLICE_DIGEST: &str =
-    "sha256-3559ce441caa2744d092521add60710d25bcfeb781ecf03007504e47be1cf820";
+    "sha256-86f5e24157a241a6cec7a9f026d1de50e7fcfed010504c5c6901425cb379451a";
 
 /// One example instance: its definition, stored values and bake profile.
 pub struct Instance {

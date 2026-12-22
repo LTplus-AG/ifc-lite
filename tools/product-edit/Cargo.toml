@@ -18,4 +18,4 @@ wasm-bindgen = "=0.2.129"
 # The 0.5.0 release commit: compare.mjs and schemas.mjs read docs/examples, which the
 # published crate leaves out. The patch keeps the adapter and kernel on one copy of the types.
 [patch.crates-io]
-ifcx-param = { git = "https://github.com/LTplus-AG/ifcx-param.git", rev = "1d9439f13fff591c62bc37104038de42d1877a46" }
+ifcx-param = { git = "https://github.com/LTplus-AG/ifcx-param.git", rev = "1f3fcfebe7838f728e9a9895fda3b768915a5c3a" }

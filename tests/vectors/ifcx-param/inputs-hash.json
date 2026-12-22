@@ -1,5 +1,5 @@
 {
-  "source": "LTplus-AG/ifcx-param@1d9439f13fff591c62bc37104038de42d1877a46/spec/vectors/hashes.json",
+  "source": "LTplus-AG/ifcx-param@1f3fcfebe7838f728e9a9895fda3b768915a5c3a/spec/vectors/hashes.json",
   "inputsHash": [
     {
       "name": "basin B600 occurrence (catalog-products.ifcx)",
@@ -12,7 +12,7 @@
         "bsi::ifc::prop::TypeName": "B600",
         "ifcxparam::ref": {
           "definition": "example.org/sanitary/wall-basin@1.0.0",
-          "digest": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4"
+          "digest": "sha256-567f1e45373ba6c25e0068c7f0b562df043e67f6dd63db39caf7183482a3b5b2"
         },
         "ifcxparam::row": "B600",
         "ifcxparam::catalog": {
@@ -91,10 +91,10 @@
           ]
         },
         "ifcxparam::derived": {
-          "inputsHash": "sha256-eed09196a88429a9d2619adbfd9d72bc286a1c744c4b6aff1381121c89b827a2",
-          "sourceHash": "sha256-09f5536596a1ce6d144d8f45035cb0c40e5bf40516385d157ac1959843f86be5",
+          "inputsHash": "sha256-26d30145bccac22f361a760adc11b5d533d7714880ecfb12ed29bc6f82aece44",
+          "sourceHash": "sha256-5a72845c176ecd2a8f432f687c61f4654e2b775ef350da056667967a286280e5",
           "dependencies": {
-            "definition": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4",
+            "definition": "sha256-567f1e45373ba6c25e0068c7f0b562df043e67f6dd63db39caf7183482a3b5b2",
             "uses": {},
             "packages": {}
           },
@@ -126,9 +126,6 @@
               "flow": "SOURCE",
               "system": "DRAINAGE",
               "code": "1",
-              "connectionTypes": [
-                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000001"
-              ],
               "nominalSize": "1 1/4 inch",
               "size": 0.032
             },
@@ -157,12 +154,12 @@
               "size": 0.015
             }
           },
-          "portsDigest": "sha256-55870559aa3eff751924739071bc60c97716dde5e1f8d57bb86f8a5ea333a436",
+          "portsDigest": "sha256-e256c60e4574b42ab1202a67f2a24b2e880c68c3f5dfc29c212f23b3e1c2b222",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }
       },
-      "digest": "sha256-eed09196a88429a9d2619adbfd9d72bc286a1c744c4b6aff1381121c89b827a2"
+      "digest": "sha256-26d30145bccac22f361a760adc11b5d533d7714880ecfb12ed29bc6f82aece44"
     },
     {
       "name": "basin B600 occurrence, its type node repinned to a package with a new article number",
@@ -175,7 +172,7 @@
         "bsi::ifc::prop::TypeName": "B600",
         "ifcxparam::ref": {
           "definition": "example.org/sanitary/wall-basin@1.0.0",
-          "digest": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4"
+          "digest": "sha256-567f1e45373ba6c25e0068c7f0b562df043e67f6dd63db39caf7183482a3b5b2"
         },
         "ifcxparam::row": "B600",
         "ifcxparam::catalog": {
@@ -254,10 +251,10 @@
           ]
         },
         "ifcxparam::derived": {
-          "inputsHash": "sha256-eed09196a88429a9d2619adbfd9d72bc286a1c744c4b6aff1381121c89b827a2",
-          "sourceHash": "sha256-09f5536596a1ce6d144d8f45035cb0c40e5bf40516385d157ac1959843f86be5",
+          "inputsHash": "sha256-26d30145bccac22f361a760adc11b5d533d7714880ecfb12ed29bc6f82aece44",
+          "sourceHash": "sha256-5a72845c176ecd2a8f432f687c61f4654e2b775ef350da056667967a286280e5",
           "dependencies": {
-            "definition": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4",
+            "definition": "sha256-567f1e45373ba6c25e0068c7f0b562df043e67f6dd63db39caf7183482a3b5b2",
             "uses": {},
             "packages": {}
           },
@@ -289,9 +286,6 @@
               "flow": "SOURCE",
               "system": "DRAINAGE",
               "code": "1",
-              "connectionTypes": [
-                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000001"
-              ],
               "nominalSize": "1 1/4 inch",
               "size": 0.032
             },
@@ -320,12 +314,12 @@
               "size": 0.015
             }
           },
-          "portsDigest": "sha256-55870559aa3eff751924739071bc60c97716dde5e1f8d57bb86f8a5ea333a436",
+          "portsDigest": "sha256-e256c60e4574b42ab1202a67f2a24b2e880c68c3f5dfc29c212f23b3e1c2b222",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }
       },
-      "digest": "sha256-eed09196a88429a9d2619adbfd9d72bc286a1c744c4b6aff1381121c89b827a2"
+      "digest": "sha256-26d30145bccac22f361a760adc11b5d533d7714880ecfb12ed29bc6f82aece44"
     },
     {
       "name": "basin B500 occurrence (catalog-products.ifcx)",
@@ -338,7 +332,7 @@
         "bsi::ifc::prop::TypeName": "B500",
         "ifcxparam::ref": {
           "definition": "example.org/sanitary/wall-basin@1.0.0",
-          "digest": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4"
+          "digest": "sha256-567f1e45373ba6c25e0068c7f0b562df043e67f6dd63db39caf7183482a3b5b2"
         },
         "ifcxparam::row": "B500",
         "ifcxparam::catalog": {
@@ -418,10 +412,10 @@
           ]
         },
         "ifcxparam::derived": {
-          "inputsHash": "sha256-817d33ae497627e5a28d9cc4e87c7c26cd17bca66f5363ced3ae8b28c680211e",
-          "sourceHash": "sha256-75d5a2dc71481a061fbcd1d0a8939bb76d4291726bcce7b10236b1dc2d632f02",
+          "inputsHash": "sha256-d90d68d991599ac4f383a6322e6ed29d0c19ddc6678e9d76bb6558558441912e",
+          "sourceHash": "sha256-18e4deb5eeac3991eb51bb1c15a662503a5d036c98fa7f52e0644ed59d00f7c6",
           "dependencies": {
-            "definition": "sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4",
+            "definition": "sha256-567f1e45373ba6c25e0068c7f0b562df043e67f6dd63db39caf7183482a3b5b2",
             "uses": {},
             "packages": {}
           },
@@ -453,9 +447,6 @@
               "flow": "SOURCE",
               "system": "DRAINAGE",
               "code": "1",
-              "connectionTypes": [
-                "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000001"
-              ],
               "nominalSize": "1 1/4 inch",
               "size": 0.032
             },
@@ -484,12 +475,12 @@
               "size": 0.015
             }
           },
-          "portsDigest": "sha256-7a6e10012366be1ec02779f37b4be365c5d1c0f72602da87a3fe5802d645a9e2",
+          "portsDigest": "sha256-c811166396819d813fb4085c22caab340cf809215623be867591c83b334cd420",
           "evaluator": "ifcx-param-example-build@1.0.0",
           "language": "ifcx-param/1.0"
         }
       },
-      "digest": "sha256-817d33ae497627e5a28d9cc4e87c7c26cd17bca66f5363ced3ae8b28c680211e"
+      "digest": "sha256-d90d68d991599ac4f383a6322e6ed29d0c19ddc6678e9d76bb6558558441912e"
     },
     {
       "name": "elbow occurrence (catalog-products.ifcx)",

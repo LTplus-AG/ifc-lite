@@ -324,7 +324,7 @@ fn request_cache_key_separates_content_filter_and_quality() {
     assert_ne!(other, request_cache_key(data, &default_query, TessellationQuality::default()));
 }
 
-/// A v8 sidecar can omit storey assignments for elements contained in spaces.
+/// A v10 sidecar holds association, property and quantity tables from before #14106.
 #[test]
 fn data_model_cache_key_is_versioned_and_retires_the_previous_payload() {
     let request_key = "0ab20f4e4014-default";

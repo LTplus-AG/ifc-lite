@@ -17,6 +17,7 @@ import {
   type SpatialHierarchy,
   type SpatialNode,
 } from '@ifc-lite/data';
+import { defineOnFirstRead, packIdPairs, unpackIdPairsOnce, type PackedIdPairs } from './packed-id-pairs.js';
 
 interface SerializedSpatialNode {
   expressId: number;
@@ -38,6 +39,9 @@ export interface SpatialHierarchyColumns {
   storeyHeights: Array<[number, number]>;
   elementToStorey: Array<[number, number]>;
   elementToContainer?: Array<[number, number]>;
+  /** Stand in for `elementToStorey` / `elementToContainer`, which are then empty / absent. */
+  packedElementToStorey?: PackedIdPairs;
+  packedElementToContainer?: PackedIdPairs;
   ambiguousStorey?: number[]; // #4311
   reachableSpatialNodes?: number[]; // #4314
 }
@@ -68,8 +72,15 @@ function deserializeSpatialNode(node: SerializedSpatialNode): SpatialNode {
 
 /**
  * Convert a `SpatialHierarchy` (tree + lookup Maps + closures) into a cloneable payload.
+ *
+ * `packPairs` sends the two per-element maps as fresh typed columns, for a
+ * receiver built with this package.
  */
-export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy): SpatialHierarchyColumns {
+export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy, packPairs = false): SpatialHierarchyColumns {
+  const packedElementToStorey = packPairs ? packIdPairs(hierarchy.elementToStorey) : undefined;
+  const packedElementToContainer = packPairs && hierarchy.elementToContainer
+    ? packIdPairs(hierarchy.elementToContainer)
+    : undefined;
   return {
     project: serializeSpatialNode(hierarchy.project),
     byStorey: [...hierarchy.byStorey.entries()].map(([id, els]) => [id, [...els]]),
@@ -78,8 +89,10 @@ export function spatialHierarchyToColumns(hierarchy: SpatialHierarchy): SpatialH
     bySpace: [...hierarchy.bySpace.entries()].map(([id, els]) => [id, [...els]]),
     storeyElevations: [...hierarchy.storeyElevations.entries()],
     storeyHeights: [...hierarchy.storeyHeights.entries()],
-    elementToStorey: [...hierarchy.elementToStorey.entries()],
-    elementToContainer: hierarchy.elementToContainer
+    elementToStorey: packedElementToStorey ? [] : [...hierarchy.elementToStorey.entries()],
+    ...(packedElementToStorey ? { packedElementToStorey } : {}),
+    ...(packedElementToContainer ? { packedElementToContainer } : {}),
+    elementToContainer: hierarchy.elementToContainer && !packedElementToContainer
       ? [...hierarchy.elementToContainer.entries()]
       : undefined,
     ambiguousStorey: hierarchy.ambiguousStorey ? [...hierarchy.ambiguousStorey] : undefined, // #4311
@@ -99,13 +112,16 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
   const storeyElevations = new Map<number, number>(columns.storeyElevations);
   const storeyHeights = new Map<number, number>(columns.storeyHeights);
   const elementToStorey = new Map<number, number>(columns.elementToStorey);
-  const elementToContainer = columns.elementToContainer
+  // No closure below may name `columns` or a packed field: the hierarchy keeps them, and the columns with them.
+  const packedStorey = columns.packedElementToStorey && unpackIdPairsOnce(columns.packedElementToStorey);
+  const packedContainer = columns.packedElementToContainer && unpackIdPairsOnce(columns.packedElementToContainer);
+  const container = columns.elementToContainer
     ? new Map<number, number>(columns.elementToContainer)
     : undefined;
   const ambiguousStorey = columns.ambiguousStorey ? new Set<number>(columns.ambiguousStorey) : undefined; // #4311
   const reachableSpatialNodes = columns.reachableSpatialNodes ? new Set<number>(columns.reachableSpatialNodes) : undefined; // #4314
 
-  return {
+  const hierarchy: SpatialHierarchy = {
     project,
     byStorey,
     byBuilding,
@@ -114,7 +130,7 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
     storeyElevations,
     storeyHeights,
     elementToStorey,
-    elementToContainer,
+    elementToContainer: container,
     ambiguousStorey, // #4311
     reachableSpatialNodes, // #4314
 
@@ -128,6 +144,11 @@ export function spatialHierarchyFromColumns(columns: SpatialHierarchyColumns): S
       // worker boundary.
       return findStoreyByElevation(storeyElevations, z);
     },
-    ...spatialLookups(project, bySpace, elementToContainer),
+    ...spatialLookups(project, bySpace, packedContainer
+      ? { get: (elementId) => packedContainer().get(elementId) }
+      : container),
   };
+  if (packedStorey) defineOnFirstRead(hierarchy, 'elementToStorey', packedStorey);
+  if (packedContainer) defineOnFirstRead(hierarchy, 'elementToContainer', packedContainer);
+  return hierarchy;
 }

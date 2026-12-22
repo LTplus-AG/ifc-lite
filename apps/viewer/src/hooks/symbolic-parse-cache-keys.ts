@@ -8,35 +8,48 @@ import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import type { OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 
-/** Stable value key for the live lookups used by buildParseResult's buckets. */
+const NUMBER = new Float64Array(1);
+const WORDS = new Uint32Array(NUMBER.buffer);
+
+/** One 32-bit lane over the four words of an (id, value) pair, avalanched so lanes can be summed. */
+function mixPair(id0: number, id1: number, value0: number, value1: number, seed: number, factor: number): number {
+  let hash = seed;
+  hash = Math.imul(hash ^ id0, factor); hash ^= hash >>> 15;
+  hash = Math.imul(hash ^ id1, factor); hash ^= hash >>> 15;
+  hash = Math.imul(hash ^ value0, factor); hash ^= hash >>> 15;
+  hash = Math.imul(hash ^ value1, factor); hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  return hash ^ (hash >>> 16);
+}
+
+/**
+ * Value key for the live lookups used by buildParseResult's buckets. It lives
+ * only in this session's in-memory caches.
+ *
+ * Keeps cache keys bounded for large models: a 64-bit digest of every pair.
+ * Pair hashes are summed, so equivalent maps produce the same key whatever
+ * their insertion order, without sorting or printing a pair per element. This
+ * runs while a panel renders, over every element of the model.
+ */
 export function spatialBucketKey(
   elementToStorey: ReadonlyMap<number, number> | undefined,
   storeyElevations: ReadonlyMap<number, number> | undefined,
 ): string {
-  // Keep cache keys bounded even for large models. This mirrors the source's
-  // contentKey contract: a stable 64-bit digest of every lookup pair.
-  let high = 0xcbf29ce4;
-  let low = 0x84222325;
-  const feed = (value: string): void => {
-    for (let i = 0; i < value.length; i++) {
-      low = (low ^ value.charCodeAt(i)) >>> 0;
-      // FNV prime = 2^40 + 435. The low-word product is exact in a
-      // JS number (at most 41 bits); carry into the upper word explicitly.
-      const product = low * 435;
-      high = (Math.imul(high, 435) + Math.imul(low, 256) + Math.floor(product / 0x100000000)) >>> 0;
-      low = product >>> 0;
+  const digest = (map: ReadonlyMap<number, number> | undefined): string => {
+    if (!map) return '-';
+    let high = 0;
+    let low = 0;
+    for (const [id, value] of map) {
+      NUMBER[0] = id + 0; // -0 and 0 are one key
+      const id0 = WORDS[0], id1 = WORDS[1];
+      NUMBER[0] = value + 0;
+      high = (high + mixPair(id0, id1, WORDS[0], WORDS[1], 0x9747b28c, 0x5bd1e995)) | 0;
+      low = (low + mixPair(id0, id1, WORDS[0], WORDS[1], 0x3c6ef372, 0x85ebca6b)) | 0;
     }
+    const hex = (word: number) => (word >>> 0).toString(16).padStart(8, '0');
+    return `${map.size}.${hex(high)}${hex(low)}`;
   };
-  const pairs = (map: ReadonlyMap<number, number> | undefined): void => {
-    if (!map) { feed('-;'); return; }
-    // Sort so equivalent maps produce the same key independent of insertion
-    // order. Delimiters make the two maps and numeric pairs unambiguous.
-    for (const [id, value] of [...map].sort(([a], [b]) => a - b)) feed(`${id}:${value},`);
-    feed(';');
-  };
-  pairs(elementToStorey);
-  pairs(storeyElevations);
-  return high.toString(16).padStart(8, '0') + low.toString(16).padStart(8, '0');
+  return `${digest(elementToStorey)};${digest(storeyElevations)}`;
 }
 
 export function sourceFlatKey(

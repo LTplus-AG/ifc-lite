@@ -84,6 +84,26 @@ pub(super) const MAX_BSPLINE_CURVE_CONTROL_POINTS: usize = 8192;
 /// Annex E sample takes 44.
 pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
 
+/// An upper bound on the curve evaluations one sampled curve takes at
+/// `Medium`: its segments, their refinement tests, and the probes round its
+/// knots, each of them capped by the segment count.
+const CURVE_EVALUATIONS: u64 = 16 * MAX_BSPLINE_EDGE_SEGMENTS as u64;
+
+/// Evaluation terms that count as one curve visit of a profile's traversal
+/// budget. An arc written as a NURBS costs 2 visits, a cubic with 100 control
+/// points about 50.
+const CURVE_TERMS_PER_VISIT: u64 = 16384;
+
+/// What sampling a curve of `degree` over `points` control points charges to
+/// a profile's traversal budget, in curve visits: an upper bound on its basis
+/// tables and weighted sums, at least 1. A count, never a timer, so every
+/// target refuses the same file.
+pub(super) fn curve_visits(degree: usize, points: usize) -> u32 {
+    let (p, n) = (degree.min(MAX_BSPLINE_DEGREE) as u64, points.min(MAX_BSPLINE_CURVE_CONTROL_POINTS) as u64);
+    let terms = CURVE_EVALUATIONS * (p * (n + p) + n);
+    terms.div_ceil(CURVE_TERMS_PER_VISIT).max(1) as u32
+}
+
 // ───────────────────────── curve-cap diagnostic relay ─────────────────────
 //
 // The curve-sampling entry points (`curves.rs`, `polyline.rs`) return a plain

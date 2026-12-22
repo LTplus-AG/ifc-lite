@@ -322,3 +322,63 @@ fn issue_14115_a_csg_cutter_whose_root_does_not_mesh_keeps_the_host() {
     meshed.assert_volume(16.0, 1e-6, "uncut host");
     assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcCsgSolid".into())]);
 }
+
+#[test]
+fn issue_14115_a_bspline_whose_knots_do_not_fit_its_points_refuses_the_profile() {
+    // Each vector still indexes a parameter domain, but not that of three
+    // control points at this degree: it would sample to another curve, and a
+    // cutter would remove another area.
+    for (degree, multiplicities, knots) in [
+        (2, "(4,3)", "(0.,1.)"),
+        (2, "(3,4)", "(0.,1.)"),
+        (2, "(3,2)", "(0.,1.)"),
+        (2, "(4,2)", "(0.,1.)"),
+        (2, "(2,2,2)", "(0.,1.,2.)"),
+        (2, "(3,3)", "(1.,0.)"),
+        (2, "(3,3)", "(0.,0.)"),
+        (1, "(2,2,1)", "(0.,0.5,1.)"),
+        (1, "(1,2,2)", "(0.,0.5,1.)"),
+        (0, "(1,1,1,1)", "(0.,0.3,0.6,1.)"),
+    ] {
+        let data = format!(
+            "{HOST}{CUTTER}#60=IFCBSPLINECURVEWITHKNOTS({degree},(#32,#33,#34),.UNSPECIFIED.,.F.,.F.,{multiplicities},{knots},\
+.UNSPECIFIED.);\n\
+#61=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#60);\n\
+#62=IFCCOMPOSITECURVE((#38,#61,#40),.F.);\n\
+#63=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#62);\n\
+#64=IFCEXTRUDEDAREASOLID(#63,#44,#2,3.);\n\
+#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#64);\n"
+        );
+        let what = format!("degree {degree}, multiplicities {multiplicities}, knots {knots}");
+        assert!(mesh_item(&data, 64).result.is_err(), "{what}");
+        let meshed = mesh_item(&data, 46);
+        meshed.assert_volume(16.0, 1e-6, &what);
+        assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into())], "{what}");
+    }
+}
+
+#[test]
+fn issue_14115_a_reversed_bspline_segment_reads_against_its_curve() {
+    // The arc authored from (2, 1) back to (1, 2), used with SameSense .F..
+    let data = format!(
+        "{HOST}{CUTTER}#60=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#34,#33,#32),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,1.),\
+.PIECEWISE_BEZIER_KNOTS.,(1.,0.707106781186548,1.));\n\
+#61=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.F.,#60);\n\
+#62=IFCCOMPOSITECURVE((#38,#61,#40),.F.);\n\
+#63=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#62);\n\
+#64=IFCEXTRUDEDAREASOLID(#63,#4,#2,1.);\n"
+    );
+    mesh_item(&data, 64).assert_volume(CUTTER_AREA, ARC_TOL, "reversed B-spline segment");
+}
+
+#[test]
+fn issue_14115_a_bspline_segment_reads_in_an_inner_loop() {
+    // A 6 x 6 plate, x and y in [-1, 5], with the rounded square as its hole.
+    let data = format!(
+        "{HOST}{CUTTER}#60=IFCCARTESIANPOINTLIST2D(((-1.,-1.),(5.,-1.),(5.,5.),(-1.,5.),(-1.,-1.)));\n\
+#61=IFCINDEXEDPOLYCURVE(#60,$,.F.);\n\
+#63=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#61,(#41));\n\
+#64=IFCEXTRUDEDAREASOLID(#63,#4,#2,1.);\n"
+    );
+    mesh_item(&data, 64).assert_volume(36.0 - CUTTER_AREA, ARC_TOL, "plate with a rounded hole");
+}

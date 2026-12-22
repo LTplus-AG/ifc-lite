@@ -105,14 +105,15 @@ impl ProfileProcessor {
         self.active_quality.get()
     }
 
-    /// Charge one nested-curve visit against the entry call's budget.
+    /// Charge nested-curve visits against the entry call's budget: one per
+    /// curve, and a B-spline's sampling work on top.
     ///
     /// `MAX_CURVE_DEPTH` bounds one path; this bounds the whole traversal. An
     /// acyclic composite-curve DAG fans out `2^depth` with nothing cyclic and
     /// nothing failing, so neither a cycle guard nor the `?` propagation in the
     /// segment loops can see it.
-    fn spend_curve_node(&self) -> Result<()> {
-        match self.curve_budget.get().checked_sub(1) {
+    fn spend_curve_nodes(&self, visits: u32) -> Result<()> {
+        match self.curve_budget.get().checked_sub(visits) {
             Some(left) => {
                 self.curve_budget.set(left);
                 Ok(())

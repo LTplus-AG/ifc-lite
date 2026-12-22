@@ -37,6 +37,7 @@ mod pcurve_bounds;
 mod plan;
 mod planar_slab;
 mod polyline;
+mod profile_curve;
 mod revolution;
 mod surfaces;
 mod swept_basis;
@@ -51,6 +52,7 @@ pub(super) use plan::{lower_bounded_item, lower_face, lower_planar_regions, Face
 // report a capped B-spline curve edge (#4901); see `bspline_budget.rs`.
 pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
+pub(crate) use profile_curve::sample_bspline_profile_curve;
 pub(super) use bounds::note_face_refused;
 
 /// A point on a swept surface (linear extrusion or revolution) at
@@ -62,25 +64,6 @@ pub(crate) fn swept_surface_probe(
 ) -> Option<(f64, f64, f64)> {
     let point = swept_basis::SweptBasis::lower(surface, decoder).ok()?.point(0.0, 0.0).ok()?;
     Some((point.x, point.y, point.z))
-}
-
-/// A whole `IfcBSplineCurveWithKnots` / `IfcRationalBSplineCurveWithKnots`
-/// sampled for an area profile's curve, both ends included (#14115): the
-/// sampler the surface-of-revolution profile and composite edges use. A
-/// profile missing a segment encloses a different area, so a curve the
-/// sampler degrades (a capped degree or point count, reported through
-/// `take_curve_capped`, too few points, unusable knots) or whose data does
-/// not resolve refuses the profile rather than leaving a chord.
-pub(crate) fn sample_bspline_profile_curve(
-    curve: &ifc_lite_core::DecodedEntity,
-    decoder: &mut ifc_lite_core::EntityDecoder,
-    quality: crate::TessellationQuality,
-) -> crate::Result<Vec<crate::Point3<f64>>> {
-    match curves::sample_bspline_curve_polyline(curve, decoder, quality) {
-        Ok(points) if points.len() >= 2 => Ok(points),
-        Ok(_) => Err(crate::Error::geometry(format!("B-spline curve #{} could not be sampled", curve.id))),
-        Err(curves::Refused) => Err(crate::Error::geometry(format!("B-spline curve #{} does not resolve", curve.id))),
-    }
 }
 
 /// Restore reports captured by an owner between synchronous slices without

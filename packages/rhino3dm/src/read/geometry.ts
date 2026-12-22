@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { RhinoVector3 } from '../types.js';
-import { dispose } from '../runtime.js';
+import type { Point3d } from 'rhino3dm';
+import { dispose, triple } from '../runtime.js';
 import type { RBrep, RCurve, RMesh, RPointCloud, ReadApi } from './rhino-api.js';
 import { plural, type Report } from './report.js';
 import { acceptXform, type Xform } from './xform.js';
@@ -29,19 +30,21 @@ function finite3(p: number[] | undefined): p is RhinoVector3 {
 }
 
 /** Points as f32 offsets from the first one, which stays f64. Null for no points or a value f32 cannot hold. */
-function relative(points: number[][], scale: number): { origin: RhinoVector3; positions: Float32Array } | null {
+function relative(points: Point3d[], scale: number): { origin: RhinoVector3; positions: Float32Array } | null {
   const first = points[0];
-  if (!finite3(first)) return null;
+  if (!first) return null;
   const positions = new Float32Array(points.length * 3);
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
+    positions[i * 3] = (p?.X - first.X) * scale;
+    positions[i * 3 + 1] = (p?.Y - first.Y) * scale;
+    positions[i * 3 + 2] = (p?.Z - first.Z) * scale;
     for (let k = 0; k < 3; k++) {
-      positions[i * 3 + k] = (p?.[k] - first[k]) * scale;
       // Read back: a finite double beyond the f32 range is stored as Infinity.
       if (!Number.isFinite(positions[i * 3 + k])) return null;
     }
   }
-  const origin = scaled(first, scale);
+  const origin = scaled(triple(first), scale);
   return finite3(origin) ? { origin, positions } : null;
 }
 
@@ -65,20 +68,20 @@ function joined(parts: Buffers[]): Buffers {
 /**
  * Triangles of one object's meshes, relative to the first vertex. The vertices
  * are doubles and `toThreejsBuffers` emits f32, so each mesh is moved to that
- * vertex before the call; the origin keeps the double. This edits the meshes
- * in the file, which is read once and then released.
+ * vertex before the call; the origin keeps the double. Translation detaches the mesh on write.
+ * Extract buffers from that same copy and leave the source document untouched.
  */
 function meshPart(meshes: RMesh[], type: string, { scale, report }: GeometryContext): Part | null {
   let origin: number[] | undefined;
   const buffers: Buffers[] = [];
   for (const mesh of meshes) {
     if (!origin) {
-      const vertices = mesh.vertices();
-      try { if (vertices.count > 0) origin = vertices.point3dAt(0); } finally { dispose(vertices); }
+      const vertices = mesh.vertices;
+      try { if (vertices.count > 0) origin = triple(vertices.point3dAt(0)); } finally { dispose(vertices); }
       if (!origin) continue;
       if (!finite3(origin)) { report.skip(`${type}:invalid`); return null; }
     }
-    mesh.translate([-origin[0], -origin[1], -origin[2]]);
+    mesh.translate(-origin[0], -origin[1], -origin[2]);
     buffers.push(mesh.toThreejsBuffers(false));
   }
   const { position: positions, normal: normals, index: indices } = buffers.length === 1 ? buffers[0] : joined(buffers);
@@ -101,31 +104,33 @@ function meshPart(meshes: RMesh[], type: string, { scale, report }: GeometryCont
  * cannot mesh. The faces are joined in JS: `Mesh.append` per face is superlinear
  * (8,000 faces took 14.5 s against 0.2 s this way).
  */
-function brepPart(faces: ReturnType<RBrep['faces']>, ctx: GeometryContext): Part | null {
-  const meshes: RMesh[] = [];
+function brepPart(faces: RBrep['faces'], ctx: GeometryContext): Part | null {
+  // A cached face mesh borrows its face until the first write. Keep the face alive
+  // through the translation in meshPart, or later faces can replace its storage.
+  const meshes: RMesh[] = [], owners = [];
   try {
     for (let i = 0; i < faces.count; i++) {
       const face = faces.get(i);
-      try {
-        const mesh = face.getMesh(ctx.api.MeshType.Any);
-        if (mesh) meshes.push(mesh);
-      } finally { dispose(face); }
+      owners.push(face);
+      const mesh = face.getMesh(ctx.api.MeshType.Any);
+      if (mesh) meshes.push(mesh);
     }
     if (meshes.length === 0) { ctx.report.skip('Brep:no-render-mesh'); return null; }
     if (meshes.length < faces.count) {
       ctx.report.warn('brep-partial', n => `${plural(n, 'Brep')} show only the faces that have a render mesh.`);
     }
     return meshPart(meshes, 'Brep', ctx);
-  } finally { meshes.forEach(dispose); }
+  } finally { meshes.forEach(dispose); owners.forEach(dispose); }
 }
 
 function curvePart(curve: RCurve, type: string, { scale, report }: GeometryContext): Part | null {
-  const points: number[][] = [];
-  const polyline = curve.tryGetPolyline();
-  if (polyline) {
+  const points: Point3d[] = [];
+  const [isPolyline, polyline] = curve.tryGetPolyline();
+  if (isPolyline && polyline) {
     try { for (let i = 0; i < polyline.count; i++) points.push(polyline.get(i)); } finally { dispose(polyline); }
   } else {
-    const [t0, t1] = curve.domain;
+    dispose(polyline);
+    const { T0: t0, T1: t1 } = curve.domain;
     const segments = Math.min(Math.max(curve.spanCount, 1) * SAMPLES_PER_SPAN, MAX_CURVE_SAMPLES);
     for (let i = 0; i <= segments; i++) points.push(curve.pointAt(t0 + (t1 - t0) * (i / segments)));
   }
@@ -155,21 +160,18 @@ function pointCloudPart(cloud: RPointCloud, { scale, report }: GeometryContext):
  */
 export function extractGeometry(geometry: object, type: string, ctx: GeometryContext): Part | null {
   const { api, scale, report } = ctx;
-  if (geometry instanceof api.InstanceReference) {
-    const source = geometry.xform;
-    try {
-      // toFloatArray(true) rounds to f32; the mRC properties are the doubles.
-      const xform: Xform = [];
-      for (let row = 0; row < 4; row++) for (let col = 0; col < 4; col++) xform.push(source[`m${row}${col}`]);
-      for (const i of [3, 7, 11]) xform[i] *= scale;
-      const accepted = acceptXform(xform);
-      if (!accepted) { report.skip('InstanceReference:invalid'); return null; }
-      return { kind: 'instance', definition: geometry.parentIdefId, xform: accepted };
-    } finally { dispose(source); }
+  if (geometry instanceof api.InstanceReferenceGeometry) {
+    const t = geometry.xform;
+    const xform = acceptXform([
+      t.M00, t.M01, t.M02, t.M03 * scale, t.M10, t.M11, t.M12, t.M13 * scale,
+      t.M20, t.M21, t.M22, t.M23 * scale, t.M30, t.M31, t.M32, t.M33,
+    ]);
+    if (!xform) { report.skip('InstanceReference:invalid'); return null; }
+    return { kind: 'instance', definition: geometry.parentIdefId, xform };
   }
   if (geometry instanceof api.Mesh) return meshPart([geometry], type, ctx);
   if (geometry instanceof api.Brep) {
-    const faces = geometry.faces();
+    const faces = geometry.faces;
     try { return brepPart(faces, ctx); } finally { dispose(faces); }
   }
   if (geometry instanceof api.Extrusion) {
@@ -179,7 +181,7 @@ export function extractGeometry(geometry: object, type: string, ctx: GeometryCon
   }
   if (geometry instanceof api.SubD) {
     if (ctx.subdLevel > 0) geometry.subdivide(ctx.subdLevel);
-    const net = api.Mesh.createFromSubDControlNet(geometry, false);
+    const net = api.Mesh.createFromSubDControlNet(geometry);
     if (!net) { report.skip('SubD:invalid'); return null; }
     try {
       const part = meshPart([net], type, ctx);
@@ -189,7 +191,7 @@ export function extractGeometry(geometry: object, type: string, ctx: GeometryCon
   }
   if (geometry instanceof api.PointCloud) return pointCloudPart(geometry, ctx);
   if (geometry instanceof api.TextDot) {
-    const position = scaled(geometry.point, scale);
+    const position = scaled(triple(geometry.point), scale);
     if (!finite3(position)) { report.skip('TextDot:invalid'); return null; }
     return { kind: 'dot', position, text: geometry.text };
   }

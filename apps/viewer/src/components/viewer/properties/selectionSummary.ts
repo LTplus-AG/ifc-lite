@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { IfcQuery } from '@ifc-lite/query';
-import { extractProjectUnits, readCurrentProjectUnits, ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { currentProjectUnitContext } from '@/lib/units/current-project-unit-context';
 import type { EntityRef } from '@/store/types';
 import { effectiveSelectedClass } from './effectiveSelectedClass';
 import { propertyDisplayValue, quantityDisplayValue } from './propertyDisplayValue';
@@ -91,7 +92,7 @@ export function summarizeSelection(
   };
   const unitsFor = (modelId: string, store: IfcDataStore | null, view: MutablePropertyView | undefined) => {
     if (!units.has(modelId)) {
-      const current = store && view ? readCurrentProjectUnits(store, view) : null;
+      const current = store && (store.schemaVersion === 'IFC5' || view) ? currentProjectUnitContext(store, view) : null;
       units.set(modelId, {
         value: current?.value ?? (current ? ProjectUnits.empty() : store?.source?.length && store.entityIndex
           ? extractProjectUnits(store.source, store.entityIndex) : ProjectUnits.empty()),

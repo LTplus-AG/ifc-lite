@@ -79,8 +79,8 @@ export function useHierarchyActions({
   const handleVisibilityToggle = useCallback((node: TreeNode) => {
     const elements = getNodeElements(node);
     const { visibilityAction } = hierarchyNodeVisibility(node, elements, hiddenIds, planModels);
+    if (!visibilityAction) return;
     const targets = planModels ? hierarchyToggleTargets(node, elements, visibilityAction, planModels) : [...elements];
-    if (targets.length === 0) return;
 
     if (visibilityAction === 'hide') {
       hideEntities(targets);

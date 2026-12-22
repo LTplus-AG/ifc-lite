@@ -1,6 +1,6 @@
 {
   "format": 2,
-  "manifestSha256": "22398b8c298dc8a0c3f1734ef400f6e0c4303bc43f26f2a125e998470bb871e3",
+  "manifestSha256": "aaa6e81f6f2fa9ecd6f99974035adf13b7dd66ad30dcc11b0924254eaff9f415",
   "inputs": {
     "cargoClosures": {
       "ifc-lite-wasm": [
@@ -1308,9 +1308,9 @@
         },
         {
           "name": "zip",
-          "version": "9.9.0",
+          "version": "9.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+          "checksum": "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
         },
         {
           "name": "zlib-rs",
@@ -2710,9 +2710,9 @@
         },
         {
           "name": "zip",
-          "version": "9.9.0",
+          "version": "9.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+          "checksum": "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
         },
         {
           "name": "zlib-rs",
@@ -3930,9 +3930,9 @@
         },
         {
           "name": "zip",
-          "version": "9.9.0",
+          "version": "9.10.0",
           "source": "registry+https://github.com/rust-lang/crates.io-index",
-          "checksum": "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+          "checksum": "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
         },
         {
           "name": "zlib-rs",
@@ -10066,7 +10066,7 @@
     },
     {
       "name": "zip",
-      "version": "9.9.0",
+      "version": "9.10.0",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "scope": "default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)",

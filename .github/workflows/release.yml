@@ -177,6 +177,15 @@ jobs:
           done
           grep -q 'export const ENGINE_BINARY_URL = new URL' packages/wasm/pkg-core/ifc-lite.js
           pnpm test:esm
+      - name: Reuse the original npm evidence after partial Rust publication
+        if: inputs.phase == 'continue'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: '17463250999'
+          run-id: '50855108274'
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved-packs
       - name: Prepare only the review receipt and packed bytes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -227,7 +236,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/approved-packs
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Publish only approved npm batches
+      - name: Verify published npm packages on continuation or publish bootstrap batches
         env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_TARGET: ${{ vars.RECOVERY_TARGET }}

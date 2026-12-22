@@ -3,25 +3,22 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-export const publishedRendererHash = '1eb8d5b0edb5d9058445a1d6473d6f3f187cb7e5c778bb3841e326556cb572fc';
-export const upstreamCommit = 'e3979f06848a6d04547ac7a26f844212ba569806';
-// The workspace installs @luma.gl/splats@9.4.2 with patches/@luma.gl__splats@9.4.2.patch:
-// the luma.gl #3619 depthConvention change, plus (#8564) an opt-in depth-interval hook
-// added only as marker-delimited blocks. Historical witnesses must keep running against
-// the exact bytes they were recorded with, so strip the hook blocks, verify the
-// depthConvention-only renderer, then reverse those hunks and re-verify.
-export const publishedShadersHash = 'd860f1d273aec09d7eb10d12710bc2edcffc0d596417ee1d0124fca780128369';
-export const depthConventionRendererHash = 'b3d05fcb6bd84b6a2da4444d5d87460bca64129f5ef0f99ab6156c782c8f1fda';
-export const workspacePatchedRendererHash = 'f2cb6acb22ddb79479b28a18454b565baeca8f4e425d4623f4e8374de3c353f8';
-export const workspacePatchedShadersHash = 'f06eab7798dce5975f2373609006a975a9893cd4d53d6ade46d6300f5b3e1a70';
-// #9018 then extended the workspace patch (GPU-owned columns, float16x2 SH). Its hunks are reverted
-// exactly to recover the #8564 workspace bytes above, which then verify as before.
-export const workspace9018RendererHash = 'cbf3bfc038d3c7eb93df2926af0bd8b1555bdc14fcbf376d40daeb1b2cd2e607';
-export const workspace9018ShadersHash = 'b0177c1fe149a2e02638cc7cb040cd50a4b9e0c54ccb8ea2ac4725393072b4fa';
-// KHR_gaussian_splatting cameraDistance (#12188) extended the renderer again with marker-delimited blocks. All are
-// insertions except the sort key, which replaced two statements; reverting that one exactly and stripping the
-// rest gives back the #9018 workspace bytes above. The shaders were not touched.
-export const workspaceCameraDistanceRendererHash = 'c7d7eca1bfc26524af5f92e6d761f75c0f55ab5ba3c90355828a6300e491c827';
+
+// The workspace installs @luma.gl/engine@10.0.6 with patches/@luma.gl__engine@10.0.6.patch:
+// upstream v10.0.6 natively includes luma.gl #3619 (`depthConvention`) and #8564 (`depthInterval`),
+// while the workspace patch adds only #9018 (GPU-owned columns, float16x2 SH) and #12188
+// (KHR_gaussian_splatting `sortMetric: 'camera-distance'`).
+// Stripping the marker-delimited workspace hunks recovers the exact upstream v10.0.6 bytes
+// (`depthConventionRendererHash` and `publishedShadersHash`), and stripping `depthConvention`
+// produces the pre-#3619 negative control (`publishedRendererHash`) used by validate-depth.mjs.
+export const upstreamVersion = '10.0.6';
+export const upstreamCommit = 'v10.0.6';
+export const workspaceRendererHash = '3317e3d414f24111bb06b94dfe3c4cffbfec2b655e53f71619b5e68ca55b4a21';
+export const workspaceShadersHash = '4cc62fda80f4c15d5283e43b36df52f4549a03f0f49ad2e5c2dedf4d3206f570';
+export const depthConventionRendererHash = '6d99e9d83dcb5f2f1f516b82182a577de59c126aba5329ecf5a2624ed45e7c6c';
+export const publishedShadersHash = '08673c1a6f0667755092a807e2272748f9bea372a3c804a30f270144428b21d6';
+export const publishedRendererHash = '8d4e3a1b4b4410d4715e6188e52d8be222840ec40b0de8abdbbc53b2405aa265';
+
 const sha256 = source => createHash('sha256').update(source).digest('hex');
 
 /** Exact, unique replacements: any drift in the installed bytes fails the hash checks instead of passing silently. */
@@ -32,6 +29,7 @@ function revertExactly(source, hunks) {
   }
   return source;
 }
+
 const RENDERER_9018 = [[
   `                // ifc-lite #9018 gpu-columns: GPU-only colours carry alpha one.
                 const opacity = opacities[batchRowIndex] *
@@ -42,6 +40,7 @@ const RENDERER_9018 = [[
                     colorAlphaScale *
 `,
 ]];
+
 const SHADERS_9018 = [
   [`// ifc-lite #9018 float16x2 >>>
 fn splatHalfCoefficient(index : u32) -> f32 {
@@ -52,14 +51,14 @@ fn splatHalfCoefficient(index : u32) -> f32 {
 
 `, ''],
   [`  // ifc-lite #9018 float16x2 >>>
-  // Float32 storage holds exactly rows * (9 | 24 | 45) words. Anything else is float16x2: two halves per
+  // Float32 storage holds exactly rows * (9 | 24 | 45 | 72) words. Anything else is float16x2: two halves per
   // word, row-major without per-row padding, so the stored count is the largest of 9 / 24 / 45 that fits.
   // Halves are always finite (the writer falls back to float32 otherwise), so no word is an f32 NaN.
   let shRows = max(arrayLength(&splatOpacities), 1u);
   let shWords = arrayLength(&splatSphericalHarmonics);
   var coefficientCount = shWords / shRows;
   let shFloat32 = shWords == shRows * coefficientCount &&
-    (coefficientCount == 9u || coefficientCount == 24u || coefficientCount == 45u);
+    (coefficientCount == 9u || coefficientCount == 24u || coefficientCount == 45u || coefficientCount == 72u);
   if (!shFloat32) {
     let halves = (2u * shWords) / shRows;
     coefficientCount = select(select(select(0u, 9u, halves >= 9u), 24u, halves >= 24u), 45u, halves >= 45u);
@@ -89,14 +88,16 @@ fn splatHalfCoefficient(index : u32) -> f32 {
     );
 `],
 ];
+
 const CAMERA_DISTANCE_SORT_KEY = [[
   `                // ifc-lite KHR cameraDistance >>>
                 let depth;
                 if (byCameraDistance) {
-                  depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
-                } else {
-                  const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
-                  depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
+                    depth = Math.sqrt((positionX - cameraX) ** 2 + (positionY - cameraY) ** 2 + (positionZ - cameraZ) ** 2);
+                }
+                else {
+                    const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;
+                    depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;
                 }
                 // <<< ifc-lite KHR cameraDistance
 `,
@@ -105,53 +106,46 @@ const CAMERA_DISTANCE_SORT_KEY = [[
 `,
 ]];
 const CAMERA_DISTANCE_BLOCK = /^[ \t]*\/\/ ifc-lite KHR cameraDistance >>>\n[\s\S]*?^[ \t]*\/\/ <<< ifc-lite KHR cameraDistance\n/gm;
-/** The installed renderer as #9018 left it (the cameraDistance hunks reverted when present). */
-export const rendererBeforeCameraDistance = raw => (sha256(raw) === workspaceCameraDistanceRendererHash
-  ? revertExactly(raw, CAMERA_DISTANCE_SORT_KEY).replace(CAMERA_DISTANCE_BLOCK, '') : raw);
-/** The installed file as the #8564 workspace patch produced it (the later hunks reverted when present). */
-const before9018 = (raw, hash, hunks) => (sha256(raw) === hash ? revertExactly(raw, hunks) : raw);
-export const rendererBefore9018 = raw => before9018(rendererBeforeCameraDistance(raw), workspace9018RendererHash, RENDERER_9018);
-export const shadersBefore9018 = raw => before9018(raw, workspace9018ShadersHash, SHADERS_9018);
-const DEPTH_INTERVAL_BLOCK = /^[ \t]*\/\/ ifc-lite #8564 depth-interval >>>\n[\s\S]*?^[ \t]*\/\/ <<< ifc-lite #8564 depth-interval\n/gm;
 
-/** Removes the #8564 depth-interval hook blocks; every other byte is the source they were inserted into. */
-export function stripDepthIntervalHook(source) {
-  return source.replace(DEPTH_INTERVAL_BLOCK, '');
-}
+const DEPTH_CONVENTION_HUNKS = [
+  [`            depthConvention: props.depthConvention ?? 'standard',\n`, ''],
+  [`        if (props.depthConvention !== undefined) {\n            this.setResolvedProp('depthConvention', props.depthConvention);\n        }\n`, ''],
+  [
+    `                const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;\n                const depth = this.props.depthConvention === 'reverse' ? -projectedDepth : projectedDepth;`,
+    `                const depth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;`,
+  ],
+];
 
-/** The installed renderer as the depthConvention-only workspace patch produced it (the bytes the K-layer peel witness was recorded with). */
+/** Exact upstream @luma.gl/engine@10.0.6 renderer (workspace #9018/#12188 hunks stripped; includes upstream depthConvention). */
 export async function readDepthConventionRenderer(id) {
-  const raw = rendererBefore9018(await readFile(id, 'utf8'));
-  const source = sha256(raw) === workspacePatchedRendererHash ? stripDepthIntervalHook(raw) : raw;
+  const raw = await readFile(id, 'utf8');
+  const source = sha256(raw) === workspaceRendererHash
+    ? revertExactly(revertExactly(raw, CAMERA_DISTANCE_SORT_KEY).replace(CAMERA_DISTANCE_BLOCK, ''), RENDERER_9018)
+    : raw;
   const actual = sha256(source);
   if (actual !== depthConventionRendererHash) throw new Error(`Unexpected depthConvention renderer: ${actual}`);
   return source;
 }
 
+/** Pre-#3619 negative control: upstream v10.0.6 renderer with `depthConvention` stripped. */
 export async function readPublishedRenderer(id) {
-  const raw = rendererBefore9018(await readFile(id, 'utf8'));
-  let source = sha256(raw) === workspacePatchedRendererHash ? stripDepthIntervalHook(raw) : raw;
-  if (sha256(source) === depthConventionRendererHash) {
-    source = source.replace(/^\s*depthConvention: props\.depthConvention \?\? 'standard',\n/m, '')
-      .replace(/^(\s*)if \(props\.depthConvention !== undefined\) \{\n\s*this\.setResolvedProp\('depthConvention', props\.depthConvention\);\n\s*\}\n/m, '')
-      .replace(/^(\s*)const projectedDepth = (clipPositionW !== 0 \? clipPositionZ \/ clipPositionW : clipPositionZ;)\n\s*const depth = this\.props\.depthConvention === 'reverse' \? -projectedDepth : projectedDepth;/m, '$1const depth = $2');
-  }
+  const withConvention = await readDepthConventionRenderer(id);
+  const source = revertExactly(withConvention, DEPTH_CONVENTION_HUNKS);
   const actual = sha256(source);
-  if (actual !== publishedRendererHash) throw new Error(`Unexpected upstream renderer: ${actual}`);
+  if (actual !== publishedRendererHash) throw new Error(`Unexpected negative-control renderer: ${actual}`);
   return source;
 }
 
-/** The published splat shaders; the depthConvention patch never touched them. */
+/** Exact upstream @luma.gl/engine@10.0.6 splat shaders (workspace #9018 hunks stripped). */
 export async function readPublishedShaders(id) {
-  const raw = shadersBefore9018(await readFile(id, 'utf8'));
-  const source = sha256(raw) === workspacePatchedShadersHash ? stripDepthIntervalHook(raw) : raw;
+  const raw = await readFile(id, 'utf8');
+  const source = sha256(raw) === workspaceShadersHash ? revertExactly(raw, SHADERS_9018) : raw;
   const actual = sha256(source);
   if (actual !== publishedShadersHash) throw new Error(`Unexpected upstream splat shaders: ${actual}`);
   return source;
 }
 
-// Experimental upstream proposal only. Never alters installed package files.
-// The identical three changes apply to published JS and current upstream TS.
+/** Applies the luma.gl #3619 depthConvention change onto a pre-#3619 renderer source. */
 export function patchDepthConvention(source) {
   const replace = (pattern, replacement) => {
     if ([...source.matchAll(new RegExp(pattern.source, 'gm'))].length !== 1) {
@@ -162,21 +156,27 @@ export function patchDepthConvention(source) {
   replace(/^(\s*)sortMode: props.sortMode \?\? 'global',/m,
     "$&\n$1depthConvention: props.depthConvention ?? 'standard',");
   replace(/^(\s*)if \(props.sortMode !== undefined\) \{/m,
-    "$1if (props.depthConvention !== undefined) {\n$1  this.setResolvedProp('depthConvention', props.depthConvention);\n$1}\n$&");
+    "$1if (props.depthConvention !== undefined) {\n$1    this.setResolvedProp('depthConvention', props.depthConvention);\n$1}\n$&");
   replace(/^(\s*)const depth = clipPositionW !== 0 \? clipPositionZ \/ clipPositionW : clipPositionZ;/m,
     '$1const projectedDepth = clipPositionW !== 0 ? clipPositionZ / clipPositionW : clipPositionZ;\n$1const depth = this.props.depthConvention === \'reverse\' ? -projectedDepth : projectedDepth;');
   return source;
 }
 
 export function depthPatchPlugin(enabled) {
+  const loaded = new Set();
   return {
-    name: 'experimental-upstream-depth-convention', enforce: 'pre',
+    name: 'experimental-upstream-depth-convention', enforce: 'pre', loaded,
     async load(id) {
-      const path = id.replaceAll('\\', '/');
-      if (path.endsWith('/splats/dist/splat-shaders.js')) return { code: await readPublishedShaders(id), map: null };
-      if (!path.endsWith('/splats/dist/splat-renderer.js')) return;
-      const source = await readPublishedRenderer(id);
-      return { code: enabled ? patchDepthConvention(source) : source, map: null };
+      const filePath = id.split('?', 1)[0];
+      const path = filePath.replaceAll('\\', '/');
+      if (path.endsWith('/engine/dist/splats/splat-shaders.js')) {
+        loaded.add('shaders');
+        return { code: await readPublishedShaders(filePath), map: null };
+      }
+      if (!path.endsWith('/engine/dist/splats/splat-renderer.js')) return;
+      loaded.add('renderer');
+      const source = enabled ? await readDepthConventionRenderer(filePath) : await readPublishedRenderer(filePath);
+      return { code: source, map: null };
     },
   };
 }

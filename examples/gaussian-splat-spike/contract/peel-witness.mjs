@@ -6,8 +6,8 @@
 // draws in the independently computed far-to-near order; upstream shader unmodified.
 // mode=candidate: opaque, K peel passes, a K+1 occlusion-query exhaustion pass and
 // one composite pass of interval-filtered upstream splat draws + glass layers.
-import { WebGPUDevice } from '@luma.gl/webgpu';
-import { makeGPUSplatData, SplatRenderer } from '@luma.gl/splats';
+import { WebGPUDevice } from '@luma.gl/core/webgpu';
+import { makeGPUSplatData, SplatRenderer } from '@luma.gl/engine/splats';
 import { MathUtils } from '../../../packages/renderer/src/math.ts';
 import { normalizeGaussianAttributes } from '../../../packages/renderer/src/gaussian/gaussian-attributes.ts';
 import { buildScene, cameraMatrix, FAR, NEAR, SAMPLE_POSITIONS, sampleReference, splatColumns } from './peel-scene.mjs';
@@ -241,7 +241,7 @@ async function nearestFrame(ctx, scene) {
     const data = setup.splatData(scene.splats);
     const renderer = own(new SplatRenderer(ctx.device, { data, viewportSize: [size, size], modelViewProjectionMatrix: scene.camera,
       depthCompare: 'greater', depthConvention: 'reverse', sphericalHarmonicsDegree: 0, toneMapping: 'none', depthIntervalSamples: samples }));
-    if (renderer.props.depthIntervalSamples !== samples) throw new Error('installed @luma.gl/splats lacks the #8564 depth-interval hook');
+    if (renderer.props.depthIntervalSamples !== samples) throw new Error('installed @luma.gl/engine/splats lacks the #8564 depth-interval hook');
     if (samples > 1) renderer.model.setParameters({ ...renderer.model.parameters, sampleCount: samples });
     const querySet = own(raw.createQuerySet({ type: 'occlusion', count: 1 }));
     const resolved = own(raw.createBuffer({ size: 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }));

@@ -11,6 +11,7 @@
  */
 
 import { chainTerrainSegments, sampleElevationAt } from './site-section-profile.js';
+import { depthBandOutline } from './site-section-silhouette.js';
 import type { Bounds2D, Point2D } from './types.js';
 import { escapeXml, svgNum } from './xml-escape.js';
 
@@ -214,26 +215,23 @@ function cutMesh(mesh: SiteSectionMeshInput, basis: PlaneBasis, layer: SiteSecti
   return out;
 }
 
+/** The building's outline in the depth band behind the plane (#14219). */
 function buildNeighborSilhouette(building: SiteSectionBuildingInput, basis: PlaneBasis): SiteSectionSegment[] {
-  let [minU, maxU, minV, maxV, minW, maxW] = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
-  for (const triangle of indexedTriangles(building.mesh)) {
-    for (const i of triangle) {
-      const [u, v, w] = readProjectedVertex(building.mesh, i, basis);
-      minU = Math.min(minU, u); maxU = Math.max(maxU, u);
-      minV = Math.min(minV, v); maxV = Math.max(maxV, v);
-      minW = Math.min(minW, w); maxW = Math.max(maxW, w);
+  const mesh = building.mesh;
+  function* projected() {
+    for (const [a, b, c] of indexedTriangles(mesh)) {
+      yield [readProjectedVertex(mesh, a, basis), readProjectedVertex(mesh, b, basis), readProjectedVertex(mesh, c, basis)] as const;
     }
   }
-  // Only project neighbors lying behind the section cut within the configured depth band.
-  if (maxW <= 1e-6 || minW > basis.depth || maxU - minU < 1e-4 || maxV - minV < 1e-4) return [];
-  const depthMetres = Math.max(0, minW);
-  const [bl, br, tr, tl]: Point2D[] = [{ x: minU, y: minV }, { x: maxU, y: minV }, { x: maxU, y: maxV }, { x: minU, y: maxV }];
-  return [
-    { start: bl, end: tl, layer: 'SITE-NEIGHBORS-SILHOUETTE', entityId: building.id, depthMetres },
-    { start: tl, end: tr, layer: 'SITE-NEIGHBORS-SILHOUETTE', entityId: building.id, depthMetres },
-    { start: tr, end: br, layer: 'SITE-NEIGHBORS-SILHOUETTE', entityId: building.id, depthMetres },
-    { start: br, end: bl, layer: 'SITE-NEIGHBORS-SILHOUETTE', entityId: building.id, depthMetres },
-  ];
+  const outline = depthBandOutline(projected(), basis.depth);
+  if (!outline) return [];
+  return outline.segments.map(({ start, end }) => ({
+    start,
+    end,
+    layer: 'SITE-NEIGHBORS-SILHOUETTE',
+    entityId: building.id,
+    depthMetres: outline.nearestDepth,
+  }));
 }
 
 /** Generate a 2D context-aware site section from terrain, graded pads, neighbor buildings, and parcels. */

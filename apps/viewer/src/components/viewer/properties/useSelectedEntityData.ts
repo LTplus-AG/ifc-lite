@@ -105,7 +105,7 @@ export function useSelectedEntityData({
         name: pset.name,
         ...(pset.globalId === PARAMETER_VALUES_SET ? { globalId: pset.globalId } : {}),
         properties: pset.properties.map((p) => ({
-          name: p.name, value: p.value, isMutated: !pset.predefined && mutatedKeys.has(`${pset.name}:${p.name}`), type: p.type, dataType: p.dataType,
+          name: p.name, value: p.value, isMutated: !pset.predefined && mutatedKeys.has(`${pset.name}:${p.name}`), type: p.type, dataType: p.dataType, unit: p.unit,
         })),
         isNewPset: !pset.predefined && newPsetNames.has(pset.name),
         ...(pset.predefined ? { predefined: true as const } : {}),
@@ -113,10 +113,10 @@ export function useSelectedEntityData({
     }
 
     if (!entityNode) return [];
-    const toDisplaySet = (pset: { name: string; globalId?: string; properties: ReadonlyArray<{ name: string; value: unknown; dataType?: string }>; predefined?: true }): DisplayPropertySet => ({
+    const toDisplaySet = (pset: { name: string; globalId?: string; properties: ReadonlyArray<{ name: string; value: unknown; dataType?: string; unit?: string }>; predefined?: true }): DisplayPropertySet => ({
       name: pset.name,
       ...((pset.predefined || pset.globalId === PARAMETER_VALUES_SET) ? { globalId: pset.globalId } : {}),
-      properties: pset.properties.map((p) => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType })),
+      properties: pset.properties.map((p) => ({ name: p.name, value: p.value, isMutated: false, dataType: p.dataType, unit: p.unit })),
       isNewPset: false,
       ...(pset.predefined ? { predefined: true as const } : {}),
     });

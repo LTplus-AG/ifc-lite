@@ -2,15 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Point3d, Interval, Transform } from 'rhino3dm';
 import type { Rhino } from '../runtime.js';
 import type { RhinoUserStrings } from '../types.js';
 
-/**
- * The part of rhino3dm.js 8.35.0 the reader calls, as it behaves at runtime.
- * Upstream's .d.ts is wrong or silent on most of it: enums are objects with a
- * numeric `value`, `getUserStrings` returns pairs, `subdivide` and
- * `createFromSubDControlNet` take arguments, and `fromByteArray` returns null.
- */
+// Narrow the generated declarations for runtime enum values, pair arrays and nullable returns.
 interface EnumValue { value: number }
 export interface Rgba8 { r: number; g: number; b: number; a: number }
 type Class<T> = abstract new (...args: never[]) => T;
@@ -18,56 +14,56 @@ interface Table<T> { count: number; get(index: number): T }
 interface WithUserStrings { getUserStrings(): RhinoUserStrings }
 
 export interface RMesh {
-  vertices(): { count: number; point3dAt(index: number): number[] };
-  translate(vector: number[]): boolean;
+  vertices: { count: number; point3dAt(index: number): Point3d };
+  translate(x: number, y: number, z: number): boolean;
   toThreejsBuffers(rotateToYUp: boolean): { position: Float32Array; normal: Float32Array; index: Uint32Array };
 }
-export interface RBrep { faces(): Table<{ getMesh(type: EnumValue): RMesh | null }> }
+export interface RBrep { faces: Table<{ getMesh(type: EnumValue): RMesh | null }> }
 interface RExtrusion { getMesh(type: EnumValue): RMesh | null }
 interface RSubD { subdivide(levels: number): boolean }
-export interface RPointCloud { count: number; containsColors: boolean; getPoints(): number[][]; getColors(): Rgba8[] }
-interface RTextDot { point: number[]; text: string }
+export interface RPointCloud { count: number; containsColors: boolean; getPoints(): Point3d[]; getColors(): Rgba8[] }
+interface RTextDot { point: Point3d; text: string }
 export interface RCurve {
-  domain: number[]; spanCount: number; isClosed: boolean;
-  pointAt(t: number): number[];
-  tryGetPolyline(): Table<number[]> | null;
+  domain: Interval; spanCount: number; isClosed: boolean;
+  pointAt(t: number): Point3d;
+  tryGetPolyline(): [boolean, Table<Point3d> | null];
 }
-interface RInstanceReference { parentIdefId: string; xform: Record<string, number> }
+interface RInstanceReference { parentIdefId: string; xform: Transform }
 
 export interface RAttributes extends WithUserStrings {
-  id: string; name: string; layerIndex: number; visible: boolean; isInstanceDefinitionObject: boolean;
+  objectId: string; name: string; layerIndex: number; visible: boolean; isInstanceDefinitionObject: boolean;
   mode: EnumValue; colorSource: EnumValue; objectColor: Rgba8;
   materialSource: EnumValue; materialIndex: number;
-  getGroupList(): number[];
+  getGroupList(): number[] | null;
 }
 export interface RLayer extends WithUserStrings {
-  // No `fullPath`: the reader builds each path from the parent it settled on, because the native
-  // property follows `ParentId` with no visited set. See `orderLayers`.
+  // The reader derives fullPath from the repaired parent tree. See orderLayers.
   name: string; id: string; parentLayerId: string;
-  color: Rgba8; visible: boolean; renderMaterialIndex: number;
+  color: Rgba8; isVisible: boolean; renderMaterialIndex: number;
 }
 interface RAnchor {
   earthBasepointLatitude: number; earthBasepointLongitude: number; earthBasepointElevation: number;
-  modelBasePoint: number[];
+  modelBasePoint: Point3d;
   earthLocationIsSet(): boolean;
 }
 export interface RFile {
   applicationName: string;
-  settings(): { modelUnitSystem: EnumValue; earthAnchorPoint: RAnchor };
-  strings(): Table<[string, string]>;
-  layers(): Table<RLayer>;
-  materials(): Table<{ name: string; diffuseColor: Rgba8; transparency: number }>;
-  groups(): Table<{ name: string }>;
-  instanceDefinitions(): Table<{ id: string; name: string; updateType: EnumValue; getObjectIds(): string[] }>;
-  objects(): Table<{ attributes(): RAttributes; geometry(): object }>;
+  settings: { modelUnitSystem: EnumValue };
+  earthAnchorPoint: RAnchor;
+  strings: { count: number; getKey(i: number): string; getValue(i: number): string };
+  layers: Table<RLayer>;
+  materials: Table<{ name: string; diffuseColor: Rgba8; transparency: number }>;
+  allGroups: Table<{ name: string }>;
+  instanceDefinitions: Table<{ id: string; name: string; updateType: EnumValue; getObjectIds(): string[] }>;
+  objects: Iterable<{ attributes: RAttributes; geometry: object }> & { count: number };
 }
 
 export interface ReadApi {
   File3dm: { fromByteArray(bytes: Uint8Array): RFile | null };
-  Mesh: (new () => RMesh) & { createFromSubDControlNet(subd: RSubD, includeTextureCoordinates: boolean): RMesh | null };
+  Mesh: (new () => RMesh) & { createFromSubDControlNet(subd: RSubD): RMesh | null };
   Brep: Class<RBrep>; Extrusion: Class<RExtrusion>; SubD: Class<RSubD>;
   PointCloud: Class<RPointCloud>; TextDot: Class<RTextDot>; Curve: Class<RCurve>;
-  InstanceReference: Class<RInstanceReference>;
+  InstanceReferenceGeometry: Class<RInstanceReference>;
   UnitSystem: Record<string, EnumValue | undefined>;
   MeshType: { Any: EnumValue };
   ObjectMode: { Hidden: EnumValue };

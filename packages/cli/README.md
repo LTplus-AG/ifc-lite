@@ -4,6 +4,8 @@ BIM toolkit for the terminal. The `ifc-lite` command reads, queries, validates, 
 
 ## Install
 
+Upgrade to Node.js 22 or later before installing this version. If you still use Node.js 20, stay on the previous `@ifc-lite/cli@0.53.x` series.
+
 ```bash
 npm install -g @ifc-lite/cli
 ```

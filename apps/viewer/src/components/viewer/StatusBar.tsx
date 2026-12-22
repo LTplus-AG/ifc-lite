@@ -28,6 +28,7 @@ import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import type { EntityRef } from '@/store/types';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
@@ -74,6 +75,8 @@ export function StatusBar() {
   // its walk ran inside the drain and finalize that end the load. A model that
   // had settled before keeps its count while another model loads.
   const loadHold = useLoadWindowHold();
+  // A streamed model keeps no entity lists or meshes to count, so it never settles into a number.
+  const streaming = hasUnboundedStreamingModel(models);
   const { countedModels, heldModels } = useMemo<{ countedModels: CountedModel[]; heldModels: number }>(() => {
     const { models, ifcDataStore, geometryResult } = countSource;
     if (models.size > 0) {
@@ -83,7 +86,7 @@ export function StatusBar() {
       for (const model of models.values()) {
         // Held first: a model that is loading has no store yet, and must still show the dash, not a 0.
         if (loadHold.isHeld(model.id)) { held++; continue; }
-        if (!model.ifcDataStore) continue;
+        if (!model.ifcDataStore || model.isUnboundedStreaming) continue;
         const toLocalId = (id: number): number => {
           const ref = resolveInModel(model.id, id);
           return ref?.expressId ?? id;
@@ -284,8 +287,9 @@ export function StatusBar() {
               minimum width wide enough for the dash and a typical count, so the
               dash-to-number swap does not shift the bar; a long count (for example
               "1 / 1,000,000") still widens it. */}
-          <span className="inline-block min-w-24 tabular-nums" data-testid="status-element-count" aria-busy={countPending || undefined}>
-            {countPending ? '—' : formatNumber(visibleElements)}
+          <span className="inline-block min-w-24 tabular-nums" data-testid="status-element-count" aria-busy={countPending || undefined}
+            title={streaming ? t('properties.modelMetadata.trianglesStreaming') : undefined}>
+            {countPending || streaming ? '—' : formatNumber(visibleElements)}
             {selectedStoreys.size > 0 && totalObjects !== visibleElements && (
               <span className="opacity-60"> / {formatNumber(totalObjects)}</span>
             )}

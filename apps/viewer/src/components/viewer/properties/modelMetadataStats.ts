@@ -24,6 +24,7 @@ import { countEffectiveEntityTypes } from '@ifc-lite/data';
 import { collectEffectivePhysicalEntityIds } from '@/lib/physical-objects';
 import { collectMeshedIds, countShapedObjects } from '@/lib/object-count';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
+import type { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store';
 
 export interface ModelStats {
   storeys: number;
@@ -71,4 +72,28 @@ export function computeModelStats(
     geometryReady: geometry.geometryReady,
   });
   return { storeys, elementsWithGeometry };
+}
+
+export interface StreamingModelStats {
+  entities: number;
+  /** Absent when the scan hit its cap on spatial containers, so the tree holds only some storeys. */
+  storeys?: number;
+  maxExpressId: number;
+}
+
+/**
+ * What a streamed model's finished index knows about the whole file, or null
+ * until the background scan has installed it. The store holds no entity lists,
+ * so counting them as {@link computeModelStats} does reads as zero.
+ */
+export function streamingModelStats(dataStore: object | null | undefined): StreamingModelStats | null {
+  if (!dataStore || !('isUnboundedStore' in dataStore)) return null;
+  const store = dataStore as UnboundedDataStore;
+  const tree = store.spatialHierarchy;
+  if (!store.isIndexReady() || !tree) return null;
+  return {
+    entities: store.entityCount,
+    ...(tree.truncated ? {} : { storeys: tree.byStorey.size }),
+    maxExpressId: store.blocks.maxId,
+  };
 }

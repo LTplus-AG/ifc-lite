@@ -9,7 +9,7 @@
 
 import type { IfcxFile, IfcxNode, ComposedNode } from './types.js';
 import { applyTombstones } from './tombstones.js';
-import { dropRemovedChildren, mergeChildren, type LostEdges } from './removed-children.js';
+import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
 import { rememberOwn, transferOwn, missingReferences } from './param/carrier.js';
 import { reconcileInheritance, resolveChildPaths } from './composition-paths.js';
 import { inheritsField } from './definitions.js';
@@ -46,13 +46,14 @@ export function composeIfcx(file: IfcxFile): Map<string, ComposedNode> {
 
   // Phase 2: Flatten to pre-composition nodes
   const preComposed = new Map<string, PreComposedNode>();
-  const lostEdges: LostEdges = new Map();
+  const lostEdges = noLostEdges();
   for (const [path, nodes] of nodesByPath) {
     const pre = flattenNodes(path, nodes, lostEdges);
     rememberOwn(pre, pre);
     preComposed.set(path, pre);
   }
 
+  noteLostAliases(preComposed, lostEdges);
   reconcileInheritance(preComposed);
   resolveChildPaths(preComposed, Infinity);
 
@@ -93,14 +94,7 @@ function flattenNodes(path: string, nodes: IfcxNode[], lostEdges: LostEdges): Pr
       mergeChildren(result, node.children, lostEdges);
     }
     if (node.inherits) {
-      for (const [key, value] of Object.entries(node.inherits)) {
-        if (value === null) {
-          // null means remove this inheritance
-          delete result.inherits[key];
-        } else {
-          result.inherits[key] = value;
-        }
-      }
+      mergeInherits(result, node.inherits, lostEdges);
     }
     if (node.attributes) {
       // Later wins, INCLUDING null: a null is a removal opinion and must

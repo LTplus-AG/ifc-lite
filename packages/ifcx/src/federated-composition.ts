@@ -20,7 +20,7 @@ import { PathIndex, composedPathIndex } from './path-resolver.js';
 import { resolveChildPaths } from './composition-paths.js';
 import { composeInheritance } from './federated-inheritance.js';
 import { applyTombstones } from './tombstones.js';
-import { dropRemovedChildren, mergeChildren, type LostEdges } from './removed-children.js';
+import { dropRemovedChildren, mergeChildren, mergeInherits, noLostEdges, noteLostAliases, type LostEdges } from './removed-children.js';
 import { recordLayerOpinions } from './opinions.js';
 import { rememberOwn, transferOwn } from './param/carrier.js';
 import { inheritsField } from './definitions.js';
@@ -69,7 +69,7 @@ export function composeFederated(
 
   // Phase 1: Collect and merge all nodes by path
   const preComposed = new Map<string, PreComposedNode>();
-  const lostEdges: LostEdges = new Map();
+  const lostEdges = noLostEdges();
   const allPaths = layerStack.getAllPaths();
   let pathCount = 0;
   const totalPaths = allPaths.size;
@@ -91,10 +91,13 @@ export function composeFederated(
   onProgress?.('merging', 100);
   onProgress?.('inheritance', 0);
 
+  noteLostAliases(preComposed, lostEdges);
+
   // Phase 2: Resolve inheritance, retaining the authored carrier edges on rebuild.
   const { inheritanceResolutions, crossLayerReferences } = composeInheritance(
     preComposed, maxInheritDepth, path => {
-      const pre = mergeNodesForPath(path, layers, retainOpinions, lostEdges);
+      // The lost edges are noted already, and settled for aliases.
+      const pre = mergeNodesForPath(path, layers, retainOpinions, noLostEdges());
       rememberOwn(pre, pre);
       return pre;
     },
@@ -182,13 +185,7 @@ function mergeNodesForPath(
 
       // Merge inherits
       if (node.inherits) {
-        for (const [key, value] of Object.entries(node.inherits)) {
-          if (value === null) {
-            delete result.inherits[key];
-          } else {
-            result.inherits[key] = value;
-          }
-        }
+        mergeInherits(result, node.inherits, lostEdges);
       }
 
       // Merge attributes. Null opinions are removal masks that must stay

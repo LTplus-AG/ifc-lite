@@ -381,6 +381,65 @@ describe('#14459 child paths with a slash', () => {
     await expectModel(['p', 'q'], base, [edges('q', { c: null })]);
   });
 
+  it('stays when the alias that named it points elsewhere now', async () => {
+    const base = [part('p', { alias: 'q/c' }), part('q', { c: 'c' }), part('c', { e: 'e' }), part('e'), part('d')];
+    const moved = [edges('p', { alias: 'd' })];
+    await expectModel(['c', 'd', 'e', 'p', 'q'], base, moved, [edges('q', { c: null })]);
+    await expectModel(['c', 'd', 'e', 'p', 'q'], base, [edges('q', { c: null })], moved);
+    // The same when the node the alias goes through is removed.
+    await expectModel(['c', 'd', 'e', 'p', 'r'], [part('r', { q: 'q' }), ...base], moved, [edges('r', { q: null })]);
+    // `p` holds it by another name, so it did not lose it.
+    await expectModel(['d', 'r'], [part('r', { p: 'p', q: 'q', d: 'd' }), ...base],
+      [edges('p', { alias: 'd', direct: 'c' })], [edges('r', { p: null, q: null })]);
+  });
+
+  it('follows such an alias through every edge there ever was', async () => {
+    const moved = [edges('p', { alias: 'd' })];
+    // Through another alias, and through one that names something else by now.
+    const nested = [part('p', { alias: 'x/m/c' }), part('x', { m: 'a/t' }), part('a', { t: 't' }), part('t', { c: 'c' }), part('c'), part('d'), part('u')];
+    await expectModel(['a', 'c', 'd', 'p', 't', 'u', 'x'], nested, moved, [edges('t', { c: null })]);
+    await expectModel(['a', 'c', 'd', 'p', 't', 'u', 'x'], nested, moved, [edges('a', { t: 'u' }), edges('t', { c: null })]);
+    // Through a template, and through one that is not inherited any more.
+    const template = [part('p', { alias: 'q/c' }), part('q', undefined, { inherits: { base: 't' } }), part('t', { c: 'c' }), part('c'), part('d')];
+    await expectModel(['c', 'd', 'p', 'q', 't'], template, moved, [edges('t', { c: null })]);
+    await expectModel(['c', 'd', 'p', 'q', 't'], template, moved, [{ path: 'q', inherits: { base: null } }, edges('t', { c: null })]);
+    // Through an edge of a node to itself.
+    await expectModel(['c', 'd', 'p', 'q'], [part('p', { alias: 'q/self/c' }), part('q', { self: 'q', c: 'c' }), part('c'), part('d')],
+      moved, [edges('q', { self: null, c: null })]);
+  });
+
+  it('still goes when the alias was removed too', async () => {
+    const base = [part('p', { alias: 'q/c' }), part('q', { c: 'c' }), part('c')];
+    await expectModel(['p', 'q'], base, [edges('p', { alias: null }), edges('q', { c: null })]);
+    await expectModel(['p', 'q'], base, [edges('q', { c: null })], [edges('p', { alias: null })]);
+    // The alias points elsewhere for a while, comes back and is removed.
+    await expectModel(['d', 'p', 'q'], [...base, part('d')], [edges('p', { alias: 'd' })], [edges('p', { alias: 'q/c' })],
+      [edges('p', { alias: null }), edges('q', { c: null })]);
+    // An alias to another child says nothing about this one.
+    await expectModel(['d', 'o', 'p', 'q'], [part('p', { alias: 'q/o' }), part('q', { c: 'c', o: 'o' }), part('c'), part('o'), part('d')],
+      [edges('p', { alias: 'd' })], [edges('q', { c: null })]);
+  });
+
+  it('is not kept by a lost alias that only leads back to itself', async () => {
+    await expectModel(['d', 'p', 'q', 'x', 'y'], [
+      part('p', { alias: 'x/e' }), part('x', { e: 'y/e' }), part('y', { e: 'x/e' }), part('q', { c: 'c' }), part('c'), part('d'),
+    ], [edges('p', { alias: 'd' }), edges('q', { c: null })]);
+  });
+
+  it('removes nothing and warns where a lost alias has no end', () => {
+    const warn = mock.method(console, 'warn', () => {});
+    try {
+      const composed = composeIfcx(file([
+        edges('p', { alias: 'x/e' }), edges('x', { e: 'x/e/e' }), edges('q', { c: 'c' }), edges('c', {}),
+        edges('p', { alias: 'c' }), edges('p', { alias: null }), edges('q', { c: null }),
+      ]));
+      assert.deepEqual([...composed.keys()].sort(), ['c', 'p', 'q', 'x']);
+      assert.equal(warn.mock.calls.filter(call => /^\[ifcx\] .*lost child path/.test(String(call.arguments[0]))).length, 1);
+    } finally {
+      warn.mock.restore();
+    }
+  });
+
   it('removes a node whose own path has a slash', () => {
     // Federation reads such a path as a reference and never composes the node.
     const composed = composeIfcx(file([part('p', { c: 'a/b' }), part('a/b', { d: 'd' }), part('d'), edges('p', { c: null })]));

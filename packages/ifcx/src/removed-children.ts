@@ -14,7 +14,8 @@
  *   lost was lost to a `null`, and so does everything only such nodes hold,
  * - a node displaced by another target on one of its edges always stays, as a
  *   root if nothing holds it: files that know nothing of each other can use one
- *   edge name for different children. So does a node that never had a parent,
+ *   edge name for different children. An alias (`q/c`) counts for the child it
+ *   named. A node that never had a parent stays too,
  * - a node that is still held, or held somewhere else by now, stays there,
  * - a node whose former parents all hang below it now is not removed: parent
  *   and child changed places, and the node is the new root. A former parent
@@ -26,32 +27,137 @@
 
 import { ATTR, type ComposedNode, type IfcClass } from './types.js';
 import { isMaterialEdge, materialDefinitions } from './definitions.js';
+import { parsePath } from './path-resolver.js';
 import { isOccurrenceOf, typeNodes } from './param/type-node.js';
 
-/**
- * The edges each child lost, by holder and edge name: `true` where a `null`
- * removed the edge, `false` where it points at another node. The last loss of
- * an edge counts. Whether the holder has the child again is for the end result.
- */
-export type LostEdges = Map<string, Map<string, Map<string, boolean>>>;
+export interface LostEdges {
+  /**
+   * The edges each child lost, by holder and edge name: `true` where a `null`
+   * removed the edge, `false` where it points at another node. The last loss of
+   * an edge counts. Whether the holder has the child again is for the end result.
+   */
+  children: Map<string, Map<string, Map<string, boolean>>>;
+  /** What each node inherited before. Lost aliases may lead through it. */
+  inherits: Map<string, Set<string>>;
+}
+
+export const noLostEdges = (): LostEdges => ({ children: new Map(), inherits: new Map() });
+
+interface AuthoredNode {
+  path: string;
+  children: Record<string, string | null>;
+  inherits: Record<string, string | null>;
+}
+
+function noteLostChild(lost: LostEdges, child: string, holder: string, name: string, byNull: boolean): void {
+  let holders = lost.children.get(child);
+  if (!holders) lost.children.set(child, holders = new Map());
+  let names = holders.get(holder);
+  if (!names) holders.set(holder, names = new Map());
+  names.set(name, byNull);
+}
 
 /** Lay stronger child opinions over a node's weaker ones and note every edge a child loses. */
 export function mergeChildren(
-  node: { path: string; children: Record<string, string | null> },
+  node: Pick<AuthoredNode, 'path' | 'children'>,
   stronger: Readonly<Record<string, string | null>>,
   lost: LostEdges,
 ): void {
   for (const [name, child] of Object.entries(stronger)) {
     const previous = Object.hasOwn(node.children, name) ? node.children[name] : null;
-    // An edge to the node itself never placed it under anything.
-    if (typeof previous === 'string' && previous !== child && previous !== node.path) {
-      let holders = lost.get(previous);
-      if (!holders) lost.set(previous, holders = new Map());
-      let names = holders.get(node.path);
-      if (!names) holders.set(node.path, names = new Map());
-      names.set(name, child === null);
-    }
+    if (typeof previous === 'string' && previous !== child) noteLostChild(lost, previous, node.path, name, child === null);
     node.children[name] = child;
+  }
+}
+
+/** The same for `inherits`, where a `null` takes the edge away altogether. */
+export function mergeInherits(
+  node: Pick<AuthoredNode, 'path' | 'inherits'>,
+  stronger: Readonly<Record<string, string | null>>,
+  lost: LostEdges,
+): void {
+  for (const [name, target] of Object.entries(stronger)) {
+    const previous = Object.hasOwn(node.inherits, name) ? node.inherits[name] : null;
+    if (typeof previous === 'string' && previous !== target) {
+      const former = lost.inherits.get(node.path);
+      if (former) former.add(previous);
+      else lost.inherits.set(node.path, new Set([previous]));
+    }
+    if (target === null) delete node.inherits[name];
+    else node.inherits[name] = target;
+  }
+}
+
+const MAX_WORK = 1_048_576;
+/** For one alias, as in `resolveChildPaths`. */
+const MAX_ALIAS_STEPS = 65_536;
+
+/** What is left of an alias to follow, and every node or further alias where that much was left. */
+interface Rest {
+  name: string;
+  next: Rest | null;
+  seen: Set<string>;
+}
+
+/**
+ * Note a child that an alias (`q/c`) named as lost too, where that alias points
+ * at another node now. Call it before any path is resolved. The edges an alias
+ * led through may be lost themselves, so it follows every edge there ever was
+ * and notes each node it may have named: a node too many is better than one
+ * lost. Aliases a `null` removed need no such note, they keep nothing.
+ */
+export function noteLostAliases(nodes: ReadonlyMap<string, AuthoredNode>, lost: LostEdges): void {
+  const aliases = [...lost.children].filter(([target]) => target.includes('/') && !nodes.has(target));
+  if (!aliases.length) return;
+
+  const formerChildren = new Map<string, Map<string, string[]>>();
+  for (const [child, holders] of lost.children) {
+    for (const [holder, edges] of holders) {
+      let byName = formerChildren.get(holder);
+      if (!byName) formerChildren.set(holder, byName = new Map());
+      for (const name of edges.keys()) {
+        const children = byName.get(name);
+        if (children) children.push(child);
+        else byName.set(name, [child]);
+      }
+    }
+  }
+
+  let work = 0;
+  for (const [alias, holders] of aliases) {
+    const displaced = [...holders].flatMap(([holder, edges]) => [...edges].filter(([, byNull]) => !byNull).map(([name]) => [holder, name]));
+    if (!displaced.length) continue;
+    const named = new Set<string>();
+    const limit = Math.min(work + MAX_ALIAS_STEPS, MAX_WORK);
+    const steps: { at: string; rest: Rest }[] = [{ at: alias, rest: { name: '', next: null, seen: new Set() } }];
+    for (let step = steps.pop(); step; step = steps.pop()) {
+      const { at, rest } = step;
+      if (rest.seen.has(at)) continue;
+      rest.seen.add(at);
+      if (++work > limit) {
+        // Without the notes nobody can say which child was removed for good.
+        console.warn('[ifcx] A lost child path takes too long to follow; children removed with null are kept');
+        lost.children.clear();
+        return;
+      }
+      if (at.includes('/') && !nodes.has(at)) {
+        const { root, segments } = parsePath(at);
+        if (!segments.length) continue;
+        steps.push({ at: root, rest: segments.reduceRight<Rest>((next, name) => ({ name, next, seen: new Set() }), rest) });
+      } else if (!rest.next) {
+        named.add(at);
+      } else {
+        const node = nodes.get(at);
+        const child = node && Object.hasOwn(node.children, rest.name) ? node.children[rest.name] : null;
+        for (const target of [child, ...(formerChildren.get(at)?.get(rest.name) ?? [])]) {
+          if (typeof target === 'string') steps.push({ at: target, rest: rest.next });
+        }
+        for (const target of [...Object.values(node?.inherits ?? {}), ...(lost.inherits.get(at) ?? [])]) {
+          if (typeof target === 'string') steps.push({ at: target, rest });
+        }
+      }
+    }
+    for (const child of named) for (const [holder, name] of displaced) noteLostChild(lost, child, holder, name, false);
   }
 }
 
@@ -104,7 +210,6 @@ function* mutualGroups(composed: ReadonlyMap<string, unknown>, below: Next, abov
 
 type Edges = ReadonlyMap<string, ReadonlySet<string>>;
 const NONE: ReadonlySet<string> = new Set();
-const MAX_SWAP_WORK = 1_048_576;
 
 /**
  * Whether `top`, which nothing holds any more, is above everything it was once
@@ -149,8 +254,7 @@ function definitionUse(composed: ReadonlyMap<string, ComposedNode>) {
  * `applyTombstones`: a deleted node still takes all it holds with it, whether
  * or not it was itself below a removed one.
  */
-export function dropRemovedChildren(composed: Map<string, ComposedNode>, lost: LostEdges): void {
-
+export function dropRemovedChildren(composed: Map<string, ComposedNode>, { children: lost }: LostEdges): void {
   const byNull = (holders: Map<string, Map<string, boolean>>) => [...holders.values()].some(names => [...names.values()].includes(true));
   if (![...lost].some(([path, holders]) => composed.has(path) && byNull(holders))) return;
 
@@ -175,8 +279,9 @@ export function dropRemovedChildren(composed: Map<string, ComposedNode>, lost: L
   for (const [child, holders] of lost) {
     if (!composed.has(child)) continue;
     for (const [holder, names] of holders) {
-      // It may hold the child again, or by another name.
-      if (parents.get(child)?.has(holder)) continue;
+      // An edge to the node itself never placed it under anything. And the holder
+      // may have the child again, or by another name.
+      if (holder === child || parents.get(child)?.has(holder)) continue;
       if ([...names.values()].includes(false)) {
         displaced.add(child);
         continue;
@@ -192,7 +297,7 @@ export function dropRemovedChildren(composed: Map<string, ComposedNode>, lost: L
   const formerChildrenOf = from(formerChildren);
   const above: Next = path => [...parentsOf(path), ...formerParentsOf(path)];
 
-  const budget = { work: MAX_SWAP_WORK };
+  const budget = { work: MAX_WORK };
   const neverHeld: string[] = [];
   const onTop: string[] = [];
   const removed: string[] = [];

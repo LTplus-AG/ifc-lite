@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { resolveTransformOperation } from '@ifc-lite/geo';
+import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
 import { contextSnapshotFromCityModel, type CityModelData } from '../city-model.js';
 import { elevationTargetFrame } from '../elevation-snapshot.js';
 import type { ContextSnapshot } from '../snapshot-types.js';
@@ -185,13 +185,13 @@ async function readLattice(options: TileReadOptions): Promise<Lattice> {
   };
 }
 
-/** Ground height at projected points, so buildings can stand on terrain that is not loaded as a model. */
-export async function readTerrainGround(options: TileReadOptions & { crs: string }): Promise<(x: number, y: number) => number | null> {
+/** Ground height at projected points, so buildings can stand on terrain that is not loaded as a model. `engine` loads the datum grid that some `crs` need. */
+export async function readTerrainGround(options: TileReadOptions & { crs: string; engine?: CrsEngine }): Promise<(x: number, y: number) => number | null> {
   const { step, heightAt } = await readLattice(options);
   const operation = await resolveTransformOperation({
     source: { crs: { name: options.crs }, axisOrder: 'east-north' }, target: { crs: { name: 'EPSG:3857' }, axisOrder: 'east-north' },
     requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished', verticalPolicy: 'context-preview-unconverted',
-  });
+  }, options.engine);
   if (operation.kind === 'refused') throw new Error(`Terrain placement refused: ${operation.reason}`);
   return (x, y) => {
     const point = operation.transform([x, y, 0]);

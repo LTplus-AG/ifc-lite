@@ -452,35 +452,36 @@ test('no-operator Overture footprints suppress 3D on terrain outage, retain plan
   );
 });
 
-test('privacy.third-party refusal blocks context-source ingest and Esri worldwide imagery stays off by default with credit constant', async () => {
+test('privacy.third-party refusal blocks context-source ingest and Esri worldwide imagery stays off by default with credit constant', async t => {
   resetFeaturesForTest({ default: 'all', disable: ['privacy.third-party'] });
-  const descriptor = new File(
-    [JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: 'copernicus-pilot', bounds: [8.53, 47.37, 8.54, 47.38] })],
-    'terrain.context.json',
-    { type: 'application/json' },
-  );
-  await assert.rejects(
-    loadCityModel({
-      file: descriptor,
-      signal: new AbortController().signal,
-      contentKind: 'context-source',
-      modelId: 'ctx-1',
-      fileName: 'terrain.context.json',
-      fileSizeMB: 0.001,
-      targetKind: 'federated',
-      totalStartTime: 0,
-      wasHidden: false,
-      trace: NOOP_LOAD_TRACE,
-      isStale: () => false,
-      setProgress: () => {},
-      settleLoadUi: () => {},
-      onPrimary: () => {},
-      finalize: async () => {},
-      loadSibling: () => {},
-      onError: () => {},
-    }),
-    /Third-party site context services are disabled/,
-  );
+  const fetched = t.mock.method(globalThis, 'fetch', async () => { throw new Error('no request may go out'); });
+  const bounds = [4.88, 52.37, 4.89, 52.38];
+  // The second one would also need a datum grid from cdn.proj.org.
+  for (const source of [{ provider: 'copernicus-pilot', bounds }, { provider: 'prepared-footprints', bounds, targetCrs: 'EPSG:28992' }]) {
+    await assert.rejects(
+      loadCityModel({
+        file: new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, ...source })], 'site.context.json', { type: 'application/json' }),
+        signal: new AbortController().signal,
+        contentKind: 'context-source',
+        modelId: 'ctx-1',
+        fileName: 'site.context.json',
+        fileSizeMB: 0.001,
+        targetKind: 'federated',
+        totalStartTime: 0,
+        wasHidden: false,
+        trace: NOOP_LOAD_TRACE,
+        isStale: () => false,
+        setProgress: () => {},
+        settleLoadUi: () => {},
+        onPrimary: () => {},
+        finalize: async () => {},
+        loadSibling: () => {},
+        onError: () => {},
+      }),
+      /Third-party site context services are disabled/,
+    );
+  }
+  assert.equal(fetched.mock.callCount(), 0);
 
   // Esri imagery refused when privacy disabled AND when VITE_ESRI_WORLD_IMAGERY is unset.
   const privRes = await drapeWorldwideSatelliteImagery('missing-model');

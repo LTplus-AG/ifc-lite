@@ -412,7 +412,9 @@ snapshot codec and canonical viewer file loader:
 ifc-lite site-context --import-footprints footprints.citymodel.json --target-crs EPSG:32619 --out footprints.glb --json
 ```
 
-The target must be an explicit projected metre CRS. By default (`--massing planar`),
+The target must be an explicit projected metre CRS. The import runs offline, so it refuses a CRS
+whose exact position needs a datum grid, such as EPSG:28992 or EPSG:27700; use the UTM zone
+instead. By default (`--massing planar`),
 this produces a planar footprint preview where zero is a visualization plane rather
 than ground elevation. Opt-in 3D massing modes are also available via `--massing`:
 

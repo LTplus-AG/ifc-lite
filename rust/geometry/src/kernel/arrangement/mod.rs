@@ -36,7 +36,7 @@ mod classify;
 mod coincident;
 pub(super) use coincident::coincident_planes;
 mod ray_parity;
-pub(crate) use ray_parity::line_passes_tri;
+pub(crate) use ray_parity::{exact_ray_hits_tri, side_of_edges};
 #[cfg(test)]
 mod tests;
 

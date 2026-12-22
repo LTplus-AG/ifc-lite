@@ -20,16 +20,30 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     if s1 == Sign::Zero || s2 == Sign::Zero || s1 == s2 {
         return false;
     }
-    line_passes_tri(q1, q2, t)
+    side_of_edges(q1, q2, t) != Sign::Zero
 }
 
-/// Whether the line `q1→q2` passes the same side of all three edges of `t`. Of
-/// the two triangles at an edge it meets exactly, it passes one.
-pub(crate) fn line_passes_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
-    let ea = edge_side(q1, q2, t[0], t[1]);
-    let eb = edge_side(q1, q2, t[1], t[2]);
-    let ec = edge_side(q1, q2, t[2], t[0]);
-    ea != Sign::Zero && ea == eb && eb == ec
+/// The one side of all three edges of `t` on which the line `q1→q2` passes, or
+/// `Zero` when it misses `t`. Of the two triangles at an edge it meets exactly, it
+/// passes one. One copy for every caller: the exact test inside it is large.
+#[inline(never)]
+pub(crate) fn side_of_edges(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> Sign {
+    let side = edge_side(q1, q2, t[0], t[1]);
+    if side == edge_side(q1, q2, t[1], t[2]) && side == edge_side(q1, q2, t[2], t[0]) {
+        side
+    } else {
+        Sign::Zero
+    }
+}
+
+/// Whether the ray that starts at `q1` and goes on through `q2` crosses `t`. The
+/// line passes the edges on the side of the plane it moves to, so `t` lies ahead
+/// of `q1` when `q1` is on the other side.
+#[cold]
+pub(crate) fn exact_ray_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+    let to = side_of_edges(q1, q2, t);
+    let from = orient3d_explicit(t[0], t[1], t[2], q1);
+    to != Sign::Zero && from != Sign::Zero && from != to
 }
 
 /// The side of the edge `a→b` on which the segment `q1→q2` passes. When it passes
@@ -45,18 +59,21 @@ fn edge_side(q1: [f64; 3], q2: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Sign {
 }
 
 /// The sign of the first of `e`, `e²`, `e³` that moves the segment off the line
-/// `a→b`. `Zero` only when `a == b` or `q1` lies on that line, and then `q1` is
-/// on the triangle's plane: no crossing.
+/// `a→b`: the side on which a segment from `q1` along that axis passes. Its length
+/// does not matter, so rounding its far end is no error. `Zero` only when `a == b`
+/// or `q1` lies on that line, and then `q1` is on the triangle's plane: no crossing.
 #[cold]
+#[inline(never)]
 fn tie_side(q1: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Sign {
-    [(1, 2), (2, 0), (0, 1)]
-        .into_iter()
-        .map(|(i, j)| {
-            let [a, b, q1] = [a, b, q1].map(|p| [p[i], p[j]]);
-            Sign::from_f64(geometry_predicates::orient2d(b, a, q1))
-        })
-        .find(|&s| s != Sign::Zero)
-        .unwrap_or(Sign::Zero)
+    for axis in 0..3 {
+        let mut far = q1;
+        far[axis] += 1.0 + q1[axis].abs();
+        let side = orient3d_explicit(q1, far, a, b);
+        if side != Sign::Zero {
+            return side;
+        }
+    }
+    Sign::Zero
 }
 
 #[cfg(test)]

@@ -223,3 +223,32 @@ fn a_point_whose_ray_meets_a_face_diagonal_is_inside_the_opening() {
     assert!(point_inside_mesh(&mesh, point));
     assert_eq!(point_inside_mesh_agreed(&mesh, point), Some(true));
 }
+
+/// A sliver too thin for the float test shares the edge the ray meets, and the exact
+/// side gives the crossing to the sliver. It used to be counted nowhere.
+#[test]
+fn a_ray_through_the_edge_of_a_sliver_crosses_the_surface_once() {
+    let ray = |origin: V3, tris: &[[V3; 3]], det_eps| {
+        tris.iter().filter(|t| ray_crosses_triangle(origin, [0.0, 0.0, 1.0], t, det_eps)).count()
+    };
+    for h in [1e-3, 1e-7, 1e-10, 1e-14, 1e-40] {
+        for flip in [false, true] {
+            // A square in the plane z = 1, with the sliver `a b m` along its diagonal.
+            let (a, b, m) = ([-1.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, h, 1.0]);
+            let (low, high) = ([0.0, -1.0, 1.0], [0.0, 1.0, 1.0]);
+            let mut tris = [[b, a, low], [a, b, m], [b, high, m], [high, a, m]];
+            if flip {
+                tris.iter_mut().for_each(|t| t.swap(1, 2));
+            }
+            for det_eps in [1e-9, 1e-12] {
+                for x in [-0.5, 0.0, 0.25] {
+                    for y in [0.0, h * 0.25, h, 2.0 * h, -h] {
+                        let name = format!("h {h} flip {flip} eps {det_eps} at {x}, {y}");
+                        assert_eq!(ray([x, y, 0.0], &tris, det_eps), 1, "{name}");
+                        assert_eq!(ray([x, y, 2.0], &tris, det_eps), 0, "behind: {name}");
+                    }
+                }
+            }
+        }
+    }
+}

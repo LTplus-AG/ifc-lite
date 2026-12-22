@@ -6,7 +6,8 @@
 
 use super::mesh_point;
 use super::NORMALIZE_EPSILON;
-use crate::kernel::arrangement::line_passes_tri;
+use crate::kernel::arrangement::{exact_ray_hits_tri, side_of_edges};
+use crate::kernel::Sign;
 use crate::math::aabb::Aabb3f32;
 use crate::math::v3::{self, V3};
 use crate::{Mesh, Point3, Vector3};
@@ -32,6 +33,20 @@ pub(crate) fn ray_triangle_param(
     det_eps: f64,
     bary_eps: f64,
 ) -> Option<f64> {
+    ray_triangle_hit(origin, dir, a, b, c, det_eps, bary_eps).map(|(t, _)| t)
+}
+
+/// [`ray_triangle_param`] and the smallest barycentric coordinate of the hit.
+#[inline]
+fn ray_triangle_hit(
+    origin: V3,
+    dir: V3,
+    a: V3,
+    b: V3,
+    c: V3,
+    det_eps: f64,
+    bary_eps: f64,
+) -> Option<(f64, f64)> {
     let e1 = v3::sub(b, a);
     let e2 = v3::sub(c, a);
     let pvec = v3::cross(dir, e2);
@@ -50,20 +65,25 @@ pub(crate) fn ray_triangle_param(
     if v < -bary_eps || u + v > 1.0 + bary_eps {
         return None;
     }
-    Some(v3::dot(e2, qvec) * inv_det)
+    Some((v3::dot(e2, qvec) * inv_det, u.min(v).min(1.0 - u - v)))
 }
 
 /// Whether the forward ray crosses `t`, for counting crossings. The slack of
 /// [`ray_triangle_param`] accepts a shared edge from both sides, which counts
 /// one crossing twice, so within the slack of an edge the exact side decides.
 /// [`PARITY_RAY_DIR`] is a decimal fraction, so real coordinates can get there.
+/// Below `det_eps`, a sliver or a face along the ray, the quotients are noise and
+/// the exact test decides alone: its neighbour leaves a shared edge to it.
 pub(crate) fn ray_crosses_triangle(origin: V3, dir: V3, t: &[V3; 3], det_eps: f64) -> bool {
     const EDGE_SLACK: f64 = 1e-9;
-    let hit = |slack| {
-        ray_triangle_param(origin, dir, t[0], t[1], t[2], det_eps, slack).is_some_and(|d| d > 1e-9)
-    };
-    hit(EDGE_SLACK)
-        && (hit(-EDGE_SLACK) || line_passes_tri(origin, v3::add(origin, dir), t))
+    let [a, b, c] = *t;
+    let det = v3::dot(v3::sub(b, a), v3::cross(dir, v3::sub(c, a)));
+    if det.abs() < det_eps {
+        return exact_ray_hits_tri(origin, v3::add(origin, dir), t);
+    }
+    ray_triangle_hit(origin, dir, a, b, c, det_eps, EDGE_SLACK).is_some_and(|(dist, edge)| {
+        dist > 1e-9 && (edge > EDGE_SLACK || side_of_edges(origin, v3::add(origin, dir), t) != Sign::Zero)
+    })
 }
 
 /// Whether the infinite line through `point` along `axis` crosses any

@@ -71,7 +71,7 @@ impl Execution {
         self.run_stages(&HOST_STAGES, mesh, ctx, element_id)
     }
 
-    fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+    pub(super) fn run_stages(&self, stages: &[HostStage], mut mesh: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
         let mut preserved = None;
         let result = 'cut: {
             for stage in stages {

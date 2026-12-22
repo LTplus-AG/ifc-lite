@@ -287,11 +287,14 @@ fn an_undecided_inside_check_leaves_the_former_to_the_stages_14136() {
     assert_eq!(cavities(&host, &[vertical(moved(&former, [0.0, -0.5, 0.0]))], at), 1, "control");
 }
 
-/// Whether the former can be added to `cut` as a cavity.
-fn rejoined(former: &Mesh, cut: Mesh, a_cut_failed: bool) -> bool {
+/// The slab's volume after the winding pass, with the former joined to `cut` as
+/// a cavity. `None` when it is not added.
+fn rejoined(former: &Mesh, cut: Mesh) -> Option<f64> {
     let ctx = ctx_of(vec![mesh_opening(former.clone(), Some(Vector3::z()))]);
     let found = split(&slab(), &ctx, Default::default()).expect("premise: a cavity of the uncut slab");
-    found.cavities.rejoin(cut, true, a_cut_failed).is_some()
+    let mut mesh = found.cavities.rejoin(cut, true)?;
+    crate::mesh_orient::orient_mesh_outward(&mut mesh);
+    Some(crate::mesh_check::signed_volume(&mesh))
 }
 
 /// After the stages have cut the host, the same checks run against the result.
@@ -300,22 +303,26 @@ fn a_cavity_the_cut_result_reaches_is_not_added_to_it_14136() {
     let lines: &[f64] = &[-2.0, -0.5, 0.5, 2.0];
     let with_shaft = || cells([lines, lines, &[-0.4, 0.0]], |[x, y, _]| x != 1 || y != 1);
     let former = |x: f64| block([x, -0.2, -0.3], [x + 0.4, 0.2, -0.1]);
-    assert!(!rejoined(&former(-0.2), with_shaft(), false), "in the shaft");
-    assert!(!rejoined(&former(0.5), with_shaft(), false), "touching the shaft");
-    assert!(rejoined(&former(1.0), with_shaft(), false), "clear of the shaft");
+    assert_eq!(rejoined(&former(-0.2), with_shaft()), None, "in the shaft");
+    assert_eq!(rejoined(&former(0.5), with_shaft()), None, "touching the shaft");
+    let volume = rejoined(&former(1.0), with_shaft()).expect("clear of the shaft");
+    let expected = (4.0 * 4.0 - 1.0) * 0.4 - 0.4 * 0.4 * 0.2;
+    assert!((volume - expected).abs() < 1.0e-5, "volume {volume}, expected {expected}");
+}
 
-    // Without every `step`-th triangle, counted from the far side.
+/// The winding pass knows no cavity of an open shell: it would turn the former
+/// into a solid and add its volume. However small the tear, and whatever left
+/// it, the former goes back to the stages.
+#[test]
+fn no_cavity_is_added_to_an_open_result_14136() {
     let lines: Vec<f64> = (0..=12).map(|i| -2.0 + i as f64 / 3.0).collect();
-    let without = |step: usize| {
-        let mut cut = cells([&lines, &lines, &[-0.4, 0.0]], |_| true);
-        let kept = cut.indices.chunks_exact(3).enumerate().filter(|(i, _)| (i + 1) % step != 0);
-        cut.indices = kept.flat_map(|(_, t)| t).copied().collect();
-        cut
-    };
-    let triangles = without(usize::MAX).triangle_count();
-    assert!(!rejoined(&former(1.0), without(triangles), false), "one triangle missing");
-    assert!(rejoined(&former(1.0), without(triangles), true), "one triangle missing where a cut failed");
-    assert!(!rejoined(&former(1.0), without(8), true), "a torn result");
+    let former = block([1.0, -0.2, -0.3], [1.4, 0.2, -0.1]);
+    let closed = cells([&lines, &lines, &[-0.4, 0.0]], |_| true);
+    let volume = rejoined(&former, closed.clone()).expect("closed");
+    assert!((volume - (6.4 - 0.032)).abs() < 1.0e-5, "volume {volume}");
+    let mut torn = closed;
+    torn.indices.truncate(torn.indices.len() - 3);
+    assert_eq!(rejoined(&former, torn), None, "one triangle missing");
     let (host, former) = undecided();
-    assert!(!rejoined(&former, host, true), "undecided");
+    assert_eq!(rejoined(&former, host), None, "undecided");
 }

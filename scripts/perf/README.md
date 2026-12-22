@@ -12,9 +12,9 @@ bundles left the tree in #9054.
 
 **Shipped: `prism_cut::sealed` takes vertical openings that lie wholly inside
 the host out of the cut and adds their surfaces as cavities.** A
-slab part with 1,564 cast-in void formers was cut one row at a time from a
-host that grew with every row, until the element's incidence budget ended: 269
-of 339 cuts failed with `OperandTooLarge`, and the cuts that did run did most
+slab part with many cast-in void formers was cut one row at a time from a
+host that grew with every row, until the element's incidence budget ended: most
+cuts failed with `OperandTooLarge`, and the few that did run did most
 of the work. A former touches no host face, so its cut result is known without
 traversing the host. The budget is unchanged. The PR has the before/after
 figures.
@@ -28,19 +28,20 @@ Lessons:
   rows overlap in world axes, so classification merged them and every
   box-based separation test refused them. Measure along the solids' own edges.
 - **The placement decides which path runs.** The same part with its survey
-  placement on `IfcSite` is meshed axis-aligned: 1,566 separate rectangular
-  openings, all of them failing, each fallback leaving fragments (106,621
-  triangles instead of 4,372). A part cut out of a model must keep the
-  placement chain, or it measures a different path.
+  placement on `IfcSite` is meshed axis-aligned: every former is a separate
+  rectangular opening, all of them fail, and each fallback leaves fragments. A
+  part cut out of a model must keep the placement chain, or it measures a
+  different path.
 - **A shorter list of openings is a different cut.** The planned 2D cut of the
   shafts is captured for one set of openings. Taking the formers out before it
-  ran lost that plan, and 151 round shafts then went through the exact kernel:
-  58 times the work, and an open slab. The formers now come out only after the
-  planned cuts have accepted or declined the host, and the attempt is dropped
-  when its result is open.
+  ran lost that plan, and the round shafts then went through the exact kernel
+  one by one, for far more work and an open slab. The formers now come out only
+  after the planned cuts have accepted or declined the host, and the attempt is
+  dropped when its result is open.
 - **A cavity needs a closed container.** Boolean operands lose nearly
   collinear cap points that the side faces keep. The open host made the later
-  winding pass turn the cavities outward, which added their volume.
+  winding pass turn the cavities outward, which added their volume. No
+  exception for "only a few seams" is safe: a small tear counts the same.
 
 ## An interval pre-filter cannot certify "on the plane" (#14233)
 

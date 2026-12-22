@@ -81,11 +81,6 @@ impl Execution {
         }
     }
 
-    /// Whether a kernel failure was recorded so far.
-    pub(crate) fn has_failures(&self) -> bool {
-        self.effects.borrow().has_failures()
-    }
-
     fn push(&self, effect: Effect) {
         self.effects.borrow_mut().push(effect);
     }

@@ -77,7 +77,8 @@ function bakeDefinition(doc: EmbeddedDefinition) {
     ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
   const clearance = volumes.length > 0 || entries.length > 0;
   const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  return { clearance, requiresClearance, requiredEnvelopes };
+  const ports = Object.hasOwn(paramRecord(doc.interface) ?? {}, 'ports');
+  return { clearance, requiresClearance, requiredEnvelopes, ports };
 }
 
 function errorMessage(error: unknown): string {
@@ -197,6 +198,8 @@ function* staleOccurrences(
       profile = authored ?? DEFAULT_PROFILE;
       if (bake.error) throw bake.error;
       const { stale: reason, unverified } = compareStamp(stamp, pin.digest, effective, bake.emptyOutput);
+      // A record has ports exactly when its definition declares some.
+      const incomplete = unverified || definition.ports !== Object.hasOwn(stamp, 'ports');
       profileChanged = reason === 'profile';
       if (ambiguous && (profileChanged || projection.inputsHash !== stamp.inputsHash)) {
         throw new CarrierError('profileConflict', path);
@@ -214,7 +217,7 @@ function* staleOccurrences(
       if (!profileChanged && projection.inputsHash === stamp.inputsHash) {
         // Matching stamps do not show that the geometry follows from the inputs. Only an
         // evaluation makes an occurrence current.
-        onParamDiagnostic?.(unverified
+        onParamDiagnostic?.(incomplete
           ? { path, status: 'unverified', code: 'unverified', message: 'Stored bake could not be verified' }
           : { path, status: 'unverified', message: 'Stored bake matches its stamps and was not evaluated' });
         continue;

@@ -6,19 +6,20 @@
  * The viewer is one for the whole server, and it can show a model that a token
  * may not read. A call with that token learns that a viewer is open: not the
  * name of the model, not what is picked in it, and not the address of the page
- * that shows it. Every registered viewer tool is called here, so a new one is
- * covered as soon as it is registered.
+ * that shows it. Nor does it change what the viewer shows. Every registered
+ * viewer tool is called here, so a new one is covered as soon as it is
+ * registered.
  */
 
 import { readFileSync } from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { fullScope, type AuthScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type LoadedModel, type ToolContext } from '../context.js';
 import { loadIfcModelFromBytes } from '../loader.js';
 import { PROTOCOL_VERSION, type JsonRpcMessage } from '../protocol/index.js';
 import { buildDefaultResourceRegistry } from '../resources/index.js';
-import { ViewerManager, type SelectionEvent, type SelectionListener, type ViewerState } from '../viewer-manager.js';
 import { MCPServer } from '../server.js';
+import { ViewerManager, type SelectionEvent, type SelectionListener, type ViewerState } from '../viewer-manager.js';
 import { buildDefaultToolRegistry } from './index.js';
 
 const WALL = '0HiddenWallGlobalId001';
@@ -30,8 +31,10 @@ class OpenViewer extends ViewerManager {
   private pickListeners = new Set<SelectionListener>();
   override isOpen() { return true; }
   override hasConnectedClient() { return true; }
-  override close() {}
-  override async sendCommand() {}
+  /** What the calls did to the viewer. */
+  done: string[] = [];
+  override close() { this.done.push('close'); }
+  override async sendCommand(action: string) { this.done.push(action); }
   override state(): ViewerState {
     return { port: 41237, url: 'http://127.0.0.1:41237/', modelId: this.shown, startedAt: 1, clientCount: 2, selection: PICKED };
   }
@@ -51,6 +54,10 @@ const ARGUMENTS: Record<string, Record<string, unknown>> = {
   viewer_color_by_property: { type: 'IfcWall', pset: 'P', property: 'Q' }, viewer_set_section: { axis: 'z', position: 1 },
   a2ui_viewer_action: { action: 'resetView' },
 };
+/** The tools that act on the viewer itself, whatever model it shows, and what each does to it. */
+const CHANGES = new Map([
+  ['viewer_set_section', 'section'], ['viewer_clear_section', 'clearSection'], ['viewer_color_by_storey', 'colorByStorey'], ['viewer_close', 'close'],
+]);
 const tools = buildDefaultToolRegistry().list().filter((tool) => tool.name.startsWith('viewer_') || tool.name === 'a2ui_viewer_action');
 let viewer: OpenViewer;
 let ctx: ToolContext;
@@ -70,6 +77,8 @@ beforeAll(async () => {
   };
 });
 
+beforeEach(() => { viewer.done = []; });
+
 /** All a call gives back: the result, or the code, message and details of the error. */
 async function answer(name: string, input: Record<string, unknown>, context = ctx): Promise<string> {
   const tool = tools.find((t) => t.name === name)!;
@@ -83,6 +92,7 @@ describe('a viewer on a model the token may not read', () => {
     const takesModel = 'model_id' in ((tool.inputSchema as { properties?: object }).properties ?? {});
     for (const input of takesModel ? [{}, { model_id: null }, { model_id: '' }, { model_id: 'readable' }] : [{}]) {
       const text = await answer(name, input);
+      expect(viewer.done).toEqual([]);
       for (const secret of ['hidden-model', WALL, '41237']) expect(text).not.toContain(secret);
     }
   });
@@ -94,8 +104,10 @@ describe('a viewer on a model the token may not read', () => {
     expect(JSON.parse(await answer('viewer_wait_for_selection', {})).structuredContent).toEqual({ selection: [], timedOut: true });
   });
 
-  it('is open, and no more, in the status', async () => {
-    expect(JSON.parse(await answer('viewer_status', {})).structuredContent).toEqual({ open: true, modelId: null, selection: [] });
+  it('is open, and no more, in the status and to a tool that changes it', async () => {
+    const status = await answer('viewer_status', {});
+    expect(JSON.parse(status).structuredContent).toEqual({ open: true, modelId: null, selection: [] });
+    for (const name of CHANGES.keys()) expect(await answer(name, {})).toBe(status);
     const uri = 'ifc-lite://viewer/status';
     const [contents] = await buildDefaultResourceRegistry().matchProvider(uri)!.read(uri, ctx);
     expect(JSON.parse(contents.text!)).toEqual({ open: true, modelId: null, selection: [] });
@@ -129,8 +141,10 @@ describe('a viewer on a model the token may not read', () => {
     expect(await announced(fullScope())).toBeGreaterThan(1);
   });
 
-  it('is described in full to a token that may read it', async () => {
+  it('is described in full, and changed, for a token that may read it', async () => {
     const full = { ...ctx, scope: fullScope() };
+    for (const name of CHANGES.keys()) await answer(name, {}, full);
+    expect(viewer.done).toEqual([...CHANGES.values()]);
     for (const name of ['viewer_get_selection', 'viewer_describe_selection', 'viewer_wait_for_selection']) expect(await answer(name, {}, full)).toContain(WALL);
     expect(await answer('viewer_status', {}, full)).toContain('41237');
   });

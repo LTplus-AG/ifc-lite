@@ -19,6 +19,16 @@ export function requireViewer(ctx: ToolContext): ViewerManager {
   return ctx.viewer;
 }
 
+/**
+ * What a tool that reports on the viewer or changes what it shows answers when
+ * the viewer shows a model the token may not read: that a viewer is open. The
+ * tool then does nothing. Null when the token may read the model.
+ */
+export function hiddenViewerAnswer(ctx: ToolContext): ReturnType<typeof okResult> | null {
+  if (!viewerShowsHiddenModel(ctx)) return null;
+  return okResult('The viewer is open on a model this token may not read.', { open: true, modelId: null, selection: [] });
+}
+
 type IncludeKey = 'attributes' | 'properties' | 'quantities' | 'classifications' | 'materials';
 const ALL_INCLUDES: readonly IncludeKey[] = ['attributes', 'properties', 'quantities', 'classifications', 'materials'];
 const DEFAULT_INCLUDES: readonly IncludeKey[] = ['attributes', 'classifications', 'materials'];

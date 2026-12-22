@@ -49,7 +49,7 @@ import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowin
 import { styleEntityWithheldWarning } from './step-export-types.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
-import { narrowSplitRelation } from './step-relation-splits.js';
+import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
@@ -78,6 +78,8 @@ export interface OverlayEntitiesContext {
    *  a pure string formatter with no pass dependency, injected here as it is
    *  into `step-source-iteration.ts`. */
   readonly relationshipWithheldWarning: (expressId: number, type: string) => string;
+  /** `StepExporter.propertySetContext`'s allocator, for the relations a split adds (#14583). */
+  readonly allocateExpressId: () => number;
 }
 
 /**
@@ -200,7 +202,8 @@ export function writeOverlayCreatedEntities(
       );
     }
     // Same copy-on-write narrowing as a source relation (#5794).
-    let line: string | null = narrowSplitRelation(pass, entity.expressId, `#${entity.expressId}=${upperType}(${argsText});`);
+    const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
+    let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine);
     if (line === null) continue;
     // Same gap as the source-iteration pass, for an overlay-authored
     // relationship instead of a parsed one (#2398).
@@ -243,7 +246,7 @@ export function writeOverlayCreatedEntities(
       }
     }
     // Converted after the loop: a created style assignment may follow the styled item naming it.
-    (pass.converting ? toConvert : pass.entities).push(line);
+    (pass.converting ? toConvert : pass.entities).push(line, ...splitRelationLines(pass, entity.expressId, wholeLine, ctx.allocateExpressId, isOmittedFromOutput));
     pass.newEntityCount++;
   }
   for (const line of toConvert) pass.styleFlatten?.noteLine(line);

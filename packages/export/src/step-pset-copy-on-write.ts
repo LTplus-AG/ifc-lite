@@ -27,7 +27,7 @@
 import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
-import { splitRelation, type DefinedRelation } from './step-relation-splits.js';
+import { splitGlobalIds, splitRelation, type DefinedRelation } from './step-relation-splits.js';
 import {
   type PropertySetContext,
   entityLineText,
@@ -143,10 +143,15 @@ export class SharedSetDetachments {
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
+    const globalIdOf = (id: number): string | null => {
+      const created = ctx.mutationView?.getNewEntity?.(id)?.attributes[0];
+      return typeof created === 'string' ? created : sourceGlobalIdOf(ctx, id);
+    };
+    const mint = splitGlobalIds(() => Array.from(index.relations.keys(), globalIdOf));
     for (const [relId, detached] of this.byRel) {
       for (const setId of detached.keys()) candidates.add(setId);
       const relation = index.relations.get(relId);
-      const split = relation ? splitRelation(relation, detached, survives) : null;
+      const split = relation ? splitRelation(relation, detached, survives, part => mint(globalIdOf(relId) ?? `#${relId}`, part)) : null;
       if (split) pass.relationSplits.set(relId, split);
       else pass.skipRelationshipIds.add(relId);
     }

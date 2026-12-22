@@ -131,15 +131,15 @@ describe.each(['typed', 'bare'] as const)('#14583 a relation naming several sets
     expect(sets(s, 2)).toEqual(BASE.slice(0, 2));
   });
 
-  it('the untouched sets stay with every element, each named by one relation', async () => {
+  it('the untouched element stays on the relation with all its sets, the edited one leaves', async () => {
     const s = await open(source(spelling));
     s.view.setProperty(1, 'Pset_A', 'Fire', 'EI90');
     const text = await expectSaved(s);
     const relations = [...records(text).values()].filter(body => body.startsWith('IFCRELDEFINESBYPROPERTIES') && /#(12|22|32)\b/.test(body));
-    // The relation keeps its GlobalId with the first set; its Name goes with the split.
+    // The relation keeps its GlobalId and every set; its Name goes with the new one.
     expect(relations.map(body => body.replace(/\('[^']*'/, "('G'"))).toEqual([
-      "IFCRELDEFINESBYPROPERTIES('G',$,'defs',$,(#2),#12)",
-      `IFCRELDEFINESBYPROPERTIES('G',$,'defs',$,(#1,#2),${SPELLINGS[spelling]('#22,#32')})`,
+      `IFCRELDEFINESBYPROPERTIES('G',$,'defs',$,(#2),${SPELLINGS[spelling]('#12,#22,#32')})`,
+      `IFCRELDEFINESBYPROPERTIES('G',$,'defs',$,(#1),${SPELLINGS[spelling]('#22,#32')})`,
     ]);
     expect(relations[0]).toContain('1EEEEEEEEEEEEEEEEEEE40');
   });

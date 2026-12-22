@@ -14,10 +14,12 @@ use super::primitives::SymbolicPolyline;
 use super::transform::{compose_transforms, is_refused, push_finite_point, Transform2D};
 
 /// Tessellate an `IfcTrimmedCurve` whose `BasisCurve` is an `IfcCircle`.
-/// Honours `PLANEANGLEUNIT` scaling, `SenseAgreement`, and wrap-around so
-/// the 2D arc matches the 3D arc on the same curve. Angles are measured in
-/// the circle's own placement basis, and both `IfcTrimmingSelect` forms
-/// (parameter and Cartesian point) are accepted — see [`resolve_trim`].
+/// Honours `PLANEANGLEUNIT` scaling, `SenseAgreement`, and the wrap across the
+/// 0/360 degree seam as the 3D arc does. For trims about a whole turn or more
+/// apart the 2D and the 3D arc can differ: the mesh samplers do not use the
+/// recovery rule of [`sweep_end`]. Angles are measured in the circle's own
+/// placement basis, and both `IfcTrimmingSelect` forms (parameter and Cartesian
+/// point) are accepted — see [`resolve_trim`].
 ///
 /// Near-collinear arcs collapse to a straight segment. The test is purely
 /// RELATIVE (sagitta vs chord): a big circle is not by itself a straight
@@ -183,11 +185,13 @@ fn chord_is_monotone(circle: &Conic, start: f64, end: f64, dx: f64, dy: f64) -> 
 /// The end angle of the arc from `start` toward the trim angle `end`, swept
 /// counter-clockwise when `sense` holds and clockwise otherwise.
 ///
-/// Trims within one turn of each other need at most one seam wrap. Trims
-/// further apart are reduced modulo a turn: a circle's parameter is periodic,
-/// so 450 degrees is the point at 90. Distinct trims on the same angle
-/// (`0..TAU` with either sense) are one full turn; equal trims stay a
-/// stationary point.
+/// Trims within one turn of each other need at most one seam wrap. IFC gives no
+/// exact reading of trims further apart. What happens to them here is a recovery
+/// rule, not a specified meaning: whole turns are dropped and the remainder along
+/// the sense is drawn, so `0..450` degrees is the quarter arc to 90 when `sense`
+/// holds and the arc of 270 degrees when not. Distinct trims on the same angle
+/// (`0..TAU` with either sense) are one full turn; equal trims stay a stationary
+/// point.
 ///
 /// An authored parameter carries the file's degree factor, often rounded, so
 /// `0..360` lands just short of the turn (`0.0174532925199`) or just past it
@@ -195,11 +199,12 @@ fn chord_is_monotone(circle: &Conic, start: f64, end: f64, dx: f64, dy: f64) -> 
 /// such parameters. Angles measured from points get no slack at the short end:
 /// two near-coincident points either side of the +-PI seam bound a short arc.
 ///
-/// Parameters that span a turn or more along the sense and end barely past it
-/// are a full turn too: `0..6.2832`, `0..360` under a factor of `0.0175`, or an
-/// authored `0..362` in degrees. Up to 0.1 radians past the turn read so. The
-/// rounding of a factor adds up with each turn, so from the sixth turn the
-/// allowance grows, up to ten turns.
+/// The recovery rule has one exception to the remainder. Parameters that span a
+/// turn or more along the sense and end barely past it are a full turn:
+/// `0..6.2832`, `0..360` under a factor of `0.0175`, or an authored `0..362` in
+/// degrees. Up to 0.1 radians past the turn read so. The rounding of a factor
+/// adds up with each turn, so from the sixth turn the allowance grows, up to ten
+/// turns.
 fn sweep_end(start: f64, end: f64, sense: bool, parametric: bool) -> f64 {
     use std::f64::consts::{PI, TAU};
     /// 360 degrees at a factor of six significant digits is 3e-6 off.

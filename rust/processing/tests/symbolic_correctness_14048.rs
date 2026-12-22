@@ -147,8 +147,9 @@ fn full_turns_survive_a_rounded_degree_factor() {
 /// `0..361` reads the same. The allowance is 0.1 radians past one or two turns
 /// and 0.2 past ten: the rows from `6.383085307` to `63.031953072` end 0.0001
 /// inside or outside it.
-/// Controls: 450, 810 and 28890 degrees (80 turns and a quarter) are the arc to
-/// 90, and 359.5 to 0.5 is an arc of one degree.
+/// Controls: past the allowance the recovery rule keeps the remainder. 366
+/// degrees is an arc of 6, and 450, 810 and 28890 degrees (80 turns and a
+/// quarter) are the arc to 90. 359.5 to 0.5 is an arc of one degree.
 #[test]
 fn full_turns_survive_rounded_trims() {
     const RADIANS: &str = "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n";
@@ -194,6 +195,7 @@ fn full_turns_survive_rounded_trims() {
         (Some("0.0175"), "360.", "-360.", ".F.", whole),
         (degree, "0.", "720.", ".T.", whole),
         (degree, "0.", "361.", ".T.", whole),
+        (degree, "0.", "366.", ".T.", short),
         (degree, "0.", "450.", ".T.", [true, true, false, false]),
         (degree, "0.", "810.", ".T.", [true, true, false, false]),
         (degree, "0.", "28890.", ".T.", [true, true, false, false]),
@@ -225,9 +227,11 @@ fn near_coincident_points_across_the_seam_stay_a_short_arc() {
 }
 
 /// Trims more than one turn apart: a single seam wrap left the sweep running
-/// against its sense, drawing the quarter arc on the wrong side. 0 -> -450
-/// degrees with `.T.` is the 270 degree arc counter-clockwise, and 0 -> 450
-/// degrees with `.F.` the 270 degree arc clockwise; both pass through (-2, 0).
+/// against its sense, drawing the quarter arc on the wrong side. IFC gives no
+/// exact reading of such trims. The recovery rule draws the remainder along the
+/// sense: 0 -> -450 degrees with `.T.` is the 270 degree arc counter-clockwise,
+/// and 0 -> 450 degrees with `.F.` the 270 degree arc clockwise; both pass
+/// through (-2, 0).
 #[test]
 fn trims_more_than_a_turn_apart_keep_their_sense() {
     for (end, sense) in [(-7.853981633974483_f64, ".T."), (7.853981633974483, ".F.")] {
@@ -262,10 +266,10 @@ fn trims_more_than_a_turn_apart_keep_their_sense() {
     }
 }
 
-/// A trim past one turn in the direction of the sense is the arc to that angle,
-/// not the whole circle: 0 -> 450 degrees with `.T.` is the 90 degree arc
-/// counter-clockwise, and 0 -> -450 degrees with `.F.` the 90 degree arc
-/// clockwise. Neither reaches (-2, 0).
+/// The same recovery rule for a trim past one turn in the direction of the
+/// sense: the remainder is drawn, not the whole circle. 0 -> 450 degrees with
+/// `.T.` is the 90 degree arc counter-clockwise, and 0 -> -450 degrees with
+/// `.F.` the 90 degree arc clockwise. Neither reaches (-2, 0).
 #[test]
 fn a_trim_past_one_turn_is_the_arc_to_that_angle() {
     for (end, sense, end_y) in [

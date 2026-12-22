@@ -77,7 +77,7 @@ export function buildGeometryCacheKey(
 /**
  * Options discriminator for OPFS Tier-A/Tier-B cache lookups; bumps with format or geometry output revisions.
  * `y1` counts the 2D symbols: snapshots are the one persisted entry that holds them. Raise it when the symbols of a
- * file change and its geometry does not. 1: indexed arcs, full-turn trims and text colours (#14048).
+ * file change and its geometry does not. 1: indexed arcs, full-turn trims and text colours (#14498).
  */
 export function buildOpfsOptionsKey(opts: {
   mergeLayers: boolean;

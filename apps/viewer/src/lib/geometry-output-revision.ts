@@ -27,7 +27,9 @@
 // assigned only to a type in sharded loads (#14048) and the other geometry fixes released
 // with them changed meshes that revision-6 entries still hold. The tile store for very
 // large files checks this revision in its manifest.
-// 8: opening cuts (#14113, #14125, #14164, #14232, #14471), extrusions (#14107), advanced
-// faces and B-splines (#14118, #14339, #14341), mesh cleanup (#14122), colours, coordinate
-// limits and openings related twice to one host (#14048).
+// 8: openings (#14113, #14125, #14164, #14232, #14451, #14454, #14471, #14496), solid cuts
+// (#14328, #14450, #14453, #14473, #14475, #14476), swept solids (#14107, #14452), advanced
+// faces and B-splines (#14118, #14137, #14225, #14339, #14341), mesh cleanup (#14122),
+// elements far from the origin (#14474, #14492), faces between material layers, colours and
+// coordinate limits (#14048).
 export const GEOMETRY_OUTPUT_REVISION = 8;

@@ -100,9 +100,10 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// (none/solid/hatch); v7 entries have no `style` and read back as outlines.
 /// v9 with #13749: space/zone mesh `properties` bounded ranges and references.
 /// v10 with #14116, #14195, #14198 and the fixes released with them: meshes, grid axes (#14117).
-/// v11: opening cuts (#14113, #14125, #14164, #14232, #14471), extrusions (#14107), advanced faces
-/// and B-splines (#14118, #14339, #14341), mesh cleanup (#14122), failure counts (#14192, #14193),
-/// symbols, colours, coordinate limits and openings related twice (#14048).
+/// v11: openings (#14113, #14125, #14164, #14232, #14451, #14454, #14471, #14496), solid cuts (#14328,
+/// #14450, #14453, #14473, #14475, #14476), swept solids (#14107, #14452), faces and B-splines
+/// (#14118, #14137, #14225, #14339, #14341), mesh cleanup (#14122), far elements (#14474, #14492),
+/// failure counts (#14495), symbols (#14498), layer faces, colours and coordinate limits (#14048).
 /// Bump again on any change to what `ParseResponse` means on the wire.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
     format!("{cache_key}-json-v11")
@@ -241,9 +242,9 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// the reader (`get_data_model`): three separate literals could disagree, and a
 /// reader looking up a key nobody writes answers `202` forever.
 ///
-/// Advance this version when a cached table would preserve obsolete values. v12: a typed value
-/// that is not a property set definition set names no set (#14227). v11: association,
-/// property and quantity table fixes (#14106), spatial child lists without duplicates (#14060).
+/// Advance this version when a cached table would preserve obsolete values. v12: a precaution,
+/// raised with the other keys; no table is known to change. v11: association, property and
+/// quantity table fixes (#14106, #14227), spatial child lists without duplicates (#14060).
 /// v10: direct materials, tapered profile ends. v9: storeys of elements in spaces (#11468).
 /// The entities variant (#6034) is a separate namespace. The full and rooted
 /// entries share a version and neither can answer for the other:

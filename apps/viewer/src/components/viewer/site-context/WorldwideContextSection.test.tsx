@@ -339,7 +339,7 @@ test('a long list of issues is cut after ten, and says how many are left', async
 // ---- The project is moved ---------------------------------------------------
 
 test('moving the project after a load takes the surroundings away, and they can be loaded again', async () => {
-  const { root, loader } = await openReady(await projectAt(TOKYO));
+  const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);
   assert.equal(state().siteContextModels.size, 2);
 

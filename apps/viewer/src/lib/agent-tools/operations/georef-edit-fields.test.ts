@@ -9,6 +9,7 @@ import { useViewerStore } from '@/store';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { model, seed, viewerHost } from '@/test/agent-tools-fixture';
 import { georefCheckFixture } from '@/test/georef-check-fixture';
+import { model as ifcModel, parse } from '@/test/georef-roundtrip-fixture';
 import { operationArtifacts } from './artifacts';
 import { placementOperations } from './authoring-placement';
 import type { OperationExecutionContext } from './contract';
@@ -117,4 +118,27 @@ test('#13379: georeference.edit writes every field of a batch and refuses a stal
   assert.equal(useViewerStore.getState().georefMutations, georefMutations);
   assert.equal(useViewerStore.getState().undoStacks, undoStacks);
   assert.deepEqual(current(), after);
+});
+
+test('georeference.edit refuses a CRS edit on an IfcGeographicCRS, which no export could write, and still moves the position', async t => {
+  const initial = useViewerStore.getState();
+  t.after(() => useViewerStore.setState(initial));
+  const store = await parse(ifcModel({ schema: 'IFC4X3_ADD2', georef: `#70=IFCGEOGRAPHICCRS('EPSG:4326','WGS 84','WGS84',$,$,$);
+#72=IFCMAPCONVERSION(#20,#70,8.54,47.37,400.,1.,0.,1.);` }));
+  seed([model('m', store)]);
+  useViewerStore.setState({ georefMutations: new Map() });
+  const host = viewerHost();
+  const target = host.models().find(candidate => candidate.id === 'm');
+  assert.ok(target);
+  const commit = <T,>(write: () => T): T => write();
+  const context: OperationExecutionContext = {
+    host, model: { ...target, store }, commit, commitAsync: async write => write(), ownGeometry: async work => work(),
+    retain: () => {}, artifacts: operationArtifacts(host, commit), canEdit: () => true,
+  };
+  await assert.rejects(georefEditOp.execute({ entity: 'projectedCRS', fields: [
+    { field: 'verticalDatum', value: 'EPSG:5728', oldValue: null },
+  ] }, context), /IfcGeographicCRS/);
+  assert.equal(useViewerStore.getState().georefMutations.size, 0);
+  await georefEditOp.execute({ entity: 'mapConversion', fields: [{ field: 'eastings', value: 8.55, oldValue: 8.54 }] }, context);
+  assert.deepEqual(useViewerStore.getState().georefMutations.get('m'), { mapConversion: { eastings: 8.55 } });
 });

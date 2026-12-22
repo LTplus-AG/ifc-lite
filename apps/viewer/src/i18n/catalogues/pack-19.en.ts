@@ -114,6 +114,7 @@ export const pack19En = {
   'properties.georef.unsupportedSchemaNotice': 'Georeferencing editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.',
   'properties.georef.showFullWellKnownText': 'Show full WKT definition',
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenced by an IFC4X3 IfcRigidOperation or IfcWellKnownText CRS definition. This view is read-only.',
+  'properties.georef.geographicCrsReadOnly': 'This model is placed on an IfcGeographicCRS (longitude and latitude). Changes to its coordinate system or height reference cannot be saved in the IFC file. The position can still be edited.',
   'properties.georef.noProjectedCrs': 'No projected CRS',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'This model is georeferenced twice. IFClite corrected it.',

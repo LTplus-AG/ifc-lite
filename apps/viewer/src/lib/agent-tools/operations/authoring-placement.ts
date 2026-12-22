@@ -63,10 +63,11 @@ export const placementOperations = [
     const model = useViewerStore.getState().models.get(c.model.id); return out(getEffectiveGeoreference(c.model.store, model?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id)));
   }),
   schemaOperation<GeorefEditInput>(meta('georeference.edit', 'Set a validated native georeferencing field batch as one native history operation. Exact current expected values are required. Existing field casing follows the georeference API.', true), georefEditSchema, parseGeorefEditInput, async (i, c) => {
-    const [{ getEffectiveGeoreference, supportsStandardGeoreferencing }, { isReadOnlyCoordinateOperation }] = await Promise.all([import('@/lib/geo/effective-georef'), import('@/components/viewer/properties/georef-notices')]); assertToolActive(c);
+    const [{ getEffectiveGeoreference, supportsStandardGeoreferencing }, { isGeographicCrsRecord, isReadOnlyCoordinateOperation }] = await Promise.all([import('@/lib/geo/effective-georef'), import('@/components/viewer/properties/georef-notices')]); assertToolActive(c);
     const effective = getEffectiveGeoreference(c.model.store, useViewerStore.getState().models.get(c.model.id)?.geometryResult?.coordinateInfo, useViewerStore.getState().georefMutations.get(c.model.id));
     // Read-only by the file's own reading, as the panel judges it: the merged one drops `operation` once edited.
     if (!supportsStandardGeoreferencing(c.model.store.schemaVersion, effective) || isReadOnlyCoordinateOperation(extractGeoreferencingOnDemand(c.model.store))) throw unavailable('The native panel treats this coordinate operation or schema as read-only.');
+    if (i.entity === 'projectedCRS' && isGeographicCrsRecord(extractGeoreferencingOnDemand(c.model.store))) throw unavailable('The model is placed on an IfcGeographicCRS, whose fields and height reference cannot be saved. Its map conversion can be edited.');
     const refusal = checkGeorefEditFields(i, effective);
     if (refusal?.kind === 'invalid') throw invalidInput('invalid-value', refusal.message);
     if (refusal?.kind === 'stale') throw stale(refusal.message);

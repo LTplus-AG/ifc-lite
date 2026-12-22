@@ -38,7 +38,7 @@ import { reloadModelsForAlignment } from './georef-realign';
 import { useIfc } from '@/hooks/useIfc';
 import { resolveInstancedExportGate } from '@/utils/instancedExport';
 import { useTranslation } from '@/i18n';
-import { GeorefReadOnlyNotices, isReadOnlyCoordinateOperation } from './georef-notices';
+import { GeorefReadOnlyNotices, isGeographicCrsRecord, isReadOnlyCoordinateOperation } from './georef-notices';
 import { WorldViewSettings } from './world-view-settings';
 import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
@@ -270,6 +270,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const hasData = mergedCRS || mergedConversion;
   const editable = enableEditing && !!modelId && canUseStandardGeoreferencing && !isReadOnlyCoordinateOperation(georef);
+  const crsEditable = editable && !isGeographicCrsRecord(georef);
   const canConfirmVerticalDatum = !!mergedCRS && editable && !!modelId && isVerticalDatumTarget(modelId, siteContextModels);
   const handleConfirmVerticalDatum = canConfirmVerticalDatum
     ? (verticalCrs: string) => { declareVerticalDatum(modelId, t, verticalCrs, mergedCRS.verticalDatum); }
@@ -305,7 +306,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           <span className="text-xs font-mono text-muted-foreground truncate">{mergedCRS.description}</span>
         )}
         {mergedCRS?.name && <><PrecisionGridBadge crsName={mergedCRS.name} /><CrsAssumedBadge crsName={mergedCRS.name} /></>}
-        {editable && (
+        {crsEditable && (
           <EpsgLookupDialog onSelect={handleEpsgSelect}>
             <PlainButton className={`relative ml-auto flex shrink-0 items-center gap-1 text-xs ${TEXT_LINK_CLASS} after:absolute after:inset-x-0 after:-top-1.5 after:-bottom-1.5 after:content-['']`}>
               <Search className="h-2.5 w-2.5" />
@@ -346,7 +347,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           mergedCRS={mergedCRS}
           open={crsOpen}
           onToggle={() => setCrsOpen(!crsOpen)}
-          editable={editable}
+          editable={crsEditable}
           isMutated={isMutated}
           onSave={handleSave}
         />

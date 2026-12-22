@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ProjectedCRS } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, type ProjectedCRS } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast';
 import type { useTranslation } from '@/i18n';
 import { posthog } from '@/lib/analytics';
@@ -10,6 +10,7 @@ import { useViewerStore } from '@/store';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import type { EpsgResult } from './epsg-lookup-results';
+import { isGeographicCrsRecord } from './georef-notices';
 
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
@@ -47,6 +48,11 @@ export function saveGeorefField(
   value: string | number,
   oldValue: string | number | undefined,
 ): boolean {
+  const dataStore = useViewerStore.getState().models.get(modelId)?.ifcDataStore;
+  if (entity === "projectedCRS" && dataStore && isGeographicCrsRecord(extractGeoreferencingOnDemand(dataStore))) {
+    toast.error(t('properties.georef.geographicCrsReadOnly'));
+    return false;
+  }
   if (!beginGeorefEdit(modelId, t)) return false;
   const setGeorefField = useViewerStore.getState().setGeorefField;
   if (!setGeorefField) return false;

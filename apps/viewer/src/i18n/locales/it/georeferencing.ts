@@ -47,6 +47,7 @@ export const georeferencingIt = {
   'properties.georef.unsupportedSchemaNotice': 'La modifica della georeferenziazione richiede IFC4 o successivo. IFC2X3 non supporta IfcProjectedCRS né IfcMapConversion.',
   'properties.georef.showFullWellKnownText': 'Mostra la definizione WKT completa',
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenziato da una definizione CRS IfcRigidOperation o IfcWellKnownText di IFC4X3. Questa vista è di sola lettura.',
+  'properties.georef.geographicCrsReadOnly': 'Questo modello è collocato su un IfcGeographicCRS (longitudine e latitudine). Le modifiche al CRS o al riferimento altimetrico non possono essere salvate nel file IFC. La posizione resta modificabile.',
   'properties.georef.noProjectedCrs': 'Nessun CRS proiettato',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'Questo modello è georeferenziato due volte. IFClite lo ha corretto.',

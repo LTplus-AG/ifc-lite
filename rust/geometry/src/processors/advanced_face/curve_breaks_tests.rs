@@ -7,8 +7,8 @@
 //! may be chorded away silently. Both found in review of #14137 (the
 //! #14115 B-spline profile work), whose profiles share this sampler.
 
-use super::super::curves::sample_bspline_curve_polyline;
-use super::{bend_test, nearest_log2, span_depths, with_knot_breaks};
+use super::super::curves::{sample_bspline_curve_polyline, sample_bspline_edge_curve};
+use super::{bend_test, chord_distance, nearest_log2, span_depths, with_knot_breaks};
 use crate::{Point3, TessellationQuality};
 use ifc_lite_core::EntityDecoder;
 
@@ -328,4 +328,87 @@ fn a_non_finite_knot_refuses_the_curve() {
     let mut decoder = EntityDecoder::new(content);
     let curve = decoder.decode_by_id(10).expect("the curve decodes");
     assert!(sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).is_err());
+}
+
+/// A smooth wave of `spans` cubic Bezier spans, each from crest to trough
+/// (y = 1 to -1 over one unit of x), with the point of span `i` at `u`.
+fn wave(spans: usize) -> (String, impl Fn(usize, f64) -> Point3<f64>) {
+    let sign = |i: usize| if i % 2 == 0 { 1.0 } else { -1.0 };
+    let mut points = vec![(0.0, 1.0)];
+    for i in 0..spans {
+        let (x, y) = (i as f64, sign(i));
+        points.extend([(x + 0.5, y), (x + 0.5, -y), (x + 1.0, -y)]);
+    }
+    let records: String =
+        points.iter().enumerate().map(|(i, (x, y))| format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?},0.));\n", i + 100)).collect();
+    let refs: Vec<_> = (0..points.len()).map(|i| format!("#{}", i + 100)).collect();
+    let knots: Vec<_> = (0..=spans).map(|i| format!("{i}.")).collect();
+    let mults: Vec<_> = (0..=spans).map(|i| if i == 0 || i == spans { "4" } else { "3" }).collect();
+    let content = format!(
+        "{records}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n",
+        refs.join(","),
+        mults.join(","),
+        knots.join(",")
+    );
+    let at = move |i: usize, u: f64| {
+        let v = 1.0 - u;
+        let (b0, b1, b2, b3) = (v * v * v, 3.0 * v * v * u, 3.0 * v * u * u, u * u * u);
+        Point3::new(i as f64 + 0.5 * (b1 + b2) + b3, sign(i) * (b0 + b1 - b2 - b3), 0.0)
+    };
+    (content, at)
+}
+
+#[test]
+fn a_wave_keeps_its_curvature_between_crest_and_trough() {
+    // Each span's middle is an inflection on the chord from crest to trough,
+    // so a middle probe alone took the span for straight and drew a zigzag,
+    // 0.129 off. 16 spans did so on the plain grid too, without a knot break.
+    for (quality, counts, within) in [
+        (TessellationQuality::Medium, &[3, 9, 12, 16, 17, 20, 22, 24][..], 0.065),
+        (TessellationQuality::High, &[17, 20, 24][..], 0.025),
+    ] {
+        for &spans in counts {
+            let (content, at) = wave(spans);
+            let mut decoder = EntityDecoder::new(&content);
+            let curve = decoder.decode_by_id(10).expect("the curve decodes");
+            let (first, last) = (at(0, 0.0), at(spans - 1, 1.0));
+            let mut edge = |start: Point3<f64>, end: Point3<f64>, forward: bool| {
+                let mut points = sample_bspline_edge_curve(&curve, &start, forward, &mut decoder, quality).expect("the curve reads");
+                points.push(end);
+                points
+            };
+            let forward = edge(first, last, true);
+            let mut reversed = edge(last, first, false);
+            reversed.reverse();
+            assert_eq!(forward, reversed, "{quality:?}, {spans} spans: both directions share their points");
+            let worst = (0..spans)
+                .flat_map(|i| (0..=32).map(move |j| (i, j as f64 / 32.0)))
+                .map(|(i, u)| {
+                    let p = at(i, u);
+                    forward.windows(2).map(|w| chord_distance(&p, &w[0], &w[1])).fold(f64::INFINITY, f64::min)
+                })
+                .fold(0.0, f64::max);
+            assert!(worst < within, "{quality:?}, {spans} spans, {} points: {worst} off the wave", forward.len());
+        }
+    }
+}
+
+#[test]
+fn a_grid_sample_in_a_sliver_of_a_knot_span_does_not_land_on_the_origin() {
+    // Degree 1 on y = 10. The uniform grid puts a sample on the knot 5e-10,
+    // whose span to 5.5e-10 is below the evaluator's zero denominator.
+    let content = "#1=IFCCARTESIANPOINT((0.,10.,0.));\n#2=IFCCARTESIANPOINT((1.,10.,0.));\n\
+#3=IFCCARTESIANPOINT((2.,10.,0.));\n#4=IFCCARTESIANPOINT((3.,10.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(0.,5.E-10,5.5E-10,1.E-9),.UNSPECIFIED.);\n";
+    let points = sample(content);
+    assert!(points.len() > 2 && points.iter().all(|p| (p.y - 10.0).abs() < 1e-9), "a sample left the line: {points:?}");
+}
+
+#[test]
+fn a_corner_takes_the_nearest_slot_of_an_uneven_grid() {
+    // A grid that lost the samples below 0.5 still gives the corner 0.52 its
+    // nearest slot, not the one an even spacing would put there.
+    let grid = [0.0, 0.5, 0.625, 0.75, 0.875, 1.0];
+    let knots = [0.0, 0.0, 0.52, 1.0, 1.0];
+    assert_eq!(with_knot_breaks(&grid, &knots, 1, 128, at_knots(&knots)), vec![0.0, 0.52, 0.625, 0.75, 0.875, 1.0]);
 }

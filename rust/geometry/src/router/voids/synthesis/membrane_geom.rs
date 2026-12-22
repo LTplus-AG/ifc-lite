@@ -194,6 +194,14 @@ impl Seams<'_> {
             .is_some_and(|o| o.ahead(s, at).is_some_and(|ahead| self.glued(ahead)) && inside(o, at))
     }
 
+    /// As [`Seams::covers`], for a sample `o` does not cover: `s` is at most
+    /// `reach` (no more than `tol`) outside one of its edges.
+    pub(super) fn nearly_covers(&self, o: usize, s: [f64; 3], at: [f64; 2], reach: f64) -> bool {
+        self.faces[o].as_ref().is_some_and(|o| {
+            o.ahead(s, at).is_some_and(|ahead| self.glued(ahead)) && beside(o, at, reach)
+        })
+    }
+
     /// Whether `s` (lateral `at`) is on the plane of cap `o` and inside it.
     pub(super) fn holds(&self, o: usize, s: [f64; 3], at: [f64; 2]) -> bool {
         self.faces[o]
@@ -204,10 +212,9 @@ impl Seams<'_> {
     /// As [`Seams::holds`], or at most `reach` (no more than `tol`) outside
     /// one of the cap's edges.
     pub(super) fn nearly_holds(&self, o: usize, s: [f64; 3], at: [f64; 2], reach: f64) -> bool {
-        self.faces[o].as_ref().is_some_and(|o| {
-            let gap = |e: usize| segment_gap(o.lateral[e], o.lateral[(e + 1) % 3], at);
-            o.on_plane(s, at, self.tol) && (inside(o, at) || (0..3).any(|e| gap(e) <= reach))
-        })
+        self.faces[o]
+            .as_ref()
+            .is_some_and(|o| o.on_plane(s, at, self.tol) && (inside(o, at) || beside(o, at, reach)))
     }
 }
 
@@ -262,17 +269,18 @@ const LATERAL_INSET_MAX: f64 = 1.0e-3;
 /// a fraction of the largest coordinate: at least eight f32 steps. Unit: dimensionless.
 const ROUNDING_REL: f64 = 8.0 * f32::EPSILON as f64;
 
-/// How far two glued solids may overlap at any distance from the origin.
-/// Below the smallest bucket cell. Unit: model units (m).
+/// The same near the origin, where f32 steps are finer than the digits a file
+/// writes: outlines written with four decimals. Below the smallest bucket
+/// cell. Unit: model units (m).
 const ROUNDING_MIN: f64 = 1.0e-4;
 
 /// [`ROUNDING_REL`] at the largest coordinate of a cutter's `positions`, at
-/// most a bucket cell.
+/// least [`ROUNDING_MIN`] and at most a bucket cell.
 fn rounding_slack(positions: &[f32], cell: f64) -> f64 {
     let far = positions
         .iter()
         .fold(0.0_f32, |a, x| if x.abs() > a { x.abs() } else { a });
-    cell.min(far as f64 * ROUNDING_REL)
+    cell.min(ROUNDING_MIN.max(far as f64 * ROUNDING_REL))
 }
 
 /// How far in a triangle's corners are sampled; its edges are probed twice
@@ -324,6 +332,12 @@ fn segment_gap(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
     let (d, q) = (v2::sub(b, a), v2::sub(p, a));
     let t = (v2::dot(q, d) / v2::dot(d, d)).clamp(0.0, 1.0);
     v2::norm(v2::sub(q, v2::scale(d, t)))
+}
+
+/// Whether `p` is at most `reach` from an edge of the cap's lateral triangle.
+fn beside(c: &CapFace, p: [f64; 2], reach: f64) -> bool {
+    let t = &c.lateral;
+    (0..3).any(|e| segment_gap(t[e], t[(e + 1) % 3], p) <= reach)
 }
 
 /// Whether `p` lies in the cap's lateral triangle, edges included (a sample on

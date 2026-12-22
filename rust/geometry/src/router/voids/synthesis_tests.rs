@@ -809,10 +809,9 @@ fn remove_internal_membrane_removes_a_seam_one_f32_step_apart() {
 
 /// A single sheared solid thinner than a bucket cell: a 1 m wide rectangle in a
 /// tilted plane, extruded a few millimetres straight up. Its two end caps lie
-/// that close together, have one outline and
-/// face apart, as a glued seam's two caps do, and all four triangles were
-/// removed. What tells them apart is that the solid lies between them, whichever
-/// way its triangles are wound.
+/// that close together, have one outline and face apart, as a glued seam's two
+/// caps do, and all four triangles were removed. What tells them apart is that
+/// the solid lies between them, whichever way its triangles are wound.
 #[test]
 fn remove_internal_membrane_keeps_the_end_caps_of_a_thin_sheared_solid() {
     let n = Vector3::new(0.0, 0.0, 1.0);
@@ -875,6 +874,114 @@ fn remove_internal_membrane_allows_a_gap_but_not_an_overlap() {
                 "upper solid from z = {upper}"
             );
         }
+    }
+}
+
+/// Seam triangles that [`GeometryRouter::remove_internal_membrane`] leaves, of
+/// how many, when a prism over `upper` stands on one over `lower` at z = 0.
+fn seam_left(lower: &[(f64, f64)], upper: &[(f64, f64)], half: f64, fan: bool) -> (usize, usize) {
+    let mut cutter = prism(lower, -half, 0.0, [false, fan]);
+    cutter.merge(&prism(upper, 0.0, half, [false, false]));
+    let out = GeometryRouter::remove_internal_membrane(&cutter, Vector3::new(0.0, 0.0, 1.0));
+    (caps_at(&out, 0.0), caps_at(&cutter, 0.0))
+}
+
+/// A regular `n`-gon of radius `r` centred at `(c, c)`.
+fn ring(c: f64, r: f64, n: usize) -> Vec<(f64, f64)> {
+    let angle = |i: usize| std::f64::consts::TAU * i as f64 / n as f64;
+    (0..n)
+        .map(|i| (c + r * angle(i).cos(), c + r * angle(i).sin()))
+        .collect()
+}
+
+/// `outline` with each coordinate one f32 step down, kept or one step up, in a
+/// fixed pattern. Takes positive coordinates.
+fn one_step_apart(outline: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let step = |x: f64, by: usize| f32::from_bits((x as f32).to_bits() + by as u32 - 1) as f64;
+    let moved = |(i, &(x, y)): (usize, &(f64, f64))| (step(x, (i + 2) % 3), step(y, (2 * i) % 3));
+    outline.iter().enumerate().map(moved).collect()
+}
+
+/// Near the origin, f32 steps are finer than the digits a file writes. A round
+/// opening against the same circle written with 5 or 4 decimals, and a
+/// rectangle against one up to 0.1 mm larger on every side, kept the seam in
+/// whole or in part.
+#[test]
+fn remove_internal_membrane_removes_a_seam_written_with_fewer_digits() {
+    let mut kept = Vec::new();
+    for (r, digits) in [(0.05, 1.0e5), (0.05, 1.0e4), (0.15, 1.0e5), (0.15, 1.0e4)] {
+        for c in [0.0, 1.3, 20.0] {
+            let written: Vec<(f64, f64)> = ring(0.0, r, 36)
+                .iter()
+                .map(|p| {
+                    (
+                        c + (p.0 * digits).round() / digits,
+                        c + (p.1 * digits).round() / digits,
+                    )
+                })
+                .collect();
+            let (left, seam) = seam_left(&ring(c, r, 36), &written, 0.2, false);
+            assert_eq!(seam, 68, "premise: 34 cap triangles per prism at z = 0");
+            if left != 0 {
+                kept.push(format!("radius {r}, 1/{digits} at {c}: {left} of {seam}"));
+            }
+        }
+    }
+    for c in [0.0, 137.0, 900.0] {
+        for e in [2.0e-5, 5.0e-5, 1.0e-4] {
+            let rectangle = |e: f64| {
+                [(-e, -e), (1.0 + e, -e), (1.0 + e, 1.2 + e), (-e, 1.2 + e)]
+                    .map(|(x, y)| (c + x, c + y))
+            };
+            let (left, seam) = seam_left(&rectangle(0.0), &rectangle(e), 0.2, false);
+            if left != 0 {
+                kept.push(format!("rectangle {e} larger at {c}: {left} of {seam}"));
+            }
+        }
+    }
+    assert!(kept.is_empty(), "seam triangles left: {kept:#?}");
+}
+
+/// Two outlines one f32 step apart, hundreds of metres from the origin. The
+/// corner sample of a thin triangle lies closer to the outline than that step
+/// moves it, so it missed the opposite cap, and the seam stayed in whole or in
+/// part.
+#[test]
+fn remove_internal_membrane_removes_a_seam_one_f32_step_apart_far_out() {
+    let (s, k) = 0.3_f64.sin_cos();
+    let turned = |c: f64| -> Vec<(f64, f64)> {
+        [(-3.0, -0.15), (3.0, -0.15), (3.0, 0.15), (-3.0, 0.15)]
+            .map(|(x, y)| (c + x * k - y * s, c + x * s + y * k))
+            .to_vec()
+    };
+    let mut kept = Vec::new();
+    for c in [137.0, 400.0, 900.0] {
+        for (name, outline) in [
+            ("36-gon, radius 0.5", ring(c, 0.5, 36)),
+            ("36-gon, radius 0.05", ring(c, 0.05, 36)),
+            ("6 x 0.3 rectangle", turned(c)),
+        ] {
+            for fan in [false, true] {
+                let (left, seam) = seam_left(&outline, &one_step_apart(&outline), 0.05, fan);
+                if left != 0 {
+                    kept.push(format!("{name} at {c}, centre fan {fan}: {left} of {seam}"));
+                }
+            }
+        }
+    }
+    assert!(kept.is_empty(), "seam triangles left: {kept:#?}");
+}
+
+/// Two unit squares glued at z = 0, the upper one 1.5 mm aside: more than
+/// rounding moves an outline at any of these distances, so both caps stay.
+/// This bounds how far outside a cap a sample may lie and still count as
+/// covered.
+#[test]
+fn remove_internal_membrane_keeps_a_seam_shifted_by_more_than_rounding() {
+    for c in [0.0, 137.0, 400.0, 900.0] {
+        let square = |shift: f64| SQUARE.map(|(x, y)| (c + x + shift, c + y));
+        let (left, seam) = seam_left(&square(0.0), &square(0.0015), 1.0, false);
+        assert_eq!((left, seam), (4, 4), "at {c}");
     }
 }
 

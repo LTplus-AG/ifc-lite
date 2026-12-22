@@ -9,8 +9,9 @@ use crate::union_find::UnionFind;
 use rustc_hash::FxHashMap;
 
 /// Which caps are covered: `matched` (they repeat an opposite one), or every
-/// sample across them lies on an opposite cap. Each cap joins the `regions` of
-/// the caps its samples lie on.
+/// sample across them lies on an opposite cap, or within the slack of one that
+/// rounding moved off it. Each cap joins the `regions` of the caps its samples
+/// lie on.
 pub(super) fn cover(seams: &Seams, matched: &[bool], regions: &mut UnionFind) -> Vec<bool> {
     let mut covered = matched.to_vec();
     for (t, c) in seams.caps.iter().enumerate() {
@@ -18,20 +19,26 @@ pub(super) fn cover(seams: &Seams, matched: &[bool], regions: &mut UnionFind) ->
         let Some(side) = seams.sides.get(&c.bucket).filter(|_| sampled) else {
             continue;
         };
+        let opposite = || side[1 - c.facing].iter().copied();
+        let inset = lateral_inset(&c.corners, seams.tol);
         // Every sample is tried, so a triangle that is only partly covered
         // still joins the region of the caps it overlaps. Neighbouring
         // samples usually land on the same partner: try it first.
         let (mut all, mut last) = (true, usize::MAX);
-        for s in samples(&c.corners, lateral_inset(&c.corners, seams.tol)) {
+        for s in samples(&c.corners, inset) {
             let at = project(seams.uv, s);
             if last != usize::MAX && seams.covers(last, s, at) {
                 continue;
             }
-            match side[1 - c.facing]
-                .iter()
-                .copied()
-                .find(|&o| seams.covers(o, s, at))
-            {
+            let mut on = opposite().find(|&o| seams.covers(o, s, at));
+            // A corner sample of a thin triangle lies so close to the outline
+            // that rounding puts it past its partner's. Looked for only when
+            // no cap covers it, and no longer once the triangle has failed.
+            if on.is_none() && all {
+                let near = seams.slack().min(inset);
+                on = opposite().find(|&o| seams.nearly_covers(o, s, at, near));
+            }
+            match on {
                 Some(o) => {
                     regions.union(o as u32, t as u32);
                     last = o;

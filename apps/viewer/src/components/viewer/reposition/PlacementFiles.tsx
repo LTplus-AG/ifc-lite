@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
@@ -42,7 +43,7 @@ export function PlacementFiles() {
       downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), `${sanitizeFilename('model-placements')}.json`);
       trackExportCompleted({ format: 'json', surface: 'placement_panel' });
     }}>{t('repositionPanel.files.exportButton')}</Button>
-    <label className="block">{t('repositionPanel.files.openLabel')}<input aria-label={t('repositionPanel.files.openLabel')} type="file" accept=".json,application/json"
+    <label className="block">{t('repositionPanel.files.openLabel')}<Input className="inline-block h-auto w-auto max-w-full border-0 p-0 text-xs" aria-label={t('repositionPanel.files.openLabel')} type="file" accept=".json,application/json"
       onChange={(event) => { const file = event.target.files?.[0]; if (file) void read(file); event.target.value = ''; }} /></label>
     {manifest && <fieldset className="space-y-1"><legend>{t('repositionPanel.files.matchLegend')}</legend>
       {manifest.models.map((entry) => <label className="flex flex-col gap-0.5" key={entry.instanceId}>{entry.instanceId}

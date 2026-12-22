@@ -301,7 +301,7 @@ export function SearchModalFilter() {
       {/* ── Builder (chip palette) ─────────────────────────────────────── */}
       {/* Bounded height so a long rules list scrolls with the wheel instead of
           growing unbounded and pushing the result table off-screen. (#1462) */}
-      <div className="max-h-[45vh] shrink-0 overflow-y-auto border-b">
+      <div className="max-h-dialog-list shrink-0 overflow-y-auto border-b">
         <SearchModalFilterBuilder />
       </div>
 

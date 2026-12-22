@@ -88,7 +88,7 @@ fn row_of_openings(n: usize) -> Vec<UnionCand> {
 
 #[test]
 fn issue_14136_a_cluster_too_large_to_align_is_left_to_the_exact_path() {
-    let host = box_mesh([-1.0, 0.0, 0.0], [12.0, 0.2, 1.0]);
+    let host = box_mesh([-1.0, 0.0, 0.0], [24.0, 0.2, 1.0]);
     let router = GeometryRouter::new();
     let prisms = |n: usize| {
         let members: Vec<usize> = (0..n).collect();
@@ -100,11 +100,13 @@ fn issue_14136_a_cluster_too_large_to_align_is_left_to_the_exact_path() {
         "8 front and 4 back prisms, got {}",
         kept.len()
     );
-    assert!(prisms(160).is_none(), "240 prisms are not built for a fuse");
+    assert!(prisms(250).is_some(), "375 prisms are still fused");
+    assert!(prisms(420).is_none(), "630 prisms are not built for a fuse");
 
     // Neither fuse starts a boolean for such a cluster: `begin` would reset the count.
-    let (cands, members) = (row_of_openings(160), (0..160).collect::<Vec<_>>());
-    let (mut result, mut consumed, mut mutated) = (host.clone(), vec![false; 160], false);
+    // The 420 openings themselves are over the limit too, so the 3D union does not start.
+    let (cands, members) = (row_of_openings(420), (0..420).collect::<Vec<_>>());
+    let (mut result, mut consumed, mut mutated) = (host.clone(), vec![false; 420], false);
     let execution = Execution::new(router.tessellation_quality());
     let clipper = ClippingProcessor::new();
     budget::begin();

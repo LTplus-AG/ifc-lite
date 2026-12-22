@@ -81,10 +81,12 @@ fn subtract_union(
 ///
 /// `union_many` first aligns every operand with all the others
 /// (`plane_weld::promote_operands_mutually`), which no exact-work budget
-/// counts. The local corpus' largest fuse that was ever kept needs about
-/// 2 400. The reduced slab part of #14136 needed 123 million: minutes of
-/// alignment for a union that then tripped its budget and was discarded.
-const MAX_FUSE_WORK: usize = 1 << 18;
+/// counts. The limit is just above the largest synthetic cluster measured to
+/// merge well: 96 round openings at two depths need 2.04 million, and without
+/// the merge their slab is left with open edges. The reduced slab part of
+/// #14136 needs 123 million, for a union that then tripped its budget and was
+/// discarded. The largest fuse kept in any local model needs about 2 400.
+const MAX_FUSE_WORK: usize = 1 << 21;
 
 /// Whether aligning `operands` meshes of `tris` triangles in total costs more
 /// than a fuse is worth, so the cluster belongs to the exact path.

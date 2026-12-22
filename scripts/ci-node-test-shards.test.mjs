@@ -345,15 +345,15 @@ test('shadow run: docs, viewer source, scripts and Rust do not stop the selectio
     'packages/collab/src/foo.ts': 'export const foo = 2;\n',
     'docs/guide/x.md': 'changed\n',
     'apps/viewer/src/helper.ts': 'export const h = 2;\n',
-    'rust/core/src/lib.rs': '// changed\n',
+    'rust/export/src/test_support.rs': '// changed\n',
   }, { allPackages: all, affectedPackages: all }, {
-    baseFiles: { 'packages/diff/src/a.test.ts': "import { h } from '../../../apps/viewer/src/helper.js';\n" },
+    baseFiles: { 'packages/diff/src/a.test.ts': "import { h } from '../../../apps/viewer/src/helper.js';\n", 'apps/server/src/a.rs': '#[path = "../../../rust/export/src/test_support.rs"]\n' },
   });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(run.planFilters, ['--filter=...@ifc-lite/collab', '--filter=...@ifc-lite/wasm', '--filter=@ifc-lite/diff']);
   assert.match(run.stdout, /`docs\/guide\/x\.md`: none/);
   assert.match(run.stdout, /`apps\/viewer\/src\/helper\.ts`: packages\/diff/);
-  assert.match(run.stdout, /`rust\/core\/src\/lib\.rs`: packages\/wasm/);
+  assert.match(run.stdout, /`rust\/export\/src\/test_support\.rs`: packages\/wasm$/m, 'apps/server is a Rust crate, not a package to test');
 });
 
 test('shadow run: a dependent that does not fit the budget is left out and named (#14587)', () => {

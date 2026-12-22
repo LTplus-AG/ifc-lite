@@ -144,7 +144,10 @@ function shadowScope(paths) {
       return { file: line.slice(0, cut), text: line.slice(cut + 1) };
     });
     const files = new Set(capture('git', ['ls-files', '-z']).split('\0'));
-    for (const [path, dirs] of readersOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
+    // A Rust crate such as apps/server names files too, but has no Node tests.
+    const packages = new Set(listWorkspacePackages('.', fail, WORKSPACE_PARENTS).packages.map(({ rel }) => rel));
+    for (const [path, readers] of readersOf({ outside: scope.outside, named: namedPaths(lines), files, read: (path) => readFileSync(path, 'utf8') })) {
+      const dirs = readers.filter((dir) => packages.has(dir));
       outside.set(path, dirs);
       for (const dir of dirs) scope.readers.add(dir);
     }

@@ -247,7 +247,7 @@ export class MutablePropertyView extends MutableOverlayState {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();
       const entity: NewEntity = { expressId, type: type.trim(), attributes: snapshotAttributeValue(attributes), creationId };
-      this.newEntities.set(expressId, entity);
+      this.newEntities.set(expressId, entity, expressId);
       this.indexAttributeOverride(expressId);
       this.markOverlayChanged(expressId);
       this.mutationHistory.push({ id: creationId, type: 'CREATE_ENTITY', timestamp: Date.now(), modelId: this.modelId, entityId: expressId, attributeName: entity.type });
@@ -393,6 +393,7 @@ export class MutablePropertyView extends MutableOverlayState {
       pushHistory: m => this.mutationHistory.push(m),
       replaceHistory: next => { this.mutationHistory = next; },
       resetExpressIdAllocator: () => this.resetExpressIdAllocator(),
+      allocateCreationPosition: () => ++this.nextAllocatedId,
     };
   }
 }

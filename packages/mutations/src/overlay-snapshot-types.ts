@@ -47,6 +47,9 @@ export interface OverlaySnapshotV1 {
     detachedSets?: Array<[number, DetachedSet]>;
     deletedSets: { property: Array<[number, string]>; quantity: Array<[number, string]> };
     createdEntities: NewEntity[];
+    /** Places in creation order (EXPRESS id, position) of created or forgotten
+     * entities, where they differ from the id. Older readers ignore this. */
+    creationPositions?: Array<[number, number]>;
     tombstones: number[];
     aliases: Array<[number, number]>;
     forgotten: Array<{ expressId: number; rows: ForgottenEntityOverlayV1 | null }>;

@@ -8,11 +8,11 @@ import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
-import type { Mutation } from './types.js';
+import type { Mutation, NewEntity } from './types.js';
 
 type MapField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Map<infer _Key, infer _Value> ? K : never }[keyof OverlaySnapshot];
 type SetField = { [K in keyof OverlaySnapshot]: OverlaySnapshot[K] extends Set<infer _Value> ? K : never }[keyof OverlaySnapshot];
-interface Entry { key: unknown; present: boolean; value?: unknown; nested?: ValueInverse; orderBefore?: number | null }
+interface Entry { key: unknown; present: boolean; value?: unknown; nested?: ValueInverse; position?: number }
 type Anchor = { key: unknown; before?: unknown };
 type CollectionInverse = ({ kind: 'map'; entries: Entry[] }
   | { kind: 'set'; entries: Array<{ key: unknown; present: boolean }> }) & { keyOrder?: Anchor[] };
@@ -23,7 +23,7 @@ type ValueInverse = CollectionInverse | { kind: 'object'; entries: Entry[] }
  * prefix of the new order against the old one, anchoring each displaced
  * run to the next retained key. New keys disappear on undo. */
 export function priorKeyOrder(old: Map<unknown, unknown> | Set<unknown>, next: Map<unknown, unknown> | Set<unknown>): Anchor[] | undefined {
-  if (old instanceof NewEntityMap) return undefined; // uses its own successor index
+  if (old instanceof NewEntityMap) return undefined; // each entry carries its position
   const keys = next.keys();
   const displaced: Anchor[] = [];
   let pending = 0;
@@ -96,6 +96,12 @@ function collectionInverse(old: Map<unknown, unknown> | Set<unknown>, next: Map<
   return { kind: 'map', entries };
 }
 
+/** An added record returns to its creation position; other entries are appended. */
+function putBack(target: Map<unknown, unknown>, { key, value, position }: Entry): void {
+  if (target instanceof NewEntityMap) target.set(key as number, structuredClone(value) as NewEntity, position);
+  else target.set(key, structuredClone(value));
+}
+
 function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse: CollectionInverse): void {
   if (target instanceof Set && inverse.kind === 'set') {
     for (const entry of inverse.entries) {
@@ -107,7 +113,7 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
       if (entry.nested) {
         const child: unknown = target.get(entry.key);
         restoreValue(child, entry.nested);
-      } else if (entry.present) target.set(entry.key, structuredClone(entry.value));
+      } else if (entry.present) putBack(target, entry);
       else target.delete(entry.key);
     }
   } else throw new Error('Overlay collection changed before undo');
@@ -178,10 +184,7 @@ export function captureCompoundInverse(
 
 export function restoreCompoundInverse(state: OverlaySnapshot, inverse: CompoundInverse, writtenCount: number): void {
   for (const { field, entries, keyOrder } of inverse.maps) {
-    const map = state[field] as Map<unknown, unknown>;
-    restoreCollection(map, { kind: 'map', entries, keyOrder });
-    if (map instanceof NewEntityMap) map.restoreBefore(new Map(entries
-      .filter(entry => entry.orderBefore !== undefined).map(entry => [entry.key as number, entry.orderBefore ?? null] as const)));
+    restoreCollection(state[field] as Map<unknown, unknown>, { kind: 'map', entries, keyOrder });
   }
   for (const { field, entries, keyOrder } of inverse.sets) {
     restoreCollection(state[field], { kind: 'set', entries, keyOrder });

@@ -16,8 +16,9 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { buildRelatingChildrenIndex, createOverlayLookup } from './spatial-children.js';
 import { extractWallSegmentsForStorey, existingSpaceFootprintsByStorey } from './extract-walls.js';
 import { resolveDuplicateSource } from './resolve-source.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
@@ -121,6 +122,32 @@ describe('in-store authoring over the edited model (#5249)', () => {
     addSpaceToStore(editor, anchor!, { Profile: 'rectangle', Position: [10, 10, 0], Width: 4, Depth: 3, Height: 2.8 });
     const baked = existingSpaceFootprintsByStorey(store, view).get(4);
     expect(baked, 'the space created this session counts as existing').toHaveLength(1);
+  });
+
+  it('a containment removed and restored through the API keeps the order of the storey elements (#14449)', async () => {
+    const { store, view, editor } = await session();
+    const contain = (id: number) => editor.addEntity('IfcRelContainedInSpatialStructure',
+      [`2RELCONT${String(id).padStart(14, '0')}`, null, null, null, [`#${id}`], '#4']).expressId;
+    const walls = ['A', 'B', 'C'].map(name => editor.addEntity('IfcWall', [`2WALL${name.padStart(17, '0')}`, null, name, null, null, null, null, null, null]).expressId);
+    const relations = walls.map(contain);
+    const elements = () => buildRelatingChildrenIndex(store, new EntityExtractor(store.source), createOverlayLookup(view),
+      'IFCRELCONTAINEDINSPATIALSTRUCTURE', 5, 4).get(4);
+    const before = elements();
+    expect(before).toEqual([50, 51, ...walls]);
+
+    const [first, second] = relations.map(id => structuredClone(view.getNewEntity(id)!));
+    editor.removeEntity(first.expressId);
+    expect(elements()).toEqual([50, 51, walls[1], walls[2]]);
+    view.restoreNewEntity(first);
+    expect(elements()).toEqual(before);
+
+    // The other relationship is still missing when the first one returns.
+    editor.removeEntity(first.expressId);
+    editor.removeEntity(second.expressId);
+    view.restoreNewEntity(first);
+    expect(elements()).toEqual([50, 51, walls[0], walls[2]]);
+    view.restoreNewEntity(second);
+    expect(elements()).toEqual(before);
   });
 
   it('Duplicate: a deleted association is not replayed onto the copy', async () => {

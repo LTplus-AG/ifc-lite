@@ -7,7 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
-import { EntityOrder } from './entity-order.js';
+import { prepareMutationViewMerge } from './merge-overlay-state.js';
+import type { OverlaySnapshotV1 } from './overlay-snapshot-types.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 import { sparseOverlay } from './sparse-overlay.js';
 
@@ -96,7 +97,7 @@ describe('restoreNewEntity after a delete (#14449)', () => {
     expectOrder(view, [1, 2, 3, added]);
   });
 
-  it('uses the recorded neighbours, not the ids, when a session is not in id order', () => {
+  it('uses the recorded positions, not the ids, when a session is not in id order', () => {
     const order = [5, 3, 9, 1, 7];
     for (const deleted of permutations(order).filter((_, i) => i % 7 === 0)) {
       const view = new MutablePropertyView(null, 'm');
@@ -278,7 +279,8 @@ it('undoing many deletes does not visit all added records per restored record (#
 });
 
 it('deleting a record that the same transaction created does not visit the other added records (#14449)', () => {
-  const view = session(4000), transactions = 50, links = vi.spyOn(EntityOrder.prototype, 'append');
+  const view = session(4000), transactions = 50;
+  const writes = vi.spyOn(Map.prototype, 'set'), reads = vi.spyOn(Map.prototype, 'get');
   let calls: number;
   try {
     for (let i = 0; i < transactions; i++) view.runAtomic(draft => {
@@ -286,10 +288,10 @@ it('deleting a record that the same transaction created does not visit the other
       draft.createEntity(WALL, ['kept', `#${STOREY}`]);
       draft.deleteEntity(expressId);
     });
-    calls = links.mock.calls.length;
-  } finally { links.mockRestore(); }
-  // Building the full order in each transaction links at least 200,000 records.
-  expect(calls).toBeLessThan(transactions * 20);
+    calls = writes.mock.calls.length + reads.mock.calls.length;
+  } finally { writes.mockRestore(); reads.mockRestore(); }
+  // Visiting every record in each transaction takes at least 200,000 calls.
+  expect(calls).toBeLessThan(transactions * 1000);
   expect(view.getNewEntities()).toHaveLength(4000 + transactions);
 });
 
@@ -305,13 +307,140 @@ it('restores a detached set and the position of a record together (#14449, #1382
   expectOrder(view, range(3));
 });
 
-it('finds the neighbours of a record after a deleted one was added again at the end (#14449)', () => {
+it('a draft puts a deleted record that is added again without its place at the end (#14449)', () => {
   const view = session(5), again = structuredClone(view.getNewEntity(2)!);
   const { newEntities: draft } = sparseOverlay(cooperativeOverlay(view).capture()).state;
   for (const id of [2, 4, 5]) draft.delete(id);
   draft.set(2, again);
   draft.delete(3);
   expect([...draft.keys()]).toEqual([1, 2]);
-  expect(draft.neighboursOf(1)).toEqual({ previous: null, next: 2 });
-  expect(draft.neighboursOf(2)).toEqual({ previous: 1, next: null });
+  expect(draft.positionOf(1)).toBeLessThan(draft.positionOf(2));
+});
+
+// Express ids as they arrived, deliberately not ascending.
+const MIXED = [5, 3, 9, 1, 7];
+function mixedSession(): MutablePropertyView {
+  const view = new MutablePropertyView(null, 'm');
+  for (const id of MIXED) view.restoreNewEntity({ expressId: id, type: WALL, attributes: [`guid${id}`, `#${STOREY}`] });
+  return view;
+}
+const saved = { sourceContentHash: 'a'.repeat(64) };
+const save = (view: MutablePropertyView) => JSON.parse(snapshotOverlay(view, saved)) as OverlaySnapshotV1;
+function open(state: unknown): MutablePropertyView {
+  const view = new MutablePropertyView(null, 'm');
+  restoreOverlay(view, JSON.stringify(state), saved);
+  return view;
+}
+
+describe('records that are not in id order, with an old neighbour still deleted (#14449)', () => {
+  const modes: Array<[string, (view: MutablePropertyView, restore: (view: MutablePropertyView) => void) => MutablePropertyView]> = [
+    ['live', (view, restore) => { restore(view); return view; }],
+    ['after a state copy', (view, restore) => { view.prepareAtomic(() => {}).commit(); restore(view); return view; }],
+    ['in a transaction', (view, restore) => { view.runAtomic(restore); return view; }],
+    ['in a view reopened from a saved state', (view, restore) => { const copy = open(save(view)); restore(copy); return copy; }],
+    ['in a view saved and reopened twice', (view, restore) => { const copy = open(save(open(save(view)))); restore(copy); return copy; }],
+  ];
+
+  it.each(modes)('returns each record to its place, %s', (_name, run) => {
+    for (const deleted of permutations(MIXED).map(ids => ids.slice(0, 3))) {
+      for (const count of [1, 2, 3]) {
+        const view = mixedSession(), records = new Map(deleted.map(id => [id, structuredClone(view.getNewEntity(id)!)]));
+        for (const id of deleted) view.deleteEntity(id);
+        const restored = deleted.slice(0, count);
+        const result = run(view, target => { for (const id of restored) target.restoreNewEntity(records.get(id)!); });
+        expectOrder(result, MIXED.filter(id => !deleted.includes(id) || restored.includes(id)));
+      }
+    }
+  });
+
+  it('compound undo returns to the place while another record stays deleted', () => {
+    const view = mixedSession(), nine = structuredClone(view.getNewEntity(9)!);
+    view.deleteEntity(9);
+    recordCompoundMutation(view, draft => { draft.deleteEntity(3); draft.deleteEntity(1); });
+    undoRecordedMutationOperations(view, 1, never);
+    expectOrder(view, [5, 3, 1, 7]);
+    view.restoreNewEntity(nine);
+    expectOrder(view, MIXED);
+  });
+
+  it('a record created later follows all of them and gets an unused id', () => {
+    const view = mixedSession();
+    const undo = forget(view, [7, 1]);
+    const added = view.createEntity(WALL, ['later', `#${STOREY}`]).expressId;
+    expect(added).toBeGreaterThan(9);
+    undo([1, 7]);
+    expectOrder(view, [...MIXED, added]);
+  });
+
+  it('a record new to the view follows a deleted one that returns after it', () => {
+    const view = new MutablePropertyView(null, 'm');
+    for (const id of [1, 5]) view.restoreNewEntity({ expressId: id, type: WALL, attributes: [`guid${id}`, `#${STOREY}`] });
+    const undo = forget(view, [5]);
+    view.restoreNewEntity({ expressId: 4, type: WALL, attributes: ['new', `#${STOREY}`] });
+    undo([5]);
+    expectOrder(view, [1, 5, 4]);
+  });
+});
+
+describe('creation positions in saved states (#14449)', () => {
+  it('writes them only when they differ from the ids', () => {
+    const plain = session(4);
+    plain.deleteEntity(2);
+    expect(save(plain).state).not.toHaveProperty('creationPositions');
+    expect(save(mixedSession()).state.creationPositions?.length).toBeGreaterThan(0);
+  });
+
+  it('opens a state saved without them in the saved order, and places a deleted record by its id', () => {
+    const view = mixedSession(), three = structuredClone(view.getNewEntity(3)!);
+    view.deleteEntity(3);
+    const old = save(view);
+    delete old.state.creationPositions;
+    const reopened = open(old);
+    expectOrder(reopened, [5, 9, 1, 7]);
+    reopened.restoreNewEntity(three);
+    expectOrder(reopened, [5, 9, 1, 3, 7]); // After the last lower id: all that such a state tells.
+    const added = reopened.createEntity(WALL, ['later', `#${STOREY}`]).expressId;
+    expectOrder(reopened, [5, 9, 1, 3, 7, added]);
+  });
+
+  it('ignores fields it does not know, which is what lets older versions open newer states', () => {
+    const state = save(session(3));
+    expectOrder(open({ ...state, later: 1, state: { ...state.state, later: [[1, 2]] } }), range(3));
+  });
+
+  it.each([0, -1, null, 'x', 1000])('refuses the position %s', position => {
+    const state = save(mixedSession());
+    expect(() => open({ ...state, state: { ...state.state, creationPositions: [[5, position]] } })).toThrow('Invalid snapshot creation position');
+  });
+});
+
+it('merging views keeps the places of records deleted in either one (#14449)', () => {
+  const preferred = mixedSession(), other = new MutablePropertyView(null, 'other');
+  for (const id of [24, 22, 23]) other.restoreNewEntity({ expressId: id, type: WALL, attributes: [`guid${id}`, `#${STOREY}`] });
+  const rows = [preferred.getNewEntity(9)!, other.getNewEntity(22)!].map(row => structuredClone(row));
+  recordCompoundMutation(preferred, draft => draft.deleteEntity(3));
+  preferred.deleteEntity(9);
+  other.deleteEntity(22);
+  prepareMutationViewMerge(preferred, [other]).commit();
+  expectOrder(preferred, [24, 23, 5, 1, 7]);
+  for (const row of rows) preferred.restoreNewEntity(row);
+  expectOrder(preferred, [24, 22, 23, 5, 9, 1, 7]);
+});
+
+it('deleting and restoring records, and reading a position, visit no other record (#14449)', () => {
+  const total = 4000, rounds = 200, view = session(total);
+  const rows = Array.from({ length: rounds }, (_, i) => structuredClone(view.getNewEntity(100 + i)!));
+  const writes = vi.spyOn(Map.prototype, 'set'), reads = vi.spyOn(Map.prototype, 'get');
+  let calls: number;
+  try {
+    for (const row of rows) {
+      view.deleteEntity(row.expressId);
+      view.restoreNewEntity(row);
+      expect(view.getNewEntityCreationOrder(row.expressId)).toBe(row.expressId);
+    }
+    calls = writes.mock.calls.length + reads.mock.calls.length;
+  } finally { writes.mockRestore(); reads.mockRestore(); }
+  // One pass over the session per round takes at least 800,000 calls.
+  expect(calls).toBeLessThan(rounds * 400);
+  expectOrder(view, range(total));
 });

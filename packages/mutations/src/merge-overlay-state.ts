@@ -105,6 +105,22 @@ function captureSnapshot(access: ReturnType<typeof cooperativeOverlay>): Overlay
   return cloneMaterializedOverlay(access.capture());
 }
 
+/** Positions for the combined records. The preferred overlay keeps its own, which
+ * its undo records refer to. The other records stay before all of them. */
+function mergedPositions(lower: OverlaySnapshot, preferred: OverlaySnapshot): Map<number, number> {
+  const positions = (state: OverlaySnapshot) => [...state.newEntities.keys(), ...state.forgottenCreatedEntities]
+    .map((id): [number, number] => [id, state.creationPositions.get(id) ?? id]);
+  const rows = positions(lower);
+  let floor = Infinity, last = 0;
+  for (const [, position] of positions(preferred)) floor = Math.min(floor, position);
+  for (const [, position] of rows) last = Math.max(last, position);
+  const scale = last < floor ? 1 : floor / (last + 1);
+  return new Map([
+    ...rows.map(([id, position]): [number, number] => [id, position * scale]).filter(([id, position]) => id !== position),
+    ...preferred.creationPositions,
+  ]);
+}
+
 function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): OverlaySnapshot {
   assertCompatible(preferred, other);
   assertCompatible(other, preferred);
@@ -115,6 +131,7 @@ function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): Ove
     if (recorded && !sameOverlayValue(recorded, row)) throw new Error('Conflicting overlay history entries.');
     journal.set(row.id, row);
   }
+  const creationPositions = mergedPositions(other, preferred);
   return {
     propertyTargets: mapUnion(other.propertyTargets, preferred.propertyTargets),
     quantityTargets: mapUnion(other.quantityTargets, preferred.quantityTargets),
@@ -131,7 +148,8 @@ function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): Ove
     attributeMutations: mapUnion(other.attributeMutations, preferred.attributeMutations),
     positionalAttrMutations: unionBuckets(other.positionalAttrMutations, preferred.positionalAttrMutations),
     typeMutations: mapUnion(other.typeMutations, preferred.typeMutations),
-    newEntities: NewEntityMap.from(mapUnion(other.newEntities, preferred.newEntities)),
+    newEntities: NewEntityMap.from(mapUnion(other.newEntities, preferred.newEntities), creationPositions),
+    creationPositions,
     // Rebuild reference candidates from the combined attribute and type rows.
     overriddenEntities: new NewEntityMap(),
     overriddenSourceIds: new Set(),

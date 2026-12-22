@@ -135,6 +135,11 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
   }
   for (const item of list(state.detachedSets ?? [])) { const row = tuple(item, 2); id(row[0]); detached(row[1]); }
   for (const item of list(state.createdEntities)) entity(item);
+  for (const item of list(state.creationPositions ?? [])) {
+    const row = tuple(item, 2); id(row[0]);
+    // A position at or above the next id would place records created later before this one.
+    if (typeof row[1] !== 'number' || !(row[1] > 0 && row[1] < (dto.nextExpressId as number))) throw new TypeError('Invalid snapshot creation position.');
+  }
   for (const item of list(state.tombstones)) id(item);
   for (const item of list(state.aliases)) { const row = tuple(item, 2); id(row[0]); id(row[1]); }
   for (const item of list(state.forgotten)) {

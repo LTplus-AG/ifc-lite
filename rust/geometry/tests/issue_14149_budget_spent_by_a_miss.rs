@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! #14149: whether a twin's element trips can itself depend on scheduling,
-//! so the diagnostic claim must not depend on the trip state at all.
+//! so a twin's failure count must not depend on the trip state at all.
 //!
 //! Twin walls #10 and #20 each carry two items, in order:
 //!
@@ -16,10 +16,8 @@
 //! With an element cap between either item's own work and their sum, `b`
 //! trips exactly when its wall's `a` MISSED the cache (a hit spends no
 //! budget). Run in sequence the second wall hits `a`, so its `b` runs
-//! untripped; raced, both miss and both trip. A claim that followed the trip
-//! state (per item for an empty untripped result) totalled 2 in sequence and
-//! 1 raced. `b`'s result is budget-dependent either way, so it keeps the
-//! content claim: 1 in every order and race.
+//! untripped; raced, both miss and both trip. Each wall reports its own `b`
+//! either way: 2 in every order and race.
 //!
 //! The cap is process-global, so this case has its own test binary.
 
@@ -127,7 +125,7 @@ fn a_trip_caused_by_a_cache_miss_does_not_change_the_count() {
 
     let forward = sequential_total([10, 20]);
     let backward = sequential_total([20, 10]);
-    assert_eq!(forward, 1, "one record for the twins' one budget-dependent `b` content");
+    assert_eq!(forward, 2, "each wall reports its own budget-dependent `b`");
     assert_eq!(backward, forward, "wall order must not change the count");
     let raced: Vec<usize> = (0..25)
         .map(|_| {

@@ -18,6 +18,7 @@ use crate::representation::product_budget::{AdmittedProduct, ProductItems};
 use crate::router::annotation::{admit_fill, AnnotationRings};
 use crate::router::processing::SourceHygiene;
 use crate::router::transforms::ObjectPlacement;
+use crate::source_origin::ItemOrigins;
 use crate::{GeometryRouter, Mesh, Result, styled_parts::StyledParts};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use rustc_hash::FxHashMap;
@@ -182,6 +183,10 @@ pub(super) struct ProductControl<'a> {
     next_rep: usize,
     items: std::vec::IntoIter<DecodedEntity>,
     fill_only: bool,
+    /// Whether the reached item is an authored surface, with the mapped
+    /// sources decided so far (`crate::source_origin`).
+    authored: bool,
+    origins: ItemOrigins,
     body: Body,
     child: Child<'a>,
     action: Action,
@@ -213,6 +218,8 @@ impl<'a> ProductControl<'a> {
             next_rep: 0,
             items: Vec::new().into_iter(),
             fill_only: false,
+            authored: false,
+            origins: ItemOrigins::default(),
             body: Body::Sink(sink),
             child: Child::None,
             action,
@@ -275,7 +282,10 @@ impl<'a> ProductControl<'a> {
             }
             Action::Annotation(item) => return Ok(ProductReply::Annotation(admit_fill(item, decoder))),
             Action::Raw(item) => {
-                return Ok(ProductReply::Raw(router.raw_item_element_offset(item, element, decoder)));
+                let offset = router.raw_item_element_offset(item, element, decoder);
+                self.authored = !own_origins(self.hygiene, styled, item, &offset)
+                    && self.origins.authored(item, router, decoder);
+                return Ok(ProductReply::Raw(offset));
             }
             Action::Texture(item) => {
                 let map = texture(styled, item).ok_or(ProgramError::StaleRequest)?;
@@ -302,7 +312,7 @@ impl<'a> ProductControl<'a> {
         Ok(match std::mem::replace(&mut self.action, Action::Taken) {
             Action::AnnotationMesh(id, rings) => ProductReply::AnnotationMesh(id, rings.evaluate(router.unit_scale())),
             Action::Merge(parts) => match &mut self.body {
-                Body::Sink(Sink::Merged(merged)) => ProductReply::Merged(merged.merge(parts)),
+                Body::Sink(Sink::Merged(merged)) => ProductReply::Merged(merged.merge(parts, self.authored)),
                 _ => return Err(ProgramError::StaleRequest),
             },
             Action::Finish if self.retained.is_some() => ProductReply::Finished(Ok(())),
@@ -332,6 +342,14 @@ impl<'a> ProductControl<'a> {
             }
         }
     }
+}
+
+/// Whether the reached item's origin is not this walk's to read: the hygiene
+/// treats every origin alike, or the styled mapping walk marks each item.
+fn own_origins(hygiene: SourceHygiene, styled: Option<Styled<'_>>, item: &DecodedEntity,
+    offset: &Result<Option<(f64, f64, f64)>>) -> bool {
+    !matches!(hygiene, SourceHygiene::Watertight | SourceHygiene::VoidHost)
+        || styled.is_some() && item.ifc_type == IfcType::IfcMappedItem && matches!(offset, Ok(None))
 }
 
 /// The texture a styled item is built with (#1781): a face set listed in the

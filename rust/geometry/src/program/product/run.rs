@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The product walk's synchronous driver: every step applied in place.
-use super::{merged, Action, Body, Child, ProductControl, Sink};
+use super::{merged, own_origins, Action, Body, Child, ProductControl, Sink};
 use crate::program::inner::ProgramError;
 use crate::GeometryRouter;
 use ifc_lite_core::EntityDecoder;
@@ -50,6 +50,8 @@ impl ProductControl<'_> {
                 Action::Raw(item) => {
                     validate_plan!();
                     let offset = router.raw_item_element_offset(item, element, decoder);
+                    self.authored = !own_origins(self.hygiene, self.styled, item, &offset)
+                        && self.origins.authored(item, router, decoder);
                     let Action::Raw(item) = std::mem::replace(&mut self.action, Action::Taken) else {
                         return Err(ProgramError::StaleRequest);
                     };
@@ -93,7 +95,7 @@ impl ProductControl<'_> {
                     let Body::Sink(Sink::Merged(merged)) = &mut self.body else {
                         return Err(ProgramError::StaleRequest);
                     };
-                    if merged.merge(parts) { self.advance() } else { Action::Finish }
+                    if merged.merge(parts, self.authored) { self.advance() } else { Action::Finish }
                 }
                 Action::Finish => {
                     let Body::Sink(sink) = std::mem::replace(&mut self.body, Body::Empty) else {

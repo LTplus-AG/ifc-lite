@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! One voided host: its product walk under boolean-operand hygiene, its void
+//! One voided host: its product walk under void-host hygiene, its void
 //! context captured once by the owned host-opening control, then each host
 //! part (or sub-mesh) cut by an owned numerical execution whose diagnostics
 //! publish at accept, in part order.
@@ -20,17 +20,12 @@ use crate::router::processing::SourceHygiene;
 use crate::router::transforms::cut_frame::CutFrame;
 use crate::router::voids::hygiene::clean_void_output;
 use crate::router::voids::VoidContext;
-use crate::{GeometryRouter, Mesh, Result, styled_parts::{CutQueue, StyledParts}};
+use crate::{GeometryRouter, Mesh, Result, styled_parts::StyledParts};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 mod frame;
-
-/// The cut host geometry: merged frame parts are cut in place; voided
-/// sub-meshes are collected anew, keeping only non-empty ones.
-enum Parts {
-    Merged { parts: Vec<Mesh>, next: usize },
-    Styled(CutQueue),
-}
+mod parts;
+use parts::{keep_cut, parts_output, take_part, Parts, Rejoined};
 
 enum Cutting {
     /// Cut the current part by the context.
@@ -49,6 +44,8 @@ enum Phase<'a> {
     /// `id` is the current part's geometry id (styled only).
     /// The context is boxed with the control: it would otherwise size every program.
     Cuts { context: Box<VoidContext>, parts: Parts, id: u32, step: Cutting },
+    /// Every part is cut; [`VoidControl::place`] completes it.
+    Placing(ProductOutput, Rejoined),
     Complete(Result<ProductOutput>),
     Taken,
 }
@@ -84,7 +81,7 @@ impl<'a> VoidControl<'a> {
     /// `host`'s frame parts cut by the openings `ids`. With no openings it
     /// is the host's plain product walk, under output hygiene.
     pub(super) fn merged(host: &'a DecodedEntity, ids: &'a [u32]) -> Self {
-        let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::BooleanOperand };
+        let hygiene = if ids.is_empty() { SourceHygiene::Watertight } else { SourceHygiene::VoidHost };
         let product = ProductControl::merged(host, hygiene);
         Self { host, styled: false, phase: Phase::Host(product, ids), frame: CutFrame::Unchosen, part_bounds: None }
     }
@@ -109,7 +106,7 @@ impl<'a> VoidControl<'a> {
             Phase::Openings { poll: Some(_), .. } => Some(ProgramStage::Source),
             Phase::Cuts { step: Cutting::Cut(_) | Cutting::Clean(_), .. } => Some(ProgramStage::Numerical),
             Phase::Complete(_) => None,
-            Phase::Openings { poll: None, .. } | Phase::Cuts { .. } | Phase::Taken => {
+            Phase::Openings { poll: None, .. } | Phase::Cuts { .. } | Phase::Placing(..) | Phase::Taken => {
                 return Err(ProgramError::Outstanding)
             }
         })
@@ -142,7 +139,7 @@ impl<'a> VoidControl<'a> {
                 }
                 Cutting::Taken => Err(ProgramError::StaleRequest),
             },
-            Phase::Complete(_) | Phase::Taken => Err(ProgramError::StaleRequest),
+            Phase::Placing(..) | Phase::Complete(_) | Phase::Taken => Err(ProgramError::StaleRequest),
         }
     }
 
@@ -276,12 +273,12 @@ impl<'a> VoidControl<'a> {
                 keep_cut(&mut parts, part_id, cut);
                 match take_part(&mut parts) {
                     Some((next_id, next)) => (part_id, mesh) = (next_id, next),
-                    None => break Phase::Complete(Ok(parts_output(parts))),
+                    None => break placing(parts),
                 }
             };
         }
         match &self.phase {
-            Phase::Complete(_) => Ok(()),
+            Phase::Placing(..) | Phase::Complete(_) => Ok(()),
             _ => Err(ProgramError::Outstanding),
         }
     }
@@ -334,14 +331,10 @@ fn context_ready<'a>(output: Result<OpeningOutput>, hosts: ProductOutput) -> Pha
         Ok(_) => return Phase::Complete(Err(protocol("host openings output"))),
         Err(error) => return Phase::Complete(Err(error)),
     };
-    let parts = match hosts {
-        ProductOutput::Retained(..) => return Phase::Complete(Err(protocol("retained opening requires J2"))),
-        ProductOutput::Parts(parts) => Parts::Merged { parts, next: 0 },
-        // INHERIT the discriminator rather than assuming rep-item ids: a
-        // layered producer must never relabel material ids as items (#3199).
-        ProductOutput::Styled(sub_meshes) => Parts::Styled(CutQueue::new(sub_meshes)),
-    };
-    advance(context, parts)
+    match Parts::new(hosts, &context) {
+        Ok(parts) => advance(context, parts),
+        Err(error) => Phase::Complete(Err(error)),
+    }
 }
 
 /// Clean the slivers the cut can introduce at opening seams.
@@ -357,34 +350,6 @@ fn clean_cut(mesh: &mut Mesh, styled: bool) {
     }
 }
 
-/// Keep a cleaned part.
-fn keep_cut(parts: &mut Parts, id: u32, mesh: Mesh) {
-    match parts {
-        Parts::Merged { parts, next } => {
-            if let Some(slot) = parts.get_mut(*next) {
-                *slot = mesh;
-            }
-            *next += 1;
-        }
-        Parts::Styled(queue) => queue.keep(id, mesh),
-    }
-}
-
-/// The next part to cut, and its geometry id.
-fn take_part(parts: &mut Parts) -> Option<(u32, Mesh)> {
-    match parts {
-        Parts::Merged { parts, next } => parts.get_mut(*next).map(|part| (0, std::mem::take(part))),
-        Parts::Styled(queue) => queue.take(),
-    }
-}
-
-fn parts_output(parts: Parts) -> ProductOutput {
-    match parts {
-        Parts::Merged { parts, .. } => ProductOutput::Parts(parts),
-        Parts::Styled(queue) => ProductOutput::Styled(queue.into_done()),
-    }
-}
-
 /// Keep a cleaned part, then cut the next one or complete.
 fn next_cut<'a>(context: Box<VoidContext>, mut parts: Parts, id: u32, mesh: Mesh) -> Phase<'a> {
     keep_cut(&mut parts, id, mesh);
@@ -394,6 +359,11 @@ fn next_cut<'a>(context: Box<VoidContext>, mut parts: Parts, id: u32, mesh: Mesh
 fn advance<'a>(context: Box<VoidContext>, mut parts: Parts) -> Phase<'a> {
     match take_part(&mut parts) {
         Some((id, mesh)) => Phase::Cuts { context, parts, id, step: Cutting::Cut(mesh) },
-        None => Phase::Complete(Ok(parts_output(parts))),
+        None => placing(parts),
     }
+}
+
+fn placing<'a>(parts: Parts) -> Phase<'a> {
+    let (output, rejoined) = parts_output(parts);
+    Phase::Placing(output, rejoined)
 }

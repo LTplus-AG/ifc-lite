@@ -6,7 +6,7 @@ use super::{
     Action, ChildControl, Event, MappingControl, MappingOutput, MappingValue, Merged, Merging,
     Place, Placeholder, Placing, Reached, Sink, TypeMapRoot, Walk,
 };
-use crate::router::mapped_item::MappedOccurrence;
+use crate::{router::mapped_item::MappedOccurrence, source_origin::plain_item_authored};
 use crate::{Error, GeometryRouter, Result};
 
 type Step = std::result::Result<MappingValue, ProgramError>;
@@ -56,12 +56,12 @@ impl<'a> MappingControl<'a> {
                     Merged::Styled(meshes)
                 }
             }
-            Merging::Styled(id, mut mesh) => {
+            Merging::Styled(id, mut mesh, authored) => {
                 if nested {
                     router.keep_rebase_in_origin(&mut mesh);
                 }
                 let mut meshes = std::mem::take(&mut self.meshes);
-                meshes.add(id, mesh);
+                meshes.add_item(id, mesh, authored);
                 Merged::Styled(meshes)
             }
         }))
@@ -141,7 +141,7 @@ impl<'a> MappingControl<'a> {
                 let result = {
                     let _policy = router.enter_unsupported_policy(policy);
                     match (control, reply) {
-                        (ChildControl::Item(control), MappingValue::Child(step)) => {
+                        (ChildControl::Item(control, _), MappingValue::Child(step)) => {
                             control.accept(step, router);
                             control.take_result()
                         }
@@ -335,18 +335,15 @@ impl<'a> MappingControl<'a> {
             // A styled walk's root plain item is its only item, kept at its
             // own coordinates: its sub-mesh is the walk's whole output.
             Ok(mesh) if self.walk == Walk::Styled && self.levels.is_empty() => {
-                self.meshes.add(item.item().id, mesh);
+                self.meshes.add_item(item.item().id, mesh, plain_item_authored(&item.item().ifc_type, router));
                 self.complete(Ok(Vec::new()));
                 return;
             }
             Ok(mesh) => {
-                self.action = Action::Merge(match control {
-                    ChildControl::Item(_) => Merging::Item(mesh),
-                    ChildControl::Cache(_) => Merging::Styled(item.item().id, mesh),
-                });
+                self.action = Action::Merge(control.merging(item.item(), mesh, router));
                 return;
             }
-            Err(error) => self.drop_or_fail(item.item(), error, router),
+            Err(error) => self.drop_or_fail(item.item(), control.failed(item.item(), error, router), router),
         };
         self.reduce(event, router);
     }
@@ -359,7 +356,7 @@ impl<'a> MappingControl<'a> {
         if let Some(state) = &self.retained {
             let mut control = super::ItemControl::new((0., 0., 0.));
             control.retained = Some(state.selection.clone());
-            self.action = Action::Child(item, ChildControl::Item(control));
+            self.action = Action::Child(item, ChildControl::Item(control, None));
             return None;
         }
         let styled = self.levels.last().map_or(self.walk == Walk::Styled,
@@ -375,7 +372,8 @@ impl<'a> MappingControl<'a> {
             return Some(self.drop_or_fail(item.item(), Error::geometry("no processor"), router));
         }
         let control = super::ItemControl::new(router.rtc_offset()).in_mapped_source().member(member);
-        self.action = Action::Child(item, ChildControl::Item(control));
+        let mark = router.mapped_boolean_mark(item.item());
+        self.action = Action::Child(item, ChildControl::Item(control, mark));
         None
     }
 

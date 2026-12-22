@@ -354,9 +354,13 @@ fn an_absolute_representative_is_reframed_under_the_local_frame() {
     assert!((moved.origin[0] - 100_000.0).abs() < 1e-3, "framed at the copy: {:?}", moved.origin);
     let w = world(&moved);
     assert!(((w[1].x - w[0].x) - 0.002).abs() < 1e-7, "the 2 mm section survives: {:?}", w);
-    // Without the local frame the router stores absolute positions, so does the move.
+    // Without the local frame the router frames a mesh 1 km out, and stores a
+    // nearer one absolute; so does the move.
     let plain = RigidMap::between(&rep, &element, (0.0, 0.0, 0.0), false).expect("rigid");
-    assert_eq!(move_mesh(&absolute, &plain).expect("moved").origin, [0.0; 3]);
+    assert_eq!(move_mesh(&absolute, &plain).expect("moved").origin, moved.origin);
+    let near = Translation3::new(900.0, 0.0, 0.0).to_homogeneous();
+    let near = RigidMap::between(&rep, &near, (0.0, 0.0, 0.0), false).expect("rigid");
+    assert_eq!(move_mesh(&absolute, &near).expect("moved").origin, [0.0; 3]);
     // An empty placeholder stays absolute and is still moved.
     assert_eq!(move_mesh(&Mesh::default(), &framed).expect("moved").origin, [0.0; 3]);
 }
@@ -388,6 +392,7 @@ fn an_item_reached_through_two_occurrences_is_not_moved() {
     let part = |id: u32, chain: Vec<u32>| StyledPart {
         sub: SubMesh::new(id, triangle([0.0; 3], [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])),
         occurrences: chain,
+        authored: false, corners: false,
     };
     let map = RigidMap::between(&Matrix4::identity(), &Matrix4::identity(), (0.0, 0.0, 0.0), false).unwrap();
     let ids: FxHashMap<u32, u32> = [(10, 110), (13, 113), (15, 115), (22, 122)].into_iter().collect();

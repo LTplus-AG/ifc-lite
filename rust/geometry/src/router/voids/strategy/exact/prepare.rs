@@ -220,7 +220,7 @@ fn host_face_inside_opening(host: &Mesh, min: Point3<f64>, max: Point3<f64>) -> 
     })
 }
 
-fn triangle_intersects_inset_box(
+pub(in crate::router::voids) fn triangle_intersects_inset_box(
     points: [Point3<f64>; 3],
     lower: Point3<f64>,
     upper: Point3<f64>,

@@ -13,6 +13,7 @@ impl Mesh {
     pub fn validate_indices(&mut self) {
         let vertex_count = self.positions.len() / 3;
         if vertex_count == 0 {
+            self.forget_plane_tags_unless(self.indices.len() < 3);
             self.indices.clear();
             return;
         }
@@ -27,8 +28,17 @@ impl Mesh {
                 kept += 3;
             }
         }
+        self.forget_plane_tags_unless(kept == original_len / 3 * 3);
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
+    }
+
+    /// `plane_tags` are 1:1 with the triangles, so a compaction that dropped
+    /// one leaves them describing other triangles (see `Mesh::plane_tags`).
+    pub(super) fn forget_plane_tags_unless(&mut self, every_triangle_kept: bool) {
+        if !every_triangle_kept {
+            self.plane_tags = None;
+        }
     }
 
     /// Drop triangles that collapsed into degenerate needles when the mesh was
@@ -73,6 +83,7 @@ impl Mesh {
             if kept != read { self.indices[kept..kept + 3].copy_from_slice(&tri); }
             kept += 3;
         }
+        self.forget_plane_tags_unless(kept == original_len / 3 * 3);
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
@@ -101,7 +112,7 @@ impl Mesh {
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
-    fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
+    pub(crate) fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
         const MAX_ASPECT: f64 = 1.0e5;
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
@@ -145,7 +156,7 @@ impl Mesh {
     /// `position_eps` is the bucket size in metres (1 µm is a safe
     /// default for IFC).
     pub fn welded_by_position(&self, position_eps: f32) -> Mesh {
-        weld_impl(self, position_eps, /*average_normals=*/ true)
+        weld_impl(self, position_eps)
     }
 
     /// Drop triangles whose perpendicular height (= 2·area / longest edge) is
@@ -185,11 +196,8 @@ impl Mesh {
     /// [`drop_thin_triangles`](Self::drop_thin_triangles) below the kernel's
     /// reconcile grid (`1/65536 ≈ 15.3 µm`): coincident-pair needles (area 0)
     /// and collinear slivers (three distinct near-collinear vertices). The grid
-    /// is the kernel's own representable resolution, so sub-grid triangles are
-    /// degenerate by definition; measured triangle counts are flat from
-    /// 10–50 µm and only start touching real geometry at ~100 µm (6.5× higher),
-    /// confirming nothing real lives in that band. Positions/normals are left
-    /// untouched, so it is visually lossless and bit-deterministic.
+    /// is the kernel's resolution. Authored surfaces may resolve smaller
+    /// features, so their default cleanup uses `clean_source_surface`.
     ///
     /// The 15.3 µm threshold is most precise when applied in a small-magnitude
     /// (element-local) frame, where f32 positions resolve well below it — which
@@ -219,7 +227,7 @@ impl Mesh {
         })
     }
 
-    /// [`clean_degenerate`](Self::clean_degenerate) for source geometry and
+    /// [`clean_degenerate`](Self::clean_degenerate) for boolean refinement and
     /// untextured void-cut output: drops the same slivers, then splits the triangle
     /// across each dropped sliver's long edge at the sliver's apex whenever a
     /// kept triangle still uses that apex and the split is representable
@@ -227,7 +235,7 @@ impl Mesh {
     /// cleanup (#7292). May append vertices (an apex copy carrying the
     /// split face's normal), so it is only for meshes with no parallel
     /// per-vertex array outside `Mesh` (the textured channel's UVs rule it out
-    /// there). The router's source-hygiene chokepoints and untextured void-cut
+    /// there). Boolean refinement and untextured void-cut
     /// outputs use it (#7292); consumers with parallel buffers retain index-only
     /// cleanup and judge the result through their own closure gates.
     pub fn clean_degenerate_watertight(&mut self) {

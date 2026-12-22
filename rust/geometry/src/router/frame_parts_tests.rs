@@ -331,3 +331,59 @@ fn resource_mapped_cache_hit_is_charged_and_refused() {
     let result = refused.scope(|| router.process_mapped_item_parts(&second, &mut decoder));
     assert!(matches!(result, Err(crate::Error::ProgramStopped(ProgramStop::ResourceRefused(_)))));
 }
+
+/// A box from `x0` to `x1` with one more corner, `corner` along its first top
+/// edge. Closed with the two triangles at the corner.
+fn corner_box(x0: f32, x1: f32, corner: f32) -> Mesh {
+    let (y, z) = (0.045, 0.145);
+    let mut mesh = Mesh::new();
+    mesh.positions = [
+        [x0, 0., 0.], [x1, 0., 0.], [x1, y, 0.], [x0, y, 0.],
+        [x0, 0., z], [x1, 0., z], [x0 + corner, 0., z], [x1, y, z], [x0, y, z],
+    ].concat();
+    mesh.normals = [0., 0., 1.].repeat(9);
+    mesh.indices = vec![
+        0, 3, 2, 0, 2, 1, 3, 8, 7, 3, 7, 2, 0, 4, 8, 0, 8, 3, 1, 2, 7, 1, 7, 5, // four sides
+        8, 4, 6, 8, 6, 5, 8, 5, 7, 0, 1, 5, 0, 5, 6, 0, 6, 4, // top and front
+    ];
+    mesh
+}
+
+/// Far and RTC-frame parts are cleaned and placed on their own (#14343): a kept
+/// corner whose short edge becomes one point there must go, and leave the box
+/// closed. So must one that only the merge into another part's frame collapses.
+#[test]
+fn issue_14343_a_collapsed_corner_leaves_far_and_rtc_frame_parts() {
+    use super::{super::processing::SourceHygiene, FrameParts, SourceOrigin};
+    let place = |local_frame, primary: Mesh, far: Option<Mesh>, mut rebased: Mesh| {
+        assert!(rebased.clone().clean_source_surface(&[]), "the corner is kept before placement");
+        let mut far_parts = FrameParts::default();
+        far.iter().for_each(|far| far_parts.merge(far, [0.; 6], true));
+        let mut origin = SourceOrigin::default();
+        origin.record(0, rebased.indices.len(), true);
+        rebased.rtc_applied = true;
+        let source = fixture("#11", "#33");
+        let mut decoder = EntityDecoder::new(&source);
+        let element = decoder.decode_by_id(20).unwrap();
+        let router = GeometryRouter::with_scale_and_local_frame(1.0, local_frame);
+        let mut placement = router.resolve_object_placement(&element, &mut decoder).unwrap();
+        placement.transform = nalgebra::Matrix4::new_translation(&nalgebra::Vector3::new(17.81, 23.86, 4.275));
+        let mut primary = primary;
+        if !primary.is_empty() {
+            router.place_mesh(&mut primary, &placement);
+        }
+        router.place_frame_parts(&placement, SourceHygiene::Watertight, (primary, false), far_parts, (rebased, None, origin))
+            .unwrap()
+    };
+    // A far part is stored around its own centre, so only a long one collapses.
+    let long = corner_box(0., 100., 1e-7);
+    let far = Mesh { origin: [2_000., 0., 0.], ..long.clone() };
+    let parts = place(false, Mesh::new(), Some(far), long);
+    assert_eq!(parts.len(), 2, "the RTC-frame part joins the empty near one");
+    let merged = place(true, corner_box(200., 201., 0.1), None, corner_box(0., 1., 4e-6));
+    assert_eq!(merged.len(), 1);
+    for (part, triangles, name) in [(&parts[0], 12, "RTC frame"), (&parts[1], 12, "far"), (&merged[0], 26, "merged")] {
+        assert_eq!(part.indices.len() / 3, triangles, "{name}: the two triangles at the corner");
+        assert!(crate::exact_topology::strict_closed_mesh(part), "{name}");
+    }
+}

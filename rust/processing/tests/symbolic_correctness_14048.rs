@@ -141,12 +141,14 @@ fn full_turns_survive_a_rounded_degree_factor() {
     }
 }
 
-/// Rounded trims that end barely past one turn along the sense are the whole
-/// circle: `0..6.2832` in radians, or `0..360` under a degree factor of
-/// `0.0175`. So is `-360..360` under that factor, which is twice as far past
-/// its second turn. `0..361` reads the same. Controls: 450, 810 and 28890
-/// degrees (80 turns and a quarter) are the arc to 90, and 359.5 to 0.5 is an
-/// arc of one degree.
+/// Trims that end barely past a turn along the sense are the whole circle:
+/// `0..6.2832` in radians, or `0..360` under a degree factor of `0.0175`. So is
+/// `-360..360` under that factor, which is twice as far past its second turn.
+/// `0..361` reads the same. The allowance is 0.1 radians past one or two turns
+/// and 0.2 past ten: the rows from `6.383085307` to `63.031953072` end 0.0001
+/// inside or outside it.
+/// Controls: 450, 810 and 28890 degrees (80 turns and a quarter) are the arc to
+/// 90, and 359.5 to 0.5 is an arc of one degree.
 #[test]
 fn full_turns_survive_rounded_trims() {
     const RADIANS: &str = "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n";
@@ -174,10 +176,19 @@ fn full_turns_survive_rounded_trims() {
         [(2.0, 0.0), (0.0, -2.0), (-2.0, 0.0), (0.0, 2.0)].map(|(x, y)| passes(points, x, y))
     };
     let (degree, whole) = (Some("0.0174532925199"), [true; 4]);
+    let short = [true, false, false, false];
     let wrong: Vec<_> = [
         (None, "0.", "6.2832", ".T.", whole),
         (None, "-3.1416", "3.1416", ".T.", whole),
         (None, "6.2832", "0.", ".F.", whole),
+        (None, "0.", "6.383085307", ".T.", whole),
+        (None, "0.", "6.383285307", ".T.", short),
+        (None, "6.383085307", "0.", ".F.", whole),
+        (None, "6.383285307", "0.", ".F.", short),
+        (None, "0.", "12.666270614", ".T.", whole),
+        (None, "0.", "12.666470614", ".T.", short),
+        (None, "0.", "63.031753072", ".T.", whole),
+        (None, "0.", "63.031953072", ".T.", short),
         (Some("0.0175"), "0.", "360.", ".T.", whole),
         (Some("0.0175"), "-360.", "360.", ".T.", whole),
         (Some("0.0175"), "360.", "-360.", ".F.", whole),
@@ -186,7 +197,7 @@ fn full_turns_survive_rounded_trims() {
         (degree, "0.", "450.", ".T.", [true, true, false, false]),
         (degree, "0.", "810.", ".T.", [true, true, false, false]),
         (degree, "0.", "28890.", ".T.", [true, true, false, false]),
-        (degree, "359.5", "0.5", ".T.", [true, false, false, false]),
+        (degree, "359.5", "0.5", ".T.", short),
     ]
     .into_iter()
     .map(|(factor, start, end, sense, want)| {

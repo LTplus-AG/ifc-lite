@@ -196,14 +196,16 @@ fn chord_is_monotone(circle: &Conic, start: f64, end: f64, dx: f64, dy: f64) -> 
 /// two near-coincident points either side of the +-PI seam bound a short arc.
 ///
 /// Parameters that span a turn or more along the sense and end barely past it
-/// are a full turn too, written with rounded numbers: `0..6.2832`, or `0..360`
-/// under a factor of `0.0175`. The rounding adds up with each turn, so the
-/// allowance does too, up to ten turns: `-360..360` under that factor is one
-/// full turn as well. An authored `0..361` in degrees reads the same.
+/// are a full turn too: `0..6.2832`, `0..360` under a factor of `0.0175`, or an
+/// authored `0..362` in degrees. Up to 0.1 radians past the turn read so. The
+/// rounding of a factor adds up with each turn, so from the sixth turn the
+/// allowance grows, up to ten turns.
 fn sweep_end(start: f64, end: f64, sense: bool, parametric: bool) -> f64 {
     use std::f64::consts::{PI, TAU};
     /// 360 degrees at a factor of six significant digits is 3e-6 off.
     const FULL_TURN_SLACK: f64 = 1e-5;
+    /// About 5.7 degrees, far from the quarter turn that `0..450` leaves.
+    const NEAR_TURN_EXCESS: f64 = 0.1;
     /// Per whole turn: 360 degrees at a factor of 0.0175 is 0.0168 past it.
     const ROUNDED_TURN_EXCESS: f64 = 0.02;
     /// Ten turns allow 0.2 rad, far from the quarter turn of a real arc.
@@ -211,7 +213,8 @@ fn sweep_end(start: f64, end: f64, sense: bool, parametric: bool) -> f64 {
     let turn = if sense { TAU } else { -TAU };
     let along = |to: f64| if sense { to - start } else { start - to };
     let authored = along(end);
-    let excess = ROUNDED_TURN_EXCESS * (authored / TAU).floor().min(MAX_ROUNDED_TURNS);
+    let turns = (authored / TAU).floor().min(MAX_ROUNDED_TURNS);
+    let excess = (ROUNDED_TURN_EXCESS * turns).max(NEAR_TURN_EXCESS);
     if parametric && authored >= TAU && authored.rem_euclid(TAU) <= excess {
         return start + turn;
     }

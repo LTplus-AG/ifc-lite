@@ -356,12 +356,15 @@ fn sample_rim(content: &str, forward: bool, quality: TessellationQuality) -> (Ve
 
 /// Largest distance from the curve (densely evaluated) to the closed polyline.
 fn worst_chord_deviation(pts: &[Point3<f64>], parsed: &BSplineCurve) -> f64 {
+    worst_chord_deviation_over(pts, parsed, parsed.domain())
+}
+
+fn worst_chord_deviation_over(pts: &[Point3<f64>], parsed: &BSplineCurve, (t0, t1): (f64, f64)) -> f64 {
     let segment = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
         let ab = b - a;
         let s = ((p - a).dot(&ab) / ab.norm_squared()).clamp(0.0, 1.0);
         (p - (a + ab * s)).norm()
     };
-    let (t0, t1) = parsed.domain();
     (0..=20_000)
         .map(|i| parsed.at(t0 + (t1 - t0) * i as f64 / 20_000.0))
         .map(|p| pts.windows(2).map(|w| segment(&p, &w[0], &w[1])).fold(f64::INFINITY, f64::min))
@@ -590,24 +593,63 @@ fn closing_knots_survive_cancellation_in_the_grid_range() {
     }
 }
 
-/// A uniform cubic whose control points alternate between y = 1 and -1. Its
-/// knot spans, each over two finest steps long, keep the uniform samples:
-/// broken at its knots, the budget left some of them two segments, 0.21 off.
-#[test]
-fn a_smooth_curve_of_many_spans_keeps_its_uniform_samples() {
-    let points: String =
-        (0..43).map(|i| format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 100, if i % 2 == 0 { 1 } else { -1 })).collect();
-    let refs: Vec<_> = (0..43).map(|i| format!("#{}", i + 100)).collect();
-    let knots: Vec<_> = (0..=40).map(|i| format!("{i}.")).collect();
+/// A clamped cubic over `points` on the knots 0, 1, 2, ..., each inner one
+/// `multiplicity` times.
+fn cubic(points: &[[f64; 2]], multiplicity: usize) -> BSplineCurve {
+    let spans = (points.len() - 4) / multiplicity + 1;
+    let records: String =
+        points.iter().enumerate().map(|(i, [x, y])| format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?},0.));\n", i + 100)).collect();
+    let refs: Vec<_> = (0..points.len()).map(|i| format!("#{}", i + 100)).collect();
+    let knots: Vec<_> = (0..=spans).map(|i| format!("{i}.")).collect();
     let content = format!(
-        "{points}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,(4,{}4),({}),.UNSPECIFIED.);\n",
+        "{records}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,(4,{}4),({}),.UNSPECIFIED.);\n",
         refs.join(","),
-        "1,".repeat(39),
+        format!("{multiplicity},").repeat(spans - 1),
         knots.join(",")
     );
     let mut decoder = EntityDecoder::new(&content);
     let curve = decoder.decode_by_id(10).unwrap();
-    let parsed = parse_bspline_curve(&curve, &mut decoder).unwrap().unwrap();
-    let worst = worst_chord_deviation(&sample_knot_curve(&content), &parsed);
+    parse_bspline_curve(&curve, &mut decoder).unwrap().unwrap()
+}
+
+/// The sampled edge over `trim`, both ends included.
+fn sample_trimmed(curve: &BSplineCurve, trim: (f64, f64), forward: bool) -> Vec<Point3<f64>> {
+    let ends = if forward { trim } else { (trim.1, trim.0) };
+    let quality = TessellationQuality::Medium;
+    let tolerance = quality.chord_tolerance(1.0);
+    let mut points = sample_between(curve, &curve.at(ends.0), forward, Some(trim), quality, tolerance);
+    points.push(curve.at(ends.1));
+    points
+}
+
+/// 43 control points alternating between y = 1 and -1, over 40 knot spans.
+fn alternating() -> BSplineCurve {
+    let points: Vec<_> = (0..43).map(|i| [f64::from(i), if i % 2 == 0 { 1.0 } else { -1.0 }]).collect();
+    cubic(&points, 1)
+}
+
+/// Its knot spans, each over two finest steps long, keep the uniform samples:
+/// broken at its knots, the budget left some of them two segments, 0.21 off.
+#[test]
+fn a_smooth_curve_of_many_spans_keeps_its_uniform_samples() {
+    let curve = alternating();
+    let worst = worst_chord_deviation(&sample_trimmed(&curve, curve.domain(), true), &curve);
     assert!(worst < 0.09, "{worst} off the curve");
+}
+
+/// A trim that ends inside a knot span leaves a short piece of it, but not a
+/// short span: the grid stays, and the edge as fine as without the trim.
+#[test]
+fn a_knot_span_cut_by_a_trim_is_not_a_short_one() {
+    // Smooth, a full period of a wave per knot span, 22 of them.
+    let mut wave = vec![[0.0, 0.0]];
+    wave.extend((0..22).map(f64::from).flat_map(|x| [[x + 1.0 / 3.0, 1.0], [x + 2.0 / 3.0, -1.0], [x + 1.0, 0.0]]));
+    for (curve, trim, within) in [(alternating(), (0.8, 39.2), 0.045), (cubic(&wave, 3), (0.9, 21.7), 0.04)] {
+        let forward = sample_trimmed(&curve, trim, true);
+        let mut reversed = sample_trimmed(&curve, trim, false);
+        reversed.reverse();
+        assert_eq!(forward, reversed, "both directions share their points");
+        let worst = worst_chord_deviation_over(&forward, &curve, trim);
+        assert!(worst < within, "{worst} off the curve, {} points", forward.len());
+    }
 }

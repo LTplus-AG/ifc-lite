@@ -417,10 +417,8 @@ fn reversed_bspline_edge_has_the_same_points() {
 
 /// A curve that keeps turning (a cubic spiral, eight control points a turn
 /// for eight turns, a kilometre across, so the chord tolerance never stops
-/// it) stops at the deterministic cap, scaled by quality. Its 60 knot spans
-/// outnumber the grid, so the knots break it; each span's share of the cap
-/// rounds to a power of two and the deepest give up a level until the whole
-/// fits, so the count stays within an eighth under the cap.
+/// it) stops at the deterministic cap, scaled by quality, and uses at least
+/// seven eighths of it.
 #[test]
 fn bspline_edge_refinement_is_capped() {
     let mut content = String::new();

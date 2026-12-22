@@ -12,7 +12,8 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::{expand_knots, numbers, point_row, weight_row};
-use super::curve_breaks::{bend_test, chord_distance, probe_valid, span_depths, with_knot_breaks};
+use super::curve_breaks::{bend_test, chord_distance, probe_valid, span_depths, turns_at, with_knot_breaks};
+use super::curve_refine::refine_span;
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
@@ -129,11 +130,11 @@ pub(super) fn resolve_present(
 /// expanded knot vector, with `knots.len() > degree` guaranteed. `weights`
 /// is `Some` (one per control point, finite and > 0) for an
 /// `IfcRationalBSplineCurveWithKnots` (#7750).
-struct BSplineCurve {
-    degree: usize,
-    control_points: Vec<Point3<f64>>,
+pub(super) struct BSplineCurve {
+    pub(super) degree: usize,
+    pub(super) control_points: Vec<Point3<f64>>,
     weights: Option<Vec<f64>>,
-    knots: Vec<f64>,
+    pub(super) knots: Vec<f64>,
 }
 
 impl BSplineCurve {
@@ -143,7 +144,7 @@ impl BSplineCurve {
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    fn at(&self, t: f64) -> Point3<f64> {
+    pub(super) fn at(&self, t: f64) -> Point3<f64> {
         evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots)
     }
 }
@@ -314,7 +315,10 @@ fn sample_between(
         sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
     };
     let bends = bend_test(|t| parsed.at(t), &off_chord);
-    let breaks = with_knot_breaks(&grid, &parsed.knots, parsed.degree, cap, |t, a, b| refine && bends(t, a, b));
+    // A knot repeated past the degree lets the curve jump, a corner anyway.
+    let p = parsed.degree;
+    let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
+    let breaks = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
     let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
     // Keep the authored vertex separate from the evaluated start used for
@@ -337,44 +341,6 @@ fn sample_between(
         points[1..].reverse();
     }
     points
-}
-
-/// Emit the right end of each accepted chord in increasing parameter order.
-/// Depth is bounded by log2(MAX_BSPLINE_EDGE_SEGMENTS * density), at most
-/// nine subdivisions on a path. No file references are followed here.
-/// `mid` is the span's middle sample when its parent already evaluated it.
-fn refine_span(
-    curve: &BSplineCurve,
-    lo: (f64, Point3<f64>),
-    hi: (f64, Point3<f64>),
-    mid: Option<(f64, Point3<f64>)>,
-    depth: u32,
-    off_chord: &impl Fn(&Point3<f64>, &Point3<f64>, &Point3<f64>) -> bool,
-    emit: &mut impl FnMut(f64, Point3<f64>),
-) {
-    if depth > 0 {
-        let probe = |a: f64, b: f64| {
-            let t = f64::midpoint(a, b);
-            probe_valid(&curve.knots, t).then(|| (t, curve.at(t)))
-        };
-        let off = |p: &(f64, Point3<f64>)| off_chord(&p.1, &lo.1, &hi.1);
-        if let Some(mid) = mid.or_else(|| probe(lo.0, hi.0)) {
-            let (mut left, mut right) = (None, None);
-            let mut split = off(&mid);
-            // The middle of an S lies on its chord; its quarters do not. With
-            // one level left the halves could not follow them anyway.
-            if !split && depth > 1 {
-                (left, right) = (probe(lo.0, mid.0), probe(mid.0, hi.0));
-                split = left.iter().chain(&right).any(off);
-            }
-            if split {
-                refine_span(curve, lo, mid, left, depth - 1, off_chord, emit);
-                refine_span(curve, mid, hi, right, depth - 1, off_chord, emit);
-                return;
-            }
-        }
-    }
-    emit(hi.0, hi.1);
 }
 
 #[cfg(test)]

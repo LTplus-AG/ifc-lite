@@ -28,6 +28,7 @@ mod bspline_trim;
 mod bspline_trim_mesh;
 mod conics;
 mod curve_breaks;
+mod curve_refine;
 mod curves;
 pub(super) mod edge_loop;
 mod extrusion;

@@ -8,9 +8,14 @@
 //! #14115 B-spline profile work), whose profiles share this sampler.
 
 use super::super::curves::{sample_bspline_curve_polyline, sample_bspline_edge_curve};
-use super::{bend_test, chord_distance, nearest_log2, span_depths, with_knot_breaks};
+use super::{bend_test, chord_distance, nearest_log2, span_depths, turns_at};
 use crate::{Point3, TessellationQuality};
 use ifc_lite_core::EntityDecoder;
+
+/// [`super::with_knot_breaks`] on a curve that turns at every repeated knot.
+fn with_knot_breaks(grid: &[f64], knots: &[f64], degree: usize, cap: usize, bends: impl Fn(f64, f64, f64) -> bool) -> Vec<f64> {
+    super::with_knot_breaks(grid, knots, degree, cap, |_, _| true, bends)
+}
 
 /// The curve bends off its chords at every knot and nowhere else.
 fn at_knots(knots: &[f64]) -> impl Fn(f64, f64, f64) -> bool + '_ {
@@ -430,4 +435,19 @@ fn a_corner_takes_the_nearest_slot_of_an_uneven_grid() {
     let grid = [0.0, 0.5, 0.625, 0.75, 0.875, 1.0];
     let knots = [0.0, 0.0, 0.52, 1.0, 1.0];
     assert_eq!(with_knot_breaks(&grid, &knots, 1, 128, at_knots(&knots)), vec![0.0, 0.52, 0.625, 0.75, 0.875, 1.0]);
+}
+
+#[test]
+fn only_a_turning_control_polygon_makes_a_corner() {
+    let turns = |after: [f64; 2]| {
+        turns_at(&[Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0), Point3::new(after[0], after[1], 0.0)], 1)
+    };
+    assert!(!turns([5.0, 0.0]) && !turns([3.0, 0.001]), "a smooth joint, exact or rounded");
+    assert!(turns([3.0, 0.1]) && turns([2.0, 1.0]) && turns([1.0, 0.0]), "a turn, a right angle, a cusp");
+    assert!(turns([2.0, 0.0]), "a leg of no length");
+
+    // Only the corner is told apart, by its last knot index and multiplicity.
+    let (grid, knots) = ([0.0, 0.5, 1.0], [0.0, 0.0, 0.0, 0.2, 0.2, 0.45, 0.45, 1.0, 1.0, 1.0]);
+    let kept = super::with_knot_breaks(&grid, &knots, 2, 128, |last, count| (last, count) == (6, 2), at_knots(&knots));
+    assert_eq!(kept, [0.0, 0.45, 1.0]);
 }

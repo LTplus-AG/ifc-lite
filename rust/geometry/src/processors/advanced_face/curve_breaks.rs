@@ -13,10 +13,11 @@ use crate::Point3;
 /// `grid` (increasing, both ends of the sampled span) plus the knots strictly
 /// inside it that the grid would otherwise step over:
 ///
-/// - every knot where the curve may turn a corner (multiplicity >= degree,
-///   so the curve is at most C0 there and a chord across it cuts the corner);
-/// - both ends of a knot span that holds no sample, which the grid would
-///   chord whole, and its middle too when that bends.
+/// - every knot where the curve turns a corner (multiplicity >= degree and
+///   `corner(last, count)`, told the knot's last index and multiplicity): a
+///   chord across it cuts the corner. Smooth joints are left to refinement;
+/// - both ends of a short knot span that holds no sample, which the grid
+///   would chord whole, and its middle too when that bends.
 ///
 /// Each is kept only where the curve `bends` off the chord between the
 /// samples around it (`bends(t, a, b)`, the refinement's own test): a knot
@@ -34,6 +35,7 @@ pub(super) fn with_knot_breaks(
     knots: &[f64],
     degree: usize,
     cap: usize,
+    corner: impl Fn(usize, usize) -> bool,
     bends: impl Fn(f64, f64, f64) -> bool,
 ) -> Vec<f64> {
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
@@ -48,11 +50,13 @@ pub(super) fn with_knot_breaks(
     let distinct = distinct_knots(knots);
     // A rejected bend costs a full curve evaluation too. Check the budget
     // before probing so long straight runs cannot make this scan quadratic.
-    let candidates = distinct.iter().filter_map(|&(t, count)| {
-        if count < degree {
-            return None;
-        }
-        chord(t, grid).map(|(a, b)| (t, a, b))
+    let ends = distinct.iter().scan(0, |end, &(_, count)| {
+        *end += count;
+        Some(*end)
+    });
+    let candidates = distinct.iter().zip(ends).filter_map(|(&(t, count), end)| {
+        let (a, b) = chord(t, grid).filter(|_| count >= degree && corner(end - 1, count))?;
+        Some((t, a, b))
     });
     if candidates.clone().nth(cap).is_some() {
         return grid.to_vec();
@@ -233,11 +237,28 @@ fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
     distinct
 }
 
-/// Both ends, strictly inside the sampled span, of every knot span that
-/// holds no parameter of `samples` (increasing, both span ends) and is not
+/// Whether the curve's control polygon turns at its point `i`, by more than
+/// authoring noise. At a knot of multiplicity `degree` the curve passes
+/// through a control point along both its legs, whatever the weights.
+pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
+    /// A hundredth of a circle edge's segment.
+    const NOISE: f64 = 0.01 * tol::EDGE_SEGMENT_ANGLE;
+    let (Some(before), Some(at), Some(after)) = (i.checked_sub(1).and_then(|h| points.get(h)), points.get(i), points.get(i + 1))
+    else {
+        return true;
+    };
+    let (leg, next) = (at - before, after - at);
+    let along = leg.dot(&next);
+    // A leg of no length has no direction: count it as a turn.
+    !(along > 0.0 && leg.cross(&next).norm() <= NOISE * along)
+}
+
+/// Both ends, strictly inside the sampled span, of every knot span that is
+/// shorter than a quarter of a grid step, holds no parameter of `samples` (increasing, both span ends) and is not
 /// bounded by two of them, kept where the curve `bends` off the chord
 /// between the samples around the span at either end or its middle, and
-/// that middle too when it bends. Each test costs curve evaluations, so
+/// that middle too when it bends. A longer span holds one of the refinement's
+/// own probes of the grid span over it. Each test costs curve evaluations, so
 /// more than `cap` such spans give none: the grid stands there, as past
 /// the cap.
 fn skipped_span_ends(
@@ -247,11 +268,12 @@ fn skipped_span_ends(
     bends: &impl Fn(f64, f64, f64) -> bool,
 ) -> Vec<f64> {
     let (lo, hi) = (samples[0], samples[samples.len() - 1]);
+    let long = (hi - lo) / (samples.len() - 1) as f64 / 4.0;
     // Check the budget before evaluating the curve. Keep only a cursor
     // into the knots instead of allocating four parameters per skipped span.
     let spans = distinct.windows(2).filter_map(|pair| {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
-        if b <= a {
+        if b <= a || b - a >= long {
             return None;
         }
         let i = samples.partition_point(|&t| t <= a);

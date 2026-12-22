@@ -142,23 +142,23 @@ export function SiteContextSection({ modelId, editable = false, loadContext = im
         <Mountain className="h-3 w-3 text-muted-foreground shrink-0" />
         <h3 id={`site-context-${modelId}`} className="text-xs font-semibold text-foreground">{t('siteContext.section.title')}</h3>
       </div>
-      {!anchor.ok ? (
+      {!anchor.ok && anchor.reason === 'outside-switzerland' ? (
+        <>
+          {editable && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.outsideHint')}</p>}
+          <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} />
+        </>
+      ) : !anchor.ok ? (
         <div className="space-y-1" data-testid="site-context-refusal" data-reason={anchor.reason}>
-          <p className={`text-xs ${anchor.reason === 'outside-switzerland' ? 'text-muted-foreground' : 'text-warn'}`}>
+          <p className="text-xs text-warn">
             {anchor.reason === 'height-datum'
               ? t('siteContext.refusal.heightDatum', { datum: anchor.detail ?? '' })
               : anchor.reason === 'height-unknown' ? t('siteContext.refusal.heightUnknown')
               : anchor.reason === 'unknown-crs'
                 ? t('siteContext.refusal.unknownCrs', { crs: anchor.detail ?? '' })
-                : anchor.reason === 'outside-switzerland' ? t('siteContext.refusal.outsideSwitzerland')
                 : t('siteContext.refusal.notGeoreferenced')}
           </p>
           {editable && anchor.reason === 'not-georeferenced' && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.addHint')}</p>}
-          {editable && anchor.reason === 'outside-switzerland' && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.outsideHint')}</p>}
           {editable && (anchor.reason === 'unknown-crs' || anchor.reason === 'height-unknown' || anchor.reason === 'height-datum') && <p className="text-xs text-muted-foreground">{t('siteContext.refusal.crsHint')}</p>}
-          {anchor.reason === 'outside-switzerland' && (
-            <WorldwideContextSection modelId={modelId} addModel={(file) => addModel(file).then(() => undefined)} />
-          )}
         </div>
       ) : (
         <>

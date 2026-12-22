@@ -111,6 +111,10 @@ test('parseAllowlist is LOUD on every degenerate input', () => {
   assert.throws(() => parseAllowlist('   \n\n'), /empty or unreadable/);
   assert.throws(() => parseAllowlist(undefined), /empty or unreadable/);
   assert.throws(() => parseAllowlist('# only comments\n'), /parsed 0 rows/);
+  // A list that may have no rows still has to be readable.
+  assert.equal(parseAllowlist('# only comments\n', 'ts', { allowEmpty: true }).size, 0);
+  assert.throws(() => parseAllowlist('', 'ts', { allowEmpty: true }), /empty or unreadable/);
+  assert.throws(() => parseAllowlist('500\n', 'ts', { allowEmpty: true }), /malformed line/);
   assert.throws(() => parseAllowlist('500\n'), /malformed line/);
   assert.throws(() => parseAllowlist('abc packages/a.ts\n'), /bad budget/);
   assert.throws(() => parseAllowlist('4.5 packages/a.ts\n'), /bad budget/);

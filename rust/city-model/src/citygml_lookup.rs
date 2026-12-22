@@ -4,9 +4,10 @@
 
 //! Finding CityGML geometry: which LoD a node belongs to and where XLinks lead.
 
-use crate::citygml::{building, city_namespace};
+use crate::citygml::{building, city_namespace, report};
+use crate::limits::Budget;
 use crate::xml_tree::{Tree, GML};
-use crate::ParseOptions;
+use crate::{CityError, CityModel, ParseOptions};
 
 /// The LoD to show, whether the building has it, and whether it has any.
 pub(crate) fn selected_lod(tree: &Tree, root: usize, options: &ParseOptions) -> (Option<String>, bool, bool) {
@@ -51,7 +52,7 @@ pub(crate) fn node_lod(tree: &Tree, mut i: usize) -> Option<String> {
     }
 }
 /// The geometry a local XLink refers to, or the diagnostic code and reason why not.
-pub(crate) fn local_target(tree: &Tree, href: &str) -> Result<usize, (&'static str, &'static str)> {
+fn local_target(tree: &Tree, href: &str) -> Result<usize, (&'static str, &'static str)> {
     let id = href
         .strip_prefix('#')
         .ok_or(("remote_xlink", "External XLink is not fetched"))?;
@@ -68,5 +69,25 @@ pub(crate) fn local_target(tree: &Tree, href: &str) -> Result<usize, (&'static s
         Ok(target)
     } else {
         Err(("unsupported_xlink_target", "Unsupported local target"))
+    }
+}
+
+/// The geometry that `href` in the object `id` leads to. A link that leads to
+/// none is reported.
+pub(crate) fn follow(
+    tree: &Tree,
+    href: &str,
+    id: &str,
+    budget: &mut Budget<'_>,
+    out: &mut CityModel,
+) -> Result<Option<usize>, CityError> {
+    budget.source_text(href)?;
+    match local_target(tree, href) {
+        Ok(target) => Ok(Some(target)),
+        Err((code, problem)) => {
+            let id = Some(id);
+            report(budget, out, id, code, format_args!("{problem}: {href}"))?;
+            Ok(None)
+        }
     }
 }

@@ -14,6 +14,7 @@ mod owned_directrix;
 pub use owned_directrix::{OwnedDirectrix, OwnedRationalCurve};
 mod frame;
 mod helpers;
+pub(crate) use helpers::arc_through;
 #[cfg(test)]
 mod owned_directrix_tests;
 mod profile;

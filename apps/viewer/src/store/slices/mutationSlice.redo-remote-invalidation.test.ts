@@ -196,4 +196,15 @@ describe('redo vs. an inbound remote edit (#5223)', () => {
     );
     assert.equal(view.isDeleted(1), true, 'the tombstone itself is untouched by the skipped undo');
   });
+
+  it('undo and redo of a delete work in a store without the visibility actions (#13379)', () => {
+    const { view, state } = buildSlice();
+    view.deleteEntity(1);
+    state().undoStacks.set(MODEL, [{ id: 'd1', type: 'DELETE_ENTITY', timestamp: 0, modelId: MODEL, entityId: 1 }]);
+    state().undo(MODEL);
+    assert.equal(view.isDeleted(1), false);
+    assert.equal(state().canRedo(MODEL), true);
+    state().redo(MODEL);
+    assert.equal(view.isDeleted(1), true);
+  });
 });

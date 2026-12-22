@@ -1437,8 +1437,9 @@ A viewer file can select this fixed adapter through its canonical model loader:
 {"type":"IfcLiteContextSource","version":1,"provider":"prepared-footprints","bounds":[8,47,8.01,47.01],"targetCrs":"EPSG:32632"}
 ```
 
-Set `VITE_FOOTPRINT_SERVICE_URL` in the viewer build to show the footprint loader;
-use `/api/context/footprints` for a same-origin route. Descriptor files fall back to
+Set `VITE_FOOTPRINT_SERVICE_URL` in the viewer build to make the site-context panel
+read footprints from this service instead of the public Overture release; use
+`/api/context/footprints` for a same-origin route. Descriptor files fall back to
 that path when it is unset. Prefer a same-origin reverse proxy. A cross-origin host
 must allow the viewer origin and expose the `ETag` response header. Browser
 requests omit credentials and refuse redirects. The worker verifies the bounded

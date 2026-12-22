@@ -164,6 +164,7 @@ nav:
     - Georeferencing: guide/georeferencing.md
     - LandXML: guide/landxml.md
     - Site Context (Switzerland): guide/site-context.md
+    - Site Context (Berlin): guide/berlin-context.md
     - Rhino .3dm: guide/rhino-3dm.md
     - Gaussian Splat Captures: guide/gaussian-captures.md
     - BCF Collaboration: guide/bcf.md

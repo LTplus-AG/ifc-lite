@@ -89,11 +89,7 @@ async function meshForClash(m: LoadedPlaygroundModel, signal?: AbortSignal): Pro
     assertDispatchActive(signal);
     const source = await playgroundGeometrySource(m);
     assertDispatchActive(signal);
-    // @raw-entity-enumeration-ok the mesher takes the index parsed from source.bytes, which already includes pending edits.
-    const result = await processor.process(
-      source.bytes,
-      source.store.entityIndex.byId as unknown as Map<number, unknown>,
-    );
+    const result = await processor.process(source.bytes);
     assertDispatchActive(signal);
     const meshes = result.meshes ?? [];
     if (meshes.length === 0) {

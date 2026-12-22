@@ -69,18 +69,28 @@ pub(super) fn unmerged_tail(stats: &mut MergedStats, merged: usize, total: usize
     ));
 }
 
-/// Push the merge-level warnings: federated models, oversized references
+/// Push the merge-level warnings: federated models, unconverted units, oversized references
 /// refused while resolving closures, and types kept unconverted.
 pub(super) fn push_merge_warnings(
     stats: &mut MergedStats,
+    units: &super::units::UnitNotes,
     refused_refs_total: usize,
     unrepresented_types_kept: BTreeSet<String>,
     schema: &str,
 ) {
     if stats.federated_model_count > 0 {
         stats.warnings.push(format!(
-            "{} model(s) had an incompatible length unit and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",
-            stats.federated_model_count
+            "{} model(s) had incompatible {} units and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",
+            stats.federated_model_count,
+            units.federated.iter().map(|unit| unit.name()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+
+    if units.dropped_count > 0 {
+        stats.warnings.push(format!(
+            "{} model(s) were merged into the first model's project although these units differ: {}. The merge does not convert them, so the values are now read in the first model's units.",
+            units.dropped_count,
+            units.dropped.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
         ));
     }
 

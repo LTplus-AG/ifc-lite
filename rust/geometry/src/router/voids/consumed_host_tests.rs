@@ -200,3 +200,36 @@ fn thin_residual_between_param_openings_is_rejected_and_stays_closed() {
         assert!(crate::exact_topology::strict_closed_mesh(&out), "gap {gap}: open cut ({tris} tris)");
     }
 }
+
+/// A NaN half-extent passes every in-bounds comparison, and `rect_fast`
+/// clamps a NaN bound to the host's edge: the parametric cut emitted a slot
+/// across the full run of the wall. It now defers to the exact kernel.
+#[test]
+fn param_rect_defers_a_non_finite_opening_instead_of_slotting_the_wall() {
+    let host = param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1]);
+    let router = GeometryRouter::new();
+    let finite = ParamRectCut { host, openings: vec![param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1])] };
+    assert!(router.try_param_rect_cut(&wall(), &context(vec![], Some(finite))).is_some(), "the finite window cuts");
+    let nan = ParamRectCut { host, openings: vec![param_box([0.0, 0.0, 1.5], [f64::NAN, 0.5, 0.1])] };
+    assert!(router.try_param_rect_cut(&wall(), &context(vec![], Some(nan))).is_none(), "NaN run: no full-wall slot");
+    let nan_host = ParamRectCut {
+        host: param_box([0.0, 0.0, 1.5], [2.0, f64::NAN, 0.1]),
+        openings: vec![param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1])],
+    };
+    assert!(router.try_param_rect_cut(&wall(), &context(vec![], Some(nan_host))).is_none(), "NaN host reconciles nothing");
+}
+
+/// Reconciliation compared extents only, so a parametric host shifted half a
+/// metre along the run still "matched" the mesh and its openings were checked
+/// in bounds against a box the mesh does not occupy. The mesh must sit on the
+/// parametric box.
+#[test]
+fn param_rect_reconciles_the_host_position_not_only_its_extent() {
+    let opening = param_box([0.0, 0.0, 1.5], [0.5, 0.5, 0.1]);
+    let router = GeometryRouter::new();
+    for (shift, cuts) in [(0.0, true), (0.01, true), (0.5, false), (-0.5, false)] {
+        let param = ParamRectCut { host: param_box([shift, 0.0, 1.5], [2.0, 1.5, 0.1]), openings: vec![opening] };
+        let out = router.try_param_rect_cut(&wall(), &context(vec![], Some(param)));
+        assert_eq!(out.is_some(), cuts, "host shifted {shift} m along the run");
+    }
+}

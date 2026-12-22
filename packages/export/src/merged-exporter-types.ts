@@ -11,20 +11,32 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
+import type { DeclaredUnits } from './merged-declared-units.js';
+import type { ComparedUnit } from './merged-unit-verdict.js';
 import type { PrimaryContextState } from './merged-context.js';
 import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normalize.js';
 import type { WrittenApplications } from './merged-application.js';
 import type { ModelOrigin } from './merged-content-guids.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
+import type { ModelStoreys } from './merged-storey-match.js';
 
 /** Lookup tables for matching spatial entities from the first model. */
 export interface SpatialLookup {
-  sitesByName: Map<string, number>;
-  buildingsByName: Map<string, number>;
-  storeysByName: Map<string, number>;
-  storeysByElevation: Array<{ expressId: number; elevation: number }>;
-  siteIds: number[];
-  buildingIds: number[];
+  sites: RootContainerLookup;
+  /** By type: `IFCBUILDING` and the IFC4X3 facilities. */
+  facilities: ReadonlyMap<string, RootContainerLookup>;
+  storeys: ModelStoreys;
+}
+
+/** The first model's containers of one type. */
+export interface RootContainerLookup {
+  ids: number[];
+  /** Lowercased, in record order. */
+  byName: Map<string, number[]>;
+  /** Those whose GlobalId no other of these has. */
+  byGuid: Map<string, number>;
+  /** Every GlobalId, also a repeated one. */
+  guids: ReadonlySet<string | null>;
 }
 
 /** Shared, model-independent state computed once per merge. */
@@ -36,6 +48,8 @@ export interface MergeSetup {
   firstModelContext: PrimaryContextState;
   applications: WrittenApplications;
   keptContexts: number[];
+  /** The later storeys that joined one at another height, for the warning. */
+  movedStoreys: string[];
   minted: MintedRecords;
   firstProjectIds: number[];
   spatialLookup: SpatialLookup;
@@ -43,6 +57,8 @@ export interface MergeSetup {
   parentClaims: InverseClaims;
   primaryScale: number;
   primaryUnits?: ProjectUnits;
+  /** The first model's units as the merge compares them, unless it compares none. */
+  primaryDeclared?: DeclaredUnits;
   assumeShared: boolean;
   normalize: boolean;
   mergeSites?: 'single' | 'by-name';
@@ -60,6 +76,12 @@ export type ModelMode = {
   areaFactor: number;
   volumeFactor: number;
   effectiveScale: number;
+  /** The units that keep an incompatible model apart. */
+  differing?: readonly ComparedUnit[];
+  /** How many projects a federated model has. */
+  projects?: number;
+  /** The unit types in which a compatible model differs, whose values are merged unconverted. */
+  dropped?: readonly string[];
 } & (
   | {
       normalized: true;

@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
-import type { SiteContextLayerKind } from '@ifc-lite/site-context';
+import type { SiteContextIssue, SiteContextLayer, SiteContextLayerKind } from '@ifc-lite/site-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
@@ -27,8 +27,12 @@ export function expectSceneMatchesCategories(): void {
 }
 
 /** What the shared loader does once a site-context model of `kind` is in: register it, then the one arrival step. */
-export function arriveInScene(modelId: string, kind: SiteContextLayerKind, arrival?: SiteContextArrival): void {
+export function arriveInScene(modelId: string, kind: SiteContextLayerKind, arrival?: SiteContextArrival,
+  issues: SiteContextIssue[] = [], attribution: SiteContextLayer['attribution'] = []): void {
   useViewerStore.setState((s) => ({ models: new Map([...s.models, [modelId, fixtureModel(modelId) as FederatedModel]]) }));
-  useViewerStore.getState().registerSiteContextModel(modelId, { kind, attribution: [], issues: [], complete: true, origin: [0, 0, 0] });
-  adoptSiteContextModel(modelId, { kind, complete: true, issues: [], attribution: [] }, arrival);
+  useViewerStore.getState().registerSiteContextModel(modelId, {
+    kind, attribution, issues, complete: true, origin: [0, 0, 0],
+    ...(arrival?.worldwideAnchor ? { worldwideAnchor: arrival.worldwideAnchor } : {}),
+  });
+  adoptSiteContextModel(modelId, { kind, complete: true, issues, attribution }, arrival);
 }

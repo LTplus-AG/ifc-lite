@@ -80,8 +80,8 @@ export function assertBoundedPattern(pattern: string, location: string): void {
   }
   new RegExp(pattern, 'u');
 }
-/** Validate profiles before compiling schemas or executing graph validation. */
-export function assertProfile(value: unknown): asserts value is ProfileDefinition {
+/** Members and their types only; `assertProfile` checks what the values mean. */
+function assertProfileShape(value: unknown): asserts value is ProfileDefinition {
   if (!isObject(value) || typeof value.id !== 'string' || typeof value.vocabulary !== 'string'
     || typeof value.version !== 'string' || !isObject(value.fields) || !isObject(value.types)) throw new Error('Profile requires id, version, vocabulary, fields and types');
   const closed = (object: Record<string, unknown>, allowed: readonly string[], location: string) => {
@@ -107,7 +107,11 @@ export function assertProfile(value: unknown): asserts value is ProfileDefinitio
       closed(count, ['minCount', 'maxCount'], `${name}.${key}`);
     }
   }
-  const profile = value as unknown as ProfileDefinition;
+}
+/** Validate profiles before compiling schemas or executing graph validation. */
+export function assertProfile(value: unknown): asserts value is ProfileDefinition {
+  assertProfileShape(value);
+  const profile = value;
   if (!isUri(profile.id) || !isUri(profile.vocabulary) || !profile.version) throw new Error('Profile requires absolute identifiers and a version');
   if (!Object.keys(profile.types).length || Object.keys(profile.types).length > 100 || Object.keys(profile.fields).length > 500) throw new Error('Profile exceeds the 100 type / 500 field limit');
   const terms = new Set<string>();

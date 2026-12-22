@@ -136,6 +136,27 @@ for (const discard of [false, true]) {
 }
 
 
+it('refuses a stored scene that holds a part it cannot read, with nothing drawn, so the file is read again', async () => {
+  const modelId = 'snap-unreadable';
+  const writer = new BufferWriter();
+  writeInstancedShards(writer, [shardBytes(77), new ArrayBuffer(12)]);
+  const entry = new Blob([writer.build()]);
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  const snapshot = await encodeSceneSnapshot({ policy: 'p', pieceCount: 0, paged: new Uint32Array(0), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [],
+    hostData: { fitBounds: bounds, sceneBounds: bounds, shards: { offset: 0, size: entry.size }, typeIndex: TypeHiddenIndex.metadataOf([]) } }).arrayBuffer();
+  let drawn = 0;
+  const scene = { sceneSnapshotPolicy: () => 'p', adoptSceneSnapshot: () => { drawn++; return {}; }, addInstancedShard: () => { drawn++; } };
+  const renderer = { getGPUDevice: () => ({}), getPipeline: () => ({}), getScene: () => scene, getCamera: () => ({ reset() {}, fitBoundsAdaptive() {}, setSceneBounds() {}, setOrbitAnchorBounds() {} }),
+    getCanvas: () => ({ clientWidth: 800, clientHeight: 600 }), clearCaches() {}, requestRender() {} };
+  setGlobalRendererRef({ current: renderer as never });
+  Object.assign(globalThis.navigator ?? Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true }).navigator, { gpu: {} });
+  const stopViewport = subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex()));
+  const adopting = adoptCachedSceneSnapshot({ sceneSnapshot: { arrayBuffer: async () => snapshot }, sceneSnapshotKey: sceneSnapshotKey('p'), buffer: entry } as never,
+    modelId, undefined, NOOP_LOAD_TRACE).finally(stopViewport);
+  await assert.rejects(adopting, /too small for header/);
+  assert.equal(drawn, 0);
+});
+
 for (const failUpload of [false, true]) {
   it(`#12980 rolls back an OPFS scene when ${failUpload ? 'a later shard fails to upload' : 'the renderer refuses the direct commit'}`, t => {
     const { scene, device, pipeline } = appearanceInstanceScene([]);

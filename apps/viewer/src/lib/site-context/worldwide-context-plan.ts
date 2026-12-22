@@ -14,18 +14,25 @@ import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
-  PLATEAU_ADAPTER_ID,
+  THREE_D_BAG_AREA_ADAPTER_ID,
+  validateThreeDBagAreaBounds,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
 } from '@ifc-lite/site-context';
 import proj4 from 'proj4';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
+import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
+import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
 import { registerSiteContextCleanup } from './session-cleanup';
 import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
-import { modelPlacement } from './site-context-anchor';
+import type { StreetscapeArea } from './streetscape-plan';
+import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
+import { extractTerrainGroundGrid } from './terrain-ground-grid';
+import { geographicBox, projectedBox, requestCell, type RequestBox } from './request-boxes';
+import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
 
 export interface WorldwideContextPlanResult {
   lon: number;
@@ -33,24 +40,58 @@ export interface WorldwideContextPlanResult {
   crs: string;
   projectedCenter?: readonly [number, number];
   bounds: [number, number, number, number];
-  plan: ContextPlan;
+  verticalCrs: string | null;
+  placementKey: string;
+  layers: WorldwideLayer[];
+  /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
+  unavailable: WorldwideLayer['kind'][];
+  streetscape: StreetscapeQueries;
+  /** Where the street plan asks for what its own services leave out. */
+  streetscapeFallback: StreetscapeArea;
 }
 
-const DEFAULT_ADAPTERS = [
-  'swiss-v1',
-  '3dbag-api-single-building-v1',
-  PLATEAU_ADAPTER_ID,
-  GLOBAL_ELEVATION_ADAPTER_ID,
-  FOOTPRINT_PREVIEW_ADAPTER_ID,
-];
+type Dataset = ContextPlan['layers'][number]['patches'][number]['choices'][number];
+export interface WorldwideLayer {
+  kind: 'buildings' | 'terrain';
+  dataset: Dataset;
+  bounds: WorldwideContextPlanResult['bounds'];
+  approximatePreview?: boolean;
+  fallback?: WorldwideLayer;
+}
 
-const DEFAULT_CAPABILITIES = [
-  'cityjson-2.0',
-  'citygml-2.0',
-  'explicit-building-id',
-  'elevation-relay',
-  'footprint-service',
-];
+const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
+  'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
+  'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
+  'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
+  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
+  'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
+  [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
+};
+
+export function buildWorldwideLayerFile(
+  layer: WorldwideLayer,
+  crs: string,
+  massing: Parameters<typeof buildFootprintRequestFile>[2],
+  projectedCenter?: readonly [number, number] | null,
+): File {
+  if (layer.dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID) return buildElevationRequestFile(layer.bounds);
+  if (layer.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID) {
+    const { mode, requiresLoadedGroundGrid } = footprintGroundPolicy(massing ?? 'planar');
+    const grid = mode === 'planar' ? null : extractTerrainGroundGrid(crs, undefined, projectedCenter);
+    if (requiresLoadedGroundGrid ? !grid?.verticalCrs : Boolean(grid && !grid.verticalCrs && !grid.approximateHeights)) throw new Error('Load complete terrain in the project’s coordinate system before loading building massing.');
+    return buildFootprintRequestFile(layer.bounds, crs, massing, grid);
+  }
+  const adapter = AREA_ADAPTERS[layer.dataset.adapterId];
+  if (!adapter) throw new Error('Unsupported context adapter');
+  if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
+  return new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind })], `${adapter.provider}.context.json`, { type: 'application/json' });
+}
+
+const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
+const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];
+
+/** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
+const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
 
 /** Convert centre (lon, lat) + metric radius into a finite geographic bounding box. */
 export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number): [number, number, number, number] {
@@ -69,11 +110,13 @@ export function boundsAroundWgs84(lon: number, lat: number, radiusMetres: number
 export async function resolveWorldwideContextPlan(
   modelId: string,
   radiusMetres = 500,
+  cache?: CachedPlanEntry,
 ): Promise<WorldwideContextPlanResult | null> {
-  const model = useViewerStore.getState().models.get(modelId);
+  const inputs = captureSiteContextAnchorInputs(modelId);
+  const model = inputs.models.get(modelId);
   if (!model) return null;
-  const { frame } = modelPlacement(model);
-  if (!frame?.spatialReference.horizontal?.id) return null;
+  const { own, frame } = modelPlacement(model);
+  if (!own?.spatialReference.horizontal?.id || !frame?.spatialReference.horizontal?.id) return null;
   const crs = frame.spatialReference.horizontal.id;
   const rendered = canonicalRendererPlacement(frame);
   const bounds = model.geometryResult?.coordinateInfo?.shiftedBounds;
@@ -99,17 +142,75 @@ export async function resolveWorldwideContextPlan(
     }
   }
   if (Math.abs(lon) > 180 || lat < -80 || lat > 84) return null;
-  const geoBounds = boundsAroundWgs84(lon, lat, radiusMetres);
-  const plan = planContext(
-    {
-      bounds: geoBounds,
-      layers: ['terrain', 'buildings'],
-      availableAdapters: DEFAULT_ADAPTERS,
-      availableCapabilities: DEFAULT_CAPABILITIES,
-    },
-    WORLDWIDE_CONTEXT_CATALOG,
-  );
-  return { lon, lat, crs, projectedCenter: [projected[0], projected[1]], bounds: geoBounds, plan };
+  const cell = requestCell(lon, lat);
+  const geoBounds = geographicBox(cell, radiusMetres);
+  const height = frame.spatialReference.vertical?.id;
+  const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
+  const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
+  const unreachable = new Set<WorldwideLayer['kind']>();
+  const configured = configuredContextServices();
+  // Read by the browser itself, so it needs no declared height system; an operator's own service does.
+  const isBrowserDirect = (d: Dataset) => (d.adapterId === GLOBAL_ELEVATION_ADAPTER_ID && !configured.elevation) || (d.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID && !configured.footprints);
+  const plan = planContext({
+    bounds: geoBounds,
+    layers: ['terrain', 'buildings'],
+    availableAdapters: DEFAULT_ADAPTERS,
+    availableCapabilities: capabilities,
+  }, {
+    ...WORLDWIDE_CONTEXT_CATALOG,
+    datasets: WORLDWIDE_CONTEXT_CATALOG.datasets.filter(dataset =>
+      dataset.health !== 'unavailable' && !Object.values(dataset.rights).includes('deny')
+      && (isBrowserDirect(dataset) || (verticalCrs !== null
+        && (dataset.frame.verticalCrs === verticalCrs || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)))),
+  });
+  const layers: WorldwideLayer[] = [];
+  for (const { kind, patches } of plan.layers) {
+    if (kind !== 'terrain' && kind !== 'buildings') continue;
+    // Measured sources first; the approximate worldwide ones stand in where none can be used.
+    const choices = [...patches[0]?.choices ?? []].sort((a, b) => Number(isApproximate(a)) - Number(isApproximate(b)));
+    let preferred: WorldwideLayer | undefined;
+    for (const dataset of choices) {
+      if (!patches.every(patch => patch.choices.some(choice =>
+        choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
+      try {
+        const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres);
+        if (!extent) continue;
+        const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
+        if (preferred) { preferred.fallback = candidate; break; }
+        preferred = candidate;
+        layers.push(preferred);
+      } catch (error) {
+        console.warn('[site-context] Could not plan the provider extent:', error);
+        unreachable.add(kind);
+        if (cache) cache.expires = 0;
+      }
+    }
+  }
+  const streetscape = await planStreetscapeQueries({
+    radius: radiusMetres, cell, project: (target, radius) => projectedBox(cell, radius, target),
+  });
+  if (cache && streetscape.unplaced.length) cache.expires = 0;
+  const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
+  return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable,
+        streetscape, streetscapeFallback: streetscapeArea(cell, radiusMetres, 'osm') }
+    : null;
+}
+
+/** The box to ask `dataset` for, or null where it does not serve one that holds the whole radius. */
+async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number): Promise<RequestBox | null> {
+  const adapter = AREA_ADAPTERS[dataset.adapterId];
+  if (!adapter) return wgs84;
+  const { crs, horizontalUnitToMetres } = dataset.frame;
+  if (!crs || horizontalUnitToMetres !== 1) return null;
+  const [west, south, east, north] = await projectedBox(cell, radius, crs);
+  return Math.max(east - west, north - south) <= adapter.maxWidth ? [west, south, east, north] : null;
+}
+
+export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {
+  validateThreeDBagAreaBounds(bounds);
+  const payload = JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: '3dbag-area', bounds });
+  return new File([payload], '3dbag-area.context.json', { type: 'application/json' });
 }
 
 /** Build a canonical elevation source descriptor File for `useIfcLoader.loadFile`. */
@@ -124,7 +225,6 @@ export function buildElevationRequestFile(bounds: [number, number, number, numbe
 }
 
 export { extractTerrainGroundGrid } from './terrain-ground-grid';
-
 /** Build a canonical footprint preview descriptor File for `useIfcLoader.loadFile`. */
 export function buildFootprintRequestFile(
   bounds: [number, number, number, number],
@@ -144,8 +244,12 @@ export function buildFootprintRequestFile(
   return new File([payload], 'footprints-preview.context.json', { type: 'application/json' });
 }
 
+/** `failed`: the project's position could not be worked out. */
+export type WorldwideContextPlanStatus = 'pending' | 'ready' | 'failed';
+
 interface CachedPlanEntry {
-  status: 'pending' | 'ready';
+  expires: number;
+  status: WorldwideContextPlanStatus;
   value: WorldwideContextPlanResult | null;
   listeners: Set<() => void>;
 }
@@ -153,23 +257,24 @@ interface CachedPlanEntry {
 const MAX_PLAN_CACHE_ENTRIES = 64;
 const planCache = new Map<string, CachedPlanEntry>();
 
-function originFingerprint(modelId: string): { crs: string; originKey: string } {
+function originFingerprint(modelId: string): { crs: string; verticalCrs: string; originKey: string } {
   const model = useViewerStore.getState().models.get(modelId);
-  if (!model) return { crs: 'none', originKey: 'missing' };
+  if (!model) return { crs: 'none', verticalCrs: 'none', originKey: 'missing' };
   const { frame } = modelPlacement(model);
   const crs = frame?.spatialReference.horizontal?.id ?? 'none';
+  const verticalCrs = frame?.spatialReference.vertical?.id ?? 'none';
   const op = frame?.spatialReference.localToProjected;
   const opKey = op
     ? `${op.eastings},${op.northings},${op.orthogonalHeight},${op.xAxisAbscissa},${op.xAxisOrdinate},${op.scaleX ?? 1},${op.scaleY ?? 1},${op.scaleZ ?? 1}`
     : 'no-op';
-  const shift = frame?.coordinateInfo?.originShift;
-  const shiftKey = shift ? `${shift.x},${shift.y},${shift.z}` : '0,0,0';
-  return { crs, originKey: `${opKey}|${shiftKey}` };
+  const shift = frame ? totalYupOffset(canonicalRendererPlacement(frame).coordinateInfo) : null;
+  const bounds = model.geometryResult?.coordinateInfo?.shiftedBounds;
+  const centreKey = bounds ? `${bounds.min.x + bounds.max.x},${bounds.min.y + bounds.max.y},${bounds.min.z + bounds.max.z}` : '';
+  return { crs, verticalCrs, originKey: `${opKey}|${shift ? `${shift.x},${shift.y},${shift.z}` : ''}|${centreKey}` };
 }
 
-function planKey(modelId: string, radiusMetres: number): string {
-  const { crs, originKey } = originFingerprint(modelId);
-  return `${modelId}:${radiusMetres}:${crs}:${originKey}`;
+export function worldwideContextPlanKey(modelId: string, radiusMetres: number): string {
+  return `${modelId}:${radiusMetres}:${JSON.stringify(originFingerprint(modelId))}:${captureSiteContextAnchorInputs(modelId).placement}`;
 }
 
 /** Clear cached worldwide context plans for one model or the whole session. */
@@ -187,7 +292,7 @@ export function clearWorldwideContextPlanCache(modelId?: string): void {
 registerSiteContextCleanup('plans', clearWorldwideContextPlanCache);
 
 function putPlanEntry(key: string, entry: CachedPlanEntry): void {
-  if (planCache.size >= MAX_PLAN_CACHE_ENTRIES) {
+  if (!planCache.has(key) && planCache.size >= MAX_PLAN_CACHE_ENTRIES) {
     const oldest = planCache.keys().next().value;
     if (oldest !== undefined) planCache.delete(oldest);
   }
@@ -197,40 +302,53 @@ function putPlanEntry(key: string, entry: CachedPlanEntry): void {
 export function getWorldwideContextPlanSnapshot(
   modelId: string,
   radiusMetres: number,
+  key = worldwideContextPlanKey(modelId, radiusMetres),
 ): WorldwideContextPlanResult | null {
-  return planCache.get(planKey(modelId, radiusMetres))?.value ?? null;
+  return planCache.get(key)?.value ?? null;
+}
+
+export function getWorldwideContextPlanStatus(key: string): WorldwideContextPlanStatus {
+  return planCache.get(key)?.status ?? 'pending';
+}
+
+function startPlan(modelId: string, radiusMetres: number, key: string): CachedPlanEntry {
+  const entry: CachedPlanEntry = {
+    expires: Infinity, status: 'pending', value: null, listeners: planCache.get(key)?.listeners ?? new Set(),
+  };
+  putPlanEntry(key, entry);
+  const settle = (value: WorldwideContextPlanResult | null) => {
+    if (planCache.get(key) !== entry) return;
+    entry.status = value ? 'ready' : 'failed';
+    entry.value = value;
+    for (const fn of entry.listeners) fn();
+  };
+  void resolveWorldwideContextPlan(modelId, radiusMetres, entry).then(settle, (error: unknown) => {
+    console.warn('[site-context] Could not plan worldwide context:', error);
+    settle(null);
+  });
+  return entry;
 }
 
 export function subscribeWorldwideContextPlan(
   modelId: string,
   radiusMetres: number,
   listener: () => void,
+  key = worldwideContextPlanKey(modelId, radiusMetres),
 ): () => void {
-  const key = planKey(modelId, radiusMetres);
   let entry = planCache.get(key);
-  if (!entry) {
-    entry = { status: 'pending', value: null, listeners: new Set() };
-    putPlanEntry(key, entry);
-    const current = entry;
-    void resolveWorldwideContextPlan(modelId, radiusMetres).then(
-      (result) => {
-        if (result === null) {
-          // Do not permanently cache null results so placement/network retries succeed.
-          planCache.delete(key);
-        } else {
-          current.status = 'ready';
-          current.value = result;
-        }
-        for (const fn of current.listeners) fn();
-      },
-      () => {
-        planCache.delete(key);
-        for (const fn of current.listeners) fn();
-      },
-    );
+  // A failure is shown but never reused: the next subscriber plans again.
+  if (!entry || entry.status === 'failed' || (entry.status === 'ready' && entry.expires <= Date.now())) {
+    entry = startPlan(modelId, radiusMetres, key);
   }
-  entry.listeners.add(listener);
+  const { listeners } = entry;
+  listeners.add(listener);
   return () => {
-    entry.listeners.delete(listener);
+    listeners.delete(listener);
   };
+}
+
+/** Plan again now, for a user who saw a source or the position fail. */
+export function retryWorldwideContextPlan(modelId: string, radiusMetres: number, key: string): void {
+  restartCrsNetwork();
+  for (const fn of startPlan(modelId, radiusMetres, key).listeners) fn();
 }

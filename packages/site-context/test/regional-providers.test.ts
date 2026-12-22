@@ -54,7 +54,7 @@ describe('#13091 regional provider admission', () => {
     ]};
     const snapshot = await contextSnapshotFromCityModel(model,source);
     expect(snapshot.sources[0]).toMatchObject({providerId:'3dbag',datasetId:'3dbag-api-pand',rights:source.rights,release:null});
-    expect(snapshot.layers[0].attribution[0].text).toBe('© 3DBAG by tudelft3d and 3DGI');
+    expect(snapshot.layers[0].attribution[0].text).toBe('© 3DBAG by tudelft3d and 3DGI (modified)');
     expect(snapshot.layers[0].features[1].parentSourceObjectIds).toEqual([BAG]);
     expect(snapshot.layers[0].issues.some(i=>i.code==='source-terms-unknown')).toBe(false);
     expect(snapshot.frame).toMatchObject({crs:'EPSG:28992',verticalCrs:'EPSG:5709'});

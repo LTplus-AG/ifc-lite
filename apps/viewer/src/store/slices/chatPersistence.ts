@@ -87,7 +87,9 @@ function deserializeStoredMessage(value: Record<string, unknown>): ChatMessage[]
     : undefined;
   const execResults = Array.isArray(value.execResults)
     ? new Map((value.execResults as Array<[number, CodeExecResult]>).filter(
-      (entry): entry is [number, CodeExecResult] => Array.isArray(entry) && typeof entry[0] === 'number',
+      // A run does not survive a reload; a restored 'running' would leave its Run button disabled.
+      (entry): entry is [number, CodeExecResult] => Array.isArray(entry) && typeof entry[0] === 'number'
+        && entry[1]?.status !== 'running',
     ))
     : undefined;
   return [{

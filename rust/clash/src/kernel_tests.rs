@@ -572,6 +572,40 @@ fn probe_fixture_matches_the_ts_kernel() {
     }
 }
 
+/// Points whose ray meets an edge of a 1.2 x 4.762 x 0.616 box within rounding.
+/// The same table as `EDGE_RAYS` in `engine-ts/tri-mesh.test.ts`.
+#[test]
+fn rays_through_an_edge_match_the_ts_kernel() {
+    let (x, y, z) = (f64::from(1.2f32), f64::from(4.762f32), f64::from(0.616f32));
+    #[rustfmt::skip]
+    let positions = vec![
+        0., 0., 0., x, 0., 0., x, y, 0., 0., y, 0.,
+        0., 0., z, x, 0., z, x, y, z, 0., y, z,
+    ];
+    let indices = vec![
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, //
+        1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7,
+    ];
+    let mesh = TriMesh::new(positions, indices);
+    let probes: [([f64; 3], bool); 8] = [
+        // Two triangles claimed the ray.
+        ([1.1653035804939766, 0.7902272377164152, 0.5384163374467921], true),
+        ([1.0426794744096697, 2.7184246030654675, 0.264220500562136], true),
+        // No triangle claimed it.
+        ([0.3850386400909595, 1.663890841381196, 0.48008382726082854], true),
+        ([0.98192380744343, 4.384280955903568, 0.03220329378096998], true),
+        // The box test dropped both triangles at a box edge.
+        ([0.9629654785307745, 1.0975576742563884, 0.08597458701878835], true),
+        ([1.049740348663181, 4.468235894347466, 0.2800090953735656], true),
+        // Outside, through an edge.
+        ([-0.3548665610833879, -0.6711705963759734, -0.8664775140760819], false),
+        ([-0.07765471476860619, -0.9554192104192697, -0.6174409002046839], false),
+    ];
+    for (p, inside) in probes {
+        assert_eq!(mesh.contains_point(p), inside, "contains_point {p:?}");
+    }
+}
+
 /// The BVH-accelerated `closest_on_surface` must equal an exhaustive scan when
 /// the answer lies OUTSIDE the first probe cube. The DECOY is one big slanted
 /// triangle whose AABB swallows the probe cube while its own surface sits 0.548
@@ -642,48 +676,38 @@ fn closest_on_surface_finds_a_near_triangle_behind_a_wide_aabb_decoy() {
     }
 }
 
-/// Brute-force `contains_point`: the SAME Möller–Trumbore crossing count, over
+/// Brute-force `contains_point`: the SAME crossing rule (`ray_crosses`), over
 /// EVERY triangle instead of the BVH's candidate set. This is the oracle the
 /// BVH acceleration never had — `closest_on_surface` has one (`scan` above),
 /// but `contains_point`'s "the candidate set is a superset of what a linear
 /// scan would count" was asserted only in a doc comment, so nothing in the
 /// suite would have noticed the traversal starting to prune a triangle the ray
-/// really hits. Mirrors `containsPointByScan` in `engine-ts/tri-mesh.test.ts`.
-#[allow(clippy::manual_range_contains)]
+/// really hits. Mirrors `makeContainsPointScan` in `engine-ts/tri-mesh.test.ts`.
 fn contains_point_by_scan(mesh: &TriMesh, p: Vec3) -> bool {
-    let mut crossings: u32 = 0;
-    for t in 0..mesh.count {
-        let [v0, v1, v2] = mesh.tri(t);
-        let e1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
-        let e2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
-        let pv = cross(RAY_DIR, e2);
-        let det = dot(e1, pv);
-        if det > -RAY_EPS && det < RAY_EPS {
-            continue;
+    let side = |a: Vec3, b: Vec3| {
+        let s = dot(RAY_DIR, cross(a, b));
+        if s != 0.0 || a == b {
+            s
+        } else if a < b {
+            f64::from_bits(1)
+        } else {
+            -f64::from_bits(1)
         }
-        let inv = 1.0 / det;
-        let tv = [p[0] - v0[0], p[1] - v0[1], p[2] - v0[2]];
-        let u = dot(tv, pv) * inv;
-        if u < 0.0 || u > 1.0 {
-            continue;
-        }
-        let qv = cross(tv, e1);
-        let v = dot(RAY_DIR, qv) * inv;
-        if v < 0.0 || u + v > 1.0 {
-            continue;
-        }
-        if dot(e2, qv) * inv > RAY_EPS {
-            crossings += 1;
-        }
-    }
-    crossings & 1 == 1
+    };
+    let crossed = |t: &usize| {
+        let v = mesh.tri(*t).map(|v| [v[0] - p[0], v[1] - p[1], v[2] - p[2]]);
+        let w = [side(v[1], v[2]), side(v[2], v[0]), side(v[0], v[1])];
+        let one_side = w.iter().all(|&w| w > 0.0) || w.iter().all(|&w| w < 0.0);
+        let ahead = w[0] * dot(RAY_DIR, v[0]) + w[1] * dot(RAY_DIR, v[1]) + w[2] * dot(RAY_DIR, v[2]);
+        one_side && ahead / (w[0] + w[1] + w[2]) > RAY_EPS
+    };
+    (0..mesh.count).filter(crossed).count() % 2 == 1
 }
 
 /// Closed UV sphere, radius `r`, `lon` segments x `lat` rings: `lon*(lat-1)*2`
 /// triangles — a mesh whose triangles are small relative to the whole, so the
 /// BVH actually has something to prune (a 12-triangle box does not). The pole
-/// rings' outer triangle is zero-area, which Möller–Trumbore's parallel-reject
-/// drops in the BVH path and the scan alike.
+/// rings' outer triangle is zero-area and never crossed.
 fn uv_sphere(r: f64, lon: usize, lat: usize) -> TriMesh {
     let mut pos: Vec<f64> = Vec::new();
     for j in 0..lat {

@@ -27,11 +27,11 @@ use crate::triangle::closest_pt_point_triangle;
 use crate::vec3::{cross, dist_sq, dot, sub, Vec3};
 
 /// Fixed ray direction for point-in-solid tests: `normalize([1, √3, √5])`.
-/// NON-axis-aligned so the ray never grazes axis-aligned box edges/vertices
-/// (which would double-count). Exact IEEE-754 literals, byte-identical to the
+/// NON-axis-aligned, so a ray that meets an edge is rare; [`ray_side`] settles
+/// those that do. Exact IEEE-754 literals, byte-identical to the
 /// TS kernel's `RAY_DIR` — `|RAY_DIR| == 1` exactly.
 pub(crate) const RAY_DIR: Vec3 = [0.3333333333333333, 0.5773502691896257, 0.7453559924999299];
-/// Parallel-reject + forward-crossing threshold. Same literal in the TS kernel.
+/// Forward-crossing threshold. Same literal in the TS kernel.
 pub(crate) const RAY_EPS: f64 = 1e-9;
 
 /// A triangle mesh with a per-triangle BVH over its triangle AABBs.
@@ -43,6 +43,36 @@ pub struct TriMesh {
     probe_seed: f64,
     dop: DopSlabs,
     obb_cache: RefCell<Option<Option<Obb>>>,
+}
+
+/// The side of the edge `a→b` on which the ray from the origin along [`RAY_DIR`]
+/// passes, scaled by the edge. Swapping `a` and `b` only flips the sign, bit for
+/// bit, so the two triangles at an edge never both claim the ray, nor both leave
+/// it. An exact zero gets the smallest number, with a sign by the order of the
+/// ends. Mirrors the TS `raySide`.
+fn ray_side(a: Vec3, b: Vec3) -> f64 {
+    let s = dot(RAY_DIR, cross(a, b));
+    if s != 0.0 {
+        return s;
+    }
+    let tiny = f64::from_bits(1);
+    match (0..3).find(|&k| a[k] != b[k]) {
+        Some(k) if a[k] < b[k] => tiny,
+        Some(_) => -tiny,
+        None => 0.0,
+    }
+}
+
+/// Whether the ray from `p` along [`RAY_DIR`] crosses the triangle ahead of `p`:
+/// it passes all three edges on one side. The sides are also the weights of the
+/// crossing point. Mirrors the TS `rayCrosses`.
+fn ray_crosses(p: Vec3, [v0, v1, v2]: [Vec3; 3]) -> bool {
+    let (a, b, c) = (sub(v0, p), sub(v1, p), sub(v2, p));
+    let (wa, wb, wc) = (ray_side(b, c), ray_side(c, a), ray_side(a, b));
+    if !((wa > 0.0 && wb > 0.0 && wc > 0.0) || (wa < 0.0 && wb < 0.0 && wc < 0.0)) {
+        return false;
+    }
+    (wa * dot(RAY_DIR, a) + wb * dot(RAY_DIR, b) + wc * dot(RAY_DIR, c)) / (wa + wb + wc) > RAY_EPS
 }
 
 /// The axis-aligned cube of half-size `h` centred on `p`.
@@ -314,43 +344,16 @@ impl TriMesh {
         self.closest_over_all(p)
     }
 
-    /// True when `p` is inside this closed mesh (fixed-direction Möller–Trumbore
-    /// ray parity). Keep the bare `u < 0.0 || u > 1.0` comparisons for NaN parity.
-    #[allow(clippy::manual_range_contains)]
+    /// True when `p` is inside this closed mesh: fixed-direction ray parity, each
+    /// crossing decided by [`ray_crosses`].
     pub fn contains_point(&self, p: Vec3) -> bool {
-        let mut crossings: u32 = 0;
         let mut hits = Vec::new();
         match &self.bvh {
             MeshBvh::Compact(b) => b.raycast_into(p, RAY_DIR, &mut hits),
             #[cfg(test)]
             MeshBvh::Wide(b) => b.raycast_into(p, RAY_DIR, &mut hits),
         }
-        for t in hits {
-            let [v0, v1, v2] = self.tri(t as usize);
-            let e1 = sub(v1, v0);
-            let e2 = sub(v2, v0);
-            let pv = cross(RAY_DIR, e2);
-            let det = dot(e1, pv);
-            if det > -RAY_EPS && det < RAY_EPS {
-                continue; // ray parallel to triangle
-            }
-            let inv = 1.0 / det;
-            let tv = sub(p, v0);
-            let u = dot(tv, pv) * inv;
-            if u < 0.0 || u > 1.0 {
-                continue;
-            }
-            let qv = cross(tv, e1);
-            let v = dot(RAY_DIR, qv) * inv;
-            if v < 0.0 || u + v > 1.0 {
-                continue;
-            }
-            let t_hit = dot(e2, qv) * inv;
-            if t_hit > RAY_EPS {
-                crossings += 1; // strictly forward
-            }
-        }
-        crossings & 1 == 1
+        hits.iter().filter(|&&t| ray_crosses(p, self.tri(t as usize))).count() % 2 == 1
     }
 
     /// Number of vertices in this mesh (positions are packed `x, y, z`).

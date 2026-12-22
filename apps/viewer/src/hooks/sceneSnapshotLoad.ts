@@ -114,25 +114,20 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, ti
 const rendererReady = waitRendererReady;
 
 /** Direct, unlike a stream's queued shards (`instancedShardQueue`): the first frame is complete, and an abandoned adoption can remove them. */
-export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly (ArrayBuffer | DecodedInstancedShard)[]): boolean {
+export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly DecodedInstancedShard[]): boolean {
   if (shards.length > 0) noteInstancedShardModel(modelId);
   let all = true;
-  const attempt = (step: () => void) => {
+  // The whole set is known, so the scene can pick its instancing path before the first upload.
+  const occurrences = shards.map(({ instances }) => instances.reduce((n, { color }) => n + (color[3] >= OPAQUE_ALPHA_CUTOFF ? 1 : 0), 0));
+  let upcoming = occurrences.reduce((sum, n) => sum + n, 0);
+  shards.forEach((shard, i) => {
+    upcoming -= occurrences[i];
     try {
-      step();
+      scene.addInstancedShard(device, shard, 0, upcoming);
     } catch (err) {
       all = false;
       console.warn('[useIfcCache] snapshot shard upload failed (device lost?), skipping:', err);
     }
-  };
-  const decoded: DecodedInstancedShard[] = [];
-  for (const data of shards) attempt(() => { decoded.push('templates' in data ? data : decodeInstancedShard(new Uint8Array(data))); });
-  // The whole set is known, so the scene can pick its instancing path before the first upload.
-  const occurrences = decoded.map(({ instances }) => instances.reduce((n, { color }) => n + (color[3] >= OPAQUE_ALPHA_CUTOFF ? 1 : 0), 0));
-  let upcoming = occurrences.reduce((sum, n) => sum + n, 0);
-  decoded.forEach((shard, i) => {
-    upcoming -= occurrences[i];
-    attempt(() => scene.addInstancedShard(device, shard, 0, upcoming));
   });
   // Partly drawn (or not at all): the scene's set is no longer any backing's, even before commit.
   if (!all) unattestInstancedShards(modelId);
@@ -200,7 +195,11 @@ export function attestAdoptedShards(modelId: string, adopted: Pick<AdoptedSceneS
   });
 }
 
-/** Draw the entry's finished scene, or return null so the hit streams. */
+/**
+ * Draw the entry's finished scene, or return null so the hit streams. Throws, with nothing
+ * drawn, when the entry holds a shard that cannot be read: the caller drops the entry and
+ * the file is read again, instead of showing the model without that part.
+ */
 export async function adoptCachedSceneSnapshot(
   cacheResult: CacheResult,
   modelId: string,
@@ -227,6 +226,7 @@ export async function adoptCachedSceneSnapshot(
   // The last awaits: a reset or discard of the model since adoption began supersedes the snapshot itself,
   // whatever the optional isStale says. Nothing is adopted or uploaded; the hit streams instead.
   if (isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return null;
+  const decodedShards = shards.map((bytes) => decodeInstancedShard(new Uint8Array(bytes)));
   // The viewport hides the stored type index's ids under the current toggles before the first frame.
   const typeToken = {};
   if (!(await installSnapshotTypeIndex(typeToken, host.typeIndex)) || isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return failClosed(typeToken);
@@ -236,7 +236,7 @@ export async function adoptCachedSceneSnapshot(
   if (!adoption) return failClosed(typeToken);
   trace.milestone('scene.snapshotAdopted');
   tapSceneSnapshot('adopted', snapshot);
-  const shardsUploaded = uploadSnapshotShards(scene, device, modelId, shards);
+  const shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
   const preserveNavigation = userMovedCamera(renderer, peekAuthoritativeScoutFit()?.cameraSnapshot ?? null);
   if (!preserveNavigation) renderer.getCamera().reset();
   fitCameraToSnapshot(renderer, host, preserveNavigation);

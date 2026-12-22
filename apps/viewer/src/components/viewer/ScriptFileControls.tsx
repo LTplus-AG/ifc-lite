@@ -44,19 +44,17 @@ export function ScriptFileControls() {
       if (lease.alive && owner.current === lease && lease.sequence === sequence) setBusy(false);
     }
   }
-  return <div className="border-b px-2 py-1.5 text-xs">
-    <div className="flex items-center gap-2">
-      <Button size="sm" variant="outline" disabled={!script} aria-label={t('scriptPanel.files.export')} onClick={() => {
-        if (!script) return;
-        try { downloadFile(encodePortableScript(script), `${sanitizeFilename(script.name)}.ifc-script.json`, 'application/json'); setMessage(t('scriptPanel.files.savedOnly')); }
-        catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
-      }}>{t('scriptPanel.files.export')}</Button>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>{t('scriptPanel.files.import')}</Button>
-      <HiddenFileInput ref={input} accept=".json,.ifc-script.json" aria-label={t('scriptPanel.files.import')} onChange={event => {
-        const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importFile(file);
-      }} />
-      {pending && !busy && <Button size="sm" variant="outline" onClick={retry}>{t('scriptPanel.files.retry')}</Button>}
-    </div>
-    {message && <output className="block mt-1 whitespace-normal">{message}</output>}
-  </div>;
+  return <>
+    <Button size="sm" variant="outline" disabled={!script} aria-label={t('scriptPanel.files.export')} onClick={() => {
+      if (!script) return;
+      try { downloadFile(encodePortableScript(script), `${sanitizeFilename(script.name)}.ifc-script.json`, 'application/json'); setMessage(t('scriptPanel.files.savedOnly')); }
+      catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    }}>{t('scriptPanel.files.export')}</Button>
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>{t('scriptPanel.files.import')}</Button>
+    <HiddenFileInput ref={input} accept=".json,.ifc-script.json" aria-label={t('scriptPanel.files.import')} onChange={event => {
+      const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importFile(file);
+    }} />
+    {pending && !busy && <Button size="sm" variant="outline" onClick={retry}>{t('scriptPanel.files.retry')}</Button>}
+    {message && <output className="order-last block basis-full text-xs whitespace-normal">{message}</output>}
+  </>;
 }

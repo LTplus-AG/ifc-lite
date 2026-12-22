@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::bag::{check_boundary_edges, PlaneBand, SourcePrecision};
 use crate::limits::{check, Budget};
 use crate::quantize::{check_surface, localize, widest_view, Movement};
 use crate::{CityError, CityMesh};
@@ -67,7 +68,11 @@ fn normal(points: &[Point]) -> Result<Point, CityError> {
     Ok(n.map(|x| x / length))
 }
 
-fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -> Result<Vec<Vec<Point>>, CityError> {
+fn surface_rings(
+    surface: &Value,
+    vertices: &[Point],
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Vec<Point>>, CityError> {
     let values = surface
         .as_array()
         .filter(|a| !a.is_empty())
@@ -90,14 +95,16 @@ fn surface_rings(surface: &Value, vertices: &[Point], budget: &mut Budget<'_>) -
         .collect::<Result<Vec<_>, _>>()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn quantize_and_validate_triangles(
     rings: &[Vec<Point>],
     points: &[Point],
     triangle_indices: &[usize],
     frame: Point,
-    n: Point,
+    (n, axes): (Point, [usize; 2]),
     base: u32,
     max_bytes: usize,
+    display_winding: bool,
 ) -> Result<(Vec<f32>, Vec<u32>), CityError> {
     let mut local = Vec::with_capacity(points.len());
     let mut moved = Movement::default();
@@ -109,7 +116,23 @@ fn quantize_and_validate_triangles(
     let rounded: Vec<Point> = local.iter().map(|p| p.map(f64::from)).collect();
     let mut kept = Vec::with_capacity(triangle_indices.len() / 3);
     for t in triangle_indices.chunks_exact(3) {
-        let ordered = if dot(tri_normal(points[t[0]], points[t[1]], points[t[2]]), n) >= 0.0 {
+        let cross = tri_normal(points[t[0]], points[t[1]], points[t[2]]);
+        let facing = dot(cross, n);
+        if display_winding {
+            let axis = 3 - axes[0] - axes[1];
+            let emitted = tri_normal(rounded[t[0]], rounded[t[1]], rounded[t[2]]);
+            // Tessellation is in the dominant projection. A triangle flipping
+            // relative to that projection would break the mesh winding.
+            if facing * cross[axis] * n[axis] <= 0.0
+                || facing * dot(emitted, n) <= 0.0
+                || cross[axis] * emitted[axis] <= 0.0
+            {
+                return Err(CityError::Invalid(
+                    "3DBAG tessellation has a degenerate or flipped triangle".into(),
+                ));
+            }
+        }
+        let ordered = if facing >= 0.0 {
             [t[0], t[1], t[2]]
         } else {
             [t[0], t[2], t[1]]
@@ -134,15 +157,20 @@ fn quantize_and_validate_triangles(
     Ok((local.into_flattened(), indices))
 }
 
-/// Project to a dominant plane and reuse IFC's production polygon-with-holes
-/// tessellator. Reject non-planar inputs rather than inventing a warped surface.
+pub(crate) struct SurfaceOutput {
+    pub index_count: usize,
+    pub accepted_band: Option<PlaneBand>,
+}
+
+/// Tessellate in the dominant plane, retaining the original 3D vertices.
 pub(crate) fn append_surface(
     surface: &Value,
     vertices: &[Point],
     origin: &mut Option<Point>,
     mesh: &mut CityMesh,
     budget: &mut Budget<'_>,
-) -> Result<usize, CityError> {
+    precision: Option<SourcePrecision>,
+) -> Result<SurfaceOutput, CityError> {
     let rings = surface_rings(surface, vertices, budget)?;
     let n = normal(&rings[0])?;
     let axes = widest_view(n);
@@ -152,14 +180,23 @@ pub(crate) fn append_surface(
         .iter()
         .flat_map(|p| (0..3).map(move |k| (p[k] - anchor[k]).abs()))
         .fold(1.0f64, f64::max);
-    for p in &points {
-        let distance = (0..3).map(|k| (p[k] - anchor[k]) * n[k]).sum::<f64>().abs();
-        if distance > span * 1e-6 {
+    let (min, max) = points.iter().fold((0.0f64, 0.0f64), |(min, max), p| {
+        let distance = (0..3).map(|k| (p[k] - anchor[k]) * n[k]).sum::<f64>();
+        (min.min(distance), max.max(distance))
+    });
+    let exceeds_strict = min.abs().max(max) > span * 1e-6;
+    let accepted_band = match precision {
+        Some(grid) => {
+            let band = grid.plane_band(n, min, max)?;
+            exceeds_strict.then_some(band)
+        }
+        None if exceeds_strict => {
             return Err(CityError::Invalid(
                 "non-planar surface exceeds relative tolerance 1e-6".into(),
             ));
         }
-    }
+        None => None,
+    };
     let project = |r: &[Point]| {
         r.iter()
             .map(|p| Point2::new(p[axes[0]] - anchor[axes[0]], p[axes[1]] - anchor[axes[1]]))
@@ -192,6 +229,9 @@ pub(crate) fn append_surface(
             "tessellation does not cover polygon area".into(),
         ));
     }
+    if accepted_band.is_some() {
+        check_boundary_edges(rings.iter().map(Vec::len), &triangles.indices)?;
+    }
     let frame = origin.unwrap_or(anchor);
     let base = u32::try_from(mesh.positions.len() / 3)
         .map_err(|_| CityError::Limit("u32 mesh indices".into()))?;
@@ -200,9 +240,10 @@ pub(crate) fn append_surface(
         &points,
         &triangles.indices,
         frame,
-        n,
+        (n, axes),
         base,
         budget.limits.max_bytes,
+        accepted_band.is_some(),
     )?;
     // Charged only now: a refused surface adds nothing to the output.
     budget.output(points.len(), indices.len())?;
@@ -213,5 +254,8 @@ pub(crate) fn append_surface(
     }
     let index_count = indices.len();
     mesh.indices.extend(indices);
-    Ok(index_count)
+    Ok(SurfaceOutput {
+        index_count,
+        accepted_band,
+    })
 }

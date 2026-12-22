@@ -32,7 +32,9 @@ import {
   mintUniqueGuid, readLeadingGuid, replaceGlobalId, reservedGuids,
 } from './merged-guid.js';
 import { applyRelMemberStrip, applyRetypes } from './merged-inverse-claims.js';
+import { movedStoreysWarning } from './merged-storey-match.js';
 import type { MergeExportResult, MergeModelInput, MergeSetup, ModelMergePlan, ModelMode } from './merged-exporter-types.js';
+import type { UnitWarnings } from './merged-unit-verdict.js';
 
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
 const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
@@ -138,7 +140,7 @@ export function renderMergedEntity(
       }
       guidToFinalId.set(emittedGuid, {
         finalId: localId + offset,
-        scale: mode.effectiveScale,
+        unified: mode.compatible,
         modelId: plan.modelId,
         localId,
         metres: mode.lengthFactor * mode.effectiveScale,
@@ -197,6 +199,7 @@ export function finishMergedEntityLines(
   const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [
+    ...movedStoreysWarning(setup.movedStoreys),
     ...pruned,
     ...sharedShapes.finish(allEntityLines),
     ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped),
@@ -210,25 +213,14 @@ export function buildMergeStats(
   modelCount: number,
   totalEntityCount: number,
   fileSize: number,
-  federatedModelCount: number,
+  unitWarnings: UnitWarnings,
   normalizedModelCount: number,
   normalizeWarnings: Set<string>,
   droppedContainerCount: number,
 ): MergeExportResult['stats'] {
-  const warnings: string[] = [];
-  if (federatedModelCount > 0) {
-    warnings.push(
-      `${federatedModelCount} model(s) had a length unit differing from the first model and were ` +
-      `federated as separate IfcProject roots to keep their geometry correctly scaled. The output ` +
-      `therefore contains ${federatedModelCount + 1} IfcProject instances, which intentionally relaxes ` +
-      `the IfcSingleProjectInstance rule (SIZEOF(IfcProject) <= 1). Some single-project viewers may ` +
-      `only show the first project. Pass unitReconciliation:'normalize' to rescale them into one ` +
-      `single-unit project when dimensional unit scales can be resolved, or 'assume-shared' when units are already normalised.`,
-    );
-  }
-  warnings.push(...normalizeWarnings);
+  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount, normalizedModelCount, droppedContainerCount, warnings,
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings,
   };
 }

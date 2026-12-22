@@ -338,3 +338,20 @@ fn issue_14048_overflowing_band_builds_no_face() {
     let wall = [[0.0, 0.0, 0.0], [0.0, 3.0e7, 0.0], [0.0, 0.0, 3.0e7]];
     assert!(Face::new(wall, &band).is_none(), "an infinite band admitted a face");
 }
+
+#[test]
+fn issue_14203_overflowed_offset_cannot_displace_a_finite_plane() {
+    // The normal is finite and parallel to Z. The tangential subtraction
+    // overflows, though, so this face's offset would contain infinity * 0.
+    let far = [[f64::MAX, 0., 0.], [0., 0., 0.], [f64::MAX, -f64::MIN_POSITIVE, 0.]];
+    let probe = [-f64::MAX, 0.25, STEP];
+    let good = remote_plane(0.);
+    let (band, faces, vertices) = setup(&[far], probe);
+    assert!(select(probe, &faces, &band, &vertices).is_none());
+    for tris in [[far, good], [good, far]] {
+        let (band, faces, vertices) = setup(&tris, probe);
+        let (d, selected) = select(probe, &faces, &band, &vertices).unwrap();
+        assert_eq!(selected.t, good);
+        assert_eq!(d, STEP);
+    }
+}

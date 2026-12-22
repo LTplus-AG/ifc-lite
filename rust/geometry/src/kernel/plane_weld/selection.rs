@@ -34,8 +34,7 @@ impl Face {
         if nn <= 0.0 || !nn.is_finite() {
             return None;
         }
-        // Every reader compares `distance2 > band2`; an infinite band would
-        // admit every point (#14048).
+        // An infinite band would admit every point (#14048).
         let band2 = band.scaled_band2(n, nn) / nn;
         if !band2.is_finite() {
             return None;
@@ -52,6 +51,14 @@ impl Face {
     fn distance(&self, point: [f64; 3]) -> (f64, f64) {
         let d = self.raw_offset(&point);
         (d * d / self.nn, d)
+    }
+
+    /// A finite probe can still overflow when subtracting the plane origin.
+    /// Require a positive match against the finite band so NaN cannot win
+    /// either nearest-face scan. Exact coplanarity needs no weld.
+    fn weld_distance(&self, point: [f64; 3]) -> Option<(f64, f64)> {
+        let (distance2, d) = self.distance(point);
+        (d != 0.0 && distance2 <= self.band2).then_some((distance2, d))
     }
 
     /// Use this selected face's original normal band, with no wider context.
@@ -114,18 +121,12 @@ pub(super) fn select<'a>(
     band: &NearBand,
     host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
 ) -> Option<(f64, &'a Face)> {
-    // A NaN distance fails `distance2 > band2` and would then hold `nearest`
-    // against every real face. Faces are finite (`Face::new`), so a finite
-    // probe keeps every distance finite (#14048).
     if !point.iter().all(|c| c.is_finite()) {
         return None;
     }
     let mut nearest: Option<(f64, f64, &Face)> = None;
     for face in faces {
-        let (distance2, d) = face.distance(point);
-        if d == 0.0 || distance2 > face.band2 {
-            continue;
-        }
+        let Some((distance2, d)) = face.weld_distance(point) else { continue };
         if nearest.is_none_or(|(old, ..)| distance2 < old) {
             nearest = Some((distance2, d, face));
         }
@@ -146,10 +147,8 @@ pub(super) fn select<'a>(
     }
     let mut covering: Option<(f64, f64, &Face)> = None;
     for face in faces {
-        let (distance2, d) = face.distance(point);
-        if d == 0.0
-            || distance2 > face.band2
-            || covering.is_some_and(|(old, ..)| distance2 >= old)
+        let Some((distance2, d)) = face.weld_distance(point) else { continue };
+        if covering.is_some_and(|(old, ..)| distance2 >= old)
             || !contains_projected_point(&face.t, point)
         {
             continue;

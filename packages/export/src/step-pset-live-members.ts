@@ -23,7 +23,7 @@ import { type PropertySetContext, getPropertyIdsInSet } from './step-property-se
 import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { attributeEdit, overlayMemberName, renameRemovalHidesMember, type SourceMembers } from './step-pset-copy-on-write.js';
-import { asMetadataReadView } from './step-overlay-property-base.js';
+import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 
 /** `IfcProperty.Name`: the slot a rename edits. */
 const PROPERTY_NAME_SLOT = 0;
@@ -369,10 +369,7 @@ export function liveSetMembers(
       });
       base ??= [...current];
       if (present) {
-        base[at] = {
-          ...base[at],
-          properties: retainedProperties,
-        };
+        base[at] = copySetIdentity(base[at], { ...base[at], properties: retainedProperties });
       } else {
         // Source sets omitted from base extraction (e.g. only empty-named members before rename) still rebuild their full live base row (#12585).
         base.push({

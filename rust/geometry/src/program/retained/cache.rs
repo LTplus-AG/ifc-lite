@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Only reached, complete logical sources enter this cache; exact meshes cannot.
-use super::{copy_values, LogicalRetainedValue};
+use super::{copy_values_reserved, LogicalRetainedValue};
 use ifc_lite_core::execution_owner::ExecutionIdentity;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};
@@ -31,7 +31,9 @@ impl RetainedCache {
         let state = self.values.lock().unwrap_or_else(|e| e.into_inner());
         state.get(&source).map(|values| {
             walk.charge(values.len() as u64)?;
-            copy_values(values)
+            let (copied, permit) = copy_values_reserved(values)?;
+            permit.retain();
+            Ok(copied)
         }).transpose()
     }
     pub(super) fn publish(&self, source: u32, values: &[LogicalRetainedValue],
@@ -39,14 +41,16 @@ impl RetainedCache {
         // Copy and admit storage before publication; refusal never installs a
         // partial cache entry. Earlier completed sources remain available.
         walk.charge(values.len() as u64)?;
-        let copied = copy_values(values)?;
+        let (copied, permit) = copy_values_reserved(values)?;
         let mut state = self.values.lock().unwrap_or_else(|e| e.into_inner());
-        crate::resource::charge(crate::resource::Cost {
+        let entry_permit = crate::resource::charge(crate::resource::Cost {
             live_bytes: std::mem::size_of::<(u32, Vec<LogicalRetainedValue>)>() as u64,
             ..Default::default()
-        })?.retain();
+        })?;
         state.try_reserve(1).map_err(|_| crate::resource::allocation_failure())?;
         state.insert(source, copied);
+        entry_permit.retain();
+        permit.retain();
         Ok(())
     }
 }

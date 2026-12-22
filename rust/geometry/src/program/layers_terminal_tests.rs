@@ -186,42 +186,42 @@ fn issue_7887_stops_between_execution_and_acceptance_override_layer_outcomes() {
 /// `accept` does. For every point of the host walk at which a stop becomes
 /// sticky, `run` ends the attempt with that stop and records nothing: no
 /// base-mesh fallback, no skip and no host error in its place.
+///
+/// The last point is a complete host whose outcome `run` has yet to take, as
+/// when another thread cancels after the host's own last check. If that host
+/// failed, only the check in `run` can see the stop (#14203).
 #[test]
 fn a_stop_reached_by_the_synchronous_host_step_overrides_its_outcome() {
     for variant in ["success", "error"] {
         let content = variant_source(variant);
         for index in [false, true] {
-            let mut prefixes = 0;
             for steps in 0.. {
                 let mut decoder = EntityDecoder::new(&content);
                 let element = decoder.decode_by_id(9).unwrap();
                 let router = GeometryRouter::new();
                 let buildup = buildup();
                 let account = account();
-                let walked = account.scope(|| {
+                let complete = account.scope(|| {
                     let mut control = admitted(&element, &buildup, index, &router, &mut decoder);
+                    let State::Host(_, host) = &mut control.state else {
+                        panic!("{variant}: an admitted attempt walks its host");
+                    };
                     for _ in 0..steps {
-                        if !matches!(control.state, State::Host(..)) {
-                            return true;
-                        }
-                        let reply = control.execute(&router, &mut decoder).unwrap();
-                        control.accept(reply, &router);
+                        let reply = host.execute(&router, &mut decoder).unwrap();
+                        host.accept(reply, &router);
                     }
-                    if !matches!(control.state, State::Host(..)) {
-                        return true;
-                    }
+                    let complete = host.stage().unwrap().is_none();
                     let stop = exhaust(&account);
                     control.run(&router, &mut decoder).unwrap();
                     assert_stop(control.take_result().expect("terminal result"), stop);
                     assert!(router.take_layer_slice_diag().is_empty(), "{variant} index={index} after {steps}");
-                    false
+                    complete
                 });
-                if walked {
+                if complete {
+                    assert!(steps > 1, "{variant}: the host walk takes several steps");
                     break;
                 }
-                prefixes += 1;
             }
-            assert!(prefixes > 1, "{variant}: the host walk takes several steps");
         }
     }
 }

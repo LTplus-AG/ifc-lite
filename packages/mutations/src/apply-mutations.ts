@@ -84,7 +84,20 @@ export function applyMutationsBatch(
     quantName: string,
     retainHistory: boolean,
   ) => void,
+  detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
 ): void {
+  // A legacy two-argument delete method silently ignores extra arguments.
+  // Validate the whole batch before dispatching any destructive operations.
+  for (const row of mutations) {
+    if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
+      if (row.setExpressId !== undefined && (!Number.isSafeInteger(row.setExpressId) || row.setExpressId <= 0)) {
+        throw new TypeError('Invalid detached set EXPRESS ID.');
+      }
+      if (!detach || typeof row.psetName !== 'string' || typeof row.setGlobalId !== 'string' || !row.setGlobalId.trim()) {
+        throw new Error('Selective set replay requires a detach handler, set name and GlobalId.');
+      }
+    } else if (row.setGlobalId !== undefined || row.setExpressId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
+  }
   // CREATE_ENTITY records are skipped (callers must restore the
   // payload via restoreNewEntity). Track the ids we've skipped so a
   // matching DELETE_ENTITY in the same batch doesn't tombstone an
@@ -188,6 +201,12 @@ export function applyMutationsBatch(
         if (mutation.psetName && mutation.propName) {
           target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
         }
+        break;
+
+      case 'DETACH_PROPERTY_SET':
+      case 'DETACH_QUANTITY_SET':
+        detach!(mutation.entityId, mutation.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity',
+          mutation.psetName!, mutation.setGlobalId!, mutation.setExpressId);
         break;
 
       case 'DELETE_PROPERTY_SET':

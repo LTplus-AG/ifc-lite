@@ -254,11 +254,13 @@ pub(super) fn turns_at(points: &[Point3<f64>], i: usize) -> bool {
 }
 
 /// Both ends, strictly inside the sampled span, of every knot span that is
-/// shorter than a quarter of a grid step, holds no parameter of `samples` (increasing, both span ends) and is not
-/// bounded by two of them, kept where the curve `bends` off the chord
-/// between the samples around the span at either end or its middle, and
-/// that middle too when it bends. A longer span holds one of the refinement's
-/// own probes of the grid span over it. Each test costs curve evaluations, so
+/// shorter than a quarter of a grid step, holds no parameter of `samples`
+/// (increasing, both span ends) and is not bounded by two of them, kept where
+/// the curve `bends` off the chord between the samples around the span at
+/// either end or its middle, and that middle too when it bends. A longer span
+/// holds one of the refinement's own probes of the grid span over it, and
+/// stays long where the sampled span cuts it: a trim end inside a smooth span
+/// is no detail to break the grid for. Each test costs curve evaluations, so
 /// more than `cap` such spans give none: the grid stands there, as past
 /// the cap.
 fn skipped_span_ends(
@@ -273,7 +275,7 @@ fn skipped_span_ends(
     // into the knots instead of allocating four parameters per skipped span.
     let spans = distinct.windows(2).filter_map(|pair| {
         let (a, b) = (pair[0].0.max(lo), pair[1].0.min(hi));
-        if b <= a || b - a >= long {
+        if b <= a || pair[1].0 - pair[0].0 >= long {
             return None;
         }
         let i = samples.partition_point(|&t| t <= a);

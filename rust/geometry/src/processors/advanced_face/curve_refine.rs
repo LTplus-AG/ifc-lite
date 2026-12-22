@@ -15,7 +15,8 @@ use crate::Point3;
 ///
 /// A middle on the chord is not yet a straight span: an S has one too. The
 /// curve's distance from the chord is a polynomial of its degree between two
-/// knots, 0 at both ends, so `degree - 1` probes on the chord settle it.
+/// knots, 0 at both ends, so `degree - 1` probes on the chord settle it. That
+/// many are taken up to degree 5, and never more than four.
 /// Across a knot no number does; there the quarters and one point off every
 /// halving, which a periodic curve cannot all put on its axis, are tested.
 pub(super) fn refine_span(

@@ -253,6 +253,8 @@ describe('Planetary Computer Copernicus GLO-30 catalog & signed range transport'
     // 500 + 120 fx = 559.81476, and between them 419.93825 + fy * 139.87651 = 491.86226.
     const z = sampler(466_000, 5_244_000);
     expect(z).toBeCloseTo(491.86226, 3);
+    // RD New is up to 170 m off without its datum grid, so no ground is read for it.
+    await expect(createElevationGridSampler([grid], 'EPSG:28992')).rejects.toThrow(/required-grid-unavailable/);
   });
 });
 

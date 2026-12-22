@@ -343,6 +343,7 @@ export const pack32De = {
   'roomLayout.refused.shape': 'Ein Raum hier ist kein senkrecht extrudierter Umriss, daher kann seine Form nicht bearbeitet werden: „Räume aktualisieren“ verwenden oder ihn neu zeichnen',
   'roomLayout.refused.storey': 'Ein Raum hier liegt in keinem Geschoss, daher kann seine Form nicht bearbeitet werden',
   'roomLayout.refused.merge': 'Einer der zusammengeführten Räume konnte nicht entfernt werden',
+  'roomLayout.refused.corners': 'Der Raumumriss hätte zu viele Ecken',
   'roomLayout.more.label': 'Mehr',
   'roomLayout.more.title': 'Grundfläche, Automatisch in jedem Geschoss, Eckverschweißung und Lückendiagnose',
   'roomLayout.footprint.label': 'Grundfläche',

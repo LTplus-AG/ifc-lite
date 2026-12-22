@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { resolveTransformOperation } from '@ifc-lite/geo';
+import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
 import { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
 import {
   decodeWkbPolygons,
@@ -112,10 +112,13 @@ function projectPolygons(
   );
 }
 
-/** Explicit visualization projection. Ground placement is never inferred; massing is strictly opt-in. */
+/**
+ * Explicit visualization projection. Ground placement is never inferred; massing is strictly opt-in.
+ * A target whose datum shift needs a grid (RD New, British National Grid) is refused unless `engine` can load it.
+ */
 export async function contextSnapshotFromFootprintIntermediate(
   value: unknown, source: Pick<CityModelSource, 'id' | 'name'>, targetCrs: string,
-  massing?: FootprintMassingOptions,
+  massing?: FootprintMassingOptions, engine?: CrsEngine,
 ) {
   const model = admit(value);
   if (!/^EPSG:[1-9]\d{0,8}$/.test(targetCrs)) throw new SiteContextFormatError('Footprint preview requires an explicit target EPSG projected metre CRS');
@@ -126,10 +129,14 @@ export async function contextSnapshotFromFootprintIntermediate(
   const operation = await resolveTransformOperation({
     source: { crs: { name: 'EPSG:4326' }, axisOrder: 'east-north' },
     target: { crs: { name: targetCrs }, axisOrder: 'east-north' },
-    requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished', allowApproximate: true,
+    requestedToleranceMetres: 1, accuracyPolicy: 'allow-unestablished',
     verticalPolicy: 'context-preview-unconverted',
-  });
-  if (operation.kind !== 'supported') throw new SiteContextFormatError(`Footprint preview projection refused: ${operation.reason}`);
+  }, engine);
+  if (operation.kind !== 'supported') {
+    throw new SiteContextFormatError(operation.reason === 'required-grid-unavailable'
+      ? `The datum grid that ${targetCrs} needs is not available, so the building footprints cannot be placed.`
+      : `Footprint preview projection refused: ${operation.reason}`);
+  }
   const target = operation.operation.target;
   if (target.horizontalKind !== 'projected' || target.nativeUnitToMetres !== 1 || target.verticalCrsId !== null) {
     throw new SiteContextFormatError('Footprint preview target must be a projected metre CRS without an asserted vertical datum');

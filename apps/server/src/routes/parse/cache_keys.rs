@@ -43,7 +43,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v8`, `-datamodel-v11`, ...) is appended after
+/// the namespace suffix (`-parquet-v10`, `-datamodel-v11`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -91,22 +91,21 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// v4 adds the `IfcMapConversionScaled` factors to `metadata.georeferencing`
 /// (#4653). A v3 entry has no factor fields, decodes cleanly with every factor
 /// defaulted to 1, and a client applying them places a scaled file wrong.
-/// v5 carries the embedded `symbolic_data` in the frame this response's own
-/// meshes are in (#4706). This entry is the whole response, symbols included,
-/// and it is returned BEFORE any extraction runs, so bumping
-/// [`symbolic_cache_key`] alone leaves the JSON endpoint replaying old-frame
-/// symbols for every file already on disk: measured on a translated, rotated
-/// site, a planted v4 entry came back with its grid axis at `(500, -300)`
-/// where the live parse puts it at `(0, 0)`.
+/// v5 carries the embedded `symbolic_data` in the frame this response's own meshes are in (#4706).
+/// This entry is the whole response, symbols included, and it is returned BEFORE any extraction
+/// runs, so bumping [`symbolic_cache_key`] alone leaves the JSON endpoint replaying old-frame
+/// symbols for every file already on disk: measured on a translated, rotated site, a planted v4
+/// entry came back with its grid axis at `(500, -300)` where the live parse puts it at `(0, 0)`.
 /// v7 with PROCESSING-5 (#7691): `metadata.schema_version` is now header-only;
 /// GUID or DATA text no longer reports IFC4 (a whole-file search matched
 /// `ifc4` inside GUIDs, so many IFC2X3 models were cached as IFC4).
 /// v8 with #12726: `symbolic_data.fills[]` carries authored `style`
 /// (none/solid/hatch); v7 entries have no `style` and read back as outlines.
 /// v9 with #13749: space/zone mesh `properties` bounded ranges and references.
+/// v10 with #14116, #14195, #14198 and the fixes released with them: meshes, grid axes (#14117).
 /// Bump again on any change to what `ParseResponse` means on the wire.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-json-v9")
+    format!("{cache_key}-json-v10")
 }
 
 /// The flat Parquet geometry entry for a request cache key, under the LAYOUT
@@ -119,7 +118,7 @@ pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
 /// a reader looking up a key nobody writes, or worse a writer storing under a
 /// version an old reader still serves.
 ///
-/// The two layouts get SEPARATE namespaces (`-parquet-v8` / `-parquet-v9`,
+/// The two layouts get SEPARATE namespaces (`-parquet-v10` / `-parquet-v11`,
 /// from `ParquetLayout::cache_suffix`) rather than one versioned slot, and the
 /// reason is that a version bump cannot do the job here. A cache key
 /// namespaces server-side entries; it has no bearing on which client is
@@ -131,11 +130,11 @@ pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
 /// from a live parse, and the two entries coexist instead of evicting each
 /// other on every request.
 ///
-/// `v8` / `v9` since #5984 added the `metallic` / `roughness` finish columns:
-/// an older entry replays with no finish, where absence reads exactly like
-/// "unauthored" (the same reason #3215 took the flat layout v4 -> v5 for the
-/// source-id columns). Neither reuses `v6`: that was the shared layout's
-/// namespace before #5130 moved it to `v7`, and such blobs may still be on disk.
+/// `v8` / `v9` since #5984 added the `metallic` / `roughness` finish columns: an older entry
+/// replays with no finish, where absence reads exactly like "unauthored" (the same reason #3215
+/// took the flat layout v4 -> v5 for the source-id columns). Neither reuses `v6`: that was the
+/// shared layout's namespace before #5130 moved it to `v7`, and such blobs may still be on disk.
+/// `v10` / `v11` with #14116, #14195, #14198 and the geometry fixes released with them.
 pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> String {
     format!("{cache_key}-{}", layout.cache_suffix())
 }
@@ -143,10 +142,10 @@ pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> St
 /// The flat Parquet metadata entry (the `X-IFC-Metadata` header) for a request
 /// cache key. THE definition of that suffix, for the same reason as above.
 ///
-/// NOT keyed by layout, and not versioned alongside the geometry: it holds the
-/// metadata header, whose shape #3888 did not touch and which is identical for
-/// both layouts of the same file. A hit needs the geometry entry too, so the
-/// layouts still cannot cross-serve.
+/// NOT keyed by layout: it holds the metadata header, which is identical for both
+/// layouts of the same file. A hit needs the geometry entry too, so the layouts
+/// still cannot cross-serve. Raise it with the geometry keys whenever mesh output
+/// changes, or an old header can replay beside new meshes (see `v7`).
 ///
 /// `v5` with #4653: the header's `metadata.georeferencing` gained the
 /// `IfcMapConversionScaled` factors, and a `v4` header replays them as 1 (see
@@ -155,8 +154,10 @@ pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> St
 /// `v6` with PROCESSING-5 (#7691): `metadata.schema_version` is now
 /// header-only; GUID or DATA text no longer reports IFC4. Geometry keys stay
 /// put for the same reason as `v5`.
+/// `v7` with the geometry fixes (#14116, #14195, #14198, ...): this is written after the geometry,
+/// so a `v6` header (old mesh counts) could otherwise replay beside new meshes.
 pub(crate) fn parquet_metadata_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-metadata-v6")
+    format!("{cache_key}-parquet-metadata-v7")
 }
 
 /// Build the parquet geometry cache key from a file hash and opening filter,
@@ -191,50 +192,48 @@ pub(crate) fn parquet_metadata_cache_key(
 /// file while the flat route beside it replayed from disk (issue #3889). This
 /// is that key.
 ///
-/// Deliberately a DIFFERENT namespace from `-parquet-v9`: the two routes emit
+/// Deliberately a DIFFERENT namespace from `-parquet-v11`: the two routes emit
 /// different payloads (quantized vertices, deduplicated shapes, byte colours),
 /// so a hit on one must never satisfy the other.
 ///
-/// `v1` is the ara3d BOS payload as it stands after #3595 (rotation-aware
-/// instancing). Bump on EVERY change to the optimized payload's columns, to
-/// what one of them means, OR to the geometry pipeline behind them -- this key
-/// covers `process` output just as
-/// [`parquet_cache_key`] does, and that key's own `v3` -> `v4` bump was a
-/// pipeline change with no column change at all. In practice: a bump of
-/// `-parquet-v9` almost always needs a bump here too. Otherwise a warm cache
-/// replays a pre-change blob that the decoder reads cleanly, and the change is
-/// silently absent.
+/// `v1` is the ara3d BOS payload as it stands after #3595 (rotation-aware instancing). Bump on
+/// EVERY change to the optimized payload's columns, to what one of them means, OR to the geometry
+/// pipeline behind them -- this key covers `process` output just as [`parquet_cache_key`] does, and
+/// that key's own `v3` -> `v4` bump was a pipeline change with no column change at all. In
+/// practice: a bump of `-parquet-v11` almost always needs a bump here too. Otherwise a warm cache
+/// replays a pre-change blob that the decoder reads cleanly, and the change is silently absent.
 ///
 /// `v2` with #5130: `MeshGeometryKey` gained `normals_hash`. The pipeline
 /// derives normals from positions and indices, so no optimized payload is
 /// expected to change -- bumped under this key's own rule (every change to
 /// the dedup behind the payload) rather than on that invariant, at the cost
 /// of one re-parse per warm file.
+/// `v4` with #14116, #14195, #14198 and the geometry fixes released with them.
 pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-optimized-v3")
+    format!("{cache_key}-parquet-optimized-v4")
 }
 
 /// Build the optimized-Parquet metadata cache key for a given file cache key.
 ///
 /// Holds the serialized `X-IFC-Metadata` header, `optimization_stats` included,
 /// so a replay carries the same stats the live parse reported. Distinct from
-/// the flat route's `-parquet-metadata-v6` for the same reason the bodies are.
-/// A replay needs both entries, so bumping either one retires the pair.
+/// the flat route's `-parquet-metadata-v7` for the same reason the bodies are.
+/// A replay needs both entries. Raising the body key means raising this one too (see `v5`).
 ///
 /// `v2` with #4653: the header's `metadata.georeferencing` gained the
 /// `IfcMapConversionScaled` factors. The body keeps `v1`: a metadata miss
 /// re-parses, and the parse rewrites the body in place.
-/// `v3` with #5129: the header gained `data_model_stats`, mirroring
-/// `ParquetMetadataHeader`. A `v2` header replays with the field absent, which
-/// is a correct decode (`#[serde(skip_serializing_if)]`) of a header that
-/// silently no longer describes what this route now does -- it produces a
-/// data model too. The body keeps `v1`: a metadata miss re-parses, and the
-/// parse rewrites the body (and now the data model) in place.
+/// `v3` with #5129: the header gained `data_model_stats`, mirroring `ParquetMetadataHeader`. A
+/// `v2` header replays with the field absent, which is a correct decode
+/// (`#[serde(skip_serializing_if)]`) of a header that silently no longer describes what this route
+/// now does -- it produces a data model too. The body keeps `v1`: a metadata miss re-parses, and
+/// the parse rewrites the body (and now the data model) in place.
 /// `v4` with PROCESSING-5 (#7691): `metadata.schema_version` is now
 /// header-only; GUID or DATA text no longer reports IFC4. The body keeps its
 /// key: a metadata miss re-parses and rewrites it.
+/// `v5` with the geometry fixes, for the same reason as [`parquet_metadata_key`]'s `v7`.
 pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-optimized-metadata-v4")
+    format!("{cache_key}-parquet-optimized-metadata-v5")
 }
 
 /// Build the data-model cache key for a given file cache key.
@@ -243,9 +242,9 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// the reader (`get_data_model`): three separate literals could disagree, and a
 /// reader looking up a key nobody writes answers `202` forever.
 ///
-/// Advance this version when a cached table would preserve obsolete values.
-/// v11: association, property and quantity table fixes (#14106). v10: direct
-/// materials, tapered profile ends. v9: storeys of elements in spaces (#11468).
+/// Advance this version when a cached table would preserve obsolete values. v11: association,
+/// property and quantity table fixes (#14106), spatial child lists without duplicates (#14060).
+/// v10: direct materials, tapered profile ends. v9: storeys of elements in spaces (#11468).
 /// The entities variant (#6034) is a separate namespace. The full and rooted
 /// entries share a version and neither can answer for the other:
 /// a client that asked for the rooted table must not be handed 60 MB it asked
@@ -335,7 +334,6 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// Build the symbolic-data cache key for a given file cache key.
 /// v2 requires direct fill provenance (#4459); v1 remains decodable but is
 /// not a fresh extraction for 3D routing. Geometry namespaces stay unchanged.
-/// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
 /// v3 re-bases the stream by the mesh frame selection, placement-bounds
 /// fallback included (#4665). A v2 entry for a model the sampler cannot read
 /// is left unshifted, up to the whole offset away from the meshes.
@@ -345,6 +343,8 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// translation and the site rotation the meshes in the same response had
 /// dropped: it decodes cleanly and draws the 2D symbols hundreds of metres
 /// from the geometry they annotate.
+/// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
+/// v6 draws grid axes on an `IfcIndexedPolyCurve` (#14117); v5 entries lack those axes.
 ///
 /// The 2D symbol stream (`IfcAnnotation` + `IfcGrid`) is cached separately
 /// from geometry so binary-transport endpoints (Parquet, optimized Parquet,
@@ -353,10 +353,10 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// is the full `{hash}-{opening_filter}` key, matching the value embedded in
 /// each response's metadata header.
 pub(crate) fn symbolic_cache_key(cache_key: &str) -> String {
-    format!("{}-symbolic-v5", cache_key)
+    format!("{}-symbolic-v6", cache_key)
 }
 
-/// Serialize symbolic data and write it to the cache under `{cache_key}-symbolic-v5`.
+/// Serialize symbolic data and write it to the cache under `{cache_key}-symbolic-v6`.
 ///
 /// Always stores the JSON (even when empty) so the fetch endpoint can return a
 /// definitive `200` with empty arrays rather than looping on `202`.

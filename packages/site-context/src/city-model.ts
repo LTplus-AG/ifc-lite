@@ -14,7 +14,8 @@ export interface CityModelData {
   version: string;
   metadata: { [key: string]: JsonValue };
   complete: boolean;
-  diagnostics: Array<{ code: string; object_id: string | null; message: string }>;
+  /** `count` is the number of problems that `diagnostics_not_listed` stands for. */
+  diagnostics: Array<{ code: string; object_id: string | null; message: string; count?: number }>;
   features: Array<{
     id: string; object_type: string; parents: string[]; children: string[];
     attributes: JsonValue; origin: [number, number, number];
@@ -91,9 +92,9 @@ const DECODER_NOTES: Record<string, (count: number) => string> = {
 function decoderIssues(diagnostics: CityModelData['diagnostics']): SiteContextIssue[] {
   const issues: SiteContextIssue[] = [];
   const notes = new Map<string, number>();
-  for (const { code, object_id: id, message } of diagnostics) {
+  for (const { code, object_id: id, message, count } of diagnostics) {
     if (Object.hasOwn(DECODER_NOTES, code)) notes.set(code, (notes.get(code) ?? 0) + 1);
-    else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}` });
+    else issues.push({ code, severity: 'warning', message: `${id ? `${id}: ` : ''}${message}`, ...(count === undefined ? {} : { count }) });
   }
   for (const [code, count] of notes) issues.push({ code, severity: 'info', message: DECODER_NOTES[code](count), count });
   return issues;

@@ -196,6 +196,13 @@ ifc-lite site-context --import-city-model source.gml --out context.glb --json
 ```
 
 The `.gml` extension selects CityGML; other filenames are parsed as CityJSON.
+A CityGML property that occurs more than once shows its last value, with the ones
+before it in `earlierValues`.
+
+The reported completeness says nothing about data that the parser does not read:
+addresses, external references, and in CityGML also the attributes of boundary
+surfaces, doors, windows, rooms and installations.
+
 Inputs must be regular local files of at most 64 MiB. The output is always
 schema 2; `--format` and generation flags conflict with import. Original source
 IDs, attributes, parser diagnostics and completeness are retained. Declared

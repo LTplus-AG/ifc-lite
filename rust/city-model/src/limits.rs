@@ -103,6 +103,8 @@ pub(crate) struct Budget<'a> {
     pub surfaces: usize,
     pub vertices: usize,
     pub indices: usize,
+    /// Problems that a reader counted instead of listing them.
+    pub unlisted: usize,
     metadata_bytes: usize,
     source_vertices: usize,
 }
@@ -114,6 +116,7 @@ impl<'a> Budget<'a> {
             surfaces: 0,
             vertices: 0,
             indices: 0,
+            unlisted: 0,
             metadata_bytes: 0,
             source_vertices: 0,
         }
@@ -129,6 +132,10 @@ impl<'a> Budget<'a> {
     pub fn references(&mut self, n: usize) -> Result<(), CityError> {
         self.references = self.references.saturating_add(n);
         check(self.references, self.limits.max_references, "references")
+    }
+    /// Charge the length of a source text.
+    pub fn source_text(&mut self, text: &str) -> Result<(), CityError> {
+        self.references(text.len() / 256)
     }
     pub fn surface(&mut self) -> Result<(), CityError> {
         self.surfaces = self.surfaces.saturating_add(1);

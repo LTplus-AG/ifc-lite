@@ -10,13 +10,17 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { beforeEach, it } from 'node:test';
+import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { createVisibilityAdapter } from '@/sdk/adapters/visibility-adapter';
 import { useViewerStore } from '@/store';
 import { expandRefToElements } from '@/store/basketVisibleSet.refs';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { unregisterAuthoredElement } from '@/store/slices/authoredTreeEntry';
 import { FIXTURE_MODEL, guid } from '../anonymized-export/anonymized-export-fixture.test-support';
+import { createNodeElementsResolver } from './nodeElements';
 import { createSpatialSubtreeResolver } from './nodeVisibility';
 import { buildTreeData } from './treeDataBuilder';
 import type { TreeNode } from './types';
@@ -48,7 +52,7 @@ beforeEach(async () => {
   view = new MutablePropertyView(null, 'm');
   view.setExpressIdWatermark(MAX_ID);
   const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
-  useViewerStore.setState({ models, mutationViews: new Map([['m', view]]) });
+  useViewerStore.setState({ models, mutationViews: new Map([['m', view]]), editEnabled: true, storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map() });
 });
 
 const sorted = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b);
@@ -74,9 +78,15 @@ function federated(): { storeys: number[]; levels: number[] } {
   };
 }
 
-function isolate(expressId: number): number[] {
+/** Global ids the row's eye hides and shows. */
+function eye(row: TreeNode): number[] {
+  const { models, mutationViews } = useViewerStore.getState();
+  return sorted(createNodeElementsResolver(models, null, [], () => [], (_modelId, ids) => ids, mutationViews)(row));
+}
+
+function isolate(expressId: number, modelId = 'm'): number[] {
   useViewerStore.setState({ isolatedEntities: null }); // isolating the same set twice clears it
-  createVisibilityAdapter({ getState: useViewerStore.getState, subscribe: useViewerStore.subscribe }).isolate([{ modelId: 'm', expressId }]);
+  createVisibilityAdapter({ getState: useViewerStore.getState, subscribe: useViewerStore.subscribe }).isolate([{ modelId, expressId }]);
   return sorted(useViewerStore.getState().isolatedEntities ?? []);
 }
 
@@ -147,6 +157,87 @@ it('with several models open, a retyped storey is in the storey list or the tree
 it('a wall retyped to IfcSpace counts as a room of its storey (#14441)', () => {
   retype(WALL, 'IfcSpace');
   assert.deepEqual(panel(), PARSED);
+});
+
+it('undo and redo of a retype give the answers from before and after it (#14441)', () => {
+  const state = useViewerStore.getState;
+  for (const [id, type] of [[STOREY_1, 'IfcBuilding'], [BUILDING, 'IfcWall'], [CONTAINED_ROOM, 'IfcWall'], [WALL, 'IfcSpace']] as const) {
+    assert.ok(state().setEntityType('m', id, type));
+    assert.deepEqual(panel(), PARSED, `#${id} as ${type}`);
+    state().undo('m');
+    assert.deepEqual(panel(), PARSED, `#${id} undone`);
+    assert.notEqual(treeRows().find(row => row.expressIds[0] === id)?.type, type);
+  }
+  assert.ok(state().setEntityType('m', OUTSIDE, 'IfcSite'));
+  assert.deepEqual(isolate(OUTSIDE), [OUTSIDE_WALL]);
+  state().undo('m');
+  assert.deepEqual(isolate(OUTSIDE), [OUTSIDE], 'a retype that was undone does not count');
+  state().redo('m');
+  assert.deepEqual(isolate(OUTSIDE), [OUTSIDE_WALL]);
+});
+
+it('a storey retyped to IfcBuilding lists the same contents after export and reload (#14441)', async () => {
+  retype(STOREY_1, 'IfcBuilding');
+  const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer);
+  view = new MutablePropertyView(null, 'm');
+  const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
+  useViewerStore.setState({ models, mutationViews: new Map([['m', view]]) });
+  assert.deepEqual(panel(), PARSED);
+  assert.equal(treeRows().find(row => row.expressIds[0] === STOREY_1)?.type, 'IfcBuilding');
+});
+
+it('a wall retyped to a container keeps its own geometry under its row and its storey (#14441)', () => {
+  retype(WALL, 'IfcBuilding');
+  aggregate(STOREY_1, WALL);
+  const rows = treeRows().filter(row => row.expressIds[0] === WALL);
+  assert.deepEqual(rows.map(row => row.type), ['IfcBuilding'], 'one row');
+  assert.deepEqual(eye(rows[0]), [WALL]);
+  assert.deepEqual(isolate(STOREY_1), sorted(LEVEL_1));
+  assert.deepEqual(isolate(BUILDING), ALL);
+});
+
+it('a room retyped to a wall hides and shows with its own row (#14441)', () => {
+  retype(CONTAINED_ROOM, 'IfcWall');
+  assert.deepEqual(eye(treeRows().find(row => row.expressIds[0] === CONTAINED_ROOM)!), [CONTAINED_ROOM]);
+});
+
+it('a room drawn and undone in the app is listed once, then not at all (#14441)', () => {
+  view.setAttribute(WALL, 'Name', 'Renamed');
+  assert.deepEqual(panel(), PARSED);
+  const { expressId } = view.createEntity('IfcSpace', [guid(nextGuid++), null, 'New', null, null, null, null, null, '.ELEMENT.', null, null]);
+  aggregate(STOREY_1, expressId);
+  registerAuthoredElement(store.spatialHierarchy!, STOREY_1, expressId, 'IFCSPACE', 'New'); // edits the parsed tree in place
+  assert.deepEqual(panel()[STOREY_1], sorted([...LEVEL_1, expressId]));
+  retype(expressId, 'IfcWall');
+  assert.deepEqual(panel()[STOREY_1], sorted([...LEVEL_1, expressId]));
+  view.deleteEntity(expressId);
+  unregisterAuthoredElement(store.spatialHierarchy!, expressId);
+  assert.deepEqual(panel(), PARSED);
+});
+
+it('two models with the same local ids do not mix (#14441)', async () => {
+  const OFFSET = 1000;
+  const other = await new IfcParser().parseColumnar(new TextEncoder().encode(SOURCE).buffer);
+  const otherView = new MutablePropertyView(null, 'n');
+  otherView.setExpressIdWatermark(MAX_ID);
+  const { models } = fixtureModels(
+    { ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID },
+    { ...fixtureModel('n', { idOffset: OFFSET }), ifcDataStore: other, maxExpressId: MAX_ID });
+  useViewerStore.setState({ models, mutationViews: new Map([['m', view], ['n', otherView]]) });
+  otherView.setEntityType(BUILDING, 'IfcWall');
+  otherView.setEntityType(STOREY_1, 'IfcBuilding');
+  view.setEntityType(CONTAINED_ROOM, 'IfcWall');
+  const global = (ids: number[]) => ids.map(id => id + OFFSET);
+  assert.deepEqual(isolate(SITE), ALL);
+  assert.deepEqual(isolate(SITE, 'n'), global(ALL));
+  assert.deepEqual(isolate(STOREY_1), sorted(LEVEL_1));
+  assert.deepEqual(isolate(STOREY_1, 'n'), global(sorted(LEVEL_1)));
+  const overlay = (modelId: string) => modelId === 'm' ? view : otherView;
+  const unified = buildUnifiedStoreys(models, undefined, undefined, undefined, undefined, overlay)
+    .flatMap(level => level.storeys.map(({ modelId, storeyId }) => `${modelId}:${storeyId}`)).sort();
+  assert.deepEqual(unified, [`m:${STOREY_1}`, `m:${STOREY_2}`, `n:${STOREY_2}`]);
 });
 
 it('a storey that also aggregates itself follows its other parent (#14441)', () => {

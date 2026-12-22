@@ -23,12 +23,13 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
 import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
+import { indexSpatialNodes } from './spatialElements.js';
 
 export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
   const project = store.spatialHierarchy?.project;
   if (!project || !view?.hasPendingChanges()) return project;
   return derivedState(store, view, project,
-    (tracked, structure) => rebuildSpatialProject(store, tracked, project, parsedSpatialNodes(project), structure),
+    (tracked, structure) => rebuildSpatialProject(store, tracked, project, parsedSpatialNodes(project, view), structure),
     () => sessionSpatialStructure(store, view));
 }
 
@@ -107,13 +108,13 @@ export function effectiveStoreyRows(
   if (!project || project === hierarchy.project) return [...hierarchy.byStorey.entries()].map(([id, elements]) => [id, elements, undefined]);
   // Every level the parsed rows had (IFC4.3 facility parts included), plus storeys added this session.
   // A storey retyped to a Building is a row of the tree instead (#14441).
-  const wasStorey = (id: number) => parsedSpatialNodes(hierarchy.project).get(id)?.type === IfcTypeEnum.IfcBuildingStorey;
+  const parsed = indexSpatialNodes(hierarchy.project);
+  const wasStorey = (id: number) => parsed.get(id)?.type === IfcTypeEnum.IfcBuildingStorey;
   const rows: Array<[number, readonly number[], SpatialNode | undefined]> = [...index.values()]
     .filter((node) => node.type === IfcTypeEnum.IfcBuildingStorey || (hierarchy.byStorey.has(node.expressId) && !wasStorey(node.expressId)))
     .map((node) => [node.expressId, node.type === IfcTypeEnum.IfcBuildingStorey ? node.elements : hierarchy.byStorey.get(node.expressId) ?? [], node]);
   // A partial source can list a level in `byStorey` that its tree never had.
   // Only a level the parsed tree had can have been deleted; the others stay.
-  const parsed = parsedSpatialNodes(hierarchy.project);
   for (const [id, elements] of hierarchy.byStorey) {
     if (!index.has(id) && !parsed.has(id)) rows.push([id, elements, undefined]);
   }

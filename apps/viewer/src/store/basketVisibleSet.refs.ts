@@ -68,7 +68,8 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   /** Spatial containers under one container this session, given its parsed ones. */
   childrenOf?: (containerId: number, parsed: readonly number[]) => number[];
   isLiveStorey?: (containerId: number) => boolean;
-  isLiveSpace?: (containerId: number) => boolean;
+  /** A container the parsed tree lacks that has geometry of its own: a room, or a product retyped to a container. */
+  hasOwnGeometry?: (containerId: number) => boolean;
   /** A container the session added to the parsed tree: created, retyped to one, or attached to the project. */
   isAddedContainer?: (containerId: number) => boolean;
 }
@@ -88,12 +89,19 @@ export function spatialSubtreeRelationships(
     membersOf: id => effectiveSpatialMembers(store, view, id),
     childrenOf: effectiveSpatialChildren(store, view, relationships),
     isLiveStorey: id => liveType(id) === 'IfcBuildingStorey',
-    isLiveSpace: id => liveType(id) === 'IfcSpace',
+    hasOwnGeometry: id => liveType(id) === 'IfcSpace' || (liveType(id) !== '' && !isSpatialStructureTypeName(originalType(store, view, id))),
     isAddedContainer: id => isSpatialStructureTypeName(liveType(id)) && (
       Boolean(view.getNewEntity(id) || view.getEntityTypeMutation(id))
       // A container in the file but outside its project tree counts once the session attaches it (#14441).
       || [...sessionSpatialStructure(store, view).values()].some(children => children.includes(id))),
   };
+}
+
+/** The class an entity was parsed or created with, whatever it was retyped to. */
+function originalType(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): string {
+  // @raw-entity-enumeration-ok the parsed class of one entity: `getTypeName` reports a retype made in the app
+  const type = view?.getNewEntity(expressId)?.type ?? store.entityIndex?.byId?.get(expressId)?.type ?? store.entities.getTypeName(expressId);
+  return normalizeIfcTypeName(type ?? '');
 }
 
 /**
@@ -102,9 +110,7 @@ export function spatialSubtreeRelationships(
  * (#14428). The panel keeps listing the contents of a retyped container.
  */
 export function expandsToContents(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): boolean {
-  // @raw-entity-enumeration-ok the parsed class of one entity: `getTypeName` reports a retype made in the app
-  const parsedType = store.entityIndex?.byId?.get(expressId)?.type ?? store.entities.getTypeName(expressId);
-  return [normalizeIfcTypeName(parsedType ?? ''), effectiveContextType(store, view ?? null, expressId)]
+  return [originalType(store, view, expressId), effectiveContextType(store, view ?? null, expressId)]
     .some(type => isSpatialStructureTypeName(type) && !isSpaceLikeSpatialTypeName(type));
 }
 
@@ -297,7 +303,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.isLiveSpace?.(id)) add(id);
+    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.hasOwnGeometry?.(id)) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

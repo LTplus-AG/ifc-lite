@@ -12,13 +12,15 @@ import { indexSpatialNodes } from '@/components/viewer/hierarchy/spatialElements
 
 const { Aggregates, ContainsElements } = RelationshipType;
 
-const nodesByRoot = new WeakMap<SpatialNode, ReadonlyMap<number, SpatialNode>>();
+const nodesByView = new WeakMap<MutablePropertyView, { root: SpatialNode; revision: number; nodes: ReadonlyMap<number, SpatialNode> }>();
 
-/** The parsed tree's nodes by id. The parsed tree never changes, so one index serves every edit. */
-export function parsedSpatialNodes(root: SpatialNode): ReadonlyMap<number, SpatialNode> {
-  let nodes = nodesByRoot.get(root);
-  if (!nodes) nodesByRoot.set(root, nodes = indexSpatialNodes(root));
-  return nodes;
+/** The parsed tree's nodes by id, indexed once per edit: a room drawn in the
+ * app is added to that tree in place, and undo takes it out again. */
+export function parsedSpatialNodes(root: SpatialNode, view: MutablePropertyView): ReadonlyMap<number, SpatialNode> {
+  const revision = view.getMutationRevision();
+  let known = nodesByView.get(view);
+  if (known?.root !== root || known.revision !== revision) nodesByView.set(view, known = { root, revision, nodes: indexSpatialNodes(root) });
+  return known.nodes;
 }
 
 function parsedParents(root: SpatialNode | undefined): Map<number, number> {
@@ -68,7 +70,7 @@ export function effectiveSpatialChildren(
   const project = store.spatialHierarchy?.project;
   const isContainer = (child: number) => {
     if (child === project?.expressId) return false; // The root stays the root, even retyped.
-    if (project && parsedSpatialNodes(project).has(child)) return true;
+    if (project && parsedSpatialNodes(project, view).has(child)) return true;
     const type = effectiveContextType(store, view, child);
     return isSpatialStructureTypeName(type) && type !== 'IfcProject';
   };
@@ -109,7 +111,7 @@ export function sessionSpatialStructure(
   const key = spatialEditKey(store, view);
   const known = structures.get(view);
   if (known?.root === root && known.graph === store.relationships && known.key === key) return known.changed;
-  const nodes = parsedSpatialNodes(root);
+  const nodes = parsedSpatialNodes(root, view);
   const childrenOf = effectiveSpatialChildren(store, view, relationships);
   // Each container is placed once, so the result is a tree whatever the edits relate.
   const placed = new Set([root.expressId]);

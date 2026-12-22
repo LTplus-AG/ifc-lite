@@ -210,6 +210,33 @@ test('a failed upload stops later writes but still confirms the uploads before i
   assert.deepEqual(inventory.map(item => item.status), ['published and verified', 'write attempted']);
 });
 
+test('a failed confirmation still waits for the other uploads of its batch', async () => {
+  const f = fixture();
+  const parser = archiveRow(row('parser'));
+  f.candidate.batches = [[f.expected[0], parser], [f.expected[1]]];
+  f.candidate.priorLatest[parser.name] = '1.0.0';
+  let inventory;
+  await assert.rejects(publishCandidate(f.candidate, {
+    ...f.dependencies,
+    publish: item => {
+      f.writes.push(item.name);
+      if (item.name === data.name) f.publicVersions.set(item.name, record(item));
+    },
+    verifyProvenance: async item => {
+      if (item.name === data.name) throw new Error('unexpected publisher');
+      return true;
+    },
+    // The other upload becomes visible well after the first confirmation failed.
+    wait: async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      f.publicVersions.set(parser.name, record(parser));
+    },
+    report: rows => { inventory = structuredClone(rows); },
+  }), /unexpected publisher/);
+  assert.deepEqual(f.writes, [data.name, parser.name]);
+  assert.deepEqual(inventory.map(item => item.status), ['write attempted', 'published and verified']);
+});
+
 test('#13830 metadata before download visibility never repeats a write', async t => {
   const f = fixture();
   const pkg = f.expected[0];

@@ -112,6 +112,12 @@ pub(crate) enum VoidPreparation {
 impl VoidShellPlan {
     /// Own all shell definitions for later execution. This eager opt-in path
     /// can decode later shells before an earlier shell evaluates empty.
+    ///
+    /// The shells get no frame to rebase by: this plan belongs to
+    /// [`crate::construction`], which keeps raw file units and applies no
+    /// model offset, and its Outer is lowered the same way. An item that is
+    /// rebased goes through [`BooleanClippingProcessor`] instead, which passes
+    /// the frame of the item to the Outer and to every void shell.
     pub(crate) fn lower(
         operand: &DecodedEntity,
         shell_kind: ShellKind,

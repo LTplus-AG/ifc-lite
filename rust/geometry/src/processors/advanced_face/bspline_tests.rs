@@ -416,10 +416,13 @@ fn two_buffer_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) ->
 }
 
 /// #14048: the in-place build gives every cell the bits the two-buffer build
-/// did, on clamped, unclamped, non-monotone, NaN and short knot tables.
+/// did, on clamped, unclamped, non-monotone, NaN, long and short
+/// knot tables. Sorted finite tables build only the cells over `u`'s span.
 #[test]
 fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
+    let long: Vec<f64> = clamped_knots(40, 5).iter().map(|k| k / 10.0).collect();
     let cases: &[(usize, &[f64], usize)] = &[
+        (5, &long, 40),
         (3, &[0., 0., 0., 0., 0.3, 0.7, 1., 1., 1., 1.], 6),
         (2, &[0., 1., 2., 3., 4., 5., 6.], 4),
         (3, &[0., 0.5, 0.2, 1., 0.9, 1.5, 2., 0.1, 3.], 5),

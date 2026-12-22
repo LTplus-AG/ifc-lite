@@ -192,7 +192,9 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
             />
           </div>
         ) : activeTopic ? (
+          // Remounts per topic: an open delete question or a typed comment belongs to the topic it was started on.
           <BCFTopicDetail
+            key={activeTopic.guid}
             topic={activeTopic}
             onBack={() => setActiveTopic(null)}
             onEditTopic={() => setShowEditForm(true)}

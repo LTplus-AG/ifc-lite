@@ -15,11 +15,19 @@ impl EntityDecoder<'_> {
         refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
         id: u32,
     ) -> Error {
+        Self::note_refused_record(refused_records, id);
+        Error::UnrepresentableReal(id)
+    }
+
+    /// Count the refusal of record `id`, whichever admission rule refused it.
+    pub(super) fn note_refused_record(
+        refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+        id: u32,
+    ) {
         refused_records
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id);
-        Error::UnrepresentableReal(id)
     }
 
     /// Standalone token admission borrowing only `strict_reals` and
@@ -118,7 +126,8 @@ impl EntityDecoder<'_> {
     }
 
     /// Distinct input-admission refusals since the last diagnostic drain:
-    /// unrepresentable REALs or malformed point/direction leaves (#7678, F3b).
+    /// unrepresentable REALs, malformed point/direction leaves (#7678, F3b) or
+    /// records too wide to build (#13610).
     pub fn refused_records(&self) -> u64 {
         self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len() as u64
     }

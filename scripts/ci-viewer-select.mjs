@@ -78,6 +78,14 @@ export const MODES = ['off', 'shadow', 'on'];
  */
 export const BUDGET_SECONDS = 420;
 
+/**
+ * Seconds per test file for the estimate. This job runs serially, so a serial
+ * timing wins. The shards run two files at a time, so newer files have only a
+ * `concurrentSeconds` timing: use that, not the median, which is far too low
+ * for them (#14547: 81 files, 420 s estimated, over 838 s needed).
+ */
+export const knownSeconds = ({ seconds, concurrentSeconds }) => ({ ...concurrentSeconds, ...seconds });
+
 /** Pure decision. */
 export function decideViewerSelect({ mode, event, lane, headRef, noop }) {
   const raw = String(mode ?? '').toLowerCase();
@@ -197,7 +205,7 @@ export function classifyChanges(changes, graph, packages) {
  * greedily while they fit the budget. Deterministic for a given diff and tree.
  *
  * @param {Map<string, number>} affected  repo-relative test path -> distance
- * @param {Record<string, number>} seconds  `test-durations.json` (paths relative to apps/viewer)
+ * @param {Record<string, number>} seconds  `knownSeconds` of `test-durations.json` (paths relative to apps/viewer)
  */
 export function sampleWithinBudget(affected, seconds, budget = BUDGET_SECONDS) {
   const fallback = median(Object.values(seconds)) || 5;
@@ -259,7 +267,7 @@ function loadRepo(root) {
     }
     if (pj.name) packages.set(pj.name, { dir: `packages/${dir}`, exports: pj.exports, main: pj.main });
   }
-  const durations = parseManifest(readFileSync(join(root, VIEWER, 'test-durations.json'), 'utf8')).seconds;
+  const durations = knownSeconds(parseManifest(readFileSync(join(root, VIEWER, 'test-durations.json'), 'utf8')));
   return { files, aliases, packages, script: viewerPkg.scripts?.test ?? '', durations };
 }
 

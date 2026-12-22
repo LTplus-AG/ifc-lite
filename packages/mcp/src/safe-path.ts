@@ -26,26 +26,43 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, resolve, sep } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
+import { modelAllowed, type AuthScope } from './auth/scope.js';
 import type { LoadedModel, ServerConfig } from './context.js';
 import { ToolErrorCode, ToolExecutionError } from './errors.js';
 import { getLoadedSource } from './loaded-source.js';
 import { buildSafeWritePlan, type SafeWritePlan } from './safe-write-plan.js';
+import { canonicalise, lstatIfPresent, statIfPresent, type PathMode } from './canonical-path.js';
+
+export type { PathMode };
 
 /**
  * The slice of the server context this module actually reads. Only
- * `filePath` is consulted on each listed model, so the registry is described
- * by that member alone — a real `ModelRegistry` satisfies it, and so does a
- * test double that need not fabricate a whole `LoadedModel`.
+ * `filePath` and `id` are consulted on each listed model, so the registry is
+ * described by those members alone — a real `ModelRegistry` satisfies it, and
+ * so does a test double that need not fabricate a whole `LoadedModel`.
  */
 export interface PathContext {
   config: Pick<ServerConfig, 'allowedPaths'>;
-  registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'>> };
+  registry: { list(): ReadonlyArray<Pick<LoadedModel, 'filePath'> & Partial<Pick<LoadedModel, 'id'>>> };
+  /** The caller's token. A refusal says nothing about a model it may not read; absent, every model may be named. */
+  scope?: AuthScope;
   /** Cancels an in-flight write helper (a tool call's `ctx.signal`). */
   signal?: AbortSignal;
   /** Roots fixed by `pinAllowedRoots`, used as they are in place of `config`: empty allows nothing. */
-  pinnedRoots?: readonly string[];
+  pinnedRoots?: AllowedRoots;
 }
+
+/** The allowed folders, and those of them an error lists. */
+interface AllowedRoots {
+  readonly all: readonly string[];
+  /** `all` without what would tell the caller about a loaded model its token may not read. */
+  readonly listed: readonly string[];
+}
+
+/** Whether a message to the caller may mention `model`. */
+const mayMention = (ctx: PathContext, model: { id?: string }): boolean =>
+  !ctx.scope || modelAllowed(ctx.scope, model.id ?? '');
 
 /**
  * A context whose allowed roots are fixed to the ones in force now. Without
@@ -56,7 +73,7 @@ export interface PathContext {
  * everything; it never falls back to the default workspace roots.
  */
 export async function pinAllowedRoots(ctx: PathContext): Promise<PathContext> {
-  return { config: {}, registry: ctx.registry, pinnedRoots: await buildAllowedRoots(ctx) };
+  return { config: {}, registry: ctx.registry, scope: ctx.scope, pinnedRoots: await buildAllowedRoots(ctx) };
 }
 
 /**
@@ -93,8 +110,6 @@ const SENSITIVE_HOME_ENTRIES = new Set([
   '.config',
 ]);
 
-export type PathMode = 'read' | 'write';
-
 /**
  * Validate and canonicalise a path supplied by an MCP tool caller.
  *
@@ -109,7 +124,7 @@ export async function resolveSafePath(
   ctx: PathContext,
   mode: PathMode,
 ): Promise<string> {
-  return (await resolveSafePathWithRoots(raw, ctx, mode)).canonical;
+  return (await resolveSafePathWithRoots(raw, ctx, mode, mode === 'write' ? `'${String(raw)}'` : null)).canonical;
 }
 
 /**
@@ -123,9 +138,10 @@ export async function prepareSafeWritePath(
   purpose: PathMode = 'write',
 ): Promise<SafeWritePlan> {
   // A read through the anchored helper (checkpoint load) never overwrites, so
-  // only writes run the loaded-model guard.
-  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write');
-  const candidates = roots
+  // only writes run the loaded-model guard. `raw` is resolved already, so it can
+  // be the target of a link the caller named: the refusal does not spell it.
+  const { canonical, roots } = await resolveSafePathWithRoots(raw, ctx, 'write', purpose === 'write' ? 'the output file' : null);
+  const candidates = roots.all
     .filter((root) => isWithinRoot(canonical, root))
     .sort((a, b) => b.length - a.length);
 
@@ -149,7 +165,7 @@ export async function prepareSafeWritePath(
   throw new ToolExecutionError({
     code: ToolErrorCode.PERMISSION_DENIED,
     message: `Cannot retain an existing allowed-root directory for '${canonical}'. Create the allowed directory before writing.`,
-    details: { roots, reason: 'unanchored-root' },
+    details: { roots: roots.listed, reason: 'unanchored-root' },
   });
 }
 
@@ -199,12 +215,13 @@ async function closestExistingDirectory(start: string): Promise<string> {
   }
 }
 
+/** `output` is what a refusal to overwrite a loaded model calls the target; null skips that guard. */
 async function resolveSafePathWithRoots(
   raw: unknown,
   ctx: PathContext,
   mode: PathMode,
-  guardLoaded = mode === 'write',
-): Promise<{ canonical: string; roots: string[] }> {
+  output: string | null,
+): Promise<{ canonical: string; roots: AllowedRoots }> {
   if (typeof raw !== 'string' || raw.length === 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.INVALID_INPUT,
@@ -219,7 +236,7 @@ async function resolveSafePathWithRoots(
     const canonical = await canonicalise(requested, mode);
     rejectIfSensitiveHome(canonical);
     ensureWithinRoots(canonical, roots);
-    if (guardLoaded) await rejectLoadedModel(canonical, ctx);
+    if (output !== null) await rejectLoadedModel(canonical, ctx, output);
     return { canonical, roots };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -240,61 +257,67 @@ async function writePlan(path: string, anchor: string, fileRoot = false): Promis
   return fileRoot ? { ...plan, fileRoot } : plan;
 }
 
-/** Loaded sources are read-only even inside an explicitly allowed directory. */
-async function rejectLoadedModel(target: string, ctx: PathContext): Promise<void> {
+/**
+ * Loaded sources are read-only even inside an explicitly allowed directory.
+ * The refusal never spells the path of the model, which `output` may only link
+ * to, and mentions a model only when the token may read it.
+ */
+async function rejectLoadedModel(target: string, ctx: PathContext, output: string): Promise<void> {
   const targetStat = await statIfPresent(target);
-  for (const model of ctx.registry.list()) {
+  const readable = (model: { id?: string }) => mayMention(ctx, model);
+  const models = ctx.registry.list();
+  // Readable models first: when one of them is a reason to refuse, it is the one given.
+  for (const model of [...models.filter(readable), ...models.filter((m) => !readable(m))]) {
     if (!model.filePath) continue;
+    const refusal = (reason: string) => new ToolExecutionError({
+      code: ToolErrorCode.PERMISSION_DENIED,
+      message: readable(model) ? reason : `Refusing to write to ${output}. Choose a different output file.`,
+    });
     const captured = getLoadedSource(model);
-    const source = captured?.path ?? await canonicalise(resolve(model.filePath), 'write');
-    const sourceStat = captured ?? (targetStat ? await statIfPresent(source) : undefined);
+    let source: string | undefined;
+    let sourceStat: { dev: bigint; ino: bigint } | undefined;
+    try {
+      source = captured?.path ?? await canonicalise(resolve(model.filePath), 'write');
+      sourceStat = captured ?? (targetStat ? await statIfPresent(source) : undefined);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EACCES' || code === 'EPERM') throw error; // reworded by resolveSafePathWithRoots
+      // Anything else spells the path of the model: refused below as one that cannot be verified.
+    }
+    if (source !== undefined && (target === source || (targetStat && sourceStat &&
+        targetStat.dev === sourceStat.dev && targetStat.ino === sourceStat.ino))) {
+      throw refusal(`Refusing to overwrite loaded model: ${output} is its source file. Choose a different output file.`);
+    }
     // Custom registries can supply a model without load-time provenance. If
-    // its source is missing, we cannot rule out a surviving hard link.
-    if (targetStat && !sourceStat) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Cannot verify loaded model '${model.filePath}'. Refusing to overwrite an existing file; restore or unload the missing model, or choose a new output path.`,
-      });
-    }
-    if (target === source || (targetStat && sourceStat &&
-        targetStat.dev === sourceStat.dev && targetStat.ino === sourceStat.ino)) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.PERMISSION_DENIED,
-        message: `Refusing to overwrite loaded model '${model.filePath}'. Choose a different output file.`,
-      });
+    // its source is missing or unusable, we cannot rule out a surviving hard link.
+    if (source === undefined || (targetStat && !sourceStat)) {
+      const name = model.id ? `loaded model '${model.id}'` : 'loaded model';
+      throw refusal(`Cannot verify ${name}: its source file is not where it was loaded from. Refusing to overwrite ${output}; restore the file, unload the model, or choose a new output path.`);
     }
   }
 }
 
-/** Missing files have no identity; other filesystem failures must propagate. */
-async function entryIfPresent(path: string, follow: boolean) {
-  try {
-    return follow ? await stat(path, { bigint: true }) : await lstat(path, { bigint: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return undefined;
-  }
-}
-const statIfPresent = (path: string) => entryIfPresent(path, true);
-const lstatIfPresent = (path: string) => entryIfPresent(path, false);
-
-async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
+async function buildAllowedRoots(ctx: PathContext): Promise<AllowedRoots> {
   if (ctx.pinnedRoots) {
     // Fixed as pinned: resolving them again would follow a link retargeted since.
-    if (ctx.pinnedRoots.length > 0) return [...ctx.pinnedRoots];
+    if (ctx.pinnedRoots.all.length > 0) return ctx.pinnedRoots;
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
       message: 'Every allowed root was inaccessible when this checkpoint store was created; fix access and retry.',
       details: { reason: 'no-pinned-roots' },
     });
   }
-  const raw = new Set((ctx.config.allowedPaths ?? []).map((p) => resolve(p)));
+  // Each root with whether an error lists it. A folder that a readable model,
+  // the operator or the default names is listed.
+  const raw = new Map<string, boolean>((ctx.config.allowedPaths ?? []).map((p) => [resolve(p), true]));
   if (raw.size === 0) {
     for (const m of ctx.registry.list()) {
-      if (m.filePath) raw.add(dirname(m.filePath));
+      if (!m.filePath) continue;
+      const folder = dirname(m.filePath);
+      raw.set(folder, raw.get(folder) === true || mayMention(ctx, m));
     }
-    raw.add(resolve(process.cwd()));
-    raw.add(resolve(tmpdir()));
+    raw.set(resolve(process.cwd()), true);
+    raw.set(resolve(tmpdir()), true);
   }
   // Include both the configured form and its realpath. The bounds check
   // runs first against the requested path (configured form) and then
@@ -302,16 +325,21 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
   // ensures a symlinked root (e.g. --allow /workspace where /workspace is
   // itself a symlink) still accepts files that legitimately live inside.
   const roots = new Set<string>();
-  for (const root of raw) {
+  const listed = new Set<string>();
+  const allow = (root: string, mayList: boolean): void => {
+    roots.add(root);
+    if (mayList) listed.add(root);
+  };
+  for (const [root, mayList] of raw) {
     try {
       const resolved = await realpath(root);
-      roots.add(root);
-      roots.add(resolved);
+      allow(root, mayList);
+      allow(resolved, mayList);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         // The root is absent. Keep its configured path for future writes.
-        roots.add(root);
+        allow(root, mayList);
         continue;
       }
       // Report and exclude an inaccessible root instead of denying targets
@@ -319,23 +347,23 @@ async function buildAllowedRoots(ctx: PathContext): Promise<string[]> {
       console.warn(`[safe-path] Ignoring inaccessible allowed root '${root}':`, error);
     }
   }
-  return [...roots];
+  return { all: [...roots], listed: [...listed] };
 }
 
-function ensureWithinRoots(absolute: string, roots: string[]): void {
-  if (roots.length === 0) {
+function ensureWithinRoots(absolute: string, roots: AllowedRoots): void {
+  if (roots.all.length === 0) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
       message:
         'No allowed roots configured; pass --allow <dir> or load a model first.',
     });
   }
-  const ok = roots.some((root) => isWithinRoot(absolute, root));
+  const ok = roots.all.some((root) => isWithinRoot(absolute, root));
   if (!ok) {
     throw new ToolExecutionError({
       code: ToolErrorCode.PERMISSION_DENIED,
       message: `Path '${absolute}' is outside allowed roots`,
-      details: { roots, reason: 'outside' },
+      details: { roots: roots.listed, reason: 'outside' },
     });
   }
 }
@@ -357,44 +385,5 @@ function rejectIfSensitiveHome(absolute: string): void {
       message: `Refusing to access '${absolute}': sensitive home entry '${first}'`,
       details: { reason: 'protected' },
     });
-  }
-}
-
-async function canonicalise(p: string, mode: PathMode): Promise<string> {
-  try {
-    return await realpath(p);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-  }
-  if (mode === 'read') {
-    throw new ToolExecutionError({
-      code: ToolErrorCode.INVALID_INPUT,
-      message: `Path '${p}' does not exist`,
-      details: { reason: 'missing' },
-    });
-  }
-  // Write target: walk up until we find an existing ancestor, realpath it,
-  // then reattach the missing tail. This catches symlinks anywhere along
-  // the existing portion of the path. We use basename() for each segment
-  // so the logic stays correct when an ancestor is the filesystem root
-  // (where slice-by-length arithmetic would be off by one).
-  let cursor = dirname(p);
-  const tail: string[] = [basename(p)];
-  while (true) {
-    try {
-      const real = await realpath(cursor);
-      return resolve(real, ...tail);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
-    const parent = dirname(cursor);
-    if (parent === cursor) {
-      throw new ToolExecutionError({
-        code: ToolErrorCode.INVALID_INPUT,
-        message: `Path '${p}' has no existing ancestor`,
-      });
-    }
-    tail.unshift(basename(cursor));
-    cursor = parent;
   }
 }

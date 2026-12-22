@@ -203,21 +203,21 @@ impl DiagnosticCollectors {
     }
 
     /// The per-job end of the pass: this job router's unsupported items, and
-    /// D3's refused-element count for this job's decoder (#7678).
+    /// D3's refused-element count (#7678).
     pub(super) fn drain_job(
         &self, id: u32, router: &ifc_lite_geometry::GeometryRouter,
-        decoder: &ifc_lite_core::EntityDecoder, produced: &crate::element::ProducedElementMeshes, lost_operands: bool,
+        produced: &crate::element::ProducedElementMeshes, lost_operands: bool, refused_input: bool,
     ) {
         let unsupported = drain_unsupported_items(router, &self.unsupported_items);
-        if let Some(audit) = &self.audit { audit.record(id, produced, lost_operands, decoder, &unsupported); }
-        self.note_refused_input(decoder);
+        if let Some(audit) = &self.audit { audit.record(id, produced, lost_operands, refused_input, &unsupported); }
+        self.note_refused_input(refused_input);
     }
 
     /// D3's refused-element counter (#7678): an element whose geometry read
-    /// any record refused by input admission counts once. Call once per job,
-    /// with that job's own decoder.
-    pub(super) fn note_refused_input(&self, decoder: &ifc_lite_core::EntityDecoder) {
-        if decoder.refused_records() > 0 {
+    /// any record refused by input admission, or came out not finite, counts
+    /// once. Call once per job.
+    pub(super) fn note_refused_input(&self, refused: bool) {
+        if refused {
             self.refused_input.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }

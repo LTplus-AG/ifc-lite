@@ -17,3 +17,14 @@ export function placementDraftConversion(base: MapConversion, draft: PlacementTr
   const { eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate } = draft;
   return { ...base, eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate };
 }
+
+/** The transform a draft starts from. MapConversion's cos/sin pair is optional; identity = no rotation. */
+export function placementTransformOf(conversion: MapConversion): PlacementTransform {
+  const { eastings, northings, orthogonalHeight, xAxisAbscissa = 1, xAxisOrdinate = 0 } = conversion;
+  return { eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate };
+}
+
+export function samePlacementTransform(a: PlacementTransform, b: PlacementTransform): boolean {
+  return a.eastings === b.eastings && a.northings === b.northings && a.orthogonalHeight === b.orthogonalHeight
+    && a.xAxisAbscissa === b.xAxisAbscissa && a.xAxisOrdinate === b.xAxisOrdinate;
+}

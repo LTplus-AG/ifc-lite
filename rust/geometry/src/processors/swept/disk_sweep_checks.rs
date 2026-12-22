@@ -243,9 +243,28 @@ fn check_run(
     if !crossings.is_empty() {
         report.push(format!("{} strict crossings, first {:?}", crossings.len(), &crossings[..crossings.len().min(3)]));
     }
-    let ledger = EdgeLedger::build_raw(positions, indices, VertexKey::Index, Degenerate::Reject);
-    if !ledger.strictly_paired() {
-        report.push(format!("{} unpaired edges", ledger.undirected_defects()));
-    }
+    report.extend(pairing_fault(positions, indices));
     report
+}
+
+/// Why the mesh is not closed with every directed edge paired, if it is not.
+/// The walk stops at a triangle that repeats a vertex, so it has no edge count
+/// then: the triangle is named instead.
+fn pairing_fault(positions: &[f32], indices: &[u32]) -> Option<String> {
+    let ledger = EdgeLedger::build_raw(positions, indices, VertexKey::Index, Degenerate::Reject);
+    if ledger.rejected() {
+        let repeats = |t: &[u32]| t[0] == t[1] || t[1] == t[2] || t[2] == t[0];
+        let at = indices.chunks_exact(3).position(repeats)?;
+        return Some(format!("triangle {at} repeats a vertex: {:?}", &indices[at * 3..at * 3 + 3]));
+    }
+    (!ledger.strictly_paired()).then(|| format!("{} unpaired edges", ledger.undirected_defects()))
+}
+
+#[test]
+fn a_degenerate_triangle_is_named_not_counted_14122() {
+    let positions = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let fault = |indices: &[u32]| pairing_fault(&positions, indices);
+    assert_eq!(fault(&[0, 1, 2, 0, 2, 1]), None);
+    assert_eq!(fault(&[0, 1, 2]).as_deref(), Some("3 unpaired edges"));
+    assert_eq!(fault(&[0, 1, 2, 1, 1, 2]).as_deref(), Some("triangle 1 repeats a vertex: [1, 1, 2]"));
 }

@@ -40,6 +40,12 @@ pub mod v2;
 pub mod v3;
 pub mod tol;
 
+/// Order parameter intervals by start, preserving input order for ties.
+/// Share one sort between periodic trim gaps and CSG edge coverage.
+pub(crate) fn sort_spans_by_start(spans: &mut [(f64, f64)]) {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+}
+
 #[cfg(test)]
 mod aabb_tests;
 #[cfg(test)]

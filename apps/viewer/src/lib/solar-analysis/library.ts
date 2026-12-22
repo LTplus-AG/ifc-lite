@@ -92,7 +92,7 @@ let writes: Promise<unknown> = Promise.resolve();
  */
 function inOrder<T>(write: () => Promise<T>): Promise<T> {
   const result = writes.then(write);
-  writes = result.catch(() => {});
+  writes = result.catch(() => { /* swallow-ok: the caller gets the error through `result`; the queue only waits */ });
   return result;
 }
 

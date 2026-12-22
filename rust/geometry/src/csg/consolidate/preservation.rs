@@ -133,7 +133,7 @@ fn edge_covered_by(
         })
         .filter(|&(lo, hi)| hi >= -slack && lo <= 1.0 + slack)
         .collect();
-    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+    crate::math::sort_spans_by_start(&mut spans);
     let mut covered = 0.0_f64;
     for (lo, hi) in spans {
         if lo > covered + slack {

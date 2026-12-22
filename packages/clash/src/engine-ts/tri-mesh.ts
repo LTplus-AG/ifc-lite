@@ -11,14 +11,46 @@ import { detectObb } from './obb-detect.js';
 
 /**
  * Fixed ray direction for point-in-solid tests: `normalize([1, √3, √5])`.
- * Deliberately NON-axis-aligned so the ray never grazes the edges/vertices of
- * axis-aligned boxes (which would double-count crossings). Written as exact
+ * Deliberately NON-axis-aligned, so a ray that meets an edge is rare;
+ * `raySide` settles those that do. Written as exact
  * IEEE-754 literals (not computed via `normalize()`) so the Rust kernel uses
  * byte-identical components — `|RAY_DIR| === 1` exactly.
  */
 export const RAY_DIR: Vec3 = [0.3333333333333333, 0.5773502691896257, 0.7453559924999299];
-/** Parallel-reject + forward-crossing threshold. Same literal in the Rust kernel. */
+/** Forward-crossing threshold. Same literal in the Rust kernel. */
 export const RAY_EPS = 1e-9;
+
+/**
+ * The side of the edge `a→b` on which the ray from the origin along `RAY_DIR`
+ * passes, scaled by the edge. Swapping `a` and `b` only flips the sign, bit for
+ * bit, so the two triangles at an edge never both claim the ray, nor both leave
+ * it. An exact zero gets the smallest number, with a sign by the order of the
+ * ends. Mirrors the Rust `ray_side`.
+ */
+function raySide(a: Vec3, b: Vec3): number {
+  const s = dot(RAY_DIR, cross(a, b));
+  if (s !== 0) return s;
+  for (let k = 0; k < 3; k += 1) {
+    if (a[k] !== b[k]) return a[k] < b[k] ? Number.MIN_VALUE : -Number.MIN_VALUE;
+  }
+  return 0;
+}
+
+/**
+ * Whether the ray from `p` along `RAY_DIR` crosses the triangle ahead of `p`: it
+ * passes all three edges on one side. The sides are also the weights of the
+ * crossing point. Mirrors the Rust `ray_crosses`.
+ */
+function rayCrosses(p: Vec3, [v0, v1, v2]: readonly [Vec3, Vec3, Vec3]): boolean {
+  const a = sub(v0, p);
+  const b = sub(v1, p);
+  const c = sub(v2, p);
+  const wa = raySide(b, c);
+  const wb = raySide(c, a);
+  const wc = raySide(a, b);
+  if (!((wa > 0 && wb > 0 && wc > 0) || (wa < 0 && wb < 0 && wc < 0))) return false;
+  return (wa * dot(RAY_DIR, a) + wb * dot(RAY_DIR, b) + wc * dot(RAY_DIR, c)) / (wa + wb + wc) > RAY_EPS;
+}
 
 /** The axis-aligned cube of half-size `h` centred on `p`. */
 function cubeAround(p: Vec3, h: number): AABB {
@@ -265,12 +297,12 @@ export class TriMesh {
 
   /**
    * True when `p` is inside this closed mesh. Casts a fixed-direction ray and
-   * counts forward crossings (Möller–Trumbore, double-sided so winding doesn't
+   * counts forward crossings (`rayCrosses`, double-sided so winding doesn't
    * matter); an odd count means inside.
    *
    * Only the triangles the BVH reports along the ray are tested. A triangle the
-   * ray hits at `tHit > RAY_EPS > 0` is hit inside its own AABB, so the slab
-   * test admits it — the candidate set is a superset of the triangles a linear
+   * ray crosses ahead of `p` is hit inside its own AABB up to rounding, which
+   * the slab test's margin covers — the candidate set is a superset of the triangles a linear
    * scan would count, and the crossing count is an integer sum, so the parity
    * (and hence the verdict) is unchanged by the visit order. `RAY_DIR` is a
    * unit vector exactly, so `BVH.raycast`'s normalisation is the identity and
@@ -280,21 +312,7 @@ export class TriMesh {
   containsPoint(p: Vec3): boolean {
     let crossings = 0;
     for (const t of this.bvh.raycast(p, RAY_DIR)) {
-      const [v0, v1, v2] = this.tri(t);
-      const e1 = sub(v1, v0);
-      const e2 = sub(v2, v0);
-      const pv = cross(RAY_DIR, e2);
-      const det = dot(e1, pv);
-      if (det > -RAY_EPS && det < RAY_EPS) continue; // ray parallel to triangle
-      const inv = 1 / det;
-      const tv = sub(p, v0);
-      const u = dot(tv, pv) * inv;
-      if (u < 0 || u > 1) continue;
-      const qv = cross(tv, e1);
-      const v = dot(RAY_DIR, qv) * inv;
-      if (v < 0 || u + v > 1) continue;
-      const tHit = dot(e2, qv) * inv;
-      if (tHit > RAY_EPS) crossings += 1; // strictly forward
+      if (rayCrosses(p, this.tri(t))) crossings += 1;
     }
     return (crossings & 1) === 1;
   }

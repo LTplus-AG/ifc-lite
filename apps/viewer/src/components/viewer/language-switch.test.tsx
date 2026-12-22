@@ -98,7 +98,7 @@ it('#13381 the KMZ dialog renames an unnamed model', async () => {
   const trigger = render(<KmzExportDialog surface="ribbon" />).querySelector('button');
   assert.ok(trigger, 'the dialog has a trigger');
   click(trigger);
-  const filename = () => document.querySelector('[data-export-dialog-shell] .font-mono')?.textContent ?? '';
+  const filename = () => document.querySelector('[data-export-dialog-shell] p .font-mono')?.textContent ?? '';
   assert.match(filename(), /\.kmz$/);
   assert.doesNotMatch(filename(), /Umgebungsmodell/);
   act(() => setLocale('qa'));

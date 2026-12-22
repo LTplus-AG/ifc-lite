@@ -54,7 +54,7 @@ it('#13381 the file name of an unnamed model follows a language switch', async (
   assert.ok(trigger, 'the dialog has a trigger');
   click(trigger);
   await advance(1);
-  const filename = () => document.querySelector('[data-export-dialog-shell] .font-mono')?.textContent ?? '';
+  const filename = () => document.querySelector('[data-export-dialog-shell] p .font-mono')?.textContent ?? '';
   assert.match(filename(), /\.glb$/, 'the dialog previews the file name');
   assert.doesNotMatch(filename(), /Umgebungsmodell/);
 

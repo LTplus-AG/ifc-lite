@@ -56,7 +56,8 @@ pub(crate) struct Gap {
 }
 
 /// How many corners of every pad have ground beside them that stands above or below
-/// the pad without a slope. Another pad or its batter may well cover a gap.
+/// the pad without a slope. Another pad may cover a gap, and so may its batter if it
+/// lies at the height of this pad there.
 pub(crate) fn bare_corners(
     gaps: &[Gap], faces: &[BatterFace], pads: &[ParsedPad], ground: &mut Ground<'_>,
 ) -> Result<Vec<usize>, String> {
@@ -73,10 +74,22 @@ pub(crate) fn bare_corners(
             let around = pads.iter().filter(|pad| !apart(place, pad.bounds));
             ground.budget.charge(pads.len() + around.clone().map(|pad| pad.closed_ccw.len()).sum::<usize>(), 1)?;
             if around.into_iter().any(|pad| point_in_poly_xy(p, &pad.closed_ccw)) { continue; }
-            if index.near(place, ground.budget)?.into_iter().any(|i| holds(&faces[i].footprint, p)) { continue; }
-            let mut here = ground.near(place)?.filter(|t| holds(&t.map(|p| [p[0], p[1]]), p));
-            let level = pads[gap.pad].target_z;
-            if here.next().and_then(|t| eval_tri_z(t, p)).is_some_and(|z| (z - level).abs() > LEAST_STEP) {
+            let slopes: Vec<&BatterFace> =
+                index.near(place, ground.budget)?.into_iter().map(|i| &faces[i]).filter(|face| holds(&face.footprint, p)).collect();
+            if slopes.iter().any(|face| face.pad == gap.pad) { continue; }
+            // Of several batters, the lowest cut or the highest fill is built.
+            let built = slopes.iter()
+                .filter_map(|face| Some((eval_tri_z(&face.plane, p)?, face)))
+                .min_by(|(a, face), (b, _)| if face.cut { a.total_cmp(b) } else { b.total_cmp(a) });
+            let (height, rise) = match built {
+                // A batter that starts at this very corner has risen a little by now.
+                Some((z, face)) => (Some(z), pads[face.pad].batter_slope_ratio.map_or(0.0, |ratio| far / ratio)),
+                None => {
+                    let mut here = ground.near(place)?.filter(|t| holds(&t.map(|p| [p[0], p[1]]), p));
+                    (here.next().and_then(|t| eval_tri_z(t, p)), 0.0)
+                }
+            };
+            if height.is_some_and(|z| (z - pads[gap.pad].target_z).abs() > LEAST_STEP + rise) {
                 bare[gap.pad].insert(key(gap.corner));
             }
         }

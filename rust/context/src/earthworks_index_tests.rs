@@ -56,6 +56,29 @@ fn every_entry_that_a_lookup_walks_is_paid_for() {
     assert!(refused(index.along([5.0, 5.0], [5.1, 5.1], 1e-6, &mut ClipBudget::of(100))));
 }
 
+/// #14219: the list of cells was written for nothing, and only their entries were
+/// paid for, at four for one.
+#[test]
+fn a_lookup_along_a_line_pays_for_its_list_of_cells() {
+    let index = PlaceIndex::new(10_000, |i| {
+        let (x, y) = ((i % 100) as f64, (i / 100) as f64);
+        vec![[x, y], [x + 1.0, y], [x, y + 1.0]]
+    }).unwrap();
+    let (a, b, aside) = ([0.5, 0.5], [99.5, 99.5], 0.25);
+    let mut budget = ClipBudget::of(MAX_TESTS);
+    index.along(a, b, aside, &mut budget).unwrap();
+    // The cells beside the line, once each.
+    let mut cells: Vec<usize> = (0..10_000)
+        .map(|i| mix(a, b, f64::from(i) / 9_999.0))
+        .flat_map(|p| index.bins.cells(wider([p[0], p[1], p[0], p[1]], aside)))
+        .collect();
+    cells.sort_unstable();
+    cells.dedup();
+    let walked: usize = cells.iter().map(|&cell| 1 + index.bins.at(cell).len()).sum();
+    let used = MAX_TESTS - budget.left();
+    assert!(used > walked.div_ceil(4) + cells.len() / 4, "{used} for {walked} entries in {} cells", cells.len());
+}
+
 /// Where cells are far narrower than the strip beside a line, every step of the line
 /// has the same cells beside it. They cost one walk, not one for each step.
 #[test]

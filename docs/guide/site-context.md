@@ -303,7 +303,8 @@ both parts for the whole earthworks. A level site at 100 m with a 10 m square pa
 corner may run on much farther than along the edges. Where a slope never meets the
 ground, or another pad is in its way, the ground stands vertical instead:
 `vertical_batter_length_m` is how much of the edge that is, and
-`vertical_batter_corners` at how many outer corners.
+`vertical_batter_corners` at how many outer corners. The length does not count an edge
+that stands above the slope of a deeper pad beside it.
 
 Use `include_landxml: true` to return the XML string through the API. LandXML 1.2
 requires a date and a time, so the request must then also set `landxml_date`
@@ -320,6 +321,9 @@ Pads must fit entirely on the terrain and may share edges. These requests are re
 - LandXML without both a date and a time
 - work beyond the shared clipping budget; simplify the pad outlines or crop the
   terrain around the site
+- a surface with too many long, flat slope faces to check for overlaps. On terrain
+  with 0.5 m spacing, a 100 m by 60 m pad with slopes of 1:3 reaches this limit at a
+  depth of about 8 m. Terrain with a wider spacing or steeper slopes help.
 
 ## From TypeScript
 

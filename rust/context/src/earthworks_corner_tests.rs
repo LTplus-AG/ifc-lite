@@ -70,9 +70,29 @@ fn a_corner_without_a_slope_is_reported() {
     assert_eq!((result.pads[0].vertical_batter_length_m, result.pads[0].vertical_batter_corners), (0.0, 2));
     // The other pad was never asked for a slope.
     assert_eq!(result.pads[1].vertical_batter_corners, 0);
-    // The other pad's own slopes leave nothing upright.
-    let result = solve(flat(), pads(Some(1.0))).unwrap();
-    assert_eq!(result.pads.iter().map(|pad| pad.vertical_batter_corners).sum::<usize>(), 0);
+    // The other pad's own slopes leave nothing upright, however steep they are.
+    for ratio in [1.0, 0.05] {
+        let mut pads = pads(Some(ratio));
+        pads[0].batter_slope_ratio = Some(ratio);
+        let result = solve(flat(), pads).unwrap();
+        assert_eq!(result.pads.iter().map(|pad| pad.vertical_batter_corners).sum::<usize>(), 0, "1:{ratio}");
+    }
+}
+
+/// Each pad is in the way of the slope around the other one's corner. What covers the
+/// ground there is the other pad's slope, 3 m above or below this pad.
+#[test]
+fn a_corner_beside_a_higher_slope_of_another_pad_is_reported() {
+    for level in [5.0, 15.0] {
+        let pads = vec![
+            pad("south-west", &rect(30.0, 40.0, 40.0, 50.0), level, Some(1.0)),
+            pad("north-east", &rect(43.0, 50.0, 53.0, 60.0), level, Some(1.0)),
+        ];
+        let result = solve(flat(), pads).unwrap();
+        for pad in &result.pads {
+            assert_eq!((pad.vertical_batter_length_m, pad.vertical_batter_corners), (0.0, 1), "{} at {level}", pad.id);
+        }
+    }
 }
 
 /// Each slope counts what is left of it where they meet, and all of it is there.

@@ -68,9 +68,12 @@ export interface PadEarthworksSummary {
    * around a corner may run on much farther, up to `batter_footprint_width_m`.
    */
   batter_edge_width_m: number;
-  /** Pad edge that stands vertical because its batter never meets the ground. */
+  /**
+   * Pad edge that stands vertical because its batter never meets the ground.
+   * Edge above the slope of a deeper pad is not counted.
+   */
   vertical_batter_length_m: number;
-  /** Outer corners beside which the ground stands vertical, although a batter was asked for. */
+  /** Outer corners without a batter of their own that have a vertical step beside them. */
   vertical_batter_corners: number;
 }
 

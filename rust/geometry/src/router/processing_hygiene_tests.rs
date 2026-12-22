@@ -169,8 +169,8 @@ fn prism_on_edge(
 }
 
 /// Every solid is closed after its own repair. Repair them as one element and
-/// each must still be closed.
-fn assert_solids_stay_closed_together(what: &str, solids: &[Mesh]) {
+/// each must still be closed. Returns how many vertices that repair added.
+fn assert_solids_stay_closed_together(what: &str, solids: &[Mesh]) -> usize {
     let mut all = Mesh::new();
     let mut ranges = Vec::new();
     for solid in solids {
@@ -186,6 +186,7 @@ fn assert_solids_stay_closed_together(what: &str, solids: &[Mesh]) {
         all.indices.extend(solid.indices.iter().map(|i| i + offset));
         ranges.push(offset..all.vertex_count() as u32);
     }
+    let vertices = all.vertex_count();
     SourceHygiene::Watertight.apply(&mut all);
     for (k, range) in ranges.iter().enumerate() {
         // A piece keeps a corner of the triangle it was cut from.
@@ -202,6 +203,7 @@ fn assert_solids_stay_closed_together(what: &str, solids: &[Mesh]) {
             "{what}: solid {k} was opened"
         );
     }
+    all.vertex_count() - vertices
 }
 
 /// The second solid has no cap point of its own, spells the edge `-0.0`, and
@@ -216,7 +218,8 @@ fn watertight_leaves_a_neighbour_closed_when_one_of_its_splits_is_refused_14122(
     ] {
         let first = prism_on_edge(&[x], &[[0, 1, 2]], [0.5, 1.0], |_, _| false);
         let neighbour = prism_on_edge(&[], &[], far, |_, _| true);
-        assert_solids_stay_closed_together("refused split", &[first, neighbour]);
+        let added = assert_solids_stay_closed_together("refused split", &[first, neighbour]);
+        assert_eq!(added, 0, "a refused split leaves no vertex behind");
     }
 }
 

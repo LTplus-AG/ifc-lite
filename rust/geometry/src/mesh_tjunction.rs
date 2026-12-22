@@ -19,6 +19,9 @@ use plan::{Apex, Plan};
 #[path = "mesh_tjunction_plan.rs"]
 mod plan;
 
+/// How often the pass over the folded edges may start again.
+const MAX_REPEAT_PASSES: usize = 8;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Repair { None, Watertight, ExactIndexed }
 
@@ -59,7 +62,14 @@ impl Mesh {
         // The split below clears the tags on its own path too.
         self.forget_plane_tags_unless(kept.len() == self.indices.len() / 3 * 3);
         if repair != Repair::None && !slivers.is_empty() {
-            split_across_dropped_slivers(self, &mut kept, &slivers, h_eps, repair);
+            split_across_dropped_slivers(
+                self,
+                &mut kept,
+                &slivers,
+                h_eps,
+                repair,
+                MAX_REPEAT_PASSES,
+            );
         }
         self.indices = kept;
     }
@@ -97,6 +107,7 @@ fn split_across_dropped_slivers(
     slivers: &[[u32; 3]],
     h_eps: f64,
     repair: Repair,
+    max_repeat_passes: usize,
 ) {
     let Some(mut plan) = Plan::new(mesh, kept, slivers, h_eps, repair) else {
         return;
@@ -105,8 +116,12 @@ fn split_across_dropped_slivers(
     // The folded edges get their own pass over that result, so every triangle
     // still on one is split at the same list. If one of them refuses, the list
     // goes and the pass starts again: splitting only its neighbours would open
-    // a solid that was closed. Each retry has fewer lists, so this ends.
-    while plan.start_folded_pass() {
+    // a solid that was closed. The number of repeat passes is limited; at the
+    // limit the first pass's result stays as it is.
+    for _ in 0..=max_repeat_passes {
+        if !plan.start_folded_pass() {
+            break;
+        }
         let (positions, normals) = (mesh.positions.len(), mesh.normals.len());
         let mut tris = kept.clone();
         let folded_split = emit_all(mesh, &mut plan, &mut tris, h_eps, repair);
@@ -251,3 +266,7 @@ fn apex_vertex(mesh: &mut Mesh, apex: &Apex, lo: u32, hi: u32) -> u32 {
     mesh.normals.extend(normal.map(|c| c as f32));
     index
 }
+
+#[cfg(test)]
+#[path = "mesh_tjunction_tests.rs"]
+mod tests;

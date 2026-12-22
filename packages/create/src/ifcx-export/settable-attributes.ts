@@ -106,7 +106,9 @@ const LABEL_LENGTH = 255;
 
 /** Whether the string is too long for `IfcLabel` and `IfcIdentifier`, which count code points. */
 export function isTooLong(value: string): boolean {
-  return value.length > LABEL_LENGTH && [...value.normalize('NFC')].length > LABEL_LENGTH;
+  // Measured as it is written: a few characters are longer in NFC.
+  const written = value.normalize('NFC');
+  return written.length > LABEL_LENGTH && [...written].length > LABEL_LENGTH;
 }
 
 function encode(kind: Kind, value: unknown): StepToken | undefined {

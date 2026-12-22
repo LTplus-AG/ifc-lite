@@ -100,6 +100,8 @@ describe('stated attributes', () => {
     const fault = (Tag: string) => statedValues(ifc4, 'IfcValve', 'occurrence', { Tag }).fault?.code;
     expect(fault('x'.repeat(255))).toBeUndefined();
     expect(fault('x'.repeat(256))).toBe('stringLength');
+    // NFC writes this letter as two.
+    expect(fault('\u0958'.repeat(200))).toBe('stringLength');
     expect(fault('\u{1F3E0}'.repeat(255))).toBeUndefined();
     expect(fault('u\u0308'.repeat(255))).toBeUndefined();
     expect(statedValues(ifc4, 'IfcValve', 'occurrence', { Description: 'x'.repeat(300) }).fault).toBeUndefined();

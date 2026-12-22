@@ -4,9 +4,13 @@
 
 import { ATTR, type ComposedNode } from '../types.js';
 import type { BakedNodeCheck, outputFaultReader } from './baked-nodes.js';
+import { representationName } from './evaluated-meshes.js';
 import type { ExportElement, ExportIssueCode, ExportMesh } from './export-scene-types.js';
 import { PARAM_BAKED, PARAM_DERIVED, paramRecord } from './inputs-hash.js';
 import { determinant, IDENTITY, localMatrix, transformPoint, type Matrix } from './matrix.js';
+
+/** Names of baked children that say which representation they are. */
+const REPRESENTATIONS = new Set(['Body', 'Clearance', 'FootPrint', 'Annotation', 'Axis', 'Void', 'BodyBase']);
 
 export type Report = (code: ExportIssueCode, message: string) => void;
 
@@ -15,7 +19,7 @@ function triangles(value: unknown): Pick<ExportMesh, 'points' | 'indices'> | str
   const mesh = paramRecord(value);
   const { points, faceVertexIndices: indices, faceVertexCounts: counts } = mesh ?? {};
   if (!Array.isArray(points) || !Array.isArray(indices)) return 'has no points or no faces';
-  if (!indices.length) return undefined;
+  if (!indices.length) return points.length ? 'has points and no faces' : undefined;
   if (counts !== undefined && !(Array.isArray(counts) && counts.every(count => count === 3))) return 'has faces that are no triangles';
   if (indices.length % 3) return 'has an incomplete triangle';
   if (!points.every(p => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return 'has a point that is no triple of numbers';
@@ -34,6 +38,7 @@ function place(mesh: Pick<ExportMesh, 'points' | 'indices'>, matrix: Matrix): Pi
 
 function addMesh(element: ExportElement, name: string, node: ComposedNode, matrix: Matrix | undefined, report: Report, part?: string): void {
   if (!matrix) return report('geometryNotWritten', `The transform of ${name} cannot be read`);
+  if (!determinant(matrix)) return report('geometryNotWritten', `The transform of ${name} makes it flat`);
   const mesh = triangles(node.attributes.get(ATTR.MESH));
   if (typeof mesh === 'string') return report('geometryNotWritten', `The mesh of ${name} ${mesh}`);
   if (!mesh) return;
@@ -41,38 +46,46 @@ function addMesh(element: ExportElement, name: string, node: ComposedNode, matri
   element.meshes.push({ name, key, ...(part !== undefined && { part }), ...place(mesh, matrix) });
 }
 
-/** Whether the node shows colours of its own or from its material. */
-export function hasColour(node: ComposedNode): boolean {
-  return node.attributes.has(ATTR.DIFFUSE_COLOR) || node.attributes.has(ATTR.OPACITY);
-}
-
 /**
  * Add what the bake stored for this element. An output whose digest does not match stays out, and so does everything
- * when the check could not finish. `used` gets the baked nodes that are the element's own.
+ * when the check could not finish. Returns the names of the element's outputs, written or reported.
  */
 export function addBakedMeshes(
   element: ExportElement, node: ComposedNode, check: BakedNodeCheck | undefined, faultOf: ReturnType<typeof outputFaultReader>,
-  used: Set<string>, report: Report,
-): void {
-  if (!check) return;
+  report: Report,
+): ReadonlySet<string> {
+  if (!check) return new Set();
   const recorded = paramRecord(paramRecord(node.attributes.get(PARAM_DERIVED))?.outputDigest);
   const names = recorded ? Object.keys(recorded) : [...node.children].filter(([, child]) => child.attributes.has(PARAM_BAKED)).map(([name]) => name);
-  for (const name of names) {
-    const child = node.children.get(name);
-    if (child) used.add(child.path);
-  }
+  const outputs = new Set(names);
   const { error } = check;
-  if (error && error.code !== 'outputDigest') return report('geometryNotVerified', `The stored geometry is left out: ${error.message}`);
+  const faults = new Map(names.map(name => {
+    const expected = recorded ? recorded[name] : paramRecord(node.children.get(name)?.attributes.get(PARAM_BAKED))?.outputDigest;
+    return [name, error && faultOf(node, name, expected)] as const;
+  }));
+  const language = paramRecord(node.attributes.get(PARAM_DERIVED))?.language;
+  // Either the record cannot be read at all, or the check stopped before it came to an output.
+  if ((language !== undefined && language !== 'ifcx-param/1.0') || (error && error.code !== 'outputDigest' && ![...faults.values()].some(Boolean))) {
+    report('geometryNotVerified', `The stored geometry is left out: ${error?.message ?? 'its language is unknown'}`);
+    return outputs;
+  }
   for (const name of names.sort()) {
     const child = node.children.get(name);
-    const expected = recorded ? recorded[name] : paramRecord(child?.attributes.get(PARAM_BAKED))?.outputDigest;
-    const fault = error && faultOf(node, name, expected);
-    if (fault) report('geometryNotVerified', `${name} is left out: ${child ? fault.message : 'the file has no such node'}`);
-    else if (child) addMesh(element, name, child, localMatrix(child), report);
+    const fault = faults.get(name);
+    if (fault && !fault.usable) {
+      report('geometryNotVerified', `${name} is left out: ${child ? fault.error.message : 'the file has no such node'}`);
+      continue;
+    }
+    if (fault) report('geometryNotVerified', `${name} inherits from a node that the file does not hold, and is written without what that one adds`);
+    if (child) addMesh(element, name, child, localMatrix(child), report);
   }
+  return outputs;
 }
 
-/** Add a mesh that stands in the file without a bake, on the element or on a node without a class below it, its `part`. */
+/**
+ * Add a mesh that stands in the file without a bake, on the element or on a node without a class below it. That node is
+ * a `part` of the body, unless its name is that of a representation.
+ */
 export function addAuthoredMesh(
   element: ExportElement, node: ComposedNode, matrix: Matrix | undefined, report: Report, part?: string,
 ): void {
@@ -80,5 +93,7 @@ export function addAuthoredMesh(
   if (paramRecord(node.attributes.get(ATTR.VISIBILITY))?.visibility === 'invisible') {
     return report('geometryNotWritten', `${node.path} is invisible`);
   }
-  addMesh(element, 'Body', node, matrix, report, part);
+  // Such a name means the same with a bake and without one: a clearance or a void is no body.
+  const named = part !== undefined && REPRESENTATIONS.has(representationName(part));
+  addMesh(element, named ? part : 'Body', node, matrix, report, named ? undefined : part);
 }

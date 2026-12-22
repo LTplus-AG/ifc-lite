@@ -118,7 +118,8 @@ export interface ExportType {
 
 /** What an exporter of IFCX files writes: classes, places, checked geometry and stated attributes. */
 export interface ExportScene {
-  header: { id: string; author: string; timestamp: string };
+  /** `undefined` for what the file does not state. */
+  header: { id: string | undefined; author: string | undefined; timestamp: string | undefined };
   projectPath: string;
   /** Parents before children, siblings in the order of the file. */
   spatial: ExportSpatialNode[];

@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { model, moved, node, PROJECT, rows } from './__test__/ifcx-models.oracle.js';
+import { house } from './__test__/ifcx-models.oracle.js';
 import { exportParametricIfcx } from './export-parametric-ifcx.js';
 
 const SCRIPT = resolve(__dirname, '../../../../tools/ifcopenshell_reference/validate_export.py');
@@ -25,25 +25,11 @@ if (!canRun) console.warn(`[ifcx-export conformance] SKIPPED: ifcopenshell not i
 
 const catalog = JSON.parse(readFileSync(resolve(__dirname, '../../../../tests/vectors/ifcx-param/catalog-products.ifcx'), 'utf8')) as IfcxFile;
 
-/** What the catalogue example lacks: missing levels, a mirrored host, own geometry, a space that is left out and mandatory enumerations. */
-const other = model([
-  node(PROJECT, 'IfcProject', { children: { Loose: 'loose', House: 'house' } }),
-  node('loose', 'IfcFurniture', { mesh: true }),
-  node('house', 'IfcBuilding', { children: { Ground: 'ground' } }),
-  node('ground', 'IfcBuildingStorey', { transform: moved(0, 0, 0.5), children: { Room: 'room', Wall: 'wall' } }),
-  node('room', 'IfcSpace', { children: { Chair: 'chair' } }),
-  node('chair', 'IfcFurniture', { inherits: { furnitureType: 'chairType' }, mesh: true }),
-  node('wall', 'IfcWall', { transform: rows([-1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 2, 0]), mesh: true, children: { Door: 'door', Window: 'window' } }),
-  node('door', 'IfcDoor', { inherits: { doorType: 'doorTypeNode' }, mesh: true, attributes: { 'ifcxparam::ifc': { occurrence: { OverallHeight: 2, OverallWidth: 1 } } } }),
-  node('window', 'IfcWindow', { inherits: { windowType: 'windowTypeNode' }, mesh: true }),
-  node('chairType', 'IfcFurniture'), node('doorTypeNode', 'IfcDoor'), node('windowTypeNode', 'IfcWindow'),
-]);
-
 describe.skipIf(!canRun)('exportParametricIfcx output is schema-conformant per IfcOpenShell', () => {
   it.each(['IFC4', 'IFC4X3'] as const)('%s', schema => {
     const folder = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-export-'));
     try {
-      const paths = [catalog, other].map((file, i) => {
+      const paths = [catalog, house()].map((file, i) => {
         const { content, issues } = exportParametricIfcx([file], { schema });
         expect(issues.filter(({ effect }) => effect === 'dropped')).toEqual(
           i ? [{ path: 'room', code: 'unsupportedClass', effect: 'dropped', message: expect.any(String) }] : []);

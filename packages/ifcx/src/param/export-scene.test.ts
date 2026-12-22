@@ -8,7 +8,8 @@ import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
 import type { IfcxFile, IfcxNode } from '../types.js';
 import { readExportScene } from './export-scene.js';
-import { storedInputsHash } from './inputs-hash.js';
+import { sha256Digest, storedInputsHash } from './inputs-hash.js';
+import { jcsCanonicalString } from './jcs.js';
 
 const vector = (name: string) => JSON.parse(readFileSync(new URL(`../../../../tests/vectors/ifcx-param/${name}`, import.meta.url), 'utf8'));
 const catalog = vector('catalog-products.ifcx') as IfcxFile;
@@ -100,7 +101,9 @@ it('names each node that has no place in the tree, no class or no target, and no
 it('names a type edge that does not follow from the class of the occurrence', () => {
   const { path } = nodeOf(catalog, 'Basin_1');
   const scene = readExportScene([catalog, layer({ path, attributes: { 'bsi::ifc::class': { code: 'IfcTank' } } })]);
-  assert.equal(scene.elements.find(element => element.path === path)?.typePath, undefined);
+  const element = scene.elements.find(element => element.path === path)!;
+  assert.equal(element.typePath, undefined);
+  assert.match(element.fault!.message, /IfcTank.*sanitaryTerminalType.*IfcSanitaryTerminal/);
   const [issue] = scene.issues.filter(({ code }) => code === 'typeNotWritten');
   assert.deepEqual([issue.path, issue.effect], [path, 'loss']);
   assert.match(issue.message, /sanitaryTerminalType/);
@@ -111,4 +114,90 @@ it('reports georeferencing and imports, which the output does not have', () => {
   const file = layer({ path: 'project', children: { S: 'site' }, attributes: { 'bsi::ifc::class': { code: 'IfcProject' } } }, site);
   file.imports = [{ uri: 'https://example.org/other.ifcx' }];
   assert.deepEqual(readExportScene([file]).issues.map(({ path, code }) => [path, code]), [['project', 'notMapped'], ['site', 'notMapped']]);
+});
+
+it('drops an instance whose record cannot match, also when its pin is gone', () => {
+  const faultAfter = (name: string, edit: (node: IfcxNode, file: IfcxFile) => void) => {
+    const file = structuredClone(catalog);
+    const node = nodeOf(file, name);
+    edit(node, file);
+    return readExportScene([file]).elements.find(({ path }) => path === node.path)!.fault?.code;
+  };
+  assert.equal(faultAfter('Elbow_1', () => {}), undefined);
+  assert.equal(faultAfter('Elbow_1', node => { delete node.inherits; }), 'instanceStatus');
+  assert.equal(faultAfter('Elbow_1', node => {
+    delete node.inherits;
+    node.attributes!['ifcxparam::value::org.example::pipe.copper-elbow::angle'] = 9;
+  }), 'instanceStatus');
+  assert.equal(faultAfter('Basin_1', (node, file) => {
+    file.data = file.data.filter(({ path }) => path !== Object.values(node.inherits!)[0]);
+  }), 'instanceStatus');
+});
+
+it('says so when nothing tells whether stored geometry is current', () => {
+  const file = structuredClone(catalog);
+  const node = nodeOf(file, 'Elbow_1');
+  delete node.inherits;
+  delete (node.attributes!['ifcxparam::derived'] as { inputsHash?: string }).inputsHash;
+  const { elements, issues } = readExportScene([file]);
+  const element = elements.find(({ path }) => path === node.path)!;
+  assert.deepEqual([element.fault, element.meshes.map(({ name }) => name)], [undefined, ['Body']]);
+  assert.deepEqual(issues.filter(({ path, code }) => path === node.path && code === 'instanceStatus').map(({ effect }) => effect), ['notice']);
+});
+
+it('names an edge that a stronger layer leads nowhere, or back to a node above', () => {
+  const storey = nodeOf(catalog, 'Level_1');
+  const overlay = layer({ path: storey.path, children: { Lost: 'nowhere', Self: storey.path }, inherits: { common: 'nowhere' } });
+  const { issues } = readExportScene([catalog, overlay]);
+  const messages = issues.filter(({ path }) => path === storey.path).map(({ message }) => message);
+  for (const expected of [/^Lost leads to nowhere/, /^common leads to nowhere/, /stands above itself/]) {
+    assert.equal(messages.filter(message => expected.test(message)).length, 1, String(expected));
+  }
+});
+
+it('keeps an instance and its geometry when a node is missing that its hashes do not need', () => {
+  const file = structuredClone(catalog);
+  const elbow = nodeOf(file, 'Elbow_1');
+  const type = file.data.find(({ path }) => path === Object.values(elbow.inherits!)[0])!;
+  const body = file.data.find(({ path }) => path === elbow.children!.Body)!;
+  type.inherits = { layer: 'nowhere' };
+  file.data.find(({ path }) => path === body.inherits!.material)!.inherits = { other: 'nowhere' };
+  const { elements, issues } = readExportScene([file]);
+  const element = elements.find(({ path }) => path === elbow.path)!;
+  assert.deepEqual([element.fault, element.meshes.map(({ name }) => name)], [undefined, ['Body']]);
+  assert.deepEqual(issues.filter(({ path, code }) => path === elbow.path && code === 'geometryNotVerified').length, 1);
+  type.attributes!['ifcxparam::value::org.example::pipe.copper-elbow::angle'] = 1;
+  assert.equal(readExportScene([file]).elements.find(({ path }) => path === elbow.path)!.fault?.code, 'instanceStatus');
+});
+
+it('takes a child for a part when its name ends in the id of an element op of the definition around it', () => {
+  const file = structuredClone(catalog);
+  const basin = nodeOf(file, 'Basin_1');
+  const type = file.data.find(({ path }) => path === Object.values(basin.inherits!)[0])!;
+  const document = { id: 'example.org/railing', version: '1.0.0', representations: { Body: [{ op: 'loop', do: [{ id: 'post', op: 'element' }] }] } };
+  const json = jcsCanonicalString(document);
+  const digest = sha256Digest(new TextEncoder().encode(json));
+  const project = file.data.find(({ attributes }) => (attributes?.['bsi::ifc::class'] as { code: string })?.code === 'IfcProject')!;
+  project.children![`definition:${digest.slice(7)}`] = 'railing';
+  type.attributes![REF] = { definition: 'example.org/railing@1.0.0', digest };
+  basin.children = { ...basin.children, 'post:P1': 'part', Post: 'hosted' };
+  const element = (path: string): IfcxNode => ({ path, attributes: { 'bsi::ifc::class': { code: 'IfcMember' } } });
+  file.data.push({ path: 'railing', attributes: { 'ifcxparam::definition': json } }, element('part'), element('hosted'));
+  const made = readExportScene([file]).elements.filter(({ className }) => className === 'IfcMember').map(({ name, generated }) => [name, generated]);
+  assert.deepEqual(made, [['post:P1', true], ['Post', false]]);
+});
+
+it('takes a mesh without a bake as its name says, and leaves out one that its transform makes flat', () => {
+  const mesh = { points: [[0, 0, 0], [1, 0, 0], [0, 2, 0], [0, 0, 3]], faceVertexIndices: [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2] };
+  const shape = (path: string, z: number): IfcxNode => ({ path, attributes: {
+    'usd::usdgeom::mesh': mesh, 'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, z, 0], [0, 0, 0, 1]] },
+  } });
+  const code = (code: string) => ({ attributes: { 'bsi::ifc::class': { code } } });
+  const { elements: [wall], issues } = readExportScene([layer(
+    { path: 'project', children: { W: 'wall' }, ...code('IfcProject') },
+    { path: 'wall', children: { Void: 'a', 'Clearance.service': 'b', Core: 'c', Air: 'd', Flat: 'e' }, ...code('IfcWall') },
+    ...['a', 'b', 'c', 'd'].map(path => shape(path, 1)), shape('e', 0),
+  )]);
+  assert.deepEqual(wall.meshes.map(({ name, part }) => [name, part]), [['Clearance.service', undefined], ['Void', undefined], ['Body', 'Air'], ['Body', 'Core']]);
+  assert.deepEqual(issues.map(({ path, code }) => [path, code]), [['wall', 'geometryNotWritten']]);
 });

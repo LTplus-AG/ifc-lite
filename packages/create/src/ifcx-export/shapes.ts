@@ -4,6 +4,7 @@
 
 import type { ExportElement, ExportIssue, ExportMesh } from '@ifc-lite/ifcx';
 import type { Placements } from './frames.js';
+import { isTooLong } from './settable-attributes.js';
 import { bool, DERIVED, enumeration, int, list, real, str, type StepRecords, type StepToken } from './step-records.js';
 
 /** `<identifier>`, `@<target view>` and `.<part>`, where a part has no dot. */
@@ -38,6 +39,10 @@ export function shapesOf(element: ExportElement, report: ReportLoss): Shape[] {
     const [, identifier = mesh.name, view = 'MODEL_VIEW', part] = BAKED_NAME.exec(mesh.name) ?? [];
     if (CUTTING.has(identifier)) {
       cutting.push(mesh.name);
+      continue;
+    }
+    if ([identifier, view, mesh.part ?? part ?? ''].some(isTooLong)) {
+      report('stringLength', `The name of a mesh has more than 255 characters, and the mesh is left out: ${mesh.part ?? mesh.name}`);
       continue;
     }
     const key = JSON.stringify([identifier, view]);

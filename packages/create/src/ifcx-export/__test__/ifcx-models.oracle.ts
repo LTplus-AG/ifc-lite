@@ -4,7 +4,9 @@
 
 /** Small IFCX models for the export tests, and a reader for what the export writes. */
 
-import type { IfcxFile, IfcxNode } from '@ifc-lite/ifcx';
+import { createHash } from 'node:crypto';
+import { uuidV5 } from '@ifc-lite/encoding';
+import { IDENTITY_NAMESPACE, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { EntityExtractor, IfcParser } from '@ifc-lite/parser';
 
 export const PROJECT = '00000000-0000-4000-8000-000000000001';
@@ -42,6 +44,54 @@ export function model(data: IfcxNode[], id = 'model'): IfcxFile {
     header: { id, ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'tester', timestamp: '2026-01-02T03:04:05Z' },
     imports: [], schemas: {}, data,
   };
+}
+
+const canonical = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value);
+  return `{${Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, member]) => `${JSON.stringify(key)}:${canonical(member)}`).join()}}`;
+};
+const digestOf = (value: unknown): string => `sha256-${createHash('sha256').update(canonical(value)).digest('hex')}`;
+
+const REF = 'ifcxparam::ref';
+const MESH = 'usd::usdgeom::mesh';
+
+/**
+ * The file as a bake leaves it. Every type gets a pin, and every occurrence of one a derived record: its own mesh and
+ * those of its children become baked nodes under their digests. `inputsHash` covers the pin and the row alone.
+ */
+export function baked({ data, ...file }: IfcxFile): IfcxFile {
+  const nodes = structuredClone(data);
+  const byPath = new Map(nodes.map(entry => [entry.path, entry]));
+  const occurrences = nodes.flatMap(entry => {
+    const [, target] = Object.entries(entry.inherits ?? {}).find(([edge]) => edge.endsWith('Type')) ?? [];
+    const type = target ? byPath.get(target) : undefined;
+    return type ? [{ entry, type }] : [];
+  });
+  for (const { type } of occurrences) type.attributes = { [REF]: { definition: 'example.org/thing@1.0.0', digest: `sha256-${'0'.repeat(64)}` }, ...type.attributes };
+  const added = new Map<string, IfcxNode>();
+  for (const { entry, type } of occurrences) {
+    const outputDigest: Record<string, string> = {};
+    const bake = (name: string, mesh: unknown): void => {
+      const attributes = { [MESH]: mesh };
+      const digest = outputDigest[name] = digestOf({ attributes, inherits: {} });
+      const path = uuidV5(IDENTITY_NAMESPACE, `baked/${digest}`);
+      added.set(path, { path, attributes: { ...attributes, 'ifcxparam::baked': { outputDigest: digest } } });
+      entry.children = { ...entry.children, [name]: path };
+    };
+    for (const [name, path] of Object.entries(entry.children ?? {})) {
+      const child = path ? byPath.get(path) : undefined;
+      if (child?.attributes?.[MESH] && !child.attributes['bsi::ifc::class']) bake(name, child.attributes[MESH]);
+    }
+    const { [MESH]: own, ...attributes } = entry.attributes ?? {};
+    if (own) bake('Body', own);
+    const inputs = Object.fromEntries([REF, 'ifcxparam::row'].flatMap(key => (type.attributes?.[key] ? [[key, type.attributes[key]]] : [])));
+    entry.attributes = { ...attributes, 'ifcxparam::derived': {
+      language: 'ifcx-param/1.0', inputsHash: digestOf({ v: 'ifcx-param-inputs/1', attributes: inputs }), outputDigest,
+      dependencies: { definition: (type.attributes?.[REF] as { digest: string }).digest, uses: {}, packages: {} },
+    } };
+  }
+  return { ...file, data: [...nodes, ...added.values()] };
 }
 
 /** Rows of a row-vector transform: the images of x, y and z, and the translation. */
@@ -115,3 +165,17 @@ export function volume(triangles: number[][][]): number {
     return sum + (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;
   }, 0);
 }
+
+/** What the catalogue example lacks: missing levels, a mirrored host, own geometry, a space that is left out and mandatory enumerations. */
+export const house = (): IfcxFile => baked(model([
+  node(PROJECT, 'IfcProject', { children: { Loose: 'loose', House: 'house' } }),
+  node('loose', 'IfcFurniture', { mesh: true }),
+  node('house', 'IfcBuilding', { children: { Ground: 'ground' } }),
+  node('ground', 'IfcBuildingStorey', { transform: moved(0, 0, 0.5), children: { Room: 'room', Wall: 'wall' } }),
+  node('room', 'IfcSpace', { children: { Chair: 'chair' } }),
+  node('chair', 'IfcFurniture', { inherits: { furnitureType: 'chairType' }, mesh: true }),
+  node('wall', 'IfcWall', { transform: rows([-1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 2, 0]), mesh: true, children: { Door: 'door', Window: 'window' } }),
+  node('door', 'IfcDoor', { inherits: { doorType: 'doorTypeNode' }, mesh: true, attributes: { 'ifcxparam::ifc': { occurrence: { OverallHeight: 2, OverallWidth: 1 } } } }),
+  node('window', 'IfcWindow', { inherits: { windowType: 'windowTypeNode' }, mesh: true }),
+  node('chairType', 'IfcFurniture'), node('doorTypeNode', 'IfcDoor'), node('windowTypeNode', 'IfcWindow'),
+]));

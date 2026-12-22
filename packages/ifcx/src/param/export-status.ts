@@ -19,6 +19,19 @@ export function pinnedDefinition(node: ComposedNode, getDefinition: EmbeddedDefi
 }
 
 /**
+ * The inputs of an instance. A node that is missing somewhere above it could have added one, but not when the inputs
+ * that are there have the hash of the record.
+ */
+function readableCarrier(node: ComposedNode, composed: ReadonlyMap<string, ComposedNode>, inputsHash: unknown): Pick<ReturnType<typeof carrier>, 'attributes' | 'typedOwn'> {
+  try {
+    return carrier(node, composed);
+  } catch (error) {
+    if (!(error instanceof CarrierError) || error.code !== 'unverified' || storedInputsHash(node.attributes) !== inputsHash) throw error;
+    return { attributes: node.attributes };
+  }
+}
+
+/**
  * Why an instance may not be exported: its stored geometry and its current values can disagree. This reads stamps
  * and inputs only. That the geometry follows from the inputs takes an evaluator.
  */
@@ -28,13 +41,16 @@ export function instanceFault(
   definition: EmbeddedDefinition | undefined,
 ): ExportElement['fault'] {
   const fault = (message: string): ExportElement['fault'] => ({ code: 'instanceStatus', message });
-  const marker = paramRecord(node.attributes.get('ifcxparam::stale'))?.status;
+  const stale = node.attributes.get('ifcxparam::stale');
+  const marker = paramRecord(stale)?.status ?? stale;
   if (marker === 'stale' || marker === 'failed') return fault(`The file marks this instance as ${marker}`);
-  if (!node.attributes.has(PARAM_REF)) return undefined;
+  const pinned = node.attributes.has(PARAM_REF);
   const record = paramRecord(node.attributes.get(PARAM_DERIVED));
-  if (!record) return fault('The instance has no derived record, so it was never evaluated');
+  if (!record) return pinned ? fault('The instance has no derived record, so it was never evaluated') : undefined;
+  // The pin is one of the inputs, so a record with a hash is compared even where the pin is gone.
+  if (!pinned && record.inputsHash === undefined) return undefined;
   try {
-    const { attributes, typedOwn } = carrier(node, composed);
+    const { attributes, typedOwn } = readableCarrier(node, composed, record.inputsHash);
     if (definition) hashInputs(attributes, definition, typedOwn);
     if (storedInputsHash(attributes) !== record.inputsHash) return fault('The inputs have changed since the geometry was stored');
   } catch (error) {
@@ -43,4 +59,9 @@ export function instanceFault(
     throw error;
   }
   return undefined;
+}
+
+/** Whether nothing can tell that the stored geometry is current: no pin, and no record with a hash of the inputs. */
+export function inputsUnknown(node: ComposedNode): boolean {
+  return !node.attributes.has(PARAM_REF) && paramRecord(node.attributes.get(PARAM_DERIVED))?.inputsHash === undefined;
 }

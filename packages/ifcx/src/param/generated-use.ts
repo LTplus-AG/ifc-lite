@@ -4,6 +4,7 @@
 
 import { uuidV5 } from '@ifc-lite/encoding';
 import type { ComposedNode } from '../types.js';
+import type { EmbeddedDefinition, EmbeddedDefinitionReader } from './embedded-definitions.js';
 import { PARAM_BAKED, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 
 /** uuidV5(URL namespace, 'urn:ifcx-param:identity:1'); pinned in baked-path.test.ts. */
@@ -17,11 +18,26 @@ function hasGeneratedPath(parentPath: string, name: string, childPath: string): 
   return uuidV5(IDENTITY_NAMESPACE, `${parentPath}/${name.replaceAll(/[:~]/g, '/')}`) === childPath;
 }
 
-/** Whether the child comes from the parent's definition: by its path, or as a `use` the parent's record names. */
-export function isGeneratedChild(parent: ComposedNode | undefined, name: string, childPath: string): boolean {
-  if (!parent?.attributes.has(PARAM_REF)) return false;
+/**
+ * Whether a child is made by a definition: its name is a `use` that the parent's record names, or it ends in the id of
+ * an `element` op of the definition around it, or its path is the one that a child of this name is given.
+ *
+ * @param enclosing the definition of the parent, or of the nearest element above it that has one.
+ */
+export function isGeneratedChild(
+  parent: ComposedNode, name: string, childPath: string, enclosing: EmbeddedDefinition | undefined, getDefinition: EmbeddedDefinitionReader,
+): boolean {
   const uses = paramRecord(paramRecord(paramRecord(parent.attributes.get(PARAM_DERIVED))?.dependencies)?.uses) ?? {};
-  return Object.hasOwn(uses, name.replaceAll('~', '/')) || hasGeneratedPath(parent.path, name, childPath);
+  if (Object.hasOwn(uses, name.replaceAll('~', '/')) || hasGeneratedPath(parent.path, name, childPath)) return true;
+  // The steps before the last one name a use within the parent, whose definition then holds the op.
+  const steps = name.split('~');
+  const before = steps.slice(0, -1).join('/');
+  let definition: EmbeddedDefinition | Error | undefined = enclosing;
+  if (before) {
+    const digest = Object.hasOwn(uses, before) ? uses[before] : undefined;
+    definition = typeof digest === 'string' ? getDefinition(digest)?.document : undefined;
+  }
+  return !!definition && !(definition instanceof Error) && definition.elementOps.has(steps[steps.length - 1].split(':')[0]);
 }
 
 /** Identify shared-use edges by the spec's generated UUID, including unbaked children. */

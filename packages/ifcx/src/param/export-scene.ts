@@ -13,11 +13,12 @@ import { composeFederated } from '../federated-composition.js';
 import { LayerStack } from '../layer-stack.js';
 import { ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { checkBakedNodes, outputFaultReader } from './baked-nodes.js';
+import { ownKeys } from './carrier.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition } from './embedded-definitions.js';
-import { addAuthoredMesh, addBakedMeshes, hasColour, type Report } from './export-meshes.js';
-import { danglingEdges, unwrittenContent } from './export-losses.js';
-import type { ExportElement, ExportIssue, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes } from './export-scene-types.js';
-import { instanceFault, pinnedDefinition } from './export-status.js';
+import { danglingEdges, IFC_ATTRIBUTES, ROW, TYPE_NAME, unwrittenContent, type NodeRole } from './export-accounting.js';
+import { addAuthoredMesh, addBakedMeshes, type Report } from './export-meshes.js';
+import type { ExportElement, ExportIssue, ExportMesh, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes } from './export-scene-types.js';
+import { inputsUnknown, instanceFault, pinnedDefinition } from './export-status.js';
 import { isGeneratedChild } from './generated-use.js';
 import { PARAM_BAKED, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { IDENTITY, localMatrix, multiply, type Matrix } from './matrix.js';
@@ -25,7 +26,6 @@ import { typeNodes, typePathOf } from './type-node.js';
 
 export type * from './export-scene-types.js';
 
-const IFC_ATTRIBUTES = 'ifcxparam::ifc';
 const SPATIAL = new Set(['IfcSite', 'IfcBuilding', 'IfcBuildingStorey']);
 /** Bounds the walk over a file whose nodes share children many times over. */
 const MAX_VISITS = 10_000_000;
@@ -66,7 +66,7 @@ function readType(node: ComposedNode, className: string, order: number, edgeName
     path: node.path,
     className,
     order,
-    name: text(node.attributes.get('bsi::ifc::prop::TypeName')) ?? text(node.attributes.get('ifcxparam::row'))
+    name: text(node.attributes.get(TYPE_NAME)) ?? text(node.attributes.get(ROW))
       ?? pin?.replace(/@[^@]*$/, '') ?? edgeName ?? node.path,
     tag: text(paramRecord(node.attributes.get('ifcxparam::catalog'))?.articleNumber),
     attributes: stated(node, 'type'),
@@ -85,18 +85,30 @@ function envelopeKinds(definition: EmbeddedDefinition | undefined): ReadonlyMap<
   }));
 }
 
-/** Documents, which the pin names, and materials, which are reported where they are used. */
-function isAccessory({ attributes }: ComposedNode): boolean {
-  return ['ifcxparam::definition', 'ifcxparam::mesh', ATTR.MATERIAL].some(key => attributes.has(key));
+/** Documents, which the pin names, and materials. What a node only inherits makes it neither. */
+function accessoryRole(node: ComposedNode): 'document' | 'material' | undefined {
+  const own = ownKeys(node);
+  if (classOf(node) !== undefined) return undefined;
+  if (own.has('ifcxparam::definition') || own.has('ifcxparam::mesh')) return 'document';
+  return own.has(ATTR.MATERIAL) ? 'material' : undefined;
+}
+
+/** The type nodes with their class. A node with a derived record is an occurrence, whatever else it holds. */
+function typeNodesOf(composed: ReadonlyMap<string, ComposedNode>): Map<string, string | undefined> {
+  const isOccurrence = (node: ComposedNode | undefined): boolean => !!node?.attributes.has(PARAM_DERIVED) && ownKeys(node).has(PARAM_DERIVED);
+  return new Map([...typeNodes(composed)].filter(([path]) => !isOccurrence(composed.get(path))));
 }
 
 interface Frame {
   node: ComposedNode;
+  parent: ComposedNode;
   name: string;
   /** Transform of the parent relative to the last written node, `undefined` when it cannot be read. */
   base: Matrix | undefined;
   spatial: ExportSpatialNode | undefined;
   host: ExportElement | undefined;
+  /** Names of the parent's children that its bake accounts for. */
+  outputs?: ReadonlySet<string>;
 }
 
 /**
@@ -117,120 +129,175 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
   for (const { path } of others) report(path, 'dropped')('unsupportedClass', 'An IFC file has one IfcProject, and the first one is written');
   if (layers.some(({ imports }) => imports?.length)) report(project.path, 'loss')('notMapped', 'Imported files are not read');
 
-  const reportContent = (node: ComposedNode): void => {
-    const content = unwrittenContent(node);
-    if (content.length) report(node.path, 'loss')('notMapped', `Not written: ${content.join(', ')}`);
-  };
-
-  const typeClasses = typeNodes(composed);
+  const typeClasses = typeNodesOf(composed);
   const getDefinition = embeddedDefinitionReader(composed);
   const bakes = checkBakedNodes(composed);
   const faultOf = outputFaultReader(composed);
-  const { header } = layers[0];
+  const header = paramRecord(layers[0].header);
   const scene: ExportScene = {
-    header: { id: header.id, author: header.author, timestamp: header.timestamp },
+    header: { id: text(header?.id), author: text(header?.author), timestamp: text(header?.timestamp) },
     projectPath: project.path, spatial: [], elements: [], types: [], issues,
   };
 
   const typeNames = new Map<string, string>();
-  const written = new Set([project.path]);
-  /** Every node the tree leads to, and the baked nodes of the elements. */
-  const reached = new Set([project.path]);
+  /** What became of each node, `named` when a report is all of it. */
+  const roles = new Map<string, NodeRole | 'named'>(others.map(({ path }) => [path, 'named']));
+  roles.set(project.path, 'project');
+  const setRole = (path: string, role: NodeRole): void => { if (!roles.has(path)) roles.set(path, role); };
+  /** What the occurrences of a type have from it and nowhere else. */
+  const taken = new Map<string, Set<string>>();
+  /** The definition of an element, or of the nearest one above it that has one. */
+  const enclosing = new Map<ExportElement, EmbeddedDefinition | undefined>();
 
-  function readElement(frame: Frame, node: ComposedNode, className: string, matrix: Matrix | undefined): ExportElement {
+  /** A `*Type` edge that does not follow from the class of the occurrence, and leads to a type of another class. */
+  function typeFault(node: ComposedNode, className: string): ExportElement['fault'] {
+    const base = (name: string): string => name.replace(/StandardCase$/, '');
+    if (typePathOf(node) !== undefined) return undefined;
+    for (const [edge, target] of Object.entries(node.inherits ?? {})) {
+      const type = composed.get(target);
+      const typeClass = type && edge.endsWith('Type') && type.attributes.has(PARAM_REF) ? classOf(type) : undefined;
+      if (typeClass !== undefined && base(typeClass) !== base(className)) {
+        return { code: 'typeNotWritten', message: `Its class is ${className}, and ${edge} leads to a type of the class ${typeClass}` };
+      }
+    }
+    return undefined;
+  }
+
+  function readElement(frame: Frame, node: ComposedNode, className: string, matrix: Matrix | undefined): { element: ExportElement; outputs: ReadonlySet<string> } {
     const { host, spatial, name } = frame;
+    const parent = host && composed.get(host.path);
     const lost = report(node.path, 'loss');
     const definition = pinnedDefinition(node, getDefinition);
     if (!definition && node.attributes.has(PARAM_REF)) {
       lost('unresolvedDefinition', 'The pinned definition is not in the file or cannot be read, so defaults, units and envelope kinds are unknown');
     }
     const type = typePathOf(node);
-    const typePath = type !== undefined && typeClasses.get(type) ? type : undefined;
-    if (type !== undefined && !typePath) lost('typeNotWritten', `The type ${type} is not in the file or has no class`);
-    const otherEdges = type === undefined ? Object.keys(node.inherits ?? {}).filter(edge => edge.endsWith('Type')) : [];
-    if (otherEdges.length) lost('typeNotWritten', `The edge ${otherEdges.join(', ')} is not the type edge of the class, so it names no type`);
-    const ownType = stated(node, 'type');
-    if (!typePath && Object.keys(ownType).length) {
-      lost('attribute', `No type to write ${Object.keys(ownType).join(', ')} on`);
+    const typeNode = type === undefined || !typeClasses.has(type) ? undefined : composed.get(type);
+    const typePath = typeNode && typeClasses.get(typeNode.path) && typeNode.attributes.has(PARAM_REF) ? type : undefined;
+    if (type !== undefined && !typePath) lost('typeNotWritten', `The type ${type} is not in the file, has no class, pins no definition or is an occurrence itself`);
+    const otherEdges = Object.entries(node.inherits ?? {}).filter(([edge, target]) => edge !== 'material' && target !== type).map(([edge]) => edge);
+    if (otherEdges.length) lost('typeNotWritten', `Not the type edge of ${className}, so no type is written for it: ${otherEdges.join(', ')}`);
+    const own = ownKeys(node);
+    if (typeNode) {
+      const keys = taken.get(typeNode.path) ?? new Set();
+      for (const key of typeNode.attributes.keys()) if (!own.has(key)) keys.add(key);
+      taken.set(typeNode.path, keys);
+    }
+    const ownType = Object.keys(stated(node, 'type'));
+    if (ownType.length && (own.has(IFC_ATTRIBUTES) || !typeNode?.attributes.has(IFC_ATTRIBUTES))) {
+      lost('attribute', `This is an occurrence, and only its type can state ${ownType.join(', ')}`);
     }
     const element: ExportElement = {
       path: node.path, name, className, order: orderOf(node.path), matrix, host, spatial,
-      fault: instanceFault(node, composed, definition),
-      generated: !!host && isGeneratedChild(composed.get(host.path), name, node.path),
+      fault: typeFault(node, className) ?? instanceFault(node, composed, definition),
+      generated: !!parent && isGeneratedChild(parent, name, node.path, host && enclosing.get(host), getDefinition),
       parametric: node.attributes.has(PARAM_REF) || node.attributes.has(PARAM_DERIVED),
       typePath, attributes: stated(node, 'occurrence'), meshes: [], envelopeKinds: envelopeKinds(definition),
     };
-    addBakedMeshes(element, node, bakes.get(node), faultOf, reached, lost);
+    enclosing.set(element, definition ?? (host && enclosing.get(host)));
+    const outputs = addBakedMeshes(element, node, bakes.get(node), faultOf, lost);
+    for (const output of outputs) setRole(node.children.get(output)?.path ?? node.path, 'geometry');
+    if (outputs.size && !element.fault && inputsUnknown(node)) {
+      report(node.path, 'notice')('instanceStatus', 'The file does not say from which inputs the stored geometry was made, so it may be out of date');
+    }
     if (node.attributes.has(ATTR.MESH)) addAuthoredMesh(element, node, IDENTITY, lost);
-    return element;
+    return { element, outputs };
   }
 
-  const coloured = new Set<string>();
-  const colourLoss = (element: ExportElement, node: ComposedNode): void => {
-    if (!hasColour(node) || coloured.has(element.path)) return;
-    coloured.add(element.path);
-    report(element.path, 'loss')('notMapped', 'Colours are not written');
-  };
-
-  const stack: Frame[] = [{ node: project, name: '', base: IDENTITY, spatial: undefined, host: undefined }];
+  const stack: Frame[] = [{ node: project, parent: project, name: '', base: IDENTITY, spatial: undefined, host: undefined }];
   let visits = 0;
   while (stack.length) {
     const frame = stack.pop()!;
     if (++visits > MAX_VISITS) throw new RangeError('The IFCX file has too many nodes under its project');
     const { node, name } = frame;
-    if (node === project) reportContent(node);
     let { spatial, host } = frame;
     let base: Matrix | undefined = IDENTITY;
+    let outputs: ReadonlySet<string> | undefined;
     if (node !== project) {
-      if (typeClasses.has(node.path)) { typeNames.set(node.path, name); continue; }
-      if (node.attributes.has(PARAM_BAKED)) { if (host) colourLoss(host, node); continue; }
-      const className = classOf(node);
-      if (!className && (isAccessory(node) || !order.has(node.path))) continue;
-      const local = localMatrix(node);
-      const matrix = local && frame.base && multiply(local, frame.base);
-      const again = reached.has(node.path);
-      reached.add(node.path);
-      // A mesh node may serve many elements, and so may a node that groups such meshes.
-      if (className ? written.has(node.path) : again && !host) {
-        report(node.path, 'dropped')('sharedNode', `The node is already written, and is left out below ${host?.path ?? spatial?.path ?? project.path}`);
+      const { path } = node;
+      if (!order.has(path)) continue;
+      const above = host?.path ?? spatial?.path ?? project.path;
+      if (composed.get(path) !== node) {
+        report(path, 'loss')('sharedNode', `The node stands above itself, and is left out below ${above}`);
         continue;
       }
-      if (className) written.add(node.path);
-      if (!again) reportContent(node);
+      if (typeClasses.has(path)) { typeNames.set(path, name); continue; }
+      if (node.attributes.has(PARAM_BAKED)) {
+        if (!frame.outputs?.has(name)) {
+          setRole(path, 'geometry');
+          report(path, 'loss')('geometryNotWritten', `The baked geometry is no output of an element where it stands below ${above}`);
+        }
+        continue;
+      }
+      if (accessoryRole(node)) {
+        if (frame.parent !== project) report(frame.parent.path, 'loss')('notMapped', `Not written: the child ${name}, a document or material that belongs below the project`);
+        continue;
+      }
+      const className = classOf(node);
+      const local = localMatrix(node);
+      const matrix = local && frame.base && multiply(local, frame.base);
+      const again = roles.has(path);
+      // A mesh node may serve many elements, and so may a node that groups such meshes.
+      if (again && (className || !host)) {
+        report(path, 'dropped')('sharedNode', `The node is already written, and is left out below ${above}`);
+        continue;
+      }
       if (className && SPATIAL.has(className) && !host) {
-        const entry: ExportNode = { path: node.path, name, className, order: orderOf(node.path), matrix };
+        setRole(path, 'spatial');
+        const entry: ExportNode = { path, name, className, order: orderOf(path), matrix };
         scene.spatial.push(spatial = { ...entry, parent: spatial, elevation: matrix === IDENTITY ? undefined : matrix?.[3][2] });
       } else if (className && isElement(className)) {
-        scene.elements.push(host = readElement(frame, node, className, matrix));
-        colourLoss(host, node);
+        setRole(path, 'element');
+        ({ element: host, outputs } = readElement(frame, node, className, matrix));
+        scene.elements.push(host);
       } else {
         // What stands below a node that is not written keeps its place through the transform.
         base = matrix;
-        if (className) report(node.path, 'dropped')('unsupportedClass', `${className} has no place in the export`);
-        else if (node.attributes.has(ATTR.MESH)) {
-          if (host) {
-            addAuthoredMesh(host, node, matrix, report(host.path, 'loss'), name);
-            colourLoss(host, node);
-          } else report(node.path, 'dropped')('geometryNotWritten', 'The geometry belongs to no element');
-        } else if (!again) report(node.path, 'dropped')('unsupportedClass', 'The node has no class. What stands below it is written without it');
+        const isMesh = !className && host && node.attributes.has(ATTR.MESH);
+        setRole(path, isMesh ? 'geometry' : 'passed');
+        if (isMesh) addAuthoredMesh(host!, node, matrix, report(host!.path, 'loss'), name);
+        else if (className) report(path, 'dropped')('unsupportedClass', `${className} has no place in the export`);
+        else if (!again) report(path, 'dropped')('unsupportedClass', 'The node has no class. What stands below it is written without it');
       }
     }
-    for (const [childName, child] of [...node.children].reverse()) stack.push({ node: child, name: childName, base, spatial, host });
+    // The children of a type that is written are reported there, and are none of the occurrence.
+    const typePath = host?.path === node.path ? host.typePath : undefined;
+    const ofType = typePath === undefined ? undefined : composed.get(typePath)?.children;
+    for (const [childName, child] of [...node.children].reverse()) {
+      if (ofType?.get(childName) !== child) stack.push({ node: child, parent: node, name: childName, base, spatial, host, outputs });
+    }
   }
 
+  // Every node is written, on the list of what needs no report, or named here.
   for (const node of inFileOrder) {
-    if (typeClasses.has(node.path)) {
-      const className = classOf(node);
-      reportContent(node);
-      if (className) scene.types.push(readType(node, className, orderOf(node.path), typeNames.get(node.path)));
-      else report(node.path, 'dropped')('unsupportedClass', 'The type has no class');
-      continue;
-    }
-    if (node.attributes.has('ifclite::georeference::v1')) report(node.path, 'loss')('notMapped', 'The georeference is not written');
+    const { path } = node;
     // A node without a place in the file is a stand-in for one that an edge names, which is reported below.
-    if (classOf(node) === 'IfcProject' || reached.has(node.path) || !order.has(node.path) || isAccessory(node)) continue;
-    report(node.path, 'dropped')('notInProject', 'The node is not below the project, or belongs to nothing there');
+    if (!order.has(path)) continue;
+    if (typeClasses.has(path)) {
+      const className = classOf(node);
+      if (className && node.attributes.has(PARAM_REF)) {
+        roles.set(path, 'type');
+        scene.types.push(readType(node, className, orderOf(path), typeNames.get(path)));
+      } else {
+        roles.set(path, 'named');
+        report(path, 'dropped')('unsupportedClass', `The type ${className ? 'pins no definition' : 'has no class'}, so its occurrences are written without a type`);
+      }
+    }
+    const role = roles.get(path) ?? accessoryRole(node);
+    if (!role) report(path, 'dropped')('notInProject', 'The node is not below the project, or belongs to nothing there');
+    if (!role || role === 'named') continue;
+    const typePath = role === 'element' ? typePathOf(node) : undefined;
+    const sources = [typePath, node.inherits?.material].map(source => (source === undefined ? undefined : composed.get(source)));
+    const content = unwrittenContent(node, role, sources, taken.get(path));
+    if (content.length) report(path, 'loss')('notMapped', `Not written: ${content.join(', ')}`);
+    const forOccurrences = role === 'type' && !taken.get(path)?.has(IFC_ATTRIBUTES) ? Object.keys(stated(node, 'occurrence')) : [];
+    if (forOccurrences.length) report(path, 'loss')('attribute', `No occurrence takes ${forOccurrences.join(', ')} from the type`);
   }
-  for (const { path, edge, target } of danglingEdges(layers)) report(path, 'loss')('notMapped', `${edge} leads to ${target}, which the file does not hold`);
+  // In the order of their names, the parts of a body last.
+  const rank = ({ name, part }: ExportMesh): string => (part === undefined ? `0${name}` : `1${part}`);
+  for (const { meshes } of scene.elements) meshes.sort((a, b) => (rank(a) < rank(b) ? -1 : Number(rank(a) > rank(b))));
+  for (const { path, edge, target } of danglingEdges(layers, composed, order)) {
+    report(path, 'loss')('notMapped', `${edge} leads to ${target}, which the file does not hold`);
+  }
   return scene;
 }

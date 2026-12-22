@@ -1156,8 +1156,20 @@ for (const { effect, path, message } of issues) console.warn(effect, path, messa
 
 `issues` names every node that is not in the output (`dropped`), everything a
 written node lost or has as something else (`loss`), and what a reader should
-know about a node that is all there (`notice`). An instance is dropped when its values changed after
-its geometry was stored. Geometry that does not match its digest is left out.
+know about a node that is all there (`notice`). Edges that lead nowhere are in it
+too. It leaves out what says how the file was made and nothing about the
+building: embedded definitions, bake settings, stamps, the formulas of
+`ifcxparam::bind` and `usd::usdgeom::visibility`.
+
+- An instance is dropped when its values changed after its geometry was stored,
+  and when its class is not that of its type. Its error does not stop the export.
+- A stored mesh that does not match its digest, or whose indices are not
+  triangles of its points, is left out, and the other meshes of the element stay.
+- A type that pins no definition is not written, and its occurrences are written
+  without a type.
+- A mesh without a bake is part of the `Body`, unless its name is that of another
+  representation: `Clearance.service` is a clearance, and a `Void` is reported.
+
 The export throws when the file has no `IfcProject`, when IFC does not allow the
 nesting of its spatial nodes, and when a spatial node is mirrored or scaled.
 

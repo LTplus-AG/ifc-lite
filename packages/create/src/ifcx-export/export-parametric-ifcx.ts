@@ -28,7 +28,10 @@ export interface ParametricIfcxExportResult {
   /** The STEP file. */
   content: string;
   entityCount: number;
-  /** Every node and value that is not in the file. An empty list means that nothing was left out. */
+  /**
+   * Every node, value and edge that is not in the file, except for what says how the file was made, such as embedded
+   * definitions and bake stamps. An empty list means that nothing else was left out.
+   */
   issues: ExportIssue[];
 }
 
@@ -58,19 +61,31 @@ type Fault = { code: ExportIssue['code']; message: string };
 const APPLICATION = 'ifclite ifcx export';
 const VERSION = '1.0.0';
 
-const DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/;
+const DATE_TIME = /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-][01]\d:?[0-5]\d)?$/;
+
+/** Whether the text is a date and time by ISO 8601 of a day that exists. */
+function isDateTime(value: string): boolean {
+  const day = DATE_TIME.exec(value)?.[1];
+  const date = new Date(`${day}T00:00:00Z`);
+  // A day such as 30 February parses, as one in March.
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
 
 function headerOf({ header, projectPath, issues }: ExportScene, schema: TargetSchema): string {
+  const { id, author = '' } = header;
   let { timestamp } = header;
-  if (!DATE_TIME.test(timestamp) || Number.isNaN(Date.parse(timestamp))) {
+  if (timestamp === undefined || !isDateTime(timestamp)) {
     // The validation service refuses an empty one, and the time of the export would make two exports differ.
     timestamp = '1970-01-01T00:00:00Z';
     issues.push({ path: projectPath, code: 'notMapped', message: `The time stamp of the file is no date and time, and is written as ${timestamp}`, effect: 'loss' });
   }
+  if (id === undefined) {
+    issues.push({ path: projectPath, code: 'notMapped', message: 'The header of the file has no id, so the project has no name', effect: 'notice' });
+  }
   return generateHeader({
     description: schema.name === 'IFC4' ? 'ViewDefinition [ReferenceView_V1.2]' : 'ViewDefinition [ReferenceView]',
     schema: fileSchemaIdentifier(schema.name),
-    filename: `${header.id}.ifc`, author: header.author, timeStamp: timestamp,
+    filename: `${id ?? 'model'}.ifc`, author, timeStamp: timestamp,
     preprocessorVersion: `${APPLICATION} ${VERSION}`, originatingSystem: `LTplus AG - ${APPLICATION} - ${VERSION}`,
   });
 }
@@ -113,9 +128,9 @@ function plan(scene: ExportScene, schema: TargetSchema): { types: WrittenType[];
     const { path, className, typePath } = element;
     const host = element.host && written.get(element.host);
     const frame = frameOf(host?.frame.mirrored ? inMirroredParent(element.matrix) : element.matrix);
-    let type = typePath === undefined ? undefined : types.get(typePath);
-    const mistyped = type && schema.typeEntity(className)?.name !== type.entityName ? type.entityName : undefined;
-    if (mistyped) type = undefined;
+    const type = typePath === undefined ? undefined : types.get(typePath);
+    // By the entities that are written, so that a class and the one that replaces it still match.
+    const mistyped = type && schema.typeEntity(className)?.name !== type.entityName;
     const stated = statedValues(schema, className, 'occurrence', element.attributes, type?.attributes);
     const entity = schema.occurrenceEntity(className);
     const problem = ((): Fault | undefined => {
@@ -123,6 +138,7 @@ function plan(scene: ExportScene, schema: TargetSchema): { types: WrittenType[];
       if (!entity) return { code: 'classNotInSchema', message: `${className} is not in ${schema.name}, or abstract or deprecated there` };
       if (element.fault) return element.fault;
       if (typePath !== undefined && !types.has(typePath)) return { code: 'typeNotWritten', message: `The type ${typePath} is not written` };
+      if (mistyped) return { code: 'typeNotWritten', message: `Its class is ${className} and that of its type ${types.get(typePath!)!.type.className}, and IFC types an occurrence by its own class alone` };
       if (!frame) return { code: 'placement', message: 'The transform is no rotation, mirror and translation' };
       if (isTooLong(element.name)) return { code: 'stringLength', message: 'The name has more than 255 characters' };
       return stated.fault;
@@ -132,7 +148,6 @@ function plan(scene: ExportScene, schema: TargetSchema): { types: WrittenType[];
       continue;
     }
     settle(path, className, stated);
-    if (mistyped) lose(path, 'typeNotWritten', `${mistyped} does not type ${className}, so the two are not linked`);
     const shapes = shapesOf(element, (code, message) => lose(path, code, message));
     const occurrence: Occurrence = { element, entityName: entity.name, host, type, frame, attributes: stated.values, shapes };
     written.set(element, occurrence);
@@ -175,7 +190,7 @@ export function exportParametricIfcx(layers: readonly IfcxFile[], { schema: name
     scene.issues.push({ path, code, message, effect: 'loss' });
   };
   const project = records.add('IfcProject', {
-    GlobalId: nodeGuid(scene.projectPath), Name: nameOf(scene.header.id, scene.projectPath, report),
+    GlobalId: nodeGuid(scene.projectPath), Name: scene.header.id === undefined ? undefined : nameOf(scene.header.id, scene.projectPath, report),
     RepresentationContexts: list([shapes.context]), UnitsInContext: siUnits(records),
   });
   const structure = new SpatialStructure(records, placements, project, scene, report);

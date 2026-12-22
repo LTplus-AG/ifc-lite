@@ -120,6 +120,8 @@ interface VerifiedChild {
   topology: ReturnType<typeof storedTopology>;
   /** Part of what is drawn comes from a template, which the digest names but does not cover. */
   inheritedOutput: boolean;
+  /** A template is missing, so what it would add is unknown. */
+  incomplete: boolean;
 }
 
 /** What the digest of a baked node covers: its own attributes without the marker, and its own `inherits`. */
@@ -166,8 +168,8 @@ function childVerifier(scene: ReadonlyMap<string, ComposedNode>, limits: PointLi
     const verified = {
       digest: digestOf(child),
       topology: storedTopology(child.attributes.get(ATTR.MESH)),
-      inheritedOutput: !completeBakeTemplates(child, scene)
-        || (!!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key))),
+      inheritedOutput: !!child.inherits && renderedAttributes.some(key => child.attributes.has(key) && !keys?.has(key)),
+      incomplete: !completeBakeTemplates(child, scene),
     };
     cache.set(child, verified);
     return verified;
@@ -213,14 +215,18 @@ function verifyOutput(node: ComposedNode, name: string, expected: unknown, verif
   return verified;
 }
 
-/** Why one output of a node cannot be used, for a reader that keeps the others when `checkBakedNodes` finds a digest wrong. */
+/**
+ * What is wrong with one output of a node, for a reader that keeps the others when `checkBakedNodes` finds an error. It
+ * is `usable` when the stored bytes match their digest and only a template is missing.
+ */
 export function outputFaultReader(scene: ReadonlyMap<string, ComposedNode>, limits: PointLimits = POINT_LIMITS) {
   const verifyChild = childVerifier(scene, limits);
-  return (node: ComposedNode, name: string, expected: unknown): CarrierError | undefined => {
+  return (node: ComposedNode, name: string, expected: unknown): { error: CarrierError; usable: boolean } | undefined => {
     try {
-      return verifyOutput(node, name, expected, verifyChild).inheritedOutput ? new CarrierError('unverified', name) : undefined;
+      const { inheritedOutput, incomplete } = verifyOutput(node, name, expected, verifyChild);
+      return inheritedOutput || incomplete ? { error: new CarrierError('unverified', name), usable: !inheritedOutput } : undefined;
     } catch (error) {
-      if (error instanceof CarrierError) return error;
+      if (error instanceof CarrierError) return { error, usable: false };
       throw error;
     }
   };
@@ -242,7 +248,7 @@ function checkNode(node: ComposedNode, verifyChild: ChildVerifier): BakedNodeChe
   for (const [name, expected] of Object.entries(expectedOutputs(node, defer))) {
     defer(() => {
       const verified = verifyOutput(node, name, expected, verifyChild);
-      if (verified.inheritedOutput) inheritedOutput = true;
+      if (verified.inheritedOutput || verified.incomplete) inheritedOutput = true;
       if (verified.topology === 'invalid' || (verified.topology === 'empty' && representationName(name) !== 'Body')) emptyOutput = true;
     });
   }

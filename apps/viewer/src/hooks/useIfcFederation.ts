@@ -18,7 +18,6 @@ import { remeshAlignedGpuParametricModels } from '../components/viewer/gpu-param
 import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore, type FederatedModel } from '../store/index.js';
-import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { IfcQuery } from '@ifc-lite/query';
 import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
 import { realignFederationModels } from './ingest/federationRealign.js';
@@ -138,18 +137,13 @@ export function useIfcFederation(
       setError(null);
       setProgress({ phase: 'Loading file', percent: 0 });
 
-      // Shared RTC origin: earliest existing model with a real anchor, or
-      // `undefined` if none has one yet; the convergence after the load makes
-      // THAT case order-independent too (#4897).
-      const sharedRtcOffset = chooseSharedRtcOffset(useViewerStore.getState().models.values() as Iterable<FederatedModel>);
-
       // THE canonical load path. loadFile acquires bytes, detects format
       // (IFC / IFCX / GLB / point cloud), produces geometry through the single
       // GeometryProcessor pipeline, parses the data store, and — because the
       // target is federated — finalizeModel aligns to the anchor, offsets ids,
       // builds the spatial index, and registers the model via addModel. loadFile
       // awaits that finalize, so on return the model is already in the map.
-      const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt, sharedRtcOffset } as const;
+      const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt } as const;
       const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.registered = true; } };
       if (source.file) await loadFile(source.file, target, loadOptions);
       else await (loadProcessedModel ?? refuseProcessedModel)({ name: source.name, ...source.processedModel }, target, loadOptions);

@@ -24,6 +24,16 @@ export function isReadOnlyCoordinateOperation(georef: GeoreferenceInfo | null | 
     || Boolean(georef?.projectedCRS?.wellKnownText);
 }
 
+/**
+ * Whether the file is placed on an IfcGeographicCRS. Its position can be edited, its CRS fields cannot: the exporter
+ * writes IfcProjectedCRS edits only, and an IfcGeographicCRS has no attribute for a height reference. Property sets
+ * are left out: an edit there exports as a new IfcProjectedCRS that holds every field. Ask it of the file's own
+ * reading; the merged one no longer says which CRS class it came from once the name is edited.
+ */
+export function isGeographicCrsRecord(georef: GeoreferenceInfo | null | undefined): boolean {
+  return georef?.projectedCRS?.kind === 'geographic' && georef.source !== 'ePSetMapConversion';
+}
+
 function Notice({ children }: { children: React.ReactNode }) {
   return (
     <div className="px-3 py-1.5 flex items-center gap-2 border-b border-border">
@@ -54,6 +64,7 @@ export function GeorefReadOnlyNotices({ georef, schemaNotice }: {
         </Notice>
       )}
       {isReadOnlyCoordinateOperation(georef) && <Notice>{t('properties.georef.coordinateOperationReadOnlyNotice')}</Notice>}
+      {isGeographicCrsRecord(georef) && <Notice>{t('properties.georef.geographicCrsReadOnly')}</Notice>}
     </>
   );
 }

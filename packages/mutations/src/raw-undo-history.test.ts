@@ -79,4 +79,19 @@ describe('raw undo keeps the earlier journal (#13829)', () => {
     expect(view.getForEntity(B)).toHaveLength(2);
     expect(journal(view)).toEqual([first.id, last.id]);
   });
+
+  it('leaves the hidden detach of an undone entity with its stash, so the entity can be restored', () => {
+    const view = fixture();
+    const other = hiddenDetach(view, A);
+    const entity = view.createEntity('IfcWall', ['copy']);
+    view.setEntityAlias(entity.expressId, A);
+    const own = hiddenDetach(view, entity.expressId);
+    const before = journal(view);
+    expect(undoRecordedMutationOperations(view, 1, revert)).toBe(1);
+    expect(journal(view)).toEqual([other.id]);
+    view.restoreNewEntity(entity);
+    expect(journal(view)).toEqual(before);
+    view.restoreSetOverlay(own.setOverlay!.after);
+    expect(view.getForEntity(entity.expressId).map(set => set.globalId)).toEqual(['good']);
+  });
 });

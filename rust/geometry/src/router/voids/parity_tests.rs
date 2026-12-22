@@ -323,6 +323,56 @@ fn the_side_of_a_close_hit_on_a_sliver_is_exact() {
     assert_eq!(crossings(&[behind], origin, PARITY_RAY_DIR, 1e-9), 0);
 }
 
+/// A probe on a face lies ahead of it or behind it by rounding alone. These three are caps of
+/// real cuts, 0.1 to 0.4 nm behind a face of their wall. Counting those hits opened both walls.
+#[test]
+fn a_face_within_a_nanometre_of_the_probe_is_not_ahead() {
+    let dental_clinic_1311 = [
+        (
+            [-0.46962180782508095, 28.536942951654865, 8.527581970235374],
+            [
+                [0.11300000548362732, 28.493000030517578, 8.471378326416016],
+                [0.11300000548362732, 28.682044982910156, 8.471378326416016],
+                [-1.8152226209640503, 28.493000030517578, 8.657387733459473],
+            ],
+        ),
+        (
+            [-0.7930773460461268, 28.733063542458574, 8.558784736672894],
+            [
+                [0.11300000548362732, 28.760000228881836, 8.471378326416016],
+                [-7.146491050720215, 28.760000228881836, 9.17167854309082],
+                [-1.8152226209640503, 28.493000030517578, 8.657387733459473],
+            ],
+        ),
+    ];
+    let rvt01_37347 = (
+        [-19.26088339057838, -0.006489857172747172, 2.2899957847595216],
+        [
+            [-19.899953842163086, -0.006489857099950314, 2.299987554550171],
+            [-18.94695472717285, -0.006489857099950314, 2.279995918273926],
+            [-18.94695472717285, -0.006489857099950314, 2.299987554550171],
+        ],
+    );
+    for (probe, face) in dental_clinic_1311.into_iter().chain([rvt01_37347]) {
+        assert_eq!(crossings(&[face], probe, PARITY_RAY_DIR, 1e-12), 0, "{probe:?}");
+    }
+}
+
+/// The same limit holds at an edge, where the exact test decides, and beside it.
+#[test]
+fn the_nanometre_ahead_of_the_probe_is_the_same_at_an_edge() {
+    let [a, b, c, d] = [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]];
+    let square = [[a, b, c], [a, c, d]];
+    for x in [0.25, 0.375, 0.5, 0.625, 0.75] {
+        for (ahead, expected) in [(-4e-10, 0), (0.0, 0), (4e-10, 0), (1.6e-9, 1), (1e-6, 1)] {
+            let probe = std::array::from_fn(|k| [x, 0.5, 1.0][k] - ahead * PARITY_RAY_DIR[k]);
+            for det_eps in [1e-9, 1e-12] {
+                assert_eq!(crossings(&square, probe, PARITY_RAY_DIR, det_eps), expected, "{x} {ahead}");
+            }
+        }
+    }
+}
+
 /// The determinant of this sliver rounds to zero, and so does the numerator of the first
 /// coordinate: 0 / 0 would be read as a miss. The exact side sees the crossing.
 #[test]
@@ -332,7 +382,8 @@ fn a_sliver_with_a_determinant_of_zero_is_crossed_without_a_floor() {
         [0.6066784686025681, 3.695562750805438, 4.3639194349633055],
         [0.8871916078296775, 3.8086376177293104, 4.824804092727606],
     ];
-    let origin = [0.08149419049150264, 2.6122831840477154, 2.944028033482951];
+    // With its first nanometre this is [0.08149419049150264, 2.6122831840477154, 2.944028033482951].
+    let origin = [0.08149419018999134, 2.6122831834903875, 2.9440280327090607];
     let dir = [0.3015113, 0.5573281, 0.7738901];
     for det_eps in [1e-9, 0.0] {
         assert_eq!(crossings(&[sliver], origin, dir, det_eps), 1, "floor {det_eps}");

@@ -68,6 +68,9 @@ pub(crate) fn ray_triangle_param(
 /// `(c-a) . ((origin-a) x (b-a))`, and all its roundings together stay below 48 units of
 /// 2^-53, or 5.4e-15, times the lengths of the three. Below 1e-14 times that product,
 /// the exact test decides whether the hit is ahead of the origin or behind it.
+///
+/// The ray starts [`Self::SKIN`] ahead of the point it is asked for. A probe on a face of the
+/// solid is off it by its own rounding, and the sign of that must not decide.
 pub(crate) struct ParityRay {
     origin: V3,
     far: V3,
@@ -76,7 +79,11 @@ pub(crate) struct ParityRay {
 }
 
 impl ParityRay {
-    pub(crate) fn new(origin: V3, dir: V3, det_eps: f64) -> Self {
+    /// In metres. Moving the start keeps the quick and the exact test on one rule.
+    const SKIN: f64 = 1e-9;
+
+    pub(crate) fn new(point: V3, dir: V3, det_eps: f64) -> Self {
+        let origin = v3::add(point, v3::scale(dir, Self::SKIN));
         // The exact test takes the line through `far`, which is rounded. Both must see one line.
         let far = v3::add(origin, dir);
         Self { origin, far, dir: v3::sub(far, origin), det_min: det_eps.max(f64::MIN_POSITIVE) }

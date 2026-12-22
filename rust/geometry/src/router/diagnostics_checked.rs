@@ -160,9 +160,10 @@ impl GeometryRouter {
     ///  * Keyed by [`UNATTRIBUTED_PRODUCT_ID`] — the registered processors' own
     ///    logs (swept by [`Self::drain_processor_failures`], #3821, including
     ///    what the transient boolean under an `IfcCsgSolid` hands back to
-    ///    `CsgSolidProcessor`) and the producer-less hatch. Standalone
-    ///    `IfcBooleanResult` chains DO flow here now; what they still lack is
-    ///    the owning product id. See `drain_processor_failures` for the cost.
+    ///    `CsgSolidProcessor`) and the producer-less hatch.
+    ///
+    /// The failures of a boolean item, taken when the item ends, are not here:
+    /// they wait in `item_reports` for [`Self::finish_product_failures`].
     fn take_current_csg_failures(&self) -> FxHashMap<u32, Vec<BoolFailure>> {
         // Sweep the processors' own logs, then fold in any failures from a
         // context with no router handle at all (`PENDING_MAPPED_BOOL_FAILURES`,

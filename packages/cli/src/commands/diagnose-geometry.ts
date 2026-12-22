@@ -12,7 +12,7 @@
  *
  * `--product <expressId|GlobalId>` and `--type <IfcType>` narrow the
  * `worstHosts` detail list (the ONLY per-product records this contract
- * carries — a bounded top-N of hosts that recorded a CSG failure; aggregate
+ * carries — a bounded top-N of hosts whose openings failed; aggregate
  * counts always describe the whole file, filters only narrow which
  * per-product rows are shown/printed).
  */
@@ -104,9 +104,9 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
     process.stdout.write(
       report +
         '\n\n' +
-        '(No worst-failing host record matches --product/--type — diagnose-geometry ' +
-        'only tracks the bounded top-N hosts that recorded a CSG failure; a filtered-out ' +
-        'product may simply have none.)\n',
+        '(No worst-failing host record matches --product/--type — the list holds only the ' +
+        'top hosts with failed openings. A product that is not in it can still have ' +
+        'other boolean failures, which the counts above include.)\n',
     );
     return;
   }

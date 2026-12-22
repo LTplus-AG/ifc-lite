@@ -135,6 +135,8 @@ describe('diagnoseGeometryCommand', () => {
     // The aggregate report header + counts are present regardless of the filter.
     expect(text).toContain('Geometry diagnostics');
     expect(text).toContain('CSG failures:');
+    // An absent row does not mean the product has no failures.
+    expect(text).toContain('can still have other boolean failures');
   }, 30_000);
 
   it('--product with an unresolvable GlobalId fails closed with a clear error (does not crash silently)', async () => {

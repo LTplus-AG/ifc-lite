@@ -33,6 +33,17 @@ async function check(source: string, act: () => void, expected: Metres, schema?:
   return { text, georef: extractGeoreferencingOnDemand(reopened) };
 }
 
+it('a conversion without a CRS gets the picked CRS as its TargetCRS, and stays the only conversion', async () => {
+  const source = model({ unit: 'mm', georef: '#72=IFCMAPCONVERSION(#20,$,2600000.,1200000.,400.,1.,0.,0.001);' });
+  const { text } = await check(source, () => {
+    edit('projectedCRS', { name: 'EPSG:2056', mapUnit: 'METRE' });
+    edit('mapConversion', { eastings: 2600500 });
+  }, placed(2600500, 1200000, 400, 0));
+  const conversions = [...text.matchAll(/IFCMAPCONVERSION\(#\d+,([^,]+),/g)].map((m) => m[1]);
+  const crsId = /(#\d+)=IFCPROJECTEDCRS/.exec(text)?.[1];
+  assert.deepEqual(conversions, [crsId]);
+});
+
 it('with two CRSs, a CRS edit goes to the one the conversion targets', async () => {
   const source = model({ unit: 'mm', georef: `#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #70=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,#69);

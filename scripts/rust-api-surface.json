@@ -822,6 +822,7 @@
     "SeamSide": "enum { EastWest; NorthSouth }",
     "build_height_grid": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "build_height_grid_seam": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "parse_3dbag_cityjson": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "parse_citygml": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "parse_cityjson": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "parse_height_grid": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

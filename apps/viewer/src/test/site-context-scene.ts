@@ -29,6 +29,9 @@ export function expectSceneMatchesCategories(): void {
 /** What the shared loader does once a site-context model of `kind` is in: register it, then the one arrival step. */
 export function arriveInScene(modelId: string, kind: SiteContextLayerKind, arrival?: SiteContextArrival): void {
   useViewerStore.setState((s) => ({ models: new Map([...s.models, [modelId, fixtureModel(modelId) as FederatedModel]]) }));
-  useViewerStore.getState().registerSiteContextModel(modelId, { kind, attribution: [], issues: [], complete: true, origin: [0, 0, 0] });
+  useViewerStore.getState().registerSiteContextModel(modelId, {
+    kind, attribution: [], issues: [], complete: true, origin: [0, 0, 0],
+    ...(arrival?.worldwideAnchor ? { worldwideAnchor: arrival.worldwideAnchor } : {}),
+  });
   adoptSiteContextModel(modelId, { kind, complete: true, issues: [], attribution: [] }, arrival);
 }

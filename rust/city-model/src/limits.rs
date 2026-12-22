@@ -177,9 +177,21 @@ impl<'a> Budget<'a> {
             "output metadata bytes",
         )
     }
-    /// The one way to record a problem: marks the model incomplete and charges
-    /// the copied text, which a source can repeat once per refused surface.
+    /// The one way to record a problem: a note that also marks the model incomplete.
     pub fn diagnose(
+        &mut self,
+        out: &mut CityModel,
+        id: Option<&str>,
+        code: &str,
+        message: impl Into<String>,
+    ) -> Result<(), CityError> {
+        self.note(out, id, code, message)?;
+        out.complete = false;
+        Ok(())
+    }
+    /// Record a decision that leaves the model complete. Charges the copied text,
+    /// which a source can repeat once per surface.
+    pub fn note(
         &mut self,
         out: &mut CityModel,
         id: Option<&str>,
@@ -188,7 +200,6 @@ impl<'a> Budget<'a> {
     ) -> Result<(), CityError> {
         let message = message.into();
         self.text(code.len() + id.map_or(0, str::len) + message.len())?;
-        out.complete = false;
         out.diagnostics.push(Diagnostic {
             code: code.into(),
             object_id: id.map(str::to_owned),

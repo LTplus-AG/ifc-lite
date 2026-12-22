@@ -23,6 +23,7 @@
 import type { StateCreator } from 'zustand';
 import type { Attribution } from '@ifc-lite/geodata-ch';
 import type { ContextSnapshot, GeodeticPlacementReceipt, SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
+import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { defineSliceTeardown } from '../teardown.js';
 
@@ -51,13 +52,21 @@ export interface SiteContextCategoryState {
 export interface SiteContextRequest {
   /** The georeferenced model the context was fetched around. */
   anchorModelId: string;
-  /** EPSG:2056, easting first. */
-  centre: { x: number; y: number };
+  /** Easting/longitude first. Legacy Swiss requests use EPSG:2056. */
+  centre: { x: number; y: number; crs?: string };
   radius: SiteContextRadius;
   categories: SiteContextLayerKind[];
   imagery: boolean;
   startedAt: number;
 }
+
+/** What the worldwide section offers to load. Kept here because that section is mounted again whenever the set of models changes. */
+export interface WorldwideContextChoice {
+  radius: SiteContextRadius;
+  kinds: readonly ('terrain' | 'buildings')[];
+  massing: FootprintMassingMode;
+}
+const WORLDWIDE_CHOICE: WorldwideContextChoice = { radius: 100, kinds: ['terrain', 'buildings'], massing: 'estimated' };
 
 /** What the live run cost, for the panel and the record. */
 export interface SiteContextRunStats {
@@ -96,6 +105,8 @@ export interface SiteContextModelInfo {
   placementReceipt?: GeodeticPlacementReceipt;
   /** True only for legacy Swiss (v1) site-context documents implicitly framed in EPSG:2056 / EPSG:5728. */
   legacySwiss?: boolean;
+  /** Retire a live-derived layer when its project's declared location changes. */
+  worldwideAnchor?: { modelId: string; declaration: string };
 }
 
 /** What the user last asked for, kept after the run ends so the section can offer it again. */
@@ -117,6 +128,7 @@ export interface SiteContextSlice {
   /** The running request; `null` when no run is in progress. */
   siteContextRequest: SiteContextRequest | null;
   siteContextLastChoice: SiteContextChoice | null;
+  worldwideContextChoice: WorldwideContextChoice;
   siteContextCategories: Partial<Record<SiteContextLayerKind, SiteContextCategoryState>>;
   siteContextProgress: SiteContextProgress | null;
   siteContextAbort: AbortController | null;
@@ -144,6 +156,7 @@ export interface SiteContextSlice {
   registerSiteContextModel: (modelId: string, info: SiteContextModelInfo) => void;
   updateSiteContextModel: (modelId: string, patch: Partial<SiteContextModelInfo>) => void;
   setSiteContextVisualStyle: (style: ContextVisualStyle) => void;
+  setWorldwideContextChoice: (patch: Partial<WorldwideContextChoice>) => void;
 }
 
 /** Map a finished category to its status: loaded and complete, loaded but incomplete, or nothing. */
@@ -166,10 +179,18 @@ function settleFetching(
   return next;
 }
 
-/** A run that ends without finishing: what was in flight returns to idle, finished categories stay. */
-function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories'>): Partial<SiteContextSlice> {
+/** Restore the status and source details of any displayed category that survived cancellation. */
+function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories' | 'siteContextModels'>): Partial<SiteContextSlice> {
+  const categories = settleFetching(state.siteContextCategories, 'idle');
+  for (const [kind, category] of Object.entries(state.siteContextCategories) as Array<[SiteContextLayerKind, SiteContextCategoryState]>) {
+    if (category.status !== 'fetching' || !category.modelId) continue;
+    const displayed = state.siteContextModels.get(category.modelId);
+    if (displayed) categories[kind] = {
+      ...category, status: categoryStatusOf(true, displayed.complete), issues: displayed.issues, attribution: displayed.attribution,
+    };
+  }
   return {
-    siteContextCategories: settleFetching(state.siteContextCategories, 'idle'),
+    siteContextCategories: categories,
     siteContextRequest: null,
     siteContextProgress: null,
     siteContextAbort: null,
@@ -179,6 +200,7 @@ function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories'>): P
 export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], SiteContextSlice> = (set, get) => ({
   siteContextRequest: null,
   siteContextLastChoice: null,
+  worldwideContextChoice: WORLDWIDE_CHOICE,
   siteContextCategories: {},
   siteContextProgress: null,
   siteContextAbort: null,
@@ -199,7 +221,9 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     }
     set({
       siteContextRequest: request,
-      siteContextLastChoice: { radius: request.radius, categories: request.categories, imagery: request.imagery },
+      // The Swiss section offers this again; a worldwide load knows neither parcels nor imagery.
+      siteContextLastChoice: request.centre.crs === 'EPSG:4326' ? get().siteContextLastChoice
+        : { radius: request.radius, categories: request.categories, imagery: request.imagery },
       siteContextCategories: categories,
       siteContextProgress: null,
       siteContextAbort: abort,
@@ -258,6 +282,8 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
   }),
 
   setSiteContextVisualStyle: (style) => set({ siteContextVisualStyle: style }),
+
+  setWorldwideContextChoice: (patch) => set((state) => ({ worldwideContextChoice: { ...state.worldwideContextChoice, ...patch } })),
 });
 
 /**
@@ -268,13 +294,14 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 export const siteContextTeardown = defineSliceTeardown(
   'siteContextSlice',
   [
-    'siteContextRequest', 'siteContextLastChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
+    'siteContextRequest', 'siteContextLastChoice', 'worldwideContextChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
     'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle',
   ],
   {
     'session-reset': () => ({
       siteContextRequest: null,
       siteContextLastChoice: null,
+      worldwideContextChoice: WORLDWIDE_CHOICE,
       siteContextCategories: {},
       siteContextProgress: null,
       siteContextAbort: null,
@@ -304,6 +331,7 @@ export const siteContextTeardown = defineSliceTeardown(
     },
     'all-models-cleared': () => ({
       siteContextModels: new Map(), siteContextCategories: {}, siteContextRequest: null, siteContextProgress: null, siteContextAbort: null,
+      siteContextVisualStyle: 'architectural-clay',
     }),
   },
 );

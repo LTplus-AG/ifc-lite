@@ -28,9 +28,9 @@ import {
   type IfcDataStore,
   type IfcStoreData,
 } from '@ifc-lite/parser';
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { decodeInstancedShard, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
-import { deleteCached, type CacheResult } from '../services/cacheService.js';
+import { deleteCached, writeOfHit, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { rebuildSpatialHierarchy, type OnDemandMaps } from '../utils/spatialHierarchy.js';
 import { calculateStoreyHeights } from '../utils/localParsingUtils.js';
@@ -245,13 +245,18 @@ export async function decodeCachedMetadata(
   return { dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection };
 }
 
-/** The instancing shards persisted beside the flat meshes, or none. */
+/**
+ * The instancing shards persisted beside the flat meshes, or none. Throws when one cannot be decoded:
+ * the callers drop the entry and parse the file, instead of showing the model without that part.
+ */
 export function readCachedInstancedShards(decoded: DecodedCacheMetadata): ArrayBuffer[] {
   const shardsSection = decoded.headerInfo.sections.find((s) => s.type === SectionType.InstancedShards);
   if (!shardsSection) return [];
   const shardsReader = new BufferReader(decoded.cacheBuffer);
   shardsReader.position = shardsSection.offset;
-  return readInstancedShards(shardsReader);
+  const shards = readInstancedShards(shardsReader);
+  for (const bytes of shards) decodeInstancedShard(new Uint8Array(bytes));
+  return shards;
 }
 
 export interface DecodedCachedModel {
@@ -325,7 +330,7 @@ export async function loadFederatedCacheHit(
     hit = await decodeCachedModel(cacheResult, fallbackSourceBuffer, trace, isStale);
   } catch (err) {
     console.error('[useIfcCache] Failed to decode federated cache entry:', err);
-    await deleteCached(cacheKey).catch((deleteErr) => console.warn('[useIfcCache] cache entry cleanup failed:', deleteErr));
+    await deleteCached(cacheKey, writeOfHit(cacheResult)).catch((deleteErr) => console.warn('[useIfcCache] cache entry cleanup failed:', deleteErr));
     return miss;
   }
   if (!hit || isStale()) return miss;

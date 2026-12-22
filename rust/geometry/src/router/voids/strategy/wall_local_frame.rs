@@ -11,7 +11,7 @@
 use super::super::flush::recess_face_tol;
 use super::super::frame_snap;
 use super::super::geom::{
-    bounds_are_the_box, is_axis_aligned_direction, mesh_to_frame,
+    bounds_are_the_box, bounds_can_replace_the_box, is_axis_aligned_direction, mesh_to_frame,
     project_aabb_in_frame, rotate_mesh_from_frame, wall_frame_from_depth,
 };
 use super::super::local_frame::{
@@ -294,11 +294,13 @@ fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector
         // (#1167); a second opening tilted differently *in plane* is NOT
         // axis-aligned here, so projecting its frame AABB would over-cut it
         // (#1259 review). Only a clean box whose full frame aligns with the
-        // wall frame may take the fast rectangular cut; everything else —
-        // brep/curved voids and frame-misaligned boxes alike — keeps its
-        // exact (un-rotated, centred) mesh for the subtract.
+        // wall frame, and whose bounds there are the box to a millimetre, may
+        // take the fast rectangular cut; everything else — brep/curved voids,
+        // frame-misaligned boxes and openings that lean or taper alike — keeps
+        // its exact (un-rotated, centred) mesh for the subtract.
+        let mesh_local = mesh_to_frame(cutter, axes, center);
         let frame_aligned = opening.frame().is_some_and(|frame| frame.is_axis_aligned_in(axes));
-        if frame_aligned {
+        if frame_aligned && bounds_can_replace_the_box(&mesh_local) {
             // Preserve THIS cutter's authored penetration axis. The new
             // #3977 selector also admits vertically extruded strips, whose
             // local depth is +Y rather than the wall normal (+Z). Extending
@@ -314,7 +316,6 @@ fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector
             };
             local_openings.push(CutterKind::Rectangular(lmn, lmx, rect_depth));
         } else {
-            let mesh_local = mesh_to_frame(cutter, axes, center);
             // Keep this cutter's true depth in the frame; fall back to the
             // wall normal (+Z) only when the opening carried no direction.
             let dir = frame_depth.unwrap_or(z);

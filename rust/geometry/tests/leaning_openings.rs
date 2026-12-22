@@ -33,28 +33,14 @@ enum Curve {
     Composite,
 }
 
-/// The wall with one opening through it. `outline` is in the wall's plane, x
-/// along the wall from its middle and z up. `yaw` turns the opening in plan
-/// about the centre of the wall, in radians.
-fn wall_with_opening(outline: Outline, curve: Curve, yaw: f64) -> String {
+/// The wall with openings through it, side by side in `outlines`. An outline is
+/// in the wall's plane, x along the wall from its middle and z up. `yaw` turns
+/// each opening in plan about the centre of the wall, `wall_yaw` the wall with
+/// its openings about the origin, both in radians.
+fn wall_with_openings(outlines: &[Outline], curve: Curve, yaw: f64, wall_yaw: f64) -> String {
     let [length, thickness, height] = WALL;
-    let point = |i: usize| format!("{:?},{:?}", outline[i].0, outline[i].1);
-    let ring = match curve {
-        Curve::Polyline => "#60=IFCPOLYLINE((#61,#62,#63,#64,#61));".to_string(),
-        Curve::Composite => (0..4)
-            .map(|i| {
-                format!(
-                    "#{line}=IFCPOLYLINE((#{from},#{to}));\n#{segment}=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#{line});\n",
-                    line = 70 + i,
-                    from = 61 + i,
-                    to = 61 + (i + 1) % 4,
-                    segment = 80 + i,
-                )
-            })
-            .collect::<String>()
-            + "#60=IFCCOMPOSITECURVE((#80,#81,#82,#83),.F.);",
-    };
-    let (sin, cos) = yaw.sin_cos();
+    let (sin, cos) = wall_yaw.sin_cos();
+    let openings: String = outlines.iter().enumerate().map(|(i, outline)| opening(outline, curve, yaw, 1000 * (i + 1))).collect();
     format!(
         r#"ISO-10303-21;
 HEADER;
@@ -72,7 +58,9 @@ DATA;
 #7=IFCDIRECTION((0.,0.,1.));
 #8=IFCDIRECTION((1.,0.,0.));
 #9=IFCDIRECTION((0.,-1.,0.));
-#10=IFCLOCALPLACEMENT($,#5);
+#10=IFCLOCALPLACEMENT($,#11);
+#11=IFCAXIS2PLACEMENT3D(#6,#7,#12);
+#12=IFCDIRECTION(({cos:?},{sin:?},0.));
 #20=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,{length:?},{thickness:?});
 #21=IFCAXIS2PLACEMENT2D(#22,$);
 #22=IFCCARTESIANPOINT(({middle_x:?},{middle_y:?}));
@@ -80,57 +68,94 @@ DATA;
 #24=IFCSHAPEREPRESENTATION(#4,'Body','SweptSolid',(#23));
 #25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));
 #100=IFCWALL('0000000000000000000002',$,'w',$,$,#10,#25,$,$);
-#30=IFCLOCALPLACEMENT(#10,#31);
-#31=IFCAXIS2PLACEMENT3D(#32,#7,#33);
-#32=IFCCARTESIANPOINT(({MIDDLE:?},{middle_y:?},0.));
-#33=IFCDIRECTION(({cos:?},{sin:?},0.));
-#61=IFCCARTESIANPOINT(({p0}));
-#62=IFCCARTESIANPOINT(({p1}));
-#63=IFCCARTESIANPOINT(({p2}));
-#64=IFCCARTESIANPOINT(({p3}));
-{ring}
-#65=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#60);
-#66=IFCEXTRUDEDAREASOLID(#65,#67,#7,1.);
-#67=IFCAXIS2PLACEMENT3D(#68,#9,#8);
-#68=IFCCARTESIANPOINT((0.,0.5,0.));
-#90=IFCSHAPEREPRESENTATION(#4,'Body','SweptSolid',(#66));
-#91=IFCPRODUCTDEFINITIONSHAPE($,$,(#90));
-#200=IFCOPENINGELEMENT('0000000000000000000003',$,'o',$,$,#30,#91,$,$);
-#300=IFCRELVOIDSELEMENT('0000000000000000000004',$,$,$,#100,#200);
-ENDSEC;
+{openings}ENDSEC;
 END-ISO-10303-21;
 "#,
         middle_x = length / 2.0,
         middle_y = thickness / 2.0,
-        p0 = point(0),
-        p1 = point(1),
-        p2 = point(2),
-        p3 = point(3),
     )
 }
 
-fn cut(outline: Outline, curve: Curve, yaw: f64) -> Mesh {
-    let content = wall_with_opening(outline, curve, yaw);
+/// The records of one opening, numbered from `base`.
+fn opening(outline: &Outline, curve: Curve, yaw: f64, base: usize) -> String {
+    let id = |n: usize| base + n;
+    let point = |i: usize| format!("#{}=IFCCARTESIANPOINT(({:?},{:?}));\n", id(61 + i), outline[i].0, outline[i].1);
+    let points: String = (0..4).map(point).collect();
+    let ring = match curve {
+        Curve::Polyline => {
+            format!("#{}=IFCPOLYLINE((#{},#{},#{},#{},#{}));", id(60), id(61), id(62), id(63), id(64), id(61))
+        }
+        Curve::Composite => (0..4)
+            .map(|i| {
+                format!(
+                    "#{line}=IFCPOLYLINE((#{from},#{to}));\n#{segment}=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#{line});\n",
+                    line = id(70 + i),
+                    from = id(61 + i),
+                    to = id(61 + (i + 1) % 4),
+                    segment = id(80 + i),
+                )
+            })
+            .collect::<String>()
+            + &format!("#{}=IFCCOMPOSITECURVE((#{},#{},#{},#{}),.F.);", id(60), id(80), id(81), id(82), id(83)),
+    };
+    let (sin, cos) = yaw.sin_cos();
+    format!(
+        "{points}{ring}
+#{place}=IFCLOCALPLACEMENT(#10,#{axes});
+#{axes}=IFCAXIS2PLACEMENT3D(#{at},#7,#{along});
+#{at}=IFCCARTESIANPOINT(({MIDDLE:?},{middle_y:?},0.));
+#{along}=IFCDIRECTION(({cos:?},{sin:?},0.));
+#{profile}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{ring_id});
+#{solid}=IFCEXTRUDEDAREASOLID(#{profile},#{position},#7,1.);
+#{position}=IFCAXIS2PLACEMENT3D(#{start},#9,#8);
+#{start}=IFCCARTESIANPOINT((0.,0.5,0.));
+#{body}=IFCSHAPEREPRESENTATION(#4,'Body','SweptSolid',(#{solid}));
+#{shape}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{body}));
+#{element}=IFCOPENINGELEMENT('{element:022}',$,'o',$,$,#{place},#{shape},$,$);
+#{voids}=IFCRELVOIDSELEMENT('{voids:022}',$,$,$,#100,#{element});
+",
+        middle_y = WALL[1] / 2.0,
+        place = id(30),
+        axes = id(31),
+        at = id(32),
+        along = id(33),
+        ring_id = id(60),
+        profile = id(65),
+        solid = id(66),
+        position = id(67),
+        start = id(68),
+        body = id(90),
+        shape = id(91),
+        element = id(200),
+        voids = id(300),
+    )
+}
+
+fn cut(outlines: &[Outline], curve: Curve, yaw: f64, wall_yaw: f64) -> Mesh {
+    let content = wall_with_openings(outlines, curve, yaw, wall_yaw);
     let voids = build_void_index_like_production(&content);
     process_host_like_production(&content, 100, &voids).expect("the wall meshes")
+}
+
+/// The area inside an outline.
+fn area(outline: &Outline) -> f64 {
+    let twice: f64 = (0..4)
+        .map(|i| {
+            let ((x0, z0), (x1, z1)) = (outline[i], outline[(i + 1) % 4]);
+            x0 * z1 - x1 * z0
+        })
+        .sum();
+    0.5 * twice.abs()
 }
 
 /// What the cut wall is off by: its volume in litres, and in millimetres the
 /// farthest an authored corner of the opening, on either face of the wall, lies
 /// from a vertex of the mesh.
 fn errors(outline: Outline, curve: Curve, yaw: f64) -> (f64, f64) {
-    let mesh = cut(outline, curve, yaw);
+    let mesh = cut(&[outline], curve, yaw, 0.0);
     let [length, thickness, height] = WALL;
-    let area = 0.5
-        * (0..4)
-            .map(|i| {
-                let ((x0, z0), (x1, z1)) = (outline[i], outline[(i + 1) % 4]);
-                x0 * z1 - x1 * z0
-            })
-            .sum::<f64>()
-            .abs();
     // Turned in plan, the opening crosses the wall as a parallelogram.
-    let expected = length * thickness * height - area * thickness / yaw.cos();
+    let expected = length * thickness * height - area(&outline) * thickness / yaw.cos();
     let farthest = outline
         .iter()
         .flat_map(|&(x, z)| [-0.5, 0.5].map(|side| (x, z, side * thickness)))
@@ -188,6 +213,32 @@ fn an_opening_turned_against_its_wall_is_cut_as_drawn() {
         }
     }
     assert!(wrong.is_empty(), "not cut as drawn:\n{}", wrong.join("\n"));
+}
+
+/// A wall turned in plan is cut in its own frame, where its openings are
+/// classified again. Two that touch were cut as the upright boxes around them:
+/// 1220.4 litres instead of 1200.
+#[test]
+fn openings_that_lean_in_a_turned_wall_are_cut_as_drawn() {
+    let [length, thickness, height] = WALL;
+    let mut wrong = Vec::new();
+    for curve in [Curve::Polyline, Curve::Composite] {
+        for sill in [0.0, 0.5] {
+            for shift in [0.003, 0.018, 0.034] {
+                let door = outline(1.0, sill, shift, shift);
+                let beside = |by: f64| door.map(|(x, z)| (x + by, z));
+                for outlines in [vec![door], vec![beside(-0.5), beside(0.5)]] {
+                    let mesh = cut(&outlines, curve, 0.0, 30.0_f64.to_radians());
+                    let expected = length * thickness * height - outlines.iter().map(area).sum::<f64>() * thickness;
+                    let litres = (mesh_volume(&mesh) - expected) * 1.0e3;
+                    if litres.abs() > 0.1 {
+                        wrong.push(format!("{curve:?}, sill {sill}, {} leaning by {shift} m: {litres:+.2} litres", outlines.len()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 24 walls are not cut as drawn:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// Below the limit the box is still cut, and stays within it.

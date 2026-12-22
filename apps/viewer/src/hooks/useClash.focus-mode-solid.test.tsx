@@ -46,6 +46,7 @@ import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoo
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { clashElementCache } from '@/lib/clash/element-cache';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { useLevelDisplayEffect } from './useLevelDisplayEffect.js';
 import { useClash } from './useClash.js';
 
@@ -467,6 +468,34 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         await act(async () => { api!.clearHighlight(); });
         assert.equal(useViewerStore.getState().levelDisplayMode, mode, 'the level display survives the focus');
         assert.deepEqual(pairHeights(clash), [lifted + 0.25, lifted + 1.25]);
+      } finally {
+        await act(async () => lift.unmount());
+      }
+    });
+  }
+
+  // After a main-thread run, with the storeys half a metre apart since: the copies from detection stand in, for both walls.
+  for (const [what, lose] of [
+    ['the mesh of one element is gone', (clash: Clash) => useViewerStore.getState().pruneGeometryMeshes(new Set([clash.b.ref]))],
+    ['the CPU geometry of the pair was released', (clash: Clash) => releaseCpuMeshBuffers(
+      useViewerStore.getState().models.get('A')!.geometryResult!.meshes.filter((m) => pairOf(clash).includes(m.expressId)))],
+  ] as const) {
+    it(`cuts the solid from two shapes at the same height when ${what}`, async (t) => {
+      if (!ensureWasm(t)) return;
+      const clash = await seed({ body: STOREY_BODY, origin: [0, 0.25, 0] });
+      const lift = createRoot(document.createElement('div'));
+      try {
+        await act(async () => { lift.render(<StoreyLift />); });
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 3.5 }); });
+        assert.deepEqual(pairHeights(clash), [0.75, 1.75], 'setup: the pair is lifted by half a metre');
+        await act(async () => { lose(clash); });
+        const left = useViewerStore.getState().models.get('A')!.geometryResult!.meshes
+          .filter((m) => pairOf(clash).includes(m.expressId) && m.positions.length > 0);
+        assert.ok(left.length < 2, 'setup: the pair can no longer be read as shown');
+        const { before, after } = await focus(clash, 'highlight');
+        assert.ok(Math.abs(after.clashSolidVolumeM3! - 0.5) < 1e-6, `the whole overlap, not ${after.clashSolidVolumeM3} m³`);
+        assert.deepEqual(heights(after.clashSolidMesh!.positions), [0.25, 1.25], 'the solid is where detection found the pair');
+        assert.deepEqual(heights(before.clashContactLines!.vertices), [0.25, 1.25], 'and so are the contact lines');
       } finally {
         await act(async () => lift.unmount());
       }

@@ -15,7 +15,7 @@ import { paintClashOverLens } from '@/lib/clash/clash-overlay-paint';
 import { focusClashGroup } from '@/lib/clash/group-focus';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
-import { resolveClashElementOnDemand } from '@/lib/clash/clash-focus-resolve';
+import { resolveClashElementOnDemand, type ResolvedFocusGeometry } from '@/lib/clash/clash-focus-resolve';
 interface SelectionRef {
   modelId: string;
   expressId: number;
@@ -91,10 +91,14 @@ export function createClashFocus(options: {
     let contactDrawn = false;
     // The pair as shown now comes first: the copies a main-thread run keeps stay
     // where detection found them when the storeys are exploded or stacked since.
-    const shapeOf = (ref: ClashElementRef) =>
-      resolveClashElementOnDemand(ref) ?? elementsByIdentity.current.get(elementIdentity(ref));
-    const elA = a && shapeOf(clash.a);
-    const elB = b && shapeOf(clash.b);
+    // Both shapes come from one source, or they could sit at different heights;
+    // a mesh whose CPU buffers were released reads as empty and does not count.
+    const pairFrom = (read: (ref: ClashElementRef) => ResolvedFocusGeometry | null | undefined) => {
+      const pair = [a && read(clash.a), b && read(clash.b)] as const;
+      return pair.every((shape) => shape?.positions.length && shape.indices.length) ? pair : null;
+    };
+    const [elA, elB] = pairFrom(resolveClashElementOnDemand)
+      ?? pairFrom((ref) => elementsByIdentity.current.get(elementIdentity(ref))) ?? [];
     if (elA && elB) {
       try {
         const clusters = contactClusters(

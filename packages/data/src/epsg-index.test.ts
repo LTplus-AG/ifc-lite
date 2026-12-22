@@ -52,4 +52,25 @@ describe('EPSG index', () => {
     const [first] = await searchEpsgIndex(query);
     expect(first?.code).toBe('2056');
   });
+
+  it.each([
+    ['Switzerland', '2056'],
+    ['netherlands', '28992'],
+    ['France', '2154'],
+    ['Austria', '3416'],
+    ['New Zealand', '2193'],
+  ])('lists a projected system for the whole of %s among the first', async (country, code) => {
+    const results = await searchEpsgIndex(country, { limit: 5 });
+    expect(results.map(result => result.code)).toContain(code);
+  });
+
+  it.each(['united kingdom', 'United States'])('lists only systems of the country first for "%s"', async country => {
+    const results = await searchEpsgIndex(country, { limit: 10 });
+    expect(results.filter(result => !/^(UK|USA)\b/.test(result.area))).toEqual([]);
+  });
+
+  it('does not take a county for a country', async () => {
+    const [first] = await searchEpsgIndex('switzerland');
+    expect(first?.area).toContain('Liechtenstein and Switzerland');
+  });
 });

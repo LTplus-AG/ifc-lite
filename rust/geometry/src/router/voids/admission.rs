@@ -175,11 +175,12 @@ pub(super) fn cut_retains_triangles(tri_before: usize, cut: &Mesh) -> bool {
 pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, max_removed: f64) -> bool {
     // Removed volume = host solid before − after. A cut that removed MORE than the
     // caller's upper bound is an over-cut → reject (defer). Both readings are summed
-    // about the host's one reference point (#4632). The kernel orients its output
-    // outward whatever the host's winding, so compare magnitudes: an inward-wound
-    // host read negative and made every over-cut look like a negative removal.
+    // about the host's one reference point (#4632). The kernel turns the host outward
+    // before it cuts, so take the host's magnitude: an inward-wound host read negative
+    // and made every over-cut look like a negative removal. The cut keeps its sign: a
+    // host of mixed winding can lose so much that the rest reads negative.
     let reference = volume_reference(result);
-    let removed = signed_volume_about(result, &reference).abs() - signed_volume_about(&cut, &reference).abs();
+    let removed = signed_volume_about(result, &reference).abs() - signed_volume_about(&cut, &reference);
     if cut_retains_triangles(result.triangle_count(), &cut) && removed <= max_removed {
         *result = cut;
         true

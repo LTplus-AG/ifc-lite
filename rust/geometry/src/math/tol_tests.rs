@@ -41,6 +41,7 @@ fn values_are_the_shipped_literals() {
         ("EDGE_SEGMENT_ANGLE", EDGE_SEGMENT_ANGLE, std::f64::consts::TAU / 30.0),
         ("PARAM_END_MARGIN", PARAM_END_MARGIN, 1e-6),
         ("BASIS_EPS", BASIS_EPS, 1e-10),
+        ("WEIGHT_CANCEL_ULPS", WEIGHT_CANCEL_ULPS, 16.0),
         ("KNOT_MERGE_EPS", KNOT_MERGE_EPS, 1e-10),
         ("ANGLE_EPS", ANGLE_EPS, 1e-6),
         ("ARC_COINCIDENT_REL", ARC_COINCIDENT_REL, 1e-6),

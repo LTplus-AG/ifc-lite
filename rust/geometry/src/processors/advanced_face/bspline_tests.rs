@@ -41,7 +41,7 @@ fn dense_surface(
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
+    let (mut weight_sum, mut weight_size) = (0.0, 0.0f64);
 
     // Table built once per axis per (u, v) sample, not once per (i, j)
     // (#4901). `n_v` is the longest row, not the first, so a ragged grid
@@ -67,12 +67,14 @@ fn dense_surface(
                 result.y += weighted_basis * cp.y;
                 result.z += weighted_basis * cp.z;
                 weight_sum += weighted_basis;
+                weight_size += weighted_basis.abs();
             }
         }
     }
 
-    // Rational normalization: divide by sum of weighted basis functions
-    if weights.is_some() && weight_sum.abs() > 1e-10 {
+    // Rational normalization: divide by the sum of weighted basis functions,
+    // unless it is only the rounding of weights that cancel (#14225).
+    if weights.is_some() && weight_sum.abs() > 16.0 * f64::EPSILON * weight_size {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
@@ -536,4 +538,40 @@ fn weights_scale_by_one_exact_factor_only_when_extreme_14225() {
     assert_eq!(scaled(&[&[f64::MAX, least, f64::from_bits(1)]]), [[f64::MAX / top, 1e-280, 1e-280]]);
     let subnormal = scaled(&[&[f64::from_bits(1), f64::from_bits(4)]]);
     assert_eq!(subnormal[0][1] / subnormal[0][0], 4.0);
+}
+
+/// Weights of both signs that cancel leave rounding, not a denominator: the
+/// point stays the undivided sum instead of landing 1e15 away (#14225).
+#[test]
+fn cancelling_weights_do_not_divide_by_rounding_14225() {
+    let row = [Point3::new(1.0, 2.0, 3.0), Point3::new(2.0, 5.0, 3.0), Point3::new(4.0, 5.0, 3.0)];
+    // 0.1 + 0.2 - 0.3 is 5.6e-17.
+    let basis = [(0, 0.1), (1, 0.2), (2, 0.3)];
+    let got = evaluate_bspline_surface(&[(0, 1.0)], &basis, &[row.to_vec()], Some(&[vec![1.0, 1.0, -1.0]]));
+    assert!((got - Point3::new(-0.7, -0.3, 0.0)).norm() < 1e-12, "surface {got:?}");
+    // 0.7 * -3 + 0.3 * 7 is 4.4e-16.
+    let got = evaluate_bspline_curve(0.3, 1, &row[..2], Some(&[-3.0, 7.0]), &[0.0, 0.0, 1.0, 1.0]);
+    assert!((got - Point3::new(2.1, 6.3, 0.0)).norm() < 1e-12, "curve {got:?}");
+    // A sum well clear of its rounding still divides, whatever its sign.
+    let got = evaluate_bspline_surface(&[(0, 1.0)], &basis, &[row.to_vec()], Some(&[vec![-1.0; 3]]));
+    let want = (row[0].coords * 0.1 + row[1].coords * 0.2 + row[2].coords * 0.3) / 0.6;
+    assert!((got.coords - want).norm() < 1e-12, "negative weights {got:?}");
+}
+
+/// Small positive weights are a real denominator at any size (#14225).
+#[test]
+fn tiny_positive_weights_give_the_unweighted_point_14225() {
+    let cps = grid(4, 5);
+    let (ku, kv) = (clamped_knots(4, 2), clamped_knots(5, 2));
+    for w in [1e-12, 1e-100] {
+        for t in [0.0, 0.3, 1.0, 1.7] {
+            let (bu, bv) = (surface_basis(2, t, &ku, 4), surface_basis(2, t, &kv, 5));
+            let got = evaluate_bspline_surface(&bu, &bv, &cps, Some(&vec![vec![w; 5]; 4]));
+            let want = evaluate_bspline_surface(&bu, &bv, &cps, None);
+            assert!((got - want).norm() < 1e-12, "surface, weight {w:e} at {t}: {got:?} is not {want:?}");
+            let got = evaluate_bspline_curve(t, 2, &cps[1], Some(&[w; 5]), &kv);
+            let want = evaluate_bspline_curve(t, 2, &cps[1], None, &kv);
+            assert!((got - want).norm() < 1e-12, "curve, weight {w:e} at {t}: {got:?} is not {want:?}");
+        }
+    }
 }

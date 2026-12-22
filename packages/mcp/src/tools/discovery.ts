@@ -26,6 +26,7 @@ import { fmtInt, resolveModel, okResult } from './util.js';
 import { basename } from 'node:path';
 import { openOciModel, parseModelReference } from '@ifc-lite/oci/node-model';
 import { deriveModelId, loadIfcModel, loadIfcModelFromBytes } from '../loader.js';
+import { rejectHiddenLoad } from '../loaded-model-guard.js';
 import { resolveSafePath } from '../safe-path.js';
 import { modelAllowed, scopeAllows, type AuthScope } from '../auth/scope.js';
 import type { ToolContext } from '../context.js';
@@ -158,8 +159,9 @@ export const modelLoad: Tool = {
           assertModelLoadAccess(id, ctx, oci);
           model = await loadIfcModel(label, { modelId: id, allowedPaths: [label] });
         }
-        // The scope, pending edits or cancellation can change during the parse.
+        // The scope, pending edits or cancellation can change during any wait: the last check is right before `add`.
         try {
+          await rejectHiddenLoad(model, ctx, `'${String(source)}'`);
           assertModelLoadAccess(model.id, ctx, oci);
         } catch (refused) {
           try {

@@ -59,8 +59,8 @@ impl Sample {
     /// As the reader sends it: the nodes of the occurrence, without its record and its geometry.
     fn evaluate(&mut self, file: &mut IfcxParamFile, path: &str) -> Outcome {
         let occurrence = self.node(path).clone();
-        let ty = occurrence["inherits"].as_object().unwrap().values();
-        let ty = ty.last().unwrap().as_str().unwrap().to_string();
+        let mut ty = occurrence["inherits"].as_object().unwrap().values();
+        let ty = ty.next_back().unwrap().as_str().unwrap().to_string();
         let ty_node = self.node(&ty).clone();
         let digest = ty_node["attributes"]["ifcxparam::ref"]["digest"].clone();
         let mut own = occurrence["attributes"].clone();

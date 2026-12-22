@@ -187,8 +187,8 @@ impl ClippingProcessor {
         self.failures.borrow().len()
     }
 
-    /// Discard the failures of a cut replaced by a certified same-host retry.
-    #[cfg(feature = "csg_manifold_gate")]
+    /// Discard the failures of a cut replaced by a certified same-host retry, or
+    /// of a speculative cut whose result was not kept.
     pub(crate) fn truncate_failures(&self, checkpoint: usize) {
         self.failures.borrow_mut().truncate(checkpoint);
     }

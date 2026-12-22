@@ -1,0 +1,11 @@
+--- a/apps/server/src/context/elevation.rs
++++ b/apps/server/src/context/elevation.rs
+@@ -119,7 +119,7 @@
+ }
+ 
+ fn validate_response(status: StatusCode, headers: &axum::http::HeaderMap, range: &ElevationRange, pin: &SourcePin) -> Result<(), RelayError> {
+-    if status == StatusCode::PRECONDITION_FAILED {
++    if status == StatusCode::PRECONDITION_FAILED || headers.get(header::ETAG).and_then(|v| v.to_str().ok()) != Some(pin.etag.as_str()) {
+         return Err((StatusCode::BAD_GATEWAY, "Pinned elevation source changed"));
+     }
+     let expected_range = format!("bytes {}-{}/{}", range.start, range.end, pin.byte_length);

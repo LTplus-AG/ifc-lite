@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Geodetic trust badge surfaces the assessed tier instead of hardcoding survey-verified.",
+  "key": "apps/viewer/src/components/viewer/properties/GeodeticTrustBadge.tsx",
+  "mutation": "tests/evidence/context-geodetic-trust-badge/behaviour.oracle.patch",
+  "test": "apps/viewer/src/components/viewer/properties/GeodeticTrustBadge.test.tsx"
+}

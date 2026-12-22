@@ -15,8 +15,8 @@
 
 use super::{
     buckets::{self, BucketKey, Buckets},
-    conform::{PlanBucket, PlanRegion},
-    plane_merge, ConsolidationUse, Mesh,
+    conform::{close_needle_gaps, Needle, PlanBucket, PlanRegion},
+    plane_merge, ConsolidationOutcome, ConsolidationUse, Mesh,
 };
 use crate::csg::ClippingProcessor;
 use rustc_hash::FxHashSet;
@@ -82,6 +82,32 @@ type ResultKey = (u64, ConsolidationUse, (bool, bool, bool));
 pub(super) struct SubResults {
     results: Vec<(ResultKey, Mesh)>,
     shared: Option<SharedState>,
+    /// The needles every consolidation of this input left out of a torn result.
+    pub(super) dropped: Vec<Needle>,
+}
+
+impl ClippingProcessor {
+    /// One consolidation with those it runs on its own input, then the needles
+    /// they dropped put back where the adopted mesh has a gap for them. Last on
+    /// purpose: every comparison above sees the meshes it was measured on, so
+    /// this adds triangles to the established result and picks no other one.
+    pub(super) fn consolidate_closing_gaps(
+        mesh: Mesh,
+        length_unit_scale: f64,
+        preserve_supported: bool,
+        preserve_folds: bool,
+        usage: ConsolidationUse,
+        preserve_connected: bool,
+        prism_host: Option<&Mesh>,
+    ) -> ConsolidationOutcome {
+        let mut subs = SubResults::default();
+        let mut outcome = Self::consolidate_with_outcome(
+            mesh, length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
+            prism_host, &mut subs,
+        );
+        close_needle_gaps(&mut outcome.mesh, &subs.dropped);
+        outcome
+    }
 }
 
 impl SubResults {

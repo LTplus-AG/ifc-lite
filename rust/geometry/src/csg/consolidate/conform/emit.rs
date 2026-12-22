@@ -7,7 +7,7 @@
 //!
 //! Split out of `conform.rs` to keep it under the module-size ratchet.
 
-use super::PlanBucket;
+use super::{needle_gaps::Needle, PlanBucket};
 use crate::csg::consolidate::{emit_triangle, tri_is_needle};
 use crate::mesh::Mesh;
 use nalgebra::{Point3, Vector3};
@@ -115,9 +115,9 @@ fn lift((origin, u_axis, v_axis, _): Basis, all_2d: &[nalgebra::Point2<f64>]) ->
     all_2d.iter().map(|p| origin + u_axis * p.x + v_axis * p.y).collect()
 }
 
-/// The needles [`emit_region`] dropped from the unconformed regions of `plans`,
+/// The needles [`emit_region`] leaves out of the unconformed regions of `plans`,
 /// each with its face normal, in emission order.
-pub(super) fn dropped_needles(plans: &[PlanBucket]) -> Vec<([Point3<f64>; 3], Vector3<f64>)> {
+pub(in crate::csg::consolidate) fn dropped_needles(plans: &[PlanBucket]) -> Vec<Needle> {
     let mut dropped = Vec::new();
     for plan in plans {
         let basis = (plan.origin, plan.u_axis, plan.v_axis, plan.normal);
@@ -127,11 +127,8 @@ pub(super) fn dropped_needles(plans: &[PlanBucket]) -> Vec<([Point3<f64>; 3], Ve
             let mut edge_uses = None;
             for tri in indices.chunks_exact(3) {
                 let v = [points[tri[0]], points[tri[1]], points[tri[2]]];
-                if tri_is_needle(&v) {
-                    let uses = edge_uses.get_or_insert_with(|| count_edge_uses(indices));
-                    if !shortest_edge_is_interior(tri, &v, uses) {
-                        dropped.push((v, plan.normal));
-                    }
+                if is_dropped(tri, &v, indices, &mut edge_uses) {
+                    dropped.push((v, plan.normal));
                 }
             }
         }
@@ -154,26 +151,11 @@ fn emit_region(
     for vp in &verts_3d {
         output.add_vertex(*vp, normal);
     }
-    // Built on the first needle only: most regions have none.
-    let mut edge_uses: Option<FxHashMap<(usize, usize), u8>> = None;
+    let mut edge_uses = None;
     for tri in indices.chunks_exact(3) {
-        // Needle backstop: drop any residual sub-weld degenerate sliver
-        // ([`tri_is_needle`], the same scale-relative power-of-two rule as the
-        // single-triangle path; its doc carries the no-gap argument and the
-        // long-span faces the rule also drops).
-        //
-        // That argument needs the needle's short edge to lie on a ring, where
-        // the two near-duplicate rim vertices sit. A short edge interior to the
-        // region joins two separate stretches of boundary, each kept by its own
-        // neighbour: two opening corners 150 um apart on a 40 m wall face
-        // (#8156). Dropping the needles across that neck leaves a hole in the
-        // face that only a weld wider than the neck closes, so they are kept.
         let v = [verts_3d[tri[0]], verts_3d[tri[1]], verts_3d[tri[2]]];
-        if tri_is_needle(&v) {
-            let uses = edge_uses.get_or_insert_with(|| count_edge_uses(indices));
-            if !shortest_edge_is_interior(tri, &v, uses) {
-                continue;
-            }
+        if is_dropped(tri, &v, indices, &mut edge_uses) {
+            continue;
         }
         output.add_triangle(
             base + tri[0] as u32,
@@ -181,6 +163,30 @@ fn emit_region(
             base + tri[2] as u32,
         );
     }
+}
+
+/// Needle backstop: drop any residual sub-weld degenerate sliver
+/// ([`tri_is_needle`], the same scale-relative power-of-two rule as the
+/// single-triangle path; its doc carries the no-gap argument and the
+/// long-span faces the rule also drops).
+///
+/// That argument needs the needle's short edge to lie on a ring, where
+/// the two near-duplicate rim vertices sit. A short edge interior to the
+/// region joins two separate stretches of boundary, each kept by its own
+/// neighbour: two opening corners 150 um apart on a 40 m wall face
+/// (#8156). Dropping the needles across that neck leaves a hole in the
+/// face that only a weld wider than the neck closes, so they are kept.
+///
+/// `edge_uses` is built on a region's first needle only: most have none.
+#[inline]
+fn is_dropped(
+    tri: &[usize],
+    v: &[Point3<f64>; 3],
+    indices: &[usize],
+    edge_uses: &mut Option<FxHashMap<(usize, usize), u8>>,
+) -> bool {
+    tri_is_needle(v)
+        && !shortest_edge_is_interior(tri, v, edge_uses.get_or_insert_with(|| count_edge_uses(indices)))
 }
 
 fn edge_key(a: usize, b: usize) -> (usize, usize) {

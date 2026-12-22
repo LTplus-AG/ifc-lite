@@ -11,75 +11,101 @@
 //! the cut face keeps both of its ends, and dropping the needle leaves a gap
 //! 0.45 mm wide and 4.45 m long in the flange.
 //!
-//! No width tells the two apart (see `tri_is_needle`), but the emitted mesh does:
-//! a needle belongs to the surface when each of its edges finds an open twin.
-//! It lies in the plane of its own region, so putting it back never adds a flap.
+//! No width tells the two apart (see `tri_is_needle`), but the finished mesh does:
+//! the gap is there when each edge of the needle is open, and three open edges in
+//! a ring have one triangle that closes them. That triangle comes from the cut
+//! face's own triangulation, so it covers no opening.
+//!
+//! Not covered: a needle that is alone on its plane (`emit_triangle` drops it,
+//! which is what removes the #1007 flap), a neighbour that splits one of the long
+//! edges, and rim vertices the ring weld already merged.
 
-use super::{emit::dropped_needles, PlanBucket};
+use crate::csg::consolidate::supported_cells;
 use crate::mesh::Mesh;
+use crate::mesh_check::{Degenerate, EdgeLedger, Key3, VertexKey};
 use nalgebra::{Point3, Vector3};
-use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
-type Needle = ([Point3<f64>; 3], Vector3<f64>);
-
-pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, plans: &[PlanBucket]) {
-    let dropped = dropped_needles(plans);
-    if !dropped.is_empty() {
-        put_back(output, &dropped);
-    }
-}
+/// A dropped triangle and the normal of its face.
+pub(in crate::csg::consolidate) type Needle = ([Point3<f64>; 3], Vector3<f64>);
 
 /// Append the needles of `dropped` whose every edge is then used exactly once each
-/// way, in `output` or among themselves. Every other needle stays out, so this
-/// closes edges and never adds a third triangle to one.
-fn put_back(output: &mut Mesh, dropped: &[Needle]) {
+/// way, by `output` or by another needle that goes back. Every other needle stays
+/// out, so this closes edges and never puts a third triangle on one.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped: &[Needle]) {
+    if dropped.is_empty() {
+        return;
+    }
     let corners = Corners::new(dropped);
-    // Uses of each edge between two needle corners, one count per direction.
-    let mut uses: FxHashMap<(usize, usize), [i32; 2]> = FxHashMap::default();
-    let mut count = |ids: [Option<usize>; 3], change: i32| {
-        let mut paired = true;
-        for (a, b) in [(ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])] {
-            let (Some(a), Some(b)) = (a, b) else {
-                paired = false;
-                continue;
-            };
-            let edge = uses.entry((a.min(b), a.max(b))).or_default();
-            edge[usize::from(a > b)] += change;
-            paired &= a != b && *edge == [1, 1];
+    // Two consolidations of one input can drop the same needle: take it once. A
+    // needle whose corners meet within reach is a double point, not a gap.
+    let mut seen = FxHashSet::default();
+    let mut needles: Vec<([u32; 3], &Needle)> = Vec::new();
+    for needle in dropped {
+        let [Some(a), Some(b), Some(c)] = needle.0.map(|p| corners.find(single(&p))) else { continue };
+        let ids = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
+        if a != b && b != c && c != a && seen.insert(ids) {
+            needles.push((ids, needle));
         }
-        paired
-    };
+    }
+    // The triangles that can have an edge between two of the corners. A vertex on
+    // no corner gets an id past them, which no needle edge asks for.
+    let mut nearby: Vec<u32> = Vec::new();
     for t in output.indices.chunks_exact(3) {
         let ids = [t[0], t[1], t[2]].map(|i| {
-            let i = i as usize * 3;
-            corners.find([output.positions[i], output.positions[i + 1], output.positions[i + 2]])
+            let at = i as usize * 3;
+            corners
+                .find([output.positions[at], output.positions[at + 1], output.positions[at + 2]])
+                .unwrap_or(corners.points.len() as u32 + i)
         });
-        count(ids, 1);
+        if ids.iter().filter(|&&id| (id as usize) < corners.points.len()).count() > 1 {
+            nearby.extend(ids);
+        }
     }
-    let ids: Vec<_> = dropped.iter().map(|(v, _)| v.map(|p| corners.find(single(&p)))).collect();
-    let mut kept = vec![true; dropped.len()];
-    for &needle in &ids {
-        count(needle, 1);
-    }
-    // Taking one out can open the edge it shared with another, so repeat.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (needle, kept) in ids.iter().zip(&mut kept) {
-            if *kept && !count(*needle, 0) {
-                count(*needle, -1);
-                *kept = false;
-                changed = true;
+    let edges_with = |needles: &[([u32; 3], &Needle)]| {
+        let mut soup = nearby.clone();
+        soup.extend(needles.iter().flat_map(|(ids, _)| ids));
+        EdgeLedger::build_raw(&[], &soup, VertexKey::Index, Degenerate::SkipTriangle)
+    };
+    // First without the needles that would leave an edge open, so none of them
+    // stands in the way of a good one; then without any that crowds an edge.
+    // Each round drops all it finds at once: the order of `dropped` is no input.
+    let rules: [fn((u32, u32)) -> bool; 2] = [|(_, back)| back > 0, |uses| uses == (1, 1)];
+    for fits in rules {
+        loop {
+            let (edges, before) = (edges_with(&needles), needles.len());
+            needles.retain(|(ids, _)| sides(ids).iter().all(|&(a, b)| fits(edges.directed_uses(a, b))));
+            if needles.len() == before {
+                break;
             }
         }
     }
-    for ((v, normal), _) in dropped.iter().zip(&kept).filter(|&(_, &kept)| kept) {
-        let base = output.vertex_count() as u32;
-        for p in v {
-            output.add_vertex(*p, *normal);
-        }
-        output.add_triangle(base, base + 1, base + 2);
+    // Needles that only close each other are a loose sheet, not a gap in the mesh.
+    let edges = edges_with(&[]);
+    let mut held: FxHashSet<(Key3, Key3)> = FxHashSet::default();
+    let mut found = true;
+    while found {
+        found = false;
+        needles.retain(|&(ids, (v, normal))| {
+            let joined = sides(&ids)
+                .iter()
+                .any(|&(a, b)| edges.directed_uses(b, a).0 > 0 || held.contains(&(b, a)));
+            if joined {
+                held.extend(sides(&ids));
+                supported_cells::append(output, v, normal);
+                output.plane_tags = None; // one per triangle
+                found = true;
+            }
+            !joined
+        });
     }
+}
+
+/// The directed edges of a triangle as ledger keys.
+fn sides(ids: &[u32; 3]) -> [(Key3, Key3); 3] {
+    let [a, b, c] = ids.map(|i| [i64::from(i), 0, 0]);
+    [(a, b), (b, c), (c, a)]
 }
 
 fn single(p: &Point3<f64>) -> [f32; 3] {
@@ -90,6 +116,7 @@ fn single(p: &Point3<f64>) -> [f32; 3] {
 /// so it can differ by a few f32 steps between them.
 struct Corners {
     points: Vec<[f32; 3]>,
+    /// 2^-21 of the largest coordinate, which is 4 to 8 of its f32 steps.
     reach: f32,
 }
 
@@ -102,11 +129,12 @@ impl Corners {
     }
 
     /// The first corner within reach of `p` along every axis.
-    fn find(&self, p: [f32; 3]) -> Option<usize> {
+    fn find(&self, p: [f32; 3]) -> Option<u32> {
         let first = self.points.partition_point(|q| q[0] < p[0] - self.reach);
         (first..self.points.len())
             .take_while(|&i| self.points[i][0] <= p[0] + self.reach)
             .find(|&i| (0..3).all(|k| (self.points[i][k] - p[k]).abs() <= self.reach))
+            .map(|i| i as u32)
     }
 }
 

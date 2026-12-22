@@ -94,6 +94,9 @@ export function undoRecordedMutationOperations(
         consumed.add(record);
         reverted += record.written.length;
       } else {
+        // Rows the dispatcher itself writes (deleting a created entity journals
+        // a DELETE_ENTITY) are not history; hidden selector rows are.
+        const prior = access.capture().mutationHistory.slice();
         const result: unknown = revertRaw(draft, last);
         if (result !== null && (typeof result === 'object' || typeof result === 'function')
           && 'then' in result && typeof result.then === 'function') {
@@ -102,7 +105,7 @@ export function undoRecordedMutationOperations(
         }
         const state = access.capture();
         // An undone selector still occupies its original undo checkpoint.
-        state.mutationHistory = state.mutationHistory.filter(row => row.id !== last.id);
+        state.mutationHistory = prior.filter(row => row.id !== last.id);
         access.publish(state);
         reverted++;
       }

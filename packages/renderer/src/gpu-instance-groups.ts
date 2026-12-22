@@ -7,11 +7,11 @@
  * GPU: draw groups (templates with byte-identical geometry share one indirect
  * draw) and the override colour palette the occurrence state indexes.
  *
- * Draw groups (hash, then a full compare of positions, normals and indices)
+ * Draw groups (sampled hash, then a full compare of positions, normals and indices)
  * make the same window from forty worker batches one draw instead of forty,
  * raising effective instancing across batch calls without touching Rust.
  */
-import { hashGeometry } from './mesh-geometry-hash.js';
+import { hashGeometry, sampleGeometryHash } from './mesh-geometry-hash.js';
 import { POOL_PALETTE_MAX } from './gpu-instance-cull.js';
 import type { InstancedRteDeltaStream } from './instanced-rte.js';
 
@@ -25,11 +25,9 @@ export interface PoolGeometry {
 }
 
 export interface PoolGroup {
-  /** Second geometry hash and float count: the identity test once `released`. */
-  hash2: number;
+  /** Both full geometry hashes, taken when the members' CPU arrays are dropped (`DrawGroups.releaseCpu`): with `floats`, the identity test from then on. */
+  hashes: [number, number] | null;
   floats: number;
-  /** The members' CPU arrays were dropped with the scene's geometry (`DrawGroups.releaseCpu`). */
-  released: boolean;
   /** Template slots sharing this geometry; every member holds the group's one base mesh (`join`). */
   members: { slot: number; vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; positions: Float32Array; normals: Float32Array; indices: Uint32Array; count: number }[];
   indexCount: number;
@@ -93,21 +91,22 @@ export class DrawGroups {
 
   /** Add template `slot` (`count` occurrences) to the group of identical geometry, creating it if new; returns the group. */
   join(slot: number, geometry: PoolGeometry, count: number): number {
-    const [hash, hash2] = hashGeometry(geometry.positions, geometry.normals, geometry.indices);
+    const hash = sampleGeometryHash(geometry.positions, geometry.normals, geometry.indices);
+    let full: [number, number] | undefined;
     let group = -1;
     for (const g of this.byHash.get(hash) ?? []) {
       const candidate = this.groups[g]!;
       const ref = candidate.members.find((m) => m.positions.length > 0);
       if (candidate.indexCount !== geometry.indexCount || candidate.floats !== geometry.positions.length) continue;
       if (ref ? sameArray(ref.indices, geometry.indices) && sameArray(ref.positions, geometry.positions) && sameArray(ref.normals, geometry.normals)
-        : candidate.released && candidate.hash2 === hash2 && candidate.members.length > 0) {
+        : candidate.members.length > 0 && candidate.hashes && sameArray(candidate.hashes, full ??= hashGeometry(geometry.positions, geometry.normals, geometry.indices))) {
         group = g;
         break;
       }
     }
     if (group < 0) {
       group = this.groups.length;
-      this.groups.push({ hash2, floats: geometry.positions.length, released: false, members: [], indexCount: geometry.indexCount, base: 0, capacity: 0 });
+      this.groups.push({ hashes: null, floats: geometry.positions.length, members: [], indexCount: geometry.indexCount, base: 0, capacity: 0 });
       this.memberIndex.push(new Map());
       const list = this.byHash.get(hash);
       if (list) list.push(group); else this.byHash.set(hash, [group]);
@@ -126,7 +125,11 @@ export class DrawGroups {
   /** Drop every member's CPU geometry (the scene released its own); GPU buffers and grouping stay. */
   releaseCpu(): void {
     const none = { positions: new Float32Array(), normals: new Float32Array(), indices: new Uint32Array() };
-    for (const g of this.groups) { g.released = true; for (const m of g.members) Object.assign(m, none); }
+    for (const g of this.groups) {
+      const known = g.members.find((m) => m.positions.length > 0);
+      if (known) g.hashes = hashGeometry(known.positions, known.normals, known.indices);
+      for (const m of g.members) Object.assign(m, none);
+    }
   }
 
   /** Drop `slot` from `group`; true when no member is left (the shared base mesh is then free to destroy). */

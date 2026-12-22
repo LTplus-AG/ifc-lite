@@ -290,6 +290,7 @@ export class ModelTranslations {
     const delta = this.get(modelIndex), yaw = this.getYaw(modelIndex), count = data.byteLength / stride;
     const view = new DataView(data);
     let entry = this.instances.get(data);
+    if (!entry && !yaw && delta.every((value) => value === 0)) return false; // never-moved records are their own baseline: copy them once one moves
     if (!entry) {
       const base = new Float64Array(count * 12), written = new Float32Array(count * 12);
       for (let i = 0; i < count; i++) for (let c = 0; c < 4; c++) for (let a = 0; a < 3; a++) {

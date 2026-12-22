@@ -107,6 +107,20 @@ describe('GPU instance draw groups and palette', () => {
     groups.layout(5);
     assert.deepEqual([groups.at(g0)!.capacity, groups.at(g1)!.base], [5, 5]);
   });
+  it('separates geometry that differs in any one word, before and after its CPU arrays are released', () => {
+    // 200 vertices: a sampled bucket key skips most words, so only the full compare or full hashes tell these apart.
+    const base = Array.from({ length: 600 }, (_, i) => i);
+    const variants = [1, 2, 3, 301, 599].map((at) => base.map((v, i) => (i === at ? v + 0.5 : v)));
+    const normals = Array(600).fill(0);
+    const groups = new DrawGroups();
+    const ids = [base, ...variants].map((p, slot) => groups.join(slot, geo(p, normals), 1));
+    assert.equal(new Set(ids).size, ids.length);
+    groups.releaseCpu();
+    [base, ...variants].forEach((p, i) => assert.equal(groups.join(100 + i, geo(p, normals), 1), ids[i], 'rejoins its own group'));
+    groups.releaseCpu();
+    const unseen = groups.join(200, geo(base.map((v, i) => (i === 7 ? v + 0.5 : v)), normals), 1);
+    assert.ok(!ids.includes(unseen), 'released geometry it does not match');
+  });
   it('keeps entry 0 for the record colour and reuses entries', () => {
     const palette = new ColourPalette();
     const red = new Float32Array([1, 0, 0, 1]);

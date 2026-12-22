@@ -454,6 +454,21 @@ describe('ModelTranslations yaw (#4890)', () => {
     assert.equal(anchors[0], 5_000_000.015625, 'undo returns to the exact source anchor');
   });
 
+  it('keeps an entity edit made before the model first moves', () => {
+    const translations = new ModelTranslations(), data = new ArrayBuffer(STRIDE), view = new DataView(data);
+    writeRecord(view, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [4, 2, -3]);
+    const anchors = new Float64Array([4.1, 2, -3]), matrixTranslations = new Float32Array([4, 2, -3]);
+    const place = () => translations.placeInstances(data, 0, STRIDE, anchors, matrixTranslations);
+    assert.equal(place(), false, 'an unmoved model has nothing to rewrite');
+    view.setFloat32(48, 6, true); anchors[0] += 2;
+    translations.set(0, [10, 0, 0]);
+    assert.equal(place(), true);
+    assert.deepEqual([view.getFloat32(48, true), anchors[0]], [16, 16.1]);
+    translations.set(0, [0, 0, 0]);
+    assert.equal(place(), true);
+    assert.deepEqual([view.getFloat32(48, true), anchors[0]], [6, 6.1]);
+  });
+
   it('maps a template corner to the point the yaw formula predicts (37.4deg, off-origin pivot, then translate)', () => {
     const translations = new ModelTranslations(), data = new ArrayBuffer(STRIDE), view = new DataView(data);
     writeRecord(view, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [4, 2, -3]);

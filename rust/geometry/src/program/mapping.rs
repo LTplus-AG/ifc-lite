@@ -24,7 +24,6 @@ use super::item::{ItemControl, ItemStep};
 use crate::processors::texture::ResolvedTextureMap;
 use crate::router::frame_parts::SourceParts;
 use crate::router::instancing::TemplateClaim;
-use crate::router::item_cache_program::MappedBooleanMark;
 use crate::router::mapped_item::{MappedOccurrence, StyledSource};
 use crate::router::textured::{TexturedPart, TypeParts};
 use crate::{GeometryRouter, Mesh, Result, styled_parts::StyledParts};
@@ -130,18 +129,22 @@ struct Pending {
 }
 
 enum ChildControl {
-    /// The selected processor alone (merged and type-map sources).
-    Item(ItemControl, Option<MappedBooleanMark>),
+    /// The selected processor alone (merged and type-map sources), and its
+    /// failure count before a boolean (`mapped_boolean_mark`).
+    Item(ItemControl, Option<usize>),
     /// Wrapped by the content-dedup and hash caches (styled sources).
     Cache(CacheControl),
 }
 
 impl ChildControl {
     /// How the mesh of `item`, meshed by this control, merges. A plain item's
-    /// boolean reports are settled first.
+    /// boolean failures are reported first.
     fn merging(self, item: &DecodedEntity, mesh: Mesh, router: &GeometryRouter) -> Merging {
         match self {
-            Self::Item(_, mark) => Merging::Item(router.finish_mapped_boolean(item, mark, mesh)),
+            Self::Item(_, mark) => {
+                router.finish_mapped_boolean(item, mark);
+                Merging::Item(mesh)
+            }
             Self::Cache(_) => Merging::Styled(item.id, mesh),
         }
     }

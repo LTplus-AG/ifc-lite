@@ -43,10 +43,10 @@ impl GeometryRouter {
     }
 
     /// Every loss recorded so far, including those whose record was dropped
-    /// because another attempt or product already holds the report.
+    /// because the product already holds the item's report.
     fn cut_input_losses(&self) -> (usize, usize, u64) {
         (
-            self.csg_failure_total() + self.csg_scope.retracted.get(),
+            self.csg_failure_total() + self.csg_scope.repeated.get(),
             self.processors.values().map(|processor| processor.bool_failure_count()).sum(),
             self.unsupported_item_count(),
         )

@@ -6,26 +6,18 @@
 //! entity ids, one content) must not depend on the thread count, the element
 //! order, or which element's CSG budget happened to trip.
 //!
-//! `publish_item_cache` claims each new diagnostic in the shared cache's
-//! `diagnostic_claimed` set, per item for an EMPTY result that is
-//! budget-independent (the CSG budget's `op_sequence` unchanged since
-//! admission: no budget-governed boolean ran and nothing asked whether the
-//! budget had tripped), and by content alone otherwise:
+//! Every product reports each of its failing items once, whether it meshed the
+//! item or found it in the shared cache (#4083). So twins always total 2:
 //!
 //!  * A NON-EMPTY failing result (a torn union) is cached. Run in sequence,
-//!    the second twin HITS and records nothing: total 1. Raced, both miss;
-//!    claimed per item they would keep 2 (N at N threads), so the race must
-//!    collapse to the content claim and also total 1.
-//!  * The same holds when one twin's element has spent its CSG budget: its
-//!    result is not cached, and may even come back EMPTY (a tripped
-//!    intersection), but the trip is that element's state, not the
-//!    content's, so its claim stays the content claim. Claimed per item, the
-//!    total became 1 or 2 by element order.
-//!  * A budget-independent EMPTY failing result (an unsupported first
-//!    operand) is never cached.
-//!    Each twin misses and records, in sequence or raced: total 2. Claimed by
-//!    content alone, the second twin's record was retracted. Re-runs of the
-//!    SAME item still collapse to one.
+//!    the second twin HITS and reports the failures stored with the mesh.
+//!    Raced, both miss and each records its own.
+//!  * The same holds when one twin's element has spent its CSG budget, so that
+//!    its result is not cached and may even come back EMPTY (a tripped
+//!    intersection).
+//!  * An EMPTY failing result (an unsupported first operand) is never cached.
+//!    Each twin misses and records.
+//!  * One product that reaches the SAME item again adds no second report.
 //!
 //! Each case runs twin walls through routers sharing one `ItemDedupCache`,
 //! one after the other (in both orders where order can matter), then
@@ -268,27 +260,27 @@ fn cached_twin_failures_do_not_depend_on_the_thread_count() {
     let content = &model(TORN_UNION);
     let twins = [job(10), job(20)];
     let sequential = sequential_total(content, twins, TEARS);
-    assert_eq!(sequential, 1, "in sequence the second twin hits the cache and records nothing");
+    assert_eq!(
+        sequential, 2,
+        "in sequence the second twin hits the cache and still reports"
+    );
     assert_races_match(content, twins, TEARS, sequential, "raced cached twins");
 }
 
 /// One twin's element has spent its budget, so its non-empty result is not
-/// cached. Both orders and the race must agree: base and the fix give 1; a
-/// claim that followed the trip gave 2 when the tripped twin ran first.
+/// cached. Both orders and the race must agree.
 #[test]
 fn a_tripped_twin_does_not_change_the_count() {
     let content = &model(UNSUPPORTED_CUTTER);
     let tripped_first = sequential_total(content, [tripped(10), job(20)], ALL);
     let tripped_last = sequential_total(content, [job(20), tripped(10)], ALL);
-    assert_eq!(tripped_first, 1, "the second twin misses and loses the content claim");
+    assert_eq!(tripped_first, 2, "the second twin records its own");
     assert_eq!(tripped_last, tripped_first, "element order must not change the count");
     assert_races_match(content, [tripped(10), job(20)], ALL, tripped_first, "raced mixed twins");
 }
 
 /// The twin's result is non-empty untripped and EMPTY tripped. Tripped-first,
-/// tripped-last and raced must agree (base and the fix give 1); claimed per
-/// item whenever empty, the tripped twin kept a record of its own: 2 when it
-/// ran first or raced, 1 when it ran last.
+/// tripped-last and raced must agree.
 #[test]
 fn a_twin_emptied_by_its_tripped_budget_does_not_change_the_count() {
     let content = &model(NESTED_INTERSECTION);
@@ -297,7 +289,7 @@ fn a_twin_emptied_by_its_tripped_budget_does_not_change_the_count() {
     assert!(process_wall_mesh(content, tripped(10), &fresh(), None, any_failure).1, "precondition: tripped, empty");
     let tripped_first = sequential_total(content, [tripped(10), job(20)], ALL);
     let tripped_last = sequential_total(content, [job(20), tripped(10)], ALL);
-    assert_eq!(tripped_first, 1, "the untripped twin misses and loses the content claim");
+    assert_eq!(tripped_first, 2, "the untripped twin records its own");
     assert_eq!(tripped_last, tripped_first, "element order must not change the count");
     assert_races_match(content, [tripped(10), job(20)], ALL, tripped_first, "raced emptied twins");
 }
@@ -311,22 +303,65 @@ fn uncached_twin_failures_count_per_item_when_raced_too() {
     assert_races_match(content, twins, UNSUPPORTED, sequential, "raced uncached twins");
 }
 
-/// Two runs of the SAME item with an empty result: one logical operation,
-/// one record, in sequence or raced.
+/// The SAME item in two products, each on its own router: one report each, in
+/// sequence or raced. The torn union is a cache hit for the second product, the
+/// unsupported operand is not.
 #[test]
-fn an_uncached_item_run_twice_counts_once() {
-    let content = &model(UNSUPPORTED_OPERAND);
-    let same = [job(10), job(10)];
-    let sequential = sequential_total(content, same, UNSUPPORTED);
-    assert_eq!(sequential, 1, "the second run of the same item loses its claim");
-    assert_races_match(content, same, UNSUPPORTED, sequential, "raced runs of one item");
+fn an_item_shared_by_two_products_counts_for_each() {
+    for (items, count) in [(TORN_UNION, TEARS), (UNSUPPORTED_OPERAND, UNSUPPORTED)] {
+        let content = &model(items);
+        let same = [job(10), job(10)];
+        let sequential = sequential_total(content, same, count);
+        assert_eq!(sequential, 2, "each product reports the item");
+        assert_races_match(
+            content,
+            same,
+            count,
+            sequential,
+            "raced products of one item",
+        );
+    }
 }
 
-/// #14192: the parent owns the only report for #170. A nested product that
-/// sees it again must neither inherit that report nor take it away. An
-/// abandoned parent leaves the report for explicit diagnostics only.
+/// One product that reaches the same item twice before its drain, as a strategy
+/// retry does, reports it once, whether the second walk hits the cache or not.
+/// After the drain the router serves the next product, which reports again.
 #[test]
-fn a_nested_drain_cannot_take_a_parents_boolean_claim() {
+fn an_item_met_twice_by_one_product_counts_once() {
+    for (items, count) in [(TORN_UNION, TEARS), (UNSUPPORTED_OPERAND, UNSUPPORTED)] {
+        let content = model(items);
+        let index = ifc_lite_core::build_entity_index(content.as_bytes());
+        let mut decoder = EntityDecoder::with_index(content.as_bytes(), index);
+        let mut router = GeometryRouter::with_units(content.as_bytes(), &mut decoder);
+        router.enable_content_dedup_shared(GeometryRouter::new_dedup_cache());
+        let wall = decoder.decode_by_id(10).unwrap();
+        let mut drained = [0; 2];
+        for total in &mut drained {
+            let _ = router.process_element(&wall, &mut decoder);
+            let once = router.csg_failure_total();
+            let _ = router.process_element(&wall, &mut decoder);
+            assert_eq!(
+                router.csg_failure_total(),
+                once,
+                "the second walk adds no record"
+            );
+            let failures = router.take_csg_failures();
+            let counted = failures
+                .values()
+                .flatten()
+                .filter(|f| (count.counted)(&f.reason))
+                .count();
+            *total = (count.per_router)(counted);
+        }
+        assert_eq!(drained, [1, 1], "each product reports the item once");
+    }
+}
+
+/// #14192: a parent product holds a report for #170. A nested product that
+/// meets the item too reports it for itself and must not take the parent's
+/// report away. An abandoned parent leaves its report for explicit diagnostics.
+#[test]
+fn a_nested_drain_cannot_take_a_parents_item_report() {
     for publish in [true, false] {
         let content = model(UNSUPPORTED_OPERAND);
         let index = ifc_lite_core::build_entity_index(content.as_bytes());
@@ -338,7 +373,8 @@ fn a_nested_drain_cannot_take_a_parents_boolean_claim() {
             let _ = router.process_element(&wall, &mut decoder);
             router.with_product_csg_scope(|| {
                 let _ = router.process_element(&wall, &mut decoder);
-                assert!(router.finish_product_csg_failures().unwrap().is_empty());
+                let nested = router.finish_product_csg_failures().unwrap();
+                assert_eq!(nested.values().flatten().count(), 1);
             });
             // Cut-cache admission peeks here without draining the parent.
             assert_eq!(router.csg_failure_total(), 1);

@@ -2,4 +2,6 @@
 "@ifc-lite/wasm": patch
 ---
 
-A product that produces no mesh now reports an `IfcBooleanResult` that failed; before, it could report none (#14193). Such a boolean that comes out empty without using the CSG budget, such as one with an unsupported first operand, is counted once per representation item, also when several products share the item. Before, a discarded meshing attempt could use up the item's only report, so the total was 0 or 1 depending on element order and thread timing (#14192). This removes the known limit stated in the note for #14149. In the browser each geometry worker still counts separately.
+A product now reports each failed `IfcBooleanResult` or `IfcBooleanClippingResult` item of its representation once. Before, a product that produced no mesh could report none (#14193), a discarded meshing attempt could use up the only report of an item that several products share (#14192), and a product that reused another product's cached boolean reported nothing (#4083). For these items the totals no longer depend on element order, thread timing or browser workers. They can be higher than before for models with shared or identical failing booleans.
+
+Two cases still count as before. A product placed from an `IfcMappedItem` whose source mesh or instanced template came from another product does not repeat the failures inside that source, so that count can vary with thread timing. A failed boolean inside an `IfcCsgSolid` is not tracked per item, so one product can report it more than once when its meshing is retried.

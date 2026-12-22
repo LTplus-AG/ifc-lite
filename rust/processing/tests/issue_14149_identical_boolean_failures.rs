@@ -5,11 +5,9 @@
 //! #14149: two products whose boolean items have identical content, and
 //! which each drop that item, report two CSG failures, not one.
 //!
-//! The #4083 latch that keeps racing misses of ONE item from double-counting
-//! was keyed by the content hash alone. An empty boolean result is never
-//! cached, so the second product's identical item missed too, lost the
-//! content-only claim and had its own record retracted. The claim now names
-//! the item as well, so distinct items keep distinct records.
+//! A product reports each of its failing items once, whether it meshed the item
+//! or reused another product's mesh from the shared cache (#4083), and whether
+//! or not the product ends up with a mesh (#14192, #14193).
 
 use ifc_lite_processing::{process, process_geometry, Batching, ProcessingRequest, ProcessingResult};
 
@@ -184,6 +182,7 @@ fn empty_wall_keeps_its_unsupported_operand_14193() {
 
 /// #14192: both products share one failing item, reached either directly or
 /// through two occurrences of the same map. One wall also has a valid solid.
+/// Each wall reports the item, whichever runs first.
 #[test]
 fn a_retry_cannot_consume_another_walls_claim_14192() {
     for workers in [1, 2, 4] {
@@ -228,8 +227,8 @@ fn a_retry_cannot_consume_another_walls_claim_14192() {
                             empty_first,
                             "{context}"
                         );
-                        assert_eq!(result.stats.total_csg_failures, 1, "{context}");
-                        assert_eq!(unsupported_operand_count(&result), 1, "{context}");
+                        assert_eq!(result.stats.total_csg_failures, 2, "{context}");
+                        assert_eq!(unsupported_operand_count(&result), 2, "{context}");
                     }
                 }
             }
@@ -237,10 +236,54 @@ fn a_retry_cannot_consume_another_walls_claim_14192() {
     }
 }
 
+/// #4083: each wall's boolean loses its cutter but keeps its base, so the mesh is
+/// cached and the second wall never runs the boolean. It lost the same cutter
+/// and must say so, whether it shares the item or has an identical one, and
+/// whether its representation lists the item once or twice.
+#[test]
+fn a_wall_that_reuses_a_failed_cut_reports_it_4083() {
+    let lost_cutter = TWINS
+        .replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#14,#31)")
+        .replace("(.DIFFERENCE.,#51,#53)", "(.DIFFERENCE.,#14,#31)");
+    assert_eq!(lost_cutter.matches("(.DIFFERENCE.,#14,#31)").count(), 2);
+    for (case, second) in [
+        ("shared", "#30"),
+        ("identical", "#50"),
+        ("repeated", "#50,#50"),
+    ] {
+        let source = lost_cutter
+            .replace("(#14,#30)", "(#30)")
+            .replace("(#44,#50)", &format!("({second})"));
+        for workers in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            for result in pool.install(|| every_entry_point(&source)) {
+                for wall in [10, 40] {
+                    assert!(
+                        result.meshes.iter().any(|m| m.express_id == wall),
+                        "{case}: #{wall}"
+                    );
+                }
+                assert_eq!(
+                    unsupported_operand_count(&result),
+                    2,
+                    "{case}, workers={workers}"
+                );
+                assert_eq!(
+                    result.stats.total_csg_failures, 2,
+                    "{case}, workers={workers}"
+                );
+            }
+        }
+    }
+}
+
 /// #14192: the opening consumes the wall, so the product meshes nothing and
 /// its second strategy runs. The wall's boolean lost a cutter but is not
-/// empty. Met directly, the retry finds it in the cache and records nothing;
-/// met through a map, the retry meshes and records it again. One loss either way.
+/// empty. Met directly, the retry finds it in the cache with its failure; met
+/// through a map, the retry meshes and records it again. One loss either way.
 #[test]
 fn a_consumed_wall_reports_its_lost_cutter_once_14192() {
     let lost_cutter = one_wall().replace("(.DIFFERENCE.,#31,#33)", "(.DIFFERENCE.,#14,#31)");
@@ -267,7 +310,7 @@ fn a_consumed_wall_reports_its_lost_cutter_once_14192() {
 
 /// #14192: a voided wall is cut in its site's frame, where the RTC offset
 /// reads as zero, and re-meshed uncut in the model's. The failing item it
-/// shares with an unvoided wall is one item in both frames.
+/// shares with an unvoided wall is one item in both frames: one report per wall.
 #[test]
 fn a_georeferenced_item_is_reported_once_across_frames_14192() {
     let site = "\
@@ -301,7 +344,7 @@ fn a_georeferenced_item_is_reported_once_across_frames_14192() {
                 result.meshes.iter().any(|m| m.express_id == 40),
                 "the other wall meshes"
             );
-            assert_eq!(unsupported_operand_count(&result), 1, "workers={workers}");
+            assert_eq!(unsupported_operand_count(&result), 2, "workers={workers}");
         }
     }
 }

@@ -9,13 +9,14 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct CsgScopeState {
-    /// Reports that won their shared item claim, by item id (ordered, so every
-    /// platform drains them alike). A strategy retry loses the claim and cannot
-    /// reproduce them, so only a final drain takes them (#14192).
-    pub(super) claimed: RefCell<BTreeMap<u32, Vec<BoolFailure>>>,
-    /// Records dropped because another attempt or product holds the report.
+    /// The current product's failures of its boolean items, one report per item
+    /// id (ordered, so every platform drains them alike). A strategy retry
+    /// meets the same items again and adds nothing, so only a final drain
+    /// takes these (#14192).
+    pub(super) item_reports: RefCell<BTreeMap<u32, Vec<BoolFailure>>>,
+    /// Records dropped because the product already holds the item's report.
     /// Only its change is read (`cut_cache::admission`).
-    pub(super) retracted: Cell<usize>,
+    pub(super) repeated: Cell<usize>,
     pub(super) csg_product_depth: Cell<u32>,
     pub(super) csg_product_drained: Cell<bool>,
     pub(super) csg_opaque_unscoped: Cell<bool>,
@@ -41,11 +42,11 @@ impl GeometryRouter {
         // or the next top-level product settles them.
         if nested { self.mark_opaque_csg_unscoped(); }
         let parent = nested.then(|| self.csg_failures.take());
-        let parent_claims = nested.then(|| self.csg_scope.claimed.take());
+        let parent_items = nested.then(|| self.csg_scope.item_reports.take());
         let _scope = ProductReports {
             router: self,
             parent,
-            parent_claims,
+            parent_items,
             depth,
             parent_drained,
         };
@@ -57,7 +58,7 @@ impl GeometryRouter {
     pub fn take_csg_failures(&self) -> FxHashMap<u32, Vec<BoolFailure>> {
         let generation = self.csg_scope.csg_unscoped_generation.get();
         let mut current = self.take_current_csg_failures();
-        self.add_claimed(&mut current);
+        self.add_item_reports(&mut current);
         let mut stopped = std::mem::take(&mut *self.stopped_csg_failures.borrow_mut());
         append_csg_failures(&mut stopped, current);
         // Only an explicit drain outside product work establishes a clean
@@ -123,26 +124,26 @@ impl GeometryRouter {
     }
 
     /// Total CSG failures, INCLUDING the unattributed bucket (real failures,
-    /// unknown owner) and the claimed reports awaiting the final drain.
+    /// unknown owner) and the item reports awaiting the final drain.
     /// Peeks, like [`Self::csg_failure_product_count`].
     pub fn csg_failure_total(&self) -> usize {
         let current = self.csg_failures.borrow();
         let stopped = self.stopped_csg_failures.borrow();
-        let claimed = self.csg_scope.claimed.borrow();
+        let items = self.csg_scope.item_reports.borrow();
         let reports = current.values().chain(stopped.values());
-        reports.chain(claimed.values()).map(Vec::len).sum()
+        reports.chain(items.values()).map(Vec::len).sum()
     }
 
-    /// Add the claimed reports ahead of the processor logs already in `target`.
+    /// Add the item reports ahead of the processor logs already in `target`.
     /// The boolean processor's log is swept before the CSG solid's, and its
-    /// claimed reports keep that place.
-    fn add_claimed(&self, target: &mut FxHashMap<u32, Vec<BoolFailure>>) {
-        let claims = self.csg_scope.claimed.take();
-        if claims.is_empty() {
+    /// item reports keep that place.
+    fn add_item_reports(&self, target: &mut FxHashMap<u32, Vec<BoolFailure>>) {
+        let reports = self.csg_scope.item_reports.take();
+        if reports.is_empty() {
             return;
         }
         let logged = target.entry(UNATTRIBUTED_PRODUCT_ID).or_default();
-        let mut ordered: Vec<BoolFailure> = claims.into_values().flatten().collect();
+        let mut ordered: Vec<BoolFailure> = reports.into_values().flatten().collect();
         ordered.append(logged);
         *logged = ordered;
     }
@@ -150,11 +151,11 @@ impl GeometryRouter {
     fn park_recorded_csg_failures(&self) {
         self.capture_recorded_processor_failures();
         let mut failures = self.csg_failures.take();
-        self.add_claimed(&mut failures);
+        self.add_item_reports(&mut failures);
         append_csg_failures(&mut self.stopped_csg_failures.borrow_mut(), failures);
     }
 
-    /// Drain repeatable work, excluding claims and quarantined stopped reports.
+    /// Drain repeatable work, excluding item reports and quarantined stopped reports.
     /// This is the accumulation router has observed since it was
     /// created (or the last `take_csg_failures` call). The single drain point:
     /// the native pipeline and the wasm batch path both call this and nothing
@@ -197,13 +198,13 @@ impl GeometryRouter {
         &self,
     ) -> Result<FxHashMap<u32, Vec<BoolFailure>>, crate::resource::ProgramStop> {
         let mut failures = self.drain_attempt_checked()?;
-        self.add_claimed(&mut failures);
+        self.add_item_reports(&mut failures);
         Ok(failures)
     }
 
-    /// Discard reports that the next strategy will reproduce. Keep winning
-    /// item diagnostics for the final product drain, since the shared cache
-    /// prevents both a retry and another product from recording them again.
+    /// Discard reports that the next strategy will reproduce. The product's item
+    /// reports stay for its final drain: the retry may not mesh those items
+    /// again, and one it does mesh again adds no second report.
     pub fn discard_retried_csg_failures(&self) -> Result<(), crate::resource::ProgramStop> {
         self.drain_attempt_checked().map(drop)
     }
@@ -220,7 +221,7 @@ impl GeometryRouter {
             Ok(()) => Ok(failures),
             Err(stop) => {
                 self.mark_opaque_csg_unscoped();
-                self.add_claimed(&mut failures);
+                self.add_item_reports(&mut failures);
                 append_csg_failures(&mut self.stopped_csg_failures.borrow_mut(), failures);
                 Err(stop)
             }
@@ -259,7 +260,7 @@ struct ProductReports<'a> {
     parent: Option<FxHashMap<u32, Vec<BoolFailure>>>,
     depth: u32,
     parent_drained: bool,
-    parent_claims: Option<BTreeMap<u32, Vec<BoolFailure>>>,
+    parent_items: Option<BTreeMap<u32, Vec<BoolFailure>>>,
 }
 impl Drop for ProductReports<'_> {
     fn drop(&mut self) {
@@ -270,8 +271,8 @@ impl Drop for ProductReports<'_> {
         if let Some(parent) = self.parent.take() {
             *self.router.csg_failures.borrow_mut() = parent;
         }
-        if let Some(claims) = self.parent_claims.take() {
-            self.router.csg_scope.claimed.replace(claims);
+        if let Some(items) = self.parent_items.take() {
+            self.router.csg_scope.item_reports.replace(items);
         }
         self.router.csg_scope.csg_product_depth.set(self.depth);
         self.router.csg_scope.csg_product_drained.set(self.parent_drained);

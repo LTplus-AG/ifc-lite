@@ -107,7 +107,10 @@ impl CacheControl {
 
     pub(super) fn accept(&mut self, item: &DecodedEntity, reply: CacheReply, router: &GeometryRouter) {
         self.state = match (std::mem::replace(&mut self.state, State::Taken), reply) {
-            (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Hit(mesh)))) => State::Complete(Ok(mesh)),
+            (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Hit(mesh, reports)))) => {
+                router.report_item(item.id, reports);
+                State::Complete(Ok(mesh))
+            }
             (State::Begin, CacheReply::Begin(Err(error))) => State::Complete(Err(error)),
             (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Miss(context)))) => {
                 let control = ItemControl::new(self.offset).member(self.member);

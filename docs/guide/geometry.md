@@ -1149,16 +1149,22 @@ to cancel immediately. Consumers show each product’s final or shape-only prese
 
 ## Boolean failure counts
 
-A product reports its failed booleans even when it produces no mesh. An
-`IfcBooleanResult` that comes out empty without using the CSG budget, for
-example because its first operand is unsupported, counts once per
-representation item in one processing pass, however many products reference
-the item. In the browser each geometry worker counts separately.
+A product reports its failed booleans even when it produces no mesh. It reports
+each failed `IfcBooleanResult` or `IfcBooleanClippingResult` item once, however
+often its representation reaches the item. Products that share an item, or have
+identical ones, each report it, also when the later ones reuse the first one's
+mesh from the item cache.
+
+Two cases differ. A product placed from an `IfcMappedItem` whose source mesh, or
+instanced template, came from another product does not repeat the failures inside
+that source, so that count can vary with thread timing. A failed boolean inside
+an `IfcCsgSolid` is not tracked per item, so one product can report it more than
+once when its meshing is retried.
 
 In a custom Rust product driver, call
 `GeometryRouter::discard_retried_csg_failures` before repeating a strategy.
-It drops the reports the next attempt records again, and keeps those already
-claimed in the shared cache for `finish_product_csg_failures`.
+It drops the reports the next attempt records again, and keeps the item reports
+for `finish_product_csg_failures`.
 
 ## Pipeline refusal diagnostics
 

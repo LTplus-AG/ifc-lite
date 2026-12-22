@@ -178,9 +178,9 @@ fn batch(
 
 /// #14193 on the browser batch route: a wall whose only item fails produces no
 /// mesh and still reports. The second wall shares the item, in the same batch
-/// or in the next one, and the pass counts it once (#14192).
+/// or in the next one, and reports it too (#14192).
 #[test]
-fn issue_14193_a_wall_without_a_mesh_reports_its_failure_once() {
+fn issue_14193_each_wall_without_a_mesh_reports_its_failure() {
     let content = include_str!("../../../../processing/tests/fixtures/c4_0_refusal_parity_7782.ifc")
         .split_once("#101=").unwrap().0.to_owned()
         + "#101=IFCEXTRUDEDAREASOLID(#12,#4,#2,1.);\n#104=IFCCOMPOSITECURVE((),$);\n\
@@ -203,7 +203,7 @@ fn issue_14193_a_wall_without_a_mesh_reports_its_failure_once() {
             );
             failures.push(diagnostics.total_csg_failures);
         }
-        assert_eq!(failures, if split { vec![1, 0] } else { vec![1] });
+        assert_eq!(failures, if split { vec![1, 1] } else { vec![2] });
     }
 }
 

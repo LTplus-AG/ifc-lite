@@ -46,7 +46,7 @@ impl GeometryProcessor for BooleanClippingProcessor {
         self.failure_mark()
     }
 
-    /// #4083: reuses `rewind_to` below to retract a redundant record.
+    /// #4083: reuses `rewind_to` below.
     fn truncate_bool_failures_to(&self, since: usize) {
         self.rewind_to(since);
     }
@@ -77,13 +77,12 @@ impl BooleanClippingProcessor {
         self.failures.borrow().len()
     }
 
-    /// Move only the winning item's suffix. Earlier unclaimed reports still
-    /// belong to the current attempt and follow the usual retry rules.
-    pub(crate) fn move_claimed_since(&self, mark: usize, claimed: &mut Vec<BoolFailure>) {
+    /// Take only what was recorded since `mark`. Earlier records still belong to
+    /// the current attempt and follow the usual retry rules.
+    pub(crate) fn take_failures_since(&self, mark: usize) -> Vec<BoolFailure> {
         let mut log = self.failures.borrow_mut();
-        if mark < log.len() {
-            claimed.extend(log.drain(mark..));
-        }
+        let mark = mark.min(log.len());
+        log.split_off(mark)
     }
 
     /// Discard everything recorded since `mark`.

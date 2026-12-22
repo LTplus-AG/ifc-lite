@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Owned production revolution of admitted sampled profile regions.
 //! Lengths remain in file units; the source plane-angle unit is resolved to
-//! radians during lowering. No product/mapping placement, unit scaling or RTC
-//! is applied here. An empty profile keeps the original axis-data short circuit.
+//! radians during lowering. No product/mapping placement or unit scaling is
+//! applied here; an RTC frame and the anchor of a profile drawn far out are
+//! folded into the Position transform in f64. An empty profile keeps the original axis-data short circuit.
 
 use super::Revolution;
 use crate::placement::{Axis1Placement, Axis2Placement};
+use crate::processors::swept_frame::{far_profile_anchor, rebase_position, shift_regions};
 use crate::processors::tessellated::PolygonalFaceSetProcessor;
 use crate::{
     extrusion::apply_transform, profile::Profile2D, profiles::ProfileProcessor, scale_segments,
@@ -21,6 +23,8 @@ pub(crate) enum RevolvedPlan {
         regions: Vec<Profile2D>,
         position_transform: Matrix4<f64>,
         sweep: Revolution,
+        /// `position_transform` holds the RTC offset (`Mesh::rtc_applied`).
+        rtc_applied: bool,
     },
 }
 
@@ -28,6 +32,7 @@ pub(super) fn lower(
     entity: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    rtc_file_units: Option<(f64, f64, f64)>,
     profile_processor: &ProfileProcessor,
 ) -> Result<RevolvedPlan> {
     let profile_attr = entity
@@ -89,7 +94,7 @@ pub(super) fn lower(
         Error::geometry(format!("RevolvedAreaSolid Axis {why}"))
     };
     let axis1 = Axis1Placement::read(&axis_placement, decoder)?;
-    let axis_location = Point3::from(axis1.location);
+    let mut axis_location = Point3::from(axis1.location);
     // The XY test runs on a normalisable vector: ratios whose squared length
     // overflows are rescaled first, so `(1e308, 0, 1e308)` is refused as off
     // the plane instead of normalising to a zero axis that passes it. Every
@@ -130,9 +135,17 @@ pub(super) fn lower(
         entity.id,
     )?;
 
+    // Profile and axis move together: the sweep only sees their offset.
+    let anchor = far_profile_anchor(&regions, decoder);
+    if let Some(anchor) = anchor {
+        shift_regions(&mut regions, anchor);
+        axis_location -= Vector3::new(anchor.x, anchor.y, 0.0);
+    }
     Ok(RevolvedPlan::Regions {
         regions,
-        position_transform,
+        position_transform: rebase_position(Some(position_transform), anchor, rtc_file_units)
+            .unwrap_or(position_transform),
+        rtc_applied: rtc_file_units.is_some(),
         sweep: Revolution {
             axis_location,
             axis_direction,
@@ -153,6 +166,7 @@ impl RevolvedPlan {
                 regions,
                 position_transform,
                 sweep,
+                ..
             } => Some((
                 regions,
                 position_transform,
@@ -170,6 +184,7 @@ impl RevolvedPlan {
             regions,
             position_transform,
             sweep,
+            rtc_applied,
         } = self
         else {
             return Ok(Mesh::new());
@@ -184,7 +199,7 @@ impl RevolvedPlan {
             positions,
             normals: Vec::new(),
             indices,
-            rtc_applied: false,
+            rtc_applied: *rtc_applied,
             welded_in_object_frame: false,
             plane_tags: None,
             origin: [0.0; 3],

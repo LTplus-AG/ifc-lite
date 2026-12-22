@@ -252,6 +252,10 @@ fn execute_source(
         Lowered::Next(ItemPhase::PlainExtension) if processor.boolean_recorder().is_some() => {
             ItemStep::Boolean { machine: Box::new(BooleanMachine::new(item, quality)), reports }
         }
+        // The same continuation, with every operand lowered in the item's frame.
+        Lowered::Next(ItemPhase::RtcExtension(rebase)) if processor.boolean_recorder().is_some() => {
+            ItemStep::Boolean { machine: Box::new(BooleanMachine::in_rtc_frame(item, quality, rebase)), reports }
+        }
         Lowered::Next(phase) => ItemStep::Source { phase, reports },
         Lowered::Plan(Ok(plan), rebase) => ItemStep::Ready(ReadyItem {
             plan,
@@ -304,7 +308,9 @@ fn execute_boolean(
     let result = match result {
         Ok(None) => return ItemStep::Boolean { machine, reports },
         Ok(Some(mut mesh)) => {
-            crate::router::processing::finish_item_mesh(&mut mesh, router.unit_scale(), None);
+            let rebase = machine.rebase();
+            mesh.rtc_applied |= rebase.is_some();
+            crate::router::processing::finish_item_mesh(&mut mesh, router.unit_scale(), rebase);
             Ok(mesh)
         }
         Err(error) => {

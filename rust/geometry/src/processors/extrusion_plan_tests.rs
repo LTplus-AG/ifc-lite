@@ -68,6 +68,7 @@ fn owned_oblique_holed_plan_replays_without_source_or_decoder() {
         direction,
         depth,
         position,
+        rtc_applied: false,
     } = &plan
     else {
         panic!("nonempty holed source must have regions")

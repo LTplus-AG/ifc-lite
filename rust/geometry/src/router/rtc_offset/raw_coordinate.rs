@@ -5,6 +5,7 @@
 //! Precision guard for early f64 RTC rebasing of representation items.
 
 use super::GeometryRouter;
+use crate::processors::{swept_frame::is_survey_coordinate, swept_vertex};
 use crate::{coord_is_large, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
@@ -35,6 +36,13 @@ impl GeometryRouter {
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
+        // A boolean is meshed in the frame of the solid it starts from.
+        let base = match swept_vertex::is_boolean(&item.ifc_type) {
+            true => Some(swept_vertex::boolean_base(item, decoder)?),
+            false => None,
+        };
+        let mut computed = base.is_some();
+        let item = base.as_ref().unwrap_or(item);
         let point = match item.ifc_type {
             IfcType::IfcFacetedBrep
             | IfcType::IfcFacetedBrepWithVoids
@@ -75,13 +83,20 @@ impl GeometryRouter {
                 let shell = decoder.decode_by_id(shell_id).ok()?;
                 self.shell_first_vertex(&shell, decoder)
             }
-            _ => None,
+            // Swept solids and CSG primitives fold the offset into Position,
+            // or into the directrix, in f64.
+            _ => {
+                computed = true;
+                swept_vertex::first_vertex(item, decoder)
+            }
         }?;
-        Some((
+        let point = (
             point.0 * self.unit_scale(),
             point.1 * self.unit_scale(),
             point.2 * self.unit_scale(),
-        ))
+        );
+        // Computed vertices rebase from farther out than listed ones.
+        (!computed || is_survey_coordinate(point)).then_some(point)
     }
 
     /// Where a raw item is anchored when the per-mesh local frame rebases it

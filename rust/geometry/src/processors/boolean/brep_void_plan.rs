@@ -47,12 +47,13 @@ impl ShellPlan {
         kind: ShellKind,
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Self> {
         let entity = DecodedEntity::new(id, kind.ifc_type(), vec![AttributeValue::EntityRef(id)]);
         match kind {
-            ShellKind::Faceted => faceted_plan::lower(&entity, decoder, None).map(Self::Faceted),
+            ShellKind::Faceted => faceted_plan::lower(&entity, decoder, rtc_file_units).map(Self::Faceted),
             ShellKind::Advanced => {
-                advanced_plan::lower_brep(&entity, decoder, quality, None).map(Self::Advanced)
+                advanced_plan::lower_brep(&entity, decoder, quality, rtc_file_units).map(Self::Advanced)
             }
         }
     }
@@ -121,7 +122,7 @@ impl VoidShellPlan {
         for value in void_refs(operand).unwrap_or_default() {
             let (shell, reports) = diagnostic_capture::capture(|| {
                 let id = value.as_entity_ref().ok_or(VoidFault::NotReference)?;
-                ShellPlan::lower(id, shell_kind, decoder, quality)
+                ShellPlan::lower(id, shell_kind, decoder, quality, None)
                     .map_err(|_| VoidFault::ShellDidNotMesh)
             });
             let terminal = shell.is_err();

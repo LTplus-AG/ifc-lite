@@ -23,6 +23,7 @@ use crate::processors::boolean::{OperandPath, MAX_BOOLEAN_DEPTH, MAX_OPERAND_PAT
 use crate::processors::boolean::solid_execution::SolidBooleanPlan;
 use crate::processors::csg_primitive::{primitive_root_mesh, resolve_tree_root};
 use crate::processors::BooleanClippingProcessor;
+use crate::router::processing::raw_rebase::RawRebase;
 use crate::{BoolFailureReason, BoolOp, Error, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
@@ -39,6 +40,8 @@ pub(crate) struct BooleanMachine {
     quality: TessellationQuality,
     frames: Vec<Frame>,
     value: Option<Value>,
+    /// The f64 rebase every operand, plane and prism is read in.
+    rebase: Option<RawRebase>,
     retained: crate::program::retained::RetainedSlot<retained::RetainedState>,
 }
 
@@ -51,7 +54,23 @@ impl BooleanMachine {
             IfcType::IfcCsgSolid => Frame::Csg { entity: item.clone(), depth: 0, guarded: false },
             _ => Frame::Boolean(item.clone(), 0),
         };
-        Self { visited: OperandPath::default(), quality, frames: vec![first], value: None, retained: None }
+        Self { visited: OperandPath::default(), quality, frames: vec![first], value: None, rebase: None, retained: None }
+    }
+
+    /// [`Self::new`] in the frame `rebase` moves the item to: the operands
+    /// share it, so they are cut where they are precise. The result is in that
+    /// frame too, for the caller to finish with [`Self::rebase`].
+    pub(crate) fn in_rtc_frame(item: &DecodedEntity, quality: TessellationQuality, rebase: RawRebase) -> Self {
+        Self { rebase: Some(rebase), ..Self::new(item, quality) }
+    }
+
+    pub(crate) fn rebase(&self) -> Option<RawRebase> {
+        self.rebase
+    }
+
+    /// The offset, in file units, subtracted from every coordinate read.
+    fn rtc_file_units(&self) -> Option<(f64, f64, f64)> {
+        self.rebase.map(|rebase| rebase.file_units)
     }
 
     /// The next step's stage; `None` once the continuation completed.
@@ -181,7 +200,7 @@ impl BooleanMachine {
             Frame::Csg { entity, depth, guarded } => self.enter_csg(entity, depth, guarded, recorder, decoder),
             Frame::RetainedAfterStep { steps, operator, host } => self.retained_solid(*steps, operator, *host),
             Frame::Operand { entity, operator, .. } if !Frame::dispatches(&entity) => {
-                self.value = Some(recorder.leaf_operand(operator, &entity, decoder, self.quality)?);
+                self.value = Some(recorder.leaf_operand(operator, &entity, decoder, self.quality, self.rtc_file_units())?);
                 Ok(())
             }
             Frame::Walk(walk) => self.walk(walk, recorder, decoder),
@@ -275,7 +294,7 @@ impl BooleanMachine {
             // `resolve_tree_root` admits only booleans and the primitives.
             _ => {
                 if self.retained.is_some() { return Err(Error::geometry("retained CSG primitive unsupported")); }
-                let mesh = primitive_root_mesh(&root, decoder, recorder.schema(), self.quality)?;
+                let mesh = primitive_root_mesh(&root, decoder, recorder.schema(), self.quality, self.rtc_file_units())?;
                 self.value = Some((mesh, false));
             }
         }

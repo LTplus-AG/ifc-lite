@@ -99,6 +99,31 @@ pub(crate) struct Bool2dCut {
     pub(crate) residual: Option<Box<VoidContext>>,
 }
 
+impl Bool2dCut {
+    /// Move a profile drawn at survey coordinates to its own first point,
+    /// and the footprints with it: the re-extrusion writes f32 vertices in the
+    /// profile's frame before `wt` places them, which at survey coordinates
+    /// has a 0.25 m grid. A nearer profile is left as it is.
+    pub(crate) fn anchored(mut self) -> Self {
+        let Some(anchor) = self.host_profile.outer.first().map(|point| point.coords) else {
+            return self;
+        };
+        let moved: [f64; 3] =
+            std::array::from_fn(|row| self.wt[(row, 0)] * anchor.x + self.wt[(row, 1)] * anchor.y);
+        if !crate::processors::swept_frame::is_survey_coordinate((moved[0], moved[1], moved[2])) || moved.iter().any(|v| !v.is_finite()) {
+            return self;
+        }
+        let rings = self.host_profile.holes.iter_mut().chain(&mut self.footprints);
+        for ring in std::iter::once(&mut self.host_profile.outer).chain(rings) {
+            ring.iter_mut().for_each(|point| *point -= anchor);
+        }
+        for (row, step) in moved.into_iter().enumerate() {
+            self.wt[(row, 3)] += step;
+        }
+        self
+    }
+}
+
 impl Execution {
     /// Emit the staged re-extruded precursor and mandatory correction cutters.
     /// The caller must cut residual openings, then remove all corrections before

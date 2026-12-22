@@ -99,12 +99,13 @@ impl BooleanMachine {
     pub(super) fn batch_lower(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
         let Some(cutter) = batch.cutters.get(batch.prisms.len()) else { return Err(super::stale()) };
-        let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(HalfSpacePlan::components) else {
+        let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(|plan| plan.in_rtc_frame(self.rtc_file_units()).components()) else {
             return self.defer(batch, recorder);
         };
         let Ok(Some(prism)) = BoundedPrismPlan::lower(recorder, cutter, decoder, self.quality) else {
             return self.defer(batch, recorder);
         };
+        let prism = prism.in_rtc_frame(self.rtc_file_units());
         // The group's unit scale is read with its last cutter.
         batch.length_unit_scale = decoder.length_unit_scale();
         self.frames.push(Frame::BatchBuild(batch, plane, prism));

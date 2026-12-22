@@ -76,6 +76,14 @@ impl HalfSpacePlan {
         }
     }
 
+    /// The same plane with `rtc_file_units` subtracted from its point in f64.
+    pub(crate) fn in_rtc_frame(mut self, rtc_file_units: Option<(f64, f64, f64)>) -> Self {
+        if let Some((x, y, z)) = rtc_file_units {
+            self.point -= Vector3::new(x, y, z);
+        }
+        self
+    }
+
     /// DIFFERENCE with this half-space on an owned mesh. `clip_mesh` KEEPS the
     /// +`clip_normal` side (`csg/plane_eps.rs`). AgreementFlag .T. puts the
     /// half-space material on the NEGATIVE side of the surface normal, .F. on

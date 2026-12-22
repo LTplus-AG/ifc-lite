@@ -10,7 +10,7 @@
 //! placement, the median stays zero and the source is narrowed to f32 at
 //! survey magnitude: a 12 mm feature collapses onto the ~0.25 m f32 grid.
 
-use super::GeometryRouter;
+use super::{GeometryRouter, VertexSource};
 use crate::representation::{
     Flow, MappedLevel, NestedMaps, RepresentationWalk, Select, WalkCtx, WalkRefusal, WalkVisitor,
 };
@@ -36,9 +36,10 @@ impl GeometryRouter {
         &self,
         item: &DecodedEntity,
         element: &DecodedEntity,
+        source: VertexSource,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        let mut vote = FirstVertex { router: self, element, transform: Matrix4::identity(), vertex: None, abstain: false };
+        let mut vote = FirstVertex { router: self, element, source, transform: Matrix4::identity(), vertex: None, abstain: false };
         let walk = RepresentationWalk {
             select: Select::Any,
             nested: NestedMaps::FirstChain { max_depth: MAX_MAPPED_ITEM_DEPTH },
@@ -53,6 +54,7 @@ impl GeometryRouter {
 struct FirstVertex<'a> {
     router: &'a GeometryRouter,
     element: &'a DecodedEntity,
+    source: VertexSource,
     transform: Matrix4<f64>,
     vertex: Option<(f64, f64, f64)>,
     abstain: bool,
@@ -82,7 +84,7 @@ impl WalkVisitor for FirstVertex<'_> {
             && self.router.member_face_selected(item, self.element)
         {
             true => self.router.face_first_vertex(item, decoder),
-            false => self.router.item_first_vertex(item, decoder),
+            false => self.router.item_vertex(item, self.source, decoder),
         };
         let Some((x, y, z)) = vertex else {
             return Flow::Continue;
@@ -113,7 +115,7 @@ mod tests {
             );
             let mut decoder = EntityDecoder::new(&model);
             let root = decoder.decode_by_id(10).unwrap();
-            let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, &mut decoder);
+            let vote = GeometryRouter::new().mapped_item_first_vertex(&root, &root, VertexSource::Listed, &mut decoder);
             if items == ",(#1)" {
                 assert_eq!(vote, Some((5000000., 2., 3.)), "valid first-chain control");
             } else {

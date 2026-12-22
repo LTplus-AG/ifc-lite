@@ -7,13 +7,24 @@
 
 use super::GeometryRouter;
 use crate::coord_is_large;
-use crate::processors::structural_edge;
+use crate::processors::{structural_edge, swept_frame::is_survey_coordinate, swept_vertex};
 use crate::representation::{is_drawing_camera_annotation, product_shape, Select};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 mod mapped_vote;
 pub(in crate::router) mod raw_coordinate;
 mod sample_window;
+
+/// Which items a vertex sample reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VertexSource {
+    /// Items that list their vertices: they vote wherever they are.
+    Listed,
+    /// Swept solids, CSG primitives and booleans, whose vertices are computed.
+    /// They vote only with survey coordinates, see
+    /// [`GeometryRouter::sample_element_translation`].
+    Computed,
+}
 
 impl GeometryRouter {
     /// Compute median-based RTC offset from sampled translations.
@@ -90,18 +101,24 @@ impl GeometryRouter {
         // coordinate, one comparison direction wrong, but disagreeing on
         // whether the probe should have run at all (#4934 review).
         if !coord_is_large((tx, ty, tz)) {
-            if let Some((vx, vy, vz)) = self.sample_first_geometry_vertex(entity, decoder) {
-                // Transform vertex by placement to get world-space position.
-                // The vertex is in raw file units but the placement transform is
-                // already unit-scaled, so we must scale the vertex first.
-                let world = transform.transform_point(&nalgebra::Point3::new(
-                    vx * self.unit_scale(),
-                    vy * self.unit_scale(),
-                    vz * self.unit_scale(),
-                ));
-                if world.x.is_finite() && world.y.is_finite() && world.z.is_finite() {
-                    return Some((world.x, world.y, world.z));
-                }
+            // Transform vertex by placement to get world-space position.
+            // The vertex is in raw file units but the placement transform is
+            // already unit-scaled, so we must scale the vertex first.
+            let world = |(vx, vy, vz): (f64, f64, f64)| {
+                let unit = self.unit_scale();
+                let p = transform.transform_point(&nalgebra::Point3::new(vx * unit, vy * unit, vz * unit));
+                (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some((p.x, p.y, p.z))
+            };
+            if let Some(vertex) = self.sample_first_geometry_vertex(entity, decoder).and_then(world) {
+                return Some(vertex);
+            }
+            // A swept solid carries survey coordinates in its Position, its
+            // profile or its directrix. It votes with them only when they are
+            // that: any other keeps the placement vote below, so the anchor
+            // of a model that has no such solid is what it always was.
+            let computed = self.sample_vertex(entity, decoder, VertexSource::Computed).and_then(world);
+            if let Some(vertex) = computed.filter(|vertex| is_survey_coordinate(*vertex)) {
+                return Some(vertex);
             }
             // Placement sits at the origin and we could not cheaply read a body
             // vertex. If this element has NO meshable body/surface representation
@@ -113,12 +130,12 @@ impl GeometryRouter {
             // would drag the median back to zero and suppress the re-basing the
             // solids actually need. Report "no evidence" instead.
             //
-            // A body element we simply could not sample cheaply (e.g. a swept
-            // solid near the origin, which the vertex probe does not walk) still
-            // votes (0,0,0): its geometry genuinely sits at the origin, and that
-            // "no shift" vote is what keeps origin-local building models with a
-            // far georef datum from falling through to the placement-bounds
-            // fallback (which would re-base them off-screen).
+            // A body element with no far vertex to read (e.g. a swept solid
+            // near the origin) still votes (0,0,0): its geometry genuinely
+            // sits at the origin, and that "no shift" vote is what keeps
+            // origin-local building models with a far georef datum from falling
+            // through to the placement-bounds fallback (which would re-base
+            // them off-screen).
             if !self.element_has_body_representation(entity, decoder) {
                 return None;
             }
@@ -167,6 +184,15 @@ impl GeometryRouter {
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
+        self.sample_vertex(entity, decoder, VertexSource::Listed)
+    }
+
+    fn sample_vertex(
+        &self,
+        entity: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+        source: VertexSource,
+    ) -> Option<(f64, f64, f64)> {
         let shape = product_shape(entity, decoder).ok()??;
 
         // The drawn tier's body and surface reps (not the annotation shapes beside
@@ -185,7 +211,7 @@ impl GeometryRouter {
                     Err(_) => continue,
                 };
                 let vertex = if item.ifc_type == IfcType::IfcMappedItem {
-                    self.mapped_item_first_vertex(&item, entity, decoder)
+                    self.mapped_item_first_vertex(&item, entity, source, decoder)
                 } else if item.ifc_type == IfcType::IfcFace && self.member_face_selected(&item, entity) {
                     // A structural member's bare IfcFace meshes (#9668), so it
                     // votes like a face surface; elsewhere it stays unread. The
@@ -193,7 +219,7 @@ impl GeometryRouter {
                     // through `item_first_vertex` for every product, as on main.
                     self.face_first_vertex(&item, decoder)
                 } else {
-                    self.item_first_vertex(&item, decoder)
+                    self.item_vertex(&item, source, decoder)
                 };
                 if vertex.is_some() {
                     return vertex;
@@ -203,8 +229,26 @@ impl GeometryRouter {
         None
     }
 
+    /// One non-mapped item's vertex for `source`. A boolean answers with the
+    /// solid it cuts, whichever way that one's vertices are read.
+    fn item_vertex(
+        &self,
+        item: &DecodedEntity,
+        source: VertexSource,
+        decoder: &mut EntityDecoder,
+    ) -> Option<(f64, f64, f64)> {
+        if source == VertexSource::Listed {
+            return self.item_first_vertex(item, decoder);
+        }
+        if !swept_vertex::is_boolean(&item.ifc_type) {
+            return swept_vertex::first_vertex(item, decoder);
+        }
+        let base = swept_vertex::boolean_base(item, decoder)?;
+        swept_vertex::first_vertex(&base, decoder).or_else(|| self.item_first_vertex(&base, decoder))
+    }
+
     /// First vertex (raw file units, the item's own frame) of one non-mapped
-    /// representation item, for the item kinds the RTC vote can read cheaply.
+    /// representation item, for the item kinds that list their vertices.
     /// `None` for anything else, including `Surface3D` surfaces (#1526).
     fn item_first_vertex(
         &self,

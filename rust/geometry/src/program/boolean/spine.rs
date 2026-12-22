@@ -77,7 +77,7 @@ impl BooleanMachine {
             // Any other IfcHalfSpaceSolid is a plane clip: an IfcBoxedHalfSpace's
             // Enclosure is only a computation hint (#7688 PROC-S19).
             if polygonal || second.ifc_type.is_subtype_of(IfcType::IfcHalfSpaceSolid) {
-                let Some(plane) = recorder.half_space_plane_or_record(&second, decoder) else {
+                let Some(plane) = recorder.half_space_plane_or_record(&second, self.rtc_file_units(), decoder) else {
                     return self.applied(steps, (host, false));
                 };
                 let cut = Cut { steps, host };
@@ -123,7 +123,7 @@ impl BooleanMachine {
         let prism = match BoundedPrismPlan::lower(recorder, &cutter, decoder, self.quality) {
             // Boundary over the vertex cap, refused on record (#7786).
             Ok(None) => return self.applied(cut.steps, (cut.host, false)),
-            Ok(Some(prism)) => Some(prism),
+            Ok(Some(prism)) => Some(prism.in_rtc_frame(self.rtc_file_units())),
             Err(_) => None,
         };
         // The gate's unit scale is read with the cutter.

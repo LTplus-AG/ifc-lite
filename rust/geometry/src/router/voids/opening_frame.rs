@@ -15,6 +15,13 @@ use crate::{Mesh, Point3, Vector3};
 /// vote, so the three agree on what counts as a single axis.
 pub(in crate::router::voids) const FACE_COS: f64 = 0.98;
 
+/// How far a face, or a corner, of an opening may lie from the box that is cut
+/// in its place, in metres: 1 mm. Coarser than float precision but tight enough
+/// to distinguish wall positions in any realistic model. A length and not an
+/// angle, because the error of a box around a leaning opening grows with the
+/// opening: at 1 degree a door 2 m high is 35 mm off at its head.
+pub(crate) const BOX_TOL: f64 = 1e-3;
+
 /// One facet: its unit normal, an area-like weight and an anchor point.
 pub(crate) struct Facet {
     pub(in crate::router::voids) normal: Vector3<f64>,
@@ -151,6 +158,21 @@ pub(in crate::router::voids) fn cluster_prism_directions(
 /// vertices, such as a profile with a collinear point, on the axes. It reads
 /// positions only, never the winding.
 pub(crate) fn bounds_are_the_box(mesh: &Mesh) -> bool {
+    bounds_reach_the_box(mesh, 0.0)
+}
+
+/// Whether the bounds of a clean box mesh may be cut in its place: every corner
+/// of the bounds has a vertex of the mesh within [`BOX_TOL`] on each axis.
+///
+/// [`is_rectangular_box_mesh`] and [`OpeningFrame::is_axis_aligned`] compare
+/// directions only. They admit an opening that leans, tapers or is turned by
+/// up to about a degree, and its bounds are then wider than the opening by its
+/// size times that angle.
+pub(crate) fn bounds_can_replace_the_box(mesh: &Mesh) -> bool {
+    bounds_reach_the_box(mesh, BOX_TOL as f32)
+}
+
+fn bounds_reach_the_box(mesh: &Mesh, slack: f32) -> bool {
     let (min, max) = mesh.bounds();
     // A box authored on the axes lands every vertex of a face on the same
     // float; one f32 step at the stored magnitude absorbs a near-axis
@@ -161,7 +183,7 @@ pub(crate) fn bounds_are_the_box(mesh: &Mesh) -> bool {
     // Each bit represents a corner (x, y, z are its three binary digits).
     // A thin axis can match both extrema, so keep both sets of corners.
     let axis_corners = |value: f32, low: f32, high: f32, low_corners: u8| {
-        let tolerance = f32::EPSILON * low.abs().max(high.abs()).max(1.0);
+        let tolerance = slack.max(f32::EPSILON * low.abs().max(high.abs()).max(1.0));
         let low_matches = if (value - low).abs() <= tolerance { low_corners } else { 0 };
         let high_matches = if (value - high).abs() <= tolerance { !low_corners } else { 0 };
         low_matches | high_matches
@@ -221,16 +243,13 @@ pub(crate) fn is_rectangular_box_mesh(mesh: &Mesh) -> bool {
     // For each axis, the triangle offsets must cluster around exactly 2 values
     // (the two opposite faces of the box). More than 2 distinct planes means
     // the footprint is rectilinear-but-not-rectangular (e.g. an L-shape).
-    // Tolerance is 1mm absolute — coarser than float precision but tight
-    // enough to distinguish wall positions in any realistic IFC unit.
-    const PLANE_TOL: f64 = 1e-3;
     for axis_index in 0..3 {
         let mut planes: Vec<f64> = Vec::with_capacity(3);
         for (idx, offset) in &tri_axes {
             if *idx != axis_index {
                 continue;
             }
-            if !planes.iter().any(|p| (p - offset).abs() < PLANE_TOL) {
+            if !planes.iter().any(|p| (p - offset).abs() < BOX_TOL) {
                 planes.push(*offset);
                 if planes.len() > 2 {
                     return false;

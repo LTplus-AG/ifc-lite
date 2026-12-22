@@ -35,7 +35,7 @@ import {
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
-  unstashEntityOverlay, writeEntityTypeOverlay, writePositionalAttributeOverlay,
+  unstashEntityOverlay, withoutRestoredDeletions, writeEntityTypeOverlay, writePositionalAttributeOverlay,
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
@@ -237,7 +237,6 @@ export class MutablePropertyView extends MutableOverlayState {
     if (this.typeMutations.delete(entityId)) this.markOverlayChanged(entityId);
     this.indexAttributeOverride(entityId);
   }
-  // --- Entity Lifecycle & Queries ---
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
     if (!Array.isArray(attributes)) {
@@ -343,12 +342,13 @@ export class MutablePropertyView extends MutableOverlayState {
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
           if (retainHistory) draft.mutationHistory.push(mutation);
         },
-        (id, kind, name, guid, record) => detachSet(draft.overlayContext(), id, kind, name, guid, record, true),
+        // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
+        (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
       );
     });
   }
   exportMutations(): string {
-    return JSON.stringify({ modelId: this.modelId, mutations: this.getMutations(), exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);
+    return JSON.stringify({ modelId: this.modelId, mutations: withoutRestoredDeletions(this.getMutations(), this.tombstones), exportedAt: Date.now() }, encodeNonFiniteNumbers, 2);
   }
   importMutations(json: string): void {
     const data = JSON.parse(json, decodeNonFiniteNumbers);

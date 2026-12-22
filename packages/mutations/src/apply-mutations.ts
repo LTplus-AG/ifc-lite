@@ -11,8 +11,9 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
+import { recordedSetOverlay, replaySetOverlay } from './set-overlay-replay.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation, SetOverlaySnapshot } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -61,7 +62,9 @@ export interface MutationApplyTarget {
     entityId: number,
     psetName: string,
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+    besidePredefined?: boolean,
   ): unknown;
+  restoreSetOverlay?(snapshot: SetOverlaySnapshot): void;
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
@@ -141,6 +144,7 @@ export function applyMutationsBatch(
   }
 
   const skipped = new SkippedRenames();
+  const restore = target.restoreSetOverlay && ((snapshot: SetOverlaySnapshot) => target.restoreSetOverlay!(snapshot));
 
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of target.renameProperty ? replayOrder(mutations) : mutations) {
@@ -211,7 +215,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          target.deletePropertySet(mutation.entityId, mutation.psetName);
+          replaySetOverlay(restore, recordedSetOverlay(mutation, 'property'),
+            target.deletePropertySet(mutation.entityId, mutation.psetName));
         }
         break;
 
@@ -267,11 +272,11 @@ export function applyMutationsBatch(
           // the "unhandled mutation type" warning either — so a freshly
           // created quantity set silently vanished on
           // exportMutations()/importMutations() round trip.
-          target.createQuantitySet(
+          replaySetOverlay(restore, recordedSetOverlay(mutation, 'quantity'), target.createQuantitySet(
             mutation.entityId,
             mutation.psetName,
             mutation.newValue as unknown as Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
-          );
+          ));
         }
         break;
 
@@ -317,11 +322,15 @@ export function applyMutationsBatch(
         if (mutation.psetName && Array.isArray(mutation.newValue)) {
           // newValue is the original properties array (see createPropertySet,
           // where newValue = properties: Array<{ name; value; type?; unit? }>).
-          target.createPropertySet(
+          // A record that left no created set only edited the ordinary set of
+          // this name, which may stand beside a predefined one (#14584).
+          const recorded = restore ? recordedSetOverlay(mutation, 'property') : null;
+          replaySetOverlay(restore, recorded, target.createPropertySet(
             mutation.entityId,
             mutation.psetName,
             mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-          );
+            recorded !== null && recorded.after.created === null,
+          ));
         }
         break;
 

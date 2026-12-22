@@ -340,6 +340,12 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   return true;
 }
 
+/** Restoring a deleted element leaves its deletion in the journal, where a
+ * replay would delete the element again (#14584). */
+export function withoutRestoredDeletions(rows: Mutation[], tombstones: ReadonlySet<number>): Mutation[] {
+  return rows.filter(row => row.type !== 'DELETE_ENTITY' || tombstones.has(row.entityId));
+}
+
 /** Read current attribute overrides for one entity. */
 export function readAttributeMutationsForEntity(
   ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,

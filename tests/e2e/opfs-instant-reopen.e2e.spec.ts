@@ -145,7 +145,7 @@ async function finalizeDuringPick(page: Page): Promise<void> {
 
 /**
  * Open a cold file only once the viewport can stream. The viewer keeps no scene of a load that ends before its renderer
- * has started (`not-armed`, `not-streamed`); that is a separate matter from what these tests check.
+ * has started (`not-armed`, `not-streamed`); that is a separate matter from what these tests check (#14598).
  */
 async function waitForRenderer(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__ === 'function', null, { timeout: LOAD_TIMEOUT_MS });

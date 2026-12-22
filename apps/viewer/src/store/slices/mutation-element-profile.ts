@@ -59,10 +59,12 @@ export function readElementProfileFromTarget(target: ModelEditTarget, expressId:
 }
 
 const sameSection = (a: ProfileSection, b: ProfileSection): boolean => {
-  const x = a as unknown as Record<string, number | string>;
-  const y = b as unknown as Record<string, number | string>;
-  const names = new Set([...Object.keys(x), ...Object.keys(y)]);
-  return [...names].every((name) => (typeof x[name] === 'number' && typeof y[name] === 'number' ? Math.abs((x[name] as number) - (y[name] as number)) < 1e-9 : x[name] === y[name]));
+  const x = new Map<string, unknown>(Object.entries(a));
+  const y = new Map<string, unknown>(Object.entries(b));
+  return [...new Set([...x.keys(), ...y.keys()])].every((name) => {
+    const left = x.get(name), right = y.get(name);
+    return typeof left === 'number' && typeof right === 'number' ? Math.abs(left - right) < 1e-9 : left === right;
+  });
 };
 
 export function setElementProfile(get: () => ViewerState, modelId: string, expressId: number, section: ProfileSection): ElementProfileOutcome {

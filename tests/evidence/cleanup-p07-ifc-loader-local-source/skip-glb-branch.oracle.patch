@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/hooks/ingest/localSourceLoad.ts b/apps/viewer/src/hooks/ingest/localSourceLoad.ts
+--- a/apps/viewer/src/hooks/ingest/localSourceLoad.ts
++++ b/apps/viewer/src/hooks/ingest/localSourceLoad.ts
+@@ -300,7 +300,6 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
+   if (b.format === 'glb' && (await import('../../lib/site-context/site-context-glb.js')).isSiteContextGlbHead(headBuf)) { await (await import('./siteContextLoad.js')).loadSiteContextModel({ buffer, onSourcePrepared: prepareContextSource, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, loadSibling: (sibling, name) => { void loadFileRef.current?.(sibling, { kind: 'federated', modelId: crypto.randomUUID(), name, loadedAt: Date.now() }); }, ...(options?.siteContextArrival ? { arrival: options.siteContextArrival } : {}), onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `site_context_${code.replace(/-/g, '_')}`); } }); return; } // before the generic GLB branch: a site-context GLB carries its own frame and semantics
+   // GLB files: parse directly to MeshData (no data model, geometry only)
+   if (b.format === 'glb') {
+-    if (b.format === 'glb') return;
+     const { loadGlbModel } = await import('./glbModelLoad.js');
+     if (isStale()) return;
+     await loadGlbModel({ ...branch, buffer, appearanceLoad: b.appearanceLoad });

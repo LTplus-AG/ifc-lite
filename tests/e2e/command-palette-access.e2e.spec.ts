@@ -23,6 +23,11 @@ const contexts = [
   { name: 'desktop-light', width: 1440, height: 900, theme: 'light' },
   { name: 'narrow-dark', width: 390, height: 844, theme: 'dark' },
 ] as const;
+// The palette runs its command in the next frame. On CI's SwiftShader, frames and
+// the main thread can still stall for seconds after the quantized admission in
+// `start`: a 5 s poll expired while the evaluate that returned the right value was
+// blocked. For the first effects of a command on a loaded model.
+const GPU_STALL = { timeout: 60_000 };
 const errors = new WeakMap<Page, string[]>();
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette', exact: true });
 
@@ -197,7 +202,7 @@ test('palette reset restores visibility while keeping selection and collection (
   await start(page, true);
   const id = await wall(page);
   await run(page, 'vis:set-iso', 'set collection');
-  await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().pinboardEntities.size)).toBe(1);
+  await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().pinboardEntities.size), GPU_STALL).toBe(1);
   // Set collection intentionally consumes selection; Hide needs a fresh target.
   expect(await page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__.getState();
@@ -205,7 +210,7 @@ test('palette reset restores visibility while keeping selection and collection (
   })).toEqual({ scalar: null, count: 0 });
   expect(await wall(page)).toBe(id);
   await run(page, 'vis:hide', 'hide');
-  await expect.poll(async () => (await debug(page)).visibility.hiddenIds.includes(id)).toBe(true);
+  await expect.poll(async () => (await debug(page)).visibility.hiddenIds.includes(id), GPU_STALL).toBe(true);
   // Hide deliberately clears selection. Re-select the same parsed wall to test
   // preservation independently from the existing Hide-selection contract.
   expect(await wall(page)).toBe(id);
@@ -222,7 +227,7 @@ test('palette reset restores visibility while keeping selection and collection (
   await run(page, 'vis:reset-filters', 'reset visibility filters');
   // This is a renderer visibility-input assertion; the installed-extension
   // journey separately proves actual hide/show raster changes.
-  await expect.poll(async () => (await debug(page)).visibility.hiddenIds.includes(id)).toBe(false);
+  await expect.poll(async () => (await debug(page)).visibility.hiddenIds.includes(id), GPU_STALL).toBe(false);
   expect(await page.evaluate(() => {
     const s = globalThis.__ifc_lite_viewer_store__.getState();
     return { scalar: s.selectedEntityId, ids: [...s.selectedEntityIds], collection: [...s.pinboardEntities] };
@@ -274,7 +279,7 @@ test('palette Presentation captures a real thumbnail and restores the saved came
   await wall(page);
   await run(page, 'panel:presentation', 'presentation');
   await page.getByRole('button', { name: 'Set collection from current context', exact: true }).click();
-  await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().pinboardEntities.size)).toBe(1);
+  await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().pinboardEntities.size), GPU_STALL).toBe(1);
   // Set an explicit camera before saving, so playback has a non-vacuous target.
   await run(page, 'view:orientation:front-top', 'front top');
   await expectNamedOrientation(page, 'front-top');
@@ -532,7 +537,7 @@ test('loaded unselected → selected → hidden wall reaches renderer; author/cl
   await expect(entityMenu).toBeHidden();
   await expect(launcher).toBeFocused();
   await run(page, 'vis:hide', 'hide');
-  await expect.poll(async () => (await debug(page)).visibility.hiddenIds.includes(id)).toBe(true);
+  await expect.poll(async () => (await debug(page)).visibility.hiddenIds.includes(id), GPU_STALL).toBe(true);
   expect(await page.evaluate(id => globalThis.__ifc_lite_viewer_store__.getState().hiddenEntities.has(id), id)).toBe(true);
   await info.attach('hidden-real-wall.png', { body: await page.screenshot(), contentType: 'image/png' });
   await run(page, 'author:bulk-properties', 'bulk properties');

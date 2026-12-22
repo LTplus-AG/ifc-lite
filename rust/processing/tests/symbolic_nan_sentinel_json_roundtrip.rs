@@ -27,7 +27,10 @@
 //! hand-written JSON literal — so they pin the wire format rather than an
 //! assumption about it.
 
-use ifc_lite_processing::{SymbolicData, SymbolicFillArea, SymbolicGridAxis, SymbolicPolyline};
+use ifc_lite_processing::{
+    SymbolicCircle, SymbolicData, SymbolicFillArea, SymbolicGridAxis, SymbolicPolyline,
+    SymbolicText,
+};
 
 fn axis(world_y: f32) -> SymbolicGridAxis {
     SymbolicGridAxis {
@@ -46,6 +49,36 @@ fn polyline(world_y: f32) -> SymbolicPolyline {
         points: vec![0.0, 0.0, 1.0, 1.0],
         closed: false,
         world_y,
+        representation: "Annotation".to_string(),
+    }
+}
+
+fn circle(world_y: f32) -> SymbolicCircle {
+    SymbolicCircle::full(
+        5,
+        "IfcAnnotation".to_string(),
+        1.0,
+        2.0,
+        0.5,
+        world_y,
+        "Annotation".to_string(),
+    )
+}
+
+fn text(world_y: f32) -> SymbolicText {
+    SymbolicText {
+        express_id: 6,
+        ifc_type: "IfcAnnotation".to_string(),
+        x: 1.0,
+        y: 2.0,
+        dir_x: 1.0,
+        dir_y: 0.0,
+        height: 0.25,
+        content: "Note".to_string(),
+        alignment: "center".to_string(),
+        world_y,
+        color: [0.0, 0.0, 0.0, 1.0],
+        target_px: 0.0,
         representation: "Annotation".to_string(),
     }
 }
@@ -78,8 +111,8 @@ fn unresolved_world_y_survives_a_json_round_trip() {
     let data = SymbolicData {
         grid_axes: vec![axis(f32::NAN)],
         polylines: vec![polyline(f32::NAN)],
-        circles: vec![],
-        texts: vec![],
+        circles: vec![circle(f32::NAN)],
+        texts: vec![text(f32::NAN)],
         fills: vec![fill(f32::NAN, f32::NAN)],
         ..Default::default()
     };
@@ -97,6 +130,16 @@ fn unresolved_world_y_survives_a_json_round_trip() {
         back.polylines[0].world_y.is_nan(),
         "polyline world_y must come back unresolved, got {}",
         back.polylines[0].world_y
+    );
+    assert!(
+        back.circles[0].world_y.is_nan(),
+        "circle world_y must come back unresolved, got {}",
+        back.circles[0].world_y
+    );
+    assert!(
+        back.texts[0].world_y.is_nan(),
+        "text world_y must come back unresolved, got {}",
+        back.texts[0].world_y
     );
     assert!(
         back.fills[0].world_y.is_nan(),
@@ -194,8 +237,8 @@ fn finite_world_y_including_zero_round_trips_unchanged() {
         let data = SymbolicData {
             grid_axes: vec![axis(value)],
             polylines: vec![polyline(value)],
-            circles: vec![],
-            texts: vec![],
+            circles: vec![circle(value)],
+            texts: vec![text(value)],
             fills: vec![fill(value, 0.0)],
             ..Default::default()
         };
@@ -212,6 +255,16 @@ fn finite_world_y_including_zero_round_trips_unchanged() {
             back.polylines[0].world_y.to_bits(),
             value.to_bits(),
             "finite polyline world_y {value} must round-trip exactly"
+        );
+        assert_eq!(
+            back.circles[0].world_y.to_bits(),
+            value.to_bits(),
+            "finite circle world_y {value} must round-trip exactly"
+        );
+        assert_eq!(
+            back.texts[0].world_y.to_bits(),
+            value.to_bits(),
+            "finite text world_y {value} must round-trip exactly"
         );
         assert_eq!(
             back.fills[0].world_y.to_bits(),

@@ -51,8 +51,7 @@ export function useVisibleListRows(rows: ListRow[], filterByVisibility: boolean)
       const modelId = row.modelId === 'default' ? 'legacy' : row.modelId;
       return visibleSet.has(`${modelId}:${row.entityId}`);
     });
-    // The store inputs are read through getVisibleBasketEntityRefsFromStore;
-    // they are listed so the filter re-runs when any of them changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getVisibleBasketEntityRefsFromStore reads the other store inputs through getState(), so they are listed as change keys
   }, [
     rows, filterByVisibility, hiddenEntities, isolatedEntities, classFilter, lensHiddenIds,
     selectedStoreys, typeVisibility, structuralViewMode, instancedDrawn, instancedRevision, models, activeBasketViewId, geometryResult, listVisibilityOwned,

@@ -225,7 +225,7 @@ function Session({ tab, select }: WorkspaceProps) {
   return <TabsContent key={tab + step} value={tab}
     className="ph-no-capture mt-0 min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs [overflow-wrap:anywhere]">
       {tab === 'results' && <p className="leading-relaxed text-muted-foreground">{t('ifcrender.aiConceptImagesCanChange')}</p>}
-      {(notice || saveFailed) && <div role="alert" className="sticky top-0 z-10 max-h-[50%] space-y-2 overflow-y-auto rounded-md border border-destructive/40 bg-background p-3 shadow-sm">
+      {(notice || saveFailed) && <div role="alert" className="sticky top-0 z-10 max-h-1/2 space-y-2 overflow-y-auto rounded-md border border-destructive/40 bg-background p-3 shadow-sm">
         {saveFailed && <p className="text-destructive">{t('ifcrender.localSaveFailedDownloadThe')}</p>}
         {notice instanceof GoogleError ? <GenerationNotice notice={notice} changeKey={canChangeKey ? manageKey : undefined} /> : notice && <p className="font-medium text-destructive">{notice}</p>}
       </div>}

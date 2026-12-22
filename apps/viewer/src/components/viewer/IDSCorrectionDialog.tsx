@@ -59,12 +59,14 @@ import {
   type CorrectionApplyResult,
 } from '@/hooks/ids/idsCorrection';
 import { scaleCorrectionForWrite } from '@/hooks/ids/idsCorrectionScale';
-import type { IDSSpecificationResult } from '@ifc-lite/ids';
+import type { IDSEntityResult, IDSSpecificationResult } from '@ifc-lite/ids';
 import { getCorrectableRequirements } from '@/hooks/ids/idsCorrectableRequirements';
 import type { ChangeConversion } from '@/lib/actions/change-conversion';
 import { idsCorrectionToModelChanges } from '@/lib/actions/ids-changes';
 import { ChangeReviewDialog } from './actions/ChangeReviewDialog';
 export { getCorrectableRequirements, type CorrectableRequirement } from '@/hooks/ids/idsCorrectableRequirements';
+
+const NO_FAILED_ENTITIES: IDSEntityResult[] = [];
 
 interface IDSCorrectionDialogProps {
   open: boolean;
@@ -96,6 +98,7 @@ export function IDSCorrectionDialog({
       specResult,
       mutationView ? (expressId) => mutationView.isDeleted(expressId) : undefined,
     );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deletions are written into the same mutation view, so only mutationVersion says isDeleted may answer differently
   }, [specResult, modelId, getMutationView, mutationVersion]);
 
   const [requirementId, setRequirementId] = useState<string | null>(correctable[0]?.requirementId ?? null);
@@ -107,11 +110,11 @@ export function IDSCorrectionDialog({
   const [results, setResults] = useState<CorrectionApplyResult[] | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
-  const failedEntities = activeRequirement?.failedEntities ?? [];
-  const liveIds = new Set(failedEntities.map((e) => e.expressId));
-  const effectiveSelection = selectedIds
-    ? new Set([...selectedIds].filter((id) => liveIds.has(id)))
-    : liveIds;
+  const failedEntities = activeRequirement?.failedEntities ?? NO_FAILED_ENTITIES;
+  const effectiveSelection = useMemo(() => {
+    const liveIds = new Set(failedEntities.map((e) => e.expressId));
+    return selectedIds ? new Set([...selectedIds].filter((id) => liveIds.has(id))) : liveIds;
+  }, [failedEntities, selectedIds]);
 
   const toggleEntity = useCallback((expressId: number) => {
     setSelectedIds((prev) => {

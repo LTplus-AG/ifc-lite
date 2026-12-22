@@ -14,6 +14,7 @@
 
 import React, { Children, forwardRef, useId } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { shortcutLabel, type KeyCommandId } from '@/lib/commands/shortcut-label';
@@ -114,9 +115,8 @@ export const RibbonContentLargeButton = forwardRef<HTMLButtonElement, RibbonCont
     const description = rest['aria-label'] ? tooltip : undefined;
     return (
       <RibbonTooltip label={label} shortcut={shortcut} tooltip={tooltip}>
-        <button
+        <PlainButton
           ref={ref}
-          type="button"
           aria-label={tooltip ?? label}
           aria-describedby={description ? descriptionId : undefined}
           aria-pressed={active === undefined ? undefined : active}
@@ -128,7 +128,6 @@ export const RibbonContentLargeButton = forwardRef<HTMLButtonElement, RibbonCont
             'text-2xs font-medium text-foreground/90 transition-colors',
             'hover:bg-muted disabled:pointer-events-none disabled:opacity-40',
             RIBBON_ARIA_DISABLED_CLASS,
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
             active && (activeClassName ?? RIBBON_ACTIVE_CLASS),
             className,
           )}
@@ -144,7 +143,7 @@ export const RibbonContentLargeButton = forwardRef<HTMLButtonElement, RibbonCont
           </span>
           {badge}
           {description && <span id={descriptionId} className="sr-only">{description}</span>}
-        </button>
+        </PlainButton>
       </RibbonTooltip>
     );
   },
@@ -164,9 +163,8 @@ export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonCont
     const description = rest['aria-label'] ? tooltip : undefined;
     return (
       <RibbonTooltip label={label} shortcut={shortcut} tooltip={tooltip}>
-        <button
+        <PlainButton
           ref={ref}
-          type="button"
           aria-label={tooltip ?? label}
           aria-describedby={description ? descriptionId : undefined}
           aria-pressed={active === undefined ? undefined : active}
@@ -176,7 +174,6 @@ export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonCont
             'text-2xs leading-none text-foreground/90 transition-colors',
             'hover:bg-muted disabled:pointer-events-none disabled:opacity-40',
             RIBBON_ARIA_DISABLED_CLASS,
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
             active && (activeClassName ?? RIBBON_ACTIVE_CLASS),
             className,
           )}
@@ -189,7 +186,7 @@ export const RibbonContentSmallButton = forwardRef<HTMLButtonElement, RibbonCont
           {hasMenu && <ChevronDown className="ml-auto h-2.5 w-2.5 shrink-0 opacity-60" aria-hidden="true" />}
           {badge}
           {description && <span id={descriptionId} className="sr-only">{description}</span>}
-        </button>
+        </PlainButton>
       </RibbonTooltip>
     );
   },

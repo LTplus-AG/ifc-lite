@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/processing/src/style/specular_material.rs b/rust/processing/src/style/specular_material.rs
+--- a/rust/processing/src/style/specular_material.rs
++++ b/rust/processing/src/style/specular_material.rs
+@@ -17,3 +17,3 @@
+     pub(super) fn has_finish(&self) -> bool {
+-        self.metallic.is_some()
++        self.metallic.is_some() || self.roughness.is_some()
+     }

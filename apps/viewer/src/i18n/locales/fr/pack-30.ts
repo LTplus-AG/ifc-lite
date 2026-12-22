@@ -206,6 +206,7 @@ export const pack30Fr = {
   'roomLayout.refused.shape': 'Une pièce ici n’est pas un contour extrudé verticalement ; sa forme ne peut donc pas être modifiée : utilisez Mettre à jour les pièces ou redessinez-la',
   'roomLayout.refused.storey': 'Une pièce ici n’est rattachée à aucun étage ; sa forme ne peut donc pas être modifiée',
   'roomLayout.refused.merge': 'L’une des pièces fusionnées n’a pas pu être supprimée',
+  'roomLayout.refused.corners': 'Le contour de la pièce aurait trop d’angles',
   'roomLayout.more.label': 'Plus',
   'roomLayout.more.title': 'Emprise, Auto sur chaque étage, soudure des angles et diagnostic des fuites',
   'roomLayout.footprint.label': 'Emprise',

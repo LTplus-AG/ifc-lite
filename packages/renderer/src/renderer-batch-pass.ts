@@ -4,7 +4,7 @@
 
 /**
  * Batched mesh classification, uniform template setup, pipeline selection,
- * and draw issuance extracted from `Renderer.renderFrame` (`renderer.ts`).
+ * and draw issuance extracted from `Renderer.renderFrame` (`renderer-layer-frame.ts`).
  */
 
 import { canFilterOnGpu, batchEntities, type BatchVisibilityCache } from './batch-visibility.js';

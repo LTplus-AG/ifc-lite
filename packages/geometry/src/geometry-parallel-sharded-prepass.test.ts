@@ -20,12 +20,12 @@ import type { StreamingGeometryEvent } from './index.js';
 
 interface Posted { type?: string; [k: string]: unknown }
 
-/** Class codes of the pre-pass (prepass-routing.ts): styled item, indexed colour map, rel-voids, rel-fills. */
-const STYLED = 4, COLOUR_MAP = 5, VOIDS = 8, FILLS = 9;
+/** Class codes of the pre-pass (prepass-routing.ts): styled item, indexed colour map, rel-voids, rel-fills, rel-defines-by-type. */
+const STYLED = 4, COLOUR_MAP = 5, VOIDS = 8, FILLS = 9, TYPES = 12;
 
 /** Two shards that stitch at byte 40 into seven entities. */
 const SHARDS = [
-  { ids: [1, 2, 3, 4], starts: [0, 10, 20, 30], classes: [0, STYLED, STYLED, VOIDS], handoff: 40 },
+  { ids: [1, 2, 3, 4], starts: [0, 10, 20, 30], classes: [TYPES, STYLED, STYLED, VOIDS], handoff: 40 },
   { ids: [5, 6, 7], starts: [40, 50, 60], classes: [STYLED, COLOUR_MAP, FILLS], handoff: -1 },
 ];
 
@@ -50,7 +50,7 @@ function summarize(worker: number, msg: Posted): string {
     case 'set-entity-index': return `${at} ${ids(msg.ids)}`;
     case 'resolve-styles-shard': return `${at} #${msg.sliceIndex} [${spanIds(msg.spans)}]`;
     case 'finalize-styles': return `${at} geom=[${ids(msg.geomIds)}] rgba=[${ids(msg.geomColors)}] orphan=[${ids(msg.orphanIds)}] angle=${msg.planeAngleToRadians}`
-      + ` colourMaps=[${spanIds(msg.colourMapSpans)}] voids=[${spanIds(msg.voidSpans)}] fills=[${spanIds(msg.fillsSpans)}]`;
+      + ` colourMaps=[${spanIds(msg.colourMapSpans)}] voids=[${spanIds(msg.voidSpans)}] fills=[${spanIds(msg.fillsSpans)}] types=[${spanIds(msg.definesByTypeSpans ?? [])}]`;
     case 'prepass-streaming-sharded': return `${at} index=[${ids(msg.indexIds)}] classes=[${ids(msg.indexClasses)}]`;
     case 'set-styles': return `${at} [${ids(msg.styleIds)}]`;
     case 'stream-chunk': return `${at} [${ids(msg.jobsFlat).filter((_, i) => i % 3 === 0)}]`;
@@ -218,7 +218,7 @@ const SHARDED_PREPASS = [
   'w1:resolve-styles-shard #1 [2]',
   'w0:resolve-styles-shard #2 [3]',
   'w1:resolve-styles-shard #3 [5]',
-  'w2:prepass-streaming-sharded index=[1,2,3,4,5,6,7] classes=[0,4,4,8,4,5,9]',
+  'w2:prepass-streaming-sharded index=[1,2,3,4,5,6,7] classes=[12,4,4,8,4,5,9]',
 ];
 
 /** Worker `w` hung in a pre-worker phase: terminated, replaced by worker `by`, which gets the stitched index. */
@@ -240,7 +240,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
       ...created(0), ...created(1),
       ...SHARDED_PREPASS,
       // Slice order, first claim wins; every slice's orphans; the meta event's angle; the support spans by class.
-      'w0:finalize-styles geom=[2,3,5] rgba=[1,0,0,1,0,0,1,1,0,0,1,1] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
+      'w0:finalize-styles geom=[2,3,5] rgba=[1,0,0,1,0,0,1,1,0,0,1,1] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7] types=[1]',
       'w0:stream-start', 'w1:stream-start',
       'w2:terminate',
       'w0:set-styles [2,3,5]', 'w1:set-styles [2,3,5]',
@@ -287,7 +287,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
       'w2:terminate',
       // Slice 2 went to worker 0: it is replaced before the finalize, which goes to the new worker 0.
       ...replaced(0, 3), 'w3:stream-start',
-      'w3:finalize-styles geom=[2,5] rgba=[1,0,0,1,0,0,1,1] orphan=[100,101,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
+      'w3:finalize-styles geom=[2,5] rgba=[1,0,0,1,0,0,1,1] orphan=[100,101,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7] types=[1]',
       'w3:set-styles [2,5]', 'w1:set-styles [2,5]',
       'w3:stream-chunk [1]', 'w1:stream-chunk [2]',
       ...teardown(3, 1).slice(1),
@@ -301,7 +301,7 @@ describe('processParallel sharded pre-pass orchestration', () => {
     expect(transcript).toEqual([
       ...created(0), ...created(1),
       ...SHARDED_PREPASS,
-      'w0:finalize-styles geom=[2,3,5] rgba=[1,0,0,1,0,0,1,1,0,0,1,1] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7]',
+      'w0:finalize-styles geom=[2,3,5] rgba=[1,0,0,1,0,0,1,1,0,0,1,1] orphan=[100,101,102,103] angle=0.5 colourMaps=[6] voids=[4] fills=[7] types=[1]',
       'w0:stream-start', 'w1:stream-start',
       'w2:terminate',
       ...replaced(0, 3), 'w3:stream-start',

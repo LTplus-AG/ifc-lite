@@ -11,7 +11,7 @@ use crate::generated::step_log_tables::{DimSlotKind, DIMENSIONAL_SLOTS};
 use crate::schema_convert::holds_value;
 use crate::step_slot::split_top_level_args;
 
-fn is_rescale_excluded(type_upper: &str) -> bool {
+pub(in crate::merged) fn is_rescale_excluded(type_upper: &str) -> bool {
     matches!(
         type_upper,
         "IFCUNITASSIGNMENT"
@@ -26,7 +26,7 @@ fn is_rescale_excluded(type_upper: &str) -> bool {
     ) || type_upper.starts_with("IFCMAPCONVERSION")
 }
 
-fn dimensional_slots(type_upper: &str, legacy_ifc2x3: bool) -> &'static [(u8, DimSlotKind)] {
+pub(in crate::merged) fn dimensional_slots(type_upper: &str, legacy_ifc2x3: bool) -> &'static [(u8, DimSlotKind)] {
     if legacy_ifc2x3 {
         if let Ok(idx) = DIMENSIONAL_SLOTS.binary_search_by(|&(leg, ty, _)| (leg, ty).cmp(&(true, type_upper))) {
             return DIMENSIONAL_SLOTS[idx].2;

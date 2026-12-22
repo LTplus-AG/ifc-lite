@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "loadFile's WASM path, split out of useIfcLoader.ts (#13379), must re-check staleness after the geometry engine setup resolves: a Cancel in that gap must not reach the parse",
+  "key": "apps/viewer/src/hooks/ingest/wasmModelLoad.ts",
+  "mutation": "tests/evidence/cleanup-p07-ifc-loader-wasm-engine-stale/resume-after-cancel.oracle.patch",
+  "test": "apps/viewer/src/hooks/useIfcLoader.engineSetupCancel.test.tsx"
+}

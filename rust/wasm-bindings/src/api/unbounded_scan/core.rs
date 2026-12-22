@@ -5,6 +5,7 @@
 //! Streaming lexer state machine and chunk buffer lifecycle for
 //! [`super::UnboundedStreamScanner`].
 
+use super::after_quote::AfterQuote;
 use super::header::Phase;
 use super::parse::{close_truncated_step_string, find_byte, guid_literal_start, K_CONTEXT, K_SHAPE_REP, K_SPATIAL_FIRST, K_SPATIAL_LAST};
 use super::section::SectionTracker;
@@ -38,6 +39,7 @@ pub(super) struct UnboundedStreamScannerCore {
     pub pending_slash: bool,
     pub pending_star: bool,
     pub pending_quote_close: bool,
+    pub(super) after_quote: AfterQuote,
     quote_tail: [u8; 3],
     pub section: SectionTracker,
 
@@ -93,7 +95,7 @@ impl UnboundedStreamScannerCore {
         Box::new(Self {
             started_in_data: start_in_data, in_data: start_in_data,
             in_quote: false, in_comment: false, pending_slash: false,
-            pending_star: false, pending_quote_close: false, quote_tail: [0; 3],
+            pending_star: false, pending_quote_close: false, after_quote: AfterQuote::Settled, quote_tail: [0; 3],
             section: SectionTracker::default(),
             rec_active: false, rec_phase: Phase::Id, rec_start: 0, rec_id: 0,
             rec_id_has_digits: false, rec_type: TypeBuf::default(),
@@ -222,10 +224,21 @@ impl UnboundedStreamScannerCore {
                     if self.rec_active && self.rec_phase == Phase::Body { self.finish_record_string(); }
                     self.in_quote = false;
                     self.rec_str_truncated = false;
+                    self.judge_quote(chunk[i]);
                     continue;
                 }
                 let start = i;
-                if let Some(rel) = find_byte(&chunk[i..], b'\'') {
+                let quote = if self.rec_active { find_byte(&chunk[i..], b'\'') } else {
+                    match self.section.read_header_string(&chunk[i..]) {
+                        Some((data, true)) => {
+                            self.in_quote = false;
+                            self.quote_tail = [0; 3];
+                            i += data; continue;
+                        }
+                        quote => quote.map(|(at, _)| at),
+                    }
+                };
+                if let Some(rel) = quote {
                     let hit = i + rel;
                     self.remember_quote_tail(&chunk[start..hit]);
                     let operand = ifc_lite_core::step_encoding::is_page_quote_operand(&self.quote_tail, 3);
@@ -240,6 +253,10 @@ impl UnboundedStreamScannerCore {
                     if self.rec_active && self.rec_phase == Phase::Body { self.append_string_slice(&chunk[start..len]); }
                     break;
                 }
+                continue;
+            }
+            if self.after_quote != AfterQuote::Settled {
+                i = self.step_after_quote(chunk, i, base_off, &mut out);
                 continue;
             }
             if self.pending_slash {
@@ -263,20 +280,18 @@ impl UnboundedStreamScannerCore {
             let b = chunk[i];
             if b == b'/' { self.pending_slash = true; i += 1; continue; }
             if b == b'\'' {
-                if !self.rec_active { self.section.on_quote_start(); }
-                else { self.rec_phase = Phase::Body; }
-                self.in_quote = true; self.rec_str_len = 0; self.rec_str_truncated = false;
-                i += 1; continue;
+                i += 1;
+                // No string stands before a record's `(` or between records.
+                if self.rec_active { self.refuse_record(AfterQuote::Hunt, &mut out); continue; }
+                self.section.on_quote_start();
+                self.in_quote = !self.in_data;
+                continue;
             }
             if !self.rec_active {
                 if !self.in_data { self.section.feed_byte(b, &mut self.in_data); i += 1; continue; }
                 if b == b'#' {
-                    self.rec_active = true; self.rec_phase = Phase::Id; self.rec_start = base_off + (i as u64);
-                    self.rec_id = 0; self.rec_id_has_digits = false;
-                    self.rec_type_len = 0; self.rec_kind = 0; self.rec_body.clear(); self.rec_body_cap = 0;
-                    self.v_clear(V_CLIPPED_STRINGS);
-                    self.rec_body_truncated = false; self.rec_stream_rel = 0;
-                    self.rel_truncated = false; self.rel_guid_boundary = None; self.section.reset();
+                    self.begin_record(base_off + (i as u64));
+                    self.rec_active = true; self.section.reset();
                 } else { self.section.feed_byte(b, &mut self.in_data); }
                 i += 1; continue;
             }
@@ -345,7 +360,7 @@ impl UnboundedStreamScannerCore {
     }
 
     #[inline(never)]
-    fn append_body_byte(&mut self, b: u8) { self.append_body_slice(&[b]); }
+    pub(super) fn append_body_byte(&mut self, b: u8) { self.append_body_slice(&[b]); }
 
     #[inline(never)]
     fn append_body_slice(&mut self, mut s: &[u8]) {

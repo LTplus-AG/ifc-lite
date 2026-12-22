@@ -1,5 +1,17 @@
 # @ifc-lite/lists
 
+## 3.5.0
+
+### Minor Changes
+
+- [#14418](https://github.com/LTplus-AG/ifc-lite/pull/14418) [`beb2f44`](https://github.com/LTplus-AG/ifc-lite/commit/beb2f4407885aa51ba53c0bb9af3f9b50f6966ff) Thanks [@louistrue](https://github.com/louistrue)! - Classification columns and conditions can now read a single classification system. Set `psetName` on a `classification` column or condition to the system name (matched as a whole name, ignoring case). When `psetName` is empty or absent, every system is read, as before. An element classified in Uniclass and eBKP-H can therefore show one column per system, and a filter can match codes from one system only. Lists saved without a system read exactly as they did.
+
+### Patch Changes
+
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+  - @ifc-lite/rules@0.8.18
+
 ## 3.4.2
 
 ### Patch Changes

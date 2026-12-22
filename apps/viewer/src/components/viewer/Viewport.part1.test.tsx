@@ -5,6 +5,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
+import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Renderer } from '@ifc-lite/renderer/core';
 import { getGlobalRenderer, isGlobalRendererConfigured } from '@/lib/renderer-ref';
@@ -121,5 +122,23 @@ describe('Viewport Part 1 extracted renderer configuration and camera callbacks'
       min: { x: 2, y: 0, z: 0 },
       max: { x: 6, y: 3, z: 1 },
     });
+  });
+
+  it('frames the element clicked after a clash, and the clash pair when nothing is selected (#13864)', async () => {
+    stubRendererInit();
+    const pair = [makeMesh(101, 'IfcWall', 2, 6), makeMesh(102, 'IfcWall', 5, 9)];
+    render(<Viewport geometry={[...pair, makeMesh(103, 'IfcWall', 20, 24)]} />);
+    await waitFor(
+      () => Boolean(useViewerStore.getState().cameraCallbacks.selectionBounds),
+      'camera callbacks registered after renderer init',
+    );
+    const xRange = () => {
+      const b = useViewerStore.getState().cameraCallbacks.selectionBounds?.();
+      return b && [b.min.x, b.max.x];
+    };
+    act(() => useViewerStore.getState().setClashHighlightColors(new Map([[101, [1, 0.6, 0, 1]], [102, [0, 0.8, 1, 1]]])));
+    assert.deepEqual(xRange(), [2, 9], 'no selection: the glowing pair');
+    act(() => useViewerStore.getState().setSelectedEntityId(103));
+    assert.deepEqual(xRange(), [20, 24], 'the clicked element, not the pair that still glows');
   });
 });

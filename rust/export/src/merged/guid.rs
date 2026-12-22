@@ -18,7 +18,7 @@ use crate::step_index::RecordIndex;
 use content_norm::{factors_for_models, keyed_record, normalize_record, KeySource, UnitFactors};
 use content_shape::{adopt_shape_slots, can_adopt_shape, is_product, local_placement_frame, owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
-use super::units::{units_compatible, ModelUnitMode};
+use super::units::ModelUnitMode;
 use super::MergedModel;
 
 /// Deterministic 22-char GlobalId from a seed, byte-identical to
@@ -203,11 +203,12 @@ impl SourceRecord<'_> {
     }
 }
 
-/// What an emitted GlobalId resolves to: the record that wrote it, its unit
-/// scale, and whether a later repeat may unify onto it.
+/// What an emitted GlobalId resolves to: the record that wrote it, and whether
+/// a later repeat may unify onto it.
 pub(super) struct GuidRecord<'a> {
     pub(super) final_id: u32,
-    pub(super) scale: f64,
+    /// Written into the merged project, in its units, rather than kept in a project of its own.
+    pub(super) unified: bool,
     pub(super) can_unify: bool,
     pub(super) source: SourceRecord<'a>,
 }
@@ -268,10 +269,11 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
         // re-stamped by the emit loop, and reported (#12648). Every local copy
         // is compared, so the count matches the TypeScript writer's.
         let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
-            .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
+            .filter(|r| r.can_unify && r.unified)
             .map(|r| (r, &r.source));
         let later = ctx.origin.record(index.line_bytes(id));
-        match match_copy(copies, ty, &later) {
+        let onto = if plan.unclear_guids.contains(&id) { Match::Apart } else { match_copy(copies, ty, &later) };
+        match onto {
             Match::Apart => { plan.kept_apart.insert(id); }
             Match::Onto(prior) if first_local => {
                 prior.source.adopt_shape(ty, &later);
@@ -373,7 +375,7 @@ impl GuidMinter {
 #[path = "content_key.rs"]
 pub(super) mod content_key;
 #[path = "content_norm.rs"]
-mod content_norm;
+pub(super) mod content_norm;
 #[path = "content_shape.rs"]
 mod content_shape;
 #[path = "duplicate_sets.rs"]

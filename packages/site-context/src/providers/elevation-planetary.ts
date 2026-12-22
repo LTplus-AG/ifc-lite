@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { resolveTransformOperation } from '@ifc-lite/geo';
+import { resolveTransformOperation, type CrsEngine } from '@ifc-lite/geo';
 import { ELEVATION_CATALOG } from './elevation.js';
 import { DEFAULT_ELEVATION_BUDGET, type ElevationReadUsage } from './elevation-read.js';
 import { ElevationReadError } from './elevation-range.js';
@@ -150,10 +150,11 @@ export async function readPlanetaryElevationCatalog(
   return { sources: sources.filter((source): source is ElevationCogSource => source !== null), transport: { kind: 'signed', token } };
 }
 
-/** Build a projected bilinear ground sampler over one or more WGS84 elevation window grids. */
+/** Build a projected bilinear ground sampler over one or more WGS84 elevation window grids. `engine` loads the datum grid that some `crs` need; without it they are refused. */
 export async function createElevationGridSampler(
   grids: readonly ElevationWindowGrid[],
   crs: string,
+  engine?: CrsEngine,
 ): Promise<(x: number, y: number) => number | null> {
   if (!grids.length) throw new ElevationReadError('outside-source', 'No elevation grids available for ground sampling');
   const operation = await resolveTransformOperation({
@@ -161,9 +162,8 @@ export async function createElevationGridSampler(
     target: { crs: { name: 'EPSG:4326' }, axisOrder: 'east-north' },
     requestedToleranceMetres: 1,
     accuracyPolicy: 'allow-unestablished',
-    allowApproximate: true,
     verticalPolicy: 'context-preview-unconverted',
-  });
+  }, engine);
   if (operation.kind === 'refused') throw new ElevationReadError('invalid-request', `Elevation ground sampler refused: ${operation.reason}`);
   return (x: number, y: number): number | null => {
     const point = operation.transform([x, y, 0]);

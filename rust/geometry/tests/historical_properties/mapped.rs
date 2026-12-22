@@ -4,6 +4,14 @@ use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::{placement::resolve_chain, Point3};
 use proptest::prelude::*;
 
+/// Bounds with the mesh's own origin added. Local on purpose: `replay.mjs`
+/// builds `common.rs` at commits whose `Mesh` has no `origin`.
+fn placed_bounds(mesh: &ifc_lite_geometry::Mesh) -> ([f64; 3], [f64; 3]) {
+    let ((lo, hi), o) = (mesh.bounds(), mesh.origin);
+    let place = |p: [f32; 3]| std::array::from_fn(|axis| f64::from(p[axis]) + o[axis]);
+    (place([lo.x, lo.y, lo.z]), place([hi.x, hi.y, hi.z]))
+}
+
 proptest! {
     #![proptest_config(super::config())]
 
@@ -137,6 +145,54 @@ proptest! {
             seen[occurrence] = true;
         }
         prop_assert!(seen.into_iter().all(|found| found));
+    }
+
+    // #12398: a georeferenced mapped face rebases in its own source frame in f64
+    // so fractional dimensions survive a translating or 90°-rotating MappingTarget.
+    #[test]
+    fn mapped_georeferenced_face_keeps_precision_under_moving_target(
+        base_km in 5000u32..9000,
+        span_cm in 1015u16..1085,
+        rotating in any::<bool>(),
+    ) {
+        use ifc_lite_geometry::GeometryRouter;
+        let base = f64::from(base_km) * 1000.0;
+        let span = f64::from(span_cm) * 0.01;
+        // `low` and `high`: the face's corners once mapped, less the rebase.
+        let (corner, axes, tx, rtc, low, high) = if rotating {
+            (base, "#42,#43", 0.0, (0.0, base, 0.0), [-10.0, 0.0], [0.0, span])
+        } else {
+            (base * 2.0, "$,$", -base, (base, 0.0, 0.0), [0.0, 0.0], [span, 10.0])
+        };
+        let far = corner + span;
+        let file = super::step_file(
+            "IFC4",
+            &format!(
+                "#1=IFCCARTESIANPOINT(({corner:.1},0.,0.));#2=IFCCARTESIANPOINT(({far:.2},0.,0.));\n\
+                 #3=IFCCARTESIANPOINT(({far:.2},10.,0.));#4=IFCCARTESIANPOINT(({corner:.1},10.,0.));\n\
+                 #5=IFCPOLYLOOP((#1,#2,#3,#4));#6=IFCFACEOUTERBOUND(#5,.T.);\n\
+                 #18=IFCCARTESIANPOINT((0.,0.,0.));#7=IFCAXIS2PLACEMENT3D(#1,$,$);#8=IFCPLANE(#7);\n\
+                 #9=IFCFACESURFACE((#6),#8,.T.);#10=IFCTOPOLOGYREPRESENTATION($,'Reference','Face',(#9));\n\
+                 #19=IFCAXIS2PLACEMENT3D(#18,$,$);#11=IFCREPRESENTATIONMAP(#19,#10);\n\
+                 #12=IFCCARTESIANPOINT(({tx:.1},0.,0.));\n\
+                 #42=IFCDIRECTION((0.,1.,0.));#43=IFCDIRECTION((-1.,0.,0.));\n\
+                 #13=IFCCARTESIANTRANSFORMATIONOPERATOR3D({axes},#12,$,$);\n\
+                 #14=IFCMAPPEDITEM(#11,#13);\n\
+                 #15=IFCSHAPEREPRESENTATION($,'Reference','MappedRepresentation',(#14));\n\
+                 #16=IFCPRODUCTDEFINITIONSHAPE($,$,(#15));\n\
+                 #17=IFCSTRUCTURALSURFACEMEMBER('0000000000000000000029',$,'Plate',$,$,$,#16,.SHELL.,$);"
+            ),
+        );
+        let mut decoder = EntityDecoder::new(&file);
+        let member = decoder.decode_by_id(17).unwrap();
+        let router = GeometryRouter::with_scale_and_rtc(1.0, rtc);
+        let mesh = router.process_element(&member, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert!(!mesh.is_empty());
+        let (lo, hi) = placed_bounds(&mesh);
+        for axis in 0..2 {
+            prop_assert!((lo[axis] - low[axis]).abs() <= 1.0e-3, "axis {axis} starts at {} not {}", lo[axis], low[axis]);
+            prop_assert!((hi[axis] - high[axis]).abs() <= 1.0e-3, "axis {axis} ends at {} not {}", hi[axis], high[axis]);
+        }
     }
 
 }

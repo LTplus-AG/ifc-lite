@@ -264,7 +264,7 @@ fn directionless_exact_cut_preserves_air() {
 proptest! {
     #![proptest_config(super::config())]
 
-    // #11217, #11284, #11316, #10752, #10736, #10381, #10345:
+    // #11217, #11284, #11316, #10752, #10381:
     // a flush recess against a core/finish interface removes only its overlap
     // with the finish strip and leaves both shells closed across wall rotations.
     #[test]
@@ -396,7 +396,7 @@ proptest! {
         prop_assert!(vol.is_finite() && (vol - expected).abs() <= 1.0e-3, "got {vol}, expected {expected}");
     }
 
-    // #10318, #10734, #10268: a recess stopping 0.5..35 mm short of the far face
+    // #10318, #10268: a recess stopping 0.5..35 mm short of the far face
     // (including the sub-1 mm and sub-4 mm regimes fixed in #10318) preserves the
     // thin backing skin and remains closed.
     #[test]
@@ -438,5 +438,223 @@ proptest! {
             (actual_area - expected_area).abs() <= 0.01,
             "thin backing skin area mismatch: got {actual_area}, expected {expected_area}"
         );
+    }
+
+    // #10268: an opening whose item Position rotates by -theta and whose
+    // LocalPlacement rotates by +theta is axis-aligned in world space; taking
+    // vertex bounds after placement must cut the exact rectangle, not a box of a box.
+    #[test]
+    fn opening_with_cancelling_rotations_keeps_exact_cut_volume(
+        theta_deg in 20i16..70,
+        open_w_dm in 6u16..14,
+        open_h_dm in 6u16..14,
+        thick_mm in 180u16..300,
+    ) {
+        let (sin, cos) = f64::from(theta_deg).to_radians().sin_cos();
+        let (ow, oh, thick) = (f64::from(open_w_dm) * 0.1, f64::from(open_h_dm) * 0.1, f64::from(thick_mm) * 0.001);
+        let od = thick + 0.2;
+        let content = super::step_file(
+            "IFC4",
+            &format!(
+                "#1=IFCPROJECT('0000000000000000000040',$,'P',$,$,$,$,(#10),#7);\n\
+                 #7=IFCUNITASSIGNMENT((#8));#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+                 #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);\n\
+                 #11=IFCAXIS2PLACEMENT3D(#12,$,$);#12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+                 #13=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);\n\
+                 #14=IFCDIRECTION((0.,0.,1.));#17=IFCDIRECTION((1.,0.,0.));\n\
+                 #23=IFCLOCALPLACEMENT($,#11);\n\
+                 {wall}\n\
+                 #50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63));\n\
+                 #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#50));\n\
+                 #100=IFCWALL('0000000000000000000041',$,'Wall',$,$,#23,#51,$,$);\n\
+                 #110=IFCCARTESIANPOINT((2.,{hy:?},1.5));\n\
+                 #111=IFCDIRECTION(({cos:.12},{sin:.12},0.));\n\
+                 #112=IFCAXIS2PLACEMENT3D(#110,#14,#111);#113=IFCLOCALPLACEMENT(#23,#112);\n\
+                 #114=IFCCARTESIANPOINT((0.,0.,{neg_hh:?}));\n\
+                 #115=IFCDIRECTION(({cos:.12},{neg_sin:.12},0.));\n\
+                 #116=IFCAXIS2PLACEMENT3D(#114,#14,#115);\n\
+                 #120=IFCCARTESIANPOINT((0.,0.));#121=IFCAXIS2PLACEMENT2D(#120,$);\n\
+                 #122=IFCRECTANGLEPROFILEDEF(.AREA.,'Open',#121,{ow:?},{od:?});\n\
+                 #123=IFCEXTRUDEDAREASOLID(#122,#116,#14,{oh:?});\n\
+                 #124=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#123));\n\
+                 #125=IFCPRODUCTDEFINITIONSHAPE($,$,(#124));\n\
+                 #200=IFCOPENINGELEMENT('0000000000000000000042',$,'Open',$,$,#113,#125,$,.OPENING.);\n\
+                 #300=IFCRELVOIDSELEMENT('0000000000000000000043',$,$,$,#100,#200);",
+                wall = box_extrusion(60, 0.0, WALL_LEN, 0.0, thick),
+                hy = thick * 0.5,
+                neg_hh = -oh * 0.5,
+                neg_sin = -sin,
+            ),
+        );
+        let mesh = mesh_world_host(&content, 100)?;
+        prop_assert!(closed_or_hairline(&mesh), "cut wall is open");
+        let expected = (WALL_LEN * WALL_H - ow * oh) * thick;
+        let vol = mesh_volume(&mesh);
+        prop_assert!((vol - expected).abs() <= 1.0e-3, "got {vol}, expected {expected} (theta={theta_deg}°)");
+    }
+
+    // #10318: a faceted sheet (IfcFacetedBrep) with a recess stopping 0.2..0.9 mm
+    // short of its far face preserves the thin backing skin instead of punching through.
+    #[test]
+    fn faceted_sheet_recess_stopping_sub_mm_short_preserves_backing_skin(
+        sheet_mm in 12u16..30,
+        skin_tenths_mm in 2u16..9,
+        yaw_deg in prop_oneof![Just(0i32), 5i32..45],
+        rw_dm in 6u16..15,
+        rh_dm in 6u16..15,
+    ) {
+        let sheet = f64::from(sheet_mm) * 0.001;
+        let skin = f64::from(skin_tenths_mm) * 1.0e-4;
+        let depth = sheet - skin;
+        let (rw, rh) = (f64::from(rw_dm) * 0.1, f64::from(rh_dm) * 0.1);
+        let (sin, cos) = f64::from(yaw_deg).to_radians().sin_cos();
+        let content = super::step_file(
+            "IFC4",
+            &format!(
+                "#1=IFCPROJECT('0000000000000000000044',$,'P',$,$,$,$,(#10),#7);\n\
+                 #7=IFCUNITASSIGNMENT((#8));#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+                 #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);\n\
+                 #11=IFCAXIS2PLACEMENT3D(#12,$,$);#12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+                 #13=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);\n\
+                 #14=IFCDIRECTION((0.,0.,1.));#15=IFCDIRECTION((0.,1.,0.));#17=IFCDIRECTION((1.,0.,0.));\n\
+                 #31=IFCDIRECTION(({cos:.12},{sin:.12},0.));#32=IFCAXIS2PLACEMENT3D(#12,#14,#31);\n\
+                 #33=IFCLOCALPLACEMENT($,#32);\n\
+                 #60=IFCCARTESIANPOINT((0.,0.,0.));#61=IFCCARTESIANPOINT(({WALL_LEN:?},0.,0.));\n\
+                 #62=IFCCARTESIANPOINT(({WALL_LEN:?},{sheet:?},0.));#63=IFCCARTESIANPOINT((0.,{sheet:?},0.));\n\
+                 #64=IFCCARTESIANPOINT((0.,0.,{WALL_H:?}));#65=IFCCARTESIANPOINT(({WALL_LEN:?},0.,{WALL_H:?}));\n\
+                 #66=IFCCARTESIANPOINT(({WALL_LEN:?},{sheet:?},{WALL_H:?}));#67=IFCCARTESIANPOINT((0.,{sheet:?},{WALL_H:?}));\n\
+                 #70=IFCPOLYLOOP((#60,#63,#62,#61));#71=IFCPOLYLOOP((#64,#65,#66,#67));\n\
+                 #72=IFCPOLYLOOP((#60,#61,#65,#64));#73=IFCPOLYLOOP((#61,#62,#66,#65));\n\
+                 #74=IFCPOLYLOOP((#62,#63,#67,#66));#75=IFCPOLYLOOP((#63,#60,#64,#67));\n\
+                 #76=IFCFACEOUTERBOUND(#70,.T.);#77=IFCFACEOUTERBOUND(#71,.T.);\n\
+                 #78=IFCFACEOUTERBOUND(#72,.T.);#79=IFCFACEOUTERBOUND(#73,.T.);\n\
+                 #80=IFCFACEOUTERBOUND(#74,.T.);#81=IFCFACEOUTERBOUND(#75,.T.);\n\
+                 #82=IFCFACE((#76));#83=IFCFACE((#77));#84=IFCFACE((#78));\n\
+                 #85=IFCFACE((#79));#86=IFCFACE((#80));#87=IFCFACE((#81));\n\
+                 #88=IFCCLOSEDSHELL((#82,#83,#84,#85,#86,#87));#89=IFCFACETEDBREP(#88);\n\
+                 #50=IFCSHAPEREPRESENTATION(#13,'Body','Brep',(#89));\n\
+                 #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#50));\n\
+                 #100=IFCWALL('0000000000000000000045',$,'Sheet',$,$,#33,#51,$,$);\n\
+                 #110=IFCCARTESIANPOINT((0.8,0.,0.7));#111=IFCAXIS2PLACEMENT3D(#110,#15,#17);\n\
+                 #112=IFCLOCALPLACEMENT(#33,#111);\n\
+                 #120=IFCCARTESIANPOINT(({hx:?},{hy:?}));#121=IFCAXIS2PLACEMENT2D(#120,$);\n\
+                 #122=IFCRECTANGLEPROFILEDEF(.AREA.,'Recess',#121,{rw:?},{rh:?});\n\
+                 #123=IFCEXTRUDEDAREASOLID(#122,#11,#14,{depth:?});\n\
+                 #124=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#123));\n\
+                 #125=IFCPRODUCTDEFINITIONSHAPE($,$,(#124));\n\
+                 #200=IFCOPENINGELEMENT('0000000000000000000046',$,'Recess',$,$,#112,#125,$,.RECESS.);\n\
+                 #300=IFCRELVOIDSELEMENT('0000000000000000000047',$,$,$,#100,#200);",
+                hx = rw * 0.5,
+                hy = -rh * 0.5,
+            ),
+        );
+        let mesh = mesh_world_host(&content, 100)?;
+        prop_assert!(closed_or_hairline(&mesh), "faceted sheet is open");
+        let expected_vol = WALL_LEN * WALL_H * sheet - rw * rh * depth;
+        let vol = mesh_volume(&mesh);
+        prop_assert!((vol - expected_vol).abs() <= 5.0e-4, "vol {vol} vs {expected_vol}");
+        let expected_area = 2.0 * (WALL_LEN * WALL_H + WALL_LEN * sheet + WALL_H * sheet) + 2.0 * (rw + rh) * depth;
+        let area = surface_area(&mesh);
+        prop_assert!((area - expected_area).abs() <= 0.01, "backing skin lost: area {area} vs {expected_area}");
+    }
+
+    // #10381: a thin faceted wall with one rectangular through-opening
+    // keeps clean minimal box-with-hole triangulation instead of exploding under
+    // post-cut longest-edge sliver bisection.
+    #[test]
+    fn thin_wall_rectangular_opening_keeps_minimal_triangulation(
+        wall_len in 6u16..12,
+        wall_h in 3u16..5,
+        thick_mm in 120u16..220,
+        open_w_dm in 8u16..16,
+        open_h_dm in 8u16..16,
+    ) {
+        let (wl, wh, thick) = (f64::from(wall_len), f64::from(wall_h), f64::from(thick_mm) * 0.001);
+        let (ow, oh) = (f64::from(open_w_dm) * 0.1, f64::from(open_h_dm) * 0.1);
+        let content = super::step_file(
+            "IFC4",
+            &format!(
+                "#1=IFCPROJECT('0000000000000000000048',$,'P',$,$,$,$,(#10),#7);\n\
+                 #7=IFCUNITASSIGNMENT((#8));#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+                 #10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);\n\
+                 #11=IFCAXIS2PLACEMENT3D(#12,$,$);#12=IFCCARTESIANPOINT((0.,0.,0.));\n\
+                 #13=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#10,$,.MODEL_VIEW.,$);\n\
+                 #14=IFCDIRECTION((0.,0.,1.));#17=IFCDIRECTION((1.,0.,0.));#23=IFCLOCALPLACEMENT($,#11);\n\
+                 #60=IFCCARTESIANPOINT((0.,0.,0.));#61=IFCCARTESIANPOINT(({wl:?},0.,0.));\n\
+                 #62=IFCCARTESIANPOINT(({wl:?},{thick:?},0.));#63=IFCCARTESIANPOINT((0.,{thick:?},0.));\n\
+                 #64=IFCCARTESIANPOINT((0.,0.,{wh:?}));#65=IFCCARTESIANPOINT(({wl:?},0.,{wh:?}));\n\
+                 #66=IFCCARTESIANPOINT(({wl:?},{thick:?},{wh:?}));#67=IFCCARTESIANPOINT((0.,{thick:?},{wh:?}));\n\
+                 #70=IFCPOLYLOOP((#60,#63,#62,#61));#71=IFCPOLYLOOP((#64,#65,#66,#67));\n\
+                 #72=IFCPOLYLOOP((#60,#61,#65,#64));#73=IFCPOLYLOOP((#61,#62,#66,#65));\n\
+                 #74=IFCPOLYLOOP((#62,#63,#67,#66));#75=IFCPOLYLOOP((#63,#60,#64,#67));\n\
+                 #76=IFCFACEOUTERBOUND(#70,.T.);#77=IFCFACEOUTERBOUND(#71,.T.);\n\
+                 #78=IFCFACEOUTERBOUND(#72,.T.);#79=IFCFACEOUTERBOUND(#73,.T.);\n\
+                 #80=IFCFACEOUTERBOUND(#74,.T.);#81=IFCFACEOUTERBOUND(#75,.T.);\n\
+                 #82=IFCFACE((#76));#83=IFCFACE((#77));#84=IFCFACE((#78));\n\
+                 #85=IFCFACE((#79));#86=IFCFACE((#80));#87=IFCFACE((#81));\n\
+                 #88=IFCCLOSEDSHELL((#82,#83,#84,#85,#86,#87));#89=IFCFACETEDBREP(#88);\n\
+                 #50=IFCSHAPEREPRESENTATION(#13,'Body','Brep',(#89));\n\
+                 #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#50));\n\
+                 #100=IFCWALL('0000000000000000000049',$,'Wall',$,$,#23,#51,$,$);\n\
+                 #110=IFCCARTESIANPOINT(({ox:?},{oy:?},{oz:?}));#111=IFCAXIS2PLACEMENT3D(#110,#14,#17);\n\
+                 #112=IFCLOCALPLACEMENT(#23,#111);\n\
+                 #120=IFCCARTESIANPOINT((0.,0.));#121=IFCAXIS2PLACEMENT2D(#120,$);\n\
+                 #122=IFCRECTANGLEPROFILEDEF(.AREA.,'Open',#121,{ow:?},{od:?});\n\
+                 #123=IFCEXTRUDEDAREASOLID(#122,#11,#14,{oh:?});\n\
+                 #124=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#123));\n\
+                 #125=IFCPRODUCTDEFINITIONSHAPE($,$,(#124));\n\
+                 #200=IFCOPENINGELEMENT('0000000000000000000050',$,'Open',$,$,#112,#125,$,.OPENING.);\n\
+                 #300=IFCRELVOIDSELEMENT('0000000000000000000051',$,$,$,#100,#200);",
+                ox = wl * 0.5,
+                oy = thick * 0.5,
+                oz = (wh - oh) * 0.5,
+                od = thick + 0.2,
+            ),
+        );
+        let mesh = mesh_world_host(&content, 100)?;
+        prop_assert!(closed_or_hairline(&mesh), "cut wall is open");
+        let expected = (wl * wh - ow * oh) * thick;
+        let vol = mesh_volume(&mesh);
+        prop_assert!((vol - expected).abs() <= 1.0e-3, "vol {vol} vs {expected}");
+        let tris = mesh.indices.len() / 3;
+        prop_assert!(tris <= 36, "box with single rectangular opening inflated to {tris} triangles");
+    }
+
+    // #10752: a recess straddling the seam of three touching closed wall bodies
+    // stays watertight, keeps the core and leaves at most the jamb pull-in under
+    // both default and csg_manifold_gate builds.
+    #[test]
+    fn three_body_split_wall_recess_stays_closed_and_keeps_the_core(
+        wall_y_mm in 1800i32..2800,
+        split_dm in 13u16..18,
+        from_interface in any::<bool>(),
+    ) {
+        let (core, finish) = (0.2, 0.012);
+        let split = f64::from(split_dm) * 0.1;
+        let bodies = format!(
+            "{}{}{}#50=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#63,#67,#71));",
+            box_extrusion(60, 0.0, split, 0.0, core),
+            box_extrusion(64, 0.0, split, core, core + finish),
+            box_extrusion(68, split, WALL_LEN, 0.0, core + finish),
+        );
+        let content = split_wall_ifc(
+            0.0,
+            f64::from(wall_y_mm) * 0.001,
+            core,
+            finish,
+            Some((1.0, 2.0, from_interface)),
+            &bodies,
+            &rect_recess_opening(RECESS, RECESS, finish),
+        );
+        let mesh = mesh_world_host(&content, 100)?;
+        prop_assert!(closed_or_hairline(&mesh), "three-body split wall is open");
+        let expected = WALL_LEN * WALL_H * (core + finish) - RECESS * RECESS * finish;
+        let vol = mesh_volume(&mesh);
+        prop_assert!(vol >= expected - 5.0e-4, "core over-cut: got {vol}, expected {expected}");
+        // Default builds read the recess floor as a jamb on about half of these
+        // walls, and `CutterFrame::shrink()` then stops the cut 1 mm short of the
+        // core. Bound that skin, as `flush_recess_preserves_core_and_closure` does.
+        let jamb_skin = RECESS * RECESS * 1.0e-3;
+        prop_assert!(vol <= expected + jamb_skin + 5.0e-4, "under-cut: got {vol}, expected {expected}");
     }
 }

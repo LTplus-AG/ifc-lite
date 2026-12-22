@@ -79,6 +79,7 @@ export function useViewportStatusSummary(): ViewportStatusSummary {
           return `Storey #${id}`;
         })
       : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a storey rename, retype or delete edits its mutation view in place
     [selectedStoreys, activeStorey, ifcDataStore, models, mutationViews, mutationVersion],
   );
 

@@ -277,9 +277,10 @@ fn mesh_job<'c>(
     );
     // The run never invalidates its own model; it refuses only if a callback
     // replaced the decoder or held an owner. Then it publishes nothing.
-    let Ok(produced) = produced else {
+    let Ok(mut produced) = produced else {
         return super::run_snapshot::refused_by_context();
     };
+    let failed_items = produced.take_failed_items();
     // `into_parts` gives one source per mesh, in order; they are paired again
     // below once the diagnostics have read the plain output.
     let (mut produced, mut mesh_styles, occurrence_styles) = produced.into_parts();
@@ -288,7 +289,7 @@ fn mesh_job<'c>(
     // The warm cache is moved back to the worker by `WorkerCacheGuard::drop`, on
     // every exit path.
     ctx.diag
-        .drain_job(job.id, &local_router, dropped || decoder.refused_records() > 0, &produced);
+        .drain_job(job.id, &local_router, &produced, !failed_items.is_empty(), dropped || decoder.refused_records() > 0);
 
     ctx.diag.note_point_cache(
         job.id,
@@ -297,7 +298,7 @@ fn mesh_job<'c>(
         brep_timer,
     );
     ctx.diag
-        .absorb_produced(produced.degenerate_triangles_dropped, produced.csg_failures);
+        .absorb_produced(job.id, produced.degenerate_triangles_dropped, produced.csg_failures, &failed_items);
     ctx.diag.drain_router(&local_router);
 
     // #1623 Phase 2: hand this element's don't-bake occurrences to the shared

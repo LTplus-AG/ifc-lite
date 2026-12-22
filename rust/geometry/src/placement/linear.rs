@@ -4,7 +4,7 @@
 
 //! IfcLinearPlacement resolution (#859): sample the basis curve at the authored distance.
 
-use super::{missing, sampled, unsupported, Axis2Placement, PlacementError, PlacementResult};
+use super::{admit_mesh_range, missing, sampled, unsupported, Axis2Placement, PlacementError, PlacementResult};
 use crate::alignment::AlignmentCurve;
 use crate::alignment_arc_length::ArcLengthMap;
 use crate::axis_projection::linear_placement_axes;
@@ -204,6 +204,8 @@ fn try_resolve_axis2_placement_linear(
         + x_axis * offset_longitudinal
         + y_axis * offset_lateral
         + z_axis * offset_vertical;
+    // The sampler ends at the curve's end, so the station is checked as written.
+    admit_mesh_range([distance_along, position.x, position.y, position.z], location.id, decoder)?;
 
     // IFC4X3 `IfcAxis2PlacementLinear.Axis` / `RefDirection` (attrs 1, 2)
     // orient the frame, expressed in the curve frame above (#7791). The

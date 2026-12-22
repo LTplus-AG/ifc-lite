@@ -3289,10 +3289,12 @@ fn origins_beyond_f32_range_are_refused() {
 
 // ── Finite documents and the 4 GiB buffer limit on every path (#14048, after #14098) ──
 
-/// Two triangle elements, the second placed `dx` metres along X. `shared`
+/// Two triangle elements, the second placed three nested steps of `dx` metres
+/// along X. A single placement beyond the f32 range is refused when it is
+/// read, so only a sum of steps reaches the export guards. `shared`
 /// gives both one `IfcProductDefinitionShape` (an instanced occurrence pair);
 /// otherwise each has its own, non-identical, shape. The triangles lie in the
-/// YZ plane: at a 1e39 spread an f64 X coordinate keeps nothing below about
+/// YZ plane: at a 9e38 spread an f64 X coordinate keeps nothing below about
 /// 1e23, so an X extent would collapse and the triangle be dropped as degenerate.
 fn far_apart_fixture(dx: &str, shared: bool) -> String {
     let second_shape = if shared { "#60" } else { "#70" };
@@ -3306,7 +3308,9 @@ FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
 #21=IFCAXIS2PLACEMENT3D(#22,$,$);\n\
 #22=IFCCARTESIANPOINT((0.,0.,0.));\n\
 #40=IFCLOCALPLACEMENT($,#21);\n\
-#43=IFCLOCALPLACEMENT($,#44);\n\
+#41=IFCLOCALPLACEMENT($,#44);\n\
+#42=IFCLOCALPLACEMENT(#41,#44);\n\
+#43=IFCLOCALPLACEMENT(#42,#44);\n\
 #44=IFCAXIS2PLACEMENT3D(#45,$,$);\n\
 #45=IFCCARTESIANPOINT(({dx},0.,0.));\n\
 #50=IFCBUILDINGELEMENTPROXY('0elem00000000000000001',$,'A',$,$,#40,#60,$,$);\n\
@@ -3340,12 +3344,12 @@ fn assert_non_finite_refusal(result: Result<impl std::fmt::Debug, ExportError>, 
 }
 
 /// From bytes, in memory (#14048; #14098 guarded only from-meshes): two
-/// non-identical elements 1e39 m apart bake (f64 -> f32) to infinite
+/// non-identical elements 9e38 m apart bake (f64 -> f32) to infinite
 /// positions, and the POSITION `min`/`max` were written as `null` in a GLB
 /// reported as success. The multi-buffer glTF bakes the same way.
 #[test]
 fn far_apart_elements_are_refused_from_bytes() {
-    let far = far_apart_fixture("1.E39", false);
+    let far = far_apart_fixture("3.E38", false);
     let index = || Arc::new(crate::build_entity_index(far.as_bytes()));
     let opts = GltfOptions::default();
     assert_non_finite_refusal(
@@ -3370,7 +3374,7 @@ fn far_apart_elements_are_refused_from_bytes() {
     assert_eq!(glb_nulls(&glb), Vec::<String>::new());
 }
 
-/// The bounded single-GLB assembler (#14048): a non-identical pair 1e39 m
+/// The bounded single-GLB assembler (#14048): a non-identical pair 9e38 m
 /// apart gave `null` accessor bounds, and a pair sharing one shape is
 /// instanced, so its occurrence matrices overflowed to `null` in
 /// `nodes[].matrix`, the path #14098 left unguarded. Both are refused after
@@ -3378,13 +3382,13 @@ fn far_apart_elements_are_refused_from_bytes() {
 #[test]
 fn far_apart_elements_are_refused_on_the_bounded_path() {
     let opts = GltfOptions::default();
-    let distinct = far_apart_fixture("1.E39", false);
+    let distinct = far_apart_fixture("3.E38", false);
     assert_non_finite_refusal(
         try_export_glb_streaming_bounded(distinct.as_bytes(), &opts),
         "accessor bounds",
         "bounded, distinct shapes",
     );
-    let shared = far_apart_fixture("1.E39", true);
+    let shared = far_apart_fixture("3.E38", true);
     assert_non_finite_refusal(
         try_export_glb_streaming_bounded(shared.as_bytes(), &opts),
         "node transforms",
@@ -3501,7 +3505,7 @@ fn far_apart_instanced_elements_are_refused_in_memory() {
             try_export_glb_with_stats_with_index(ifc.as_bytes(), &opts, index)
         };
         assert_non_finite_refusal(
-            in_memory(&far_apart_fixture("1.E39", true)),
+            in_memory(&far_apart_fixture("3.E38", true)),
             "node transforms",
             &format!("in-memory, shared shape, quantize={quantize}"),
         );

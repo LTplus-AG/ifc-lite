@@ -20,6 +20,8 @@ import {
   authoredEntityRefs,
   groupsFromAttributeValues,
   hasQueuedSourceMutation,
+  effectiveListRefs,
+  effectiveSingleRef,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
 
@@ -141,10 +143,8 @@ export class OverlayIndex implements EffectiveEntityIndex {
    *
    * Resolved per authored attribute SLOT, same precedence
    * {@link effectiveAttributeRef} uses for one named attribute: a
-   * `getAttributeMutationsForEntity` override (most specific — names the slot
-   * by schema attribute name) wins, else a `getPositionalMutationsForEntity`
-   * override at that index, else the creation payload's own value at that
-   * index. Not cached: only called for `IFCREL*` entities, and only when a
+   * positional edit supersedes a named edit, which supersedes the creation
+   * payload. Not cached: only called for `IFCREL*` entities, and only when a
    * `visibleOnly`/deletion filter is active, so the extra pass is rare.
    */
   refGroupsOf(
@@ -156,11 +156,6 @@ export class OverlayIndex implements EffectiveEntityIndex {
       if (this.tombstones.has(id)) return undefined;
 
       const effective: Array<IfcAttributeValue | string | undefined> = entity.attributes.slice();
-
-      if (typeof this.view.getPositionalMutationsForEntity === 'function') {
-        const positional = this.view.getPositionalMutationsForEntity(id);
-        if (positional) for (const [index, value] of positional) effective[index] = value;
-      }
 
       if (typeof this.view.getAttributeMutationsForEntity === 'function') {
         const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
@@ -175,6 +170,11 @@ export class OverlayIndex implements EffectiveEntityIndex {
           const index = names.indexOf(name);
           if (index >= 0) effective[index] = value;
         }
+      }
+
+      if (typeof this.view.getPositionalMutationsForEntity === 'function') {
+        const positional = this.view.getPositionalMutationsForEntity(id);
+        if (positional) for (const [index, value] of positional) effective[index] = value;
       }
 
       return groupsFromAttributeValues(effective);
@@ -197,34 +197,18 @@ export class OverlayIndex implements EffectiveEntityIndex {
     return hasQueuedSourceMutation(this.view, id);
   }
 
-  effectiveAttributeRef(id: number, attrName: string): number | undefined {
+  effectiveAttributeRef(id: number, attrName: string, sourceRef?: number): number | undefined {
+    if (this.tombstones.has(id)) return undefined;
     const entity = this.created.get(id);
-    if (!entity || this.tombstones.has(id)) return undefined;
+    const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
+    return effectiveSingleRef(this.view, id, type, attrName, sourceRef, entity?.attributes);
+  }
 
-    // An attribute-name mutation is the most recent, most specific override —
-    // `setAttribute(id, 'RelatingBuildingElement', ...)` names exactly this
-    // slot, so it wins regardless of where it landed positionally.
-    if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-      for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
-        if (name === attrName) return authoredEntityRefs(value)[0];
-      }
-    }
-
-    // No named override — fall back to the positional slot the schema says
-    // this attribute lives at, so a positional mutation (or the untouched
-    // creation payload) still answers correctly. Cross-schema resolver — see
-    // the identical note in `refGroupsOf` above.
-    const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
-    const index = getAttributeNamesAcrossSchemas(effectiveType).indexOf(attrName);
-    if (index < 0) return undefined;
-
-    if (typeof this.view.getPositionalMutationsForEntity === 'function') {
-      const positional = this.view.getPositionalMutationsForEntity(id);
-      const value = positional?.get(index);
-      if (value !== undefined) return authoredEntityRefs(value)[0];
-    }
-
-    return authoredEntityRefs(entity.attributes[index])[0];
+  effectiveAttributeListRefs(id: number, attrName: string, sourceRefs?: readonly number[]): readonly number[] {
+    if (this.tombstones.has(id)) return [];
+    const entity = this.created.get(id);
+    const type = this.retypes.get(id)?.newType ?? entity?.type ?? this.base.get(id)?.type;
+    return effectiveListRefs(this.view, id, type, attrName, sourceRefs, entity?.attributes);
   }
 
   get byType(): Map<string, number[]> {

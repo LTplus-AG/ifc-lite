@@ -170,7 +170,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
 
   /**
    * Local (pre-placement, object-space) AABB for an entity (issue #1474) — the
-   * element's true, un-rotated extent, unlike {@link getEntityBoundingBox}'s
+   * element's true, un-rotated extent, unlike `Scene.getEntityBoundingBox`'s
    * world-space (axis-aligned-to-world) box. Y-up metres, same frame as
    * `positions`. O(1): no vertex scan, reads `MeshData.localBounds` captured
    * by the geometry pipeline.
@@ -199,7 +199,7 @@ export abstract class SceneEntityLayer extends SceneOverrideLayer {
    * The resolved local→world placement transform for an entity (issue
    * #1474): row-major 4×4 (16 numbers), Y-up metres — pairs with
    * {@link getEntityLocalBounds} to reconstruct the element's true oriented
-   * world box (an OBB), unlike {@link getEntityBoundingBox}'s pre-unioned
+   * world box (an OBB), unlike `Scene.getEntityBoundingBox`'s pre-unioned
    * world-axis-aligned box.
    *
    * A flat entity's mesh pieces all share one placement (one

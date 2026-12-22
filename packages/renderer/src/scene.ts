@@ -97,7 +97,7 @@ export class Scene extends SceneBatchLayer {
     return getMeshDataPiecesFromScene(this, Scene.meshDataRegistryBridge, expressId, modelIndex, itemId);
   }
 
-  // Each helper accepts only its own narrow view of these private Scene operations.
+  // The clear-flat helpers' view of the non-public state.
   private static readonly bridge: SceneClearFlatBridge = {
     freeCodec: (s) => { freeSceneCodec(s); },
     bumpColorOverrideGeneration: (s) => { s.colorOverrideGeneration++; },

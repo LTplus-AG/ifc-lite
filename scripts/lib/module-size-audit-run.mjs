@@ -111,7 +111,7 @@ LTplus-AG/ifc-lite remote), or pass --base <ref> to name the base by hand.
     if (baseText === null) return unavailable(`${rel} is not readable at merge-base ${sha9}`);
     let baseRows;
     try {
-      baseRows = parseAllowlist(baseText, `${rel}@${sha9}`);
+      baseRows = parseAllowlist(baseText, `${rel}@${sha9}`, { allowEmpty: rel !== RUST_ALLOWLIST });
     } catch (err) {
       return unavailable(err.message);
     }

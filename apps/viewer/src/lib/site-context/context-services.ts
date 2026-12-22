@@ -58,11 +58,6 @@ export function footprintServiceMode(env: Pick<ImportMetaEnv, 'VITE_FOOTPRINT_SE
   return env.VITE_FOOTPRINT_SERVICE_URL?.trim() ? 'service' : 'browser-direct';
 }
 
-/** Public footprints read their ground from terrain tiles; an operator service uses the loaded terrain grid. */
-export function footprintsNeedGroundGrid(env: Pick<ImportMetaEnv, 'VITE_FOOTPRINT_SERVICE_URL'> = import.meta.env ?? {}): boolean {
-  return Boolean(env.VITE_FOOTPRINT_SERVICE_URL?.trim());
-}
-
 /** Explicit ground-placement and approximate-preview contract for footprint callers. */
 export function footprintGroundPolicy(
   mode: FootprintPreviewMassingMode,
@@ -86,4 +81,12 @@ export function footprintGroundPolicy(
  */
 export function worldwideImageryAllowed(flag: string | undefined = import.meta.env?.VITE_ESRI_WORLD_IMAGERY): boolean {
   return flag?.trim() === 'confirmed';
+}
+
+/** Planner capabilities for worldwide loaders; browser-direct builds offer both without operator services. */
+export function contextServiceCapabilities(services = worldwideContextServices()): string[] {
+  return [
+    ...(services.elevation ? ['elevation-relay'] : []),
+    ...(services.footprints ? ['footprint-service'] : []),
+  ];
 }

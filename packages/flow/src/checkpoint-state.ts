@@ -49,6 +49,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
+function bad(why: string): never {
+  throw new CheckpointError('invalid', `not a Flow review checkpoint: ${why}`);
+}
+
 /**
  * Validate an untrusted checkpoint (a file handed to a headless host, a
  * stored row). The proposal digest is recomputed from the stored outputs, so
@@ -56,7 +60,14 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  * approval and cannot be claimed.
  */
 export function parseCheckpoint(value: unknown): FlowCheckpoint {
-  const bad = (why: string): never => { throw new CheckpointError('invalid', `not a Flow review checkpoint: ${why}`); };
+  assertCheckpointFields(value);
+  if (proposalDigestOf(value.outputs, value.reviewNodes, value.budget) !== value.proposalDigest) {
+    bad('the proposal values do not match the proposal digest');
+  }
+  return value;
+}
+
+function assertCheckpointFields(value: unknown): asserts value is FlowCheckpoint {
   if (!isRecord(value)) return bad('must be an object');
   if (value.version !== CHECKPOINT_VERSION) bad(`unsupported version ${String(value.version)}`);
   for (const key of ['id', 'graphId', 'graphName', 'graphDigest', 'sourceDigest', 'proposalDigest'] as const) {
@@ -76,11 +87,6 @@ export function parseCheckpoint(value: unknown): FlowCheckpoint {
   const problems: string[] = [];
   if (value.budget !== undefined) nonPortable(value.budget, 'budget', problems);
   if (problems.length) bad('budget must be plain JSON');
-  const checkpoint = value as unknown as FlowCheckpoint;
-  if (proposalDigestOf(checkpoint.outputs, checkpoint.reviewNodes, checkpoint.budget) !== checkpoint.proposalDigest) {
-    bad('the proposal values do not match the proposal digest');
-  }
-  return checkpoint;
 }
 
 function requireState(checkpoint: FlowCheckpoint, state: CheckpointState, code: CheckpointErrorCode): void {

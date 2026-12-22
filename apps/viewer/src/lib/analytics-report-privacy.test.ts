@@ -4,12 +4,21 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { CapturedNetworkRequest } from 'posthog-js';
-// Exercise the installed SDK's real configuration selection, including its
-// initial-performance fallback. SDK upgrades must preserve this privacy boundary.
-import { buildNetworkRequestOptions } from 'posthog-js/lib/src/extensions/replay/external/config.js';
+import { createRequire } from 'node:module';
+import type { CapturedNetworkRequest, NetworkRecordOptions, PostHogConfig } from 'posthog-js';
 import { defaultConfig } from 'posthog-js/lib/src/posthog-core.js';
 import { maskReportNetworkRequest, reportReplayPrivacy } from './analytics-report-privacy.js';
+
+// Exercise the installed SDK's real configuration selection, including its
+// initial-performance fallback. SDK upgrades must preserve this privacy boundary.
+// Resolved from posthog-js, so this is the copy its session recorder loads.
+const requireFromPostHog = createRequire(import.meta.resolve('posthog-js/lib/src/posthog-core.js'));
+const { buildNetworkRequestOptions }: {
+  buildNetworkRequestOptions: (
+    config: Pick<PostHogConfig, 'api_host' | 'capture_performance' | 'session_recording'>,
+    remote: Pick<NetworkRecordOptions, 'recordHeaders' | 'recordBody' | 'recordPerformance' | 'payloadHostDenyList'>,
+  ) => NetworkRecordOptions;
+} = requireFromPostHog('@posthog/browser-common/replay/network-config');
 
 function request(name: string, isInitial = false): CapturedNetworkRequest {
   return { name, entryType: 'resource', startTime: 1, duration: 2, isInitial,

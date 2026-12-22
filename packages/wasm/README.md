@@ -74,7 +74,8 @@ and `diagnostics`. CSG operands carry
 ## City and elevation context
 
 The lazy extras bundle provides `IfcAPI.parseCityJsonBytes(bytes, preferredLod?)`,
-`parseCityGmlBytes(bytes, preferredLod?)`, `buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
+`parseCityGmlBytes(bytes, preferredLod?)`, `parseThreeDBagCityJsonBytes(bytes)`,
+`buildHeightGridBytes(bytes)` and `buildHeightGridSeamBytes(bytes)`.
 After initializing the core, await `initExtras()` before calling these methods.
 Each returns bounded JSON describing the shared Rust city-model intermediate
 representation, except that `buildHeightGridSeamBytes` returns `undefined` when
@@ -83,9 +84,24 @@ can throw on invalid or over-budget input. Check
 `complete` and `diagnostics` before claiming complete geometry. Free the `IfcAPI`
 handle in `finally`, including on parse failure.
 
+`complete` says nothing about source data that these methods do not read, and there
+is no diagnostic for it. In CityJSON this is every member of an object other than
+its type, parents, children, attributes and geometry, such as `address`. In CityGML
+it is structured properties, such as addresses and external references, and the
+attributes of boundary surfaces, doors, windows, rooms and installations.
+
+`parseCityJsonBytes` and `parseThreeDBagCityJsonBytes` list every problem.
+`parseCityGmlBytes` lists at most 1,000; if there are more, the last diagnostic is
+`diagnostics_not_listed` and its `count` is the number of the others.
+
 CityJSON preserves source transforms, object IDs, attributes, hierarchy and
-surface semantics. CityGML supports the documented building subset of versions
-1/2, rejects DTD/entity expansion and reports unsupported geometry. Neither
+surface semantics. Call `parseThreeDBagCityJsonBytes` with one normalized
+EPSG:7415 page at a time after establishing 3DBAG provenance. That
+entry point uses the declared source grid for display tessellation. CityGML supports the documented building subset of versions
+1/2, rejects DTD/entity expansion and reports unsupported geometry. An attribute
+record holds the last value of a property; if the source repeats the property, its
+`earlierValues` lists the records before it. `genericAttributeSet` records hold their
+members in `attributes` instead of a `value`. Neither
 method performs CRS or height conversion. Height-grid input carries projected
 metre positions and a validity mask; triangles never fill invalid samples.
 The site-context package adapts these records to typed snapshot buffers; it does

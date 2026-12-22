@@ -52,8 +52,12 @@ export type { ContextPlan, ContextPlanRequest } from './planning/plan.js';
 export { contextSnapshotFromCityModel, type CityModelData, type CityModelSource } from './city-model.js';
 export { planSwissContextAtSite } from './providers/swiss-plan.js';
 
+export { fetchFranceContext, type FranceContextOptions } from './providers/france.js';
+export { matchContextSubject } from './buildings-footprint.js';
 export { prepareBasemapContext } from './providers/basemap.js';
-export { fetchThreeDBagBuilding } from './providers/three-d-bag.js';
+export { fetchThreeDBagBuilding, THREE_D_BAG_AREA_ADAPTER_ID } from './providers/three-d-bag.js';
+export { readBgtContext } from './providers/bgt.js';
+export { readOsmStreetscape } from './providers/osm-streetscape.js';
 export { ELEVATION_CATALOG, readElevationWindow } from './providers/elevation.js';
 export { planElevationWindowCoverage } from './providers/elevation-coverage.js';
 export { freezeContextSnapshot, verifyFrozenContextSnapshot } from './frozen.js';
@@ -100,6 +104,15 @@ export {
   type CorridorWindowResult,
 } from './corridor.js';
 export {
+  computeSiteEarthworks,
+  type TerrainMeshInput,
+  type GradingPadInput,
+  type EarthworksRequest,
+  type PadEarthworksSummary,
+  type GradedTerrainMesh,
+  type EarthworksResult,
+} from './earthworks.js';
+export {
   buildSunVectorStepsForDay,
   analyzeSiteSolarShadows,
   type ShadowCasterRole,
@@ -120,3 +133,21 @@ export {
   type GeodeticPlacementReceipt,
   type GeoidGridEvaluationResult,
 } from './geodetic-cert.js';
+
+export { fetchThreeDBagArea, validateThreeDBagAreaBounds, type ThreeDBagAreaOptions, type ThreeDBagAreaResult } from './providers/three-d-bag-area.js';
+export { fetchBerlinLod2, berlinLod2Snapshot, type BerlinLod2Result } from './providers/berlin/lod2.js';
+export { fetchBerlinDgm1, type BerlinDgm1Result } from './providers/berlin/dgm.js';
+export type { BerlinAreaOptions } from './providers/berlin/request.js';
+
+export { HELSINKI_CONTEXT_CATALOG } from './providers/helsinki/catalog.js';
+export { loadHelsinkiTerrain, type HelsinkiBounds, type HelsinkiTerrainResult } from './providers/helsinki/terrain.js';
+
+export { readDutchBagFootprints } from './providers/dutch-bag-footprints.js';
+export { loadHelsinkiVectors } from './providers/helsinki/street-vectors.js';
+export { readViennaTrees } from './providers/vienna/trees.js';
+export { readBerlinStreetscape } from './providers/berlin/streetscape.js';
+
+export { fetchFranceStreetscape } from './providers/france-streetscape.js';
+export { streetscapeCredits, type StreetscapeCreditProvider } from './providers/streetscape-credits.js';
+export { nearCountry } from './providers/country-outline.js';
+export { loadEnglandContext } from './providers/england-context.js';

@@ -7,7 +7,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel } from '@/store';
 import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
-import { collectSpatialSubtreeElementsWithIfcSpace, spatialSubtreeRelationships } from '@/store/basketVisibleSet.refs';
+import { collectSpatialSubtreeElementsWithIfcSpace, spatialSubtreeRelationships, storeyContents } from '@/store/basketVisibleSet.refs';
 import { entityOwnership } from '@/utils/entity-ownership';
 import { isSpatialContainer, type TreeNode, type UnifiedStorey } from './types';
 
@@ -49,7 +49,12 @@ export function createNodeElementsResolver(
       // Get all elements from all models for this unified storey
       const unified = unifiedStoreys.find(u => `unified-${u.key}` === node.id);
       if (unified) {
-        return getUnifiedStoreyElements(unified);
+        // The rows it lists, plus what they do not show: rooms, their contents and assembly parts (#14441).
+        const contents = unified.storeys.flatMap(({ modelId, storeyId }) => {
+          const store = models.get(modelId)?.ifcDataStore;
+          return store ? toGlobalIdsForModel(modelId, storeyContents(store, mutationViews.get(modelId), storeyId)) : [];
+        });
+        return [...new Set([...getUnifiedStoreyElements(unified), ...contents])];
       }
     } else if (node.type === 'model-header' && node.id.startsWith('contrib-')) {
       // Model contribution header inside a unified storey - get elements for this model's storey
@@ -57,7 +62,7 @@ export function createNodeElementsResolver(
       const modelId = node.modelIds[0];
       const model = models.get(modelId);
       if (model?.ifcDataStore?.spatialHierarchy) {
-        const localIds = effectiveSpatialMembers(model.ifcDataStore, mutationViews.get(modelId), storeyId);
+        const localIds = storeyContents(model.ifcDataStore, mutationViews.get(modelId), storeyId);
         return toGlobalIdsForModel(modelId, localIds);
       }
     } else if (node.type === 'IfcBuildingStorey') {
@@ -66,13 +71,13 @@ export function createNodeElementsResolver(
       const modelId = node.modelIds[0];
 
       if (modelId === 'legacy' && !models.has(modelId) && ifcDataStore?.spatialHierarchy) {
-        const elements = effectiveSpatialMembers(ifcDataStore, legacyView, storeyId);
+        const elements = storeyContents(ifcDataStore, legacyView, storeyId);
         if (elements.length) return elements;
       }
 
       const model = models.get(modelId);
       if (model?.ifcDataStore?.spatialHierarchy) {
-        const localIds = effectiveSpatialMembers(model.ifcDataStore, mutationViews.get(modelId), storeyId);
+        const localIds = storeyContents(model.ifcDataStore, mutationViews.get(modelId), storeyId);
         return toGlobalIdsForModel(modelId, localIds);
       }
     } else if (node.type === 'IfcSpace' || node.type === 'IfcSpatialZone') {

@@ -6,7 +6,7 @@
  * Fluent query API builder
  */
 
-import type { IfcEntity } from '@ifc-lite/parser';
+import type { IfcEntity, PropertySet } from '@ifc-lite/parser';
 import { EntityTable } from './entity-table.js';
 import { PropertyTable } from './property-table.js';
 
@@ -86,11 +86,13 @@ export class QueryInterface {
         return this.entityTable.getEntity(id);
     }
 
-    // Query 2.x keeps permissive map values. Typing them as PropertySet broke unchecked lookups with TS2532 (#13430, #13649).
     /**
-     * Get properties for entity
+     * Get the property sets of an entity, keyed by pset name.
+     *
+     * `Map.get` returns `PropertySet | undefined`: check the result before
+     * reading it (#14301).
      */
-    getProperties(entityId: number): Map<string, any> {
+    getProperties(entityId: number): Map<string, PropertySet> {
         return this.propertyTable.getProperties(entityId);
     }
 }

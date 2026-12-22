@@ -475,32 +475,89 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
   }
 
   // After a main-thread run, with the storeys half a metre apart since: the copies from detection stand in, for both walls.
-  for (const [what, lose] of [
-    ['the mesh of one element is gone', (clash: Clash) => useViewerStore.getState().pruneGeometryMeshes(new Set([clash.b.ref]))],
-    ['the CPU geometry of the pair was released', (clash: Clash) => releaseCpuMeshBuffers(
-      useViewerStore.getState().models.get('A')!.geometryResult!.meshes.filter((m) => pairOf(clash).includes(m.expressId)))],
-  ] as const) {
-    it(`cuts the solid from two shapes at the same height when ${what}`, async (t) => {
-      if (!ensureWasm(t)) return;
-      const clash = await seed({ body: STOREY_BODY, origin: [0, 0.25, 0] });
+  // Without an origin the detected element shares its arrays with the shown mesh, which Exploded moves in place (#14575).
+  for (const origin of [[0, 0.25, 0], undefined] as const) {
+    for (const [what, lose] of [
+      ['the mesh of one element is gone', (clash: Clash) => useViewerStore.getState().pruneGeometryMeshes(new Set([clash.b.ref]))],
+      ['the CPU geometry of the pair was released', (clash: Clash) => releaseCpuMeshBuffers(
+        useViewerStore.getState().models.get('A')!.geometryResult!.meshes.filter((m) => pairOf(clash).includes(m.expressId)))],
+    ] as const) {
+      it(`cuts the whole solid at the shown height when ${what}${origin ? '' : ', from arrays the mesh shared'}`, async (t) => {
+        if (!ensureWasm(t)) return;
+        const clash = await seed({ body: STOREY_BODY, origin: origin && [...origin] });
+        const lift = createRoot(document.createElement('div'));
+        try {
+          await act(async () => { lift.render(<StoreyLift />); });
+          await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 3.5 }); });
+          const y = (origin?.[1] ?? 0) + 0.5;
+          assert.deepEqual(pairHeights(clash), [y, y + 1], 'setup: the pair is lifted by half a metre');
+          await act(async () => { lose(clash); });
+          const left = useViewerStore.getState().models.get('A')!.geometryResult!.meshes
+            .filter((m) => pairOf(clash).includes(m.expressId) && m.positions.length > 0);
+          assert.ok(left.length < 2, 'setup: the pair can no longer be read as shown');
+          const { before, after } = await focus(clash, 'highlight');
+          assert.ok(Math.abs(after.clashSolidVolumeM3! - 0.5) < 1e-6, `the whole overlap, not ${after.clashSolidVolumeM3} m³`);
+          assert.deepEqual(heights(after.clashSolidMesh!.positions), [y, y + 1], 'the solid is where the pair is shown');
+          assert.deepEqual(heights(before.clashContactLines!.vertices), [y, y + 1], 'and so are the contact lines');
+        } finally {
+          await act(async () => lift.unmount());
+        }
+      });
+    }
+  }
+
+  /** Focus the clash and return the heights the camera frames. */
+  async function framedHeights(clash: Clash): Promise<[number, number]> {
+    const framed: Array<[number, number]> = [];
+    useViewerStore.setState({ cameraCallbacks: { frameClashRegion: (min, max) => { framed.push([min.y, max.y]); } } });
+    await act(async () => { api!.focusClash(clash, 'highlight'); await new Promise((r) => requestAnimationFrame(r)); });
+    assert.equal(framed.length, 1, 'the camera framed the clash once');
+    return framed[0];
+  }
+
+  // #14575: the camera, and the box that stands in for a pair without geometry, follow the storeys in both directions.
+  for (const [detected, shown] of [['stacked', 'exploded'], ['exploded', 'stacked'], ['exploded', 'exploded']] as const) {
+    it(`frames the pair where it is shown: detected ${detected}, shown ${shown}`, async () => {
       const lift = createRoot(document.createElement('div'));
       try {
+        await seed({ body: STOREY_BODY });
         await act(async () => { lift.render(<StoreyLift />); });
-        await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 3.5 }); });
-        assert.deepEqual(pairHeights(clash), [0.75, 1.75], 'setup: the pair is lifted by half a metre');
-        await act(async () => { lose(clash); });
-        const left = useViewerStore.getState().models.get('A')!.geometryResult!.meshes
-          .filter((m) => pairOf(clash).includes(m.expressId) && m.positions.length > 0);
-        assert.ok(left.length < 2, 'setup: the pair can no longer be read as shown');
-        const { before, after } = await focus(clash, 'highlight');
-        assert.ok(Math.abs(after.clashSolidVolumeM3! - 0.5) < 1e-6, `the whole overlap, not ${after.clashSolidVolumeM3} m³`);
-        assert.deepEqual(heights(after.clashSolidMesh!.positions), [0.25, 1.25], 'the solid is where detection found the pair');
-        assert.deepEqual(heights(before.clashContactLines!.vertices), [0.25, 1.25], 'and so are the contact lines');
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: detected, explodedGap: 10 }); });
+        await act(async () => { await api!.run([ALL_RULE]); });
+        const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
+        const ran = pairHeights(clash);
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: shown }); });
+        const [lo, hi] = pairHeights(clash);
+        assert.equal(lo - ran[0], detected === shown ? 0 : shown === 'exploded' ? 7 : -7, 'setup: the storey moved by 7 m');
+        const [min, max] = await framedHeights(clash);
+        assert.ok(min < lo && max > hi && Math.abs((min + max) / 2 - (lo + hi) / 2) < 1e-6,
+          `the camera frames ${min} to ${max}, the pair is at ${lo} to ${hi}`);
+        // Released geometry and no copies, as after a worker run: only the box is left to show the place.
+        clashElementCache.current = new Map();
+        await act(async () => { releaseCpuMeshBuffers(useViewerStore.getState().models.get('A')!.geometryResult!.meshes); });
+        assert.deepEqual(await framedHeights(clash), [min, max], 'released geometry changes nothing for the camera');
+        const box = useViewerStore.getState().clashOverlapBox!;
+        assert.deepEqual([box.min[1], box.max[1]], [lo, hi], 'the overlap box is at the pair');
       } finally {
         await act(async () => lift.unmount());
       }
     });
   }
+
+  it('frames both places when the two storeys of a pair moved apart', async () => {
+    const lift = createRoot(document.createElement('div'));
+    try {
+      // Wall A on the ground storey, wall B on the upper one.
+      const body = STOREY_BODY.replace('(#1,#2,#3),#15);', "(#2,#3),#15);\n#19=IFCRELCONTAINEDINSPATIALSTRUCTURE('0wwwTW4LLX4xv5uCqZZG05',$,$,$,(#1),#14);");
+      const clash = await seed({ body });
+      await act(async () => { lift.render(<StoreyLift />); });
+      await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 10 }); });
+      const [min, max] = await framedHeights(clash);
+      assert.ok(min < 0 && max > 8, `both walls are in the picture: ${min} to ${max}`);
+    } finally {
+      await act(async () => lift.unmount());
+    }
+  });
 
   it('emphasises the pair only while no lens colours lie under it', async (t) => {
     if (!ensureWasm(t)) return;

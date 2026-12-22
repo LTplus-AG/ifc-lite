@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
-import { clashElementCache } from '@/lib/clash/element-cache';
+import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
+import { carryDetectedLift } from '@/lib/clash/level-shift';
+import { captureLevelLift } from '@/lib/level-lift-fence';
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
@@ -69,7 +71,6 @@ interface RunRefs {
 export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPresentation, publish }: RunRefs) {
   const stillWanted = (epoch: number) => runEpochRef.current === epoch;
   const elementsByIdentity = clashElementCache;
-  const elementIdentity = (e: Pick<ClashElement, 'model' | 'key'>) => JSON.stringify([e.model, e.key]);
   const gatherElements = gatherClashElements;
   const PAINT_FRAME_WAIT_MS = 250;
   /**
@@ -102,6 +103,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       return false;
     const write = () => {
       rememberFederationIdentity(res, federationIdentity);
+      carryDetectedLift(federationIdentity, res);
       rememberRunRequest(res, request);
       state.setClashResult(stampAnalysisReport(res, stamp), precomputed);
       state.bumpClashRunSeq();
@@ -183,9 +185,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
-      // Built before the element cache is replaced, so a refused build leaves the shown result's elements focusable.
       const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
-      elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
+      const lift = captureLevelLift(useViewerStore.getState());
       const engine = createClashEngine({ backend: 'ts' });
       const res = await engine.run(elements, rules, {
         exclusions,
@@ -196,6 +197,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         },
       });
       if (!publishClashResult(federationIdentity, res, owns, stamp, request, { exclusions, tagInputs, presets, rules, elementTypes: elements })) return;
+      // Storeys that moved while the engine ran took shared arrays along: such copies have no one height.
+      if (lift.current(useViewerStore.getState())) keepClashElements(res, elements);
+      else elementsByIdentity.current = new Map();
       rememberModelTagInputs(res, tagInputs);
       state.setClashSelectedId(null);
       posthog.capture('clash_detection_run', {
@@ -342,6 +346,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         positionTolerance: state.clashDuplicateTolerance,
       });
       if (!publishClashResult(federationIdentity, res, owns, stamp, { kind: 'duplicates' }, { exclusions, tagInputs: null, presets: [], rules: [], elementTypes: elements })) return;
+      keepClashElements(res, elements);
       const sets = groupDuplicateSets(res);
       state.setClashGroups(sets);
       state.setClashSelectedId(null);

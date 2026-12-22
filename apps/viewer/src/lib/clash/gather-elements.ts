@@ -11,6 +11,7 @@ import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import type { ClashFederationIdentity } from './federation-identity';
+import { rememberDetectedLift } from './level-shift';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
 export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
@@ -118,5 +119,6 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       recordGatheredModel(federationIdentity, modelId, model);
     }
     rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
+    rememberDetectedLift(federationIdentity, useViewerStore.getState());
     return { elements, exclusions, federationIdentity };
 }

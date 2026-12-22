@@ -97,10 +97,10 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
     if (!Number.isFinite(orthogonalHeight) || !beginGeorefEdit(modelId, t)) return;
     const batch = newMutationBatchId();
     const { setGeorefFields } = useViewerStore.getState();
-    // Position first so store completion never invents an intermediate zero origin.
+    // Position first so store completion never invents an intermediate zero origin. The CRS write then fills in the Scale.
     setGeorefFields(modelId, 'mapConversion', [
       { field: 'eastings', value: easting }, { field: 'northings', value: northing },
-      { field: 'orthogonalHeight', value: orthogonalHeight }, { field: 'scale', value: conversion.scale ?? 1 },
+      { field: 'orthogonalHeight', value: orthogonalHeight },
       { field: 'xAxisAbscissa', value: 1 }, { field: 'xAxisOrdinate', value: 0 },
     ], batch);
     setGeorefFields(modelId, 'projectedCRS', fields, batch);

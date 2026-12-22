@@ -316,6 +316,32 @@ describe('StatusBar — federation-space storey element count', () => {
     );
   });
 
+  it('counts what stands in a room of the selected storey, as its eye does (#14441)', async () => {
+    const store = await parseModel(FIXTURE_MODEL);
+    const model = federatedModel('m1', store, 0);
+    const view = new MutablePropertyView(store.properties, 'm1');
+    view.setExpressIdWatermark(model.maxExpressId);
+    const room = view.createEntity('IfcSpace', [guid(100_001), null, 'Room', null, null, null, null, null, '.ELEMENT.', null, null]);
+    const wall = view.createEntity('IfcWall', [guid(100_002), null, 'Wall in room', null, null, null, null, null]);
+    view.createEntity('IfcRelAggregates', [guid(100_003), null, null, null, `#${FIXTURE_STOREY_2}`, [`#${room.expressId}`]]);
+    view.createEntity('IfcRelContainedInSpatialStructure', [
+      guid(100_004), null, null, null, [`#${wall.expressId}`], `#${room.expressId}`,
+    ]);
+    model.geometryResult = geometry(wall.expressId, FIXTURE_WALL_A);
+    useViewerStore.setState({
+      ifcDataStore: store,
+      activeModelId: 'm1',
+      models: new Map([['m1', model]]),
+      mutationViews: new Map([['m1', view]]),
+      mutationVersion: 1,
+      selectedStoreys: new Set([FIXTURE_STOREY_2]),
+    });
+
+    await settle();
+    const container = render();
+    assert.ok(container.textContent?.includes('1 / 2 element'), container.textContent ?? '');
+  });
+
   it('sums triangle totals across federated models', async () => {
     const firstStore = await parseModel(MINIMAL_ACTIVE_MODEL);
     const secondStore = await parseModel(MINIMAL_ACTIVE_MODEL);

@@ -61,7 +61,7 @@ function rebuildSpatialProject(
 
   // A retyped container shows its new class if that is a Site, Building, storey
   // or facility; as a room or product it keeps the row it had (#14441). A storey
-  // row stands for a level: a room, or a container of other containers, that is
+  // row stands for a level: a room, or a container of more than rooms, that is
   // retyped to a storey keeps its row too, else what it holds has none when
   // several models are open.
   const retyped = new Map([...view.getTypeMutations()].map(([id, { newType }]) => [id, normalizeIfcTypeName(newType)]));
@@ -75,7 +75,7 @@ function rebuildSpatialProject(
   const rebuild = (parsed: SpatialNode): SpatialNode | null => {
     const held = structure.get(parsed.expressId);
     const current = held ? held.map((id) => parsedNodes.get(id) ?? created(id)) : parsed.children ?? [];
-    const type = typeOf(parsed, current.length > 0);
+    const type = typeOf(parsed, current.some((child) => !isSpaceLikeSpatialType(child.type)));
     const node = type === parsed.type ? parsed : { ...parsed, type };
     const storey = type === IfcTypeEnum.IfcBuildingStorey;
     const record = live.get(node.expressId);

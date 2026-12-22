@@ -47,13 +47,15 @@ let store: IfcDataStore;
 let view: MutablePropertyView;
 let nextGuid = 300;
 
-beforeEach(async () => {
-  store = await new IfcParser().parseColumnar(new TextEncoder().encode(SOURCE).buffer);
+beforeEach(() => load(SOURCE));
+
+async function load(source: string): Promise<void> {
+  store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
   view = new MutablePropertyView(null, 'm');
   view.setExpressIdWatermark(MAX_ID);
   const { models } = fixtureModels({ ...fixtureModel('m'), ifcDataStore: store, maxExpressId: MAX_ID });
   useViewerStore.setState({ selectedStoreys: new Set(), models, mutationViews: new Map([['m', view]]), editEnabled: true, storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map() });
-});
+}
 
 const sorted = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b);
 /** As the app does it: the class the entity table reports changes too. */
@@ -186,6 +188,28 @@ it('every storey eye and the basket of a solo storey cover its rooms and assembl
   assert.deepEqual(isolate(STOREY_2), contents);
   useViewerStore.setState({ selectedStoreys: new Set([STOREY_2]) });
   assert.deepEqual(sorted(getSelectedStoreyElementRefs(useViewerStore.getState()).map(ref => ref.expressId)), contents);
+});
+
+it('a spatial zone counts with its own geometry, as a room does (#14441)', async () => {
+  const ZONE = 105;
+  await load(SOURCE.replace('ENDSEC;\nEND-ISO', `#${ZONE}=IFCSPATIALZONE('${guid(ZONE)}',$,'Z',$,$,$,$,$,$);\n${aggregates(106, STOREY_1, ZONE)}\nENDSEC;\nEND-ISO`));
+  const all = sorted([...ALL, ZONE]);
+  const parsed = { ...PARSED, [SITE]: all, [BUILDING]: all, [STOREY_1]: [...LEVEL_1, ZONE] };
+  assert.deepEqual(panel(), parsed);
+  view.setAttribute(WALL, 'Name', 'Renamed');
+  assert.deepEqual(panel(), parsed, 'after an edit');
+  retype(WALL, 'IfcSpatialZone');
+  assert.deepEqual(panel(), parsed, 'a wall retyped to a zone');
+});
+
+it('an empty Building retyped to IfcBuildingStorey stays a storey row when a room is drawn in it (#14441)', () => {
+  retype(ANNEX, 'IfcBuildingStorey');
+  const { expressId } = view.createEntity('IfcSpace', [guid(nextGuid++), null, 'New', null, null, null, null, null, '.ELEMENT.', null, null]);
+  aggregate(ANNEX, expressId);
+  const all = sorted([...ALL, expressId]);
+  assert.deepEqual(panel(), { ...PARSED, [SITE]: all, [ANNEX]: [expressId] });
+  assert.equal(treeRows().find(row => row.expressIds[0] === ANNEX)?.type, 'IfcBuildingStorey');
+  assert.deepEqual(federated(), { storeys: [STOREY_1, STOREY_2, ANNEX], levels: [SITE, BUILDING] });
 });
 
 it('a wall retyped to IfcBuildingStorey hides and shows with its own row (#14441)', () => {

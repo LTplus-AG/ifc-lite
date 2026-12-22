@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import {
-  IfcTypeEnum,
+  isSpaceLikeSpatialType,
   isSpaceLikeSpatialTypeName,
   isSpatialStructureTypeName,
   type SpatialNode,
@@ -89,7 +89,7 @@ export function spatialSubtreeRelationships(
     membersOf: id => effectiveSpatialMembers(store, view, id),
     childrenOf: effectiveSpatialChildren(store, view, relationships),
     isLiveStorey: id => liveType(id) === 'IfcBuildingStorey',
-    hasOwnGeometry: id => liveType(id) === 'IfcSpace' || (liveType(id) !== '' && !isSpatialStructureTypeName(originalType(store, view, id))),
+    hasOwnGeometry: id => isSpaceLikeSpatialTypeName(liveType(id)) || (liveType(id) !== '' && !isSpatialStructureTypeName(originalType(store, view, id))),
     isAddedContainer: id => isSpatialStructureTypeName(liveType(id)) && (
       Boolean(view.getNewEntity(id) || view.getEntityTypeMutation(id))
       // A container in the file but outside its project tree counts once the session attaches it (#14441).
@@ -270,7 +270,9 @@ export function collectIfcBuildingStoreyElementsWithIfcSpace(
  */
 export function storeyContents(store: IfcDataStore, view: MutablePropertyView | null | undefined, storeyId: number): number[] {
   const subtree = collectSpatialSubtreeElementsWithIfcSpace(store.spatialHierarchy, storeyId, spatialSubtreeRelationships(store, view));
-  return [...new Set([...effectiveSpatialMembers(store, view, storeyId), ...(subtree ?? []).filter(entityOwnership(store, view))])];
+  const contents = (subtree ?? []).filter(entityOwnership(store, view));
+  // In an edited session the subtree already starts from the live direct members.
+  return subtree && view?.hasPendingChanges() ? contents : [...new Set([...effectiveSpatialMembers(store, view, storeyId), ...contents])];
 }
 
 export function collectSpatialSubtreeElementsWithIfcSpace(
@@ -313,7 +315,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? node.type === IfcTypeEnum.IfcSpace : relationships?.hasOwnGeometry?.(id)) add(id);
+    if (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id)) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

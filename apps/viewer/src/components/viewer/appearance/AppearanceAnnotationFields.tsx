@@ -57,7 +57,11 @@ export function AppearanceAnnotationFields({ referenceId, name, disabled }: {
         setError(true); setMessage({ text: failure instanceof Error ? failure.message : String(failure) });
       }
     } finally {
-      if (operation.current === controller) { operation.current = null; setBusy(false); }
+      if (operation.current === controller) {
+        operation.current = null; setBusy(false);
+        // Locking the drawing or closing the section stops the run without a message of its own.
+        if (controller.signal.aborted) setMessage({ key: 'appearance.annotationFields.cancelled' });
+      }
     }
   }
   return <details className="mt-2 border-t pt-2" onToggle={event => { setExpanded(event.currentTarget.open); if (!event.currentTarget.open) operation.current?.abort(); }}>

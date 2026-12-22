@@ -141,7 +141,7 @@ export function StatusBar() {
       });
     }
     return total;
-  }, [countedModels, physicalIdsByModel]);
+  }, [countedModels, models.size, mutationViews, physicalIdsByModel]);
 
   // `selectedStoreys` can contain legacy/local ids from HierarchyPanel or
   // renderer/global ids from other store clients. Resolve global ids through
@@ -217,7 +217,8 @@ export function StatusBar() {
     // the model — fall back to the whole-model total. A storey that resolves
     // and genuinely holds no objects reports 0, which is the answer.
     return selectedRefs.size > 0 ? count : totalObjects;
-  }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, mutationVersion, physicalIdsByModel, totalObjects]);
+    // An edit in place reaches this through `physicalIdsByModel`, which is rebuilt on every mutation version.
+  }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, physicalIdsByModel, totalObjects]);
 
   return (
     <footer className="h-7 px-3 border-t border-divider bg-panel flex items-center justify-between text-xs text-muted-foreground">

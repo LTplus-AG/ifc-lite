@@ -6,7 +6,7 @@
 import { ReportDeletionPreview } from '../ReportDeletionPreview';
 import { SavedComparisonHistoryNotice } from './SavedComparisonHistoryNotice';
 import { analysisStampOf, useAnalysisStaleness } from '@/hooks/useAnalysisStaleness';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSavedComparisonFocus } from '@/lib/panels/evidence-focus';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -37,13 +37,12 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
     setSelectedId('');
   }
   const requested = useSavedComparisonFocus(s => s.record);
-  const consumed = useRef<typeof requested>(null);
-  useEffect(() => {
-    const entry = saved.find(item => item.id === requested?.comparisonId);
-    if (entry && requested !== consumed.current) {
-      consumed.current = requested; setConfirming(null); setSelectedId(entry.id); setRenamed(entry.name);
-    }
-  }, [requested, saved]);
+  const [consumed, setConsumed] = useState<typeof requested>(null);
+  // Each request selects its report once, as soon as that report has loaded.
+  const requestedEntry = requested && requested !== consumed ? saved.find(item => item.id === requested.comparisonId) : undefined;
+  if (requestedEntry) {
+    setConsumed(requested); setConfirming(null); setSelectedId(requestedEntry.id); setRenamed(requestedEntry.name);
+  }
   const selected = saved.find((c) => c.id === selectedId);
   const visibleRows = selected?.report.rows.slice(0, 100) ?? [];
   const requestedRow = requested?.comparisonId === selected?.id

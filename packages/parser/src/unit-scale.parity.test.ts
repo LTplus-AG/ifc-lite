@@ -23,6 +23,8 @@ interface Vector {
   lengthUnitScale: number;
   /** Set when a conversion factor is unusable: the unit is then unknown and read as metres. */
   unusableFactor?: number;
+  /** An SI prefix that is not an `IfcSIPrefix` member: the unit is read without it, and reported. */
+  unknownPrefix?: string;
 }
 
 /** Build source bytes + EntityIndex over a complete IFC STEP file string. */
@@ -71,10 +73,17 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
   for (const c of cases) {
     it(`matches the Rust extractor: ${c.name}`, () => {
       const { source, entityIndex } = indexIfc(c.ifc);
-      const unit = resolveLengthUnit(source, entityIndex);
+      const reports: string[] = [];
+      const unit = resolveLengthUnit(source, entityIndex, undefined, (message) => reports.push(message));
       expect(unit.scale).toBeCloseTo(c.lengthUnitScale, 12);
       if (c.unusableFactor !== undefined) {
         expect([unit.source, unit.reason]).toEqual(['default', 'ConversionFactor is not a positive finite number']);
+      }
+      if (c.unknownPrefix !== undefined) {
+        expect(unit.source).toBe('default');
+        expect(reports).toEqual([expect.stringContaining(`Unrecognized SI prefix "${c.unknownPrefix}"`)]);
+      } else {
+        expect(reports.join()).not.toContain('Unrecognized SI prefix');
       }
     });
   }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TreeNode } from './types';
+import { isClassificationRow } from './classificationTreeBuilder';
 import { isLayerSubgroup } from './nodeVisibility';
 import { Eye, ListFilter, MoreHorizontal, SquareStack } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -68,7 +69,8 @@ export function HierarchyRowActions({ name, actions, open, onOpenChange, onActio
   );
 }
 
-/** Layer subgroups offer the same bounded actions as their layer (#9272). */
+/** Layer subgroups offer the same bounded actions as their layer (#9272). A classification
+ *  row offers no Filter: the group rule reads IfcGroup membership (#14504). */
 // Shared arrays: a row's actions compare by identity, so a memoized row does not re-render for an equal list (#10535).
 const STOREY_ACTIONS: readonly HierarchyRowAction[] = ['solo', 'filter'];
 /** Indexed by (has elements ? 1 : 0) + (filterable ? 2 : 0). */
@@ -78,6 +80,6 @@ export function hierarchyRowActions(node: TreeNode, hasElements: boolean): reado
   if (node.type === 'model-header' || node.type === 'model-tag-group') return ROW_ACTIONS[0];
   if (node.type === 'unified-storey' || node.type === 'IfcBuildingStorey') return STOREY_ACTIONS;
   const filter = (node.type === 'type-group' && !isLayerSubgroup(node)) || node.type === 'ifc-type' ||
-    node.type === 'material-group' || node.type === 'group';
+    node.type === 'material-group' || (node.type === 'group' && !isClassificationRow(node));
   return ROW_ACTIONS[(hasElements ? 1 : 0) + (filter ? 2 : 0)];
 }

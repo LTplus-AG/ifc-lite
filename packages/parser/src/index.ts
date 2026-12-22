@@ -131,6 +131,7 @@ export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
 export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
+export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';
 
 // 4D scheduling extractor: tasks, sequences, schedules, calendars and recurrence data.
 export {

@@ -935,6 +935,10 @@
     "value": "{name} - {secondaryName}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
   },
+  "hierarchy.panel.groupFilter.classifications": {
+    "value": "Classifications",
+    "reason": "Classifications is the French plural for IFC classification systems."
+  },
   "hierarchy.panel.groupFilter.zones": {
     "value": "Zones",
     "reason": "French uses the same spelling « Zones » for this contextual label; reviewed against its feature meaning."

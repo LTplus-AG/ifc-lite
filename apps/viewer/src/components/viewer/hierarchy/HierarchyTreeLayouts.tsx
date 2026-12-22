@@ -77,7 +77,8 @@ export function HierarchyGroupFilterChips({
     <div className="mt-1.5 flex gap-0.5 rounded-md bg-muted p-0.5">
       {([
         ['all', 'common.all'], ['systems', 'hierarchy.panel.groupFilter.systems'],
-        ['zones', 'hierarchy.panel.groupFilter.zones'], ['other', 'hierarchy.panel.groupFilter.other'],
+        ['zones', 'hierarchy.panel.groupFilter.zones'],
+        ['classifications', 'hierarchy.panel.groupFilter.classifications'], ['other', 'hierarchy.panel.groupFilter.other'],
       ] as const).map(([value, labelKey]) => (
         <Button
           key={value}

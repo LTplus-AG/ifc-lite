@@ -33,7 +33,7 @@ import type { EntityRef } from '@/store/types';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { effectiveContextType } from './EntityContextMenu.effective-selection';
-import { effectiveStoreyMemberIds } from './EntityContextMenu.effective-storey';
+import { storeyContents } from '@/store/basketVisibleSet.refs';
 
 /** One loaded model's store paired with the geometry produced from it. */
 interface CountedModel {
@@ -201,7 +201,7 @@ export function StatusBar() {
       if (!owner) continue;
       const view = models.size > 0 ? mutationViews.get(modelId) ?? null
         : getLegacyMutationView(mutationViews) ?? null;
-      const storeyElements = effectiveStoreyMemberIds(owner.store, view, storeyId);
+      const storeyElements = storeyContents(owner.store, view, storeyId);
       let hasShape = predicates.get(modelId);
       if (!hasShape) {
         hasShape = createShapePredicate({

@@ -860,3 +860,22 @@ fn cap_welds_twins_on_two_sides_of_a_cell_boundary() {
         .count();
     assert_eq!(uncapped, 0);
 }
+
+/// Three outline corners 0.01 mm apart, less than a weld cell. One that joins
+/// its neighbour across a cell boundary must keep that id wherever the mesh
+/// repeats it, or the section breaks there and gets no cap.
+#[test]
+fn a_corner_welded_across_a_cell_boundary_keeps_one_id() {
+    let plane = Point3::new(0.0, 0.0, 0.5);
+    let uncapped = (0..400u16)
+        .filter(|&i| {
+            let x = 1.0 + f32::from(i) * 1.0e-4;
+            let (y, z) = (x + 1.0e-5, x + 2.0e-5);
+            let outline = [[0.0, 0.0], [x, 0.0], [y, 0.0], [z, 0.0], [4.0, 0.0], [4.0, 1.0], [0.0, 1.0]];
+            let host = extrude_profile(&outline, 0.0, 1.0);
+            let mut cut = ClippingProcessor::new().clip_mesh(&host, &Plane::new(plane, Vector3::z())).unwrap();
+            !cap_half_space_clip(&mut cut, plane, Vector3::z())
+        })
+        .count();
+    assert_eq!(uncapped, 0);
+}

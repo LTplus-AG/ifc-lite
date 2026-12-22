@@ -68,6 +68,10 @@ pub(super) fn weld_section(
         });
         let id = match found {
             Some(id) => {
+                // A vertex that joined across a boundary takes its own cell along.
+                // Else a corner that opens that cell later also gets the next copy
+                // of this vertex, and one point has two ids.
+                weld.entry(key).or_insert(id);
                 let cell = (exact.get_mut(id as usize), on_plane.get_mut(id as usize), pos.get_mut(id as usize));
                 if let (Some(exact), Some(on), Some(at)) = cell {
                     if !*exact && lies_on_plane(p, plane_point, n) {

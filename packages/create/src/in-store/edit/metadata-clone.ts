@@ -44,6 +44,7 @@ import { readAttributes } from './placement-core.js';
 import { asRef, refList } from '../style-entity-reader.js';
 import { sourceAssociationCandidates } from '../source-relationships.js';
 import { cloneEffectiveMetadata } from './metadata-clone-effective.js';
+import { deletedDefinitions } from '../deleted-definitions.js';
 import { refToken } from '../copy-frame.js';
 
 /** Relationship entity types we touch (case follows STEP storage form). */
@@ -84,16 +85,15 @@ export function cloneElementMetadata(
   // guard below would catch it on the second pass, but on the
   // first pass both copies would land in the new list.
   const uniqueTargets = Array.from(new Set(targetExpressIds));
-  const notSharedProperties = new Set<string>(), notSharedQuantities = new Set<string>(), editedProperties = new Set<string>();
+  const editedProperties = new Set<string>(), editedQuantities = new Set<string>();
   if (view.hasChanges(sourceExpressId)) for (const change of view.getEffectiveChanges(sourceExpressId)) {
     if (change.entityId !== sourceExpressId || change.setName === undefined) continue;
-    if (change.kind === 'pset-deleted') notSharedProperties.add(change.setName);
-    if (change.kind === 'qset-deleted') notSharedQuantities.add(change.setName);
     // Edited source values are copied through the effective mutation view
     // below, not by sharing their stale source definition.
     if (change.kind === 'property') editedProperties.add(change.setName);
-    if (change.kind === 'quantity') notSharedQuantities.add(change.setName);
+    if (change.kind === 'quantity') editedQuantities.add(change.setName);
   }
+  const isDeleted = deletedDefinitions(view, sourceExpressId);
   const propertyNames = new Map<number, Set<string>>(), quantityNames = new Map<number, Set<string>>();
   const namesFor = (id: number, quantity: boolean): Set<string> => {
     const cache = quantity ? quantityNames : propertyNames;
@@ -111,21 +111,23 @@ export function cloneElementMetadata(
   const definitionNamed = (id: number) => {
     const definitionType = editor.getEntityType(id)?.toUpperCase();
     const quantity = definitionType === 'IFCELEMENTQUANTITY';
-    const name = quantity || definitionType === 'IFCPROPERTYSET' ? readAttributes(dataStore, view, editor, id)?.[2] : null;
-    return { id, quantity, name: typeof name === 'string' ? name : null };
-  };
-  const mayShare = ({ name, quantity }: ReturnType<typeof definitionNamed>, target: number, alone: boolean): boolean => name === null
+    const attributes = quantity || definitionType === 'IFCPROPERTYSET' ? readAttributes(dataStore, view, editor, id) : null;
+    const name = attributes?.[2];
     // Logical set deletion is applied during STEP export rather than by
     // editing the source relationship. Sharing that raw membership would
     // restore the deleted set on the new piece.
-    || (!(quantity ? notSharedQuantities : notSharedProperties).has(name)
+    const deleted = attributes !== null && attributes !== undefined && isDeleted(id, definitionType, attributes);
+    return { id, quantity, deleted, name: typeof name === 'string' ? name : null };
+  };
+  const mayShare = ({ name, quantity, deleted }: ReturnType<typeof definitionNamed>, target: number, alone: boolean): boolean =>
+    !deleted && (name === null
       // An edited set named beside others stays shared: `cloneEffectiveMetadata`
       // carries the edits onto it, and its other members keep their IFC class.
-      && !(alone && !quantity && editedProperties.has(name))
-      // A builder may already have authored canonical metadata for this piece.
-      // Retain that same-name set (especially its newly measured quantities),
-      // and share only distinct imported sets. The source itself is untouched.
-      && !namesFor(target, quantity).has(name));
+      || (!(quantity ? editedQuantities.has(name) : alone && editedProperties.has(name))
+        // A builder may already have authored canonical metadata for this piece.
+        // Retain that same-name set (especially its newly measured quantities),
+        // and share only distinct imported sets. The source itself is untouched.
+        && !namesFor(target, quantity).has(name)));
 
   let touched = 0;
   for (const [type, index] of RELATIONSHIPS_TO_CLONE) {

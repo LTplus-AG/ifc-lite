@@ -127,6 +127,14 @@ describe.each(['typed', 'bare'] as const)('#14583 one relation naming several se
     });
   }
 
+  // Meets #14560: the detach names one set by GlobalId, so its namesake stays.
+  for (const [operation, run] of Object.entries(OPERATIONS)) it(`one of two same-named sets detached, then ${operation}`, async () => {
+    const s = await open(files[spelling].replace("'Pset_B'", "'Pset_A'"));
+    s.view.deletePropertySet(wall, 'Pset_A', { globalId: B });
+    const added = run(s), both = ['Pset_A{Free=b}', BASE[0], BASE[2]];
+    await expectSaved(s, [[wall, [BASE[0], BASE[2]]], [added, [BASE[0], BASE[2]]], [neighbour, both]]);
+  });
+
   it('undoing an edit and its copy restores the file', async () => {
     const s = await open(files[spelling]);
     const data = (text: string) => text.slice(text.indexOf('DATA;'));

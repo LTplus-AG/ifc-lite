@@ -67,9 +67,14 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
   // checks its own epoch too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check
   // passed sends the lookup on to the f32 one behind it; a failed source check does not (the file changed: a legacy f32 entry would serve stale geometry).
   const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
+  const endedByRemoval = () => {
+    if (!removedSinceLookup()) return false;
+    if (!isStale()) { activity.cancelled = true; settleLoadUi(); }
+    return true;
+  };
   for (let rejectedKey = '', loadRejected = false; ; loadRejected = false) {
     const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad, rejectedKey));
-    if (removedSinceLookup()) { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return true; } // parse nothing
+    if (endedByRemoval()) return true; // parse nothing
     if (cacheResult) { // never the rejected entry, even if its delete failed: the lookup counts it as absent
       // The O(1) spread key only KEYS the lookup — it can't see a
       // byte-length-preserving in-place edit between its sample windows —
@@ -87,6 +92,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
       if (!mayServe) {
         console.warn(`[useIfc] cache MISS (source changed / unvalidatable) — reparsing "${file.name}"`);
         await deleteCached(servedKey);
+        if (endedByRemoval()) return true; // removed during the delete: no reparse (#14229)
       } else {
         // Pass the freshly read file buffer as the source fallback: the
         // desktop cache doesn't persist a sourceBuffer, and without one the

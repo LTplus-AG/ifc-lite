@@ -35,8 +35,10 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
   setProgress({ phase: 'Parsing IFCX (client-side)', percent: 10 });
   try {
     const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
-    const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }, isCurrent) : null;
-    const result = composed ?? await parseIfcxViewerModel(source, setProgress, { isCurrent });
+    // A parse a newer load replaced runs on to its end; its progress must not overwrite the newer load's (#14229).
+    const onProgress: typeof setProgress = (progress) => { if (isCurrent()) setProgress(progress); };
+    const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], onProgress, isCurrent) : null;
+    const result = composed ?? await parseIfcxViewerModel(source, onProgress, { isCurrent });
     // Stale-guard-after-await sweep: a newer load (or model removal) may
     // have superseded this one during the parse. IFCX acquires no
     // renderer/registry resource before this point: write nothing.

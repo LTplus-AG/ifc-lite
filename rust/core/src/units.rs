@@ -11,6 +11,7 @@ use crate::decoder::EntityDecoder;
 use crate::error::{Error, Result};
 use crate::schema_gen::DecodedEntity;
 use crate::slot;
+use crate::unit_labels::si_prefix_ignore_ascii_case;
 
 #[path = "units_length.rs"]
 mod length;
@@ -55,18 +56,19 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
 }
 
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
-/// `IFCSIUNIT` and `IFCCONVERSIONBASEDUNIT` both carry `UnitType` at attr 1.
+/// `IFCSIUNIT` and `IFCCONVERSIONBASEDUNIT` both carry `UnitType` at attr 1,
+/// read in any case, like the TS twin.
 fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
-    unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE) == Some(unit_type)
+    unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE)
+        .is_some_and(|kind| kind.eq_ignore_ascii_case(unit_type))
 }
 
-/// The SI-prefix multiplier of an `IFCSIUNIT` (attr 2): absent, `$` or
-/// unreadable means the base unit.
+/// The SI-prefix multiplier of an `IFCSIUNIT` (attr 2), in any case: absent,
+/// `$` or unreadable means the base unit.
 fn si_prefix_scale(unit: &DecodedEntity) -> f64 {
-    match unit.attr(slot::IfcSIUnit::PREFIX) {
-        Some(prefix) if !prefix.is_null() => prefix.as_enum().map_or(1.0, get_si_prefix_multiplier),
-        _ => 1.0,
-    }
+    unit.enum_at(slot::IfcSIUnit::PREFIX)
+        .and_then(si_prefix_ignore_ascii_case)
+        .map_or(1.0, |row| row.factor)
 }
 
 /// Extract length unit scale factor from IFC file

@@ -116,6 +116,7 @@
     "rigid_operation_plane_angles_in_geographic_angle_unit",
     "rigid_operation_plane_angles_in_project_unit",
     "rigid_operation_plane_angles_default_to_radians",
+    "rigid_operation_plane_angles_in_lower_case_milliradians",
     "rigid_operation_mixed_measure_types_refused_keeps_crs",
     "rigid_operation_lengths_against_geographic_crs_refused",
     "rigid_operation_crs_defined_only_by_well_known_text",
@@ -1304,6 +1305,7 @@
         "northings": 28.64788975654116
       }
     },
+    {"name": "rigid_operation_plane_angles_in_lower_case_milliradians", "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4X3_ADD2'));\nENDSEC;\nDATA;\n#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n#20=IFCSIUNIT(*,.PLANEANGLEUNIT.,.milli.,.RADIAN.);\n#2=IFCGEOGRAPHICCRS('EPSG:4326',$,$,$,#20,$);\n#3=IFCRIGIDOPERATION(#1,#2,IFCPLANEANGLEMEASURE(100.),IFCPLANEANGLEMEASURE(200.),$);\nENDSEC;\nEND-ISO-10303-21;\n", "expect": {"hasGeoreference": true, "source": "rigidOperation", "eastings": 5.729577951308232, "northings": 11.459155902616464}},
     {
       "name": "rigid_operation_mixed_measure_types_refused_keeps_crs",
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4X3_ADD2'));\nENDSEC;\nDATA;\n#1=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,$,$);\n#2=IFCPROJECTEDCRS('EPSG:25833',$,$,$,$,$,$);\n#3=IFCRIGIDOPERATION(#1,#2,IFCLENGTHMEASURE(1.),IFCPLANEANGLEMEASURE(2.),$);\nENDSEC;\nEND-ISO-10303-21;\n",

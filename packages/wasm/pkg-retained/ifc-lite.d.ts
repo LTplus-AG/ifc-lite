@@ -1154,7 +1154,7 @@ export class IfcAPI {
     /**
      * Finalize prepass styles against the installed source and entity index.
      */
-    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
+    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number, defines_by_type_spans?: Uint32Array | number[] | null): any;
     /**
      * Sharded pre-pass: merge the shard-resolved styled-item columns with the
      * SUPPORT spans (extracted host-side from the shard classes) and run the
@@ -1166,8 +1166,11 @@ export class IfcAPI {
      * before either column is read. The payload's `styleFinishes` come from
      * the geometry finishes a preceding `setPrepassGeometryFinishes` stashed
      * (consumed here); without that call they are all NaN.
+     * `definesByTypeSpans` lists the `IfcRelDefinesByType` records: an
+     * occurrence without a material of its own takes its type's from them.
+     * Without the argument no occurrence gets its type's material.
      */
-    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
+    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number, defines_by_type_spans?: Uint32Array | number[] | null): any;
     /**
      * Get WASM memory for zero-copy access
      */
@@ -2165,8 +2168,8 @@ export class MeshDataJs {
     readonly positions: Float32Array;
     readonly roughness: number | undefined;
     /**
-     * Optional SurfaceColour for the "Shading" GLB-export choice — only
-     * present when the file authored a distinct DiffuseColour. JS sees
+     * Optional distinct DiffuseColour for the "Shading" GLB-export choice —
+     * only present when the file authored one as an `IfcColourRgb`. JS sees
      * `undefined` when absent (most files).
      */
     readonly shadingColor: Float32Array | undefined;
@@ -2524,6 +2527,8 @@ export class SpacePlateHandle {
      * closing vertex). `source` `-1` marks a user-drawn room. Winding is
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
+     * Throws when `coords` has odd length or more than 16384 vertices (the
+     * same ceiling as the constructor's wall segments).
      */
     addFace(coords: Float64Array | number[], source: number): any;
     /**
@@ -3287,8 +3292,8 @@ export interface InitOutput {
     readonly ifcapi_extractProfiles: (a: number, b: number, c: number, d: number) => number;
     readonly ifcapi_extractSweptDiskDescriptions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_extrusionDefinitions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
-    readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
+    readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
+    readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_getMemory: (a: number) => any;
     readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_inspectLandXmlAlignmentAtDistance: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -3474,21 +3479,21 @@ export interface InitOutput {
     readonly scanoutlinejs_shapeOffsets: (a: number) => any;
     readonly scanoutlinejs_worldCoords: (a: number) => any;
     readonly setGeometryProgressCallback: (a: number) => void;
-    readonly simplifiedmeshes_cavitiesDropped: (a: number, b: number) => void;
-    readonly simplifiedmeshes_elementIds: (a: number, b: number) => void;
-    readonly simplifiedmeshes_indexCounts: (a: number, b: number) => void;
-    readonly simplifiedmeshes_levels: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_localPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderIndices: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderNormals: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderOrigins: (a: number, b: number) => void;
-    readonly simplifiedmeshes_renderPositions: (a: number, b: number) => void;
-    readonly simplifiedmeshes_skippedIds: (a: number, b: number) => void;
+    readonly simplifiedmeshes_cavitiesDropped: (a: number) => any;
+    readonly simplifiedmeshes_elementIds: (a: number) => any;
+    readonly simplifiedmeshes_indexCounts: (a: number) => any;
+    readonly simplifiedmeshes_levels: (a: number) => any;
+    readonly simplifiedmeshes_localIndices: (a: number) => any;
+    readonly simplifiedmeshes_localPositions: (a: number) => any;
+    readonly simplifiedmeshes_renderIndices: (a: number) => any;
+    readonly simplifiedmeshes_renderNormals: (a: number) => any;
+    readonly simplifiedmeshes_renderOrigins: (a: number) => any;
+    readonly simplifiedmeshes_renderPositions: (a: number) => any;
+    readonly simplifiedmeshes_skippedIds: (a: number) => any;
     readonly simplifiedmeshes_skippedReasons: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisAfter: (a: number, b: number) => void;
-    readonly simplifiedmeshes_trisBefore: (a: number, b: number) => void;
-    readonly simplifiedmeshes_vertexCounts: (a: number, b: number) => void;
+    readonly simplifiedmeshes_trisAfter: (a: number) => any;
+    readonly simplifiedmeshes_trisBefore: (a: number) => any;
+    readonly simplifiedmeshes_vertexCounts: (a: number) => any;
     readonly spaceplatehandle_addFace: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly spaceplatehandle_boundingElements: (a: number, b: number, c: number) => void;
     readonly spaceplatehandle_dissolveVertex: (a: number, b: number, c: number) => void;

@@ -3,33 +3,44 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The parsed spatial tree with the session's storey edits applied (#9013):
- * a storey added this session sits under its building, a deleted one is
- * gone, and every storey shows its live Name and elevation.
+ * The parsed spatial tree with the session's spatial edits applied (#9013,
+ * #14428): every container sits under the one that holds it now, by the rule
+ * the eye, isolation and basket use. A container created this session is
+ * listed, a deleted one is gone, and every storey shows its live Name and
+ * elevation.
  *
  * Derived, never written back: the parsed tree stays the parse result, so
  * Undo and Redo of a storey edit need no bookkeeping here. Only the nodes on
- * the way to a changed storey are copied; everything else is shared.
+ * the way to a changed container are copied; everything else is shared.
  */
 
 import { derivedState } from '@/lib/derived-state';
-import { IfcTypeEnum, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
+import { sessionSpatialStructure } from '@/lib/effective-spatial-children';
+import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
+import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
+import { IfcTypeEnum, IfcTypeEnumFromString, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
 import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
+import { indexSpatialNodes } from './spatialElements.js';
 
 export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
   const project = store.spatialHierarchy?.project;
   if (!project || !view?.hasPendingChanges()) return project;
-  return derivedState(store, view, project, tracked => rebuildSpatialProject(store, tracked, project));
+  let index: Map<number, SpatialNode> | undefined;
+  const parsedNodes = () => index ??= indexSpatialNodes(project); // only when an edit is resolved
+  return derivedState(store, view, project,
+    (tracked, structure) => rebuildSpatialProject(store, tracked, project, parsedNodes(), structure),
+    () => sessionSpatialStructure(store, view, parsedNodes));
 }
 
-function rebuildSpatialProject(store: IfcDataStore, view: MutablePropertyView, project: SpatialNode): SpatialNode {
+function rebuildSpatialProject(
+  store: IfcDataStore, view: MutablePropertyView, project: SpatialNode,
+  parsedNodes: ReadonlyMap<number, SpatialNode>, structure: ReadonlyMap<number, readonly number[]>,
+): SpatialNode {
   const inventory = readStoreyInventory(store, view);
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
-  const placed = new Set<number>();
-  // Direct containment, live: a storey added this session has no parsed entry.
   // Direct containment, live, element by element: a parsed element stays listed unless a
   // containment relationship now places it on another storey or it was deleted (a partial or
   // native source may list contents with no relationship behind them), and whatever live
@@ -43,26 +54,24 @@ function rebuildSpatialProject(store: IfcDataStore, view: MutablePropertyView, p
     ...(inventory.outgoing.get(storeyId) ?? []).filter((rel) => rel.type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE').flatMap((rel) => rel.children),
   ])];
 
+  /** A container created this session, which the parsed tree cannot hold. */
+  const created = (expressId: number): SpatialNode => ({
+    expressId, type: IfcTypeEnumFromString(effectiveContextType(store, view, expressId)),
+    name: live.get(expressId)?.Name ?? effectiveTreeEntityName(store, view, expressId, ''),
+    children: [], elements: contained(expressId),
+  });
+
   const rebuild = (node: SpatialNode): SpatialNode | null => {
     const storey = node.type === IfcTypeEnum.IfcBuildingStorey;
     if (storey && !live.has(node.expressId)) return null;
-    if (storey) placed.add(node.expressId);
-    let changed = false;
+    const held = structure.get(node.expressId);
+    const current = held ? held.map((id) => parsedNodes.get(id) ?? created(id)) : node.children ?? [];
+    let changed = held !== undefined;
     const children: SpatialNode[] = [];
-    for (const child of node.children ?? []) {
+    for (const child of current) {
       const next = rebuild(child);
       if (next !== child) changed = true;
       if (next) children.push(next);
-    }
-    const added = inventory.storeys.filter((candidate) => candidate.parentId === node.expressId
-      && !placed.has(candidate.expressId) && !(node.children ?? []).some((child) => child.expressId === candidate.expressId));
-    for (const record of added) {
-      placed.add(record.expressId);
-      children.push({
-        expressId: record.expressId, type: IfcTypeEnum.IfcBuildingStorey, name: record.Name,
-        elevation: record.elevation, children: [], elements: contained(record.expressId),
-      });
-      changed = true;
     }
     if (!storey && !changed) return node;
     if (!storey) return { ...node, children };
@@ -146,6 +155,12 @@ export function liveStoreyRows(
 ): LiveStoreyRow[] {
   const listedRows = effectiveStoreyRows(hierarchy, project, index);
   const listed = new Set(listedRows.map(([id]) => id));
+  // A storey no container holds any more left the tree but still exists (#14428).
+  for (const id of view?.hasPendingChanges() ? hierarchy.byStorey.keys() : []) {
+    if (listed.has(id) || !isStoreyLikeSpatialTypeName(effectiveContextType(store, view!, id))) continue;
+    listed.add(id);
+    listedRows.push([id, effectiveSpatialMembers(store, view, id), undefined]);
+  }
   const rows = [...listedRows, ...addedStoreyRows(store, view, hierarchy).filter(([id]) => !listed.has(id))];
   const out: LiveStoreyRow[] = [];
   for (const [storeyId, elements, live] of rows) {

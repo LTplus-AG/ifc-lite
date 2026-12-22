@@ -10,6 +10,8 @@
  */
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { RangeInput } from '@/components/ui/range-input';
 import { useViewerStore } from '@/store';
 import { formatLocaleNumber, useTranslation, type TranslationKey } from '@/i18n';
 import type { ProposalClass, ScanElementProposal } from '@ifc-lite/geometry/scan-proposals';
@@ -99,15 +101,15 @@ export function ScanProposalReview({ run }: { run: ScanDetectionRun }) {
         <legend className="text-2xs text-muted-foreground">{t('scanToBim.filter.legend')}</legend>
         {present.map((cls) => (
           <label key={cls} className="flex items-center gap-2 text-xs">
-            <input type="checkbox" className="accent-primary" checked={filter.classes.includes(cls)} onChange={(e) => toggleClass(cls, e.target.checked)} />
+            <Checkbox checked={filter.classes.includes(cls)} onCheckedChange={(on) => toggleClass(cls, on)} />
             <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: swatch(cls) }} />
             {t('scanToBim.filter.class', { label: t(CLASS_KEYS[cls]), count: formatLocaleNumber(locale, all.filter((p) => p.ifcClass === cls).length) })}
           </label>
         ))}
         <label className="flex items-center gap-2 text-xs">
           <span className="text-muted-foreground">{t('scanToBim.filter.minConfidence')}</span>
-          <input
-            type="range" min={0} max={100} step={5} className="flex-1 h-1 accent-primary"
+          <RangeInput
+            min={0} max={100} step={5} className="h-1 w-auto flex-1"
             value={Math.round(filter.minConfidence * 100)}
             onChange={(e) => setFilter({ minConfidence: Number(e.target.value) / 100 })}
           />

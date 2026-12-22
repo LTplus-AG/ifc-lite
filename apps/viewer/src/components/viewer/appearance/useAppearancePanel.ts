@@ -89,7 +89,9 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
   const selectedSource = sources.find(source => source.id === sourceId);
   const target = models.get(modelId ?? '');
   const faceMasks = useFaceMasks(modelId);
+  const { masks: selectedFaces, requests: requestFaceMasks, reconcile: reconcileFaceMasks, reset: resetFaceMasks } = faceMasks;
   const owners = useMemo(() => appearanceOwners(useViewerStore.getState(), modelId ?? ''),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- appearanceOwners reads the models, the selection and the edited products from the live store state
     [models, modelId, selection, primarySelection, mutationVersion]);
   const scopeResult = appearanceScope(catalogState?.modelId === modelId ? catalogState.catalog : null, owners.selectedProductIds, scope);
   const unavailableReason = useMemo(() => roomId ? translatedMessage('appearance.controller.leaveRoom')
@@ -138,7 +140,7 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
   }, []);
 
   const previewInputs = [intent, modelId, sourceId, selectedSource, settings, owners, scope, unavailableReason,
-    mutationVersion, previewEnabled, suspendPreview, faceMasks.masks] as const;
+    mutationVersion, previewEnabled, suspendPreview, selectedFaces] as const;
   const [seenPreviewInputs, setSeenPreviewInputs] = useState<typeof previewInputs | null>(null);
   const [deferredReplan, setDeferredReplan] = useState(false);
   const [replanToken, setReplanToken] = useState(0);
@@ -180,7 +182,7 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
       const previous = draft.current; draft.current = null;
       discardDraft(previous);
       snapshot.current = null;
-      faceMasks.reset();
+      resetFaceMasks();
       return;
     }
     if (suspendPreview || !previewEnabled || !sourceId) {
@@ -216,13 +218,13 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
         if (!currentScope.productIds.length) throw new AppearanceValidationError('appearance.controller.emptyScope');
         const renderer = getGlobalRenderer();
         if (!renderer) throw new AppearanceValidationError('appearance.controller.rendererNotReady');
-        const masks = settings.representationPolicy === 'evaluatedOccurrence' ? faceMasks.requests(currentScope.productIds) : undefined;
+        const masks = settings.representationPolicy === 'evaluatedOccurrence' ? requestFaceMasks(currentScope.productIds) : undefined;
         const prepared = await prepareNativeAppearancePlan({ snapshot: currentSnapshot, productIds: currentScope.productIds,
           sourceId, selectedSource, settings, planner: worker, owner, signal: controller.signal, faceMasks: masks });
         const { source, plan } = prepared;
         // A stale or spent face selection is dropped here with its diagnostic; the
         // mask change re-runs this effect, so this plan is not staged.
-        if (faceMasks.reconcile(plan, modelId, id => `IFC object #${id}`).diagnostics.length) {
+        if (reconcileFaceMasks(plan, modelId, id => `IFC object #${id}`).diagnostics.length) {
           setStatusMessage(translatedMessage('appearance.controller.faceSelectionChanged')); return;
         }
         if (!plan.items.length) {
@@ -250,7 +252,8 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
       } finally { if (!adopted) appearanceAssets.releaseOwner(owner); }
     })(); }, 250);
     return () => { clearTimeout(timer); controller.abort(); if (!adopted) appearanceAssets.releaseOwner(owner); };
-  }, [replanToken, failedReplanToken, applyRun.busy, intent, modelId, sourceId, selectedSource, settings, owners, scope, unavailableReason, mutationVersion, previewEnabled, suspendPreview, faceMasks.masks]);
+  }, [replanToken, failedReplanToken, applyRun.busy, intent, modelId, sourceId, selectedSource, settings, owners, scope, unavailableReason, mutationVersion, previewEnabled, suspendPreview,
+    selectedFaces, requestFaceMasks, reconcileFaceMasks, resetFaceMasks]);
 
   async function upload(file: File): Promise<void> {
     if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) { await pdfSource.upload(file); return; }

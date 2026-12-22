@@ -25,6 +25,9 @@ import { initRoomEdit, type RoomEditTool, type RoomPlaceGesture } from '@/lib/co
 import { HudPopover, HudPopoverContent, HudPopoverTrigger, HudSegmented, HudToggle } from '../../../viewport-ui/hud';
 import { useReturnFocusAfterKeyboard } from '../../../viewport-ui/hud/returnFocusAfterKeyboard';
 import { BarAction, runRoomAction, setRoomGesture } from './RoomBarActions';
+import { Input } from '@/components/ui/input';
+import { PlainButton } from '@/components/ui/plain-button';
+import { RangeInput } from '@/components/ui/range-input';
 
 const TOOL_KEYS: Record<RoomEditTool, TranslationKey> = {
   shape: 'roomLayout.tool.shape',
@@ -72,15 +75,14 @@ export function RoomMoreMenu({ gesture, ctx, rooms }: CommandHudProps<RoomPlaceG
   return (
     <HudPopover>
       <HudPopoverTrigger asChild>
-        <button
-          type="button"
+        <PlainButton
           title={t('roomLayout.more.title')}
           data-room-more
           className="inline-flex items-center gap-0.5 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
         >
           {t('roomLayout.more.label')}
           <ChevronDown aria-hidden className="h-3 w-3" />
-        </button>
+        </PlainButton>
       </HudPopoverTrigger>
       <HudPopoverContent align="end" className="flex w-64 flex-col gap-1.5" {...focusReturn}>
         <BarAction onClick={() => { void runRoomAction('footprint'); }} title={t('roomLayout.footprint.title')} icon={<SquareDashed aria-hidden className="h-3.5 w-3.5" />}>
@@ -97,17 +99,17 @@ export function RoomMoreMenu({ gesture, ctx, rooms }: CommandHudProps<RoomPlaceG
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <input
-              type="range" min={WELD_MIN} max={WELD_MAX} step={0.05} value={weld}
+            <RangeInput
+              min={WELD_MIN} max={WELD_MAX} step={0.05} value={weld}
               aria-label={t('roomLayout.weld.aria')}
-              className="flex-1 accent-overlay-accent"
+              className="w-auto flex-1 accent-overlay-accent"
               onChange={(e) => setWeld(clampWeld(Number(e.target.value)))}
             />
-            <input
+            <Input
               type="number" min={WELD_MIN} max={WELD_MAX} step={0.05}
               value={draft ?? String(weld)}
               aria-label={t('roomLayout.weld.aria')}
-              className="w-14 rounded-sm border border-border bg-background px-1 text-right tabular-nums"
+              className="h-auto w-14 rounded-sm border-border bg-background px-1 py-0 text-right text-xs tabular-nums"
               onChange={(e) => setDraft(e.target.value)}
               onBlur={() => {
                 const v = Number(draft);
@@ -116,8 +118,7 @@ export function RoomMoreMenu({ gesture, ctx, rooms }: CommandHudProps<RoomPlaceG
               }}
               onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
             />
-            <button
-              type="button"
+            <PlainButton
               className="rounded-sm px-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
               disabled={gesture.weld === null}
               title={gesture.weld === null ? t('roomLayout.weld.auto') : t('roomLayout.weld.reset')}
@@ -125,7 +126,7 @@ export function RoomMoreMenu({ gesture, ctx, rooms }: CommandHudProps<RoomPlaceG
               onClick={() => setWeld(null)}
             >
               <RotateCcw aria-hidden className="h-3.5 w-3.5" />
-            </button>
+            </PlainButton>
           </div>
         </div>
         <RoomCreationControls gesture={gesture} ctx={ctx} />

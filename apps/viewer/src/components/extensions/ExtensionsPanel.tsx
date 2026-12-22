@@ -23,6 +23,8 @@ import { useBundleReview } from './useBundleReview';
 import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Palette, Puzzle, Trash2, Upload, Wrench, X, MessageSquare } from 'lucide-react';
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { PlainButton } from '@/components/ui/plain-button';
 import { toast } from '@/components/ui/toast';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
@@ -98,16 +100,15 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
           {(() => {
             const pillLabel = activeFlavorName ?? t('extensionsFlavors.flavorDialog.title');
             return (
-              <button
-                type="button"
+              <PlainButton
                 onClick={() => setFlavorDialogRequested(true)}
-                className="shrink-0 inline-flex items-center gap-1 text-2xs uppercase tracking-wide bg-primary/10 text-primary hover:bg-primary/20 rounded px-1.5 py-0.5 font-semibold transition-colors max-w-[120px] truncate"
+                className="shrink-0 inline-flex items-center gap-1 text-2xs uppercase tracking-wide bg-primary/10 text-primary hover:bg-primary/20 rounded px-1.5 py-0.5 font-semibold transition-colors max-w-30 truncate"
                 title={t('extensionsFlavors.extensionsPanel.activeFlavorTitle', { name: pillLabel })}
                 aria-label={t('extensionsFlavors.extensionsPanel.activeFlavorAriaLabel', { name: pillLabel })}
               >
                 <Palette className="h-3 w-3 shrink-0" />
                 <span className="truncate">{pillLabel}</span>
-              </button>
+              </PlainButton>
             );
           })()}
           <HelpHint
@@ -141,12 +142,10 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
             </IconButton>
           )}
         </div>
-        <input
+        <HiddenFileInput
           ref={fileInputRef}
-          type="file"
           accept=".iflx"
           disabled={busy}
-          className="hidden"
           onChange={(e) => {
             void handleFiles(e.target.files);
             e.target.value = '';

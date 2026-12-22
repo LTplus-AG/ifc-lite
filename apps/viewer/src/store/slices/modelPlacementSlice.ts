@@ -9,13 +9,13 @@ import { defineSliceTeardown } from '../teardown.js';
 import { beginPlacement, cancelPlacement, commitPlacement, emptyPlacementState, previewPlacement,
   rebasePlacementPivots, replayPlacement, resetPlacements, retainLoadedPlacements, placementFor, importPlacements,
   rotatePlacements, type PlacementAnchor, type PlacementState } from '../../lib/model-placement/state.js';
-import type { ModelRotation } from '../../lib/model-placement/rotation.js';
+import { equalRotation, ZERO_ROTATION, type ModelRotation } from '../../lib/model-placement/rotation.js';
 import { alignPlacements } from '../../lib/model-placement/two-point-align-apply.js';
 import type { TwoPointAlignment } from '../../lib/model-placement/two-point-align.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { rotationRefusal } from '../../lib/model-placement/rotation-refusal.js';
-import { constrainTranslation, finiteTranslation, fromRenderTranslation, subtractTranslation,
-  type Translation, type MoveConstraint } from '../../lib/model-placement/translation.js';
+import { constrainTranslation, equalTranslation, finiteTranslation, fromRenderTranslation, subtractTranslation,
+  ZERO_TRANSLATION, type Translation, type MoveConstraint } from '../../lib/model-placement/translation.js';
 import type { Vec3 } from '@ifc-lite/geometry';
 import { PlacementManifestTargetError, type PlacementManifest, resolvePlacementManifest } from '../../lib/model-placement/manifest.js';
 import { placementFrameKey } from '../../lib/model-placement/persistence.js';
@@ -55,6 +55,29 @@ export interface ModelPlacementSlice {
   importModelPlacements: (manifest: PlacementManifest, bindings?: ReadonlyMap<string, string>) => void;
 }
 
+/** Invalidate stored survey placement receipts for any site-context model whose committed placement moved or rotated. */
+function withInvalidatedContextReceipts(
+  state: ViewerState,
+  modelPlacement: PlacementState,
+): Pick<ViewerState, 'modelPlacement'> & Partial<Pick<ViewerState, 'siteContextModels'>> {
+  let nextSiteContext: Map<string, NonNullable<ReturnType<ViewerState['siteContextModels']['get']>>> | undefined;
+  for (const [id, info] of state.siteContextModels) {
+    if (!info.placementReceipt) continue;
+    const before = placementFor(state.modelPlacement, id);
+    const after = placementFor(modelPlacement, id);
+    const movedOrRotated = !equalTranslation(after.translation, ZERO_TRANSLATION)
+      || !equalRotation(after.rotation, ZERO_ROTATION);
+    const changed = !equalTranslation(before.translation, after.translation)
+      || !equalRotation(before.rotation, after.rotation);
+    if (changed && movedOrRotated) {
+      if (!nextSiteContext) nextSiteContext = new Map(state.siteContextModels);
+      const { placementReceipt: _invalidated, ...rest } = info;
+      nextSiteContext.set(id, rest);
+    }
+  }
+  return nextSiteContext ? { modelPlacement, siteContextModels: nextSiteContext } : { modelPlacement };
+}
+
 export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelPlacementSlice> = (set, get) => ({
   modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>(),
   importModelPlacements: (manifest, bindings) => set((state) => {
@@ -65,7 +88,7 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     // heading the bake would only partly carry out.
     const refusal = rotationRefusal(state, [...incoming].filter(([, placement]) => placement.rotation.angle !== 0).map(([id]) => id));
     if (refusal) throw new PlacementManifestTargetError('rotation', refusal);
-    return { modelPlacement: importPlacements(state.modelPlacement, incoming) };
+    return withInvalidatedContextReceipts(state, importPlacements(state.modelPlacement, incoming));
   }),
   openReposition: (modelIds) => {
     if (!isFeatureEnabled('edit.placement')) return;
@@ -105,14 +128,14 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   // (`persistence.ts`) recompute the frame fresh from live `state.models` on
   // every read, so there is nothing here to keep warm, and nothing that could
   // go stale under a later RTC convergence or a model leaving the federation.
-  applyModelTranslation: () => set((state) => ({ modelPlacement: commitPlacement(state.modelPlacement) })),
+  applyModelTranslation: () => set((state) => withInvalidatedContextReceipts(state, commitPlacement(state.modelPlacement))),
   undoModelTranslation: () => {
     if (transientMutationDenialReason()) return;
-    set((state) => ({ modelPlacement: replayPlacement(state.modelPlacement, 'undo') }));
+    set((state) => withInvalidatedContextReceipts(state, replayPlacement(state.modelPlacement, 'undo')));
   },
   redoModelTranslation: () => {
     if (transientMutationDenialReason()) return;
-    set((state) => ({ modelPlacement: replayPlacement(state.modelPlacement, 'redo') }));
+    set((state) => withInvalidatedContextReceipts(state, replayPlacement(state.modelPlacement, 'redo')));
   },
   resetModelTranslations: (ids) => set((state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
@@ -125,7 +148,7 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     // rather than turn part of the selection (see rotation-refusal.ts).
     const refusal = rotationRefusal(state, ids);
     if (refusal) throw new Error(refusal);
-    return { modelPlacement: rotatePlacements(state.modelPlacement, ids, rotation) };
+    return withInvalidatedContextReceipts(state, rotatePlacements(state.modelPlacement, ids, rotation));
   }),
   alignModels: (ids, alignment) => set((state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
@@ -133,7 +156,7 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     // a pure move (heading 0) does not touch geometry.
     const refusal = alignment.heading === 0 ? null : rotationRefusal(state, ids);
     if (refusal) throw new Error(refusal);
-    return { modelPlacement: alignPlacements(state.modelPlacement, ids, alignment) };
+    return withInvalidatedContextReceipts(state, alignPlacements(state.modelPlacement, ids, alignment));
   }),
   rebasePlacementFrame: (deltas) => set((state) => {
     const workspace = new Map([...deltas].map(([id, delta]) => [id, fromRenderTranslation(delta)] as const));

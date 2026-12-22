@@ -188,6 +188,7 @@ export function decodeSavedAnalysisRun(v: unknown): SavedAnalysisRun | null {
   const others = isFrame(v.frame) ? v.frame.others : [];
   if (new Set([...keys, ...others.map(other => other.key)]).size !== keys.size + others.length) return null;
   if (v.examined !== null && !list(v.examined, SAVED_RUN_LIMITS.models, key => typeof key === 'string' && keys.has(key))) return null;
+  // The casts below follow field-by-field checks that TypeScript cannot carry over to the whole object.
   if (v.kind === 'clash') return isClashResult(v.result, keys) ? v as unknown as SavedAnalysisRun : null;
   if (v.kind === 'validation') {
     return isValidationReport(v.report, keys) && (v.ruleSet === null || isRuleSet(v.ruleSet)) ? v as unknown as SavedAnalysisRun : null;

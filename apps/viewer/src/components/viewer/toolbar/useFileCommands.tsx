@@ -8,6 +8,7 @@
  * mounts it once, so the window listeners never double-fire.
  */
 
+import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { isFeatureEnabled } from '@/lib/features';
 import React, { Suspense, useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { useViewerStore, isIfcxDataStore, type FederatedModel } from '@/store';
@@ -360,23 +361,19 @@ export function useFileCommands(): FileCommands {
 
   const fileInputs = (
     <>
-      {isFeatureEnabled('files.local') && <><input
+      {isFeatureEnabled('files.local') && <><HiddenFileInput
         id="file-input-open"
         ref={fileInputRef}
-        type="file"
         accept={FILE_ACCEPT}
         multiple
         onChange={handleFileSelect}
-        className="hidden"
       />
-      <input
+      <HiddenFileInput
         id="file-input-add"
         ref={addModelInputRef}
-        type="file"
         accept={FILE_ACCEPT}
         multiple
         onChange={handleAddModelSelect}
-        className="hidden"
       /></>}
       {collabEnabled && shareDialogOpen !== null && (
         <Suspense fallback={null}>

@@ -289,7 +289,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
     extractAndUploadStreamingMeshes({
       renderer, scene, device, geometry, currentLength, unchangedLength,
-      isStreaming, isIncremental, isNewFile, currentLevelY,
+      isStreaming, isIncremental, isNewFile, currentLevelY, modelIdToIndex,
       lastGeometryLengthRef, processedMeshIdsRef, ensureQueuePump,
     });
 

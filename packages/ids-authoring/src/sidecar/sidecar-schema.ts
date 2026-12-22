@@ -64,9 +64,11 @@ const snapshot: JsonSchema = { anyOf: [
   object({ version: { type: 'integer', minimum: 2 } }, ['version']),
 ] };
 
+const nodeIndex = object({ document: uuid, specs: arr({ $ref: '#/$defs/SpecNodes' }) }, ['document', 'specs']);
+
 const sidecar = object({
   docId: uuid, idsFingerprint: str,
-  nodes: object({ document: uuid, specs: arr({ $ref: '#/$defs/SpecNodes' }) }, ['document', 'specs']),
+  nodes: nodeIndex,
   meta,
   snapshot,
 }, ['docId', 'idsFingerprint', 'nodes', 'meta']);
@@ -74,4 +76,9 @@ const sidecar = object({
 /** The op validator's node/UUID definitions also govern imported sidecars (#7168, IDS-025). */
 export function validateSidecarShape(value: unknown): SchemaError[] {
   return validateJson(value, sidecar, VALUE_DEFS);
+}
+
+/** The node index alone, for a document that arrives without a sidecar around it. */
+export function validateNodeIndexShape(value: unknown): SchemaError[] {
+  return validateJson(value, nodeIndex, VALUE_DEFS, '$.nodes');
 }

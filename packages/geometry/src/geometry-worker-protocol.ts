@@ -206,6 +206,8 @@ export interface GeometryWorkerFinalizeStylesMessage {
   voidSpans: Uint32Array;
   fillsSpans: Uint32Array;
   aggregateSpans: Uint32Array;
+  /** `IfcRelDefinesByType` records: finalize gives an occurrence without its own material its type's. */
+  definesByTypeSpans: Uint32Array;
   planeAngleToRadians: number;
 }
 

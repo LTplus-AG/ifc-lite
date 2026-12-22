@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type factory from 'rhino3dm';
-import type { Write3dmOptions } from './types.js';
+import type { default as factory, Point3d, Transform } from 'rhino3dm';
+import type { RhinoVector3, Write3dmOptions } from './types.js';
 export type Rhino = Awaited<ReturnType<typeof factory>>;
 let runtime: Promise<Rhino> | undefined;
 /** The module `loadRhino` hands out now; undefined until one has loaded, and again once it is discarded. */
@@ -47,4 +47,13 @@ export function dispose(value: unknown): void {
   let base = Object.getPrototypeOf(value) as object;
   while (Object.getPrototypeOf(base) !== Object.prototype) base = Object.getPrototypeOf(base) as object;
   (base as { delete(this: unknown): void }).delete.call(value);
+}
+
+// RhinoCommon value types are plain records. Our scene uses triples and row-major matrices.
+export const point = ([X, Y, Z]: readonly number[]): Point3d => ({ X, Y, Z });
+export const triple = ({ X, Y, Z }: Point3d): RhinoVector3 => [X, Y, Z];
+
+export function transform(values: readonly number[]): Transform {
+  const [M00, M01, M02, M03, M10, M11, M12, M13, M20, M21, M22, M23, M30, M31, M32, M33] = values;
+  return { M00, M01, M02, M03, M10, M11, M12, M13, M20, M21, M22, M23, M30, M31, M32, M33 };
 }

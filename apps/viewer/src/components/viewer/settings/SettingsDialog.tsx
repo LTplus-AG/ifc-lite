@@ -117,7 +117,7 @@ export function SettingsDialog({ open, section, provider, onSectionChange, onOpe
             const { Body } = SECTIONS[id];
             return (
               <DialogBody key={id} asChild>
-                <TabsContent value={id} className="mt-0 min-w-0 px-5 pb-5 pt-3 sm:max-h-[60vh] sm:p-0">
+                <TabsContent value={id} className="mt-0 min-w-0 px-5 pb-5 pt-3 sm:max-h-dialog-body sm:p-0">
                   <Body key={provider} initialProvider={provider} />
                 </TabsContent>
               </DialogBody>

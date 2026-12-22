@@ -6,7 +6,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { skipWithoutContextWasm } from '../../../tiles3d/test/context-wasm.js';
 import { siteContextCommand } from './site-context.js';
+
+const skipContextWasm = skipWithoutContextWasm();
 
 const tempDirs: string[] = [];
 
@@ -24,7 +27,7 @@ afterEach(async () => {
   }
 });
 
-describe('CLI site-context analysis subcommands', () => {
+describe.skipIf(skipContextWasm)('CLI site-context analysis subcommands', () => {
   it('runs --solar-shadow with ephemeris, and --certify-controls', async () => {
     const dir = await makeTempDir();
     const outChunks: string[] = [];

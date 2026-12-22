@@ -8,6 +8,7 @@
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodedStepArray } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
 import { entityParameters } from './step-entity-parameters.js';
 import { StepTextScan } from './step-lexing.js';
@@ -207,8 +208,13 @@ export class EntityExtractor {
     if (typedValueMatch) {
       const typeName = typedValueMatch[1];
       const innerValue = typedValueMatch[2].trim();
-      // Return as array [typeName, parsedValue] to match Rust structure
-      return [typeName, this.parseAttributeValue(innerValue, depth + 1)];
+      // Like Rust, unwrap one argument and keep multiple arguments as a list.
+      // Only top-level commas separate arguments (#14169).
+      const args = innerValue.includes(',') ? splitTopLevelItems(innerValue) : undefined;
+      const parsed = args && args.length > 1
+        ? decodedStepArray(args.map((arg) => this.parseAttributeValue(arg, depth + 1)), false)
+        : this.parseAttributeValue(innerValue, depth + 1);
+      return decodedStepArray([typeName, parsed], true);
     }
 
     // List/Array: (#123) or (#123, #456) or ()
@@ -219,9 +225,10 @@ export class EntityExtractor {
       }
 
       // Parse list items (comma-separated); an empty item is skipped.
-      return splitTopLevelItems(listContent)
+      const items = splitTopLevelItems(listContent)
         .filter((item) => item)
         .map((item) => this.parseAttributeValue(item, depth + 1));
+      return decodedStepArray(items, false);
     }
 
     // Reference: #123

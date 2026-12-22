@@ -86,11 +86,12 @@ it('keeps declared credits and release visible without treating licence text as 
 });
 
 function stubExtrude(inputJson: string): string {
-  const reqs = JSON.parse(inputJson) as Array<{ id: string; rings: Array<Array<[number, number]>>; height: { height_m: number; min_height_m?: number } }>;
+  const reqs = JSON.parse(inputJson) as Array<{ id: string; rings: Array<Array<[number, number]>>; height: { kind?: string; height_m: number; min_height_m?: number } }>;
   return JSON.stringify(reqs.map((req) => {
     const [x, y] = req.rings[0]![0]!;
     const h = req.height.height_m;
     const minH = req.height.min_height_m ?? 0;
+    const estimated = req.height.kind === 'estimated';
     return {
       id: req.id,
       origin: [x, y, 0],
@@ -98,8 +99,8 @@ function stubExtrude(inputJson: string): string {
       normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
       indices: [0, 1, 2],
       parts: [{ name: 'wall', first_index: 0, index_count: 3 }],
-      estimated: false,
-      height_provenance: 'source-attribute',
+      estimated,
+      height_provenance: estimated ? 'estimated' : 'source-attribute',
       height_m: h,
       min_height_m: minH,
     };
@@ -224,4 +225,452 @@ it('does not duplicate WKB or feature attributes per multipart part and bounds m
   expect(calls).toBeLessThanOrEqual(10); // O(log N) bisection instead of 17 linear retries
   expect(isolated.filter(r => 'refused' in r)).toHaveLength(1);
   expect('refused' in isolated[7]!).toBe(true);
+});
+
+describe('parent-child building part replacement fallback', () => {
+  function parentWithChildren(childSpecs: Array<{ id: string; height: number | null; lonOffset?: number }>): CityModelData {
+    const base = intermediate();
+    const makePoly = (lonOffset = 0) => [[[[8.0 + lonOffset, 47.0], [8.0005 + lonOffset, 47.0], [8.0005 + lonOffset, 47.0005], [8.0 + lonOffset, 47.0005], [8.0 + lonOffset, 47.0]]]];
+    const parent = {
+      ...structuredClone(base.features[0]!),
+      id: 'parent-bldg',
+      object_type: 'Building' as const,
+      parents: [],
+      children: childSpecs.map((spec) => spec.id),
+      attributes: { source_wkb_hex: '010300000000000000', source_height: 20, source_min_height: null, polygons: makePoly(0) },
+    };
+    const children = childSpecs.map((spec) => ({
+      ...structuredClone(base.features[0]!),
+      id: spec.id,
+      object_type: 'BuildingPart' as const,
+      parents: ['parent-bldg'],
+      children: [],
+      attributes: { source_wkb_hex: '010300000000000000', source_height: spec.height, source_min_height: null, polygons: makePoly(spec.lonOffset ?? 0) },
+    }));
+    return { ...base, features: [parent, ...children] };
+  }
+
+  function parentWithChild(childHeight: number | null): CityModelData {
+    return parentWithChildren([{ id: 'child-part', height: childHeight }]);
+  }
+
+  it('keeps parent extrusion in source-heights mode when a selected child lacks height', async () => {
+    const snap = await prepare(parentWithChild(null), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: stubExtrude,
+    });
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    expect(parent.mesh).not.toBeNull();
+    const fp = (parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+    expect(fp.height_provenance).toBe('source-attribute');
+  });
+
+  it('counts only final unsuppressed features in warnings for mixed siblings', async () => {
+    const snap = await prepare(
+      parentWithChildren([
+        { id: 'child-a', height: 14 },
+        { id: 'child-b', height: null },
+      ]),
+      source,
+      'EPSG:32632',
+      { mode: 'source-heights', extrude: stubExtrude },
+    );
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const childA = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'child-a')!;
+    expect(parent.mesh).not.toBeNull();
+    expect(childA.mesh).toBeNull();
+    const childAAttrs = (childA.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+    expect(childAAttrs.height_provenance).toBeUndefined();
+    expect(snap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+    const warningIssue = snap.layers[0]!.issues.find((issue) => issue.code === 'footprint-visualization-plane-only');
+    expect(warningIssue?.message).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Also verify estimated and seated counts exclude suppressed children in estimated + grounded mode.
+    const groundedSnap = await prepare(
+      parentWithChildren([
+        { id: 'child-estimated', height: null, lonOffset: 0 },
+        { id: 'child-missing-ground', height: 12, lonOffset: 0.01 },
+      ]),
+      source,
+      'EPSG:32632',
+      {
+        mode: 'estimated',
+        sampleGroundElevation: (x) => (x < 424_400 ? 410 : null),
+        extrude: stubExtrude,
+      },
+    );
+    const groundedParent = groundedSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const suppressedEstChild = groundedSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'child-estimated')!;
+    expect(groundedParent.mesh).not.toBeNull();
+    expect(suppressedEstChild.mesh).toBeNull();
+    expect(groundedSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated, 1 seated on sampled terrain)');
+    const groundedWarning = groundedSnap.layers[0]!.issues.find((issue) => issue.code === 'footprint-visualization-plane-only');
+    expect(groundedWarning?.message).toContain('(1 extruded, 0 visibly estimated, 1 seated on sampled terrain)');
+  });
+
+  it('suppresses parent mesh only when all selected child parts extrude cleanly', async () => {
+    const snap = await prepare(parentWithChild(14), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: stubExtrude,
+    });
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const child = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'child-part')!;
+    expect(parent.mesh).toBeNull();
+    expect(child.mesh).not.toBeNull();
+  });
+
+  it('falls back to extruding the parent when child extrusion is refused by the massing engine', async () => {
+    const snap = await prepare(parentWithChild(14), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"child-part"')) throw new Error('degenerate child ring');
+        return stubExtrude(json);
+      },
+    });
+    const parent = snap.layers[0]!.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    expect(parent.mesh).not.toBeNull();
+    const fp = (parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes;
+    expect(fp.height_provenance).toBe('source-attribute');
+  });
+
+  it('recovers parent and preserves refusal diagnostics when all children in a multi-child batch are refused', async () => {
+    const model = parentWithChildren([
+      { id: 'child-a', height: 14 },
+      { id: 'child-b', height: 12 },
+    ]);
+    const snap = await prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"child-a"')) throw new Error('degenerate child-a ring');
+        if (json.includes('"id":"child-b"')) throw new Error('degenerate child-b ring');
+        return stubExtrude(json);
+      },
+    });
+    const layer = snap.layers[0]!;
+    const parent = layer.features.find((f) => f.sourceObjectId === 'parent-bldg')!;
+    const childA = layer.features.find((f) => f.sourceObjectId === 'child-a')!;
+    const childB = layer.features.find((f) => f.sourceObjectId === 'child-b')!;
+    expect(parent.mesh).not.toBeNull();
+    expect((parent.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.height_provenance).toBe('source-attribute');
+    expect((childA.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.refused_massing_parts).toBe(1);
+    expect((childB.attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.refused_massing_parts).toBe(1);
+    const refusalIssues = layer.issues.filter((issue) => issue.code === 'footprint-massing-refused');
+    expect(refusalIssues.map((issue) => issue.message).join('\n')).toContain('degenerate child-a ring');
+    expect(refusalIssues.map((issue) => issue.message).join('\n')).toContain('degenerate child-b ring');
+    expect(snap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // When both all children and the fallback parent are refused, propagate the engine refusal.
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: () => { throw new Error('massing kernel unavailable'); },
+    })).rejects.toThrow(/massing kernel unavailable/);
+  });
+
+  it('propagates hard format, budget, runtime, and merge errors without discarding them via parent fallback', async () => {
+    const model = parentWithChildren([
+      { id: 'child-a', height: 14 },
+      { id: 'child-b', height: 12 },
+    ]);
+
+    // 1. SiteContextFormatError (e.g., serialization budget or protocol mismatch) must propagate without bisection or fallback.
+    let parentCalled = false;
+    let calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        throw new context.SiteContextFormatError('Footprint massing request exceeds serialization budget (16777216 bytes)');
+      },
+    })).rejects.toThrow(/serialization budget/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 2. Mismatched response count (SiteContextFormatError from extrudeBatch) must propagate without bisection or fallback.
+    parentCalled = false;
+    calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        return '[]';
+      },
+    })).rejects.toThrow(/different number of buildings/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 3. Invalid JSON response must propagate as a hard format error without bisection or fallback.
+    parentCalled = false;
+    calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        return '{not-valid-json';
+      },
+    })).rejects.toThrow(/invalid JSON/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 4. Runtime hard error (TypeError) must propagate without bisection or falling back to parent.
+    parentCalled = false;
+    calls = 0;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        calls++;
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        throw new TypeError('detached wasm memory');
+      },
+    })).rejects.toThrow(/detached wasm memory/i);
+    expect(parentCalled).toBe(false);
+    expect(calls).toBe(1);
+
+    // 5. Merge error during mergeExtrudedParts must propagate without falling back to parent.
+    parentCalled = false;
+    await expect(prepare(model, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"parent-bldg"')) { parentCalled = true; return stubExtrude(json); }
+        return JSON.stringify([
+          { id: 'child-a', origin: null, positions: [], normals: [], indices: [], estimated: false, height_provenance: 'source-attribute', height_m: 14, min_height_m: 0 },
+          { id: 'child-b', origin: null, positions: [], normals: [], indices: [], estimated: false, height_provenance: 'source-attribute', height_m: 12, min_height_m: 0 },
+        ]);
+      },
+    })).rejects.toThrow(TypeError);
+    expect(parentCalled).toBe(false);
+  });
+
+  function featureNode(
+    id: string,
+    objectType: 'Building' | 'BuildingPart',
+    height: number | null,
+    parents: string[],
+    children: string[],
+  ): CityModelData['features'][number] {
+    const base = intermediate();
+    const poly = [[[[8.0, 47.0], [8.0005, 47.0], [8.0005, 47.0005], [8.0, 47.0005], [8.0, 47.0]]]];
+    return {
+      ...structuredClone(base.features[0]!),
+      id,
+      object_type: objectType,
+      parents,
+      children,
+      attributes: { source_wkb_hex: '010300000000000000', source_height: height, source_min_height: null, polygons: poly },
+    };
+  }
+
+  it('resolves multi-level building/part/subpart replacement bottom-up regardless of feature order', async () => {
+    const base = intermediate();
+    const p = featureNode('bldg-p', 'Building', 20, [], ['part-c']);
+    const c = featureNode('part-c', 'BuildingPart', 14, ['bldg-p'], ['subpart-g']);
+    const g = featureNode('subpart-g', 'BuildingPart', 10, ['part-c'], []);
+
+    // All three succeed: only the leaf subpart G is visible regardless of input ordering.
+    for (const ordered of [[p, c, g], [g, c, p], [c, p, g]]) {
+      const snap = await prepare({ ...base, features: structuredClone(ordered) }, source, 'EPSG:32632', {
+        mode: 'source-heights',
+        extrude: stubExtrude,
+      });
+      const feat = (id: string) => snap.layers[0]!.features.find((f) => f.sourceObjectId === id)!;
+      expect(feat('bldg-p').mesh).toBeNull();
+      expect(feat('part-c').mesh).toBeNull();
+      expect(feat('subpart-g').mesh).not.toBeNull();
+      expect(snap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+    }
+
+    // Leaf G refused -> middle part C falls back and suppresses building P.
+    const midFallback = await prepare({ ...base, features: structuredClone([p, c, g]) }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"subpart-g"')) throw new Error('degenerate subpart-g');
+        return stubExtrude(json);
+      },
+    });
+    expect(midFallback.layers[0]!.features.find((f) => f.sourceObjectId === 'bldg-p')!.mesh).toBeNull();
+    expect(midFallback.layers[0]!.features.find((f) => f.sourceObjectId === 'part-c')!.mesh).not.toBeNull();
+    expect(midFallback.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Both G and C refused -> top building P falls back cleanly with both diagnostics preserved.
+    const topFallback = await prepare({ ...base, features: structuredClone([p, c, g]) }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"subpart-g"')) throw new Error('degenerate subpart-g');
+        if (json.includes('"id":"part-c"')) throw new Error('degenerate part-c');
+        return stubExtrude(json);
+      },
+    });
+    expect(topFallback.layers[0]!.features.find((f) => f.sourceObjectId === 'bldg-p')!.mesh).not.toBeNull();
+    expect(topFallback.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+    const topRefusals = topFallback.layers[0]!.issues.filter((i) => i.code === 'footprint-massing-refused').map((i) => i.message).join('\n');
+    expect(topRefusals).toContain('degenerate subpart-g');
+    expect(topRefusals).toContain('degenerate part-c');
+
+    // Partial multi-level failure: G1 succeeds, G2 & C2 refused -> P falls back and suppresses grandchild G1.
+    const branchModel: CityModelData = {
+      ...base,
+      features: [
+        featureNode('bldg-p', 'Building', 20, [], ['part-c1', 'part-c2']),
+        featureNode('part-c1', 'BuildingPart', 14, ['bldg-p'], ['sub-g1']),
+        featureNode('sub-g1', 'BuildingPart', 10, ['part-c1'], []),
+        featureNode('part-c2', 'BuildingPart', 12, ['bldg-p'], ['sub-g2']),
+        featureNode('sub-g2', 'BuildingPart', 8, ['part-c2'], []),
+      ],
+    };
+    const partialFallback = await prepare(branchModel, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"sub-g2"')) throw new Error('degenerate sub-g2');
+        if (json.includes('"id":"part-c2"')) throw new Error('degenerate part-c2');
+        return stubExtrude(json);
+      },
+    });
+    const byId = (id: string) => partialFallback.layers[0]!.features.find((f) => f.sourceObjectId === id)!;
+    expect(byId('bldg-p').mesh).not.toBeNull();
+    expect(byId('part-c1').mesh).toBeNull();
+    expect(byId('sub-g1').mesh).toBeNull();
+    expect(partialFallback.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+  });
+
+  it('handles cyclic and deep hierarchies with bounded traversal', async () => {
+    const base = intermediate();
+    // Cyclic parents+children terminate without hanging and are refused by hierarchy validation.
+    await expect(prepare({
+      ...base,
+      features: [
+        featureNode('cyc-a', 'Building', 20, ['cyc-b'], ['cyc-b']),
+        featureNode('cyc-b', 'BuildingPart', 15, ['cyc-a'], ['cyc-a']),
+      ],
+    }, source, 'EPSG:32632', { mode: 'source-heights', extrude: stubExtrude })).rejects.toThrow(/cycle/i);
+
+    // Cyclic children links with acyclic parents terminate cleanly without deadlocking extrusion.
+    const cyclicChildrenSnap = await prepare({
+      ...base,
+      features: [
+        featureNode('cyc-a', 'Building', 20, [], ['cyc-b']),
+        featureNode('cyc-b', 'BuildingPart', 15, [], ['cyc-a']),
+      ],
+    }, source, 'EPSG:32632', { mode: 'source-heights', extrude: stubExtrude });
+    expect(cyclicChildrenSnap.layers[0]!.features.every((f) => f.mesh !== null)).toBe(true);
+
+    // 64-level chain resolves iteratively in O(V + E) with only the leaf rendered.
+    const depth = 64;
+    const chain = Array.from({ length: depth }, (_, i) => featureNode(
+      `n-${i}`,
+      i === 0 ? 'Building' : 'BuildingPart',
+      10 + i,
+      i === 0 ? [] : [`n-${i - 1}`],
+      i === depth - 1 ? [] : [`n-${i + 1}`],
+    ));
+    const deepSnap = await prepare({ ...base, features: chain }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: stubExtrude,
+    });
+    for (let i = 0; i < depth - 1; i++) {
+      expect(deepSnap.layers[0]!.features.find((f) => f.sourceObjectId === `n-${i}`)!.mesh).toBeNull();
+    }
+    expect(deepSnap.layers[0]!.features.find((f) => f.sourceObjectId === `n-${depth - 1}`)!.mesh).not.toBeNull();
+    expect(deepSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Deep refused chain (512 levels where every descendant is refused and only the root succeeds):
+    // incremental parent propagation keeps cumulative work O(V + E) across all 512 waves.
+    const refusedDepth = 512;
+    const refusedChain = Array.from({ length: refusedDepth }, (_, i) => featureNode(
+      `r-${i}`,
+      i === 0 ? 'Building' : 'BuildingPart',
+      10 + i,
+      i === 0 ? [] : [`r-${i - 1}`],
+      i === refusedDepth - 1 ? [] : [`r-${i + 1}`],
+    ));
+    let refusedCalls = 0;
+    const refusedChainSnap = await prepare({ ...base, features: refusedChain }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        refusedCalls++;
+        if (!json.includes('"id":"r-0"')) throw new Error('degenerate descendant');
+        return stubExtrude(json);
+      },
+    });
+    expect(refusedCalls).toBe(refusedDepth);
+    expect(refusedChainSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'r-0')!.mesh).not.toBeNull();
+    expect(refusedChainSnap.layers[0]!.issues.filter((i) => i.code === 'footprint-massing-refused')).toHaveLength(refusedDepth - 1);
+    expect(refusedChainSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Deep all-refused chain alongside an unrelated building U: U survives with every chain
+    // refusal diagnostic preserved and strictly linear extrude calls (no quadratic rescans).
+    const allRefusedWithU = [featureNode('unrelated-u', 'Building', 18, [], []), ...structuredClone(refusedChain)];
+    let withUCalls = 0;
+    const withUSnap = await prepare({ ...base, features: allRefusedWithU }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        withUCalls++;
+        if (json.includes('"id":"r-')) throw new Error('degenerate chain node');
+        return stubExtrude(json);
+      },
+    });
+    expect(withUCalls).toBe(refusedDepth + 2); // primary batch + 2 bisection calls on [unrelated-u, r-511] + 511 fallback waves
+    expect(withUSnap.layers[0]!.features.find((f) => f.sourceObjectId === 'unrelated-u')!.mesh).not.toBeNull();
+    expect(withUSnap.layers[0]!.issues.filter((i) => i.code === 'footprint-massing-refused')).toHaveLength(refusedDepth);
+    expect(withUSnap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Deep all-refused chain with no other succeeding feature propagates the refusal error.
+    await expect(prepare({ ...base, features: structuredClone(refusedChain.slice(0, 64)) }, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: () => { throw new Error('all chain nodes refused'); },
+    })).rejects.toThrow(/all chain nodes refused/);
+  });
+
+  it('preserves unrelated extruded buildings when all fallback parents are refused while still propagating all-failed and hard errors', async () => {
+    const base = intermediate();
+    const withUnrelated: CityModelData = {
+      ...base,
+      features: [
+        featureNode('unrelated-u', 'Building', 18, [], []),
+        featureNode('parent-p', 'Building', 20, [], ['child-p']),
+        featureNode('child-p', 'BuildingPart', 14, ['parent-p'], []),
+        featureNode('parent-q', 'Building', 22, [], ['child-q']),
+        featureNode('child-q', 'BuildingPart', 12, ['parent-q'], []),
+      ],
+    };
+
+    // Unrelated U succeeds; children and fallback parents of P and Q are all refused.
+    const snap = await prepare(structuredClone(withUnrelated), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        for (const bad of ['child-p', 'child-q', 'parent-p', 'parent-q']) {
+          if (json.includes(`"id":"${bad}"`)) throw new Error(`refused ${bad}`);
+        }
+        return stubExtrude(json);
+      },
+    });
+    const layer = snap.layers[0]!;
+    const feat = (id: string) => layer.features.find((f) => f.sourceObjectId === id)!;
+    expect(feat('unrelated-u').mesh).not.toBeNull();
+    expect((feat('unrelated-u').attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.height_provenance).toBe('source-attribute');
+    for (const bad of ['child-p', 'child-q', 'parent-p', 'parent-q']) {
+      expect((feat(bad).attributes as { FootprintPreview: { Attributes: Record<string, unknown> } }).FootprintPreview.Attributes.refused_massing_parts).toBe(1);
+    }
+    const refusalText = layer.issues.filter((i) => i.code === 'footprint-massing-refused').map((i) => i.message).join('\n');
+    for (const bad of ['child-p', 'child-q', 'parent-p', 'parent-q']) expect(refusalText).toContain(`refused ${bad}`);
+    expect(snap.originHeight?.reason).toContain('(1 extruded, 0 visibly estimated)');
+
+    // Without unrelated U, when all children and both fallback parents are refused, propagate the refusal.
+    const allFailed: CityModelData = { ...base, features: structuredClone(withUnrelated.features.slice(1)) };
+    await expect(prepare(allFailed, source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: () => { throw new Error('massing kernel refused all'); },
+    })).rejects.toThrow(/massing kernel refused all/);
+
+    // Hard errors during the fallback batch must still propagate immediately even when U succeeded.
+    await expect(prepare(structuredClone(withUnrelated), source, 'EPSG:32632', {
+      mode: 'source-heights',
+      extrude: (json) => {
+        if (json.includes('"id":"child-p"') || json.includes('"id":"child-q"')) throw new Error('refused child');
+        if (json.includes('"id":"parent-p"') || json.includes('"id":"parent-q"')) return '{not-valid-json';
+        return stubExtrude(json);
+      },
+    })).rejects.toThrow(/invalid JSON/i);
+  });
 });

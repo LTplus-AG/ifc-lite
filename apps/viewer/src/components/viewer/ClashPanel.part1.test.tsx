@@ -9,7 +9,7 @@ import { act } from 'react';
 import type { Clash, ClashResult } from '@ifc-lite/clash';
 import { clashReviewKey } from '@ifc-lite/clash';
 import { useViewerStore } from '@/store';
-import { cleanup, click, render } from '@/test/render.js';
+import { cleanup, click, press, render } from '@/test/render.js';
 import { ClashPanel } from './ClashPanel.js';
 
 Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { get: () => 800, configurable: true });
@@ -84,6 +84,32 @@ describe('ClashPanel Part 1 extracted UI sections', () => {
 
     click(hideTouchingInput);
     assert.equal(useViewerStore.getState().clashHideTouching, true);
+  });
+
+  it('toggles Hide touching with Space, once per press', () => {
+    const res = makeResult([makeClash('c-hard', -0.05), makeClash('c-touch', 0)]);
+    useViewerStore.setState({
+      clashResult: res,
+      clashRawResult: res,
+      clashListOnly: false,
+      clashOpenSection: 'filters',
+      clashHideTouching: false,
+    });
+    const root = render(<ClashPanel />);
+    const box = () => [...root.querySelectorAll('label')]
+      .find((label) => /Hide touching/i.test(label.textContent ?? ''))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const first = box();
+    assert.ok(first, 'expected Hide touching checkbox');
+
+    press(first, ' ');
+    assert.equal(useViewerStore.getState().clashHideTouching, true);
+    assert.equal(box()?.checked, true);
+    press(box()!, ' ', { repeat: true });
+    assert.equal(useViewerStore.getState().clashHideTouching, true, 'a held key does not flip it back');
+    press(box()!, ' ');
+    assert.equal(useViewerStore.getState().clashHideTouching, false);
+    assert.equal(box()?.checked, false);
   });
 
   it('expands a clash pair row to render element sides, exclusions, and review controls', () => {

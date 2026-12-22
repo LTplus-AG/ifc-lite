@@ -39,7 +39,8 @@ export function buildHelp(version: string): string {
     diagnose-geometry <file.ifc> [--json]        CSG / opening diagnostics (failures, classification)
                       [--product ID|GUID] [--type T]  Filter worst-hosts detail to one product/type
     extract-entities <file.ifc> --out F          Isolate entities into a small, viewable standalone IFC
-                      [--product ID|GUID] [--storey S] [--detect] [--view]  by GUID/type/storey or auto-triage
+                      [--product ID|GUID] [--type T] [--storey S] [--detect] [--view]  by GUID/type/storey or auto-triage
+                      Preserves attached materials, property sets, types, documents and approvals (not redaction; use anonymize)
     anonymize <file.ifc> --out F                 Export selected objects + context as an anonymized IFC
                       [--id N,...] [--guid G,...] [--type T] [--storey S]
                       [--keep-psets] [--keep-names] [--keep-other-names] [--keep-currency]
@@ -320,7 +321,7 @@ export function buildCommandHelp(version: string, command: string): string | nul
       '    One row per entity, plan footprint as WKB; EPSG CRS when IfcMapConversion resolves',
       '', '  Experimental:',
       '    --kernel exact|retained       Geometry kernel (default: exact)',
-      '    --retained-engine DIR        Staged engine; or IFCLITE_RETAINED_ENGINE (Node >=20.6)',
+      '    --retained-engine DIR        Staged engine; or IFCLITE_RETAINED_ENGINE (engine minimum 20.6, CLI requires Node >=22)',
       '    --retained-report FILE       Deterministic JSON coverage and refusals',
       '    Retained requires --format obj; fully presented products are final.',
       '    Otherwise shape-only, marked PresentationObligationsUnmet.',

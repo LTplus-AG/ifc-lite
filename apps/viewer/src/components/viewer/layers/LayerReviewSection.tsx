@@ -163,6 +163,7 @@ function CandidateReview({
 
   useEffect(() => {
     void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the newest ticket is wanted here: bumping it drops every request still in flight
     return () => { refreshTicket.current++; };
   }, [refresh]);
 

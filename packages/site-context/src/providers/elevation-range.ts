@@ -45,20 +45,33 @@ export function elevationRangeClient(
       if (usage.requests >= budget.maxRequests || length > budget.maxBytes - usage.reservedBytes) throw new ElevationReadError('budget-exceeded', 'Elevation range request/byte budget exceeded');
       usage.requests += 1; usage.reservedBytes += length;
       let requestUrl = url;
-      if (transport) {
+      const service = transport?.kind === 'service';
+      if (transport?.kind === 'signed') requestUrl = `${url}?${transport.token}`;
+      if (transport?.kind === 'service') {
         // A service selection is explicit; never accept an endpoint from raster metadata.
         const endpoint = elevationServiceEndpoint(transport.endpoint);
         if (length > 2 * 1024 * 1024) throw new ElevationReadError('budget-exceeded', 'Elevation service range cap exceeded');
         requestUrl = `${endpoint}/${encodeURIComponent(source.id)}?start=${start}&end=${end}`;
       }
-      const response = await fetchImpl(requestUrl, { credentials: 'omit', headers: transport ? {} : { Range: `bytes=${start}-${end}`, 'If-Match': source.etag }, signal: options.signal ?? signal, redirect: 'error' });
+      const response = await fetchImpl(requestUrl, {
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        headers: service ? {} : { Range: `bytes=${start}-${end}`, 'If-Match': source.etag },
+        signal: options.signal ?? signal,
+        redirect: 'error',
+      });
       const fail = async (code: ElevationGapCode, message: string): Promise<never> => {
         await response.body?.cancel(); throw new ElevationReadError(code, message);
       };
       if (response.status === 412) return await fail('source-changed', 'Pinned elevation object ETag changed or is unavailable');
-      if (transport && response.status !== 206) return await fail('source-unavailable', `Elevation service unavailable (HTTP ${response.status}); check opt-in relay and access policy`);
+      if (service && response.status !== 206) return await fail('source-unavailable', `Elevation service unavailable (HTTP ${response.status}); check opt-in relay and access policy`);
       if (response.headers.get('etag') !== source.etag) return await fail('source-changed', 'Pinned elevation object ETag changed or is unavailable');
-      if (response.status !== 206 || response.headers.get('content-range') !== `bytes ${start}-${end}/${source.byteLength}`) return await fail('range-unavailable', 'Source did not return the exact pinned byte range');
+      // Azure does not expose Content-Range to browsers. The pinned ETag (also sent as
+      // If-Match), the 206 status and the exact length below still identify the range.
+      const contentRange = response.headers.get('content-range');
+      if (response.status !== 206 || (contentRange !== `bytes ${start}-${end}/${source.byteLength}` && !(transport?.kind === 'signed' && contentRange === null))) {
+        return await fail('range-unavailable', 'Source did not return the exact pinned byte range');
+      }
       if (Number(response.headers.get('content-length')) !== length || !response.body) return await fail('range-unavailable', 'Source range length is missing or inconsistent');
       const reader = response.body.getReader();
       const bytes = new Uint8Array(length); let offset = 0;

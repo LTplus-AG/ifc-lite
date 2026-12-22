@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { encodeIfcgGeoidGrid } from '@ifc-lite/geo';
 import {
@@ -11,12 +10,12 @@ import {
   certifySiteControlPoints,
   evaluateSiteGeoidGrid,
 } from '../src/index.js';
+import { skipWithoutContextWasm } from '../../tiles3d/test/context-wasm.js';
 
-const hasContextWasm = existsSync(new URL('../../tiles3d/dist/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url))
-  || existsSync(new URL('../../tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm', import.meta.url));
+const skip = skipWithoutContextWasm();
 
 describe('site-context intelligence engines (Rust/WASM)', () => {
-  it.skipIf(!hasContextWasm)('combines @ifc-lite/solar ephemeris sun steps with Rust WASM ray-triangle shadow occlusion', async () => {
+  it.skipIf(skip)('combines @ifc-lite/solar ephemeris sun steps with Rust WASM ray-triangle shadow occlusion', async () => {
     // Summer solstice in Zurich (47.3769 N, 8.5417 E)
     const steps = buildSunVectorStepsForDay(new Date('2026-06-21T12:00:00Z'), 47.3769, 8.5417, 60);
     expect(steps.length).toBeGreaterThan(10);
@@ -74,22 +73,22 @@ describe('site-context intelligence engines (Rust/WASM)', () => {
     expect(() => buildSunVectorStepsForDay(solstice, 47.37, 8.54, 0.000001)).toThrow(RangeError);
     expect(() => buildSunVectorStepsForDay(solstice, 47.37, 8.54, 0.5)).toThrow(RangeError);
     expect(buildSunVectorStepsForDay(solstice, 78, 15, 1)).toHaveLength(1440);
+  });
 
-    if (hasContextWasm) {
-      const result = await analyzeSiteSolarShadows({
-        meshes: [],
-        samples: [{
-          id: 'roof-point',
-          owner_id: 'polar-building',
-          owner_role: 'neighbor',
-          position: [0, 0, 10],
-          normal: [0, 0, 1],
-        }],
-        sun_steps: halfHour,
-      });
-      expect(result.total_sun_steps).toBe(48);
-      expect(result.total_possible_hours).toBeCloseTo(24.0, 6);
-    }
+  it.skipIf(skip)('reports 24.0 possible hours for a polar day in Rust WASM (#13897)', async () => {
+    const result = await analyzeSiteSolarShadows({
+      meshes: [],
+      samples: [{
+        id: 'roof-point',
+        owner_id: 'polar-building',
+        owner_role: 'neighbor',
+        position: [0, 0, 10],
+        normal: [0, 0, 1],
+      }],
+      sun_steps: buildSunVectorStepsForDay(new Date('2026-06-21T00:00:00Z'), 78, 15, 30),
+    });
+    expect(result.total_sun_steps).toBe(48);
+    expect(result.total_possible_hours).toBeCloseTo(24.0, 6);
   });
 
   it('refuses mismatched IFCG geoid grid SHA-256 digest pin before evaluation', async () => {
@@ -118,7 +117,7 @@ describe('site-context intelligence engines (Rust/WASM)', () => {
     await expect(evaluateSiteGeoidGrid(oversizedGrid, [], '0'.repeat(64))).rejects.toThrow(RangeError);
   });
 
-  it.skipIf(!hasContextWasm)('evaluates IFCG binary geoid grid byte-identically in Rust WASM and emits deterministic control receipts', async () => {
+  it.skipIf(skip)('evaluates IFCG binary geoid grid byte-identically in Rust WASM and emits deterministic control receipts', async () => {
     const { bytes, sha256 } = await encodeIfcgGeoidGrid(
       {
         grid_id: 'chgeo2004-test',

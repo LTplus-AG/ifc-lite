@@ -12,8 +12,10 @@ fn issue_7292_tilted_front_cannot_make_an_interior_patch_a_near_shared_face() {
     let other = [[1825.0, 109.99946594238281, 2715.0], [1825.0, 110.0, 80.0], [1915.0, 110.0, 80.0]];
     let c = [1855.0, 110.0, 609.4444444444445];
     let band = NearBand::from_tris(&[other]);
-    assert!(near_on_surface_tri(c, &other, &band).is_some(), "centroid alone admits this real interior patch");
-    assert!(near_shared_surface_tri(c, &own, own.map(e).each_ref(), &other, &band).is_none(), "the far vertex exceeds the same existing band");
+    let n = near_on_surface_tri(c, &other, &band).expect("centroid alone admits this real interior patch");
+    assert!(!whole_cell_band(&own, &other, n, &band), "the far vertex exceeds the same existing band");
+    let normal = cross3(sub_f64(own[1], own[0]), sub_f64(own[2], own[0]));
+    assert!(near_shared_patch(c, normal, &own, own.map(e).each_ref(), &[other], 0, &band, &OnceCell::new()).is_none());
     let exact = [[0.0, 110.0, 0.0], [3750.0, 110.0, 0.0], [0.0, 110.0, 3250.0]];
     assert!(on_surface_normal(c, [0.0, 1.0, 0.0], &[exact]).is_some(), "exact coincidence retains its established path");
 }
@@ -24,7 +26,11 @@ fn issue_7292_whole_flush_triangle_retains_near_shared_face_admission() {
     let other = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]];
     let own = [[1.0, 1.0, gap], [2.0, 1.0, gap], [1.0, 2.0, gap]];
     let c = [4.0 / 3.0, 4.0 / 3.0, gap];
-    assert!(near_shared_surface_tri(c, &own, own.map(e).each_ref(), &other, &NearBand::from_tris(&[other])).is_some());
+    let band = NearBand::from_tris(&[other]);
+    let adjacent = OnceCell::new();
+    let normal = cross3(sub_f64(own[1], own[0]), sub_f64(own[2], own[0]));
+    assert!(near_shared_patch(c, normal, &own, own.map(e).each_ref(), &[other], 0, &band, &adjacent).is_some());
+    assert!(adjacent.get().is_none(), "one covering face needs no adjacency index (#14203)");
 }
 
 #[test]

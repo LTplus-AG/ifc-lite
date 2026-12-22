@@ -296,7 +296,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     } finally {
       setIsExporting(false);
     }
-  }, [surface, statusReset, flashStatus, t]);
+  }, [surface, statusReset, flashStatus, setGroups, t]);
 
   const handleConfirm = useCallback(() => {
     // Re-derive fresh, synchronously, at click time — comparing against
@@ -322,7 +322,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
 
     setReviewOpen(false);
     void handleExport(freshGroups);
-  }, [groups, handleExport]);
+  }, [groups, handleExport, setGroups]);
 
   const review = (
     <ExportChangesReviewDialog

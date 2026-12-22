@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/components/viewer/properties/GeodeticTrustBadge.tsx
++++ b/apps/viewer/src/components/viewer/properties/GeodeticTrustBadge.tsx
+@@ -70,7 +70,7 @@
+     <div
+       className={`mx-3 my-2 rounded border px-2.5 py-1.5 space-y-0.5 ${style.box}`}
+       data-testid="geodetic-trust-badge"
+-      data-trust-tier="survey-verified"
++      data-trust-tier={assessment.tier}
+     >
+       <div className="flex items-center gap-1.5 text-xs font-medium">
+         <Icon className="h-3.5 w-3.5 shrink-0" />

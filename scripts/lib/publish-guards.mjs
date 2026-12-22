@@ -26,7 +26,16 @@
  *     Newly introduced or un-privatized public packages (and newly added
  *     trusted-publisher entries) are checked against registry.npmjs.org so an
  *     unbootstrapped package fails pre-merge instead of freezing the release.
+ *
+ * (d) PUBLISH CONFIG (#13830). The stable release packs every package and
+ *     verifyManifest (scripts/release-param-runtime.mjs) refuses an archive
+ *     whose `publishConfig` is not exactly `{ "access": "public" }`. npm itself
+ *     refuses a publish with provenance whose `repository` is not the one the
+ *     provenance names. Either one, missing in one package, stops the release
+ *     after merge.
  */
+
+import { isDeepStrictEqual } from 'node:util';
 
 /** The dependency fields pnpm rewrites `catalog:` in when it packs. */
 export const DEP_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
@@ -186,6 +195,31 @@ export function findMissingTrustedPublishers(manifests, listed, listFile = 'scri
   }
   const stale = listed.filter((n) => !publicNames.has(n));
   return { problems, stale };
+}
+
+const REPOSITORY = 'https://github.com/LTplus-AG/ifc-lite';
+
+/** Guard (d). A problem per public package whose `publishConfig` or `repository` would stop the stable release. */
+export function findBadPublishConfigs(manifests) {
+  const problems = [];
+  for (const { path, json } of manifests) {
+    if (!json || json.private || !json.name) continue;
+    if (!isDeepStrictEqual(json.publishConfig, { access: 'public' })) {
+      problems.push(
+        `${path}: ${json.name} needs "publishConfig": { "access": "public" } and nothing else in it, ` +
+          `but has ${JSON.stringify(json.publishConfig) ?? 'none'}. The stable release refuses the packed archive otherwise.`,
+      );
+    }
+    const { url, directory } = json.repository ?? {};
+    const ownDirectory = path.replaceAll('\\', '/').replace(/\/package\.json$/, '');
+    if (url?.replace(/\.git$/, '') !== REPOSITORY || (directory !== undefined && directory !== ownDirectory)) {
+      problems.push(
+        `${path}: ${json.name} needs "repository": { "type": "git", "url": "${REPOSITORY}.git", "directory": "${ownDirectory}" }, ` +
+          `but has ${JSON.stringify(json.repository) ?? 'none'}. npm refuses a publish with provenance otherwise.`,
+      );
+    }
+  }
+  return problems;
 }
 
 /**

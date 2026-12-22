@@ -249,7 +249,7 @@ finalizePrepassStylesFromSource(
   colourMapSpans: Uint32Array, materialDefSpans: Uint32Array,
   relMaterialSpans: Uint32Array, voidSpans: Uint32Array,
   fillsSpans: Uint32Array, aggregateSpans: Uint32Array,
-  planeAngleToRadians: number,
+  planeAngleToRadians: number, definesByTypeSpans?: Uint32Array,
 ): any;
 ```
 
@@ -306,6 +306,8 @@ The `isolated` / `included` isolation filters on `exportObj`, `exportGlb`,
 `Uint32Array` means "isolation is active and currently matches nothing" and
 exports nothing: a `NO_RENDER_GEOMETRY` refusal for the mesh exporters, an empty `@graph`, a header-only STEP file.
 Collapsing the two exports the whole model to a caller who asked for a subset.
+
+`exportStep` and `exportMerged` also fail closed on `schema`: an empty string preserves the source file's exact `FILE_SCHEMA` token (or the first model's for `exportMerged`), while a non-empty string must name a supported STEP target schema (`IFC2X3`, `IFC4`, `IFC4X3`, `IFC5`, or standard `_ADD`/`_TC`/`_RC` revisions such as `IFC4X3_ADD2`, plus `IFC4X1`/`IFC4X2`); unsupported targets throw (`exportStep:` / `exportMerged:`) before producing any output.
 
 `exportStep` also fails closed on `mutationsJson`: an empty string means "no mutations" and exports cleanly, but a non-empty string that fails to parse throws (message prefixed `exportStep:`) instead of silently exporting the model with none of the caller's edits applied.
 
@@ -1805,7 +1807,11 @@ requires. Explicit close-path and close-and-stroke operators use the same path.
 An absent, malformed or unsupported effective version reports the closed stroke
 as a `dashVersion` omission. A PDF 1.x dash that covers the entire closed
 perimeter reports `dashTopology` until coincident independent caps can be
-decomposed without weakening the topology qualifier.
+decomposed without weakening the topology qualifier. Under either version, a
+capped run that wraps the perimeter and returns to its start within coordinate
+rounding reports `dashTopology`, as does a degenerate closed subpath under round
+caps. Preparation skips seam checks outside the conversion clip and returns
+an error if it cannot complete the selected checks within the page allowance.
 Combined fill and
 dashed-stroke paints still pass the same region-composition qualifier; a page
 with multiple dash-run crossings that it cannot prove refuses atomically. Round arcs

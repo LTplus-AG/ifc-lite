@@ -4,7 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Guard: the rhino3dm runtime (75 KB of JS plus a 2.67 MB wasm) and the Rhino
+ * Guard: the rhino3dm runtime and the Rhino
  * scene builder wasm (`@ifc-lite/wasm/rhino`) load only when someone exports
  * or opens a .3dm, never at viewer startup (spec:
  * docs/architecture/rhino-3dm-export.md, "Performance and limits", and
@@ -27,7 +27,7 @@ import { checkLazyOnly, readIndexHtml } from './startup-chunks.mjs';
 /** Strings only rhino3dm code carries: the emscripten loader's wasm name and
  *  the adapter's embind calls. Not `@ifc-lite/rhino3dm`, which the startup
  *  bundle's package-version list names as plain data. */
-export const RHINO3DM_SIGNATURES = ['rhino3dm.wasm', 'File3dmWriteOptions', 'toByteArrayOptions'];
+export const RHINO3DM_SIGNATURES = ['rhino3dm.wasm', 'File3dmWriteOptions', 'InstanceReferenceGeometry'];
 
 /** Strings only the `@ifc-lite/wasm/rhino` glue carries: its wasm asset name
  *  and a wasm-bindgen export of its scene handle. */

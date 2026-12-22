@@ -1,0 +1,11 @@
+--- a/apps/server/src/context/durable.rs
++++ b/apps/server/src/context/durable.rs
+@@ -125,7 +125,7 @@
+     // lock, so no reader can observe half an evicted catalog. Cache eviction
+     // never removes a frozen/materialized package outside this namespace.
+     for (_, path, files, bytes) in retained {
+-        if true { break; }
++        if count < 32 && remaining <= DISK_CAP.saturating_sub(required) { break; }
+         let key = path.file_name().and_then(|n|n.to_str()).ok_or("invalid cache entry name")?;
+         let catalog = load_entry(root, key)?.ok_or("cache eviction entry disappeared")?;
+         if files.len() != catalog.artifacts.len() + 1 || files.iter().any(|file| {

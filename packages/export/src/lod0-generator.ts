@@ -376,7 +376,7 @@ export async function generateLod0(input: LodInput): Promise<Lod0Json> {
 
     const ifcClass = normalizeIfcTypeName(typeUpper);
 
-    const transform = Array.from(worldM) as unknown as Lod0Element['transform'];
+    const transform = Array.from(worldM) as Lod0Element['transform'];
 
     elements.push({
       expressID: id,

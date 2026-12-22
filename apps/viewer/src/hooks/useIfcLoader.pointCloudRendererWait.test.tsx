@@ -93,6 +93,18 @@ for (const kind of ['primary', 'federated'] as const) {
   });
 }
 
+it('stays cancelled when the renderer becomes ready right after the Cancel', LIMIT, async () => {
+  const { renderer } = scanTestRenderer();
+  renderer.whenReady = () => new Promise(done => {
+    setTimeout(() => { state().activeLoadCanceller!(); done(); }, 20);
+  });
+  setGlobalRendererRef({ current: renderer });
+  await load();
+  assert.equal(state().error, null, 'a cancelled load must not reach the spatial preflight');
+  assert.equal(state().progress, null);
+  assert.equal(state().loading, false);
+});
+
 // Wait for two polls, so an incidental GPU read before the lazy import cannot trigger the test.
 function duringMountWait(action: () => void) {
   const gpu = {};

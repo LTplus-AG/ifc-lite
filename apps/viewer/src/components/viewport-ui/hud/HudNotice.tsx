@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { HudSurface } from './HudSurface';
+import { PlainButton } from '@/components/ui/plain-button';
 
 export type HudNoticeTone = 'info' | 'warn' | 'danger';
 
@@ -66,25 +67,23 @@ export function HudNotice({
         <div className="font-medium">{title}</div>
         {description && <div className="mt-0.5 text-overlay-ink-muted">{description}</div>}
         {action && (
-          <button
-            type="button"
+          <PlainButton
             onClick={action.onClick}
             className="mt-1 font-medium text-overlay-accent hover:underline"
           >
             {action.label}
-          </button>
+          </PlainButton>
         )}
         {children && <div className="mt-1.5 flex items-center gap-1.5">{children}</div>}
       </div>
       {dismiss && (
-        <button
-          type="button"
+        <PlainButton
           onClick={dismiss.onClick}
           aria-label={dismiss['aria-label']}
           className="rounded-sm p-0.5 text-muted-foreground hover:bg-accent"
         >
           {dismiss.icon}
-        </button>
+        </PlainButton>
       )}
     </HudSurface>
   );

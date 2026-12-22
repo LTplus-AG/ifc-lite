@@ -4,9 +4,11 @@
 //! `IgnoreAll` has nothing to suppress and keeps every cut. A host selected by
 //! id is still cut by openings that are not selected. A request cancelled
 //! before the pass meshes nothing in any mode.
+#[path = "common/host_volume.rs"]
+mod host_volume;
+use host_volume::volume;
 use ifc_lite_processing::OpeningFilterMode::{self, Default, IgnoreAll, IgnoreOpaque};
 use ifc_lite_processing::{process, ProcessingRequest, ProcessingResult};
-use ifc_lite_testkit::mesh::signed_volume;
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -14,12 +16,6 @@ use std::sync::Arc;
 /// Wall `#30` voided by openings `#50`, `#70` and `#100`, no fillings.
 const IFC: &str = include_str!("fixtures/issue_2019_wall_two_overlapping_openings.ifc");
 const GROSS: f64 = 2.4;
-
-fn volume(result: &ProcessingResult, id: u32) -> f64 {
-    let meshes: Vec<_> = result.meshes.iter().filter(|m| m.express_id == id).collect();
-    assert!(!meshes.is_empty(), "missing #{id}");
-    meshes.iter().map(|m| signed_volume(&m.positions, &m.indices)).sum::<f64>().abs()
-}
 
 fn run(request: ProcessingRequest) -> ProcessingResult {
     process(IFC.as_bytes(), &request, &mut ())

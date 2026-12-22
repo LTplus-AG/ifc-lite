@@ -53,7 +53,5 @@
 # 400 (or gone), or a row kept for a file this change shrank under 400 or
 # removed. A hand-picked number fails; a shrink that landed in another PR
 # stays a note, and so does slack left on a row this change only lowered.
-  1157 apps/viewer/src/hooks/useIfcLoader.ts
-   863 packages/geometry/src/geometry-parallel.ts
   2185 packages/renderer/src/renderer.ts
   2138 packages/renderer/src/scene.ts

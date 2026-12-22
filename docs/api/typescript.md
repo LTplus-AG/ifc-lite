@@ -389,7 +389,7 @@ class IfcQuery {
 
 ```typescript
 class EntityQuery {
-  whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: unknown): this;
+  whereProperty(psetName: string, propName: string, operator: ComparisonOperator, value: PropertyValue): this;
 
   limit(count: number): this;
   offset(count: number): this;

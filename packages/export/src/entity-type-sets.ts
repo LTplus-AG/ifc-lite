@@ -11,6 +11,9 @@
  * second, hand-maintained copy. `reference-collector.ts` re-exports
  * `INFRASTRUCTURE_TYPES`, `PRODUCT_TYPES` and `collectDescendantNames` so
  * every existing import path keeps working.
+ *
+ * Also holds `isUnconditionalRootType`, the rule for what a visible-only export
+ * always keeps, for `visible-entity-ids.ts` and `host-feature-visibility.ts`.
  */
 
 import {
@@ -68,21 +71,27 @@ export const INFRASTRUCTURE_TYPES = new Set([
  *  its chunk loads wherever it is referenced. */
 // Declared before PRODUCT_TYPES: its initializer calls getProductTypes(), which reads this.
 let productTypes: ReadonlySet<string> | undefined;
+let featureElementTypes: ReadonlySet<string> | undefined;
 
 export const PRODUCT_TYPES: ReadonlySet<string> = /* @__PURE__ */ eagerSchemaTable('ifc-lite-eager-table:PRODUCT_TYPES', getProductTypes);
 
 /** The set {@link PRODUCT_TYPES} is, built on first call. */
 export function getProductTypes(): ReadonlySet<string> {
-  if (productTypes === undefined) productTypes = buildProductTypes();
+  if (productTypes === undefined) productTypes = buildDescendantTypes('IfcProduct');
   return productTypes;
 }
 
-function buildProductTypes(): Set<string> {
-  const products = new Set<string>();
+/** Every `IfcFeatureElement` subtype across IFC2X3, IFC4, and IFC4X3. */
+export function getFeatureElementTypes(): ReadonlySet<string> {
+  return featureElementTypes ??= buildDescendantTypes('IfcFeatureElement');
+}
+
+function buildDescendantTypes(ancestor: string): Set<string> {
+  const descendants = new Set<string>();
   for (const table of [getEntitiesIfc2x3(), getEntitiesIfc4Express(), getEntitiesIfc4x3()]) {
-    collectDescendantNames(table, 'IfcProduct', products);
+    collectDescendantNames(table, ancestor, descendants);
   }
-  return products;
+  return descendants;
 }
 
 /**
@@ -90,7 +99,7 @@ function buildProductTypes(): Set<string> {
  * `table`. Generalised from a product-only `collectProductNames` (#2934) so
  * `subset-roots.ts` can derive `IFC_ROOT_TYPES` — every `IfcRoot` descendant
  * — from the same walk instead of a second, hand-maintained copy; behaviour
- * for the existing `'IfcProduct'` caller (`buildProductTypes`) is unchanged.
+ * for the existing `'IfcProduct'` caller (`buildDescendantTypes`) is unchanged.
  */
 export function collectDescendantNames(
   table: readonly IfcEntityInfo[],
@@ -114,4 +123,32 @@ export function collectDescendantNames(
       cursor = parentOf.get(cursor) ?? null;
     }
   }
+}
+
+/**
+ * Spatial structure entity types — always included as roots.
+ * Covers IFC4 and IFC4X3 (bridges, roads, railways, marine facilities).
+ * Derived from all subtypes of IfcSpatialElement in the IFC schema,
+ * excluding IfcSpace (which users can toggle visibility on).
+ */
+const SPATIAL_STRUCTURE_TYPES = new Set([
+  'IFCPROJECT',
+  // IFC4 spatial structure
+  'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY',
+  // IFC4X3 spatial structure (subtypes of IfcFacility / IfcSpatialElement)
+  'IFCBRIDGE', 'IFCBRIDGEPART',
+  'IFCFACILITY', 'IFCFACILITYPART', 'IFCFACILITYPARTCOMMON',
+  'IFCMARINEFACILITY', 'IFCMARINEPART',
+  'IFCRAILWAY', 'IFCRAILWAYPART',
+  'IFCROAD', 'IFCROADPART',
+  // Abstract spatial types (rarely instantiated but handle gracefully)
+  'IFCSPATIALELEMENT', 'IFCSPATIALSTRUCTUREELEMENT', 'IFCSPATIALZONE',
+  'IFCEXTERNALSPATIALELEMENT', 'IFCEXTERNALSPATIALSTRUCTUREELEMENT',
+]);
+
+/** Kept in every visible-only export: infrastructure, spatial structure and relationships. */
+export function isUnconditionalRootType(typeUpper: string): boolean {
+  return INFRASTRUCTURE_TYPES.has(typeUpper)
+    || SPATIAL_STRUCTURE_TYPES.has(typeUpper)
+    || typeUpper.startsWith('IFCREL');
 }

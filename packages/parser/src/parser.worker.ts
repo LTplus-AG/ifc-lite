@@ -28,7 +28,7 @@ import type { ParserMemorySnapshot } from './data-store-transport.js';
 import { sourceBytesFromTransferable } from './source-bytes.js';
 import { takeWasmPanicStash } from './wasm-panic-forward.js';
 import { createLogger } from '@ifc-lite/data';
-import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
+import { meterTypedArrayArgs, type MessageEndpoint } from '@ifc-lite/load-trace';
 import { columnarPhaseSpan, createParserWorkerTrace, finishParseTrace } from './parser-worker-trace.js';
 import type {
   ParserWorkerEntityIndexMessage,
@@ -54,12 +54,12 @@ interface JsHeapPerf {
 }
 
 function readJsHeapBytes(): number | undefined {
-  const perf = performance as unknown as JsHeapPerf;
+  const perf = performance as Performance & JsHeapPerf;
   return perf.memory?.usedJSHeapSize;
 }
 
 function postOutput(message: ParserWorkerOutputMessage, transfers?: Transferable[]): void {
-  const w = self as unknown as Worker;
+  const w: MessageEndpoint = self;
   if (transfers && transfers.length > 0) {
     w.postMessage(message, transfers);
   } else {
@@ -296,7 +296,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const { WorkerIndexPublisher } = publisherMod.mod;
     // An unknown transport falls back to the legacy envelope, as main did for anything but packed-index-v1.
     const transport = data.indexTransport === 'packed-index-v1' || data.indexTransport === 'columns-by-type-v1' ? data.indexTransport : false;
-    const indexPublisher = new WorkerIndexPublisher(transport);
+    const indexPublisher = new WorkerIndexPublisher(transport, data.packedLookups === true);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
     const chooseContentKey = (store: IfcDataStore): string | null => {

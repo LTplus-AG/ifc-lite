@@ -382,31 +382,37 @@ describe('a finalized batch partial draws only the pieces it holds (#9270)', () 
     assertRoutes(scene, meshes, { 'all visible, T promoted': null, 'hide V, T promoted': [T, U] }, new Map([[T, RED]]));
   });
 
-  it('appends during the async finalize window: each piece drawn once, before and after the swap', async () => {
-    const scene = new Scene();
-    const A = 1, B = 2, C = 3, D = 4;
-    const meshes = [
-      mesh(A, 0), mesh(B, 2, { triangles: 2 }), mesh(A, 4, { triangles: 4 }), mesh(C, 6, { triangles: 8 }),
-      mesh(A, 8, { triangles: 16 }), mesh(D, 10, { triangles: 32 }),
-    ];
-    stream(scene, meshes.slice(0, 2));
-    scene.finalizeStreaming(device, pipeline);
-    stream(scene, meshes.slice(2, 4));
-    // A zero budget yields after the bucket's replacement batch is built; the
-    // old finalized batch and both fragments draw until the swap.
-    const finalized = scene.finalizeStreamingAsync(device, pipeline, 0);
-    assert.strictEqual(scene.isFinalizeInProgress(), true, 'inside the finalize window');
-    stream(scene, meshes.slice(4));
-    const cases = { 'isolate A': [A], 'hide B': [A, C, D], 'hide D': [A, B, C], 'isolate D': [D] };
-    assert.strictEqual(drawnIndices(scene, new Set([A])), 63, 'isolate A in the window: A1 + A2 + A3, once each');
-    assertDrawnOnce(scene, meshes, cases);
-    // The old batch is no longer its bucket's live batch, but it knows its pieces: X-Ray splits it per entity.
-    assertRoutes(scene, meshes, { 'all visible, B faded': null }, null, { transparencyOverrides: new Map([[B, 0.2]]) });
-    await finalized;
-    assert.strictEqual(scene.hasStreamingFragments(), true, 'the window append is still a fragment after the swap');
-    assert.strictEqual(drawnIndices(scene, new Set([A])), 63, 'isolate A after the swap: A1 + A2 + A3, once each');
-    assertDrawnOnce(scene, meshes, cases);
-  });
+  for (const beforeBuild of [false, true]) {
+    it(`appends ${beforeBuild ? 'before' : 'after'} the first replacement is built: each piece drawn once through the swap`, async (t) => {
+      const scene = new Scene();
+      const A = 1, B = 2, C = 3, D = 4;
+      const meshes = [
+        mesh(A, 0), mesh(B, 2, { triangles: 2 }), mesh(A, 4, { triangles: 4 }), mesh(C, 6, { triangles: 8 }),
+        mesh(A, 8, { triangles: 16 }), mesh(D, 10, { triangles: 32 }),
+      ];
+      stream(scene, meshes.slice(0, 2));
+      scene.finalizeStreaming(device, pipeline);
+      stream(scene, meshes.slice(2, 4));
+      // A positive budget expires during regrouping. Zero still starts one
+      // replacement synchronously. Both windows must preserve the old drawing.
+      let clock = 0;
+      t.mock.method(performance, 'now', () => clock += 10);
+      const build = t.mock.method(scene, 'createBatchedMesh');
+      const finalized = scene.finalizeStreamingAsync(device, pipeline, beforeBuild ? 8 : 0);
+      assert.equal(build.mock.callCount(), beforeBuild ? 0 : 1);
+      assert.strictEqual(scene.isFinalizeInProgress(), true, 'inside the finalize window');
+      stream(scene, meshes.slice(4));
+      const cases = { 'isolate A': [A], 'hide B': [A, C, D], 'hide D': [A, B, C], 'isolate D': [D] };
+      assert.strictEqual(drawnIndices(scene, new Set([A])), 63, 'isolate A in the window: A1 + A2 + A3, once each');
+      assertDrawnOnce(scene, meshes, cases);
+      // X-Ray must still split the old batch by its original pieces.
+      assertRoutes(scene, meshes, { 'all visible, B faded': null }, null, { transparencyOverrides: new Map([[B, 0.2]]) });
+      await finalized;
+      assert.strictEqual(scene.hasStreamingFragments(), true, 'the window append is still a fragment after the swap');
+      assert.strictEqual(drawnIndices(scene, new Set([A])), 63, 'isolate A after the swap: A1 + A2 + A3, once each');
+      assertDrawnOnce(scene, meshes, cases);
+    });
+  }
 
   it('appends during the async finalize window into a bucket before and after its rebuild: each drawn once, through the next finalize', async () => {
     const scene = new Scene();

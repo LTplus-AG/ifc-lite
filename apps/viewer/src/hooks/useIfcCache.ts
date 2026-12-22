@@ -315,7 +315,7 @@ export function useIfcCache() {
       inflater.close();
       snapMod?.abandonAdoptedSceneSnapshot(adopted);
     }
-  }, [setProgress, setIfcDataStore, setGeometryResult]);
+  }, [setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, setGeometryStreamingActive]);
 
   /**
    * Save parsed data and geometry to cache

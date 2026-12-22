@@ -8,6 +8,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Copy } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { FAMILY_ACCENT_CHANNELS, RECIPES } from './data';
 import { scrollToAnchor, useCopyToClipboard } from './use-mcp-page';
@@ -147,14 +148,14 @@ export function RecipesSection(): ReactNode {
                       </a>
                     ))}
                   </div>
-                  <button
+                  <PlainButton
                     onClick={() => copy(recipe.prompt, `b-r-${recipe.id}`)}
                     className="inline-flex items-center gap-1 text-2xs"
                     style={{ ...mono, color: copiedKey === `b-r-${recipe.id}` ? 'var(--stage-accent)' : 'var(--stage-paper-dim)' }}
                   >
                     {copiedKey === `b-r-${recipe.id}` ? <Check size={12} /> : <Copy size={12} />}
                     {copiedKey === `b-r-${recipe.id}` ? t('mcp.mcpLanding.copied') : t('common.copy')}
-                  </button>
+                  </PlainButton>
                 </div>
               </div>
             </article>
@@ -215,7 +216,7 @@ function CarouselButton({
 }): ReactNode {
   const { t } = useTranslation();
   return (
-    <button
+    <PlainButton
       onClick={onClick}
       disabled={disabled}
       className="inline-flex h-9 w-9 items-center justify-center rounded-full border transition-colors hover:bg-stage-light/5 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
@@ -226,6 +227,6 @@ function CarouselButton({
         size={14}
         style={{ transform: dir === 'left' ? 'rotate(225deg)' : 'rotate(45deg)' }}
       />
-    </button>
+    </PlainButton>
   );
 }

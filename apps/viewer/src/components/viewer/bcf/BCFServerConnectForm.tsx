@@ -193,6 +193,7 @@ export function BCFServerConnectForm({
     vendorApp,
     missingClientIdMessage,
     onSignedIn,
+    t,
   ]);
 
   const missingCredentials =

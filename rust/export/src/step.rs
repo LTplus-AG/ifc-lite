@@ -22,9 +22,11 @@ use emit_helpers::{ConvertCtx, EmissionCounters};
 
 /// Export the parsed model in `content` as a STEP/IFC string.
 ///
-/// Errs when a source entity's (possibly renamed) type has no representation
-/// at all in an explicit `opts.schema` target and is not an `IfcRoot`
-/// subtype either — see [`crate::schema_unrepresented`] (#5116).
+/// Errs with [`std::io::ErrorKind::InvalidInput`] when an explicit `opts.schema`
+/// does not name a supported target schema, or with
+/// [`std::io::ErrorKind::InvalidData`] when a source entity's (possibly renamed)
+/// type has no representation at all in an explicit `opts.schema` target and is
+/// not an `IfcRoot` subtype either — see [`crate::schema_unrepresented`] (#5116).
 pub fn export_step(content: &[u8], opts: &StepOptions) -> std::io::Result<String> {
     export_step_with_stats(content, opts).map(|(s, _)| s)
 }
@@ -39,6 +41,7 @@ pub fn export_step_with_stats(content: &[u8], opts: &StepOptions) -> std::io::Re
 /// Unlike the legacy stats-only API, this reports which structural fields
 /// cannot survive the target schema without changing `StepStats`'s layout.
 pub fn export_step_with_diagnostics(content: &[u8], opts: &StepOptions) -> std::io::Result<(String, StepStats, Vec<String>)> {
+    let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     // Presized for a full re-export, where the output is within a small factor
     // of the source. Not for a subset: 200 MB filtered to a few records would
     // reserve 200 MB, and on wasm that linear memory never comes back.
@@ -49,10 +52,11 @@ pub fn export_step_with_diagnostics(content: &[u8], opts: &StepOptions) -> std::
     // `emit`, not `export_step_to_writer`: a `Vec` needs no buffering, and
     // wrapping one memcpys the whole output through a 1 MiB window for nothing.
     // A Vec's `Write` impl cannot fail for I/O reasons, so an `Err` here is
-    // always a schema-conversion failure (`emit` also propagates those through
-    // this same `io::Result`, see `schema_unrepresented::UnrepresentedEntityError`'s
-    // `From` impl) — genuinely fallible now, unlike the `.expect` this replaced.
-    let (stats, warnings) = emit(content, opts, &mut buf)?;
+    // always a schema validation or conversion failure (`emit` also propagates
+    // those through this same `io::Result`, see
+    // `schema_unrepresented::UnrepresentedEntityError`'s `From` impl) —
+    // genuinely fallible now, unlike the `.expect` this replaced.
+    let (stats, warnings) = emit(content, opts, explicit_schema, &mut buf)?;
     // Source records and generated records are decoded before writing.
     let out = String::from_utf8(buf).expect("the writer emits UTF-8");
     Ok((out, stats, warnings))
@@ -84,8 +88,9 @@ pub fn export_step_to_writer<W: std::io::Write>(
 /// Streaming counterpart of [`export_step_with_diagnostics`].
 pub fn export_step_to_writer_with_diagnostics<W: std::io::Write>(content: &[u8], opts: &StepOptions, w: &mut W) -> std::io::Result<(StepStats, Vec<String>)> {
     use std::io::Write as _;
+    let explicit_schema = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut buffered = std::io::BufWriter::with_capacity(1 << 20, w);
-    let stats = emit(content, opts, &mut buffered)?;
+    let stats = emit(content, opts, explicit_schema, &mut buffered)?;
     // Flushed here for the error, not for the bytes: `BufWriter::drop` does
     // flush, it just has nowhere to report a failure and swallows it.
     buffered.flush()?;
@@ -111,13 +116,16 @@ fn prepared_attribute_edits(opts: &StepOptions) -> (HashMap<u32, BTreeMap<usize,
 fn emit<W: std::io::Write>(
     content: &[u8],
     opts: &StepOptions,
+    explicit_schema: Option<String>,
     out: &mut W,
 ) -> std::io::Result<(StepStats, Vec<String>)> {
     // 1. Index every entity line (preserve source order). A repeated id keeps
     // its last record, as core does, and the rest are counted (#7682,
     // EXPORT-STEP-11).
     let source_schema = detect_schema(content);
-    let schema = opts.schema.clone().unwrap_or_else(|| source_schema.clone());
+    let converting = explicit_schema.as_deref()
+        .is_some_and(|target| crate::schema_convert::needs_conversion(&source_schema, target));
+    let schema = explicit_schema.unwrap_or_else(|| source_schema.clone());
     let upgrading = crate::schema_unrooted_upgrade::Upgrade::between(&source_schema, &schema);
     let mut may_prune_upgrade = false;
     let mut owner_histories: Vec<(u32, usize)> = Vec::new();
@@ -138,9 +146,6 @@ fn emit<W: std::io::Write>(
     // Read the source HEADER once, here, so the writer can carry its
     // provenance forward instead of blanking it (see `step_header`).
     let source_header = crate::source_header::parse_source_header(content);
-    // Only convert entity types/attributes when an explicit target differs from source.
-    let converting = opts.schema.is_some()
-        && crate::schema_convert::needs_conversion(&source_schema, &schema);
     let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_schema, &schema); // D57
     // The slots IFC2X3 requires a value in: `OwnerHistory` from the first owner
     // history this export writes (#4686), the rest from the generated

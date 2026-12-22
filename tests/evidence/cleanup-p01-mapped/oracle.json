@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Resolving MappingOrigin instead of MappedRepresentation sends both source walks to a placement with no solid items (#13373).",
+  "key": "rust/geometry/src/router/mapped_item/source.rs",
+  "mutation": "tests/evidence/cleanup-p01-mapped/map-origin.oracle.patch",
+  "test": "rust/geometry/src/router/mapped_walks_tests.rs"
+}

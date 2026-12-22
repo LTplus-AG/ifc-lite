@@ -78,6 +78,13 @@ test('#13091 postMessage, worker-error and reply-reader exceptions all terminate
   }
 });
 
+test('a worker whose script does not load says what to do',async()=>{
+  const budget=ledger();let worker:ControlledWorker|undefined;
+  const job=start(budget,new AbortController(),()=>worker=new ControlledWorker(budget));
+  worker?.onerror?.(new ErrorEvent('error'));
+  await assert.rejects(job,/Reload the page and try again/);empty(budget);
+});
+
 test('#13091 worker constructor failure and already stale abort cannot leak a pending reservation',async()=>{
   const budget=ledger();
   await assert.rejects(start(budget,new AbortController(),()=>{throw new Error('constructor failed');}),/constructor failed/);empty(budget);

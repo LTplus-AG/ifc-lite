@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Dropping the host wall thickness on the second half of a T junction moves the faces of every later piece past a crossing (#13373).",
+  "key": "rust/geometry/src/space_dcel/arrangement/junctions.rs",
+  "mutation": "tests/evidence/cleanup-p01-junction/wall-thickness.oracle.patch",
+  "test": "rust/geometry/src/space_dcel/tests.rs"
+}

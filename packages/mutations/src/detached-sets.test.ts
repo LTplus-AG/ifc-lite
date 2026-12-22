@@ -90,6 +90,13 @@ describe('deleting one occurrence by GlobalId (#13829)', () => {
     expect(ids(view)).toEqual([['bad', 'good'], ['bad', 'good']]);
   });
 
+  it('says that a property set without properties cannot be selected (#13829)', () => {
+    // The extractor omits an empty property set, so the view cannot tell it from an absent one.
+    const view = fixture();
+    expect(() => view.deletePropertySet(1, 'Empty', { globalId: 'empty' })).toThrow(/No source set with properties has this name and GlobalId/);
+    expect(view.getMutations()).toEqual([]);
+  });
+
   it('detaches a complex-only quantity set beside a listed scalar set (#13912)', () => {
     // The extractor omits a set without flat quantities, so it cannot refuse it.
     const view = fixture();

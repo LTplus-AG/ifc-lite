@@ -41,9 +41,24 @@ export function createViewerCrsLoaders(skipGrids: boolean): CrsLoaders {
 
 configureCrsLoaders(createViewerCrsLoaders(underNodeTest));
 
+let starts = 0;
+const startListeners = new Set<() => void>();
+
 /** Start the projection engine over with its current loaders: a grid that failed to download is otherwise never asked for again. */
 export function restartCrsNetwork(): void {
   configureCrsLoaders(configureCrsLoaders({}));
+  starts += 1;
+  for (const listener of startListeners) listener();
+}
+
+/** How often the engine was started over: a position that could not be worked out is worth another try after each. */
+export function crsNetworkStarts(): number {
+  return starts;
+}
+
+export function subscribeCrsNetworkStarts(listener: () => void): () => void {
+  startListeners.add(listener);
+  return () => { startListeners.delete(listener); };
 }
 
 configureCrsDiagnostics((message, cause) => {

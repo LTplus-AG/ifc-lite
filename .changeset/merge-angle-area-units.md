@@ -1,5 +1,6 @@
 ---
 "@ifc-lite/export": major
+"@ifc-lite/geometry": major
 "@ifc-lite/mcp": minor
 "@ifc-lite/wasm": major
 ---

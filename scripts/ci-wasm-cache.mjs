@@ -72,6 +72,9 @@ const WASM_BUNDLES = [
   ['packages/wasm/pkg-semantic', 'ifc-lite-semantic'],
   ['packages/wasm/pkg-render-optics', 'ifc-lite-render-optics'],
   ['packages/wasm/pkg-solar', 'ifc-lite-solar'],
+  // `pnpm build` skips this one without wasm-pack, which a run that uses a hit
+  // does not install, so the entry has to carry it.
+  ['packages/tiles3d/src/metadata-wasm', 'ifc_lite_context'],
 ];
 export const OUTPUT_DIRS = [...WASM_BUNDLES.map(([dir]) => dir), 'packages/wasm/pkg-diff-decode-test'];
 const MANIFEST_DIR = '.ci-wasm-cache';

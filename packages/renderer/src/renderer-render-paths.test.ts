@@ -3872,6 +3872,19 @@ describe('sun shadow pass (#2670 review)', () => {
         );
     });
 
+    it('fits the shadow map to what the scene draws, with no model bounds set or with ones that cover only a part', () => {
+        for (const tracked of [null, { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }]) {
+            const h = makeHarness();
+            const { grey, red } = seedBatches(h);
+            grey.bounds = { min: [-300, 0, -300], max: [0, 40, 0] };
+            red.bounds = { min: [0, 0, 0], max: [300, 40, 300] };
+            if (tracked) h.renderer.setModelBounds(tracked);
+            h.render({ sunShadows: { enabled: true } });
+            assert.equal(h.stats.passes.includes('shadow-depth-pass'), true, 'shadows are drawn');
+            assert.deepEqual(h.renderer['_framePassesHost'].getDrawnBounds(), { min: { x: -300, y: 0, z: -300 }, max: { x: 300, y: 40, z: 300 } });
+        }
+    });
+
     it('an incoming external layer restores SDR and notifies the Live owner once (#13687)', async () => {
         const h = makeHarness();
         seedBatches(h);

@@ -173,6 +173,7 @@ fn point_via_interner_cached(it: &Interner, v: Vid, cache: &mut [Option<[f64; 3]
     // has a canonical positive denominator, which can change the sign of zero.
     let p = super::super::fixed::point_to_f64(pt).unwrap_or_else(|| {
         let q = point_of(pt);
+        // `point_of` never divides by zero, and a finite ratio always converts.
         [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
     });
     cache[idx] = Some(p);

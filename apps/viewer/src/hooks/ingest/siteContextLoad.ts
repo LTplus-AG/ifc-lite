@@ -26,6 +26,7 @@ import type { GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
 import { SiteContextFormatError, type SiteContextLayer } from '@ifc-lite/site-context';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { useViewerStore } from '@/store';
+import type { SiteContextModelInfo } from '@/store/slices/siteContextSlice';
 import { toast } from '@/components/ui/toast';
 import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTelemetry.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
@@ -37,7 +38,14 @@ import { siteContextViewerModel, siteContextModelName, terrainPlanBox } from '@/
 import { parcelDisplayWidth } from '@/lib/site-context/parcel-outline';
 import { siteContextFileName } from '@/lib/site-context/site-context-glb';
 import { reserveContextSnapshot, reserveTemporaryContextDecode, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
-import { readViewerContext, encodeViewerCategory, inspectFootprintGroundState, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
+import {
+  FOOTPRINT_PREVIEW_UNPLACED,
+  readViewerContext,
+  encodeViewerCategory,
+  inspectFootprintGroundState,
+  snapshotAdmissionRefusal,
+  type ViewerContextDocument,
+} from '@/lib/site-context/site-context-snapshot';
 import { markWorldwideSubject } from '@/lib/site-context/worldwide-context-subject';
 import { siteContextPlacementReference } from '@/lib/site-context/site-context-anchor';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
@@ -80,15 +88,21 @@ export interface SiteContextLoadOptions {
  * The building the core marked as the model's own (`subject`), as the record
  * the card shows: its express ids in this model, name and how it was matched.
  */
-export function subjectOf(layer: SiteContextLayer): { expressIds: number[]; name: string; method: string; overlap?: number } | null {
+export function subjectOf(layer: SiteContextLayer): SiteContextModelInfo['hiddenSubject'] | null {
   // Every feature marked subject: the tiles can split one building (one EGID) into several objects.
   const indices = layer.features.flatMap((feature, index) => (feature.subject === true ? [index] : []));
   if (indices.length === 0) return null;
-  const feature = layer.features[indices[0]];
+  // Named after the building, also when the source lists one of its parts first.
+  const marked = indices.map((index) => layer.features[index]);
+  const ids = new Set(marked.flatMap((f) => ('sourceObjectId' in f ? [f.sourceObjectId] : [])));
+  const isPart = (f: SiteContextLayer['features'][number]) =>
+    'parentSourceObjectIds' in f && Array.isArray(f.parentSourceObjectIds) && f.parentSourceObjectIds.some((id) => ids.has(id));
+  const feature = marked.find((f) => !isPart(f)) ?? marked[0];
   const match = feature.provenance.subjectMatch;
   const method = match && typeof match === 'object' && !Array.isArray(match) && typeof match.method === 'string' ? match.method : 'unknown';
   const overlap = match && typeof match === 'object' && !Array.isArray(match) && typeof match.overlap === 'number' ? match.overlap : undefined;
-  return { expressIds: indices.map((index) => index + 1), name: feature.name, method, ...(overlap !== undefined ? { overlap } : {}) };
+  const unnamed = 'sourceObjectId' in feature && feature.sourceObjectId === feature.name;
+  return { expressIds: indices.map((index) => index + 1), name: feature.name, ...(unnamed ? { unnamed } : {}), method, ...(overlap !== undefined ? { overlap } : {}) };
 }
 
 const hasGeometry = (layer: SiteContextLayer): boolean =>
@@ -108,6 +122,37 @@ function emptyCategoryMessage(layer: SiteContextLayer): string {
   }
   const reasons = layer.issues.map((issue) => issue.message).join('; ');
   return `The ${layer.kind} of this site context has no geometry${reasons ? `: ${reasons}` : '.'}`;
+}
+
+/**
+ * Hand a valid panel-triggered footprint preview that omitted all N footprints
+ * in source-heights mode back to the panel for inline reporting instead of
+ * raising a global model-load error. Strictly excludes ground-unavailable,
+ * empty sources, corruption/format failures, and dropped standalone files.
+ */
+function tryHandleEmptyFootprintPreview(
+  layer: SiteContextLayer,
+  onEmpty: NonNullable<SiteContextArrival['onEmptyFootprintPreview']>,
+): boolean {
+  if (layer.kind !== 'buildings') return false;
+  const ground = inspectFootprintGroundState(layer);
+  if (
+    ground.status !== 'partial-unplaced'
+    || ground.placedCount !== 0
+    || ground.unplacedCount <= 0
+    || ground.totalCount <= 0
+    || ground.groundIssue?.code !== FOOTPRINT_PREVIEW_UNPLACED
+  ) {
+    return false;
+  }
+  return onEmpty({
+    kind: 'buildings',
+    unplacedCount: ground.unplacedCount,
+    totalCount: ground.totalCount,
+    message: ground.groundIssue.message,
+    issues: layer.issues,
+    attribution: layer.attribution,
+  });
 }
 
 /** The anchor's declared heights, if they are not LN02, as the refusal the user reads. */
@@ -171,6 +216,15 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       return;
     }
     const plan = planSiteContextLoad(doc);
+    if (
+      !plan.here
+      && plan.empty.length === 1
+      && options.arrival?.onEmptyFootprintPreview
+      && tryHandleEmptyFootprintPreview(plan.empty[0], options.arrival.onEmptyFootprintPreview)
+    ) {
+      settleLoadUi();
+      return;
+    }
     for (const layer of plan.empty) toast.info(emptyCategoryMessage(layer));
     if (!plan.here) {
       options.onError('no-geometry', plan.empty.map(emptyCategoryMessage).join(' ') || 'This site context holds no categories.');

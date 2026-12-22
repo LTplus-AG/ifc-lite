@@ -8,6 +8,19 @@ import { jcsCanonicalString } from './jcs.js';
 
 const DOCUMENT_NAME = /^definition:([0-9a-f]{64})$/;
 
+/** The ids of the `element` ops in a definition, at any depth: each makes children named after it. */
+function elementOps(document: unknown): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const queue = [document];
+  for (const value of queue) {
+    if (typeof value !== 'object' || value === null) continue;
+    const { op, id } = value as Record<string, unknown>;
+    if (op === 'element' && typeof id === 'string') ids.add(id);
+    for (const member of Object.values(value)) queue.push(member);
+  }
+  return ids;
+}
+
 function parseDefinition(json: string) {
   const value: unknown = JSON.parse(json);
   const doc = paramRecord(value);
@@ -16,7 +29,7 @@ function parseDefinition(json: string) {
       || jcsCanonicalString(value) !== json) {
     throw new Error('Invalid embedded parametric definition');
   }
-  return { id: doc.id, version: doc.version, inputs, interface: doc.interface, representations: doc.representations };
+  return { id: doc.id, version: doc.version, inputs, interface: doc.interface, representations: doc.representations, elementOps: elementOps(doc) };
 }
 
 export type EmbeddedDefinition = ReturnType<typeof parseDefinition>;

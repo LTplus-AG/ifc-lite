@@ -70,10 +70,14 @@ export interface PadEarthworksSummary {
   batter_edge_width_m: number;
   /**
    * Pad edge that stands vertical because its batter never meets the ground.
-   * Edge above the slope of a deeper pad is not counted.
+   * Edge where the slope of a deeper pad (cut) or a higher pad (fill) cuts off the
+   * pad's own slope at once is not counted.
    */
   vertical_batter_length_m: number;
-  /** Outer corners without a batter of their own that have a vertical step beside them. */
+  /**
+   * Outer corners without a batter of their own that have a vertical step beside them.
+   * A corner whose own batter another pad's slope cuts off at once is not counted.
+   */
   vertical_batter_corners: number;
 }
 

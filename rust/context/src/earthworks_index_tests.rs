@@ -67,11 +67,8 @@ fn a_lookup_along_a_line_pays_for_its_list_of_cells() {
     let (a, b, aside) = ([0.5, 0.5], [99.5, 99.5], 0.25);
     let mut budget = ClipBudget::of(MAX_TESTS);
     index.along(a, b, aside, &mut budget).unwrap();
-    // The cells beside the line, once each.
-    let mut cells: Vec<usize> = (0..10_000)
-        .map(|i| mix(a, b, f64::from(i) / 9_999.0))
-        .flat_map(|p| index.bins.cells(wider([p[0], p[1], p[0], p[1]], aside)))
-        .collect();
+    // The cells that the lookup walks, once each.
+    let mut cells: Vec<usize> = index.beside(a, b, aside).into_iter().flat_map(|part| index.bins.cells(part)).collect();
     cells.sort_unstable();
     cells.dedup();
     let walked: usize = cells.iter().map(|&cell| 1 + index.bins.at(cell).len()).sum();

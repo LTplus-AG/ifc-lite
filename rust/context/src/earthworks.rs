@@ -87,10 +87,12 @@ pub struct PadEarthworksSummary {
     pub batter_edge_width_m: f64,
     /// Pad edge that stands vertical although a batter was asked for, because the
     /// slope never meets the ground on the terrain or only beyond another pad. Edge
-    /// above the slope of a deeper pad is not counted.
+    /// where the slope of a deeper pad (cut) or a higher pad (fill) cuts off the pad's
+    /// own slope at once is not counted.
     pub vertical_batter_length_m: f64,
     /// Outer corners that got no slope, although one was asked for, and have a vertical
-    /// step beside them to the ground or to another pad's slope.
+    /// step beside them to the ground or to another pad's slope. A corner whose own
+    /// slope another pad's slope cuts off at once is not counted.
     pub vertical_batter_corners: usize,
 }
 

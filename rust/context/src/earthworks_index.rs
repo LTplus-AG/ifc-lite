@@ -66,11 +66,15 @@ impl PlaceIndex {
 
     /// Every face whose sections may touch the line from `a` to `b`, or lie `aside` of it.
     pub(crate) fn along(&self, a: P2, b: P2, aside: f64, budget: &mut ClipBudget) -> Result<Vec<usize>, String> {
+        self.gather_all(&self.beside(a, b, aside), budget)
+    }
+
+    /// Boxes along the line from `a` to `b`, one for each cell that it crosses.
+    fn beside(&self, a: P2, b: P2, aside: f64) -> Vec<Area> {
         let crossed = |to: P2| self.spread(bounds_2d([a, to]));
         let steps = crossed([b[0], a[1]]).max(crossed([a[0], b[1]]));
         let at = |i: usize| mix(a, b, i as f64 / steps as f64);
-        let boxes: Vec<Area> = (0..steps).map(|i| wider(bounds_2d([at(i), at(i + 1)]), aside)).collect();
-        self.gather_all(&boxes, budget)
+        (0..steps).map(|i| wider(bounds_2d([at(i), at(i + 1)]), aside)).collect()
     }
 
     /// How many cells an area touches.

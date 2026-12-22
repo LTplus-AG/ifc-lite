@@ -150,6 +150,7 @@ test('the rotated project centre selects native IGN datasets only with declared 
     useViewerStore.setState({ models: new Map([[base.id, noHeightModel]]) });
     const unknownHeight = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
     assert.equal(unknownHeight?.verticalCrs, null);
+    assert.deepEqual(unknownHeight?.heightReferences, ['EPSG:5720', 'EPSG:3855']);
     assert.equal(useViewerStore.getState().models.get(base.id)?.spatialReference?.vertical, undefined, 'must not invent or edit model vertical datum');
     assert.equal(unknownHeight?.layers.some(layer => layer.dataset.adapterId === 'ign-france-v1'), false, 'measured IGN layers must remain refused without declared IGN69');
     assert.deepEqual(
@@ -174,10 +175,17 @@ test('the rotated project centre selects native IGN datasets only with declared 
     Object.assign(import.meta.env, { VITE_ELEVATION_SERVICE_URL: undefined, VITE_FOOTPRINT_SERVICE_URL: undefined });
     clearWorldwideContextPlanCache();
 
+    // A datum the file names but we do not recognise stays the author's: nothing offers to replace it.
+    useViewerStore.setState({ models: new Map([[base.id, model('Site datum 1987')]]) });
+    const namedUnknown = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
+    assert.equal(namedUnknown?.verticalCrs, null);
+    assert.deepEqual(namedUnknown?.heightReferences, []);
+
     // Mismatched vertical datum (LN02 in Paris) refuses the measured IGN datasets; the global terrain stands in, marked approximate.
     useViewerStore.setState({ models: new Map([[base.id, model('LN02')]]) });
     const mismatched = await worldwideContextPlan.resolveWorldwideContextPlan(base.id, 100);
     assert.equal(mismatched?.verticalCrs, 'EPSG:5728');
+    assert.deepEqual(mismatched?.heightReferences, []);
     assert.equal(mismatched?.layers.some(layer => layer.dataset.adapterId === 'ign-france-v1'), false);
     assert.deepEqual(
       mismatched?.layers.filter(layer => layer.kind === 'terrain').map(layer => [layer.dataset.datasetId, layer.approximatePreview]),

@@ -38,7 +38,7 @@ export type SiteContextAnchor =
     /** The model's own building for the buildings layer: its EGID, else its footprint in EPSG:2056. */
     subject?: { egid?: string; footprint?: Array<Array<{ x: number; y: number }>> };
   }
-  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'stale'; detail?: string };
+  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale'; detail?: string };
 
 /** The placement a model's geometry is in: the reference it was aligned to, else its own. */
 export function modelPlacement(model: FederatedModel, mutations = useViewerStore.getState().georefMutations.get(model.id)): {
@@ -150,13 +150,20 @@ export async function runForCurrentSiteContextAnchor(
   if (siteContextAnchorInputsCurrent(inputs) && fresh.ok && sameAnchor(fresh, captured)) await run(fresh);
 }
 
+/** Without a placement, only a model that has been read in full is known to lack one. */
+function unplacedReason(model: FederatedModel): 'streaming' | 'loading' | 'not-georeferenced' {
+  if (model.isUnboundedStreaming) return 'streaming';
+  return model.loadState === 'pending' || model.loadState === 'streaming-geometry' || model.loadState === 'hydrating-metadata'
+    ? 'loading' : 'not-georeferenced';
+}
+
 /** Resolve the model `modelId` as a site-context anchor. */
 export async function resolveSiteContextAnchor(modelId: string): Promise<SiteContextAnchor> {
   const inputs = captureSiteContextAnchorInputs(modelId);
   const model = inputs.models.get(modelId);
   if (!model) return { ok: false, reason: 'not-georeferenced' };
   const { own, frame } = modelPlacement(model);
-  if (!own || !frame) return { ok: false, reason: 'not-georeferenced' };
+  if (!own || !frame) return { ok: false, reason: unplacedReason(model) };
   const crs = frame.spatialReference.horizontal?.id;
   if (!crs) {
     const name = frame.spatialReference.sourceMetadata?.projectedCrsName;

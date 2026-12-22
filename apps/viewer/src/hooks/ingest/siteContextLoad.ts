@@ -37,7 +37,14 @@ import { siteContextViewerModel, siteContextModelName, terrainPlanBox } from '@/
 import { parcelDisplayWidth } from '@/lib/site-context/parcel-outline';
 import { siteContextFileName } from '@/lib/site-context/site-context-glb';
 import { reserveContextSnapshot, reserveTemporaryContextDecode, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
-import { readViewerContext, encodeViewerCategory, inspectFootprintGroundState, snapshotAdmissionRefusal, type ViewerContextDocument } from '@/lib/site-context/site-context-snapshot';
+import {
+  FOOTPRINT_PREVIEW_UNPLACED,
+  readViewerContext,
+  encodeViewerCategory,
+  inspectFootprintGroundState,
+  snapshotAdmissionRefusal,
+  type ViewerContextDocument,
+} from '@/lib/site-context/site-context-snapshot';
 import { markWorldwideSubject } from '@/lib/site-context/worldwide-context-subject';
 import { siteContextPlacementReference } from '@/lib/site-context/site-context-anchor';
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
@@ -110,6 +117,37 @@ function emptyCategoryMessage(layer: SiteContextLayer): string {
   return `The ${layer.kind} of this site context has no geometry${reasons ? `: ${reasons}` : '.'}`;
 }
 
+/**
+ * Hand a valid panel-triggered footprint preview that omitted all N footprints
+ * in source-heights mode back to the panel for inline reporting instead of
+ * raising a global model-load error. Strictly excludes ground-unavailable,
+ * empty sources, corruption/format failures, and dropped standalone files.
+ */
+function tryHandleEmptyFootprintPreview(
+  layer: SiteContextLayer,
+  onEmpty: NonNullable<SiteContextArrival['onEmptyFootprintPreview']>,
+): boolean {
+  if (layer.kind !== 'buildings') return false;
+  const ground = inspectFootprintGroundState(layer);
+  if (
+    ground.status !== 'partial-unplaced'
+    || ground.placedCount !== 0
+    || ground.unplacedCount <= 0
+    || ground.totalCount <= 0
+    || ground.groundIssue?.code !== FOOTPRINT_PREVIEW_UNPLACED
+  ) {
+    return false;
+  }
+  return onEmpty({
+    kind: 'buildings',
+    unplacedCount: ground.unplacedCount,
+    totalCount: ground.totalCount,
+    message: ground.groundIssue.message,
+    issues: layer.issues,
+    attribution: layer.attribution,
+  });
+}
+
 /** The anchor's declared heights, if they are not LN02, as the refusal the user reads. */
 export function siteContextAnchorRefusal(anchor: ModelSpatialReference | null | undefined): string | null {
   const declared = anchor ? siteContextHeightRefusal(anchor) : null;
@@ -171,6 +209,15 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       return;
     }
     const plan = planSiteContextLoad(doc);
+    if (
+      !plan.here
+      && plan.empty.length === 1
+      && options.arrival?.onEmptyFootprintPreview
+      && tryHandleEmptyFootprintPreview(plan.empty[0], options.arrival.onEmptyFootprintPreview)
+    ) {
+      settleLoadUi();
+      return;
+    }
     for (const layer of plan.empty) toast.info(emptyCategoryMessage(layer));
     if (!plan.here) {
       options.onError('no-geometry', plan.empty.map(emptyCategoryMessage).join(' ') || 'This site context holds no categories.');

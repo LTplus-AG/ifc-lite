@@ -19,7 +19,7 @@ The **Site context** section of a model's Georeference panel (in the
 Information panel) loads the same layers around a georeferenced model. The
 **Site context** ribbon button and the **Load site context** palette command
 open that section; neither fetches anything. Pick a radius (100, 200, 300 or
-500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**, **Vegetation**) and
+500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**) and
 whether to **Drape aerial imagery**, then choose **Load site context**.
 Requests go from the browser straight to geo.admin.ch, only on that click.
 Each layer arrives as its own federated model that the hierarchy can hide like
@@ -60,9 +60,9 @@ estimates missing heights, **Source heights** raises only buildings with a recor
 height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
 are left out and reported.
 
-- Under each detailed source the panel names the one that is asked if it fails, before you
+- Under **Data**, each detailed source names the one that is asked if it fails, before you
   load. Where the site or a source is placed with a national datum grid, the panel credits
-  that grid beside the position.
+  that grid below **Load site context**.
 - **Source temporarily unavailable** means that the site could not be converted to the
   coordinate system of a detailed source, for example because its datum grid did not
   download. The worldwide source is offered in its place until **Try again** succeeds.
@@ -87,10 +87,10 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 
 ### Site plan
 
-Outside Switzerland, **Load site plan** also draws a 2D plan of streets, water,
+Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
 bridges, trees and vegetation around the site, with a cross at the project centre. In the
 Netherlands and Helsinki it also draws building outlines. It is on by default. The panel
-lists the services it will ask, with their licences, under the checkbox before you load.
+lists the services it will ask, with their licences, under **Data** before you load.
 Untick it to ask none of them.
 
 | Site | Services |

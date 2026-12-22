@@ -239,3 +239,17 @@ test('non-Swiss IFC with a non-LN02 vertical datum resolves to outside-switzerla
     configureCrsLoaders(previous);
   }
 });
+
+test('a model without a placement is only called not georeferenced once it has been read in full', async () => {
+  const { ifcDataStore, ...unread } = fixtureModel('unplaced');
+  const reasonFor = async (model: object) => {
+    seed({ ...unread, ...model } as FederatedModel);
+    const anchor = await resolveSiteContextAnchor('unplaced');
+    return anchor.ok ? 'ok' : anchor.reason;
+  };
+  assert.equal(await reasonFor({ isUnboundedStreaming: true, loadState: 'complete', ifcDataStore }), 'streaming');
+  assert.equal(await reasonFor({ isUnboundedStreaming: true, loadState: 'streaming-geometry' }), 'streaming');
+  for (const loadState of ['pending', 'streaming-geometry', 'hydrating-metadata']) assert.equal(await reasonFor({ loadState }), 'loading');
+  assert.equal(await reasonFor({ loadState: 'complete', ifcDataStore }), 'not-georeferenced');
+  assert.equal(await reasonFor({ loadState: 'complete' }), 'not-georeferenced', 'a finished mesh or point cloud has no data store');
+});

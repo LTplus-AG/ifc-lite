@@ -23,6 +23,8 @@ Open the model’s **Information** panel and choose **Location & context**. For 
 4. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
 5. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
 
+For an already positioned model, go straight to **Site context**. **Regional coverage** lists the regions with detailed layers and the height reference they need. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability. Expand the notes on a partial layer to see which source data was unavailable.
+
 ## Show
 
 ```bash

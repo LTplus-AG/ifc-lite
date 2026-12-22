@@ -123,12 +123,13 @@ export interface SiteContextModelInfo {
   worldwideAnchor?: WorldwideAnchor;
 }
 
-/** What the user last asked for, kept after the run ends so the section can offer it again. */
-export interface SiteContextChoice {
+/** What the Swiss section offers to load, kept here for the same reason as `WorldwideContextChoice`. */
+export interface SwissContextChoice {
   radius: SiteContextRadius;
-  categories: SiteContextLayerKind[];
+  categories: readonly SiteContextLayerKind[];
   imagery: boolean;
 }
+const SWISS_CHOICE: SwissContextChoice = { radius: 200, categories: ['terrain', 'parcel', 'buildings'], imagery: true };
 
 /**
  * Run state belongs to one run. `siteContextAbort` is the run's identity: a
@@ -141,7 +142,7 @@ export interface SiteContextChoice {
 export interface SiteContextSlice {
   /** The running request; `null` when no run is in progress. */
   siteContextRequest: SiteContextRequest | null;
-  siteContextLastChoice: SiteContextChoice | null;
+  swissContextChoice: SwissContextChoice;
   worldwideContextChoice: WorldwideContextChoice;
   siteContextCategories: Partial<Record<SiteContextLayerKind, SiteContextCategoryState>>;
   siteContextProgress: SiteContextProgress | null;
@@ -166,7 +167,8 @@ export interface SiteContextSlice {
   abortSiteContextRequest: () => void;
   /** A run that saw its own abort settles, if it is still the current one; never touches a newer run. */
   settleAbortedSiteContextRun: (run: AbortController) => void;
-  setSiteContextError: (run: AbortController, message: string | null) => void;
+  /** `run` is null for a load that failed before its run began. */
+  setSiteContextError: (run: AbortController | null, message: string | null) => void;
   /** A site-context model arrived outside any fetch run (a dropped site-context GLB): its category points at it. */
   recordArrivedSiteContextCategory: (kind: SiteContextLayerKind, patch: Partial<SiteContextCategoryState>) => void;
   registerSiteContextModel: (modelId: string, info: SiteContextModelInfo) => void;
@@ -175,6 +177,7 @@ export interface SiteContextSlice {
   /** The plan asked for could not be loaded. An earlier one of the same project does not stay beside the error; another project's does. */
   failStreetscapePlan: (run: AbortController, failure: StreetscapeFailure) => void;
   setSiteContextVisualStyle: (style: ContextVisualStyle) => void;
+  setSwissContextChoice: (patch: Partial<SwissContextChoice>) => void;
   setWorldwideContextChoice: (patch: Partial<WorldwideContextChoice>) => void;
 }
 
@@ -218,7 +221,7 @@ function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories' | 's
 
 export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], SiteContextSlice> = (set, get) => ({
   siteContextRequest: null,
-  siteContextLastChoice: null,
+  swissContextChoice: SWISS_CHOICE,
   worldwideContextChoice: WORLDWIDE_CHOICE,
   siteContextCategories: {},
   siteContextProgress: null,
@@ -242,9 +245,6 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     }
     set({
       siteContextRequest: request,
-      // The Swiss section offers this again; a worldwide load knows neither parcels nor imagery.
-      siteContextLastChoice: request.centre.crs === 'EPSG:4326' ? get().siteContextLastChoice
-        : { radius: request.radius, categories: request.categories, imagery: request.imagery },
       siteContextCategories: categories,
       siteContextProgress: null,
       siteContextAbort: abort,
@@ -310,6 +310,8 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 
   setSiteContextVisualStyle: (style) => set({ siteContextVisualStyle: style }),
 
+  setSwissContextChoice: (patch) => set((state) => ({ swissContextChoice: { ...state.swissContextChoice, ...patch } })),
+
   setWorldwideContextChoice: (patch) => set((state) => ({ worldwideContextChoice: { ...state.worldwideContextChoice, ...patch } })),
 });
 
@@ -321,14 +323,14 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 export const siteContextTeardown = defineSliceTeardown(
   'siteContextSlice',
   [
-    'siteContextRequest', 'siteContextLastChoice', 'worldwideContextChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
+    'siteContextRequest', 'swissContextChoice', 'worldwideContextChoice', 'siteContextCategories', 'siteContextProgress', 'siteContextAbort',
     'siteContextStats', 'siteContextError', 'siteContextModels', 'siteContextVisualStyle', 'siteStreetscapePlan',
     'siteStreetscapeError',
   ],
   {
     'session-reset': () => ({
       siteContextRequest: null,
-      siteContextLastChoice: null,
+      swissContextChoice: SWISS_CHOICE,
       worldwideContextChoice: WORLDWIDE_CHOICE,
       siteContextCategories: {},
       siteContextProgress: null,

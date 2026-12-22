@@ -1,0 +1,479 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { afterEach, test } from 'node:test';
+import { act } from 'react';
+import proj4 from 'proj4';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
+import { cleanup, click, render, settle, waitFor } from '@/test/render';
+import { fixtureModel } from '@/test/store-fixture';
+import { resolve } from '@/i18n/registry';
+import { resetFeaturesForTest } from '@/lib/features';
+import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
+import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
+import { watchWorldwideContextPlacement, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
+import { useViewerStore, type FederatedModel } from '@/store';
+import { SiteContextSection } from './SiteContextSection';
+
+const initialState = useViewerStore.getState();
+
+afterEach(() => {
+  cleanup();
+  resetFeaturesForTest();
+  clearWorldwideContextPlanCache();
+  useViewerStore.setState(initialState, true);
+});
+
+const BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
+const COORD_INFO: CoordinateInfo = {
+  shiftedBounds: BOUNDS,
+  originalBounds: BOUNDS,
+  originShift: { x: 0, y: 0, z: 0 },
+  hasLargeCoordinates: false,
+};
+
+function georeferencedModel(
+  id: string,
+  crs: string,
+  eastings: number,
+  northings: number,
+  orthogonalHeight: number,
+  verticalDatum?: string,
+): FederatedModel {
+  const base = fixtureModel(id);
+  return {
+    ...base,
+    ifcDataStore: null,
+    geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: COORD_INFO },
+    spatialReference: spatialReferenceFromIfc({
+      coordinateInfo: COORD_INFO,
+      lengthUnitScale: 1,
+      projectedCRS: { id: 3, name: crs, mapUnitScale: 1, verticalDatum },
+      mapConversion: {
+        id: 1,
+        sourceCRS: 2,
+        targetCRS: 3,
+        eastings,
+        northings,
+        orthogonalHeight,
+        xAxisAbscissa: 1,
+        xAxisOrdinate: 0,
+        scale: 1,
+      },
+    }),
+  };
+}
+
+function buttonByText(root: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return [...root.querySelectorAll('button')].find(el => el.textContent?.trim() === text);
+}
+
+test('SiteContextSection shows regional coverage before placement', async () => {
+  const unplaced = fixtureModel('unplaced');
+  useViewerStore.setState({ models: new Map([[unplaced.id, unplaced]]) });
+
+  const root = render(<SiteContextSection modelId={unplaced.id} editable />);
+  await settle();
+
+  const refusal = root.querySelector('[data-testid="site-context-refusal"]');
+  assert.ok(refusal);
+  assert.equal(refusal.getAttribute('data-reason'), 'not-georeferenced');
+
+  const coverage = root.querySelector('[data-testid="regional-coverage-summary"]');
+  assert.ok(coverage, 'regional coverage must be visible before placement');
+  assert.ok(coverage.hasAttribute('open'));
+  assert.ok(coverage.querySelector('[data-region="amsterdam"]'));
+  assert.ok(coverage.querySelector('[data-region="london"]'));
+  assert.ok(coverage.querySelector('[data-region="paris"]'));
+  assert.ok(coverage.querySelector('[data-region="switzerland"]'));
+  assert.ok(coverage.querySelector('[data-region="global"]'));
+  const text = coverage.textContent ?? '';
+  assert.ok(text.includes('EPSG:28992 / EPSG:5709'));
+  assert.ok(text.includes('EPSG:27700 / EPSG:5701'));
+  assert.ok(text.includes('EPSG:2154 / EPSG:5720'));
+});
+
+test('SiteContextSection does not call a model that is only streamed, or still loading, not georeferenced', async () => {
+  const { ifcDataStore: _unread, ...model } = fixtureModel('unplaced');
+  for (const [state, reason] of [[{ isUnboundedStreaming: true }, 'streaming'], [{ loadState: 'streaming-geometry' }, 'loading']] as const) {
+    useViewerStore.setState({ models: new Map([[model.id, { ...model, ...state } as unknown as FederatedModel]]) });
+    const root = render(<SiteContextSection modelId={model.id} editable />);
+    await settle();
+    assert.equal(root.querySelector('[data-testid="site-context-waiting"]')?.getAttribute('data-reason'), reason);
+    assert.equal(root.querySelector('[data-testid="site-context-refusal"]'), null);
+  }
+});
+
+test('SiteContextSection preserves modelId, editable and onConfirmVerticalDatum for Paris worldwide flow', async () => {
+  proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+  proj4.defs('EPSG:2056', '+proj=somerc +lat_0=46.95240555555556 +lon_0=7.439583333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +units=m +no_defs');
+
+  const parisNoHeight = georeferencedModel('paris', 'EPSG:2154', 653210, 6862010, 35);
+  useViewerStore.setState({ models: new Map([[parisNoHeight.id, parisNoHeight]]) });
+
+  const confirmed: string[] = [];
+  const root = render(
+    <SiteContextSection
+      modelId={parisNoHeight.id}
+      editable
+      onConfirmVerticalDatum={crs => confirmed.push(crs)}
+    />,
+  );
+  await settle();
+
+  assert.ok(root.querySelector('[data-testid="site-context-section"]'));
+  const confirmBtn = buttonByText(root, 'Declare EPSG:5720');
+  assert.ok(confirmBtn, 'offers matching vertical datum declaration when verticalCrs is missing');
+  click(confirmBtn);
+  assert.deepEqual(confirmed, ['EPSG:5720']);
+
+  // Now supply IGN69 and a loaded terrain layer with a partial issue + an active abort controller.
+  const parisWithHeight = georeferencedModel('paris', 'EPSG:2154', 653210, 6862010, 35, 'IGN69');
+  const terrainModel = { ...fixtureModel('ctx-terrain'), visible: true };
+  const abortController = new AbortController();
+  act(() => {
+    clearWorldwideContextPlanCache();
+    useViewerStore.setState({
+      models: new Map([
+        [parisWithHeight.id, parisWithHeight],
+        [terrainModel.id, terrainModel],
+      ]),
+      siteContextAbort: abortController,
+      siteContextCategories: {
+        terrain: {
+          status: 'partial',
+          modelId: terrainModel.id,
+          anchorModelId: parisWithHeight.id,
+          issues: [{ code: 'partial-tile', severity: 'warning', message: 'Missing 2 edge samples' }],
+          attribution: [{
+            datasetId: 'rge-alti',
+            text: 'IGN – RGE ALTI®',
+            licence: 'Licence Ouverte / Open Licence 2.0',
+            termsUrl: 'https://www.etalab.gouv.fr/licence-ouverte-open-licence/',
+            restrictions: [],
+            termsVerifiedOn: '2026-12-16',
+          }],
+        },
+      },
+    });
+  });
+  await settle();
+
+  const text = root.textContent ?? '';
+  assert.ok(text.includes('Missing 2 edge samples'));
+  assert.ok(text.includes('IGN – RGE ALTI®'));
+
+  // Cancel aborts the active site-context request.
+  const cancelBtn = buttonByText(root, 'Cancel');
+  assert.ok(cancelBtn);
+  click(cancelBtn);
+  assert.equal(abortController.signal.aborted, true);
+
+  // Per-layer visibility toggle updates the loaded terrain model in store.
+  const showTerrain = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Terrain'));
+  const checkbox = showTerrain?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(checkbox);
+  assert.equal(checkbox.checked, true);
+  click(checkbox);
+  assert.equal(useViewerStore.getState().models.get(terrainModel.id)?.visible, false);
+});
+
+test('SiteContextSection retains Swiss capabilities, per-layer visibility, partial errors and cancellation', async () => {
+  proj4.defs('EPSG:2056', '+proj=somerc +lat_0=46.95240555555556 +lon_0=7.439583333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +units=m +no_defs');
+
+  const zurich = georeferencedModel('zurich', 'EPSG:2056', 2683100, 1247900, 410, 'LN02');
+  const parcelModel = { ...fixtureModel('swiss-parcel'), visible: true };
+  const abortController = new AbortController();
+
+  useViewerStore.setState({
+    models: new Map([
+      [zurich.id, zurich],
+      [parcelModel.id, parcelModel],
+    ]),
+    siteContextAbort: abortController,
+    siteContextCategories: {
+      parcel: {
+        status: 'partial',
+        modelId: parcelModel.id,
+        anchorModelId: zurich.id,
+        issues: [{ code: 'terms-unverified', severity: 'warning', message: 'Cantonal parcel terms unverified' }],
+        attribution: [],
+      },
+    },
+    // The credits of the layer in the scene stay while its category is loading again.
+    siteContextModels: new Map([[parcelModel.id, {
+      kind: 'parcel',
+      attribution: [{
+        datasetId: 'cadastre',
+        text: '© Canton of the loaded parcels',
+        licence: 'Cantonal terms',
+        termsUrl: 'https://www.cadastre.ch',
+        restrictions: [],
+        termsVerifiedOn: null,
+      }],
+      issues: [],
+      complete: false,
+      origin: [2683100, 1247900, 410],
+    }]]),
+  });
+
+  let loaderInvoked = false;
+  const root = render(
+    <SiteContextSection
+      modelId={zurich.id}
+      editable
+      loadContext={async () => ({
+        loadSiteContext: async () => {
+          loaderInvoked = true;
+        },
+      })}
+    />,
+  );
+  await settle();
+
+  assert.ok(root.querySelector('[data-testid="swiss-context-section"]'));
+  const text = root.textContent ?? '';
+  assert.ok(text.includes('EPSG:2056 / EPSG:5728'));
+  assert.ok(text.includes('Cantonal parcel terms unverified'));
+  assert.ok(text.includes('© Canton of the loaded parcels'));
+
+  // Cancel button aborts running Swiss request.
+  const cancelBtn = buttonByText(root, 'Cancel');
+  assert.ok(cancelBtn);
+  click(cancelBtn);
+  assert.equal(abortController.signal.aborted, true);
+
+  // Per-layer visibility toggle updates loaded Swiss parcel model.
+  const showParcel = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Parcel'));
+  const checkbox = showParcel?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(checkbox);
+  click(checkbox);
+  assert.equal(useViewerStore.getState().models.get(parcelModel.id)?.visible, false);
+
+  // Clear abort state and verify canonical loadContext fires on Load click.
+  act(() => useViewerStore.setState({ siteContextAbort: null }));
+  await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'Swiss load button available');
+  const loadBtn = buttonByText(root, 'Load site context');
+  assert.ok(loadBtn);
+  click(loadBtn);
+  await waitFor(() => loaderInvoked, 'canonical Swiss loadContext invoked');
+  assert.equal(loaderInvoked, true);
+
+  // Privacy flag disables surface cleanly on re-render.
+  act(() => resetFeaturesForTest({ default: 'all', disable: ['privacy.third-party'] }));
+  cleanup();
+  const blocked = render(<SiteContextSection modelId={zurich.id} editable />);
+  await settle();
+  assert.equal(blocked.querySelector('[data-testid="site-context-section"]'), null);
+});
+
+test('the Swiss section keeps its settings and a failed load when it is mounted again', async () => {
+  proj4.defs('EPSG:2056', '+proj=somerc +lat_0=46.95240555555556 +lon_0=7.439583333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +units=m +no_defs');
+  const zurich = georeferencedModel('zurich', 'EPSG:2056', 2683100, 1247900, 410, 'LN02');
+  useViewerStore.setState({ models: new Map([[zurich.id, zurich]]) });
+  const mount = async () => {
+    const root = render(<SiteContextSection modelId={zurich.id} editable loadContext={async () => { throw new Error('offline'); }} />);
+    await waitFor(() => Boolean(buttonByText(root, 'Load site context')), 'the Swiss section is ready');
+    return root;
+  };
+  const box = (root: HTMLElement, label: string) => [...root.querySelectorAll('label')]
+    .find(el => el.textContent?.trim() === label)?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  const radius = (root: HTMLElement) => root.querySelector<HTMLInputElement>('input[type="radio"][value="500"]');
+
+  const first = await mount();
+  click(radius(first)!);
+  click(box(first, 'Parcel')!);
+  click(box(first, 'Drape aerial imagery')!);
+  click(buttonByText(first, 'Load site context')!);
+  await waitFor(() => first.querySelector('[role="alert"]')?.textContent === 'offline', 'the failure is shown');
+  cleanup();
+
+  const again = await mount();
+  assert.equal(radius(again)?.checked, true);
+  assert.deepEqual(['Terrain', 'Parcel', 'Buildings', 'Drape aerial imagery'].map(label => box(again, label)?.checked), [true, false, true, false]);
+  assert.equal(again.querySelector('[role="alert"]')?.textContent, 'offline');
+});
+
+test('SiteContextSection preserves Flat 2D plan-only option and keeps existing buildings layer on terrain outage', async () => {
+  proj4.defs('EPSG:32654', '+proj=utm +zone=54 +datum=WGS84 +units=m +no_defs');
+  const tokyo = georeferencedModel('tokyo', 'EPSG:32654', 388_000, 3_950_000, 12, 'EPSG:3855');
+  const existingBuildings = { ...fixtureModel('tokyo-bldgs-existing'), visible: true };
+  useViewerStore.setState({
+    models: new Map([
+      [tokyo.id, tokyo],
+      [existingBuildings.id, existingBuildings],
+    ]),
+    siteContextCategories: {
+      buildings: {
+        status: 'error',
+        modelId: existingBuildings.id,
+        anchorModelId: tokyo.id,
+        issues: [{
+          code: 'footprint-terrain-ground-unavailable',
+          severity: 'warning',
+          message: 'Context terrain ground unavailable. 3D building placement suppressed to avoid placing them at Z=0; existing placed layers were kept. Retry when terrain recovers or switch to Flat 2D.',
+        }],
+        attribution: [],
+      },
+    },
+  });
+
+  const root = render(<SiteContextSection modelId={tokyo.id} editable />);
+  await settle();
+
+  const radioFor = (value: string) => root.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+  await waitFor(() => Boolean(radioFor('planar')), 'Flat 2D plan-only massing control rendered');
+  const planarRadio = radioFor('planar');
+  assert.ok(planarRadio);
+  assert.ok(radioFor('source-heights'));
+  assert.ok(radioFor('estimated'));
+  const text = root.textContent ?? '';
+  assert.ok(text.includes('Source heights'));
+  assert.ok(text.includes('Estimated 3D'));
+  assert.ok(text.includes('Flat 2D'));
+  assert.ok(text.includes('3D building placement suppressed'));
+  assert.ok(text.includes('Mapterhorn'));
+  assert.ok(text.includes('ODbL-1.0'));
+  click(planarRadio);
+  assert.equal(planarRadio.checked, true);
+
+  // Existing placed buildings layer remains controllable despite the outage alert.
+  const showBuildings = [...root.querySelectorAll('label')].find(el => el.textContent?.includes('Show Buildings'));
+  const checkbox = showBuildings?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  assert.ok(checkbox, 'existing buildings layer visibility toggle must remain available');
+  assert.equal(checkbox.checked, true);
+  click(checkbox);
+  assert.equal(useViewerStore.getState().models.get(existingBuildings.id)?.visible, false);
+});
+
+test('real IFC with no vertical datum offers approximate visual-only preview first and switches cleanly to surveyed mode', async () => {
+  proj4.defs('EPSG:32760', '+proj=utm +zone=60 +south +datum=WGS84 +units=m +no_defs');
+  proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+
+  // 1. Parse the real shipped building-architecture.ifc sample (EPSG:32760, no vertical datum).
+  const raw = readFileSync(new URL('../../../../public/samples/building-architecture.ifc', import.meta.url));
+  const dataStore = await new IfcParser().parseColumnar(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+  const georef = extractGeoreferencingOnDemand(dataStore);
+  assert.ok(georef?.mapConversion && georef?.projectedCRS, 'real IFC sample must carry IfcMapConversion and IfcProjectedCRS');
+  assert.equal(georef.projectedCRS.name, 'EPSG:32760');
+  assert.equal(georef.projectedCRS.verticalDatum, undefined, 'real IFC sample must start with no declared vertical datum');
+
+  const realSpatialRef = spatialReferenceFromIfc({
+    coordinateInfo: COORD_INFO,
+    lengthUnitScale: 0.001,
+    projectedCRS: georef.projectedCRS,
+    mapConversion: georef.mapConversion,
+  });
+  assert.equal(realSpatialRef.horizontal?.id, 'EPSG:32760');
+  assert.equal(realSpatialRef.vertical, undefined);
+
+  const realModel: FederatedModel = {
+    ...fixtureModel('real-building-arch'),
+    name: 'building-architecture.ifc',
+    ifcDataStore: dataStore,
+    geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: COORD_INFO },
+    spatialReference: realSpatialRef,
+  };
+  useViewerStore.setState({ models: new Map([[realModel.id, realModel]]) });
+
+  const root = render(<SiteContextSection modelId={realModel.id} editable onConfirmVerticalDatum={() => {}} />);
+  await settle();
+  await waitFor(
+    () => (root.textContent ?? '').includes(resolve('siteContext.worldwide.caveat')),
+    'pre-load approximate visual-only notice rendered for real IFC with no vertical datum',
+  );
+  // Must not invent or edit vertical datum on the real IFC model.
+  assert.equal(useViewerStore.getState().models.get(realModel.id)?.spatialReference?.vertical, undefined);
+  const realText = root.textContent ?? '';
+  assert.ok(realText.includes('Mapterhorn'));
+  assert.ok(realText.includes('ODbL-1.0'));
+  assert.ok(root.querySelector('input[type="radio"][value="planar"]'), 'Flat 2D plan-only option available');
+  assert.ok(buttonByText(root, 'Declare EPSG:3855'));
+
+  // Disabling third-party consent immediately blocks surface rendering.
+  act(() => resetFeaturesForTest({ default: 'all', disable: ['privacy.third-party'] }));
+  cleanup();
+  const deniedRoot = render(<SiteContextSection modelId={realModel.id} editable />);
+  await settle();
+  assert.equal(deniedRoot.querySelector('[data-testid="site-context-section"]'), null);
+  cleanup();
+  resetFeaturesForTest();
+  clearWorldwideContextPlanCache();
+
+  // 2. Rehearse switching a real parsed IFC in Paris (EPSG:2154, no vertical datum) -> surveyed IGN69 mode.
+  const parisNoDatum: FederatedModel = {
+    ...georeferencedModel('paris-real-ifc', 'EPSG:2154', 653_210, 6_862_010, 35),
+    ifcDataStore: dataStore,
+  };
+  useViewerStore.setState({ models: new Map([[parisNoDatum.id, parisNoDatum]]) });
+  const oldDeclaration = worldwideAnchorDeclaration(parisNoDatum.id);
+  assert.ok(oldDeclaration);
+  const approxTerrainModel = { ...fixtureModel('approx-terrain'), visible: true };
+  useViewerStore.setState({
+    models: new Map([
+      [parisNoDatum.id, parisNoDatum],
+      [approxTerrainModel.id, approxTerrainModel],
+    ]),
+    siteContextModels: new Map([[approxTerrainModel.id, {
+      kind: 'terrain',
+      attribution: [],
+      issues: [{ code: 'context-heights-approximate', severity: 'warning', message: 'Approximate terrain' }],
+      complete: true,
+      origin: [653_210, 6_862_010, 35],
+      worldwideAnchor: { modelId: parisNoDatum.id, declaration: oldDeclaration, radius: 100, approximate: true },
+    }]]),
+  });
+  watchWorldwideContextPlacement();
+
+  const onConfirmVerticalDatum = (crs: string) => {
+    const current = useViewerStore.getState().models.get(parisNoDatum.id);
+    if (!current) return;
+    const upgraded: FederatedModel = {
+      ...georeferencedModel(parisNoDatum.id, 'EPSG:2154', 653_210, 6_862_010, 35, crs),
+      ifcDataStore: dataStore,
+    };
+    const nextModels = new Map(useViewerStore.getState().models);
+    nextModels.set(parisNoDatum.id, upgraded);
+    useViewerStore.setState({ models: nextModels });
+  };
+
+  const parisRoot = render(
+    <SiteContextSection modelId={parisNoDatum.id} editable onConfirmVerticalDatum={onConfirmVerticalDatum} />,
+  );
+  await settle();
+  await waitFor(
+    () => (parisRoot.textContent ?? '').includes(resolve('siteContext.worldwide.caveat')),
+    'Paris IFC without vertical datum shows approximate visual-only preview before loading',
+  );
+  // Before declaring IGN69: NO measured IGN layers are planned in the layer selector (only approximate global preview).
+  const layerRows = () => [...parisRoot.querySelectorAll('[data-testid="worldwide-context-section"] fieldset:not([role="radiogroup"]) > div')]
+    .filter(row => !row.querySelector('[data-testid="site-plan-sources"]')).map(row => row.textContent).join(' ');
+  assert.ok(layerRows().includes('Mapterhorn'));
+  assert.ok(!layerRows().includes('IGN – RGE ALTI®'));
+  assert.ok(!layerRows().includes('IGN – BD TOPO®'));
+
+  // Switch to surveyed mode by clicking Declare EPSG:5720.
+  const declareBtn = buttonByText(parisRoot, 'Declare EPSG:5720');
+  assert.ok(declareBtn);
+  click(declareBtn);
+  await settle();
+
+  await waitFor(
+    () => layerRows().includes('IGN – RGE ALTI®'),
+    'declaring EPSG:5720 switches planned layers to surveyed IGN France',
+  );
+  assert.equal((parisRoot.textContent ?? '').includes(resolve('siteContext.worldwide.caveat')), false, 'the approximate caveat clears with the declared height reference');
+  assert.ok(layerRows().includes('IGN – RGE ALTI®'));
+  assert.ok(layerRows().includes('IGN – BD TOPO®'));
+  assert.ok(layerRows().includes(resolve('siteContext.source.terrainMeasured')));
+  // Approximate context layer loaded under the old undefined datum is evicted automatically.
+  await waitFor(
+    () => !useViewerStore.getState().models.has(approxTerrainModel.id),
+    'stale approximate layer loaded before declaring vertical datum is evicted on surveyed switch',
+  );
+});

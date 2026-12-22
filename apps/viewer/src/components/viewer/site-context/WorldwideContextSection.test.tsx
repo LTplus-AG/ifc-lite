@@ -29,7 +29,6 @@ import { deferred, type Deferred } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { arriveInScene, expectSceneMatchesCategories } from '@/test/site-context-scene';
 import { fixtureModel } from '@/test/store-fixture';
-import { SiteContextSection } from './SiteContextSection';
 import { WorldwideContextSection } from './WorldwideContextSection';
 
 let initial = useViewerStore.getState();
@@ -266,7 +265,7 @@ test('the choices survive the panel being mounted again, as it is when a layer a
   assert.deepEqual([pick(again, '200')?.checked, pick(again, 'planar')?.checked, isOn(terrain(again)), isOn(sitePlan(again))], [true, true, false, false]);
   pressLoad(again);
   assert.deepEqual([state().siteContextRequest?.radius, state().siteContextRequest?.categories], [200, ['buildings']]);
-  assert.equal(state().siteContextLastChoice, null, 'the Swiss section keeps its own defaults');
+  assert.equal(state().swissContextChoice.radius, 200, 'the Swiss section keeps its own choice');
   await waitFor(() => state().siteContextAbort === null, 'the load ends');
 });
 
@@ -604,14 +603,6 @@ test('approximate layers carry their caveat before anything is loaded', async ()
   assert.ok(says(root, 'siteContext.source.buildingsWorldwide'));
   assert.match(root.textContent ?? '', /© Mapterhorn/, 'the browser asks its tiles');
   assert.equal(loader.calls.length, 0);
-});
-
-test('an editable model placed outside Switzerland still says what to check if it belongs there', async () => {
-  const project = await projectAt(TOKYO);
-  useViewerStore.setState({ models: new Map([[project.id, project]]), activeModelId: project.id });
-  const root = render(<SiteContextSection modelId={project.id} editable />);
-  await waitFor(() => canLoad(root), 'the worldwide panel is offered');
-  assert.ok(says(root, 'siteContext.refusal.outsideHint'));
 });
 
 test('measured layers carry no such caveat, and come from the national source', async () => {

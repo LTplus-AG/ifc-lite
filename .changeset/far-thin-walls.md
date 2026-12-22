@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/server-bin": minor
+"@ifc-lite/server-bin": major
 "@ifc-lite/wasm": patch
 ---
 

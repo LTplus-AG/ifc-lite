@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Renderer } from './index.js';
 import type { MeshData } from '@ifc-lite/geometry';
@@ -12,6 +12,10 @@ import { OpaqueVisibilityPass } from './opaque-visibility-pass.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
 import { highlightKeepsFragment, MESH_FLAG_HIGHLIGHTED_ENTITIES, MESH_FLAG_ONE_ENTITY } from './entity-highlight-table.js';
 import { sectionExclusions } from './section-exclusions.js';
+
+// The stub pipeline cannot build the draw stream, which starts once a scene held for `settleMs`: stop the clock,
+// so that a slow machine draws the same frames as a fast one.
+mock.method(performance, 'now', () => 0);
 
 /**
  * #10264 S3: the selection and hover highlight of entities held by colour

@@ -28,7 +28,7 @@ export const reportFederationError = (
 ) => // #5851: retry required
   showLoadError(useViewerStore.getState().setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
 
-class CompositionBusy extends Error {}
+export class CompositionBusy extends Error {}
 
 // Only unexpected, unreported rejections should put the Retry card back.
 const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {
@@ -198,8 +198,10 @@ export async function addIfcxOverlayFiles(
   // Re-composing resets viewer state; see loadFederatedIfcx for why.
   refuseWhileWorkflowRuns(null); // awaiting callers (Flow and draft publish) own what follows the add; a card Retry would skip it
   const ifcxOverlays = [...existingOverlays, ...newBuffers];
-  const recompose = async (): Promise<CompositionOutcome> => {
-    const commit = commitGuard(beforePrimaryReset, requireIdle), modelId = crypto.randomUUID();
+  const recompose = async (guard?: () => void): Promise<CompositionOutcome> => {
+    const commit = commitGuard(guard, requireIdle), modelId = crypto.randomUUID();
+    // Before loadFile as well: a load refused only at its commit shows as a failed one, and drops an add that starts meanwhile.
+    try { guard?.(); } catch (error) { useViewerStore.getState().setLastLoadRetry(null); throw error; }
     await loadFile(
       base,
       { kind: 'primary', modelId },
@@ -207,11 +209,12 @@ export async function addIfcxOverlayFiles(
         ifcxOverlays,
         beforePrimaryReset: commit.check,
         onPrimaryReset,
-        retryOperation: offerRetry && !beforePrimaryReset ? retryComposition(recompose) : null,
+        // As in loadFederatedIfcxFiles: once the load committed, the guard described a scene that is gone.
+        retryOperation: offerRetry ? retryComposition(() => recompose(commit.committed() ? undefined : guard)) : null,
       },
     );
     commit.settle();
     return outcomeOf(modelId);
   };
-  return recompose();
+  return recompose(beforePrimaryReset);
 }

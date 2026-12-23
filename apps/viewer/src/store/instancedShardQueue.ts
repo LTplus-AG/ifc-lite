@@ -98,8 +98,8 @@ function modelIdsOf(shards: readonly PendingInstancedShard[]): Set<string> {
  */
 export function enqueueInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken): void {
   if (shards.length === 0) return;
-  // Fenced by discards, not by the epoch: a part dropped earlier in this load must not turn its later ones away.
-  if (typeof fromGeneration === 'number' ? fromGeneration !== generation : fromGeneration.generation !== generation || fromGeneration.discards !== discardsOf(modelId)) {
+  // A part dropped earlier in this load must not turn its later ones away.
+  if (!loadCurrent(modelId, fromGeneration)) {
     noteDroppedInstancedShards('superseded', shards.length, [modelId]);
     return;
   }
@@ -154,7 +154,7 @@ export function drainInstancedShards(
  * takes the id next, nor fall back to another model's index).
  */
 export function discardInstancedShards(modelId?: string): void {
-  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); unreadableLoads.clear(); }
+  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); incompleteLoads.clear(); }
   // A model-scoped discard ends that model's supply even when nothing was queued: a load
   // still running for it must not feed the next supply (`instancedShardSupplyToken`).
   else { bumpModelEpoch(modelId); modelDiscards.set(modelId, discardsOf(modelId) + 1); }
@@ -192,14 +192,14 @@ export function instancedShardModelEpoch(modelId: string): number { return model
 const modelDiscards = new Map<string, number>();
 function discardsOf(modelId: string): number { return modelDiscards.get(modelId) ?? 0; }
 
-/** Loads the user was already told are missing a part, per load. */
-const unreadableLoads = new Set<string>();
+/** Loads the user was already told are missing a part. */
+const incompleteLoads = new Set<string>();
 const loadKey = (modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>) => `${from.generation}/${from.discards}/${modelId}`;
-/** Note that a part of `modelId`'s current load could not be read. True the first time in a load, so the user is told once. */
-export function markInstancedShardsUnreadable(modelId: string): boolean {
+/** Note that a part of `modelId`'s current load is missing from the scene. True the first time in a load, so the user is told once. */
+export function markInstancedPartMissing(modelId: string): boolean {
   const key = loadKey(modelId, instancedShardSupplyToken(modelId));
-  if (unreadableLoads.has(key)) return false;
-  unreadableLoads.add(key);
+  if (incompleteLoads.has(key)) return false;
+  incompleteLoads.add(key);
   return true;
 }
 
@@ -208,11 +208,17 @@ export interface InstancedShardSupplyToken { readonly generation: number; readon
 export function instancedShardSupplyToken(modelId: string): InstancedShardSupplyToken {
   return { generation, epoch: instancedShardModelEpoch(modelId), discards: discardsOf(modelId) };
 }
-/** Whether shards captured at `token` still belong to `modelId`'s current supply (a direct upload asks first). */
-export function instancedShardSupplyCurrent(modelId: string, token: InstancedShardSupplyToken): boolean { return supplyCurrent(modelId, token); }
-/** A bare generation number fences only full resets; a token also fences the model's own discards. */
-function supplyCurrent(modelId: string, from: number | InstancedShardSupplyToken): boolean {
-  return typeof from === 'number' ? from === generation : from.generation === generation && from.epoch === instancedShardModelEpoch(modelId);
+/** Whether `modelId` was removed (perhaps added again) since `token`. Neither a full reset nor a lost part counts. */
+export function instancedShardModelRemoved(modelId: string, token: InstancedShardSupplyToken): boolean { return token.discards !== discardsOf(modelId); }
+/** Whether shards captured at `token` still belong to `modelId`'s current load (a direct upload asks first). */
+export function instancedShardSupplyCurrent(modelId: string, token: InstancedShardSupplyToken): boolean { return loadCurrent(modelId, token); }
+/** A bare generation number fences only full resets; a token also fences the model's own removal. */
+function loadCurrent(modelId: string, from: number | InstancedShardSupplyToken): boolean {
+  return typeof from === 'number' ? from === generation : from.generation === generation && !instancedShardModelRemoved(modelId, from);
+}
+/** Whether the load may still state that its shards are whole: current, and no part lost since `from`. */
+function supplyWhole(modelId: string, from: number | InstancedShardSupplyToken): boolean {
+  return loadCurrent(modelId, from) && (typeof from === 'number' || from.epoch === instancedShardModelEpoch(modelId));
 }
 const supplyListeners = new Set<(supply: InstancedShardSupply) => void>();
 
@@ -224,7 +230,7 @@ const supplyListeners = new Set<(supply: InstancedShardSupply) => void>();
  * never proves completeness.
  */
 export function completeInstancedShardSupply(modelId: string, count: number, fromGeneration: number | InstancedShardSupplyToken): void {
-  if (!supplyCurrent(modelId, fromGeneration)) return;
+  if (!supplyWhole(modelId, fromGeneration)) return;
   const supply = { modelId, generation, epoch: instancedShardModelEpoch(modelId), count };
   for (const listener of supplyListeners) {
     try { listener(supply); } catch (error) { console.error('[instancedShardQueue] supply listener failed:', error); }
@@ -243,7 +249,7 @@ export function subscribeInstancedShardSupply(listener: (supply: InstancedShardS
  * (`noteInstancedShardModel`); a refused adoption requeues them here instead.
  */
 export function announceAdoptedInstancedShards(modelId: string, shards: readonly ArrayBuffer[], fromGeneration: number | InstancedShardSupplyToken): void {
-  if (shards.length === 0 || !supplyCurrent(modelId, fromGeneration)) return;
+  if (shards.length === 0 || !supplyWhole(modelId, fromGeneration)) return;
   emit({ kind: 'adopted', modelIds: new Set([modelId]), shards: shards.map((bytes) => ({ modelId, bytes })) });
 }
 

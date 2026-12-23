@@ -87,6 +87,25 @@ class History {
     this.tail = row.id; this.nodes.set(row.id, node);
     this.indexEntity(row.entityId, row.id); this.length++; this.order = undefined;
   }
+  /** Cancel the removal of a base row, so it never left its place. */
+  reinstate(row: Mutation): boolean {
+    const id = row.id;
+    if (!this.removed.delete(id)) return false;
+    this.reads.set(id, row);
+    let next = this.base!.next(id);
+    while (next !== null && this.removed.has(next)) next = this.base!.next(next);
+    if (next === null) this.inheritedTail = id;
+    // Rows removed from just before it named a successor beyond it.
+    const between = new Set<string>();
+    for (let at = this.base!.previous(id); at !== null; at = this.base!.previous(at)) {
+      const gone = this.removed.get(at);
+      if (!gone) break;
+      if (gone.beforeId === null || !between.has(gone.beforeId)) gone.beforeId = id;
+      between.add(at);
+    }
+    this.length++; this.order = undefined;
+    return true;
+  }
   erase(id: string): void {
     const own = this.nodes.get(id);
     if (own) {
@@ -205,6 +224,17 @@ export function historyForEntity(rows: Mutation[], entityId: number): Mutation[]
   const store = stores.get(rows);
   return store ? store.entityIds(entityId).map(id => store.get(id)) : rows.filter(row => row.entityId === entityId);
 }
+/** For each of one entity's rows, the next row of another entity; null at the end. */
+export function entityHistoryAnchors(rows: Mutation[], entityId: number): Array<string | null> {
+  const store = stores.get(rows);
+  if (!store) throw new Error('Expected an indexed mutation journal');
+  const ids = store.entityIds(entityId), own = new Set(ids), anchors = new Map<string, string | null>();
+  for (const id of [...ids].reverse()) {
+    const next = store.next(id);
+    anchors.set(id, next !== null && own.has(next) ? anchors.get(next) ?? null : next);
+  }
+  return ids.map(id => anchors.get(id) ?? null);
+}
 /** Take one entity's rows out of the journal, or only those of `type`, without visiting other rows. */
 export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mutation['type']): Mutation[] {
   const store = stores.get(rows);
@@ -240,4 +270,13 @@ export function finishHistory(original: Mutation[], next: Mutation[]) {
       return original;
     },
   };
+}
+
+/** Undo of a purge. Rows purged since the draft began return to their places;
+ * older ones are new to the draft, so a recorded step owns them as its own. */
+export function restoreEntityHistory(rows: Mutation[], entityId: number, entries: Mutation[]): void {
+  const store = stores.get(rows);
+  if (!store) throw new Error('Expected an indexed mutation journal');
+  purgeEntityHistory(rows, entityId, 'DELETE_ENTITY');
+  for (const row of entries) if (!store.reinstate(row)) store.append(row);
 }

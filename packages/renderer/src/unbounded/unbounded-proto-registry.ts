@@ -96,10 +96,9 @@ export class UnboundedPrototypeRegistry {
    * Two-phase batch reservation: validates and allocates `protoPool` slices for
    * all new prototypes in `payloads` WITHOUT writing to the GPU or mutating the
    * registry. Returns `null` (releasing any partial reservations) on failure.
-   * A later attempt then finds room: unused prototypes are retired, and as long
-   * as that is not enough, `dropOldestTile` releases more.
+   * Unused prototypes are then retired, so that a later attempt may find room.
    */
-  planRegisterBatch(payloads: readonly UnboundedPrototypePayload[], dropOldestTile?: () => boolean): PlannedPrototypeRegistration[] | null {
+  planRegisterBatch(payloads: readonly UnboundedPrototypePayload[]): PlannedPrototypeRegistration[] | null {
     // Reject impossible batches (slice > slabCap or deduplicated batch > pool budget) before touching/evicting cached prototypes.
     const preflightHashes = new Set<string>();
     let batchNeeded = 0;
@@ -137,8 +136,7 @@ export class UnboundedPrototypeRegistry {
       if (!vb || !ib) {
         if (vb) this.pool.releaseUnused(vb);
         rollback();
-        do this.retireUnusedForBytes(batchNeeded);
-        while (this.pool.retiringBytes < batchNeeded && dropOldestTile?.());
+        this.retireUnusedForBytes(batchNeeded);
         return null;
       }
       batchHashes.add(hKey);

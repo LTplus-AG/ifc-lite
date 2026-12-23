@@ -241,12 +241,35 @@ describe('placements the scanner cannot follow', { skip }, () => {
     }
   });
 
+  describe('when two records have the same number', () => {
+    const first = point(209, '500.,600.,7.') + '\n', last = point(209, '1.,2.,3.') + '\n', other = "#209=IFCPERSON($,'#1',$,$,$,$,$,$);\n";
+    const axis = '#200=IFCLOCALPLACEMENT($,#201);\n#201=IFCAXIS2PLACEMENT3D(#209,$,$);\n';
+    // An id that goes down closes a block. The index lists the block that begins with the higher id first.
+    const blocks = (a: string, b: string) => `#150=IFCLABEL('a');\n${a}#151=IFCLABEL('b');\n${b}#152=IFCLABEL('c');\n`;
+    // So many points that the scanner drops those from before.
+    const many = Array.from({ length: 80_000 }, (_, i) => `#${2_000_000 + i}=IFCCARTESIANPOINT((1.,2.,3.));\n`).join('');
+    const files: Record<string, (a: string, b: string) => File> = {
+      'read again for one window': (a, b) => fileOf(blocks(a, b), many, axis + wall(10, 200)),
+      'read at the end': (a, b) => fileOf(wall(10, 200), axis, blocks(a, b)),
+      'read at the end, far from each other': (a, b) => fileOf(wall(10, 200), axis, blocks(a, ''), blocks('', b)),
+    };
+    for (const [name, file] of Object.entries(files)) {
+      it(`takes the first in the file, ${name}`, async () => {
+        for (const b of [last, other]) assert.deepEqual((await scan(file(first, b))).at(10), [500, 600, 7]);
+        assert.equal((await scan(file(other, last))).tile(10).unplaced, true, 'the first is no point');
+      });
+    }
+  });
+
   it('draws the object where its tile stands, not where the text says', async () => {
     const shape = '#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,2.);\n#21=IFCEXTRUDEDAREASOLID(#20,$,#22,2.);\n#22=IFCDIRECTION((0.,0.,1.));\n' +
       "#23=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));\n#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));\n";
     const axis = '#200=IFCLOCALPLACEMENT($,#201);\n#201=IFCAXIS2PLACEMENT3D(#209,$,$);\n#202=';
-    for (const hide of Object.values(inText)) {
-      const file = fileOf(shape + "#10=IFCWALL($,$,'Wall',$,$,#200,#24,$);\n", axis + hide(point(209, '1.,2.,3.')) + point(209, '500.,600.,7.') + '\n');
+    const real = point(209, '500.,600.,7.') + '\n', wrong = point(209, '1.,2.,3.');
+    // The last one holds #209 twice, in two blocks.
+    const placements = [...Object.values(inText).map(hide => axis + hide(wrong) + real), "#150=IFCLABEL('a');\n" + real + axis + "IFCLABEL('b');\n" + wrong];
+    for (const text of placements) {
+      const file = fileOf(shape + "#10=IFCWALL($,$,'Wall',$,$,#200,#24,$);\n", text);
       const { tile, result } = await scan(file);
       const { EntityBlockIndex } = await import('./entity-block-index.js');
       const { meshSparseTile } = await import('./unbounded-sparse-tile.js');

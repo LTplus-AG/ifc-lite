@@ -189,7 +189,6 @@ export class UnboundedTileLayer implements ExternalTileLayer {
         payload.tileId, mi, payload.productIds, groups, this.tiles, this.stagedTiles,
         this.hlodBoxes.records, this.hlodBoxes.uniformModelIndex, this.defaultModelIndex,
       ),
-      dropOldestTile: () => this.evictLruTile(payload.tileId, false),
       requestEviction: (needPool, needProd, protectId) => {
         while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
         while (needProd > 0 && this.products.retiringBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }
@@ -228,12 +227,12 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     this.notifyTilesChanged();
   }
 
-  /** Further uploads soon evict by age. A caller that ranks tiles should make room for the better one itself. */
-  isFull(): boolean { return this.tilePool.usedBytes > this.tilePool.budgetBytes * 0.75 || this.products.liveBytes > this.productBudgetBytes * 0.75; }
   private evictToHighWater(protectTileId: number): void {
-    if (this.tilePool.usedBytes < Math.floor(this.tilePool.budgetBytes * 0.8) && this.products.liveBytes < Math.floor(this.productBudgetBytes * 0.8)) return;
-    while (this.isFull() && this.tiles.size > 1) {
-      if (!this.evictLruTile(protectTileId, this.tilePool.usedBytes <= this.tilePool.budgetBytes * 0.75)) break;
+    const highPool = Math.floor(this.tilePool.budgetBytes * 0.8), lowPool = Math.floor(this.tilePool.budgetBytes * 0.75);
+    const highProd = Math.floor(this.productBudgetBytes * 0.8), lowProd = Math.floor(this.productBudgetBytes * 0.75);
+    if ((this.tilePool.usedBytes < highPool && this.products.liveBytes < highProd) || this.tiles.size <= 1) return;
+    while ((this.tilePool.usedBytes > lowPool || this.products.liveBytes > lowProd) && this.tiles.size > 1) {
+      if (!this.evictLruTile(protectTileId, this.products.liveBytes > lowProd && this.tilePool.usedBytes <= lowPool)) break;
     }
   }
 

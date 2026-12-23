@@ -21,7 +21,7 @@ interface ProbeJob {
   cancel(): void;
 }
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
-type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'isFull'>;
+type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'>;
 
 export function center(min: Point, max: Point): [number, number, number] {
   return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
@@ -203,8 +203,6 @@ export class TileDemand {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
       if (this.running.has(id) || this.attempted.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
-      // The rest rank lower still. Meshing them would only push out better tiles.
-      if (this.mustReplace() && this.victimFor(id) === undefined) break;
       this.running.add(id);
       this.attempted.add(id);
       void this.load(tile).catch(error => {
@@ -217,31 +215,6 @@ export class TileDemand {
         this.pump();
       });
     }
-  }
-
-  /** Position in this view's order. Tiles it does not want come last. */
-  private rank(id: number): number {
-    const index = this.targets.findIndex(tile => tile.tileId === id);
-    return index < 0 ? Infinity : index;
-  }
-
-  private mustReplace(): boolean {
-    const { layer } = this.options;
-    for (const id of this.resident) {
-      if (!layer.hasTile(id)) this.resident.delete(id);
-    }
-    return this.resident.size >= DEFAULT_MAX_RESIDENT_TILES || (this.resident.size > 0 && layer.isFull());
-  }
-
-  /** The resident tile this view needs least, provided it needs `id` more. */
-  private victimFor(id: number): number | undefined {
-    let victim: number | undefined;
-    let worst = this.rank(id);
-    for (const key of this.resident) {
-      const rank = this.rank(key);
-      if (rank > worst) [victim, worst] = [key, rank];
-    }
-    return victim;
   }
 
   private wanted(id: number): boolean {
@@ -287,8 +260,11 @@ export class TileDemand {
       tile.unplaced = false;
     }
     if (!this.wanted(id)) return;
-    while (this.mustReplace()) {
-      const victim = this.victimFor(id);
+    for (const existing of this.resident) {
+      if (!layer.hasTile(existing)) this.resident.delete(existing);
+    }
+    if (this.resident.size >= DEFAULT_MAX_RESIDENT_TILES) {
+      const victim = [...this.resident].find(key => !this.wanted(key));
       if (victim === undefined) return;
       layer.evictTile(victim);
       this.resident.delete(victim);

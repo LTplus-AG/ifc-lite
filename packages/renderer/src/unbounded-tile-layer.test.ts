@@ -717,7 +717,7 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     single.destroy();
   });
 
-  it('makes room for new shapes by dropping the oldest tiles, and only as many as needed', async () => {
+  it('drops no tile for new shapes, but the shapes of a tile that left', async () => {
     const { device } = createFakeGpuDevice();
     // A shape takes two pages, so four tiles fill the pool with shapes that are all in use.
     const layer = new UnboundedTileLayer(device, { protoPoolBytes: 8 * GPU_PAGE_BYTES });
@@ -725,7 +725,8 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     const resident = () => [1, 2, 3, 4, 5].filter((id) => layer.hasTile(id));
     for (const id of [1, 2, 3, 4]) assert.equal(layer.uploadTile(own(id)), true);
     assert.equal(layer.uploadTile(own(5)), false);
-    assert.deepEqual(resident(), [2, 3, 4]);
+    assert.deepEqual(resident(), [1, 2, 3, 4]);
+    layer.evictTile(1);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(layer.uploadTile(own(5)), true);
     assert.deepEqual(resident(), [2, 3, 4, 5]);

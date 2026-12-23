@@ -23,8 +23,8 @@ import { scanStepRecordsBytes } from './step-record-decode.js';
 export type ProductColumns = Pick<UnboundedScanChunk, 'prodIds' | 'prodRgba8' | 'prodWorldXyz' | 'prodUnresolvedParent'>;
 type Read = (start: number, end: number) => Promise<Uint8Array>;
 type Records = Map<number, Uint8Array>;
-/** The records of some placements, and the ids they refer to. */
-class Followed extends Map<number, Uint8Array> { readonly named = new Set<number>(); }
+/** The records of some placements, the ids they refer to, and those of records that are no part of a placement. */
+class Followed extends Map<number, Uint8Array> { readonly named = new Set<number>(); readonly other = new Set<number>(); }
 
 /** Products that wait for the end of the scan, about 24 bytes each. Any more share tiles without a position. */
 const MAX_WAITING = 2 ** 20;
@@ -92,9 +92,10 @@ export class BlockRecords {
   }
 }
 
+/** In file order. When two records have the same number the first counts, as it does for the mesher. */
 function spansOf(index: EntityBlockIndex, id: number): EntityBlockSpan[] {
   try {
-    return index.findSpansForId(id, { remaining: MAX_PROBES });
+    return index.findSpansForId(id, { remaining: MAX_PROBES }).sort((a, b) => a.start - b.start);
   } catch (error) {
     if (error instanceof RangeError) return [];
     throw error;
@@ -150,12 +151,12 @@ function references(record: Uint8Array): number[] | undefined {
 function follow(open: Iterable<number>, records: Followed, find: (id: number) => Uint8Array | undefined, onRecord?: (id: number, record: Uint8Array) => void): Set<number> {
   const missing = new Set<number>(), stack = [...open], done = new Set<number>();
   for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
-    if (records.has(id) || done.has(id)) continue;
+    if (records.has(id) || records.other.has(id) || done.has(id)) continue;
     done.add(id);
     const record = find(id);
     if (!record) { missing.add(id); continue; }
     const next = references(record);
-    if (!next) continue;
+    if (!next) { records.other.add(id); continue; }
     records.set(id, record);
     onRecord?.(id, record);
     for (const ref of next) { records.named.add(ref); stack.push(ref); }
@@ -298,7 +299,7 @@ export class LatePlacements {
     open: Set<number>, records: Followed, index: EntityBlockIndex, find: (id: number) => Uint8Array | undefined, reads: number,
   ): Promise<Set<number>> {
     const tried = new Set<number>();
-    for (let round = 0; open.size && round < MAX_ROUNDS; round++) {
+    for (let round = 0; open.size && round < MAX_ROUNDS && reads > 0 && this.budget > 0; round++) {
       const next = new Set<number>();
       for (const { start, end, ids } of plan(open, index)) {
         this.budget -= end - start;
@@ -322,14 +323,20 @@ export class LatePlacements {
 
 /** The reads that cover every block with one of `ids`, in file order. */
 function plan(ids: Set<number>, index: EntityBlockIndex): Array<{ start: number; end: number; ids: number[] }> {
-  const wanted = [...ids].flatMap(id => spansOf(index, id).map(({ start, byteLength }) => ({ start, end: start + byteLength, ids: [id] })))
-    .filter(({ start, end }) => end - start <= MAX_BLOCK_BYTES).sort((a, b) => a.start - b.start);
-  const reads: typeof wanted = [];
-  for (const span of wanted) {
+  const blocks = new Map<number, { start: number; end: number; ids: number[] }>();
+  for (const id of ids) {
+    for (const { start, byteLength } of spansOf(index, id)) {
+      const block = blocks.get(start);
+      if (block) block.ids.push(id);
+      else if (byteLength <= MAX_BLOCK_BYTES) blocks.set(start, { start, end: start + byteLength, ids: [id] });
+    }
+  }
+  const reads: Array<{ start: number; end: number; ids: number[] }> = [];
+  for (const span of [...blocks.values()].sort((a, b) => a.start - b.start)) {
     const last = reads[reads.length - 1];
     if (last && span.start <= last.end + MAX_GAP_BYTES && (span.end <= last.end || span.end - last.start <= MAX_READ_BYTES)) {
       last.end = Math.max(last.end, span.end);
-      last.ids.push(span.ids[0]!);
+      for (const id of span.ids) last.ids.push(id);
     } else reads.push(span);
   }
   return reads;

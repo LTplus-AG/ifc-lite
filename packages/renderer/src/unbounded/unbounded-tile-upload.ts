@@ -35,8 +35,6 @@ export interface TileUploadContext {
   productBudgetBytes: number;
   defaultModelIndex: number;
   validateFederatedIds?: (modelIndex: number, activeGroups: ReadonlyArray<{ bytes: Uint8Array; count: number }>) => void;
-  /** Evicts the tile that was not drawn for longest, never the one being uploaded. `false` when there is none. */
-  dropOldestTile: () => boolean;
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
@@ -302,7 +300,7 @@ export function uploadTileToGpu(
   for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek);
   let pinnedProtoKeys: number[] = [];
   try {
-    const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes, ctx.dropOldestTile);
+    const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
     if (!plannedProtos) { rollbackUnused(false); return null; }
 
     // Allocate & initialize productBuffer BEFORE writing tile slices so synchronous createBuffer failure rolls back cleanly.

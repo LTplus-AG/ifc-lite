@@ -21,35 +21,14 @@ type LevelState = Pick<ViewerState, 'models' | 'appliedEntityLevelOffsets'>;
 type ShiftState = LevelState & Pick<ViewerState, 'appliedStoreyOffsets' | 'resolveGlobalIdInModel'>;
 
 type Lift = ReadonlyMap<number, number>;
-/** Runs still reading, keyed by federation identity. `applied` reaches stores and meshes, so it must not outlive the run. */
-const readingLifts = new WeakMap<object, { lift: Lift; applied: LevelState['appliedEntityLevelOffsets'] }>();
-/** Numbers only, as a result can outlive its models. Keyed by the settled run's federation identity, then by its result. */
+/** Numbers only, as a result can outlive its models. Keyed by the run's federation identity, then by its result. */
 const detectedLifts = new WeakMap<object, Lift>();
 
-/** Record the lift of the geometry a run reads, from the `state` it started reading in. `native`: ids read back from storage, which holds no lift. */
+/** Record the lift of the geometry a run reads. `atOneStoreyHeight` keeps that one height for the whole run. `native`: ids read back from storage, which holds no lift. */
 export function rememberDetectedLift(run: object, state: LevelState, native: Iterable<number> = []): void {
   const lift = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
   if (lift.size > 0) for (const id of native) lift.delete(id);
-  readingLifts.set(run, { lift, applied: state.appliedEntityLevelOffsets });
-}
-
-/** Whether no storey has moved since the run started reading. */
-export function detectedLiftHolds(run: object, state: LevelState): boolean {
-  return readingLifts.get(run)?.applied === state.appliedEntityLevelOffsets;
-}
-
-/**
- * Call once the run has read its last geometry; without it the result gets no record. If a storey moved
- * meanwhile, what the run stored has no one height, so its record is dropped and focus takes it as it
- * stands. Every move installs a new Map, so one that was undone again counts too. Returns whether the
- * record holds.
- */
-export function settleDetectedLift(run: object, state: LevelState): boolean {
-  const read = readingLifts.get(run);
-  readingLifts.delete(run);
-  if (read?.applied !== state.appliedEntityLevelOffsets) return false;
-  detectedLifts.set(run, read.lift);
-  return true;
+  detectedLifts.set(run, lift);
 }
 
 /** Hand the record from the run to the result it published. */

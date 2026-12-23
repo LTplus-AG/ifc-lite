@@ -24,18 +24,22 @@ export const clashOperations = [operation<ClashInput>({
   id: 'clash.analyze', owner: 'clash', description: 'Run parameterized clash rules against live native geometry of the selected model. Uses the panel geometry collector (including instanced occurrences and exclusions) and SDK engine. Selectors are IFC type globs. Returns an analysis result without replacing the panel report or its visibility. Background execution supports cancellation.',
   effects: ['read'], capability: 'read', implementation: 'sdk',
 }, schema, async (input, c) => {
-  const [{ gatherClashElements }, { federationIsCurrent }, { jobPlacementIsCurrent }, { useViewerStore }] = await Promise.all([
+  const [{ gatherClashElements }, { federationIsCurrent }, { jobPlacementIsCurrent }, { useViewerStore }, { atOneStoreyHeight }] = await Promise.all([
     import('@/lib/clash/gather-elements'), import('@/lib/federation/federation-identity'),
     import('@/lib/model-placement/placement-snapshot'), import('@/store'),
+    import('@/lib/clash/one-storey-height'),
   ]);
   c.checkpoint?.();
-  // Released CPU geometry (#10264) is read back first; resident geometry is unchanged.
-  const { withReleasedExportGeometry } = await import('@/utils/instancedExport');
-  const gathered = await withReleasedExportGeometry((context) => gatherClashElements(new Set([c.model.id]), context), [c.model.id]);
-  if (!gathered.elements.length) throw unavailable('No native mesh geometry is loaded for this model.');
   const rules: ClashRule[] = input.rules;
   if (new Set(rules.map(rule => rule.id)).size !== rules.length) throw invalidInput('invalid-value', 'Clash rule IDs must be unique.');
-  const result = await c.model.bim.clash.run(gathered.elements, rules, { signal: c.signal, exclusions: gathered.exclusions, onProgress: progress => c.progress?.({ phase: progress.phase, done: progress.done, total: progress.total }) });
+  const { withReleasedExportGeometry } = await import('@/utils/instancedExport');
+  const { gathered, result } = await atOneStoreyHeight(c.signal ?? new AbortController().signal, async (signal) => {
+    // Released CPU geometry (#10264) is read back first; resident geometry is unchanged.
+    const gathered = await withReleasedExportGeometry((context) => gatherClashElements(new Set([c.model.id]), context), [c.model.id]);
+    if (!gathered.elements.length) throw unavailable('No native mesh geometry is loaded for this model.');
+    const result = await c.model.bim.clash.run(gathered.elements, rules, { signal, exclusions: gathered.exclusions, onProgress: progress => c.progress?.({ phase: progress.phase, done: progress.done, total: progress.total }) });
+    return { gathered, result };
+  });
   c.checkpoint?.();
   const state = useViewerStore.getState();
   if (!federationIsCurrent(gathered.federationIdentity, state.models) || !jobPlacementIsCurrent(gathered.federationIdentity, state)) {

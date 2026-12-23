@@ -150,12 +150,20 @@ describe('ramps', () => {
     assert.equal(resolvePerfFlag(flag), '1');
   });
 
-  it('continues to resolve the out-of-core ramp from PostHog', () => {
+  it('keeps out-of-core ingest off as a kill-switch and lets the global and URL turn it on', () => {
     const flag = getPerfFlagDefinition('outOfCore');
-    assert.equal(flag.kind, 'ramp');
-    assert.equal(flag.bindings.posthogKey, 'perf-ooc');
-    assert.equal(resolvePerfFlag(flag, () => true), true);
-    assert.equal(resolvePerfFlag(flag, () => false), false);
+    const noPostHog = () => { throw new Error('kill switch consulted PostHog'); };
+    assert.equal(flag.kind, 'kill-switch');
+    assert.equal(flag.default, false);
+    assert.equal(resolvePerfFlag(flag, noPostHog), undefined);
+    setSearch('?perf.ooc=1');
+    assert.equal(resolvePerfFlag(flag, noPostHog), 1);
+    g.__IFC_LITE_OOC = 0;
+    try {
+      assert.equal(resolvePerfFlag(flag, noPostHog), 0, 'the global beats the URL');
+    } finally {
+      delete g.__IFC_LITE_OOC;
+    }
   });
 
   it('never consults PostHog for a kill switch', () => {

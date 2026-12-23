@@ -254,7 +254,7 @@ export class StepExporter {
       applyMutations,
       mayNameOmittedRefs,
       isOmittedFromOutput,
-      buildOverlayEntitiesContext(this.dataStore, this.mutationView),
+      buildOverlayEntitiesContext(this.dataStore, this.mutationView, this.propertySetContext().allocateExpressId),
     );
 
     // Complete map metadata adaptation before optional Rust planning and assembly.

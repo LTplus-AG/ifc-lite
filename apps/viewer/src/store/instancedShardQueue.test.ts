@@ -14,7 +14,7 @@ import {
   discardInstancedShards, drainInstancedShards, enqueueInstancedShards, hasPendingInstancedShards,
   instancedShardGeneration, subscribeInstancedShards, type InstancedShardQueueEvent, type PendingInstancedShard,
 } from './instancedShardQueue.js';
-import { instancedShardsSince, noteInstancedShardModel, noteInstancedShardsWithdrawn } from './instancedShardModels.js';
+import { hasInstancedShards, instancedShardRevision, instancedShardsSince, noteInstancedShardModel, noteInstancedShardsWithdrawn } from './instancedShardModels.js';
 
 afterEach(() => discardInstancedShards());
 
@@ -152,4 +152,15 @@ it('a full reset forgets which stored scenes were withdrawn, so a long session d
   assert.equal(instancedShardsSince('withdrawn', 0), false, 'what a withdrawn scene drew does not count');
   discardInstancedShards();
   assert.equal(instancedShardsSince('withdrawn', 0), true, 'nothing is remembered for it any more');
+});
+
+it('withdrawing an old stored scene leaves the shards of the load that took over its model id', () => {
+  noteInstancedShardModel('reopened');
+  const old = instancedShardRevision('reopened');
+  noteInstancedShardModel('reopened'); // the reopened model has drawn its own by the time the old load cleans up
+  noteInstancedShardsWithdrawn('reopened', old);
+  assert.deepEqual([hasInstancedShards('reopened'), instancedShardsSince('reopened', 0)], [true, true]);
+  noteInstancedShardsWithdrawn('reopened');
+  noteInstancedShardsWithdrawn('reopened', old); // late, after the newer one was withdrawn too
+  assert.deepEqual([hasInstancedShards('reopened'), instancedShardsSince('reopened', 0)], [false, false]);
 });

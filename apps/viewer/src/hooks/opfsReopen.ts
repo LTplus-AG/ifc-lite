@@ -18,7 +18,7 @@ import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
-import { noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
+import { instancedShardRevision, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
   clearDirectSnapshotOwner,
@@ -110,13 +110,14 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   if (isDefiniteOpfsMissSync(file)) return 'miss';
 
   let committedAdoption: object | null = null;
+  let committedShards = 0; // the model's shard revision right after this adoption's own upload
   let beginLoadThrew = false;
   let typeToken: object | null = null;
   let matchedEntry: OpfsManifestEntry | null = null;
   let retainedRead: RetainedOpfsRead | null = null;
 
   const cleanupOnMiss = async (purge: boolean) => {
-    if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId); }
+    if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); }
     if (typeToken) clearSnapshotTypeIndex(typeToken);
     if (purge && matchedEntry) await deleteOpfsSnapshotEntry(matchedEntry.key, matchedEntry.dirName);
   };
@@ -276,6 +277,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     setProgress({ phase: 'Loading from cache', percent: 15 });
     setGeometryResult(null);
     committedAdoption = commitOpfsSceneSnapshot(renderer, device, pipeline, decodedGpu, modelId, trace);
+    committedShards = instancedShardRevision(modelId);
     if (!committedAdoption) {
       await cleanupOnMiss(false);
       return 'miss';

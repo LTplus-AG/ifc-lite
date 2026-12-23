@@ -124,6 +124,21 @@ describe('GPU instance draw groups and palette', () => {
     const unseen = groups.join(200, geo(base.map((v, i) => (i === 7 ? v + 0.5 : v)), normals), 1);
     assert.ok(!ids.includes(unseen), 'released geometry it does not match');
   });
+  it('compares full arrays a bounded number of times when the sample cannot tell many geometries apart', () => {
+    const N = 200, normals = Array(600).fill(0);
+    const only599 = (value: number) => Array.from({ length: 600 }, (_, i) => (i === 599 ? value : i)); // the sample does not read word 599
+    let reads = 0;
+    const counted = (value: number) => {
+      const g = geo(only599(value), normals), { buffer } = g.positions;
+      Object.defineProperty(g.positions, 'buffer', { get() { reads++; return buffer; } });
+      return g;
+    };
+    const groups = new DrawGroups();
+    const ids = Array.from({ length: N }, (_, slot) => groups.join(slot, counted(-slot), 1));
+    assert.equal(new Set(ids).size, N, 'each keeps a group of its own');
+    assert.ok(reads < 10 * N, `${reads} reads of the positions for ${N} geometries`);
+    ids.forEach((id, slot) => assert.equal(groups.join(N + slot, geo(only599(-slot), normals), 1), id, 'equal geometry still shares a group'));
+  });
   it('keeps entry 0 for the record colour and reuses entries', () => {
     const palette = new ColourPalette();
     const red = new Float32Array([1, 0, 0, 1]);

@@ -64,7 +64,10 @@ export type FinalizeModel = (
   // Explicit shard/IFGP arguments keep non-WASM finalizes independent of the streaming locals.
   instancedShards?: ArrayBuffer[],
   gpuParametricBlobs?: ArrayBuffer[],
-) => Promise<void | 'refused'>; // 'refused': `publishIf` said no, so the load goes on without ids or ends without them
+) => Promise<void>;
+
+/** The finalizer before `finalizeInIdOrder`, which needs to know that `publishIf` said no: that model has no ids yet. */
+export type RefusableFinalizeModel = (...args: Parameters<FinalizeModel>) => Promise<void | 'refused'>;
 
 /**
  * What `loadFile` hands a format branch it has moved out of `useIfcLoader.ts`:
@@ -127,7 +130,7 @@ export interface ModelFinalizerContext {
   live: LiveLoadFacts;
 }
 
-export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel {
+export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinalizeModel {
   const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live } = ctx;
   return async (dataStore, geometryResult, schemaVersion, patch, instancedShards = [], gpuParametricBlobs = []) => {
     // A complete model carries its identity (#7022); the pass ran beside the load.

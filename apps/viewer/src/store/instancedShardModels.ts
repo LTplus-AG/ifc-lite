@@ -27,10 +27,13 @@ export function noteInstancedShardModel(modelId: string): void {
   revisions.set(modelId, (revisions.get(modelId) ?? 0) + 1);
 }
 
-/** Everything noted for the model so far is off the scene again: the stored scene that drew it was withdrawn. */
-export function noteInstancedShardsWithdrawn(modelId: string): void {
-  models.delete(modelId); // the file may draw flat meshes only: those can still be moved onto a second model's frame
-  withdrawn.set(modelId, instancedShardRevision(modelId));
+/**
+ * Everything noted for the model up to `revision` is off the scene again: the stored scene that drew it was withdrawn.
+ * Shards noted since belong to a load that took over the model id, and stay.
+ */
+export function noteInstancedShardsWithdrawn(modelId: string, revision = instancedShardRevision(modelId)): void {
+  if (revision === instancedShardRevision(modelId)) models.delete(modelId); // flat meshes from the file can be moved onto a second model's frame
+  withdrawn.set(modelId, Math.max(withdrawn.get(modelId) ?? 0, revision));
 }
 
 /** Whether the model handed over shards after `revision`, other than those of a stored scene that was withdrawn. */

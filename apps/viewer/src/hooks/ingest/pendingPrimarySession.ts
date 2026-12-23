@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { FinalizeModel } from './modelFinalize.js';
+import type { FinalizeModel, RefusableFinalizeModel } from './modelFinalize.js';
 
 /**
  * Primaries that reset the scene and have not registered their id range yet. Their meshes are drawn
@@ -57,11 +57,10 @@ export async function waitForPrimaryIds(signal: AbortSignal): Promise<boolean> {
  * The finalizer, in id order: an add parses and meshes beside the primary but aligns and registers
  * after it, so it also finds the primary as its georeference anchor.
  */
-export function finalizeInIdOrder(finalize: FinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
+export function finalizeInIdOrder(finalize: RefusableFinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
   return async (...args) => {
     if (!primary && !await waitForPrimaryIds(signal)) return;
     const outcome = await finalize(...args);
     if (outcome !== 'refused') primary?.releaseIds(); // nor after a throw: that load may still go on, or its end releases them
-    return outcome;
   };
 }

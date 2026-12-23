@@ -54,7 +54,7 @@ export interface OpfsFastReopenHookParams {
       maxExpressId?: number;
     },
     instancedShards?: ArrayBuffer[],
-  ) => Promise<void | 'refused'>;
+  ) => Promise<void>;
   settleLoadUi: (progress?: { phase: string; percent: number } | null) => void;
   revalidateServedCacheHit: (params: ServedCacheHit) => Promise<void>;
   watchLoadSupersession: (kind: 'any') => { signal: AbortSignal; stop(): void };

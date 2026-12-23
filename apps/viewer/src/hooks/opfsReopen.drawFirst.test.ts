@@ -66,7 +66,7 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
     finalizeModel, settleLoadUi: () => { events.push('settled'); markModelLoadEnded('first'); },
     revalidateServedCacheHit: async () => {}, watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
-  const neverPublished = async () => assert.fail('a withdrawn scene must not publish');
+  const neverPublished = async () => { events.push('PUBLISHED'); }; // recorded, not thrown: the reopen would catch it and withdraw
   const holdMetadata = () => {
     let release!: () => void;
     disk.metadata = new Promise<void>((done) => { release = () => { events.push('metadata'); done(); }; });

@@ -25,7 +25,7 @@ export interface PoolGeometry {
 }
 
 export interface PoolGroup {
-  /** Both full geometry hashes, taken when the members' CPU arrays are dropped (`DrawGroups.releaseCpu`): with `floats`, the identity test from then on. */
+  /** Both full geometry hashes, with `floats` the identity test once the members' CPU arrays are dropped (`DrawGroups.releaseCpu`); taken earlier in a crowded bucket. */
   hashes: [number, number] | null;
   floats: number;
   /** Template slots sharing this geometry; every member holds the group's one base mesh (`join`). */
@@ -79,6 +79,9 @@ export function sameArray(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   return true;
 }
 
+/** A bucket with more groups than this holds geometry the sample cannot tell apart: full hashes sort it out before any full compare. */
+const MAX_FULL_COMPARES = 8;
+
 /** Draw groups: the same window from forty worker batches is one draw instead of forty. */
 export class DrawGroups {
   private readonly groups: PoolGroup[] = [];
@@ -94,10 +97,13 @@ export class DrawGroups {
     const hash = sampleGeometryHash(geometry.positions, geometry.normals, geometry.indices);
     let full: [number, number] | undefined;
     let group = -1;
-    for (const g of this.byHash.get(hash) ?? []) {
+    const bucket = this.byHash.get(hash) ?? [];
+    const crowded = bucket.length > MAX_FULL_COMPARES;
+    for (const g of bucket) {
       const candidate = this.groups[g]!;
       const ref = candidate.members.find((m) => m.positions.length > 0);
       if (candidate.indexCount !== geometry.indexCount || candidate.floats !== geometry.positions.length) continue;
+      if (crowded && ref && !sameArray(candidate.hashes ??= hashGeometry(ref.positions, ref.normals, ref.indices), full ??= hashGeometry(geometry.positions, geometry.normals, geometry.indices))) continue;
       if (ref ? sameArray(ref.indices, geometry.indices) && sameArray(ref.positions, geometry.positions) && sameArray(ref.normals, geometry.normals)
         : candidate.members.length > 0 && candidate.hashes && sameArray(candidate.hashes, full ??= hashGeometry(geometry.positions, geometry.normals, geometry.indices))) {
         group = g;

@@ -106,12 +106,13 @@ describe('adaptive GPU instance pool', () => {
     const pool = scene.getGpuInstancePool();
     assert.ok(pool, 'engaged by the first shard: a stored scene is uploaded once, never migrated');
     assert.equal(pool.occurrenceCount, 4);
-    const live = buffers.filter((b) => !b.destroyed).length;
+    const live = buffers.filter((b) => !b.destroyed);
     scene.addInstancedShard(d, shard(4, 200), 0, 0);
     assert.equal(scene.getGpuInstancePool(), pool, 'the later shard joins the same pool');
     assert.equal(pool.occurrenceCount, 8);
     assert.equal(scene.getInstancingStats().seen, 8, 'announced occurrences are counted once, when they upload');
-    assert.ok(buffers.filter((b) => !b.destroyed).length <= live + 2, 'no table was replaced for the later shard');
+    assert.ok(live.every((b) => !b.destroyed), 'no table was replaced for the later shard');
+    assert.ok(buffers.filter((b) => !b.destroyed).length <= live.length + 2);
   });
 
   it('#12980 a load whose announced occurrences stay below the threshold keeps the per-template path', () => {

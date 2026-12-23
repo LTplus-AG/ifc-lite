@@ -25,6 +25,7 @@ const { buildShardBytes } = await import('@/test/instanced-shard-fixture.js');
 const { waitFor } = await import('@/test/render.js');
 const { disk, SnapshotWorker, storedSceneRenderer, storeOnDisk } = await import('@/test/stored-snapshot.js');
 const { isGeometryLoadStreaming } = await import('@/lib/pick-gating');
+const { FieldLoadTrace } = await import('@/lib/perf/fieldLoadTrace.js');
 const { registerOpfsFastReopen } = await import('./opfsReopenBridge.js');
 const { tryOpfsFastReopen } = await import('./opfsReopen.js');
 const { setGlobalRendererRef } = await import('./useBCF.js');
@@ -146,21 +147,24 @@ for (const moment of ['before the data is read', 'while the model is finished'] 
 
   for (const readable of [true, false]) it(`an add that is ready first waits for the ids of a scene lost ${moment}, whose file ${readable ? 'is then read' : 'cannot be read either'}`, options, async (t) => {
     const first = ifc('first', 3), added = ifc('added', 2);
-    let adding: Promise<void> | undefined, addParsed = false, readAgain = 0;
+    let adding: Promise<void> | undefined, addReady = false, readAgain = 0;
+    const { span } = FieldLoadTrace.prototype;
+    mock.method(FieldLoadTrace.prototype, 'span', function (this: InstanceType<typeof FieldLoadTrace>, name: string, fn: () => unknown) {
+      if (adding && name === 'load.finalize') addReady = true; // only the add gets there while the first file is held below
+      return span.call(this, name, fn);
+    });
     const parse = IfcParser.prototype.parseColumnar;
     mock.method(IfcParser.prototype, 'parseColumnar', async function (this: IfcParser, ...args: Parameters<typeof parse>) {
       const bytes = args[0] instanceof Uint8Array ? args[0] : new Uint8Array(args[0] as ArrayBuffer);
       if (adding && new TextDecoder().decode(bytes.slice()).includes("'first'")) {
         readAgain++;
-        await waitFor(() => addParsed, 'the added file is read', 4000);
-        await new Promise((done) => setTimeout(done, 100)); // long enough for the add to finish if nothing holds it back
+        await waitFor(() => addReady, 'the added file is ready to take its ids');
+        await new Promise((done) => setTimeout(done, 100)); // for the few steps from there to its ids, if nothing holds it back
         assert.deepEqual(ranges, [], 'the add waits for the ids of the model drawn first');
         if (!readable) throw new Error('the data model could not be read');
         return parse.apply(this, args);
       }
-      const store = await parse.apply(this, args);
-      addParsed = true;
-      return store;
+      return parse.apply(this, args);
     });
     const outcome = await reopen(t, first.file, moment, () => {
       setGlobalRendererRef({ current: storedSceneRenderer([]).renderer });

@@ -102,9 +102,9 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
         earlyScout?.supersede(setGeometryResult);
         const supersededHit = { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
         const cacheLoadResult = target.kind === 'federated'
-          ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, async (hit) => {
+          ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, (hit) => {
             federatedHitStore = hit.dataStore;
-            await finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
+            return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
               loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
           }).then((result) => (!result.success && removedSinceLookup() ? supersededHit : result))
           : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);

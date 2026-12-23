@@ -56,7 +56,8 @@ export interface DrapeRaster {
 export interface DrapeOutcome {
   modelId: string;
   modelName: string;
-  result: Parsed<TerrainImageryDrape>;
+  /** `message` is the whole sentence for the user. It is made together with its reason, so both are in one language (#14786). */
+  result: { ok: true; value: TerrainImageryDrape } | { ok: false; message: string };
 }
 
 // Renderer cache keys for drape textures. Negative, like the appearance
@@ -188,11 +189,14 @@ export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: read
   if (models.length === 0) {
     throw new Error(translate('terrainImagery.failure.noTerrain', { image: raster.name }));
   }
-  const planned = await Promise.all(models.map(async (model) => ({ model, planned: await planModel(model, raster) })));
+  const planned = await Promise.all(models.map(async (model) => {
+    const plan = await planModel(model, raster);
+    const message = plan.ok ? null : translate('terrainImagery.report.notDraped', { model: model.name, reason: plan.reason });
+    return { model, planned: plan, message };
+  }));
   const accepted = planned.filter((entry) => entry.planned.ok);
-  const outcomes: DrapeOutcome[] = planned
-    .filter((entry) => !entry.planned.ok)
-    .map(({ model, planned: result }) => ({ modelId: model.id, modelName: model.name, result: result as { ok: false; reason: string } }));
+  const outcomes: DrapeOutcome[] = planned.flatMap(({ model, message }) => (
+    message === null ? [] : [{ modelId: model.id, modelName: model.name, result: { ok: false, message } }]));
   if (accepted.length === 0) return outcomes;
   // Before the decode: an image the viewport cannot show is not worth decoding.
   if (!getGlobalRenderer()?.isReady()) throw new Error(translate('terrainImagery.failure.notReady'));
@@ -226,7 +230,7 @@ export function reportDrapeOutcomes(outcomes: readonly DrapeOutcome[]): void {
       const percent = formatLocaleNumber(getLocale(), coveredFraction(result.value) * 100, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
       toast.success(translate('terrainImagery.report.draped', { source: result.value.sourceName, model: modelName, percent }));
     } else {
-      toast.error(translate('terrainImagery.report.notDraped', { model: modelName, reason: result.reason }));
+      toast.error(result.message);
     }
   }
 }

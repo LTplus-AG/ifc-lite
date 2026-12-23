@@ -22,6 +22,30 @@ import {
 } from './terrain-replacement';
 import { clearSavedSiteContextDrapes } from './apply-lookdev-style';
 
+interface UncutSurface {
+  indices: Uint32Array;
+  vertices: number;
+  /** The models with a pad in this mesh, and the margin around each. */
+  pads: ReadonlyMap<string, number>;
+}
+/** The surface each cut mesh had before its cuts, found by the cut mesh's own index buffer.
+ * That buffer stays the same when the mesh is recoloured, draped, moved or aligned again,
+ * and the entry goes with it. The old vertices need no copy: they lead the cut mesh's. */
+const surfaceBeforeCut = new WeakMap<Uint32Array, UncutSurface>();
+
+/** A terrain mesh as it was before its pads were cut, in today's place and look; the mesh itself if it has none. */
+function withoutPads(mesh: MeshData): MeshData {
+  const before = surfaceBeforeCut.get(mesh.indices);
+  if (!before) return mesh;
+  return {
+    ...mesh,
+    indices: before.indices,
+    positions: mesh.positions.subarray(0, before.vertices * 3),
+    normals: mesh.normals.subarray(0, before.vertices * 3),
+    ...(mesh.uvs ? { uvs: mesh.uvs.subarray(0, before.vertices * 2) } : {}),
+  };
+}
+
 function isSkirt(mesh: MeshData, anyHasUvs: boolean): boolean {
   return mesh.material?.roughness === 0.97 || (anyHasUvs && !mesh.uvs && !mesh.textureRef);
 }
@@ -50,7 +74,12 @@ export function anchorFootprintMask(anchorModelId: string, marginMetres = 0.25):
   ];
 }
 
-/** Subtract the anchor model's footprint from every loaded site-context terrain model. */
+/**
+ * Subtract the anchor model's footprint from every loaded site-context terrain model.
+ * Each cut starts from the uncut surface and opens one pad under every model that has had
+ * one cut, where that model is now. So the hole follows a model that was moved, and
+ * cutting again never piles up vertices (#14742).
+ */
 export async function cutAnchorFootprintFromTerrain(anchorModelId: string, marginMetres = 0.25): Promise<boolean> {
   const mask = anchorFootprintMask(anchorModelId, marginMetres);
   if (!mask) return false;
@@ -84,7 +113,8 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
     const nextPreAabbs: Array<NonNullable<typeof prevPre>['geometryAabbs'][number]> = [];
 
     for (let i = 0; i < geometry.meshes.length; i += 1) {
-      const mesh = geometry.meshes[i]!;
+      const shown = geometry.meshes[i]!;
+      const mesh = withoutPads(shown);
       const prePos = prevPre?.positions[i];
       const preNorm = prevPre?.normals[i];
       const preOrig = prevPre?.origins[i];
@@ -108,9 +138,17 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
       }
       // Detach texture channels for `subtractTerrain`, which preserves interpolated UVs.
       const { textureRef, textureBitmap, texture, ...plain } = mesh;
-      const clipped = await subtractTerrain([plain], mask, translation);
+      const pads = new Map([[anchorModelId, marginMetres]]);
+      let clipped = await subtractTerrain([plain], mask, translation);
+      for (const [padModelId, margin] of surfaceBeforeCut.get(shown.indices)?.pads ?? []) {
+        const padMask = padModelId === anchorModelId ? null : anchorFootprintMask(padModelId, margin);
+        if (!padMask) continue; // Cut above, or the model is gone.
+        pads.set(padModelId, margin);
+        clipped = await subtractTerrain(clipped, padMask, translation);
+      }
       for (const out of clipped) {
-        if (out.indices.length === 0) continue;
+        // A mesh the pad covers whole stays, without triangles, so the next cut can bring it back.
+        surfaceBeforeCut.set(out.indices, { indices: mesh.indices, vertices: mesh.positions.length / 3, pads });
         nextMeshes.push({
           ...out,
           ...(textureRef !== undefined ? { textureRef } : {}),

@@ -663,3 +663,31 @@ test('a position that cannot be worked out is explained, and Try again picks it 
   await loadAll(root);
   assert.deepEqual(contextKinds(), ['terrain', 'buildings']);
 });
+
+test('a building pad that cannot be cut is explained in plain words, and a later cut clears the message (#14742)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const terrain = state().siteContextCategories.terrain!.modelId!;
+  // Ground around the 20 x 20 m project; vertices merged from several objects cannot be cut.
+  const ground = { expressId: 1, positions: new Float32Array([-40, 0, -40, -40, 0, 40, 40, 0, 40, 40, 0, -40]),
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    color: [1, 1, 1, 1] as [number, number, number, number] };
+  const show = (mesh: typeof ground & { entityIds?: Uint32Array }) => act(() => state().updateModel(terrain, {
+    geometryResult: { meshes: [mesh], totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES },
+  }));
+  const cut = async () => {
+    const pad = button(root, 'siteContext.worldwide.cutPad');
+    assert.ok(pad);
+    click(pad);
+    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the cut is over');
+  };
+
+  show({ ...ground, entityIds: new Uint32Array(4) });
+  await cut();
+  assert.deepEqual(alerts(root), [resolve('siteContext.worldwide.cutPadFailed')]);
+
+  show(ground);
+  await cut();
+  assert.deepEqual(alerts(root), []);
+  assert.ok(state().models.get(terrain)!.geometryResult!.meshes[0]!.indices.length > 6, 'the pad is cut');
+});

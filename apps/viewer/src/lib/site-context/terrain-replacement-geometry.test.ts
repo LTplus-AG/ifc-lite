@@ -35,5 +35,18 @@ test('mesh origins and scene placement translations share one clipping frame', a
   assert.equal(clipped.indices.length, 0);
 });
 test('oversized decoded surfaces refuse before dispatch instead of truncating replacement', async () => {
-  await assert.rejects(subtractTerrain([{ ...square(), positions: new Float32Array(60_003) }], [], [0, 0, 0]), /input budget/);
+  // Every triangle of the first is under the coverage, on 20,001 vertices of its own. The second is too large to keep.
+  const everywhere: Parameters<typeof subtractTerrain>[1] = [[[-1, -1], [9, -1], [-1, 9]]];
+  const separate = { ...square(), positions: new Float32Array(60_003).map((_, i) => [0, 0, 0, 2, 0, 0, 0, 0, 2][i % 9]!),
+    normals: new Float32Array(60_003), indices: Uint32Array.from({ length: 20_001 }, (_, i) => i) };
+  await assert.rejects(subtractTerrain([separate], everywhere, [0, 0, 0]), /input budget/);
+  await assert.rejects(subtractTerrain([{ ...square(), positions: new Float32Array(300_003) }], [], [0, 0, 0]), /output budget/);
+});
+test('triangles clear of the coverage keep their shared vertices, and the source vertices lead the result (#14742)', async () => {
+  const original = square();
+  const [untouched] = await subtractTerrain([original], [[[5, 5], [6, 5], [5, 6]]], [0, 0, 0]);
+  assert.deepEqual([untouched.positions, untouched.normals, untouched.indices], [original.positions, original.normals, original.indices]);
+  assert.notEqual(untouched.positions, original.positions);
+  const [clipped] = await subtractTerrain([original], [[[0, 0], [2, 0], [0, 2]]], [0, 0, 0]);
+  assert.deepEqual(clipped.positions.slice(0, original.positions.length), original.positions);
 });

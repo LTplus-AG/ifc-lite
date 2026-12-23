@@ -5,7 +5,7 @@ import { useViewerStore } from '@/store';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { resolve as t } from '@/i18n/registry';
 import { isFeatureEnabled } from '@/lib/features';
-import { buildChangedArtifacts, collectChangedModels } from '@/lib/export/model-changes';
+import { buildChangedArtifacts, collectChangedModels, exportableChangeCount } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
 import { viewerOperation, emptySchema } from './contract';
@@ -19,8 +19,8 @@ export const modelExportOperations = [
     features: ['export.files'], effects: ['artifact'], capability: 'commands-and-edits', implementation: 'native-store', policy: { artifact: 'native-export' },
     outputSchema: { type: 'object', properties: {
       artifact, files: { type: 'array', items: { type: 'object', properties: {
-        filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' },
-      }, required: ['filename', 'model_id', 'changes', 'skipped_psets'], additionalProperties: false } },
+        filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' }, georeferencing_left_out: { type: 'boolean' },
+      }, required: ['filename', 'model_id', 'changes', 'skipped_psets', 'georeferencing_left_out'], additionalProperties: false } },
       skipped: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, reason: { type: 'string' } }, required: ['name', 'reason'], additionalProperties: false } },
       schedule_spliced: { type: 'boolean' },
     }, required: ['artifact', 'files', 'skipped', 'schedule_spliced'], additionalProperties: false },
@@ -39,7 +39,10 @@ export const modelExportOperations = [
         || [now.scheduleData, now.scheduleIsEdited, now.scheduleSourceModelId].some((value, index) => value !== schedule[index])) throw stale('Model/federation changed during export; discard and retry.');
       if (!isFeatureEnabled('export.files')) throw disabled('Export was switched off.');
     };
-    if (!collectChangedModels(state).models.length) throw unavailable('No models have pending exportable changes.');
+    const changed = collectChangedModels(state).models;
+    if (!changed.some(model => exportableChangeCount(model) > 0)) {
+      throw unavailable(`No models have pending exportable changes.${changed.length ? ' Georeferencing edits are not part of an IFCX file.' : ''}`);
+    }
     const result = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);
     current();
     if (!result.files.length) throw internal(`Native exporter produced no files: ${result.skipped.map(item => `${item.name}: ${item.reason}`).join('; ')}`);
@@ -49,7 +52,7 @@ export const modelExportOperations = [
     current();
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
-    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount })),
+    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, georeferencing_left_out: file.georefLeftOut })),
       skipped: result.skipped, schedule_spliced: result.scheduleSpliced };
   }),
 ];

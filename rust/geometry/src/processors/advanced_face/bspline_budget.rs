@@ -85,28 +85,26 @@ pub(super) const MAX_BSPLINE_CURVE_CONTROL_POINTS: usize = 8192;
 pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
 
 /// An upper bound on the curve evaluations one sampled curve takes at
-/// `Medium`: its segments, their refinement tests, the probes round its
-/// knots, and a profile's tests of each segment, all of them capped by the
-/// segment count.
+/// `Medium`: its segments, their refinement tests and the probes round its
+/// knots, all of them capped by the segment count.
 const CURVE_EVALUATIONS: u64 = 20 * MAX_BSPLINE_EDGE_SEGMENTS as u64;
 
-/// Evaluations a profile's tests add per knot span, of which a curve has
-/// fewer than control points: the knot and three points inside.
-const CURVE_EVALUATIONS_PER_SPAN: u64 = 4;
-
 /// Evaluation terms that count as one curve visit of a profile's traversal
-/// budget. An arc written as a NURBS costs 3 visits, a cubic with 100 control
-/// points 93.
+/// budget. An arc written as a NURBS costs 4 visits, a cubic with 100 control
+/// points 82.
 const CURVE_TERMS_PER_VISIT: u64 = 16384;
 
 /// What sampling a curve of `degree` over `points` control points charges to
-/// a profile's traversal budget, in curve visits: an upper bound on its basis
-/// tables and weighted sums, at least 1. A count, never a timer, so every
+/// a profile's traversal budget, in curve visits, at least 1: an upper bound
+/// on its basis tables and weighted sums, and on the Bezier points of its
+/// pieces (one per knot span and one per segment). Each halving of a piece is
+/// charged as one more visit when it happens. A count, never a timer, so every
 /// target refuses the same file.
 pub(super) fn curve_visits(degree: usize, points: usize) -> u32 {
     let (p, n) = (degree.min(MAX_BSPLINE_DEGREE) as u64, points.min(MAX_BSPLINE_CURVE_CONTROL_POINTS) as u64);
-    let terms = (CURVE_EVALUATIONS + CURVE_EVALUATIONS_PER_SPAN * n) * ((p + 1) * (n + p) + n);
-    terms.div_ceil(CURVE_TERMS_PER_VISIT).max(1) as u32
+    let samples = CURVE_EVALUATIONS * ((p + 1) * (n + p) + n);
+    let pieces = (n + MAX_BSPLINE_EDGE_SEGMENTS as u64) * 2 * p * (p + 1) * (p + 1);
+    (samples + pieces).div_ceil(CURVE_TERMS_PER_VISIT).max(1) as u32
 }
 
 // ───────────────────────── curve-cap diagnostic relay ─────────────────────

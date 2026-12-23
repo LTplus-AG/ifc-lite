@@ -414,11 +414,11 @@ fn issue_14115_a_bspline_whose_knots_do_not_fit_its_points_refuses_the_profile()
     }
 }
 
-/// Weights whose sums overflow give points that are not finite. The sampler
-/// skips a NaN, so the first case kept only its two ends and read as the
+/// The sums of huge weights overflowed. The points were not finite, and the
+/// sampler skips a NaN, so the curve kept only its two ends and read as the
 /// straight line between them.
 #[test]
-fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
+fn issue_14115_a_bspline_with_huge_weights_reads_as_written() {
     // A rectangle whose lower side bulges down by a cubic, extruded 1.
     let solid = |size: f64, weights: &str| {
         let data = format!(
@@ -434,28 +434,28 @@ fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
         mesh_item(&data, 41)
     };
     // The rectangle's 2 size^2 and the bulge's 1.2 size^2.
-    solid(1000.0, "(1.,1.,1.,1.)").assert_volume(3.2e6, 3.2e4, "ordinary weights");
-    for (what, size, weights) in [
-        ("every interior sample NaN", 1000.0, "(1.,1.E308,1.E308,1.)"),
-        ("some interior samples infinite", 10.0, "(1.,1.E308,1.E308,1.)"),
-        ("the start infinite", 1000.0, "(1.E308,1.,1.,1.)"),
-        ("the end infinite", 1000.0, "(1.,1.,1.,1.E308)"),
-    ] {
-        let error = solid(size, weights).result.expect_err(what).to_string();
-        assert!(error.contains("does not describe a profile segment"), "{what}: {error}");
+    solid(1000.0, "(1.,1.,1.,1.)").assert_volume(3.2e6, 10.0, "ordinary weights");
+    // The two inner control points outweigh the ends, so far that the curve
+    // is its control polygon: 2 size^2 above the ends and as much below.
+    for size in [10.0, 1000.0] {
+        solid(size, "(1.,1.E308,1.E308,1.)").assert_volume(4.0 * size * size, 0.01 * size, "heavy inner points");
+    }
+    // One end outweighs the rest, and the curve is the line between the ends.
+    for weights in ["(1.E308,1.,1.,1.)", "(1.,1.,1.,1.E308)"] {
+        solid(1000.0, weights).assert_volume(2.0e6, 10.0, weights);
     }
 }
 
-/// A test point that is not finite between finite samples. Two control points
-/// with huge weights act only on 0.51..0.55, between the samples at 0.5 and
-/// 0.5625, and every point tested there is NaN or infinite: without the
-/// refusal the segment read as the straight line its samples lie on.
+/// Two control points with huge weights act only on 0.51..0.55, between the
+/// samples at 0.5 and 0.5625: the segment read as the straight line its
+/// samples lie on. The curve leaves y = 0 at x = 1 + 0.51 / 0.52, runs along
+/// the polygon through both points and comes back at x = 5 + 0.01 / 0.46.
 #[test]
-fn issue_14115_a_non_finite_point_between_finite_samples_refuses_the_profile() {
+fn issue_14115_heavy_control_points_between_samples_are_not_missed() {
     let data = format!(
         "{HOST}#30=IFCCARTESIANPOINTLIST2D(((8.,0.),(8.,8.),(0.,8.),(0.,0.)));\n#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n\
 #32=IFCCARTESIANPOINT((0.,0.));\n#33=IFCCARTESIANPOINT((1.,0.));\n#34=IFCCARTESIANPOINT((2.,0.));\n\
-#35=IFCCARTESIANPOINT((3.,-1000.));\n#36=IFCCARTESIANPOINT((4.,1000.));\n#37=IFCCARTESIANPOINT((5.,0.));\n\
+#35=IFCCARTESIANPOINT((3.,-1000.));\n#36=IFCCARTESIANPOINT((4.,-1000.));\n#37=IFCCARTESIANPOINT((5.,0.));\n\
 #38=IFCCARTESIANPOINT((6.,0.));\n#39=IFCCARTESIANPOINT((8.,0.));\n\
 #40=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#32,#33,#34,#35,#36,#37,#38,#39),.UNSPECIFIED.,.F.,.F.,\
 (3,1,1,1,1,1,3),(0.,0.51,0.52,0.53,0.54,0.55,1.),.UNSPECIFIED.,(1.,1.,1.,1.E308,1.E308,1.,1.,1.));\n\
@@ -463,8 +463,8 @@ fn issue_14115_a_non_finite_point_between_finite_samples_refuses_the_profile() {
 #43=IFCCOMPOSITECURVE((#41,#42),.F.);\n#44=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#43);\n\
 #45=IFCEXTRUDEDAREASOLID(#44,#4,#2,1.);\n"
     );
-    let error = mesh_item(&data, 45).result.expect_err("a curve with points that are not finite").to_string();
-    assert!(error.contains("does not describe a profile segment"), "{error}");
+    let below = 500.0 * (1.0 + (5.0 + 0.01 / 0.46) - (1.0 + 0.51 / 0.52));
+    mesh_item(&data, 45).assert_volume(64.0 + below, 0.05, "a rectangle and what hangs below it");
 }
 
 /// A profile `points - 1` wide and 2 high whose lower side is a B-spline over
@@ -548,6 +548,12 @@ fn issue_14115_a_long_gentle_bspline_reads_with_few_points() {
 /// An extrusion by 1 of the B-spline over `points`, closed by the polyline
 /// `back` from its end to its start. `knots`: the multiplicities and values.
 fn closed_by_polyline(degree: usize, points: &[&str], knots: &str, weights: Option<&str>, back: &str) -> Meshed {
+    closed_by_polyline_at(degree, points, knots, weights, back, TessellationQuality::Medium)
+}
+
+fn closed_by_polyline_at(
+    degree: usize, points: &[&str], knots: &str, weights: Option<&str>, back: &str, quality: TessellationQuality,
+) -> Meshed {
     let mut data = format!("{HOST}#30=IFCCARTESIANPOINTLIST2D(({back}));\n#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n");
     let mut refs = Vec::new();
     for (i, point) in points.iter().enumerate() {
@@ -562,7 +568,7 @@ fn closed_by_polyline(degree: usize, points: &[&str], knots: &str, weights: Opti
 #41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n",
         refs.join(",")
     );
-    mesh_item(&data, 41)
+    mesh_item_at(&data, 41, quality)
 }
 
 /// A wide flat arc keeps the chord tolerance, as a trimmed circle of a profile
@@ -576,32 +582,47 @@ fn issue_14115_a_wide_flat_bspline_does_not_cross_its_own_outline() {
     wide.assert_volume(74.16, 0.02, "wide flat arc");
 }
 
+/// A short knot span got no refinement of its own, and the chords at its
+/// quarters were 15 mm off: the outline crossed the corner (0.875, -0.975).
+#[test]
+fn issue_14115_a_bend_in_a_short_knot_span_does_not_cross_the_outline() {
+    use TessellationQuality::{Low, Lowest, Medium};
+    // A parabola from (0, 0) through (1, -1) to (2, 0), with 4/3 over it, and
+    // then the line y = 0. The way back encloses 4.05 with that line.
+    let back = "(4.,0.),(4.,3.),(0.875,-0.975),(0.,3.),(0.,0.)";
+    let points = ["(0.,0.)", "(1.,-2.)", "(2.,0.)", "(3.,0.)", "(4.,0.)"];
+    for (quality, tol) in [(Medium, 0.002), (Low, 0.005), (Lowest, 0.02)] {
+        let bent = closed_by_polyline_at(2, &points, "(3,2,3),(0.,0.001,1.)", None, back, quality);
+        bent.assert_volume(4.0 / 3.0 + 4.05, tol, &format!("{quality:?}"));
+    }
+}
+
 /// Weights at the end of the f64 range: at some parameters only their sum
 /// overflows, and the division put the point at the origin, which is finite.
 #[test]
-fn issue_14115_a_bspline_whose_weight_sum_overflows_refuses_the_profile() {
+fn issue_14115_a_bspline_whose_weight_sum_overflows_reads_as_written() {
     let huge = closed_by_polyline(
         2, &["(0.25,0.5)", "(0.5,0.5)", "(0.75,0.5)"], "(3,3),(0.,1.)",
         Some("(1.7976931348623157E308,1.7976931348623157E308,1.7976931348623147E308)"),
         "(0.75,0.5),(0.75,2.),(0.25,2.),(0.25,0.5)",
     );
-    let error = huge.result.expect_err("an overflowing weight sum").to_string();
-    assert!(error.contains("does not describe a profile segment"), "{error}");
+    huge.assert_volume(0.75, 1e-6, "a rectangle whose lower side is the curve");
 }
 
 /// Between knots that are neighbours in f64 there is no parameter to sample.
 #[test]
-fn issue_14115_a_bend_between_neighbouring_floats_refuses_the_profile() {
+fn issue_14115_a_bend_between_neighbouring_floats_is_kept() {
     let back = "(2.,0.),(2.,-2.),(0.,-2.),(0.,0.)";
-    let ends = "(3,3),(1.,1.0000000000000002)";
-    let arch = closed_by_polyline(2, &["(0.,0.)", "(1.,2.)", "(2.,0.)"], ends, None, back);
-    let error = arch.result.expect_err("an arch no sample shows").to_string();
-    assert!(error.contains("does not describe a profile segment"), "{error}");
-    // Nothing is lost when that span is straight.
-    let line = closed_by_polyline(2, &["(0.,0.)", "(1.,0.)", "(2.,0.)"], ends, None, back);
-    line.assert_volume(4.0, 1e-6, "a straight curve over the same knots");
-    // Nor at a corner whose double knot was rounded into two: two parabolas,
-    // each 2/3 below y = 0, under a rectangle 4 wide and 2 high.
+    // One and two steps wide.
+    for ends in ["(3,3),(1.,1.0000000000000002)", "(3,3),(1.,1.0000000000000004)"] {
+        // Under the parabola 2/3 of its width 2 by its height 1.
+        let arch = closed_by_polyline(2, &["(0.,0.)", "(1.,2.)", "(2.,0.)"], ends, None, back);
+        arch.assert_volume(4.0 + 4.0 / 3.0, 0.002, ends);
+        let line = closed_by_polyline(2, &["(0.,0.)", "(1.,0.)", "(2.,0.)"], ends, None, back);
+        line.assert_volume(4.0, 1e-6, ends);
+    }
+    // A corner whose double knot was rounded into two: two parabolas, each
+    // 2/3 below y = 0, under a rectangle 4 wide and 2 high.
     let split = closed_by_polyline(
         2, &["(0.,0.)", "(1.,-1.)", "(2.,0.)", "(3.,-1.)", "(4.,0.)"],
         "(3,1,1,3),(0.,0.5,0.5000000000000001,1.)", None, "(4.,0.),(4.,2.),(0.,2.),(0.,0.)",

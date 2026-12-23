@@ -8,7 +8,6 @@
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use std::cell::Cell;
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
@@ -73,10 +72,21 @@ fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<V
         .collect::<Option<Vec<_>>>()
         .ok_or(Refused)?;
     if weights.len() == control_points {
-        Ok(weights)
+        Ok(scaled_to_one(weights))
     } else {
         Err(Refused)
     }
+}
+
+/// `weights` over the power of two next to the largest. Only their ratios
+/// shape the curve, and a power of two changes no other bit of it, while the
+/// sums of huge weights overflow and those of tiny ones vanish.
+fn scaled_to_one(mut weights: Vec<f64>) -> Vec<f64> {
+    let largest = weights.iter().fold(0.0, |largest: f64, &weight| largest.max(weight));
+    // Biased exponents, as f64 stores them: 1023 is 2^0, and 1 the smallest.
+    let scale = f64::from_bits(2045u64.saturating_sub(largest.to_bits() >> 52).max(1) << 52);
+    weights.iter_mut().for_each(|weight| *weight *= scale);
+    weights
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -143,9 +153,6 @@ pub(super) struct BSplineCurve {
     pub(super) control_points: Vec<Point3<f64>>,
     pub(super) weights: Option<Vec<f64>>,
     pub(super) knots: Vec<f64>,
-    /// Set once [`Self::at`] gave a point that is not finite. The sampler
-    /// skips a NaN, so its points alone do not show it.
-    overflowed: Cell<bool>,
 }
 
 impl BSplineCurve {
@@ -156,15 +163,7 @@ impl BSplineCurve {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn at(&self, t: f64) -> Point3<f64> {
-        let point = evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots);
-        if !point.coords.iter().all(|c| c.is_finite()) {
-            self.overflowed.set(true);
-        }
-        point
-    }
-
-    pub(super) fn overflowed(&self) -> bool {
-        self.overflowed.get()
+        evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots)
     }
 }
 
@@ -228,7 +227,7 @@ pub(super) fn parse_bspline_curve(
     if knots.len() <= degree {
         return Ok(None);
     }
-    Ok(Some(BSplineCurve { degree, control_points, weights, knots, overflowed: Cell::new(false) }))
+    Ok(Some(BSplineCurve { degree, control_points, weights, knots }))
 }
 
 /// When a point is off a chord: by more than both the tolerance and the

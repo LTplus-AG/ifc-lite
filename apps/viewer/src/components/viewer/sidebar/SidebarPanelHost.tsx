@@ -61,7 +61,11 @@ const SIDE_PANELS = WORKSPACE_PANELS.filter((p) => p.region === 'side');
 /** Dropdown that picks / switches / removes the lower split panel (#1266). */
 function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
   const { t } = useTranslation();
-  const secondary = useViewerStore((s) => s.sidebarSecondaryPanel);
+  const secondaryPanel = useViewerStore((s) => s.sidebarSecondaryPanel);
+  // The lower panel has the pane to itself while the upper one is detached: no split then.
+  const alone = secondaryPanel === primaryId;
+  const secondary = alone ? null : secondaryPanel;
+  const showWorkspacePanel = useViewerStore((s) => s.showWorkspacePanel);
   const setSecondary = useViewerStore((s) => s.setSidebarSecondaryPanel);
   const closeFloatingPanel = useViewerStore((s) => s.closeFloatingPanel);
   const setPanelPoppedOut = useViewerStore((s) => s.setPanelPoppedOut);
@@ -70,6 +74,8 @@ function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
   const pick = (id: WorkspacePanelId) => {
     closeFloatingPanel(id);
     setPanelPoppedOut(id, false);
+    // A panel below the lone one makes that one the upper half.
+    if (alone) showWorkspacePanel(primaryId);
     setSecondary(id);
   };
 

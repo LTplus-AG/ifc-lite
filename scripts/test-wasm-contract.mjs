@@ -215,6 +215,7 @@ await runShardRefusalBoundaryTests(api, test);
 await runClassToggleShardContract(IfcAPI, test);
 (await import('./lib/indexed-colour-instancing-contract.mjs')).runIndexedColourInstancingContract(IfcAPI, test);
 (await import('./lib/global-instancing-contract.mjs')).runGlobalInstancingContract(IfcAPI, test, skip, ROOT_DIR);
+(await import('./lib/mirrored-instancing-contract.mjs')).runMirroredInstancingContract(IfcAPI, test, ROOT_DIR);
 await (await import('./lib/wasm-remesh-contracts.mjs')).runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, test, skip }); // #6232
 const summary = await drainAndFinish({
   api,

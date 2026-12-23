@@ -321,18 +321,20 @@ fn pack_tile_instances(
         .map(|p| u64::from(p[0]) | (u64::from(p[1]) << 32))
         .collect();
     let (mut new_protos, mut group_bounds, mut inst_groups) = (Vec::new(), Vec::new(), Vec::new());
-    let mut rep_to_group: FxHashMap<u32, u32> = FxHashMap::default();
+    // Keyed by the whole `rep_identity`: a mirrored copy needs its own prototype.
+    let mut rep_to_group: FxHashMap<u128, u32> = FxHashMap::default();
     let mut instance_count: u32 = 0;
 
     let guard = mapped_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for occ in raw_occurrences {
-        let rep_id = occ.rep_identity as u32;
+        let rep_id = ifc_lite_geometry::mapped_rep_source(occ.rep_identity);
         let Some(src_mesh) = guard.get(&rep_id) else { continue; };
         if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() { continue; }
-        let grp_idx = match rep_to_group.get(&rep_id) {
+        let grp_idx = match rep_to_group.get(&occ.rep_identity) {
             Some(&idx) => idx as usize,
             None => {
-                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices);
+                let indices = ifc_lite_geometry::mapped_source_indices(occ.rep_identity, &src_mesh.indices);
+                let packed = pack_canonical_prototype(rep_id, &src_mesh.positions, &src_mesh.normals, &indices);
                 let hash64 = u64::from(packed.content_hash_lo) | (u64::from(packed.content_hash_hi) << 32);
                 let idx = inst_groups.len();
                 group_bounds.push((packed.local_min, packed.local_max));
@@ -340,7 +342,7 @@ fn pack_tile_instances(
                     rep_map_id: rep_id, content_hash_lo: packed.content_hash_lo,
                     content_hash_hi: packed.content_hash_hi, instances: Vec::new(),
                 });
-                rep_to_group.insert(rep_id, idx as u32);
+                rep_to_group.insert(occ.rep_identity, idx as u32);
                 if seen_hashes.insert(hash64) { new_protos.push(packed); }
                 idx
             }
@@ -357,3 +359,7 @@ fn pack_tile_instances(
 #[cfg(test)]
 #[path = "unbounded_mesh_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "unbounded_mirrored_tests.rs"]
+mod mirrored_tests;

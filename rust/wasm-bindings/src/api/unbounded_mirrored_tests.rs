@@ -1,0 +1,99 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #14582 on the unbounded tiles, whose prototype is the map's own geometry: a
+//! mirrored copy draws from a prototype of its own, with reversed triangles.
+
+use crate::api::gpu_meshes::mirrored_instancing_tests::oriented::{by_matrix, oriented_triangles};
+use crate::api::gpu_meshes::mirrored_instancing_tests::{flat_reference, Products, FIXTURE};
+use crate::api::IfcAPI;
+
+fn float(bytes: &[u8], at: usize) -> f32 {
+    f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+/// `encode_oct_normal` read back.
+fn oct_normal(bytes: &[u8], at: usize) -> [f32; 3] {
+    let part = |o: usize| {
+        f32::from(i16::from_le_bytes(
+            bytes[at + o..at + o + 2].try_into().unwrap(),
+        )) / 32767.0
+    };
+    let (x, y) = (part(0), part(2));
+    let z = 1.0 - x.abs() - y.abs();
+    if z >= 0.0 {
+        return [x, y, z];
+    }
+    [(1.0 - y.abs()).copysign(x), (1.0 - x.abs()).copysign(y), z]
+}
+
+#[test]
+fn tiles_expand_mirrored_copies_to_their_flat_meshes_14582() {
+    let expected = flat_reference();
+    let products: Vec<u32> = expected.keys().copied().collect();
+    let api = IfcAPI::new();
+    api.sparse_begin(Vec::new(), 128 * 1024);
+    let ids: Vec<u32> = (1..600).collect();
+    api.sparse_install_filtered_raw(FIXTURE.as_bytes(), &ids, 0)
+        .unwrap();
+    let tile = api
+        .mesh_unbounded_tile_sparse_raw(
+            &products,
+            1.0,
+            [0.0; 3],
+            false,
+            [0.0; 3],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            None,
+            &[40, 41, 42],
+            &[],
+        )
+        .expect("tile");
+    // Every copy is an instance; #40 and #41 draw the same surface, so its two
+    // prototypes serve both.
+    assert_eq!(tile.instance_count as usize, products.len());
+    assert_eq!((tile.new_protos.len(), tile.inst_groups.len()), (4, 6));
+
+    let mut drawn = Products::new();
+    for group in &tile.inst_groups {
+        let proto = tile
+            .new_protos
+            .iter()
+            .find(|p| {
+                (p.content_hash_lo, p.content_hash_hi)
+                    == (group.content_hash_lo, group.content_hash_hi)
+            })
+            .expect("the group's prototype");
+        let vertices: Vec<&[u8]> = proto.vertices.chunks_exact(16).collect();
+        let positions: Vec<f32> = vertices
+            .iter()
+            .flat_map(|v| [0, 4, 8].map(|o| float(v, o)))
+            .collect();
+        let normals: Vec<f32> = vertices.iter().flat_map(|v| oct_normal(v, 12)).collect();
+        for record in group.instances.chunks_exact(56) {
+            let id = u32::from_le_bytes(record[52..56].try_into().unwrap());
+            let rows: [f64; 16] = std::array::from_fn(|k| match k {
+                0..12 => f64::from(float(record, k * 4)),
+                15 => 1.0,
+                _ => 0.0,
+            });
+            let place = by_matrix(rows, [0.0; 3]);
+            let z_up = |p, w| {
+                let y = place(p, w);
+                [y[0], -y[2], y[1]]
+            };
+            let triangles = oriented_triangles(
+                (&positions, &normals, &proto.indices),
+                z_up,
+                &format!("instance #{id}"),
+            );
+            assert!(drawn.insert(id, triangles).is_none(), "#{id} is drawn once");
+        }
+    }
+    assert_eq!(drawn, expected);
+}

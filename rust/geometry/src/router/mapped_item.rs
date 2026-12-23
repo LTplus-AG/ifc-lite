@@ -13,6 +13,7 @@ pub(super) mod source;
 
 use super::frame_parts::single_frame_source;
 use super::transforms::instancing_enabled;
+use crate::instancing::mapped_rep_identity;
 use crate::math::mat4;
 use crate::program::mapping_budget::{LogicalBudget, SourceResult};
 use super::GeometryRouter;
@@ -224,7 +225,7 @@ impl GeometryRouter {
             }
         }
         if let ([part], true) = (parts, instancing_enabled()) {
-            part.instance_meta = Some(InstanceMeta::instanceable(source_id as u128, local_rm));
+            part.instance_meta = Some(InstanceMeta::instanceable(mapped_rep_identity(source_id, transform), local_rm));
         }
     }
 

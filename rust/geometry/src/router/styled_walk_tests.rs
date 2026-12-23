@@ -305,7 +305,7 @@ fn a_provisional_template_claim_is_kept_only_for_materialized_geometry() {
 
     let router = armed(true);
     let stopped = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits {
-        live_bytes: Some(std::mem::size_of::<u32>() as u64),
+        live_bytes: Some(std::mem::size_of::<u128>() as u64),
         ..Default::default()
     }));
     let result = stopped.scope(|| styled(&router, &mut decoder, 13, true));

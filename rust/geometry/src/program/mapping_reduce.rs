@@ -262,7 +262,7 @@ impl MappingControl<'_> {
         };
         let template = match solid_id {
             None => None,
-            Some(solid_id) => match router.claim_template(item_id, source_id) {
+            Some(solid_id) => match router.claim_template(item_id, source_id, transform.as_ref()) {
                 Err(error) => return Event::Deliver { item_id, truncated: false, value: Err(error) },
                 Ok((true, claim)) => Some(Template { claim }),
                 Ok((false, _)) => {

@@ -103,6 +103,23 @@ fn nested_source_merges_in_item_order_under_the_parent_mapping() {
     assert_eq!(outer[0].indices.len(), 3 * 36, "three blocks, each once");
 }
 
+/// A mirrored copy is baked with its triangles reversed, so it must not carry
+/// the key of the plain copies: whoever groups by it would mix the two sides.
+#[test]
+fn a_mirrored_occurrence_does_not_share_the_key_of_a_plain_one_14582() {
+    let ifc = format!(
+        "{BASE}#30=IFCDIRECTION((1.,0.,0.));#31=IFCDIRECTION((0.,-1.,0.));#32=IFCDIRECTION((0.,0.,1.));\
+        #33=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#30,#31,#1,1.,#32);#34=IFCMAPPEDITEM(#12,#33);"
+    );
+    let mut decoder = EntityDecoder::new(&ifc);
+    let router = GeometryRouter::new();
+    let [plain, moved, mirrored] = [13, 15, 34].map(|id| parts(&router, &mut decoder, id).unwrap().remove(0));
+    let key = |mesh: &Mesh| mesh.instance_meta.as_ref().unwrap().rep_identity;
+    assert_eq!(key(&plain), key(&moved));
+    assert_ne!(plain.indices, mirrored.indices);
+    assert_ne!(key(&plain), key(&mirrored));
+}
+
 /// Source steps read IFC; merging, closing and placing are numerical. A hit
 /// is one source step and one placement; owners are checked before work.
 #[test]

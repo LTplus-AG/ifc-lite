@@ -104,11 +104,38 @@ fn degree_one_past_the_bound_is_rejected() {
 }
 
 /// The charge counts the lowest basis level too: `degree + 1` levels. Without
-/// it these are 2 and 73.
+/// it these are 3 and 66.
 #[test]
 fn curve_visits_count_every_basis_level() {
     use super::super::bspline_budget::curve_visits;
-    assert_eq!((curve_visits(2, 3), curve_visits(3, 100)), (3, 93));
+    assert_eq!((curve_visits(2, 3), curve_visits(3, 100)), (4, 82));
+}
+
+/// Huge weights: at the unclamped start of this curve only their sum
+/// overflowed, and the edge began at NaN. Equal weights draw the plain curve.
+#[test]
+fn equal_weights_at_the_end_of_the_f64_range_change_nothing() {
+    let curve = |weight: &str| {
+        sample_knot_curve(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,-1.,0.));\n#3=IFCCARTESIANPOINT((2.,0.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(2,1,3),(0.,0.1,0.4),.UNSPECIFIED.,\
+({weight},{weight},{weight}));\n"
+        ))
+    };
+    let plain = curve("1.");
+    assert!(plain.len() > 4, "{plain:?}");
+    for weight in ["1.7976931348623157E308", "3.E-320"] {
+        let points = curve(weight);
+        assert_eq!(points.len(), plain.len(), "{weight}: {points:?}");
+        assert!(points.iter().zip(&plain).all(|(p, q)| (p - q).norm() < 1e-9), "{weight}: {points:?}");
+    }
+}
+
+/// The scale is a power of two, so it changes no bit of an ordinary curve.
+#[test]
+fn weights_are_scaled_by_a_power_of_two() {
+    assert_eq!(super::scaled_to_one(vec![1.0, 0.707, 3.0]), [0.25, 0.707 / 4.0, 0.75]);
+    assert_eq!(super::scaled_to_one(vec![0.5, f64::MIN_POSITIVE]), [0.5, f64::MIN_POSITIVE]);
 }
 
 /// #4901 review: a `ControlPointsList` naming ONE MILLION points must be

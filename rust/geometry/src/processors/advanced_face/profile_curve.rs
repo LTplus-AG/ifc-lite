@@ -6,7 +6,7 @@
 //! sampler cannot follow degrades to a chord between its vertices; a profile
 //! doing so would enclose another area. Here a curve that does not describe a
 //! segment is refused, and where the edge sampler's segment cap or its probes
-//! leave a bend out, [`follow`] adds the points that are missing.
+//! leave a bend out, [`Path::follow`] adds the points that are missing.
 
 use super::bspline_budget::{curve_visits, note_curve_capped};
 use super::curve_breaks::chord_distance;
@@ -17,109 +17,160 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
 /// A whole `IfcBSplineCurveWithKnots` / `IfcRationalBSplineCurveWithKnots`
 /// sampled for a profile, both ends included, with the sampler the
-/// surface-of-revolution profile and composite edges use, and [`follow`]ed
-/// between its samples. A profile has no segment cap, like a polyline.
+/// surface-of-revolution profile and composite edges use, and
+/// [followed](Path::follow) between its samples. A profile has no segment cap, like a polyline.
 ///
 /// Refused: a degree or point count past its bound, too few points, knots
-/// that do not fit them, data that does not resolve, a curve with a point that
-/// is not finite, and one that [`hides_a_bend`]. `spend` charges the
-/// profile's traversal budget with the sampling work before any control point
-/// is read; a refusal there is reported through `take_curve_capped`, like the
-/// other bounds.
+/// that do not fit them, data that does not resolve, and a curve [`Path::follow`]
+/// cannot follow. `spend` charges the profile's traversal budget, with the
+/// sampling before any control point is read and with each halving; a refusal
+/// there is reported through `take_curve_capped`, like the other bounds.
 pub(crate) fn sample_bspline_profile_curve(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
-    spend: impl FnOnce(u32) -> Result<()>,
+    spend: impl Fn(u32) -> Result<()>,
 ) -> Result<Vec<Point3<f64>>> {
+    let spend = |visits| spend(visits).inspect_err(|_| note_curve_capped());
     let degree = curve.attr(slot::IfcBSplineCurve::DEGREE).and_then(|a| a.as_float()).unwrap_or(3.0) as usize;
     let points = curve.attr(slot::IfcBSplineCurve::CONTROL_POINTS_LIST).and_then(|a| a.as_list()).map_or(0, <[_]>::len);
-    spend(curve_visits(degree, points)).inspect_err(|_| note_curve_capped())?;
-    parse_bspline_curve(curve, decoder)
+    spend(curve_visits(degree, points))?;
+    let parsed = parse_bspline_curve(curve, decoder)
         .ok()
         .flatten()
         .filter(|parsed| has_consistent_knots(parsed) && has_positive_multiplicities(curve))
-        .and_then(|parsed| {
-            // The tolerance alone, as for a trimmed circle of a profile: the
-            // angle step lets a chord of a wide flat arc off by centimetres.
-            let fit = ChordFit { tolerance: quality.chord_tolerance(decoder.length_unit_scale()), turn_ratio: 0.0 };
-            let mut params = Vec::new();
-            let points = sample_whole(&parsed, quality, &fit, &mut params);
-            let points = follow(&parsed, &params, &points, fit.tolerance);
-            (points.len() >= 2 && !parsed.overflowed() && !hides_a_bend(&parsed, fit.tolerance)).then_some(points)
+        .ok_or_else(|| refused(curve.id))?;
+    // The tolerance alone, as for a trimmed circle of a profile: the angle
+    // step lets a chord of a wide flat arc off by centimetres.
+    let fit = ChordFit { tolerance: quality.chord_tolerance(decoder.length_unit_scale()), turn_ratio: 0.0 };
+    let mut params = Vec::new();
+    let points = sample_whole(&parsed, quality, &fit, &mut params);
+    let mut path = Path { id: curve.id, tolerance: fit.tolerance, spend: &spend, points: Vec::new() };
+    path.follow(&parsed, &params, &points)?;
+    if path.points.len() < 2 { Err(refused(curve.id)) } else { Ok(path.points) }
+}
+
+fn refused(id: u32) -> Error {
+    Error::geometry(format!("B-spline curve #{id} does not describe a profile segment"))
+}
+
+/// Most times one piece is halved again and again. Its chord is by then off by
+/// a share of f64's own rounding, or its weights span more than f64 resolves.
+const MAX_HALVINGS_IN_A_ROW: u32 = 40;
+
+/// The Bezier points of a polynomial piece of the curve, each times its
+/// weight, with that weight.
+type Piece = Vec<(Vector3<f64>, f64)>;
+
+/// The points of curve `#id` for a profile.
+struct Path<'a> {
+    id: u32,
+    tolerance: f64,
+    spend: &'a dyn Fn(u32) -> Result<()>,
+    points: Vec<Point3<f64>>,
+}
+
+impl Path<'_> {
+    /// `points`, the samples of `curve` at `params`, with more of the curve
+    /// where a chord between two of them leaves it by more than the tolerance.
+    /// Each chord is held against the Bezier points of every piece of the curve
+    /// below it, which enclose the piece, so nothing between samples can hide.
+    /// Refused where a point is not finite or the halvings do not settle.
+    fn follow(&mut self, curve: &BSplineCurve, params: &[f64], points: &[Point3<f64>]) -> Result<()> {
+        self.points.extend(points.first());
+        for (ends, chord) in params.windows(2).zip(points.windows(2)) {
+            let (mut from, to) = (ends[0], ends[1]);
+            let mut pieces = Vec::new();
+            while from < to {
+                let next = curve.knots.partition_point(|&knot| knot <= from);
+                let until = curve.knots.get(next).map_or(to, |knot| knot.min(to));
+                pieces.push(piece(curve, next - 1, from, until));
+                from = until;
+            }
+            self.add(&pieces, chord[0], chord[1], MAX_HALVINGS_IN_A_ROW)?;
+        }
+        Ok(())
+    }
+
+    /// Append `end`, the end of consecutive `pieces` that begin at `start`,
+    /// after as many points between them as the chords need.
+    fn add(&mut self, pieces: &[Piece], start: Point3<f64>, end: Point3<f64>, in_a_row: u32) -> Result<()> {
+        if pieces.iter().all(|piece| off_chord(piece, &start, &end) <= self.tolerance) {
+            // The end replaces an added point it coincides with, never the start.
+            if self.points.len() > 1
+                && (end - self.points[self.points.len() - 1]).norm_squared() < tol::SAMPLE_COINCIDENT_SQ
+            {
+                self.points.pop();
+            }
+            self.points.push(end);
+            return Ok(());
+        }
+        if let [piece] = pieces {
+            let in_a_row = in_a_row.checked_sub(1).ok_or_else(|| refused(self.id))?;
+            (self.spend)(1)?;
+            let (before, after) = halves(piece.clone());
+            let mid = projected(&after[0]);
+            self.add(&[before], start, mid, in_a_row)?;
+            return self.add(&[after], mid, end, in_a_row);
+        }
+        let (before, after) = pieces.split_at(pieces.len() / 2);
+        let mid = projected(&after[0][0]);
+        self.add(before, start, mid, in_a_row)?;
+        self.add(after, mid, end, in_a_row)
+    }
+}
+
+fn projected(&(point, weight): &(Vector3<f64>, f64)) -> Point3<f64> {
+    Point3::from(point / weight)
+}
+
+/// How far `piece` can lie from the chord `start`-`end`: a point of it is an
+/// average of its Bezier points, in which the inner ones have at most the
+/// share they reach at the middle. NaN or infinite if one of them is.
+fn off_chord(piece: &[(Vector3<f64>, f64)], start: &Point3<f64>, end: &Point3<f64>) -> f64 {
+    let last = piece.len() - 1;
+    let farthest = |points: &[(Vector3<f64>, f64)]| {
+        points.iter().map(|point| chord_distance(&projected(point), start, end)).fold(0.0, |farthest: f64, distance| {
+            if distance <= farthest || farthest.is_nan() { farthest } else { distance }
         })
-        .ok_or_else(|| Error::geometry(format!("B-spline curve #{} does not describe a profile segment", curve.id)))
+    };
+    let ends = farthest(&[piece[0], piece[last]]);
+    let inner = farthest(&piece[1..last]);
+    if inner <= ends {
+        return ends;
+    }
+    let heaviest = piece[1..last].iter().fold(0.0, |heaviest: f64, point| heaviest.max(point.1));
+    let (outer, inner_share) = (0.5f64.powi(last as i32 - 1), heaviest / piece[0].1.min(piece[last].1));
+    let share = (1.0 - outer) * inner_share / (outer + (1.0 - outer) * inner_share);
+    ends + (inner - ends) * share
 }
 
-/// `points`, the samples of `curve` at `params`, with more of the curve where
-/// a chord between two of them leaves it by more than `tolerance`.
-///
-/// Each chord is tested at every knot below it and at three points inside
-/// each knot span. One that is off is halved at a tested point until its parts
-/// hold, or join two neighbouring points: a bend narrower than a quarter of a
-/// knot span can still be missed.
-fn follow(curve: &BSplineCurve, params: &[f64], points: &[Point3<f64>], tolerance: f64) -> Vec<Point3<f64>> {
-    let mut out: Vec<_> = points.first().copied().into_iter().collect();
-    for (ends, chord) in params.windows(2).zip(points.windows(2)) {
-        let (mut from, to) = (ends[0], ends[1]);
-        let mut run = vec![chord[0]];
-        loop {
-            let next = curve.knots.partition_point(|&k| k <= from);
-            let knot = curve.knots.get(next).copied().filter(|&k| k < to);
-            run.extend(quarters(from, knot.unwrap_or(to)).map(|t| curve.at(t)));
-            let Some(knot) = knot else { break };
-            run.push(curve.at(knot));
-            from = knot;
+/// Both halves of `piece`, by de Casteljau.
+fn halves(mut after: Piece) -> (Piece, Piece) {
+    let mut before = Vec::with_capacity(after.len());
+    for left in (0..after.len()).rev() {
+        before.push(after[0]);
+        for i in 0..left {
+            let ((point, weight), (next, next_weight)) = (after[i], after[i + 1]);
+            after[i] = ((point + next) * 0.5, (weight + next_weight) * 0.5);
         }
-        run.push(chord[1]);
-        add_chords(&run, tolerance, &mut out);
     }
-    out
+    (before, after)
 }
 
-fn quarters(from: f64, to: f64) -> [f64; 3] {
-    [0.25, 0.5, 0.75].map(|share| from + (to - from) * share)
-}
-
-/// Append the end of `run`, the curve's points from one sample to the next,
-/// after as many of its inner points as its chords need. Halving bounds the
-/// depth by the logarithm of the points.
-fn add_chords(run: &[Point3<f64>], tolerance: f64, out: &mut Vec<Point3<f64>>) {
-    let (start, end) = (run[0], run[run.len() - 1]);
-    if run.len() > 2 && !run.iter().all(|p| chord_distance(p, &start, &end) <= tolerance) {
-        let mid = run.len() / 2;
-        add_chords(&run[..=mid], tolerance, out);
-        add_chords(&run[mid..], tolerance, out);
-        return;
-    }
-    // The end replaces an added point it coincides with, never the start.
-    if out.len() > 1 && (end - out[out.len() - 1]).norm_squared() < tol::SAMPLE_COINCIDENT_SQ {
-        out.pop();
-    }
-    out.push(end);
-}
-
-/// Whether the curve leaves its chord by more than `tolerance` over a knot span
-/// too short for f64 to hold three numbers inside it: no sample shows that. The
-/// span's Bezier points enclose the curve, and take only the knots to compute.
-fn hides_a_bend(curve: &BSplineCurve, tolerance: f64) -> bool {
-    let p = curve.degree;
-    (p..curve.control_points.len()).any(|span| {
-        let (from, to) = (curve.knots[span], curve.knots[span + 1]);
-        let [a, b, c] = quarters(from, to);
-        if from >= to || (from < a && a < b && b < c && c < to) {
-            return false;
-        }
-        let hull: Vec<_> = (0..=p).map(|ends| blossom(curve, span, |level| if level <= ends { to } else { from })).collect();
-        !hull.iter().all(|point| chord_distance(point, &hull[0], &hull[p]) <= tolerance)
-    })
+/// The piece of `curve` from `from` to `to`, inside knot span `span`. It takes
+/// only the knots to compute, so a span too short for f64 to hold a parameter
+/// in it has one like any other.
+fn piece(curve: &BSplineCurve, span: usize, from: f64, to: f64) -> Piece {
+    (0..=curve.degree).map(|ends| blossom(curve, span, |level| if level <= ends { to } else { from })).collect()
 }
 
 /// The curve's polar form over knot span `span` (Piegl & Tiller, A1.7's
-/// de Boor steps with one argument per level, `at(1..=degree)`).
-fn blossom(curve: &BSplineCurve, span: usize, at: impl Fn(usize) -> f64) -> Point3<f64> {
+/// de Boor steps with one argument per level, `at(1..=degree)`), times its
+/// weight.
+fn blossom(curve: &BSplineCurve, span: usize, at: impl Fn(usize) -> f64) -> (Vector3<f64>, f64) {
     let (p, knots) = (curve.degree, &curve.knots);
-    let mut points: Vec<(Vector3<f64>, f64)> = (span - p..=span)
+    let mut points: Piece = (span - p..=span)
         .map(|i| {
             let weight = curve.weights.as_ref().map_or(1.0, |weights| weights[i]);
             (curve.control_points[i].coords * weight, weight)
@@ -133,8 +184,7 @@ fn blossom(curve: &BSplineCurve, span: usize, at: impl Fn(usize) -> f64) -> Poin
             points[j] = (before * (1.0 - share) + point * share, weight_before * (1.0 - share) + weight * share);
         }
     }
-    let (point, weight) = points[p];
-    Point3::from(point / weight)
+    points[p]
 }
 
 /// Whether every authored knot counts at least once, the same rule: expanding

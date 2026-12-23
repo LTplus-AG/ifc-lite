@@ -267,13 +267,15 @@ fn nary_union_of_abutting_and_duplicate_prisms_is_watertight() {
     assert_eq!((lo, hi), ([0., 0., 0.], [3., 1., 1.]), "N-ary union bounds wrong");
 }
 
-/// (open edges, volume) of the N-ary union of `[at, at + 1]` and
-/// `[at + 1 + gap, at + 2]`, the second one inset by `side` in y and z.
+/// (open edges, volume) of the N-ary union of `[at, at + 1]`,
+/// `[at + 1 + gap, at + 2]`, inset by `side` in y and z, and `others`.
 /// Every coordinate is exact in binary.
-fn union_of_two_boxes(at: f64, gap: f64, side: f64) -> (usize, f64) {
+fn union_of_two_boxes(at: f64, gap: f64, side: f64, others: &[Vec<Tri>]) -> (usize, f64) {
     let a = box_mesh([at, 0., 0.], [at + 1., 1., 1.]);
     let b = box_mesh([at + 1. + gap, side, side], [at + 2., 1. - side, 1. - side]);
-    let (u, conforming) = super::union_all(&[&a, &b]);
+    let mut all: Vec<&[Tri]> = vec![&a, &b];
+    all.extend(others.iter().map(Vec::as_slice));
+    let (u, conforming) = super::union_all(&all);
     assert!(conforming);
     let (boundary, nonmanifold) = edge_audit(&u);
     (boundary + nonmanifold, crate::kernel::signed_volume::signed_volume_of(&u))
@@ -284,10 +286,25 @@ fn union_of_two_boxes(at: f64, gap: f64, side: f64) -> (usize, f64) {
 fn nary_union_keeps_a_gap_far_from_the_origin() {
     // 1 / 1024 m apart at 1 km and 1 / 128 m at 8 km: wider than the band there.
     for (at, gap) in [(0., 1. / 1024.), (1024., 1. / 1024.), (8192., 1. / 128.)] {
-        let (open, volume) = union_of_two_boxes(at, gap, 0.25);
+        let (open, volume) = union_of_two_boxes(at, gap, 0.25, &[]);
         let want = 1. + (1. - gap) * 0.25;
         assert_eq!(open, 0, "x = {at}: open edges");
         assert!((volume - want).abs() < 1e-9, "x = {at}: volume {volume}, not {want}");
+    }
+}
+
+/// #14476: a third box far beyond the gap has a coarser band of its own. It must
+/// not widen the step between the two boxes beside the gap.
+#[test]
+fn nary_union_keeps_a_gap_when_another_solid_is_farther_out() {
+    let (at, gap) = (1024., 1. / 1024.);
+    for (axis, far) in [(0, 16384.), (0, -16384.), (1, 16384.)] {
+        let (mut lo, mut hi) = ([at, 0., 0.], [at + 1., 1., 1.]);
+        (lo[axis], hi[axis]) = (far, far + 1.);
+        let (open, volume) = union_of_two_boxes(at, gap, 0.25, &[box_mesh(lo, hi)]);
+        let want = 2. + (1. - gap) * 0.25;
+        assert_eq!(open, 0, "third box at {far} on axis {axis}: open edges");
+        assert!((volume - want).abs() < 1e-6, "third box at {far} on axis {axis}: volume {volume}, not {want}");
     }
 }
 

@@ -101,3 +101,53 @@ describe('writing a quantity into a deleted set of the file (#14827)', () => {
     expect(read(view)).toEqual([{ ...FILE, Added: '1 cm', Second: 7 }]);
   });
 });
+
+// A row's key joins set and member name with ":", so `Q` with `Part:Net` and `Q:Part` with `Net` share one row.
+describe('set names with a colon keep what may belong to the other set', () => {
+  const PART = 'Q:Part';
+  function openTwo(names = ['Q', PART]) {
+    const view = new MutablePropertyView(null, 'm');
+    view.setQuantityExtractor(() => names.map(name => ({ name, quantities: [{ name: 'Gross', type: QuantityType.Area, value: 9 }] })));
+    return view;
+  }
+
+  it.each([[[PART]], [['Q', PART]]])('deleting "Part:Net" of Q leaves the added Net of Q:Part (file sets %j)', names => {
+    const view = openTwo(names);
+    view.setQuantity(ID, PART, 'Net', 7);
+    expect(view.deleteQuantity(ID, 'Q', 'Part:Net')).toBeNull();
+    expect(read(view, PART)).toEqual([{ Gross: 9, Net: 7 }]);
+  });
+
+  it('deleting Q, undoing that and deleting it again leaves the added Net of Q:Part', () => {
+    const view = openTwo();
+    view.setQuantity(ID, PART, 'Net', 7);
+    view.setQuantity(ID, 'Q', 'Own', 5);
+    const deletion = view.deleteQuantitySet(ID, 'Q');
+    expect(view.getQuantityMutation(ID, 'Q', 'Own')).toBeUndefined();
+    expect(read(view, PART)).toEqual([{ Gross: 9, Net: 7 }]);
+    view.restoreSetOverlay(deletion.setOverlay!.before);
+    expect(read(view, 'Q')).toMatchObject([{ Gross: 9, Own: 5 }]);
+    view.deleteQuantitySet(ID, 'Q');
+    expect(read(view, 'Q')).toEqual([]);
+    expect(read(view, PART)).toEqual([{ Gross: 9, Net: 7 }]);
+  });
+
+  it('a write into the deleted Q keeps the value of Q:Part as its old value, so Undo brings it back', () => {
+    const view = openTwo();
+    view.setQuantity(ID, PART, 'Net', 7);
+    view.deleteQuantitySet(ID, 'Q');
+    const edit = view.setQuantity(ID, 'Q', 'Part:Net', 2);
+    expect(edit).toMatchObject({ type: 'UPDATE_QUANTITY', oldValue: 7 });
+    replayQuantityMutation(view, edit, 'undo', true);
+    expect(read(view, PART)).toEqual([{ Gross: 9, Net: 7 }]);
+    expect(read(view, 'Q')).toEqual([]);
+  });
+
+  it('a set whose name has a colon works like any other', () => {
+    const view = openTwo();
+    view.setQuantity(ID, PART, 'Gross', 8);
+    view.deleteQuantitySet(ID, PART);
+    expect(read(view, PART)).toEqual([]);
+    expect(read(view, 'Q')).toEqual([{ Gross: 9 }]);
+  });
+});

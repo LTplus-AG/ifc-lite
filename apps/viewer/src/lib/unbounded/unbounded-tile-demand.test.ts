@@ -26,6 +26,7 @@ function setup(
   read: (id: number) => Promise<ArrayBuffer | null>,
   missing = 0,
   meshBuffer = (id: number) => encoded(id, 1),
+  capacity = Infinity,
 ) {
   const visible = new Set([0]);
   const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
@@ -42,6 +43,7 @@ function setup(
       hasTile(id) { return visible.has(id); },
       evictTile(id) { visible.delete(id); },
       uploadTile(tile) { visible.add(tile.tileId); return true; },
+      isFull() { return visible.size > capacity; },
     },
     meshers: {
       async mesh({ tileId, productIds }) {
@@ -58,6 +60,23 @@ function setup(
 }
 
 describe('streaming demand (#13165)', () => {
+  it('keeps the tiles that matter most when the GPU pool holds fewer than the view wants', async () => {
+    // Tile 1 is nearest. The layer counts as full once it holds more than four.
+    const tiles = Array.from({ length: 20 }, (_, i) => meta(i + 1, i * 2));
+    const s = setup(tiles, async () => null, 0, undefined, 4);
+    s.demand.update([0, 0, 0], 800, 0);
+    for (let i = 0; i < 40; i++) await setImmediate();
+    const near = [...s.visible].sort((a, b) => a - b);
+    assert.deepEqual(near.slice(0, 4), [1, 2, 3, 4]);
+    assert.ok(near.length <= 6, near.join());
+    assert.ok(s.meshed.length <= 6, 'meshed tiles that cannot stay: ' + s.meshed.join());
+    // The far end becomes near: its tiles take over, best first.
+    s.demand.update([40, 0, 0], 800, 1000);
+    for (let i = 0; i < 40; i++) await setImmediate();
+    for (const id of [20, 19, 18, 17]) assert.ok(s.visible.has(id), id + ' of ' + [...s.visible].join());
+    s.controller.abort();
+  });
+
   it('lets a new view displace tiles at capacity and leaves a stationary view stable', async () => {
     const n = DEFAULT_MAX_RESIDENT_TILES;
     const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 0));
@@ -243,7 +262,7 @@ describe('streaming demand (#13165)', () => {
       layer: {
         hasTile: id => visible.has(id),
         evictTile: id => { visible.delete(id); },
-        uploadTile: tile => { visible.add(tile.tileId); return true; },
+        uploadTile: tile => { visible.add(tile.tileId); return true; }, isFull: () => false,
       },
       meshers: {
         async mesh({ tileId }) {
@@ -296,7 +315,7 @@ describe('streaming demand (#13165)', () => {
       layer: {
         hasTile: id => visible.has(id),
         evictTile: id => { visible.delete(id); },
-        uploadTile: tile => { visible.add(tile.tileId); return true; },
+        uploadTile: tile => { visible.add(tile.tileId); return true; }, isFull: () => false,
       },
       meshers: {
         async mesh({ tileId }) {
@@ -337,7 +356,7 @@ describe('streaming demand (#13165)', () => {
     const demand = new TileDemand(tiles, {
       signal: controller.signal,
       cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 200), writeCachedTile: async () => true },
-      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: tile => { visible.add(tile.tileId); return true; } },
+      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: tile => { visible.add(tile.tileId); return true; }, isFull: () => false },
       meshers: {
         // The mesher refuses a product whose placement it cannot read.
         mesh: async ({ tileId }) => ({ buffer: encoded(tileId, tileId > n ? 1 : 0), missingDependencies: 0,
@@ -362,7 +381,7 @@ describe('streaming demand (#13165)', () => {
     const demand = new TileDemand(tiles, {
       signal: controller.signal,
       cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 500), writeCachedTile: async () => true },
-      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: tile => { visible.add(tile.tileId); return true; } },
+      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: tile => { visible.add(tile.tileId); return true; }, isFull: () => false },
       meshers: {
         async mesh({ tileId }) {
           meshedCounts.set(tileId, (meshedCounts.get(tileId) ?? 0) + 1);

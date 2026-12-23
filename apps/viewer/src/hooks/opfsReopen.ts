@@ -261,13 +261,16 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
     if (isStale()) return 'stale';
     const owned = supply ?? instancedShardSupplyToken(modelId);
-    const supplyMoved = () => instancedShardModelRemoved(modelId, owned);
+    // The model this load began: gone when it was removed or everything was cleared, though the load itself is not superseded.
+    const modelGone = () => isStale() || instancedShardModelRemoved(modelId, owned) || !useViewerStore.getState().models.has(modelId);
+    /** After the draw: 'stale' when the drawn model is gone, 'miss' when its renderer is. Its stored copy is good either way. */
+    const adoptionLost = () => (modelGone() ? 'stale' : rendererChanged() ? 'miss' : null);
     const snapshotTypeToken = typeToken = {};
     // Waits for a viewport commit after beginLoad's store reset: the render it triggers is on the critical path.
     const typeOk = await trace.span('cache.typeIndexAck', () => installSnapshotTypeIndex(snapshotTypeToken, host.typeIndex));
-    if (!typeOk || isStale() || supplyMoved() || rendererChanged()) {
+    if (!typeOk || adoptionLost()) {
       await cleanupOnMiss(false);
-      return isStale() || supplyMoved() ? 'stale' : 'miss';
+      return modelGone() ? 'stale' : 'miss';
     }
 
     setProgress({ phase: 'Loading from cache', percent: 15 });
@@ -292,17 +295,19 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       // The scene is complete: let it paint before any metadata work. A hidden tab paints nothing to wait for.
       if (document.visibilityState !== 'hidden') await firstVisible.then(yieldToTask);
       sections = await decodeMetadata();
-      if (!isStale() && !supplyMoved() && (!sections || needsWorldView(sections))) {
-        await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
-        return 'miss';
-      }
     }
-    if (!sections || isStale() || supplyMoved()) { await cleanupOnMiss(false); return 'stale'; }
+    let lost = adoptionLost();
+    if (lost) { await cleanupOnMiss(false); return lost; }
+    if (!sections || (drawFirst && needsWorldView(sections))) {
+      await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
+      return 'miss';
+    }
     const { dataStore, hasGeorefFacts, georefFacts } = sections;
     const geometryResult = trace.span('cache.geometryResult', () => opfsGeometryResult(sections));
     if (hasGeorefFacts) {
       const georefMod = await georefModPromise;
-      if (isStale() || supplyMoved()) { await cleanupOnMiss(false); return 'stale'; }
+      lost = adoptionLost();
+      if (lost) { await cleanupOnMiss(false); return lost; }
       georefMod?.seedCachedGeorefFacts(dataStore, georefFacts ?? null);
     }
     const afterPublish = seedOpfsSymbolicFlat(sections);
@@ -323,8 +328,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
         tessellationTier: loadTessellationTier,
         skipSmallCuts: skipSmallCutsAtLoad,
         maxExpressId: sections.geometry.maxExpressId,
+        publishIf: () => (lost = adoptionLost()) === null,
         publishWith: (publish) => {
-          if (isStale() || supplyMoved()) return;
           setGeometryResult(geometryResult);
           attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded: true }, owned);
           publishMetadataAtMark(modelId, dataStore, firstVisible, trace, isStale);
@@ -336,7 +341,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       },
       decodedGpu.instancedShards,
     ));
-    if (totalMs === null || isStale() || supplyMoved()) { await cleanupOnMiss(false); return 'stale'; }
+    if (totalMs === null || modelGone()) { await cleanupOnMiss(false); return lost ?? 'stale'; }
 
     afterPublish();
     if (entry === specEntry) touchOpfsEntry(entry.key); // after the reads: it rewrites the manifest in the same worker

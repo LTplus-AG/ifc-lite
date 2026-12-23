@@ -12,7 +12,8 @@
  * a model's flat meshes without its instances (the federation RTC convergence,
  * #4897) asks here. The revision also lets spatial indexing detect shard
  * delivery that occurred while its React effect was remounting (#5275).
- * Model ids are never reused, so entries are never removed.
+ * Model ids are never reused, so entries are never removed, except those of
+ * withdrawn scenes: only the load that withdrew one asks for them.
  */
 
 const models = new Set<string>();
@@ -49,6 +50,7 @@ export function anyInstancedShards(): boolean {
 /** A full queue reset (session reset, clear all): shards of an earlier load must not block a later one. */
 export function forgetInstancedShardsBeforeReset(): void {
   sinceReset = false;
+  withdrawn.clear();
 }
 
 /** Monotonic across placement-hook remounts; a drained queue keeps no bytes. */

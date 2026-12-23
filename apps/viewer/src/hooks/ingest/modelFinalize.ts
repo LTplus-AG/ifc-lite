@@ -48,6 +48,8 @@ export type FinalizePatch = {
   postAlignmentReframe?: boolean;
   federatedLandXmlStreamingPlan?: FederatedLandXmlStreamingFinalization;
   landXmlAssumptions?: LandXmlGeorefAssumptions;
+  /** Primary loads: asked right before the model takes its ids; false leaves it without ids and unpublished. */
+  publishIf?: () => boolean;
   /** Primary loads: runs the registry publication, with whatever the caller publishes in the same store flush around it. */
   publishWith?: (publish: () => void) => void;
   /** Primary loads: the stored `getMaxExpressId` of a snapshot, so registering it need not build its per-occurrence maps. */
@@ -253,7 +255,9 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       return;
     }
 
-    // PRIMARY. Registration needs only `geometryResult`, not `dataStore` (a primary GLB keeps `dataStore: null`).
+    // PRIMARY. From here to the publication nothing waits, so one answer covers both.
+    if (patch?.publishIf && !patch.publishIf()) return;
+    // Registration needs only `geometryResult`, not `dataStore` (a primary GLB keeps `dataStore: null`).
     let idOffset = 0;
     let maxExpressId = 0;
     if (geometryResult) {

@@ -17,6 +17,7 @@ import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeI
 import { useViewerStore } from '../store/index.js';
 import { buildShardBytes } from '../test/instanced-shard-fixture.js';
 import { disk, SnapshotWorker, storedSceneRenderer, storeOnDisk } from '../test/stored-snapshot.js';
+import { markModelLoadEnded } from './modelLoadEnd.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
 import type { OpfsFastReopenHookParams } from './opfsReopenBridge.js';
 import { setGlobalRendererRef } from './useBCF.js';
@@ -54,14 +55,15 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
   const { state: drawn, renderer } = storedSceneRenderer(events);
   setGlobalRendererRef({ current: renderer });
   t.after(() => setGlobalRendererRef(null));
+  t.after(() => useViewerStore.setState({ models: new Map() }));
   t.after(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
 
   const reopen = (file: File, finalizeModel: OpfsFastReopenHookParams['finalizeModel']) => tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: 'first',
     totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
-    preflightReplacement: () => true, beginLoad: () => { events.push('begin'); },
+    preflightReplacement: () => true, beginLoad: () => { events.push('begin'); useViewerStore.setState({ models: new Map([['first', { id: 'first', visible: true }]]) as never }); },
     setProgress() {}, setGeometryResult: (g) => { if (g) events.push('geometry'); }, updateModel() {},
-    finalizeModel, settleLoadUi: () => { events.push('settled'); },
+    finalizeModel, settleLoadUi: () => { events.push('settled'); markModelLoadEnded('first'); },
     revalidateServedCacheHit: async () => {}, watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   const neverPublished = async () => assert.fail('a withdrawn scene must not publish');
@@ -75,7 +77,7 @@ it('#12980 the stored scene of an empty viewer draws before its metadata, which 
     for (let waited = 0; waited < 60 && !events.includes(event); waited++) await new Promise((done) => setTimeout(done, 5));
     release();
   };
-  const reset = () => { events.length = 0; drawn.direct = false; };
+  const reset = () => { events.length = 0; drawn.direct = false; useViewerStore.setState({ models: new Map() }); };
 
   await t.test('draws first, then publishes everything in one synchronous block', async t => {
     reset();

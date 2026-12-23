@@ -14,6 +14,7 @@ import {
   discardInstancedShards, drainInstancedShards, enqueueInstancedShards, hasPendingInstancedShards,
   instancedShardGeneration, subscribeInstancedShards, type InstancedShardQueueEvent, type PendingInstancedShard,
 } from './instancedShardQueue.js';
+import { instancedShardsSince, noteInstancedShardModel, noteInstancedShardsWithdrawn } from './instancedShardModels.js';
 
 afterEach(() => discardInstancedShards());
 
@@ -143,4 +144,12 @@ it('e2e observes each enqueue\'s bytes through the page global, and never a refu
     stop();
   }
   assert.deepEqual(seen, [['a', 1], ['a', 2], ['b', 4]]);
+});
+
+it('a full reset forgets which stored scenes were withdrawn, so a long session does not collect them', () => {
+  noteInstancedShardModel('withdrawn');
+  noteInstancedShardsWithdrawn('withdrawn');
+  assert.equal(instancedShardsSince('withdrawn', 0), false, 'what a withdrawn scene drew does not count');
+  discardInstancedShards();
+  assert.equal(instancedShardsSince('withdrawn', 0), true, 'nothing is remembered for it any more');
 });

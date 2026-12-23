@@ -40,8 +40,12 @@ it('#12980 a caller wraps the registry publication, so its own writes share one 
   assert.deepEqual(log, ['offset 0', 'model']);
   assert.deepEqual(wrapped, ['before', 'after']);
   assert.equal(published, true);
-  const dropped = await finalize({ publishWith: () => {} }); // superseded: the caller drops the publication
-  assert.deepEqual(dropped, { log: ['offset 0'], published: false });
+});
+
+it('a caller whose model is gone when its turn comes takes no ids and publishes nothing', async () => {
+  const publishWith = () => assert.fail('nothing may be published');
+  assert.deepEqual(await finalize({ publishIf: () => false, publishWith }), { log: [], published: false });
+  assert.deepEqual((await finalize({ publishIf: () => true })).log, ['offset 0', 'model']);
 });
 
 it('#12980 a stored highest express id registers the model without reading its per-occurrence boxes', async () => {

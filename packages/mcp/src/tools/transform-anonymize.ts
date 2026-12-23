@@ -21,6 +21,8 @@ import { FILE_WRITE_ANNOTATIONS, fileOutputSchema, invalid, nonBlank, optionalOu
 /** Each relationship the walk follows, with the setting it takes when on (when off: false or 'none'). */
 const FOLLOWED = {
   IfcRelVoidsElement: true,
+  IfcRelProjectsElement: true,
+  IfcRelAdheresToElement: true,
   IfcRelFillsElement: true,
   IfcRelDefinesByType: true,
   IfcRelAssociatesMaterial: true,
@@ -144,7 +146,7 @@ export const modelAnonymize: Tool = {
   name: 'model_anonymize',
   title: 'Anonymized subset export',
   description:
-    'Anonymize, scrub or redact: export selected entities plus their relationship context (hosts, openings, types, materials, aggregates, spatial chain) as an IFC with names, GlobalIds, owner history, property sets and currency neutralised, for a bug reproduction. Geometry-relevant placements and authored annotation text survive. Selectors are unioned and each must match.',
+    'Anonymize, scrub or redact: export selected entities plus their relationship context (hosts, openings, projections, surface features, types, materials, aggregates, spatial chain) as an IFC with names, GlobalIds, owner history, property sets and currency neutralised, for a bug reproduction. Geometry-relevant placements and authored annotation text survive. Selectors are unioned and each must match.',
   scope: 'export',
   // Fresh random GlobalIds and a timestamp each run.
   annotations: { ...FILE_WRITE_ANNOTATIONS, idempotentHint: false },

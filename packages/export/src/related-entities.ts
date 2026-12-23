@@ -7,9 +7,9 @@
  * caller-picked seed selection, walks `store.relationships`
  * (`RelationshipGraph`, `@ifc-lite/data`) outward by relationship kind to
  * find the context a bug reproduction needs — host walls, openings/fillers,
- * aggregate parents/children, type objects, materials, the spatial
- * containment chain up to `IfcProject`, and (bounded) structurally-connected
- * neighbours — without pulling in the rest of the model.
+ * projections, surface features, aggregate parents/children, type objects,
+ * materials, the spatial containment chain up to `IfcProject`, and (bounded)
+ * structurally-connected neighbours — without pulling in the rest of the model.
  *
  * The result feeds `StepExportOptions.subsetEntityIds` (`step-export-types.ts`)
  * via `RelatedEntities.all`; `subset-roots.ts`'s `getSubsetEntityIds` then
@@ -32,6 +32,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { RelatedEntities, RelatedEntityGroup, RelatedEntityOptions } from './anonymize-types.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
+import { HOST_FEATURE_RELATIONS } from './host-feature-relations.js';
 import { isPropertySetDefinitionClass, readSourceTypeOwnedPsetIds } from './type-owned-psets.js';
 
 /**
@@ -67,6 +68,8 @@ const SPATIAL_ANCESTOR_TYPES = new Set([
 function withDefaults(options: RelatedEntityOptions): Required<RelatedEntityOptions> {
   return {
     IfcRelVoidsElement: options.IfcRelVoidsElement ?? true,
+    IfcRelProjectsElement: options.IfcRelProjectsElement ?? true,
+    IfcRelAdheresToElement: options.IfcRelAdheresToElement ?? true,
     IfcRelFillsElement: options.IfcRelFillsElement ?? true,
     IfcRelAggregates: options.IfcRelAggregates ?? 'both',
     IfcRelNests: options.IfcRelNests ?? 'down',
@@ -179,9 +182,10 @@ export function collectRelatedEntities(
   };
 
   const rules: EdgeRule[] = [];
-  if (opts.IfcRelVoidsElement) {
-    rules.push({ relType: RelationshipType.VoidsElement, direction: 'forward', relationship: 'IfcRelVoidsElement', role: 'opening', includeTargets: true });
-    rules.push({ relType: RelationshipType.VoidsElement, direction: 'inverse', relationship: 'IfcRelVoidsElement', role: 'host', includeTargets: true });
+  for (const { name, edge, role } of HOST_FEATURE_RELATIONS) {
+    if (!opts[name]) continue;
+    rules.push({ relType: edge, direction: 'forward', relationship: name, role, includeTargets: true });
+    rules.push({ relType: edge, direction: 'inverse', relationship: name, role: 'host', includeTargets: true });
   }
   if (opts.IfcRelFillsElement) {
     rules.push({ relType: RelationshipType.FillsElement, direction: 'forward', relationship: 'IfcRelFillsElement', role: 'filler', includeTargets: true });

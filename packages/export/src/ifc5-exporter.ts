@@ -92,7 +92,7 @@ export class Ifc5Exporter {
     );
 
     const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false);
-    const visibleIds = buildIfc5VisibleSet(options, rows);
+    const visibleIds = buildIfc5VisibleSet(options, rows, this.dataStore, effective);
 
     // One effective graph drives membership and parent selection, including overlay endpoint edits.
     const treeScope = buildIfc5TreeScope(this.dataStore, effective, options.applyMutations !== false ? this.mutationView : null);

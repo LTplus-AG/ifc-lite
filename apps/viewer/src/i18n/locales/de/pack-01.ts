@@ -184,6 +184,8 @@ export const pack01De = {
   'anonymizedExport.relations.connectedAriaLabel': 'Verbundene Bauteile',
   'anonymizedExport.relations.connectedDepthLabel': 'Verbunden, Tiefe',
   'anonymizedExport.relations.openingsLabel': 'Öffnungen',
+  'anonymizedExport.relations.projectionsLabel': 'Vorsprünge',
+  'anonymizedExport.relations.surfaceFeaturesLabel': 'Oberflächenmerkmale',
   'anonymizedExport.relations.fillingsLabel': 'Füllungen und Host',
   'anonymizedExport.relations.aggregatesLabel': 'Aggregation und Verschachtelung (übergeordnet/untergeordnet)',
   'anonymizedExport.relations.typeObjectsLabel': 'Typobjekte',

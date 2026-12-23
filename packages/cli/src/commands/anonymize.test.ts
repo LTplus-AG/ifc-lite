@@ -355,6 +355,30 @@ describe('anonymize — relationship expansion flags', () => {
     expect(findDanglingRefs(content)).toEqual([]);
   });
 
+  it.each([
+    [[], 1, 1],
+    [['--no-rel-projects-element'], 0, 1],
+    [['--no-rel-adheres-to-element'], 1, 0],
+  ])('a selected wall takes its projections and surface features along: %j (#14627)', async (flags, projections, surfaceFeatures) => {
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-anonymize-'));
+    const src = join(dir, 'model.ifc');
+    const out = join(dir, 'out.ifc');
+    await writeFile(src, FIXTURE_MODEL.replace("'IFC4'", "'IFC4X3_ADD2'").replace('ENDSEC;\nEND-ISO', `#70=IFCPROJECTIONELEMENT('${guid(70)}',$,'Projection',$,$,$,$,$,$);
+#71=IFCSURFACEFEATURE('${guid(71)}',$,'Marking',$,$,$,$,$,$);
+#72=IFCRELPROJECTSELEMENT('${guid(72)}',$,$,$,#10,#70);
+#73=IFCRELADHERESTOELEMENT('${guid(73)}',$,$,$,#10,(#71));
+ENDSEC;
+END-ISO`));
+
+    await run([src, '--type', 'IfcWall', ...flags, '--out', out]);
+    const content = await readFile(out, 'utf-8');
+    const count = (type: string) => content.match(new RegExp(`=\\s*${type}\\(`, 'g'))?.length ?? 0;
+    expect([count('IFCPROJECTIONELEMENT'), count('IFCRELPROJECTSELEMENT')]).toEqual([projections, projections]);
+    expect([count('IFCSURFACEFEATURE'), count('IFCRELADHERESTOELEMENT')]).toEqual([surfaceFeatures, surfaceFeatures]);
+    expect(count('IFCOPENINGELEMENT')).toBe(1);
+    expect(findDanglingRefs(content)).toEqual([]);
+  });
+
   it('--no-rel-defines-by-type drops the IfcTypeObject', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'ifc-anonymize-'));
     const src = join(dir, 'model.ifc');

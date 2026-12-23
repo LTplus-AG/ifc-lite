@@ -7,9 +7,9 @@
  *
  * "Anonymized isolated export" (#2934): pick a seed selection (`--id`/
  * `--guid`/`--type`/`--storey`, unioned like `extract-entities`), expand it
- * by relationship context (host walls, openings/fillers, type objects,
- * materials, aggregate parents/children, the spatial containment chain up to
- * IfcProject, and optionally structurally connected neighbours), then export
+ * by relationship context (host walls, openings/fillers, projections, surface
+ * features, type objects, materials, aggregate parents/children, the spatial
+ * containment chain up to IfcProject, and optionally structurally connected neighbours), then export
  * EXACTLY that subset as a STEP file with every project-identifying signal
  * removed while the geometry-relevant local transformations (rotations in
  * the placement chain, non-orthogonal cuts) survive — so a parsing-bug
@@ -39,7 +39,8 @@ const USAGE =
   'Usage: ifc-lite anonymize <file.ifc> --out F\n' +
   '  [--id N,...] [--guid G,...] [--type T] [--storey S]\n' +
   '  [--keep-psets] [--keep-names] [--keep-other-names] [--keep-currency]\n' +
-  '  [--no-rel-voids-element] [--no-rel-fills-element] [--no-rel-defines-by-type]\n' +
+  '  [--no-rel-voids-element] [--no-rel-projects-element] [--no-rel-adheres-to-element]\n' +
+  '  [--no-rel-fills-element] [--no-rel-defines-by-type]\n' +
   '  [--no-rel-associates-material] [--no-rel-aggregates] [--no-rel-nests]\n' +
   '  [--connect-depth N] [--guid-map F] [--json]';
 
@@ -174,6 +175,8 @@ export async function anonymizeCommand(args: string[]): Promise<void> {
 
   const relatedOptions: RelatedEntityOptions = {
     IfcRelVoidsElement: !hasFlag(args, '--no-rel-voids-element'),
+    IfcRelProjectsElement: !hasFlag(args, '--no-rel-projects-element'),
+    IfcRelAdheresToElement: !hasFlag(args, '--no-rel-adheres-to-element'),
     IfcRelFillsElement: !hasFlag(args, '--no-rel-fills-element'),
     IfcRelDefinesByType: !hasFlag(args, '--no-rel-defines-by-type'),
     IfcRelAssociatesMaterial: !hasFlag(args, '--no-rel-associates-material'),

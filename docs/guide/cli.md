@@ -723,7 +723,9 @@ model: `--guid-map` writes it to a separate file, never into the exported
 | `--keep-names` | Keep `IfcRoot` `Name`/`LongName`/`Description`/`Tag` as authored instead of pseudonymizing them |
 | `--keep-other-names` | Keep `ObjectType`, `IfcProject.Phase`, and non-`IfcRoot` names (materials, surface styles, layers, profiles) as authored |
 | `--keep-currency` | Keep `IfcMonetaryUnit.Currency` as authored instead of rewriting it to USD |
-| `--no-rel-voids-element` | Don't expand to a selected opening's host element (`IfcRelVoidsElement`) |
+| `--no-rel-voids-element` | Don't expand between a selected host element and its openings (`IfcRelVoidsElement`) |
+| `--no-rel-projects-element` | Don't expand between a selected host element and its projections (`IfcRelProjectsElement`) |
+| `--no-rel-adheres-to-element` | Don't expand between a selected host element and its surface features (`IfcRelAdheresToElement`, IFC4X3) |
 | `--no-rel-fills-element` | Don't expand the filler<->opening<->host chain (`IfcRelFillsElement`) |
 | `--no-rel-defines-by-type` | Don't include a selected object's `IfcTypeObject` (`IfcRelDefinesByType`) |
 | `--no-rel-associates-material` | Don't include a selected object's material assignment (`IfcRelAssociatesMaterial`) |

@@ -1077,9 +1077,9 @@ specific to IFC4X3 (alignment / linear referencing) may not be rescaled — a
 Some parsing or geometry bugs only reproduce on a client's actual model, which
 cannot be shared for debugging. The anonymized isolated export picks the
 offending object(s), expands the selection to the context a reproduction
-needs (host wall, openings/fillers, the storey/building/site/project chain,
-type objects, materials, aggregate parents/children), and exports **only**
-that subset with every project-identifying signal removed — while keeping
+needs (host wall, openings/fillers, projections, surface features, the
+storey/building/site/project chain, type objects, materials, aggregate
+parents/children), and exports **only** that subset with every project-identifying signal removed — while keeping
 the geometry-relevant local transformations (placement rotations,
 non-orthogonal cuts) so the bug still reproduces:
 
@@ -1089,8 +1089,9 @@ import { collectRelatedEntities, exportAnonymizedSubset } from '@ifc-lite/export
 // Seed selection: e.g. the window an offending model fails to parse around.
 const seeds = new Set([312]); // expressId(s) of the seed entity/entities
 
-// Expand by relationship context: host, openings/fillers, type, materials,
-// and the spatial containment chain up to IfcProject (all on by default).
+// Expand by relationship context: host, openings/fillers, projections,
+// surface features, type, materials, and the spatial
+// containment chain up to IfcProject (all on by default).
 const related = collectRelatedEntities(store, seeds);
 
 // Export exactly that subset, anonymized.
@@ -1102,7 +1103,8 @@ console.log(result.guidMap.size, result.stats.warnings);
 ```
 
 `RelatedEntityOptions` toggles which relationship kinds `collectRelatedEntities`
-expands (`IfcRelVoidsElement`, `IfcRelFillsElement`, `IfcRelAggregates`,
+expands (`IfcRelVoidsElement`, `IfcRelProjectsElement`,
+`IfcRelAdheresToElement`, `IfcRelFillsElement`, `IfcRelAggregates`,
 `IfcRelNests`, `IfcRelDefinesByType`, `IfcRelAssociatesMaterial`,
 `IfcRelContainedInSpatialStructure`, `IfcRelDefinesByProperties`, and a
 bounded `IfcRelConnectsPathElementsDepth`) and how far; `IfcProject` is
@@ -1161,6 +1163,11 @@ await saveFile('model.ifcx', result.content);  // string; result.stats has count
 const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
+
+With `visibleOnly`, openings, projections and surface features follow their host
+as in the [visible-only export](#visible-only-export) of an IFC file. By default
+only entities in the spatial tree are written, which leaves out most openings;
+`onlyTreeEntities: false` includes them.
 
 When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
 provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,

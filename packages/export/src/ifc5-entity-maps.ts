@@ -6,6 +6,9 @@
  * Spatial path mapping and visibility filtering helpers for IFC5 (IFCX) export.
  */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EffectiveEntityIndex } from './effective-index.js';
+import { propagateOpeningVisibility } from './host-feature-visibility.js';
 import type { Ifc5ExportOptions } from './ifc5-types.js';
 import type { Ifc5TreeScope } from './ifc5-tree-scope.js';
 import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
@@ -195,23 +198,29 @@ export function getIfc5ChildrenForEntity(
 }
 
 /**
- * Build visible entity set if visibility filtering is requested.
+ * Build visible entity set if visibility filtering is requested. Openings,
+ * projections and surface features follow their host as in the STEP export (#14627).
  */
 export function buildIfc5VisibleSet(
   options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
   rows: readonly Ifc5EntityRow[],
+  dataStore: IfcDataStore,
+  effective: EffectiveEntityIndex,
 ): Set<number> | null {
   if (!options.visibleOnly) return null;
 
   const hidden = options.hiddenEntityIds ?? new Set<number>();
   const isolated = options.isolatedEntityIds ?? null;
   const visible = new Set<number>();
+  const omitted = new Set<number>();
 
   // Hidden wins inside an isolation too, as in the STEP export (#10695).
   for (const row of rows) {
     const id = row.expressId;
-    if (!hidden.has(id) && (!isolated || isolated.has(id))) visible.add(id);
+    const set = !hidden.has(id) && (!isolated || isolated.has(id)) ? visible : omitted;
+    set.add(id);
   }
+  propagateOpeningVisibility(dataStore, visible, omitted, hidden, isolated, effective);
 
   return visible;
 }

@@ -29,6 +29,12 @@ import type { RandomSource } from '@ifc-lite/encoding';
 export interface RelatedEntityOptions {
   /** Openings of an included host element. Default `true`. */
   IfcRelVoidsElement?: boolean;
+  /** The projections of an included host element, and the host of an included
+   *  projection. Default `true`. */
+  IfcRelProjectsElement?: boolean;
+  /** The surface features of an included host element (IFC4X3), and the host of
+   *  an included surface feature. Default `true`. */
+  IfcRelAdheresToElement?: boolean;
   /** The filler↔opening↔host chain (a window/door and the wall it sits in).
    *  Default `true`. */
   IfcRelFillsElement?: boolean;

@@ -30,6 +30,7 @@ export type XlsxLimitKind =
   | 'cells'
   | 'empty-cells'
   | 'text'
+  | 'shared-strings'
   | 'merges'
   | 'merged-cells'
   | 'formats';
@@ -70,6 +71,8 @@ export const MAX_XLSX_CELLS = 250_000;
 export const MAX_XLSX_EMPTY_CELLS = 1_000_000;
 /** Maximum total characters of cell text admitted in one worksheet read. */
 export const MAX_XLSX_TEXT_CHARS = 8_000_000;
+/** Maximum shared strings of a workbook, for all its sheets. Empty ones count too. */
+const MAX_XLSX_SHARED_STRINGS = 1_000_000;
 /** Maximum `<mergeCell>` ranges admitted in one worksheet. */
 const MAX_XLSX_MERGES = 2_000;
 /** Maximum total cells covered by merged ranges in one worksheet. */
@@ -87,6 +90,7 @@ export interface XlsxLimits {
   /** Rows and cells without content that may be scanned. */
   readonly maxEmptyCells: number;
   readonly maxTextChars: number;
+  readonly maxSharedStrings: number;
   readonly maxMerges: number;
   readonly maxMergedCells: number;
   readonly maxFormats: number;
@@ -101,6 +105,7 @@ export const DEFAULT_XLSX_LIMITS: XlsxLimits = {
   maxCells: MAX_XLSX_CELLS,
   maxEmptyCells: MAX_XLSX_EMPTY_CELLS,
   maxTextChars: MAX_XLSX_TEXT_CHARS,
+  maxSharedStrings: MAX_XLSX_SHARED_STRINGS,
   maxMerges: MAX_XLSX_MERGES,
   maxMergedCells: MAX_XLSX_MERGED_CELLS,
   maxFormats: MAX_XLSX_FORMATS,
@@ -225,6 +230,15 @@ function isUnsafeNormalizedPath(slashName: string): boolean {
     || /\/\/|(^|\/)\.\.?(\/|$)/.test(slashName);
 }
 
+/** With flag 8 the sizes and the checksum follow the data, and only the directory is used. */
+function checkLocalSizes(b: Uint8Array, at: number, crc32: number, compressed: number, uncompressed: number): void {
+  if ((u16(b, at + 6) & 8) !== 0) return;
+  // A writer may put a size into a ZIP64 field here although the directory has it as a plain number.
+  const same = (local: number, central: number): boolean => local === central || local === 0xffffffff;
+  if (u32(b, at + 14) === crc32 && same(u32(b, at + 18), compressed) && same(u32(b, at + 22), uncompressed)) return;
+  throw new XlsxReadError('INVALID_XLSX', 'ZIP local header sizes or checksum do not match central directory.');
+}
+
 /**
  * Index a ZIP archive with strict size, entry count, filename safety, and
  * integrity checks, inflating only requested parts on demand against
@@ -321,6 +335,7 @@ export function openBoundedZip(bytes: Uint8Array, limits: XlsxLimits): BoundedZi
     if (u16(bytes, localOffset + 8) !== method) {
       throw new XlsxReadError('INVALID_XLSX', 'ZIP local header compression method does not match central directory.');
     }
+    checkLocalSizes(bytes, localOffset, crc32, compressedSize, uncompressedSize);
     const localNameLen = u16(bytes, localOffset + 26);
     const localExtraLen = u16(bytes, localOffset + 28);
     if (localNameLen !== nameLen || localOffset + 30 + localNameLen > cdOffset) {

@@ -16,6 +16,7 @@ import {
   readTagInner,
   sanitizeXml,
 } from './xlsx-xml-scan.js';
+import { parseXmlIndex } from './xlsx-number-format.js';
 import type { SharedStringEntry } from './xlsx-xml.js';
 import type { CellStyleInfo } from './xlsx-styles.js';
 import {
@@ -91,7 +92,6 @@ export function parseWorksheet(
   const rowMaxCols = new Map<number, number>();
   const warnings: string[] = [];
   let runningCells = 0;
-  let contentCells = 0;
   let emptyCells = 0;
   let totalText = 0;
 
@@ -117,6 +117,9 @@ export function parseWorksheet(
       rowMap = new Map<number, XlsxCell>();
       parsedRows.set(rowNumber, rowMap);
       rowMaxCols.set(rowNumber, -1);
+    }
+    if (rowMap.has(colIndex)) {
+      throw new XlsxReadError('INVALID_XLSX', `Worksheet row ${rowNumber} gives the cell in column ${colIndex + 1} more than once.`);
     }
     rowMap.set(colIndex, cell);
     const prevMax = rowMaxCols.get(rowNumber) ?? -1;
@@ -151,7 +154,7 @@ export function parseWorksheet(
     const hasExplicitR = rowAttrs.r !== undefined && rowAttrs.r.trim() !== '';
     let rowNumber: number;
     if (hasExplicitR) {
-      rowNumber = Number(rowAttrs.r!.trim());
+      rowNumber = parseXmlIndex(rowAttrs.r!.trim());
     } else if (!rowEl.selfClosing && rowEl.bodyEnd > rowEl.bodyStart) {
       rowNumber = inferRowNumberFromCells(sheetDataInner, rowEl.bodyStart, rowEl.bodyEnd) ?? seqRow + 1;
     } else {
@@ -178,6 +181,9 @@ export function parseWorksheet(
           if (!parsedRef) {
             throw new XlsxReadError('INVALID_XLSX', `Invalid cell reference "${attrs.r}" at row ${rowNumber}.`);
           }
+          if (parsedRef.row !== rowNumber) {
+            throw new XlsxReadError('INVALID_XLSX', `Cell reference "${attrs.r}" stands in row ${rowNumber}.`);
+          }
           colIndex = parsedRef.col;
         } else {
           colIndex = nextCol;
@@ -194,8 +200,12 @@ export function parseWorksheet(
 
         const rawStyle = attrs.s?.trim();
         // Without `s`, a cell has the first cell format (ECMA-376 §18.3.1.4).
-        const styleIdx = rawStyle ? Number(rawStyle) : 0;
-        const style = Number.isInteger(styleIdx) && styleIdx >= 0 && styleIdx < styles.length ? styles[styleIdx] : undefined;
+        const styleIdx = rawStyle ? parseXmlIndex(rawStyle) : 0;
+        const style = styles[styleIdx];
+        // The format decides whether a number is a date. Only 0 can be missing: it is the standard format.
+        if (style === undefined && styleIdx !== 0) {
+          throw new XlsxReadError('INVALID_XLSX', `The workbook has no cell format "${rawStyle}" (row ${rowNumber}, column ${colNumber}).`);
+        }
         const cell = decodeXlsxCell(
           attrs.t ?? '',
           style,
@@ -225,8 +235,6 @@ export function parseWorksheet(
             { details: { limitKind: 'columns', limit: limits.maxColumns, row: rowNumber } },
           );
         }
-        // `setRowCell` counts positions; this also counts one position given many times.
-        checkCells(++contentCells, rowNumber);
         totalText += cell.value.length;
         if (totalText > limits.maxTextChars) {
           throw new XlsxReadError(

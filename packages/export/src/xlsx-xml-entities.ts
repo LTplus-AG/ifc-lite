@@ -20,7 +20,8 @@
 
 import { XlsxReadError } from './xlsx-zip.js';
 
-const XML_ENTITY_RE = /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g;
+/** A known entity, or a bare `&` that starts none and is refused. */
+const XML_ENTITY_RE = /&(?:(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);)?/g;
 /** One escape, or the two escapes of a surrogate pair. */
 const OOXML_ESCAPE = '_x([Dd][89ABab][0-9A-Fa-f]{2}__x[Dd][C-Fc-f][0-9A-Fa-f]{2}|[0-9A-Fa-f]{4})_';
 const OOXML_ESCAPE_RE = new RegExp(OOXML_ESCAPE, 'g');
@@ -71,10 +72,15 @@ function decodeOoxmlEscape(full: string, hex: string, onKeptEscape?: KeptEscapeH
   return String.fromCharCode(code);
 }
 
+function invalidEntity(text: string, at: number): never {
+  throw new XlsxReadError('INVALID_XLSX', `Invalid XML entity "${/^&[^;\s]{0,20};?/.exec(text.slice(at, at + 22))![0]}".`);
+}
+
 /** Decode plain XML 1.0 entities only (does NOT decode OOXML `_xHHHH_` escapes). */
 export function decodeXmlEntities(text: string): string {
   if (!text.includes('&')) return text;
-  return text.replace(XML_ENTITY_RE, (full, entity: string) => decodeEntity(full, entity));
+  return text.replace(XML_ENTITY_RE, (full, entity: string | undefined, at: number) =>
+    entity !== undefined ? decodeEntity(full, entity) : invalidEntity(text, at));
 }
 
 function decodeOoxmlEscapes(text: string, onKeptEscape?: KeptEscapeHandler): string {
@@ -86,16 +92,23 @@ function decodeXstringPlain(text: string, onKeptEscape?: KeptEscapeHandler): str
   if (!text.includes('&') && !text.includes('_x')) return text;
   return text.replace(
     XSTRING_PLAIN_RE,
-    (full, entity: string | undefined, hex: string | undefined) =>
-      entity !== undefined ? decodeEntity(full, entity) : decodeOoxmlEscape(full, hex!, onKeptEscape),
+    (full, entity: string | undefined, hex: string | undefined, at: number) => {
+      if (hex !== undefined) return decodeOoxmlEscape(full, hex, onKeptEscape);
+      return entity !== undefined ? decodeEntity(full, entity) : invalidEntity(text, at);
+    },
   );
 }
 
 function walkCdata(
   raw: string,
-  onPlain: (segment: string) => string,
+  decodePlain: (segment: string) => string,
   onCdata: (segment: string) => string,
 ): string {
+  const onPlain = (segment: string): string => {
+    if (segment.includes('<')) throw new XlsxReadError('INVALID_XLSX', 'XML element inside a text in XLSX XML.');
+    return decodePlain(segment);
+  };
+  if (!raw.includes('<![CDATA[')) return onPlain(raw);
   const parts: string[] = [];
   let pos = 0;
   while (pos < raw.length) {
@@ -115,7 +128,6 @@ function walkCdata(
 
 /** Decode plain XML element text, preserving `<![CDATA[...]]>` blocks verbatim. */
 export function decodeXmlText(raw: string): string {
-  if (!raw.includes('<![CDATA[')) return decodeXmlEntities(raw);
   return walkCdata(raw, decodeXmlEntities, (cdata) => cdata);
 }
 
@@ -125,7 +137,6 @@ export function decodeXmlText(raw: string): string {
  * inside CDATA blocks. `onKeptEscape` receives sequences left as written.
  */
 export function decodeXstringXml(raw: string, onKeptEscape?: KeptEscapeHandler): string {
-  if (!raw.includes('<![CDATA[')) return decodeXstringPlain(raw, onKeptEscape);
   return walkCdata(
     raw,
     (segment) => decodeXstringPlain(segment, onKeptEscape),

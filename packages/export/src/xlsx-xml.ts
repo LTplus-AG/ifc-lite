@@ -176,12 +176,19 @@ export function parseRelationships(rawXml: string, baseDir = 'xl'): WorkbookRela
   const byId = new Map<string, WorkbookRelationshipTarget>();
   let sharedStringsTarget: string | undefined;
   let stylesTarget: string | undefined;
+  const ids = new Set<string>();
 
   forEachElement(
     xml,
     'Relationship',
     (el) => {
       const attrs = parseAttributes(xml, el.attrStart, el.attrEnd, REL_ATTRS);
+      if (attrs.Id !== undefined) {
+        if (ids.has(attrs.Id)) {
+          throw new XlsxReadError('INVALID_XLSX', `The workbook gives relationship "${attrs.Id.slice(0, 40)}" twice.`);
+        }
+        ids.add(attrs.Id);
+      }
       if (attrs.TargetMode?.toLowerCase() === 'external') return;
       if (!attrs.Id || !attrs.Target) return;
       const resolved = resolveOpcTarget(baseDir, attrs.Target);
@@ -229,6 +236,7 @@ export function parseWorkbook(
   );
 
   const sheets: WorkbookSheetEntry[] = [];
+  const names = new Set<string>();
   let count = 0;
   forEachElement(
     workbookXml,
@@ -242,9 +250,14 @@ export function parseWorkbook(
       const attrs = parseAttributes(workbookXml, el.attrStart, el.attrEnd, SHEET_ATTRS, SHEET_LOCAL_ATTRS);
       const name = attrs.name;
       const relId = findRelIdAttr(attrs);
-      if (name === undefined || !relId) return;
-      const rel = rels.byId.get(relId);
-      if (!rel) return;
+      // Leaving a sheet out would move the next one to its place, and the reader would return the wrong table.
+      if (!name) throw new XlsxReadError('INVALID_XLSX', 'The workbook has a sheet without a name.');
+      const rel = relId ? rels.byId.get(relId) : undefined;
+      if (!rel) {
+        throw new XlsxReadError('INVALID_XLSX', `Worksheet "${name}" has no valid relationship to its content.`);
+      }
+      if (names.has(name)) throw new XlsxReadError('INVALID_XLSX', `The workbook has two sheets named "${name}".`);
+      names.add(name);
       if (rel.type !== '' && !rel.type.endsWith('/worksheet')) return;
       const state: XlsxSheetState = attrs.state === 'hidden' || attrs.state === 'veryHidden' ? attrs.state : 'visible';
       sheets.push({ name, state, target: rel.target });
@@ -257,12 +270,17 @@ export function parseWorkbook(
 
 const EMPTY_SHARED_STRING: SharedStringEntry = { text: '', isRichText: false };
 
-export function parseSharedStrings(rawXml: string, maxTextChars: number): SharedStringEntry[] {
+export function parseSharedStrings(rawXml: string, maxStrings: number, maxTextChars: number): SharedStringEntry[] {
   const xml = sanitizeXml(rawXml, 'xl/sharedStrings.xml');
   const out: SharedStringEntry[] = [];
   let totalChars = 0;
 
   forEachElement(xml, 'si', (el) => {
+    if (out.length >= maxStrings) {
+      throw new XlsxReadError('XLSX_LIMIT_EXCEEDED', `The workbook has more than ${maxStrings} shared strings.`, {
+        details: { limitKind: 'shared-strings', limit: maxStrings },
+      });
+    }
     const entry: SharedStringEntry = el.selfClosing
       ? EMPTY_SHARED_STRING
       : extractTextRuns(xml, el.bodyStart, el.bodyEnd);

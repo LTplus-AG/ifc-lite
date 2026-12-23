@@ -20,7 +20,8 @@ import {
   skipSpecialMarkup,
 } from './xlsx-xml-scan.js';
 import { extractTextRuns, type SharedStringEntry } from './xlsx-xml.js';
-import { formatExcelDate, formatExcelTime, isExcelDateSerial, type CellStyleInfo } from './xlsx-styles.js';
+import { isIsoDateText, numberText, parseXmlIndex, parseXmlNumber } from './xlsx-number-format.js';
+import { dateKindOf, formatExcelDate, formatExcelTime, isExcelDateSerial, type CellStyleInfo } from './xlsx-styles.js';
 
 export interface XlsxMergeRange {
   readonly ref: string;
@@ -167,6 +168,10 @@ function scanCellChildren(xml: string, start: number, end: number, isXstringV: b
       pos = lt + 1;
       continue;
     }
+    if ((tag.local === 'v' && vText !== undefined) || (tag.local === 'is' && isEntry !== undefined)) {
+      throw new XlsxReadError('INVALID_XLSX', 'Worksheet cell with more than one value.');
+    }
+    if (tag.local === 'c') throw new XlsxReadError('INVALID_XLSX', '<c> inside another <c> in XLSX XML.');
     if (tag.local === 'f') {
       hasFormula = true;
       pos = tag.selfClosing ? tag.tagEnd : findClosingTag(xml, tag.tagEnd, end, 'f').closeEnd;
@@ -174,27 +179,25 @@ function scanCellChildren(xml: string, start: number, end: number, isXstringV: b
     }
     if (tag.local === 'v') {
       if (tag.selfClosing) {
-        if (vText === undefined) vText = '';
+        vText = '';
         pos = tag.tagEnd;
       } else {
         const { closeStart, closeEnd } = findClosingTag(xml, tag.tagEnd, end, 'v');
-        if (vText === undefined) {
-          const rawV = xml.slice(tag.tagEnd, closeStart);
-          vText = isXstringV
-            ? decodeXstringXml(rawV, (escape) => { keptEscape ??= escape; })
-            : decodeXmlText(rawV);
-        }
+        const rawV = xml.slice(tag.tagEnd, closeStart);
+        vText = isXstringV
+          ? decodeXstringXml(rawV, (escape) => { keptEscape ??= escape; })
+          : decodeXmlText(rawV);
         pos = closeEnd;
       }
       continue;
     }
     if (tag.local === 'is') {
       if (tag.selfClosing) {
-        if (isEntry === undefined) isEntry = { text: '', isRichText: false };
+        isEntry = { text: '', isRichText: false };
         pos = tag.tagEnd;
       } else {
         const { closeStart, closeEnd } = findClosingTag(xml, tag.tagEnd, end, 'is');
-        if (isEntry === undefined) isEntry = extractTextRuns(xml, tag.tagEnd, closeStart);
+        isEntry = extractTextRuns(xml, tag.tagEnd, closeStart);
         pos = closeEnd;
       }
       continue;
@@ -224,21 +227,6 @@ function uncachedFormulaCell(
 ): XlsxCell {
   warnings.push(`Row ${rowNumber}, column ${colNumber}: formula cell has no cached value`);
   return { value: '', kind: 'formula-uncached', col: colNumber, indent, ...fmtExtra };
-}
-
-/**
- * Excel writes some decimals with up to 17 digits: 1.1 is stored as
- * `1.1000000000000001`. When 15 digits or fewer name the same number, that is
- * what the cell shows and what the text should be.
- */
-function numberText(stored: string, value: number): string {
-  const digits = (text: string): number =>
-    text.replace(/[eE].*$/, '').replace(/[^0-9]/g, '').replace(/^0+/, '').length;
-  if (stored.length < 16 || !/[.eE]/.test(stored)) return stored;
-  const count = digits(stored);
-  if (count < 16 || count > 17) return stored;
-  const shortest = String(value);
-  return digits(shortest) <= 15 ? shortest : stored;
 }
 
 export function decodeXlsxCell(
@@ -271,8 +259,8 @@ export function decodeXlsxCell(
         ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
         : { value: '', kind: 'empty', col: colNumber, indent };
     }
-    const idx = Number(vText.trim());
-    if (!Number.isInteger(idx) || idx < 0 || idx >= sharedStrings.length) {
+    const idx = parseXmlIndex(vText.trim());
+    if (Number.isNaN(idx) || idx >= sharedStrings.length) {
       throw new XlsxReadError('INVALID_XLSX', `Out-of-range shared string index ${vText} at row ${rowNumber}.`);
     }
     const entry = sharedStrings[idx]!;
@@ -347,6 +335,12 @@ export function decodeXlsxCell(
         ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
         : { value: '', kind: 'empty', col: colNumber, indent };
     }
+    if (!isIsoDateText(trimmed)) {
+      throw new XlsxReadError(
+        'INVALID_XLSX',
+        `Invalid date cell value "${trimmed.slice(0, 40)}" at row ${rowNumber}, column ${colNumber}.`,
+      );
+    }
     return { value: trimmed, kind: hasFormula ? 'formula' : 'date', col: colNumber, indent, ...fmtExtra };
   }
   if (cellType !== '' && cellType !== 'n') {
@@ -362,14 +356,14 @@ export function decodeXlsxCell(
       ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
       : { value: '', kind: 'empty', col: colNumber, indent };
   }
-  const parsedNum = Number(rawNumText);
+  const parsedNum = parseXmlNumber(rawNumText);
   if (!Number.isFinite(parsedNum)) {
     throw new XlsxReadError(
       'INVALID_XLSX',
       `Invalid numeric cell value "${rawNumText.slice(0, 40)}" at row ${rowNumber}, column ${colNumber}.`,
     );
   }
-  let dateKind = style?.dateKind ?? 'none';
+  let dateKind = dateKindOf(style, parsedNum);
   const elapsed = dateKind === 'elapsed-time';
   if (dateKind !== 'none' && !isExcelDateSerial(elapsed ? Math.abs(parsedNum) : parsedNum, date1904)) {
     warnings.push(`Row ${rowNumber}, column ${colNumber}: ${rawNumText} is outside the dates of Excel and was read as a number`);

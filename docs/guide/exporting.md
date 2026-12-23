@@ -1894,6 +1894,14 @@ merged ranges, and sheet visibility state, and refuses files over the configured
 limits with a structured `XlsxReadError`. A limit you pass must be a whole number
 of 0 or more; `undefined` keeps the default.
 
+A damaged or contradictory file is refused with the code `INVALID_XLSX` instead of
+being read in part: XML that is cut off or malformed, a worksheet that is missing
+from the archive, a cell that is given twice or stands in another row than its
+reference says, a cell format the workbook does not have, and an invalid date.
+
+Reading is synchronous. A sheet near the limits can take a few seconds, so call the
+reader in a worker when the files may be large and a page must stay responsive.
+
 A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
 date format is read as a number, with a warning. A cell with a time-only format
 gives the time as `value` and the stored number as `rawNumber`, because that
@@ -1901,7 +1909,8 @@ number can hold a date as well.
 
 Cells and rows without content count against a limit of their own
 (`maxEmptyCells`, 1,000,000 by default), so a sheet with large formatted blank
-areas can still be read. `escapeXlsxCellText` prepares text for a cell of a
+areas can still be read. A workbook can hold 1,000,000 shared strings
+(`maxSharedStrings`). `escapeXlsxCellText` prepares text for a cell of a
 workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
 
 ```typescript

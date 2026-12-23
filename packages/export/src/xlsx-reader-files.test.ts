@@ -5,7 +5,7 @@
 /** Files the reader meets in practice (other writers, other scripts) and files made to be slow or wrong. */
 
 import { describe, expect, it } from 'vitest';
-import { zipSync } from 'fflate';
+import { unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { readXlsxWorkbook, selectXlsxHeaderRow, XlsxReadError } from './index.js';
 import { DEFAULT_XLSX_LIMITS, type XlsxLimits } from './xlsx-zip.js';
 import { buildWorkbook, enc } from './__fixtures__/xlsx-test-workbook.js';
@@ -52,11 +52,6 @@ describe('XLSX reader: empty cells', () => {
   it('does not count blank cells as content', () => {
     const rows = '<row r="1"><c r="A1"><v>1</v></c><c r="B1" s="0"/><c r="C1" s="0"/></row>';
     expect(readLimited(rows, { maxCells: 1 }).rows[0]?.cells).toHaveLength(1);
-  });
-
-  it('counts a cell position that is given many times', () => {
-    const rows = `<row r="1">${'<c r="A1"><v>1</v></c>'.repeat(4)}</row>`;
-    expect(refusal(() => readLimited(rows, { maxCells: 3 })).details).toMatchObject({ limitKind: 'cells', limit: 3 });
   });
 
   it('stops at the limit in a small file with very many empty cells next to many merged ranges', () => {
@@ -206,23 +201,54 @@ describe('XLSX reader: files of other writers', () => {
     ]);
   });
 
-  /** Move the sizes and checksum behind the data, as streaming writers such as Google Sheets do. */
-  function withDataDescriptors(bytes: Uint8Array): Uint8Array {
-    const out = new Uint8Array(bytes);
-    const view = new DataView(out.buffer);
-    let at = view.getUint32(out.length - 6, true);
-    while (view.getUint32(at, true) === 0x02014b50) {
-      const local = view.getUint32(at + 42, true);
-      for (const flags of [at + 8, local + 6]) view.setUint16(flags, view.getUint16(flags, true) | 8, true);
-      for (const field of [14, 18, 22]) view.setUint32(local + field, 0, true);
-      at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  /** The same files written as a stream: sizes and checksum follow the data, as in the files of Google Sheets. */
+  function streamed(bytes: Uint8Array): Uint8Array {
+    const chunks: Uint8Array[] = [];
+    const zip = new Zip((error, chunk) => {
+      if (error) throw error;
+      chunks.push(chunk);
+    });
+    for (const [name, content] of Object.entries(unzipSync(bytes))) {
+      const entry = new ZipDeflate(name);
+      zip.add(entry);
+      entry.push(content, true);
     }
-    return out;
+    zip.end();
+    return new Uint8Array(Buffer.concat(chunks));
   }
 
-  it('takes sizes from the archive directory when the entry header leaves them zero', () => {
-    const bytes = withDataDescriptors(buildWorkbook([{ name: 'S', xml: sheet(`<row r="1">${text('OK')}</row>`) }]));
+  it('reads an archive with the sizes and checksums behind the data', () => {
+    const bytes = streamed(buildWorkbook([{ name: 'S', xml: sheet(`<row r="1">${text('OK')}</row>`) }]));
+    const header = new DataView(bytes.buffer);
+    expect([header.getUint16(6, true) & 8, header.getUint32(14, true), header.getUint32(18, true)]).toEqual([8, 0, 0]);
+    expect(Buffer.from(bytes).includes(Buffer.from([0x50, 0x4b, 7, 8]))).toBe(true);
     expect(readXlsxWorkbook(bytes).rows[0]?.cells[0]?.value).toBe('OK');
+  });
+
+  it('reads a workbook in the Strict form of the format, with its own namespaces and ISO dates', () => {
+    const rels = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
+    const main = 'http://purl.oclc.org/ooxml/spreadsheetml/main';
+    const relationships = (list: Array<[string, string]>): string =>
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([type, target], i) =>
+        `<Relationship Id="rId${i + 1}" Type="${rels}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
+    const bytes = zipSync(Object.fromEntries(Object.entries({
+      '[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+      '_rels/.rels': relationships([['officeDocument', 'xl/workbook.xml']]),
+      'xl/_rels/workbook.xml.rels': relationships([
+        ['worksheet', 'worksheets/sheet1.xml'], ['styles', 'styles.xml'], ['sharedStrings', 'sharedStrings.xml'],
+      ]),
+      'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${rels}" conformance="strict"><workbookPr dateCompatibility="0"/>`
+        + '<sheets><sheet name="Plan" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/styles.xml': `<styleSheet xmlns="${main}"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+      'xl/sharedStrings.xml': `<sst xmlns="${main}" count="1" uniqueCount="1"><si><t>Start</t></si></sst>`,
+      'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c>`
+        + '<c r="B1" s="1" t="d"><v>2025-03-01</v></c><c r="C1" s="1" t="d"><v>2025-03-01T08:30:00</v></c><c r="D1"><v>4.5</v></c></row></sheetData></worksheet>',
+    }).map(([name, xml]) => [name, enc(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${xml}`)])));
+    const wb = readXlsxWorkbook(bytes);
+    expect(wb.sheetNames).toEqual(['Plan']);
+    expect(wb.rows[0]!.cells.map((c) => [c.value, c.kind])).toEqual([
+      ['Start', 'string'], ['2025-03-01', 'date'], ['2025-03-01T08:30:00', 'date'], ['4.5', 'number'],
+    ]);
   });
 
   it('refuses a compressed entry whose real size differs from the size it states, in both directions', () => {
@@ -230,7 +256,8 @@ describe('XLSX reader: files of other writers', () => {
     for (const stated of [1, 1_999, 2_001, 0x7fffffff]) {
       const bytes = zipSync({ '_rels/.rels': content }, { level: 6 });
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      view.setUint32(view.getUint32(bytes.length - 6, true) + 24, stated, true);
+      const entry = view.getUint32(bytes.length - 6, true);
+      for (const at of [entry + 24, view.getUint32(entry + 42, true) + 22]) view.setUint32(at, stated, true);
       expect(refusal(() => readXlsxWorkbook(bytes)), `${stated}`).toMatchObject({
         code: 'INVALID_XLSX',
         message: expect.stringContaining('uncompressed size does not match') as unknown,

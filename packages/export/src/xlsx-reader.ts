@@ -67,7 +67,7 @@ export interface XlsxReadOptions {
   /** How merged cells are populated: `'master-only'` skips slave cells (default); `'repeat-master'` fills slave cells with the master value. */
   readonly mergeMode?: 'master-only' | 'repeat-master';
   /**
-   * Override safety limits for compressed/inflated bytes, rows, columns, cells, empty cells, merges, formats, or text.
+   * Override safety limits for compressed/inflated bytes, rows, columns, cells, empty cells, shared strings, merges, formats, or text.
    * Whole numbers of 0 or more; anything else but `undefined` throws a `RangeError`.
    */
   readonly limits?: Partial<XlsxLimits>;
@@ -143,9 +143,12 @@ function loadWorkbookIndex(bytes: Uint8Array, limits: XlsxLimits) {
 
   const rels = parseRelationships(decodeUtf8Xml(decoder, relsBytes, relsPath!), baseDir);
   const { sheets: allSheets, date1904 } = parseWorkbook(decodeUtf8Xml(decoder, workbookBytes, workbookPath!), rels, limits.maxEntries);
-  const readable = allSheets.flatMap((s) => {
+  const readable = allSheets.map((s) => {
     const resolved = resolveEntry(s.target);
-    return resolved ? [{ ...s, target: resolved }] : [];
+    if (resolved === undefined) {
+      throw new XlsxReadError('INVALID_XLSX', `Worksheet "${s.name}" is missing from the XLSX archive.`);
+    }
+    return { ...s, target: resolved };
   });
   const descriptors: XlsxSheetDescriptor[] = readable.map((s, index) => ({
     name: s.name,
@@ -200,7 +203,7 @@ export function readXlsxWorkbook(bytes: Uint8Array, options: XlsxReadOptions = {
   const chosen = readable[chosenIdx]!;
   const sstPath = resolveEntry(rels.sharedStringsTarget ?? 'xl/sharedStrings.xml');
   const sstBytes = sstPath ? archive.readEntry(sstPath) : undefined;
-  const sharedStrings = sstBytes ? parseSharedStrings(decodeUtf8Xml(decoder, sstBytes, sstPath!), limits.maxTextChars) : [];
+  const sharedStrings = sstBytes ? parseSharedStrings(decodeUtf8Xml(decoder, sstBytes, sstPath!), limits.maxSharedStrings, limits.maxTextChars) : [];
   const stylesPath = resolveEntry(rels.stylesTarget ?? 'xl/styles.xml');
   const stylesBytes = stylesPath ? archive.readEntry(stylesPath) : undefined;
   const styles = stylesBytes ? parseCellStyles(decodeUtf8Xml(decoder, stylesBytes, stylesPath!), limits.maxFormats) : [];

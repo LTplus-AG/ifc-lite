@@ -12,6 +12,7 @@
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
+import { checkXmlStructure } from './xlsx-xml-check.js';
 import { decodeXmlEntities, decodeXmlText, decodeXstringXml } from './xlsx-xml-entities.js';
 
 export { decodeXmlEntities, decodeXmlText, decodeXstringXml };
@@ -84,8 +85,7 @@ export function parseAttributes(
     const nameEnd = i;
     while (i < end && isWhitespace(xml.charCodeAt(i))) i++;
     if (i >= end || xml.charCodeAt(i) !== 61) {
-      if (i === nameStart) i++;
-      continue;
+      throw new XlsxReadError('INVALID_XLSX', `XML attribute "${xml.slice(nameStart, nameEnd).slice(0, 40)}" without a value in XLSX archive.`);
     }
     i++;
     while (i < end && isWhitespace(xml.charCodeAt(i))) i++;
@@ -102,13 +102,16 @@ export function parseAttributes(
     }
     i = valEnd + 1;
 
-    if (nameEnd === nameStart) continue;
+    if (nameEnd === nameStart) throw new XlsxReadError('INVALID_XLSX', 'XML attribute without a name in XLSX archive.');
     const name = xml.slice(nameStart, nameEnd);
     const wanted = (allowed === undefined && matchLocalNames === undefined)
       || (allowed !== undefined && allowed.has(name))
       || (matchLocalNames !== undefined && matchLocalNames.has(localName(name)));
     if (!wanted) continue;
 
+    if (Object.hasOwn(attrs, name)) {
+      throw new XlsxReadError('INVALID_XLSX', `XML attribute "${name}" is given twice in one tag in XLSX archive.`);
+    }
     if (valEnd - valStart > MAX_XLSX_ATTR_CHARS) {
       throw new XlsxReadError(
         'XLSX_LIMIT_EXCEEDED',
@@ -141,6 +144,7 @@ function findPiEnd(xml: string, start: number): number {
  * Strip a leading UTF-8 BOM, normalize line ends, reject disallowed DTD/ENTITY declarations and
  * non-1.0 XML declarations, and remove XML comments in linear time while
  * leaving CDATA sections intact. Text in a comment or CDATA section is no declaration.
+ * What is left must be one complete element.
  */
 export function sanitizeXml(rawXml: string, partName: string): string {
   const text = rawXml.charCodeAt(0) === 0xfeff ? rawXml.slice(1) : rawXml;
@@ -174,7 +178,9 @@ export function sanitizeXml(rawXml: string, partName: string): string {
     }
   }
   parts.push(xml.slice(pos));
-  return parts.join('');
+  const clean = parts.join('');
+  checkXmlStructure(clean, partName);
+  return clean;
 }
 
 /** Advance past a CDATA block, XML comment, processing instruction, or markup declaration at `lt`. */
@@ -236,14 +242,15 @@ export function scanTag(xml: string, lt: number, end = xml.length): ScannedTag |
   throw new XlsxReadError('INVALID_XLSX', 'Unclosed XML tag in XLSX archive.');
 }
 
-/** Find the balanced closing tag matching an already-opened `targetLocal` element. */
+/** Find the balanced closing tag matching an already-opened `targetLocal` element, and whether one of that name is inside. */
 export function findClosingTag(
   xml: string,
   start: number,
   end: number,
   targetLocal: string,
-): { closeStart: number; closeEnd: number } {
+): { closeStart: number; closeEnd: number; nested: boolean } {
   let depth = 1;
+  let nested = false;
   let pos = start;
   while (pos < end) {
     const lt = xml.indexOf('<', pos);
@@ -254,22 +261,23 @@ export function findClosingTag(
       continue;
     }
     if (next === 47) {
-      let nameEnd = lt + 2;
-      while (nameEnd < end && isNameChar(xml.charCodeAt(nameEnd))) nameEnd++;
-      const gt = xml.indexOf('>', nameEnd);
+      const gt = xml.indexOf('>', lt + 2);
       if (gt < 0 || gt >= end) {
         throw new XlsxReadError('INVALID_XLSX', `Unclosed closing tag for <${targetLocal}> in XLSX XML.`);
       }
-      if (localName(xml.slice(lt + 2, nameEnd)) === targetLocal) {
+      if (localName(xml.slice(lt + 2, gt).trimEnd()) === targetLocal) {
         depth -= 1;
-        if (depth === 0) return { closeStart: lt, closeEnd: gt + 1 };
+        if (depth === 0) return { closeStart: lt, closeEnd: gt + 1, nested };
       }
       pos = gt + 1;
       continue;
     }
     const tag = scanTag(xml, lt, end);
     if (tag !== null) {
-      if (!tag.selfClosing && tag.local === targetLocal) depth += 1;
+      if (tag.local === targetLocal) {
+        nested = true;
+        if (!tag.selfClosing) depth += 1;
+      }
       pos = tag.tagEnd;
     } else {
       pos = lt + 1;
@@ -325,7 +333,8 @@ export function forEachElement(
       pos = tag.tagEnd;
       continue;
     }
-    const { closeStart, closeEnd } = findClosingTag(xml, tag.tagEnd, end, targetLocal);
+    const { closeStart, closeEnd, nested } = findClosingTag(xml, tag.tagEnd, end, targetLocal);
+    if (nested) throw new XlsxReadError('INVALID_XLSX', `<${targetLocal}> inside another <${targetLocal}> in XLSX XML.`);
     const stop = visitor({
       attrStart: tag.attrStart, attrEnd: tag.attrEnd, bodyStart: tag.tagEnd, bodyEnd: closeStart, selfClosing: false,
     }) === false;
@@ -335,14 +344,14 @@ export function forEachElement(
 }
 
 /**
- * Return the inner XML of the first matching `tagName` element (`''` when the
- * element is self-closing, or `undefined` when absent).
+ * Return the inner XML of the only `tagName` element (`''` when the element is
+ * self-closing, or `undefined` when absent). More than one is refused.
  */
 export function readTagInner(xml: string, tagName: string, start = 0, end = xml.length): string | undefined {
   let result: string | undefined;
   forEachElement(xml, tagName, (el) => {
+    if (result !== undefined) throw new XlsxReadError('INVALID_XLSX', `XLSX XML has more than one <${tagName}>.`);
     result = el.selfClosing ? '' : xml.slice(el.bodyStart, el.bodyEnd);
-    return false;
   }, { start, end, withBody: true });
   return result;
 }

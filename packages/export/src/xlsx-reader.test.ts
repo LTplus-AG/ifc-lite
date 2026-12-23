@@ -906,7 +906,8 @@ describe('XLSX reader (readXlsxWorkbook / selectXlsxHeaderRow)', () => {
     expect(() => readXlsxWorkbook(badBool)).toThrow(/Invalid boolean cell value/);
 
     const nonXmlSheet = buildWorkbook([{ name: 'S', xml: 'not xml' }]);
-    expect(() => readXlsxWorkbook(nonXmlSheet)).toThrow(/<sheetData>/);
+    expect(() => readXlsxWorkbook(nonXmlSheet)).toThrow(/text outside the root element/);
+    expect(() => readXlsxWorkbook(buildWorkbook([{ name: 'S', xml: '<worksheet/>' }]))).toThrow(/<sheetData>/);
 
     for (const badText of ['&#0;', '&#xD800;']) {
       const badChar = buildWorkbook([

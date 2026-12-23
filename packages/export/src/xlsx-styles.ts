@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * OOXML `xl/styles.xml` parser (built-in and custom number formats, date/time
- * format classification, and alignment indentation) and Excel serial date/time
+ * OOXML `xl/styles.xml` parser (built-in and custom number formats, and
+ * alignment indentation) and Excel serial date/time
  * formatting.
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
+import { parseNumberFormat, type CellDateKind, type NumberFormatSection } from './xlsx-number-format.js';
 import {
   forEachElement,
   parseAttributes,
@@ -16,13 +17,19 @@ import {
   sanitizeXml,
 } from './xlsx-xml-scan.js';
 
-export type CellDateKind = 'none' | 'date' | 'time' | 'elapsed-time';
-
 export interface CellStyleInfo {
-  readonly isDate: boolean;
-  readonly dateKind: CellDateKind;
+  /** What the cell shows for a number; use `dateKindOf`. A list has one entry per section of the format. */
+  readonly dateKind: CellDateKind | readonly NumberFormatSection[];
   readonly indent: number;
   readonly numFmt?: string;
+}
+
+/** Whether a cell of this style shows `value` as a date or a time. */
+export function dateKindOf(style: CellStyleInfo | undefined, value: number): CellDateKind {
+  const kind = style?.dateKind ?? 'none';
+  if (typeof kind === 'string') return kind;
+  // Without a section that applies, Excel shows no value at all.
+  return kind.find((section) => section.applies(value))?.dateKind ?? 'none';
 }
 
 const NUM_FMT_ATTRS = new Set(['numFmtId', 'formatCode']);
@@ -66,24 +73,6 @@ const BUILTIN_NUM_FMTS = new Map<number, string>([
   [48, '##0.0E+0'],
   [49, '@'],
 ]);
-
-function classifyDateFormat(formatCode: string): CellDateKind {
-  const unquoted = formatCode.replace(/"[^"]*"/g, '');
-  const positiveRaw = unquoted.split(';')[0] ?? '';
-  if (/\bgeneral\b/i.test(positiveRaw)) return 'none';
-  const cleaned = positiveRaw.replace(/\\./g, '').replace(/[_*]./g, '');
-  const hasElapsed = /\[[hms]+\]/i.test(cleaned);
-  const stripped = cleaned
-    .replace(/\[([hms]+)\]/gi, '$1')
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(/s+\.0+/gi, 's');
-  if (/[#?0@]/.test(stripped)) return 'none';
-  if (/[yd]/i.test(stripped)) return 'date';
-  if (hasElapsed) return 'elapsed-time';
-  if (/[hs]/i.test(stripped)) return 'time';
-  if (/m/i.test(stripped)) return 'date';
-  return 'none';
-}
 
 function classifyBuiltinDateFormat(numFmtId: number): CellDateKind {
   if (BUILTIN_DATE_FMT_IDS.has(numFmtId)) return 'date';
@@ -143,10 +132,10 @@ export function parseCellStyles(rawXml: string, maxFormats: number): CellStyleIn
     const numFmtId = parseIntAttr(attrs.numFmtId);
     const customFmt = Number.isInteger(numFmtId) ? customFormats.get(numFmtId) : undefined;
     const resolvedFmt = customFmt ?? (Number.isInteger(numFmtId) ? BUILTIN_NUM_FMTS.get(numFmtId) : undefined);
-    const dateKind: CellDateKind = !Number.isInteger(numFmtId)
+    const dateKind: CellStyleInfo['dateKind'] = !Number.isInteger(numFmtId)
       ? 'none'
       : customFmt !== undefined
-        ? classifyDateFormat(customFmt)
+        ? parseNumberFormat(customFmt)
         : classifyBuiltinDateFormat(numFmtId);
 
     let indent = 0;
@@ -164,7 +153,6 @@ export function parseCellStyles(rawXml: string, maxFormats: number): CellStyleIn
     }
 
     styles.push({
-      isDate: dateKind !== 'none',
       dateKind,
       indent,
       ...(resolvedFmt !== undefined && resolvedFmt !== 'General' ? { numFmt: resolvedFmt } : {}),

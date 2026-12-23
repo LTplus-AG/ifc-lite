@@ -192,7 +192,7 @@ const lod1 = await generateLod1(bytes);
 - `exportSectionedStep` - crop a STEP export at half-spaces (see below)
 - `exportEnergyArtifact` - a complete STEP model as a Ladybug Tools document
 - `tableToCsv` / `escapeCsvCell` / `guardSpreadsheetFormula` - CSV writing with spreadsheet-formula guarding
-- `readXlsxWorkbook` / `selectXlsxHeaderRow` / `deduplicateXlsxHeaders` / `XlsxReadError` - bounded OOXML `.xlsx` worksheet reader supporting sheet enumeration, hidden-sheet metadata, shared/rich strings, dates, number formats, cell indentation, merged cells (`master-only` or `repeat-master`), and header-row selection; refuses files over the configured size, entry, row, column, cell, empty-cell, text, merge, or format limits
+- `readXlsxWorkbook` / `selectXlsxHeaderRow` / `deduplicateXlsxHeaders` / `XlsxReadError` - bounded OOXML `.xlsx` worksheet reader supporting sheet enumeration, hidden-sheet metadata, shared/rich strings, dates, number formats, cell indentation, merged cells (`master-only` or `repeat-master`), and header-row selection; refuses files over the configured size, entry, row, column, cell, empty-cell, text, shared-string, merge, or format limits, and damaged or contradictory files
 - `escapeXlsxCellText` - keeps text such as `_x0041_` literal in a cell of a workbook you write
 - `collectRelatedEntities` / `exportAnonymizedSubset` - anonymized isolated export (see above)
 - `convertEntityType` / `convertStepLine` / `needsConversion` - IFC2X3 / IFC4 / IFC4X3 schema conversion helpers

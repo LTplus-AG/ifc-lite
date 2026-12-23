@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
-import { carryDetectedLift, settleDetectedLift } from '@/lib/clash/level-shift';
+import { carryDetectedLift, detectedLiftHolds, settleDetectedLift } from '@/lib/clash/level-shift';
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
@@ -70,7 +70,17 @@ interface RunRefs {
 export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPresentation, publish }: RunRefs) {
   const stillWanted = (epoch: number) => runEpochRef.current === epoch;
   const elementsByIdentity = clashElementCache;
-  const gatherElements = gatherClashElements;
+  /**
+   * Gathering waits for cached models. If the storeys move meanwhile, models read before and after are at
+   * different heights, so read once more. Storeys that move again are left to `settleDetectedLift`; a run
+   * whose placement or edits moved on is refused at publish, so it is not read again.
+   */
+  const gatherElements = async (owns: () => boolean): ReturnType<typeof gatherClashElements> => {
+    const gathered = await gatherClashElements();
+    const state = useViewerStore.getState();
+    const again = owns() && !detectedLiftHolds(gathered.federationIdentity, state) && jobPlacementIsCurrent(gathered.federationIdentity, state);
+    return again ? gatherClashElements() : gathered;
+  };
   const PAINT_FRAME_WAIT_MS = 250;
   /**
    * Every runner here, and so every re-run, refuses a shape-only model as the panel's disabled run buttons do.
@@ -178,7 +188,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
 
-      const { elements, exclusions, federationIdentity } = await gatherElements();
+      const { elements, exclusions, federationIdentity } = await gatherElements(owns);
       if (!owns()) return;
       guard.track(federationIdentity);
       if (elements.length === 0) {
@@ -336,13 +346,12 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           console.warn('[clash] duplicate worker unavailable; falling back to main-thread scan', err);
         }
       }
-      const { elements, exclusions, federationIdentity } = await gatherElements();
+      const { elements, exclusions, federationIdentity } = await gatherElements(owns);
       if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
-      // Gathering waits for cached geometry, so the storeys can move in between here too.
       const oneHeight = settleDetectedLift(federationIdentity, useViewerStore.getState());
       const res = findDuplicates(elements, {
         exclusions,

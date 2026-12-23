@@ -550,12 +550,12 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     });
   }
 
-  /** Explode the storeys inside a run: the meshes have moved by 7 m when this returns. */
-  function explodeNow(): void {
+  /** Explode the storeys inside a run: the meshes are lifted by `gap - 3` when this returns. */
+  function explodeNow(gap = 10): void {
     const lowest = () => heights(useViewerStore.getState().models.get('A')!.geometryResult!.meshes[0].positions)[0];
-    flushSync(() => useViewerStore.setState({ levelDisplayMode: 'exploded' }));
-    for (let i = 0; i < 5 && lowest() === 0; i++) flushSync(() => {});
-    assert.equal(lowest(), 7, 'setup: the meshes moved');
+    flushSync(() => useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: gap }));
+    for (let i = 0; i < 5 && lowest() !== gap - 3; i++) flushSync(() => {});
+    assert.equal(lowest(), gap - 3, 'setup: the meshes moved');
   }
 
   // The engine then measures the gap between B and C at their new height: no difference is left to apply.
@@ -585,31 +585,44 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     }
   });
 
-  // Two edited walls in memory, the rest in the browser cache: the scan reads the walls after the cache answered.
-  it('frames a duplicate where it is shown when the storeys are exploded while the scan reads the cache', async () => {
-    const lift = createRoot(document.createElement('div'));
-    try {
-      await seed({ body: STOREY_BODY });
-      const model = useViewerStore.getState().models.get('A')!;
-      let reads = 0;
-      setOpfsAnalysisBacking(model.ifcDataStore!, {
-        flatEvidence: [{ expressId: WALL_C }],
-        readMeshes: async () => { if (reads++ === 0) explodeNow(); return [boxMesh(WALL_C, 3)]; },
-      });
-      const meshes = [boxMesh(1, 0), boxMesh(2, 0)];
-      await act(async () => { useViewerStore.setState({ explodedGap: 10, models: new Map([['A', { ...model, geometryResult: { ...model.geometryResult!, meshes } }]]) }); });
-      await act(async () => { lift.render(<StoreyLift />); });
-      await act(async () => { await api!.runDuplicates(); });
-      assert.equal(reads, 1, 'setup: the storeys moved during the read');
-      const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
-      assert.equal(clashElementCache.current.size, 0, 'no copies are kept from a scan that saw two heights');
-      const [min, max] = await framedHeights(clash);
-      assert.deepEqual(pairHeights(clash), [7, 8]);
-      assert.ok(Math.abs((min + max) / 2 - 7.5) < 1e-6, `the camera frames ${min} to ${max}, the pair is at 7 to 8`);
-    } finally {
-      await act(async () => lift.unmount());
-    }
-  });
+  // Gathering waits for a cached model, so the storeys can move between the models it reads. With the cache
+  // in the pair's own model the pair is read after the wait, with a second model it is read before.
+  const runs = [['a duplicate scan', () => api!.runDuplicates()], ['a clash run', () => api!.run([ALL_RULE])]] as const;
+  for (const [what, detect] of runs) for (const cachedIn of ['A', 'B'] as const) for (const moves of [1, 2]) {
+    it(`${what} frames the pair where it is shown when the storeys move ${moves}x while it reads the cache of model ${cachedIn}`, async () => {
+      const lift = createRoot(document.createElement('div'));
+      try {
+        await seed({ body: STOREY_BODY });
+        const a = useViewerStore.getState().models.get('A')!;
+        const models = new Map([['A', { ...a, geometryResult: { ...a.geometryResult!, meshes: [boxMesh(1, 0), boxMesh(2, 0)] } }]]);
+        let store = a.ifcDataStore!;
+        if (cachedIn === 'B') {
+          store = await new IfcParser().parseColumnar(new TextEncoder().encode(ifc4(BODY)).buffer as ArrayBuffer, { disableWorkerScan: true });
+          models.set('B', { ...a, id: 'B', name: 'B.ifc', ifcDataStore: store,
+            idOffset: useViewerStore.getState().registerModelOffset('B', 99), geometryResult: { ...a.geometryResult!, meshes: [] } });
+        }
+        let reads = 0;
+        setOpfsAnalysisBacking(store, {
+          flatEvidence: [{ expressId: WALL_C }],
+          readMeshes: async () => { if (++reads <= moves) explodeNow(reads * 10); return [boxMesh(WALL_C, 30)]; },
+        });
+        await act(async () => { useViewerStore.setState({ explodedGap: 10, models }); });
+        await act(async () => { lift.render(<StoreyLift />); });
+        await act(async () => { await detect(); });
+        assert.equal(reads, 2, 'read once more, and only once');
+        const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
+        const [lo, hi] = pairHeights(clash);
+        assert.equal(lo, moves === 1 ? 7 : 17);
+        assert.equal(clashElementCache.current.size, moves === 1 ? 2 : 0, 'copies are kept only when the storeys held still');
+        const [min, max] = await framedHeights(clash);
+        // Storeys that move again leave a pair read before that at the height the run stored (#14707).
+        const at = moves === 2 && cachedIn === 'B' ? 7.5 : (lo + hi) / 2;
+        assert.ok(Math.abs((min + max) / 2 - at) < 1e-6, `the camera frames ${min} to ${max}, expected around ${at}, the pair is at ${lo} to ${hi}`);
+      } finally {
+        await act(async () => lift.unmount());
+      }
+    });
+  }
 
   // A model reopened from the browser cache has no flat meshes in memory, so Exploded does not lift them.
   for (const [detected, deleted] of [['stacked', false], ['exploded', false], ['stacked', true]] as const) {

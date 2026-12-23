@@ -33,6 +33,11 @@ export function rememberDetectedLift(run: object, state: LevelState, native: Ite
   readingLifts.set(run, { lift, applied: state.appliedEntityLevelOffsets });
 }
 
+/** Whether no storey has moved since the run started reading. */
+export function detectedLiftHolds(run: object, state: LevelState): boolean {
+  return readingLifts.get(run)?.applied === state.appliedEntityLevelOffsets;
+}
+
 /**
  * Call once the run has read its last geometry; without it the result gets no record. If a storey moved
  * meanwhile, what the run stored has no one height, so its record is dropped and focus takes it as it

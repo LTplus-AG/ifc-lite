@@ -20,10 +20,15 @@ export class RoomEntityIds {
   /** The registered map of the model on screen. Elements created since, here or by a peer, have entered theirs. */
   private current: ReadonlyMap<string, number> | undefined;
 
-  /** The number each path has, that of a deleted element included. For the parser, which numbers the others. */
+  /** Every number given so far, once: under the path that has it, that of a deleted element included, or, for one an
+   * element had before it got another, under a name no path has. For the parser, which numbers the others above them. */
   get known(): ReadonlyMap<string, number> { return this.byPath; }
 
   private give(path: string, id: number): void {
+    const before = this.byPath.get(path);
+    if (before === id) return;
+    if (before !== undefined) this.byPath.set(`${path}\0${before}`, before);
+    this.byPath.delete(`${path}\0${id}`);
     this.byPath.set(path, id);
     this.owners.set(id, path);
     if (id > this.highest) this.highest = id;
@@ -31,12 +36,15 @@ export class RoomEntityIds {
 
   /** Take over the numbers of the model on screen, unless another element had one before. */
   adopt(): void {
-    for (const [path, id] of this.current ?? []) if (!this.owners.has(id)) this.give(path, id);
+    for (const [path, id] of this.current ?? []) if ((this.owners.get(id) ?? path) === path) this.give(path, id);
   }
 
-  /** Whether a parsed model gives no element the number of another: one can be added while the parser runs. */
+  /** Whether a parsed model gives each element the number it has by now, and none that of another: one can be added,
+   * or deleted and made again, while the parser runs. */
   fits(pathToId: ReadonlyMap<string, number> | undefined): boolean {
-    for (const [path, id] of pathToId ?? []) if ((this.owners.get(id) ?? path) !== path) return false;
+    for (const [path, id] of pathToId ?? []) {
+      if ((this.owners.get(id) ?? path) !== path || (this.byPath.get(path) ?? id) !== id) return false;
+    }
     return true;
   }
 

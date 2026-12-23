@@ -33,6 +33,12 @@ export function overlayCapacity(modelId: string, nextId: number): boolean {
   return !federationRegistry.hasModel(modelId) || federationRegistry.hasOverlayCapacity(modelId, nextId);
 }
 
+/** Whether a number is this model's own, given out already or still to come, and not one of the next model's. */
+export function ownsExpressId(modelId: string, id: number): boolean {
+  const published = federationRegistry.getGlobalIdRange(modelId), offset = federationRegistry.getOffset(modelId) ?? 0;
+  return !published || offset + id <= published.end || federationRegistry.hasOverlayCapacity(modelId, id);
+}
+
 /** Also used before source updates commit, so subscribers never see stale capacity. */
 export function refreshModelOverlayCapacity(model: FederatedModel, view?: MutablePropertyView): FederatedModel {
   const nextId = Math.max(view?.peekNextExpressId() ?? 1, minNextOverlayExpressId(model.id, model.ifcDataStore));

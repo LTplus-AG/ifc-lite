@@ -521,6 +521,26 @@ stored inputs win. The IFCX exporters (`Ifc5Exporter` with
 these values under a `user::` prefix, so their file reopens with an ordinary,
 editable `User IfcxParam_Values` set.
 
+Express ids are given in document order, so an entity can get another id when
+the document changes. An application that reads a changing document again and
+holds selections or meshes by id passes the ids given so far as `knownIds`:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+
+const knownIds = new Map<string, number>();
+async function read(buffer: ArrayBuffer) {
+  const result = await parseIfcx(buffer, { knownIds });
+  for (const [path, id] of result.pathToId) knownIds.set(path, id);
+  return result;
+}
+```
+
+A known path keeps its id, and every other entity gets a number above all of
+them, so the id of a deleted entity is not given out again. The parser throws a
+`RangeError` for an id that is given twice or is not a whole number from 1 to
+2147483647. `parseFederatedIfcx` takes the same option.
+
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
 

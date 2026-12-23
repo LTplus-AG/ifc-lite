@@ -20,6 +20,7 @@ import type { ViewerState } from '@/store';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { ownsExpressId } from '@/store/overlay-capacity';
 import { applyRoomModelData } from './room-model-apply';
 import { registerEntityMaps, registerStoreSlot } from './entity-paths';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
@@ -84,6 +85,8 @@ interface SlotState {
   /** The room's `geometryCount` when a hydrate last failed in part. */
   failedAt?: string;
   meshCount: number;
+  /** The person was told that the numbers ran out. */
+  refused?: boolean;
 }
 const LIVE_DEBOUNCE_MS = 800;
 export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstructor {
@@ -169,6 +172,13 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       // Elements added while that ran keep the numbers they have on screen; one that needs the same number is given another.
       state.ids.adopt();
     } while (!state.ids.fits(payload.pathToId));
+    if (state.created && !ownsExpressId(modelId, highestExpressId(payload.idToPath))) {
+      // More elements were added and deleted than there are numbers for: past the last one they would be the next
+      // model's. What is on screen stays as it is, and joining again numbers the elements afresh.
+      if (!state.refused) deps.notify(`"${name}" can take no more changes in this session. Leave the room and join it again to see the latest ones.`);
+      state.refused = true;
+      return true;
+    }
     // No `await` from here until the model is registered: what is added in between would go by unnoticed.
     state.ids.install(payload.dataStore, payload.pathToId);
     // Register the IFCX path maps so the recipient's outbound mirror and

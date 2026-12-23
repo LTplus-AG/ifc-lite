@@ -533,6 +533,18 @@ With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
+### Reserving express IDs
+
+A new entity gets the next number above every id in the store. When the store replaces an earlier version of the same model, ids of entities deleted since are missing from it and would be given out again, although a selection may still hold them. Call `reserveExpressIds(store, highest)` before creating the first editor of the new store:
+
+```typescript
+import { MutablePropertyView, reserveExpressIds, StoreEditor } from '@ifc-lite/mutations';
+
+reserveExpressIds(nextStore, highestIdEverUsed);
+const editor = new StoreEditor(nextStore, new MutablePropertyView(propertyTable, modelId));
+editor.addEntity('IfcWall', []).expressId; // above highestIdEverUsed
+```
+
 ### Atomic overlay edits
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.

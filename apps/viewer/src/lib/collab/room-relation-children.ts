@@ -32,6 +32,9 @@ interface Tree {
   parentsOf: Map<string, string[]>;
 }
 
+/** What an element holds and whether it is deleted, inherited opinions included; `null` takes an inherited one away. */
+interface Holdings { edges: Map<string, string | null>; deleted: unknown }
+
 const NO_CHILDREN: ReadonlyMap<string, string> = new Map();
 
 /**
@@ -39,7 +42,7 @@ const NO_CHILDREN: ReadonlyMap<string, string> = new Map();
  * removed or is inherited: what leaves the model with it is composition's to say, which costs seconds in a large room.
  */
 function treeOf(snapshot: IfcxFile): Tree {
-  const paths = new Set<string>(), gone = new Set<string>();
+  const paths = new Set<string>(), deleted = new Map<string, unknown>();
   const edges = new Map<string, Edges>(), templates = new Map<string, Edges>(), merged = new Set<Edges>();
   // An entity that lost a child has further nodes, whose edges replace or remove (`null`) those before (#14465).
   const merge = (into: Map<string, Edges>, path: string, next: Edges): void => {
@@ -51,27 +54,41 @@ function treeOf(snapshot: IfcxFile): Tree {
   let compose = false;
   for (const { path, children, inherits, attributes } of snapshot.data) {
     paths.add(path);
-    const deleted = attributes?.[IFCLITE_ATTR.DELETED];
-    if (deleted === true) gone.add(path);
-    else if (deleted !== undefined) gone.delete(path);
+    const deletion = attributes?.[IFCLITE_ATTR.DELETED];
+    if (deletion !== undefined) deleted.set(path, deletion);
     if (inherits) { compose = true; merge(templates, path, inherits); }
     if (!children) continue;
     merge(edges, path, children);
     if (!compose) for (const name in children) if (children[name] === null) { compose = true; break; }
   }
-  const known = new Map<string, ReadonlyMap<string, string>>();
-  const childrenOf = (path: string, below: ReadonlySet<string> = new Set()): ReadonlyMap<string, string> => {
-    const own = edges.get(path), inherited = templates.get(path), before = known.get(path);
+  // As composition does: a later template over an earlier one and the element's own over both, what each takes away
+  // (`null`) included. Each is read once, since templates can inherit many times over from the same one.
+  const read = new Map<string, Holdings>();
+  const holdings = (path: string): Holdings => {
+    const before = read.get(path);
     if (before) return before;
-    if ((!own && !inherited) || below.has(path)) return NO_CHILDREN;
-    const held = new Map<string, string>();
+    const own = edges.get(path), inherited = templates.get(path);
+    const held: Holdings = { edges: new Map(), deleted: undefined };
+    read.set(path, held); // A template that inherits from itself adds nothing.
     for (const from of Object.values(inherited ?? {})) {
-      if (from) for (const [name, child] of childrenOf(from, new Set([...below, path]))) held.set(name, child);
+      if (!from) continue;
+      const template = holdings(from);
+      for (const [name, child] of template.edges) held.edges.set(name, child);
+      if (template.deleted !== undefined) held.deleted = template.deleted;
     }
-    for (const name in own) if (own[name]) held.set(name, own[name]); else held.delete(name);
-    if (below.size === 0) known.set(path, held);
+    for (const name in own) held.edges.set(name, own[name]);
+    if (deleted.has(path)) held.deleted = deleted.get(path);
     return held;
   };
+  const known = new Map<string, ReadonlyMap<string, string>>();
+  const childrenOf = (path: string): ReadonlyMap<string, string> => {
+    if (!edges.has(path) && !templates.has(path)) return NO_CHILDREN;
+    let children = known.get(path);
+    if (!children) known.set(path, children = new Map([...holdings(path).edges].filter((edge): edge is [string, string] => !!edge[1])));
+    return children;
+  };
+  const gone = new Set<string>();
+  for (const path of [...deleted.keys(), ...templates.keys()]) if (holdings(path).deleted === true) gone.add(path);
   // What a deleted element holds is gone with it, whoever else holds it.
   for (const path of gone) for (const child of childrenOf(path).values()) gone.add(child);
 

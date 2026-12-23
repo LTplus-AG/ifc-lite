@@ -61,9 +61,10 @@ export interface IfcxParseOptions {
   /** Parametric occurrences that are stale, unresolved, invalid, failed, pending or unverified. */
   onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
   /**
-   * Number entities in the order the file first names them, not in the order of its tree. A document that only grows
-   * at its end then keeps every id, also when an element is given a place in the tree.
+   * The ids earlier versions of this document were given, by path. A path in here keeps its id, any other gets a
+   * number above all of them, so the id of a deleted entity is never given out again. For the next version, add the
+   * result's `pathToId` to what was passed in.
    */
-  idsInFileOrder?: boolean;
+  knownIds?: ReadonlyMap<string, number>;
 }
 

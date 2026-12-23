@@ -49,7 +49,7 @@ export type CollabSliceSet = (
     | ((state: ViewerState) => Partial<ViewerState>),
 ) => void;
 
-type RoomIfcxParser = (buffer: ArrayBuffer) => Promise<ViewerModelPayload>;
+type RoomIfcxParser = (buffer: ArrayBuffer, knownIds?: ReadonlyMap<string, number>) => Promise<ViewerModelPayload>;
 
 export function pickProvider(): ProviderKind {
   // With a server configured we run both local persistence and live sync;

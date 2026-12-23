@@ -165,7 +165,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         bootstrapped, attempt, roomId, token, isCurrent: current, get, set,
         loadParseIfcx: async () => {
           const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
-          return (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false, idsInFileOrder: true });
+          return (buffer, knownIds) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false, knownIds });
         },
         reconcile: (modelId, store, entityId, placement) => {
           reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, placement);

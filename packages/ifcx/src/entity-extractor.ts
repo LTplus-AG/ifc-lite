@@ -44,7 +44,7 @@ export interface EntityExtractionResult {
  * Extract entities from composed IFCX nodes.
  *
  * Mapping:
- * - path -> expressId (synthetic, auto-incrementing)
+ * - path -> expressId (synthetic: the one in `knownIds`, else auto-incrementing above those)
  * - bsi::ifc::class.code -> typeEnum
  * - children hierarchy -> spatial structure
  */
@@ -52,6 +52,7 @@ export function extractEntities(
   composed: Map<string, ComposedNode>,
   strings: StringTable,
   typeDefs: ReadonlyMap<string, string> = typeDefinitions(composed),
+  knownIds?: ReadonlyMap<string, number>,
 ): EntityExtractionResult {
   const pathToId = new Map<string, number>();
   const idToPath = new Map<number, string>();
@@ -76,6 +77,7 @@ export function extractEntities(
   const added = new Set<number>();
   const builder = new EntityTableBuilder(Math.max(entityCount, 100), strings);
   let nextExpressId = 1;
+  for (const id of knownIds?.values() ?? []) if (id >= nextExpressId) nextExpressId = id + 1;
 
   // Second pass: extract entities
   for (const node of composed.values()) {
@@ -87,7 +89,7 @@ export function extractEntities(
     // scan attached to a project". Real IFC class wins when present.
     const typeCode = typeDefs.get(node.path) ?? ifcClass?.code ?? (isPointCloud ? 'IfcGeographicElement' : '');
 
-    const expressId = nextExpressId++;
+    const expressId = knownIds?.get(node.path) ?? nextExpressId++;
     if (typeDefs.has(node.path) && ifcClass?.code) retyped.set(expressId, ifcClass.code);
     pathToId.set(node.path, expressId);
     idToPath.set(expressId, node.path);
@@ -142,7 +144,7 @@ export function extractEntities(
   // the material class code, as hello-wall.ifc names its IfcMaterial CONCRETE.
   for (const [path, code] of materialDefs) {
     if (pathToId.has(path)) continue;
-    const expressId = nextExpressId++;
+    const expressId = knownIds?.get(path) ?? nextExpressId++;
     pathToId.set(path, expressId);
     idToPath.set(expressId, path);
     added.add(expressId);

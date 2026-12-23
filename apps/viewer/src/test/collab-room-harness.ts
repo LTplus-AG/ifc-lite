@@ -174,10 +174,10 @@ export function joiner(
     geomApi,
     sweepApi,
     blobStore,
-    parseIfcx: async (buffer) => {
+    parseIfcx: async (buffer, knownIds) => {
       parseCalls += 1;
       await options.beforeParse?.(parseCalls);
-      return parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false, idsInFileOrder: true });
+      return parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false, knownIds });
     },
     get: () => store.get() as unknown as RoomReconstructState,
     setRoomModels: (models) => {

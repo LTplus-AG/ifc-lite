@@ -218,6 +218,31 @@ describe('edges read off relationship records (#14699)', () => {
     assert.deepEqual(composed(), { storeyA: ['placed'], placed: ['beam'], loose: [], beam: [] });
   });
 
+  for (const order of [['loose', 'B', 'A'], ['A', 'B', 'loose'], ['B', 'loose', 'A']]) {
+    it(`finds the assembly with a place at the end of a chain, records in the order ${order.join(', ')}`, () => {
+      const { relate, composed } = room('storeyA', 'A', 'B', 'loose', 'beam');
+      relate(CONTAINED, 'storeyA', 'A');
+      for (const parent of order) relate(AGGREGATES, parent, parent === 'A' ? 'B' : 'beam');
+      assert.deepEqual(composed(), { storeyA: ['A'], A: ['B'], B: ['beam'], loose: [], beam: [] });
+    });
+  }
+
+  it('keeps a child the storey inherits under the name the new edge would take', () => {
+    const { doc, relate, composed } = room('storeyA', 'template', 'old', 'new');
+    collab.setChild(doc, 'template', 'new', 'old');
+    collab.setInherit(doc, 'storeyA', 'template', 'template');
+    relate(CONTAINED, 'storeyA', 'new');
+    assert.deepEqual(composed().storeyA, ['old', 'new']);
+  });
+
+  it('does not place an element by a relationship that was taken out of its holder', () => {
+    const { doc, relate, composed } = room('storeyA', 'holder', 'wall');
+    relate(CONTAINED, 'storeyA', 'wall');
+    collab.setChild(doc, 'holder', 'relation1', 'relation1');
+    collab.removeChild(doc, 'holder', 'relation1');
+    assert.deepEqual(composed(), { storeyA: [], holder: [], wall: [] });
+  });
+
   it('does not place an element by a relationship that is deleted', () => {
     const { doc, relate, composed } = room('storeyA', 'wall');
     relate(CONTAINED, 'storeyA', 'wall');
@@ -294,30 +319,6 @@ describe('an element added to a shared room is in its storey for everyone (#1469
       // A model built from IFCX lists the parts of an element with the storey, not with the element.
       for (const slab of slabs) assert.equal(file.get(slab), 'Level 1', `${who}: ${slab}`);
     }
-  });
-
-  it('and everything else keeps its number, its shape included', async () => {
-    // The file's wall has a shape and is in the second storey, so an element in the first would be numbered before it.
-    const room = await sharedRoom({ wallIn: UPPER, shape: true });
-    const numbers = () => Object.fromEntries([UPPER, LOWER, FILE_WALL].map((id) => [id, localIdOf(room.peer(), room.path(id))]));
-    const shaped = () => room.peer().geometryResult?.meshes.map((mesh) => mesh.expressId - (room.peer().idOffset ?? 0));
-    const before = numbers();
-    assert.deepEqual(shaped(), [before[FILE_WALL]]);
-    const ref = room.adapter.addWall(MODEL, LOWER, { ...line, Name: 'Added wall' });
-    await room.others();
-    assert.deepEqual(numbers(), before);
-    assert.deepEqual(shaped(), [before[FILE_WALL]]);
-    room.adapter.removeEntity(ref);
-    await room.others();
-    assert.deepEqual(shaped(), [numbers()[FILE_WALL]]);
-  });
-
-  it('and a shape stays with its element when one before it is deleted', async () => {
-    const room = await sharedRoom({ wallIn: UPPER, shape: true });
-    collab.deleteEntity(room.doc, room.path(LOWER));
-    await room.others();
-    assert.deepEqual(room.peer().geometryResult?.meshes.map((mesh) => mesh.expressId - (room.peer().idOffset ?? 0)),
-      [localIdOf(room.peer(), room.path(FILE_WALL))]);
   });
 
   it('a wall that is removed again leaves nothing behind, and the file\'s own wall stays', async () => {

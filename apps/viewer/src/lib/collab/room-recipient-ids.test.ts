@@ -1,0 +1,147 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14699, #14792: the model of a person in a shared room is rebuilt after each change by someone else. What they
+ * selected and hid, and the shapes on screen, are held by number, so an element keeps its number through every rebuild.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import type { MeshData } from '@ifc-lite/geometry';
+import { geomApi, joiner, type RoomDoc } from '@/test/collab-room-harness.js';
+import { pathForEntity, registerEntityPath } from './entity-paths.js';
+import { encodeMesh } from './mesh-codec.js';
+
+const mesh = (x: number): MeshData => ({
+  expressId: 0, ifcType: 'IfcWall', positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 0, 1]),
+  normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
+});
+
+/** A room of `files`, each a storey with the named elements under it, and one person in it. */
+async function room(files: Record<string, string[]>) {
+  const doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+  const slots = Object.keys(files).map((name, order) => collab.createModelSlot(doc, collab.modelSlotId(order), { name, order }));
+  const pathOf = (file: string, name: string) => `${slots[Object.keys(files).indexOf(file)].pathPrefix}/${name}`;
+  const create = (path: string, ifcClass: string) => collab.createEntity(doc, path, { ifcClass, attributes: {
+    'bsi::ifc::class': { code: ifcClass }, 'bsi::ifc::prop::Name': path.slice(path.lastIndexOf('/') + 1),
+  } });
+  for (const [file, names] of Object.entries(files)) {
+    create(pathOf(file, 'project'), 'IfcProject'); create(pathOf(file, 'storey'), 'IfcBuildingStorey');
+    collab.setChild(doc, pathOf(file, 'project'), 'storey', pathOf(file, 'storey'));
+    for (const name of names) create(pathOf(file, name), 'IfcWall');
+  }
+  const person = joiner(doc, blobs, 'ids');
+  const model = (file: string) => [...person.store.get().models.values()][Object.keys(files).indexOf(file)];
+  return {
+    doc, person, pathOf, create, model,
+    rebuild: () => person.reconstructor.reconstruct(),
+    async shape(path: string, x: number) {
+      const { hash } = await blobs.put(encodeMesh(mesh(x)));
+      if (!geomApi.getGeometry(doc, hash)) geomApi.createGeometry(doc, hash, { type: 'mesh', blobHash: hash } as never);
+      geomApi.setGeometryRef(doc, path, { geomIds: [hash] });
+    },
+    /** What the number an element had stands for now. */
+    nameOf: (file: string, id: number) => model(file).ifcDataStore!.entities.getName(id),
+    idOf: (file: string, name: string) => {
+      const { expressId, count, getName } = model(file).ifcDataStore!.entities;
+      return Array.from(expressId.subarray(0, count)).find((id) => getName(id) === name);
+    },
+    /** Each shape on screen: whose it is, and where it starts. */
+    shapes: (file: string) => (model(file).geometryResult?.meshes ?? [])
+      .map((m) => [pathForEntity(model(file).ifcDataStore!, m.expressId - (model(file).idOffset ?? 0)), m.positions[0]]),
+  };
+}
+
+describe('the numbers of a recipient\'s elements (#14699)', () => {
+  it('stay when an element before them is deleted, and the freed number is never given out again', async () => {
+    const r = await room({ f: ['x', 'wall', 'slab'] });
+    for (const name of ['wall', 'slab', 'x']) collab.setChild(r.doc, r.pathOf('f', 'storey'), name, r.pathOf('f', name));
+    await r.rebuild();
+    const before = Object.fromEntries(['x', 'wall', 'slab', 'storey'].map((name) => [name, r.idOf('f', name)!]));
+    collab.deleteEntity(r.doc, r.pathOf('f', 'x'));
+    r.create(r.pathOf('f', 'late'), 'IfcWall');
+    await r.rebuild();
+    for (const name of ['wall', 'slab', 'storey']) assert.equal(r.idOf('f', name), before[name], name);
+    assert.equal(r.nameOf('f', before.x), '');
+    assert.ok(!Object.values(before).includes(r.idOf('f', 'late')!));
+    r.create(r.pathOf('f', 'x'), 'IfcWall');
+    await r.rebuild();
+    assert.equal(r.idOf('f', 'x'), before.x, 'undone, it is the same element again');
+  });
+
+  it('are the ones an element had before the rebuild, unless a deleted one had the number first', async () => {
+    const r = await room({ f: ['wall', 'last'] });
+    await r.rebuild();
+    const last = r.idOf('f', 'last')!, highest = Math.max(...['project', 'storey', 'wall', 'last'].map((name) => r.idOf('f', name)!));
+    const mine = r.pathOf('f', 'mine'), next = r.pathOf('f', 'next');
+    r.create(mine, 'IfcWall');
+    registerEntityPath(r.model('f').ifcDataStore!, highest + 5, mine);
+    collab.deleteEntity(r.doc, r.pathOf('f', 'last'));
+    await r.rebuild();
+    assert.equal(r.idOf('f', 'mine'), highest + 5);
+    r.create(next, 'IfcWall');
+    registerEntityPath(r.model('f').ifcDataStore!, last, next);
+    await r.rebuild();
+    assert.equal(r.idOf('f', 'next'), highest + 6);
+  });
+
+  it('stay for materials when an element is added', async () => {
+    const r = await room({ f: ['wall'] });
+    const material = r.pathOf('f', 'concrete');
+    collab.createEntity(r.doc, material, { attributes: { 'bsi::ifc::material': { code: 'CONCRETE' } } });
+    collab.setInherit(r.doc, r.pathOf('f', 'wall'), 'material', material);
+    await r.rebuild();
+    const id = r.idOf('f', 'CONCRETE');
+    assert.ok(id);
+    r.create(r.pathOf('f', 'late'), 'IfcWall');
+    await r.rebuild();
+    assert.equal(r.idOf('f', 'CONCRETE'), id);
+  });
+});
+
+describe('the shapes of a recipient\'s elements (#14699)', () => {
+  it('stay with their element when one without a shape leaves the tree and comes back', async () => {
+    const r = await room({ f: ['x', 'wall'] });
+    const [storey, x, wall] = ['storey', 'x', 'wall'].map((name) => r.pathOf('f', name));
+    collab.setChild(r.doc, storey, x, x);
+    await r.shape(wall, 5);
+    await r.rebuild();
+    collab.removeChild(r.doc, storey, x);
+    await r.rebuild();
+    assert.deepEqual(r.shapes('f'), [[wall, 5]]);
+    collab.createEntity(r.doc, r.pathOf('f', 'relation'), { ifcClass: 'IfcRelContainedInSpatialStructure', attributes: {
+      'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' },
+      'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': storey }, 'bsi::ifc::prop::RelatedElements': [{ 'ifc-lite::entityPath': x }],
+    } });
+    await r.rebuild();
+    assert.deepEqual(r.shapes('f'), [[wall, 5]]);
+  });
+
+  it('come back when a shape is changed and changed back', async () => {
+    const r = await room({ f: ['wall'] });
+    const wall = r.pathOf('f', 'wall');
+    await r.shape(wall, 1);
+    await r.rebuild();
+    for (const x of [2, 1]) { await r.shape(wall, x); await r.rebuild(); assert.deepEqual(r.shapes('f'), [[wall, x]]); }
+    await r.shape(wall, 2);
+    await r.rebuild();
+    assert.deepEqual(r.shapes('f'), [[wall, 2]]);
+  });
+
+  it('are left alone in one file when another file changes', async () => {
+    const r = await room({ a: ['x', 'wall'], b: ['wall'] });
+    await r.shape(r.pathOf('a', 'wall'), 1);
+    await r.shape(r.pathOf('b', 'wall'), 9);
+    await r.rebuild();
+    const before = r.model('b').geometryResult;
+    assert.equal(before?.meshes.length, 1);
+    collab.deleteEntity(r.doc, r.pathOf('a', 'x'));
+    await r.shape(r.pathOf('a', 'wall'), 3);
+    await r.rebuild();
+    assert.deepEqual(r.shapes('a'), [[r.pathOf('a', 'wall'), 3]]);
+    assert.equal(r.model('b').geometryResult, before);
+  });
+});

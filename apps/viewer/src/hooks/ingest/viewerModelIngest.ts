@@ -64,8 +64,8 @@ export interface ParseIfcxOptions {
    * collab is M1c (#13035).
    */
   paramEvaluation?: boolean;
-  /** Number entities in file order (`IfcxParseOptions.idsInFileOrder`): a room's recipient keeps its ids as it grows. */
-  idsInFileOrder?: boolean;
+  /** The ids entities of an earlier version of this document have (`IfcxParseOptions.knownIds`). */
+  knownIds?: ReadonlyMap<string, number>;
   /** False once the load is no longer wanted (a newer load replaced it). */
   isCurrent?: () => boolean;
 }
@@ -139,7 +139,7 @@ export async function parseIfcxViewerModel(
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
   const parse = (param?: Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>) =>
-    parseIfcx(buffer, { ...param, idsInFileOrder: opts?.idsInFileOrder, onProgress: ifcxLoadProgress(onProgress) });
+    parseIfcx(buffer, { ...param, knownIds: opts?.knownIds, onProgress: ifcxLoadProgress(onProgress) });
   const ifcxResult = opts?.paramEvaluation === false
     ? await parse()
     : await withIfcxParamEvaluation(parse, { isCurrent: opts?.isCurrent });

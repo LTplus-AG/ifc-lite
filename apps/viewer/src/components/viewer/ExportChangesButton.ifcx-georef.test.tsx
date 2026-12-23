@@ -25,7 +25,7 @@ import { useViewerStore } from '@/store';
 import { ExportChangesButton } from './ExportChangesButton.js';
 
 const NOTE = 'Georeferencing edits are not part of an IFCX file.';
-const NOT_WRITTEN = 'These georeferencing edits cannot be written to the file.';
+const NOT_WRITTEN = 'Not all georeferencing edits can be written to the file.';
 const initial = useViewerStore.getState();
 const createObjectURL = URL.createObjectURL;
 const store = () => useViewerStore.getState();
@@ -170,6 +170,58 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     assert.match(result, /^info: Exported A\.ifc \(1 change\)/);
     assert.ok(result.includes(NOT_WRITTEN));
     assert.doesNotMatch(await written[0].text(), /IFCMAPCONVERSIONSCALED/);
+  });
+
+  // Whether a file can hold a value is decided per value: one edit can be written in part.
+  const X4X3 = (source: string): string => source.replace("'IFC4'", "'IFC4X3_ADD2'");
+  const NO_CONVERSION = CONVERSION.replace(/#36=.*\n/, '');
+  const SCALED = X4X3(CONVERSION).replace(/#36=.*\n/, '#36=IFCMAPCONVERSIONSCALED(#20,#35,2600000.,1200000.,400.,1.,0.,1.,1.,1.,1.);\n');
+  const factors = (x: number, y = x, z = x) => ({ factorX: x, factorY: y, factorZ: z });
+  const partly: Array<{ name: string; source: string; schema: 'IFC4' | 'IFC4X3'; edits: Record<string, number>; unit?: string; note: boolean; record: RegExp }> = [
+    { name: 'Eastings and factors on a plain conversion', source: CONVERSION, schema: 'IFC4', edits: { eastings: 2600005, ...factors(2) },
+      note: true, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\.,1200000\.,400\.,-1\.,\$,\$\);/ },
+    { name: 'Eastings and factors on a plain conversion of an IFC4X3 file', source: X4X3(CONVERSION), schema: 'IFC4X3', edits: { eastings: 2600005, ...factors(2) },
+      note: true, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\./ },
+    { name: 'factors on an IFC4 file without a conversion', source: NO_CONVERSION, schema: 'IFC4', edits: factors(2),
+      note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,\$\);/ },
+    { name: 'factors on an IFC4X3 file without a conversion', source: X4X3(NO_CONVERSION), schema: 'IFC4X3', edits: factors(2),
+      note: false, record: /=IFCMAPCONVERSIONSCALED\(#20,#35,0\.,0\.,0\.,\$,\$,\$,2\.,2\.,2\.\);/ },
+    { name: 'factors on an IFC4X3_RC4 file without a conversion, whose schema has no scaled one', source: NO_CONVERSION.replace("'IFC4'", "'IFC4X3_RC4'"), schema: 'IFC4X3', edits: factors(2),
+      note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,\$\);/ },
+    { name: 'Eastings and factors on a scaled conversion', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, ...factors(2) },
+      note: false, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600005\.,.*,2\.,2\.,2\.\);/ },
+    { name: 'Eastings and one factor alone on a scaled conversion, which takes only all three', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, factorX: 2 },
+      note: true, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600005\.,.*,1\.,1\.,1\.\);/ },
+    { name: 'Eastings and the factors the model already has', source: CONVERSION, schema: 'IFC4', edits: { eastings: 2600005, ...factors(1) },
+      note: false, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\./ },
+    { name: 'Eastings and a unit the export cannot write', source: CONVERSION, schema: 'IFC4', edits: { eastings: 2600005 }, unit: 'CUBIT',
+      note: true, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\./ },
+  ];
+  for (const { name, source, schema, edits, unit, note, record } of partly) {
+    it(`${name}: exported and counted as one change, ${note ? 'with' : 'without'} the note`, async () => {
+      seed([model('A', await parseStep(new TextEncoder().encode(source)), { schemaVersion: schema })]);
+      act(() => {
+        store().setGeorefFields('A', 'mapConversion', Object.entries(edits).map(([field, value]) => ({ field, value })));
+        if (unit) store().setGeorefField('A', 'projectedCRS', 'mapUnit', unit);
+      });
+      assert.equal(unexportedEdits().count, 1);
+      assert.match(review(), /1$/);
+      assert.equal(shell().includes(NOT_WRITTEN), note, 'in the review');
+      const result = await run();
+      assert.match(result, /A\.ifc \(1 change\)/);
+      assert.equal(result.includes(NOT_WRITTEN), note, 'in the result');
+      assert.match(await written[0].text(), record);
+      const { result: { files } } = (await operation()).structured as { result: { files: object[] } };
+      assert.partialDeepStrictEqual(files, [{ changes: 1, georeferencing_left_out: note }]);
+    });
+  }
+
+  it('factors set to the value the model already has are no change', async () => {
+    await openConversion('IFC4');
+    act(() => { store().setGeorefFields('A', 'mapConversion', Object.entries(factors(1)).map(([field, value]) => ({ field, value }))); });
+    assert.equal(unexportedEdits().count, 0);
+    review();
+    assert.equal(shell().includes(NOT_WRITTEN), false);
   });
 
   for (const schemas of [['IFC5', 'IFC4'], ['IFC4', 'IFC5']] as const) {

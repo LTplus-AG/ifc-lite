@@ -25,6 +25,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EffectiveEntityIndex } from './effective-index.js';
 
 /** The subset of an entity reference the exporters read. */
 export interface ExportEntityRef {
@@ -117,6 +118,49 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
   return {
     *[Symbol.iterator]() {
       for (const k of order) yield [ids[k], { type: types[k], byteOffset: offsets[k], byteLength: lengths[k] }];
+    },
+  };
+}
+
+/**
+ * The records of `index` that `read` yields (ascending by id), with each
+ * `IfcRelDefinesByProperties` in the place of the one the file has at that
+ * turn. Everything else stays put. `read` runs a second time, with a list of
+ * warnings that is thrown away, when the relations are not in order already.
+ *
+ * A reader takes an element's property sets in the order of their relations,
+ * and a relation an earlier save split off stands right beside its original
+ * under a high number. Written by number it would move behind later relations,
+ * and an edit by name would reach another of two sets with one name (#14588).
+ */
+export function propertyRelationsInFileOrder(
+  index: EffectiveEntityIndex,
+  read: (index: EffectiveEntityIndex, warnings: string[]) => Iterable<[number, ExportEntityRef]>,
+  warnings: string[],
+): Iterable<[number, ExportEntityRef]> {
+  const records = read(index, warnings);
+  // Nearly every file has them in order already, which takes no copy to see.
+  let lastId = -1, lastOffset = -1;
+  const inOrder = (index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []).every(id => {
+    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
+    if (!ref) return true;
+    const follows = id > lastId && ref.byteOffset > lastOffset;
+    lastId = id;
+    lastOffset = ref.byteOffset;
+    return follows;
+  });
+  if (inOrder) return records;
+  // Taken from the records themselves: for a number the file repeats, the list
+  // above can name a record that is not written, or one written as a wall.
+  const isRelation = ([id, ref]: [number, ExportEntityRef]) =>
+    index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' && !index.isOverlayCreated(id);
+  const inFile: [number, ExportEntityRef][] = [];
+  for (const record of read(index, [])) if (isRelation(record)) inFile.push(record);
+  inFile.sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
+  return {
+    *[Symbol.iterator]() {
+      let turn = 0;
+      for (const record of records) yield isRelation(record) ? inFile[turn++] : record;
     },
   };
 }

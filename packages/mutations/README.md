@@ -154,6 +154,10 @@ console.log(view.hasChanges(wallExpressId));  // true
 console.log(view.getModifiedEntityCount());   // 1
 ```
 
+The history keeps every recorded edit. When an unrecorded write (`skipHistory`,
+`restoreSetOverlay` or one of the `remove…Mutation` methods) undoes an edit, its
+record gets `undone: true`; a redo clears it. `applyMutations` skips such records.
+
 Reset back to the source data:
 
 ```typescript
@@ -168,6 +172,10 @@ const json = view.exportMutations();
 
 mutationView.importMutations(json);
 ```
+
+The export leaves out edits that are undone at that moment, so a replay gives
+the model the session shows. Journals exported by earlier versions still import,
+but they do not say which of their edits had been undone.
 
 **`importMutations` is not a full inverse of `exportMutations` for created
 entities.** A `CREATE_ENTITY` record (from `view.createEntity(...)`) carries

@@ -6,6 +6,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as collab from '@ifc-lite/collab';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { loadRoomStepSource, parseRoomStepSource } from './room-step-source.js';
 import { zipSync } from 'fflate';
@@ -126,6 +128,45 @@ describe('portable room STEP source (#4604)', () => {
     assert.match(outputText, /IFCELEMENTQUANTITY\([^\n]*'Qto_RoomAcceptance'/);
     assert.match(outputText, /IFCQUANTITYCOUNT\('Count'[^\n]*,2\.?0*,/);
     assert.doesNotMatch(outputText, /IFCQUANTITYLENGTH\('Length'/);
+    guest.reconstructor.teardown();
+  });
+
+  it('leaves an edit that was undone out of the saved file (#14640)', async () => {
+    const bytes = withTaggedQuantityRoot(new Uint8Array(await readFile(new URL(
+      '../../../../../tests/fixtures/appearance/pdf-fidelity-report/control-text-accepted.ifc',
+      import.meta.url,
+    ))));
+    const store = await new IfcParser().parseColumnar(bytes.slice().buffer);
+    const doc = collab.createCollabDoc();
+    const blobs = new collab.MemoryBlobStore();
+    const slot = collab.modelSlotRef('m0');
+    await ownerShare(doc, blobs, [{
+      modelId: 'pdf', name: 'annotation.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: 'IFC4', fileName: 'annotation.ifc', portableStepSource: bytes,
+    }], new Map([['pdf', slot]]));
+    const guest = joiner(doc, blobs, 'undone-edit');
+    await guest.reconstructor.reconstruct();
+    const model = guest.store.state().models.values().next().value;
+    assert.ok(model?.ifcDataStore);
+    const roomStore = model.ifcDataStore, proxy = localIdOf(model, `${slot.pathPrefix}/1bbbbbbbbbbbbbbbbbbbbb`);
+    const view = new MutablePropertyView(null, model.id);
+    const saved = async () => {
+      const portable = roomStepExportSource(roomStore, view, model.id);
+      assert.ok(portable);
+      const { content } = await new StepExporter(portable.dataStore, portable.mutationView).exportAsync({
+        schema: 'IFC4', applyMutations: true, includeGeometry: true,
+      });
+      return typeof content === 'string' ? content : new TextDecoder().decode(content);
+    };
+    view.setProperty(proxy, 'Pset_Room', 'Kept', 'KEPT-EDIT', PropertyValueType.Label);
+    view.setProperty(proxy, 'Pset_Room', 'Note', 'UNDONE-EDIT', PropertyValueType.Label);
+    assert.match(await saved(), /UNDONE-EDIT/);
+    view.deleteProperty(proxy, 'Pset_Room', 'Note', true);
+    const afterUndo = await saved();
+    assert.match(afterUndo, /KEPT-EDIT/);
+    assert.doesNotMatch(afterUndo, /UNDONE-EDIT/);
+    view.setProperty(proxy, 'Pset_Room', 'Note', 'UNDONE-EDIT', PropertyValueType.Label, undefined, true);
+    assert.match(await saved(), /UNDONE-EDIT/);
     guest.reconstructor.teardown();
   });
 

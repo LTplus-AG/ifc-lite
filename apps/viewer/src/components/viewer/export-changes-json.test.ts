@@ -42,6 +42,11 @@ test('#5902 JSON delta follows top Undo/Redo and excludes a discarded redo branc
   const direct = view.setProperty(102, 'Pset_Test', 'Code', 'direct', PropertyValueType.Label);
   assert.deepEqual(active().map(mutation => mutation.id), [next.id, direct.id],
     'a direct view writer without undo bookkeeping remains in the delta');
+  view.setAttribute(102, 'Name', 'direct', 'file');
+  view.setAttribute(102, 'Name', 'file', undefined, true);
+  assert.equal(view.getMutations().at(-1)?.undone, true);
+  assert.deepEqual(active().map(mutation => mutation.id), [next.id, direct.id], 'a direct write that was undone does not (#14640)');
+  assert.ok(active().every(mutation => !('undone' in mutation)));
 });
 
 /** The elements both changes-only exports hold: the JSON delta and the IFCX file. */

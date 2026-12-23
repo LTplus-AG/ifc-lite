@@ -235,6 +235,12 @@ export function entityHistoryAnchors(rows: Mutation[], entityId: number): Array<
   }
   return ids.map(id => anchors.get(id) ?? null);
 }
+/** Exchange the row with the same id for `row`; its position stays. */
+export function replaceHistoryRow(rows: Mutation[], row: Mutation): void {
+  const store = stores.get(rows);
+  if (!store) throw new Error('Expected an indexed mutation journal');
+  if (store.has(row.id)) store.replaceRow(row.id, row);
+}
 /** Take one entity's rows out of the journal, or only those of `type`, without visiting other rows. */
 export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mutation['type']): Mutation[] {
   const store = stores.get(rows);

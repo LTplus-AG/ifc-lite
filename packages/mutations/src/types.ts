@@ -2,9 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Types for IFC mutation tracking
- */
+/** Types for IFC mutation tracking */
 
 import type { MutationType } from './mutation-type.js';
 import type { Property, PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
@@ -100,6 +98,7 @@ export interface Mutation {
    * content keeps both sides as first recorded, for a further replay (#14584).
    */
   setOverlay?: Record<'before' | 'after', SetOverlaySnapshot> & { recorded?: Record<'before' | 'after', SetOverlaySnapshot> };
+  undone?: true; // Undone and not redone (#14640): an exported journal leaves the record out, a replay skips it.
 }
 
 /**

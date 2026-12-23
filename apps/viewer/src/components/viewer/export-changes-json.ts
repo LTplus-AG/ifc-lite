@@ -44,8 +44,10 @@ function activeViewRecords(modelId: string, raw: Mutation[], store: StoreApi<Vie
   // A direct view writer may not participate in the viewer's undo stack.
   // Retain its raw record; only stack-tracked records have a known replay state.
   const reverted = revertedMutationIds(store, modelId), isVoid = voidDeletions(modelId, state);
+  // The view marks what it saw undone (#14640). For tracked records the stacks decide.
   const records = raw.filter(mutation => !isVoid(mutation) && (visible.has(mutation.id)
-    || (!tracked.has(mutation.id) && !reverted.has(mutation.id))));
+    || (!mutation.undone && !tracked.has(mutation.id) && !reverted.has(mutation.id))))
+    .map(({ undone: _, ...mutation }): Mutation => mutation);
   // Redo deletes the element once more in the view, which records it once more. The last record is the deletion in
   // effect: the element can have been restored and edited after an earlier one.
   const lastDeletion = new Map(records.filter(({ type }) => type === 'DELETE_ENTITY').map(({ entityId, id }) => [entityId, id]));

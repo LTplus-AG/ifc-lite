@@ -1,0 +1,5 @@
+---
+"@ifc-lite/mutations": patch
+---
+
+Replaying an edit journal no longer applies edits that were undone (#14640). When an unrecorded write (`skipHistory`, `restoreSetOverlay` or one of the `remove…Mutation` methods) undoes a recorded edit, its record in `getMutations()` now has `undone: true`, and a redo clears it. `exportMutations()` leaves these records out and `applyMutations()` skips them. The journal format is unchanged and earlier journals still import, but edits undone before an earlier version exported a journal cannot be recognised in it.

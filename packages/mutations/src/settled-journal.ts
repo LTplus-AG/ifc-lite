@@ -1,0 +1,234 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Notices in the journal when an edit is undone or redone (#14640).
+ *
+ * The history is append-only, and hosts undo with ordinary writes that are not
+ * recorded and do not say what they revert. So after every such write the edits
+ * of the same scope (one attribute, the class, or one set of an element) are
+ * compared with the overlay. An edit is undone, with all later ones, when the
+ * overlay is back at the state before it. An undone edit is live again when the
+ * overlay goes from the state before it to the state after it. For this every kind
+ * of edit is reduced to the slots it wrote, with their state before and after.
+ */
+
+import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
+import { sameOverlayValue } from './overlay-value-equality.js';
+import { historyForEntity, replaceHistoryRow } from './indexed-mutation-history.js';
+import { readPropertyMutation, readPropertyValue, type PropertyOverlayContext } from './property-overlay-ops.js';
+import { readQuantitiesForEntity, type QuantityOverlayContext } from './quantity-overlay-ops.js';
+import { attributeKey, quantityKey } from './types.js';
+import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
+
+type Kind = SetOverlaySnapshot['kind'];
+
+/** `none`: the overlay has no row, so the file's own value shows. */
+type State = { row: 'none' | 'absent' } | { row: 'set'; value: unknown; detail?: unknown[] };
+/** What a slot holds now; `shown` is the effective value behind a missing row. */
+interface Slot { key: string; row(): State; shown?(): State }
+/** `before` is undefined where the record does not know it. */
+interface Edit { row: Mutation; writes: Write[] }
+interface Write { slot: Slot; before: State | undefined; after: State }
+
+type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs;
+
+const NONE: State = { row: 'none' };
+const ABSENT: State = { row: 'absent' };
+const set = (value: unknown, ...detail: unknown[]): State => ({ row: 'set', value, detail });
+
+function sameState(a: State, b: State, detail: boolean): boolean {
+  if (a.row !== 'set' || b.row !== 'set') return a.row === b.row;
+  return sameOverlayValue(a.value, b.value) && (!detail || sameOverlayValue(a.detail, b.detail));
+}
+
+/** Whether a state says more than the value: its type and unit. */
+function knowsDetail(state: State): boolean { return state.row === 'set' && Boolean(state.detail?.length); }
+
+function propertyState(row: PropertyMutation | undefined): State {
+  if (!row) return NONE;
+  return row.operation === 'DELETE' ? ABSENT : set(row.value ?? null, row.valueType, row.unit, row.dataType);
+}
+
+function quantityState(row: QuantityMutation | undefined): State {
+  if (!row) return NONE;
+  return row.operation === 'DELETE' ? ABSENT : set(row.value, row.quantityType, row.unit);
+}
+
+function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: string, name: string): Slot {
+  if (kind === 'property') return {
+    key: name,
+    row: () => propertyState(readPropertyMutation(overlay.propertyMutations, overlay.propertyTargets, entityId, setName, name)),
+    shown: () => {
+      const value = readPropertyValue(overlay, entityId, setName, name);
+      return value === undefined ? ABSENT : set(value);
+    },
+  };
+  return {
+    key: name,
+    row: () => quantityState(overlay.quantityMutations.get(quantityKey(entityId, setName, name))),
+    shown: () => {
+      const quantity = findQuantityInBaseSets(readQuantitiesForEntity(overlay, entityId), setName, name);
+      return quantity ? set(quantity.value) : ABSENT;
+    },
+  };
+}
+
+/** Whether the set is masked, and which members the created set of its name has. */
+function setState(masked: boolean, created: { properties: { name: string }[] } | { quantities: { name: string }[] } | null | undefined): State {
+  const members = !created ? null : 'properties' in created ? created.properties : created.quantities;
+  return set([masked, members && members.map(member => member.name)]);
+}
+
+/** A whole-set edit writes every row of its set, also those it leaves as they are. */
+function setWrites(overlay: Overlay, { before, after }: NonNullable<Mutation['setOverlay']>): Write[] {
+  const { kind, entityId, setName } = after;
+  const maskKey = `${entityId}:${setName}`;
+  const own = { before: setState(before.masked, before.created), after: setState(after.masked, after.created) };
+  const writes: Write[] = [{
+    slot: {
+      key: '\0set', // no member has this name
+      row: () => kind === 'property'
+        ? setState(overlay.deletedPsets.has(maskKey), overlay.newPsets.get(entityId)?.get(setName))
+        : setState(overlay.deletedQsets.has(maskKey), overlay.newQsets.get(entityId)?.get(setName)),
+    },
+    ...own,
+  }];
+  const rows = (side: SetOverlaySnapshot): Map<string, State> => new Map(side.kind === 'property'
+    ? side.entries.map(([key, row]) => [key, propertyState(row)])
+    : side.entries.map(([key, row]) => [key, quantityState(row)]));
+  const old = rows(before), next = rows(after);
+  for (const key of new Set([...old.keys(), ...next.keys()])) {
+    writes.push({
+      slot: memberSlot(overlay, kind, entityId, setName, key.slice(maskKey.length + 1)),
+      before: old.get(key) ?? NONE, after: next.get(key) ?? NONE,
+    });
+  }
+  return writes;
+}
+
+function writesOf(overlay: Overlay, record: Mutation): Write[] {
+  const { type, entityId, psetName, propName, attributeName, oldValue, newValue } = record;
+  if (record.setOverlay) return setWrites(overlay, record.setOverlay);
+  // An override's record names no earlier value when the file's own one showed.
+  const earlier = oldValue === null || oldValue === undefined ? undefined : set(oldValue);
+  if (type === 'UPDATE_ENTITY_TYPE') {
+    const row = () => {
+      const retype = overlay.typeMutations.get(entityId);
+      return retype ? set(retype.newType, retype.predefinedType ?? null) : NONE;
+    };
+    return [{ slot: { key: '', row }, before: earlier, after: set(newValue, record.predefinedType ?? null) }];
+  }
+  if (attributeName !== undefined && (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
+    const row = () => {
+      const index = Number(attributeName.slice(1)), slots = overlay.positionalAttrMutations.get(entityId);
+      if (type === 'UPDATE_POSITIONAL_ATTRIBUTE') return slots?.has(index) ? set(slots.get(index)) : NONE;
+      const override = overlay.attributeMutations.get(attributeKey(entityId, attributeName));
+      return override ? set(override.value) : NONE;
+    };
+    return [{ slot: { key: '', row }, before: earlier, after: set(newValue) }];
+  }
+  if (psetName === undefined || propName === undefined) return [];
+  const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
+  return [{
+    slot: memberSlot(overlay, kind, entityId, psetName, propName),
+    before: type.startsWith('CREATE') ? ABSENT
+      : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnit ?? undefined),
+    after: type.startsWith('DELETE') ? ABSENT
+      : kind === 'quantity' ? set(newValue, record.quantityType, record.unit)
+        : set(newValue ?? null, record.valueType, record.unit, record.dataType),
+  }];
+}
+
+function holds({ row, shown }: Slot, state: State, detail: boolean): boolean {
+  const now = row();
+  // Only a set row says everything; behind any other one the file may show.
+  return sameState(state, now, detail)
+    || (now.row !== 'set' && state.row !== 'none' && !detail && shown !== undefined && sameState(state, shown(), false));
+}
+
+/** What an edit belongs to, or null for one that is not undone by an unrecorded
+ * write: elements and detached sets, whose state the overlay always tells. */
+export type JournalScope = readonly [kind: 'property' | 'quantity' | 'attribute' | 'type', name: string, member?: string];
+
+function scopeOf({ type, psetName, attributeName }: Mutation): JournalScope | null {
+  if (type.startsWith('DETACH')) return null;
+  if (type === 'UPDATE_ENTITY_TYPE') return ['type', ''];
+  if (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE') return ['attribute', attributeName ?? ''];
+  return psetName === undefined ? null : [type.includes('QUANTITY') ? 'quantity' : 'property', psetName];
+}
+
+/** Run a write that is not recorded, and mark the edits it undoes or redoes. */
+export function writeUnrecorded<T>(context: () => Overlay, entityId: number, [kind, name, member]: JournalScope, write: () => T): T {
+  const overlay = context();
+  const edits = historyForEntity(overlay.mutationHistory, entityId).filter(row => {
+    const scope = scopeOf(row);
+    return scope !== null && scope[0] === kind && scope[1] === name;
+  }).map((row): Edit => ({ row, writes: writesOf(overlay, row) }));
+  if (!edits.length) return write();
+
+  const single = kind === 'attribute' || kind === 'type';
+  /** The edits with `undone` as given that this write can undo or redo, newest first. A write of one
+   * member concerns the edits of that member, a write of the whole set those of the whole set. */
+  const candidates = (undone: boolean) => {
+    const found: Edit[] = [];
+    for (const edit of [...edits].reverse()) {
+      const whole = edit.row.setOverlay !== undefined;
+      const concerned = single || (member === undefined ? whole : edit.writes.some(({ slot }) => slot.key === member));
+      if (concerned && Boolean(edit.row.undone) === undone) found.push(edit);
+      // What an edit that is still live wrote covers the edits before it. For an undo of the whole set, the state after it tells.
+      if (!edit.row.undone && (undone ? concerned || whole || member === undefined : whole && member !== undefined)) break;
+    }
+    return found;
+  };
+  /** Whether the overlay is at that side of an edit, as exactly as the record knows it. */
+  const at = (side: 'before' | 'after', { writes }: Edit, byValue = false) => writes.every(write => {
+    const state = write[side];
+    return !state || holds(write.slot, state, !byValue && knowsDetail(state));
+  });
+  // Only from the state before it can an edit be redone, and the oldest one first.
+  const redoable = candidates(true).filter(edit => at('before', edit)).reverse();
+  const result = write();
+
+  const mark = (rows: Edit[], undone: boolean) => {
+    for (const { row: { undone: _, ...row } } of rows) replaceHistoryRow(overlay.mutationHistory, undone ? { ...row, undone: true } : row);
+    return result;
+  };
+  const live = candidates(false);
+  // Without its override row, an attribute or class shows the file again.
+  if (single && edits[0].writes[0].slot.row().row === 'none') return mark(live, true);
+  const touches = ({ writes }: Edit) => single || member === undefined || writes.some(({ slot }) => slot.key === member);
+  // Back at the state before an edit, that edit and all later ones are undone.
+  const undo = (edit: Edit) => mark(edits.slice(edits.indexOf(edit)).filter(later => !later.row.undone && touches(later)), true);
+  const reverted = live.filter(edit => edit.writes.every(({ before }) => before) && at('before', edit));
+  // An edit that changed nothing, or perhaps only a unit or type, looks reverted at any time.
+  const certain = reverted.find(({ writes }) => writes.some(({ before, after }) => before && !sameState(before, after, knowsDetail(before))));
+  // The redo of a single property may leave out its unit.
+  const redone = redoable.find(edit => at('after', edit)) ?? redoable.find(edit => !edit.row.setOverlay && at('after', edit, true));
+  // The write can look like an undo and like a redo. Then the one that takes a single step is meant.
+  const newest = [...edits].reverse().find(edit => !edit.row.undone && touches(edit));
+  if (certain && (!redone || certain === newest)) return undo(certain);
+  if (redone) return mark([redone], false);
+  if (reverted.length) return undo(reverted[0]);
+  // An override's record may not know what it replaced: the edit before it does, or it was the file's own value.
+  const [top, previous] = single ? live : [];
+  return top && !top.writes[0].before && !at('after', top, true) && (!previous || at('after', previous, true)) ? undo(top) : result;
+}
+
+/** Mark the deletions of an element that is back in the model. */
+export function markRestored(history: Mutation[], entityId: number): void {
+  for (const row of historyForEntity(history, entityId)) {
+    if (row.type === 'DELETE_ENTITY' && !row.undone) replaceHistoryRow(history, { ...row, undone: true });
+  }
+}
+
+/** The records an exported journal lists: without undone edits and without the
+ * deletion of an element that is not deleted or never was in the file. */
+export function journalToExport(rows: Mutation[], { tombstones, forgottenCreatedEntities }: EntityOverlayStateRefs): Mutation[] {
+  // Both records of a rename are one edit.
+  const undoneRenames = new Set(rows.flatMap(row => row.undone && row.renamedPath ? [row.renamedPath.operation] : []));
+  return rows.filter(row => !row.undone && !(row.renamedPath && undoneRenames.has(row.renamedPath.operation))
+    && (row.type !== 'DELETE_ENTITY' || (tombstones.has(row.entityId) && !forgottenCreatedEntities.has(row.entityId))));
+}

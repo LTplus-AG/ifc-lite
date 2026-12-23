@@ -89,6 +89,7 @@ export function applyMutationsBatch(
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
 ): void {
+  mutations = mutations.filter(row => !row.undone); // From getMutations(); an exported journal has none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {

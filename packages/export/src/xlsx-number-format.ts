@@ -16,9 +16,7 @@ export interface NumberFormatSection {
   readonly applies: (value: number) => boolean;
 }
 
-/** Quoted text, escaped, padding and fill characters, and `[...]` codes. */
-const FORMAT_LITERAL = /"[^"]*(?:"|$)|\\.|[_*].|\[[^\]]*\]/g;
-const FORMAT_CONDITION = /\[(<=|>=|<>|<|>|=)\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*\]/;
+const FORMAT_CONDITION = /^(<=|>=|<>|<|>|=)\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*$/;
 
 const COMPARE: Record<string, (value: number, limit: number) => boolean> = {
   '<': (value, limit) => value < limit,
@@ -29,27 +27,91 @@ const COMPARE: Record<string, (value: number, limit: number) => boolean> = {
   '<>': (value, limit) => value !== limit,
 };
 
-function parseCondition(section: string): ((value: number) => boolean) | undefined {
-  const found = FORMAT_CONDITION.exec(section);
+type Condition = (value: number) => boolean;
+
+/** The condition in the text of a `[...]`, such as `<100`. */
+function parseCondition(text: string): Condition | undefined {
+  const found = FORMAT_CONDITION.exec(text);
   if (!found) return undefined;
   const compare = COMPARE[found[1]!]!;
   const limit = Number(found[2]);
   return (value) => compare(value, limit);
 }
 
-/** `section` has no literal text any more, only format codes and `[...]`. */
-function classifySection(section: string): CellDateKind {
-  if (/general/i.test(section)) return 'none';
-  const hasElapsed = /\[[hms]+\]/i.test(section);
-  const stripped = section
-    .replace(/\[([hms]+)\]/gi, '$1')
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(/s+\.0+/gi, 's');
-  if (/[#?0@]/.test(stripped)) return 'none';
-  if (/[yd]/i.test(stripped)) return 'date';
+/** What one section of a format holds, without its literal text. */
+interface SectionParts {
+  codes: string;
+  hasElapsed: boolean;
+  condition: Condition | undefined;
+}
+
+/**
+ * Split a format into its sections, from left to right in one pass: a workbook
+ * can hold thousands of formats with 16,000 characters each. Leaves out quoted
+ * text, characters after `\`, `_` or `*`, and the zeros of `ss.00`, which are
+ * parts of a second and no digits of a number.
+ */
+function scanSections(formatCode: string): SectionParts[] {
+  const start = (): SectionParts => ({ codes: '', hasElapsed: false, condition: undefined });
+  let section = start();
+  const sections = [section];
+  let bracketsClosed = true;
+  let inFraction = false;
+  let lastCode = '';
+  let i = 0;
+  while (i < formatCode.length) {
+    const char = formatCode[i]!;
+    if (char === '"') {
+      const end = formatCode.indexOf('"', i + 1);
+      i = end < 0 ? formatCode.length : end + 1;
+      continue;
+    }
+    if ((char === '\\' || char === '_' || char === '*') && i + 1 < formatCode.length) {
+      i += 2;
+      continue;
+    }
+    if (char === '[' && bracketsClosed) {
+      const end = formatCode.indexOf(']', i + 1);
+      if (end >= 0) {
+        const text = formatCode.slice(i + 1, end);
+        if (/^[hms]+$/i.test(text)) {
+          section.hasElapsed = true;
+          section.codes += text;
+          lastCode = text.slice(-1);
+          inFraction = false;
+        } else {
+          section.condition ??= parseCondition(text);
+        }
+        i = end + 1;
+        continue;
+      }
+      bracketsClosed = false;
+    }
+    i++;
+    if (char === ';') {
+      section = start();
+      sections.push(section);
+      inFraction = false;
+      lastCode = '';
+      // The fourth section is for text, and there is no fifth.
+      if (sections.length === 4) break;
+      continue;
+    }
+    if (char === '0' && inFraction) continue;
+    inFraction = char === '.' && (lastCode === 's' || lastCode === 'S');
+    section.codes += char;
+    lastCode = char;
+  }
+  return sections;
+}
+
+function classifySection({ codes, hasElapsed }: SectionParts): CellDateKind {
+  if (/general/i.test(codes)) return 'none';
+  if (/[#?0@]/.test(codes)) return 'none';
+  if (/[yd]/i.test(codes)) return 'date';
   if (hasElapsed) return 'elapsed-time';
-  if (/[hs]/i.test(stripped)) return 'time';
-  if (/m/i.test(stripped)) return 'date';
+  if (/[hs]/i.test(codes)) return 'time';
+  if (/m/i.test(codes)) return 'date';
   return 'none';
 }
 
@@ -60,10 +122,8 @@ function classifySection(section: string): CellDateKind {
  * section, and a last one with `@`, is for text.
  */
 export function parseNumberFormat(formatCode: string): NumberFormatSection[] {
-  const codes = formatCode.replace(FORMAT_LITERAL, (full) => (full.startsWith('[') ? full.replace(/;/g, '') : ''));
-  const sections = codes.split(';', 4);
-  const last = sections[sections.length - 1]!;
-  if (sections.length === 4 || last.replace(/\[[^\]]*\]/g, '').includes('@')) sections.pop();
+  const sections = scanSections(formatCode);
+  if (sections.length === 4 || sections[sections.length - 1]!.codes.includes('@')) sections.pop();
   const count = sections.length;
   return sections.map((section, i) => {
     const byPosition = i === 0 && count > 1
@@ -71,7 +131,7 @@ export function parseNumberFormat(formatCode: string): NumberFormatSection[] {
       : i === 1 && count === 3
         ? (value: number): boolean => value < 0
         : (): boolean => true;
-    return { dateKind: classifySection(section), applies: (i < 2 && parseCondition(section)) || byPosition };
+    return { dateKind: classifySection(section), applies: (i < 2 && section.condition) || byPosition };
   });
 }
 

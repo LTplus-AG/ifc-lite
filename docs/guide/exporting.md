@@ -1901,10 +1901,10 @@ code `INVALID_XLSX` or adds a line to `warnings`.
 | Part | Read | Refused | Read with a warning |
 | --- | --- | --- | --- |
 | Workbook | Transitional and Strict form, sheets in any order, hidden sheets; chart, dialog and macro sheets are skipped | A sheet, string or format file that is declared but missing, a sheet that points to another kind of file, two sheets with one name or one file | |
-| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, unknown entities, a document type | |
-| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values hidden behind merged cells, errors, formulas without a result |
-| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format or number format the workbook does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
-| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape that names no character |
+| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, a document type, an unknown entity in a text the reader uses | |
+| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values and formulas hidden behind merged cells, errors, formulas without a result |
+| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format the workbook does not define, a number whose format it does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
+| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape in a cell that names no character |
 
 It is no validator: XML that is broken in ways no program writes can still be read
 when the table itself is not affected.
@@ -1922,6 +1922,8 @@ Cells and rows without content count against a limit of their own
 areas can still be read. A workbook can hold 1,000,000 shared strings
 (`maxSharedStrings`). `escapeXlsxCellText` prepares text for a cell of a
 workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
+Some programs write such a text without that preparation, also in sheet names; the
+format then says `A`, and the reader gives `A` without a warning.
 
 ```typescript
 import { readXlsxWorkbook, selectXlsxHeaderRow } from '@ifc-lite/export';

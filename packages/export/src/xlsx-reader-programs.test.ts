@@ -165,11 +165,20 @@ describe('XLSX reader: values that must not get lost', () => {
     expect(plain).toEqual({ value: '2025-01-01', kind: 'date', col: 2, indent: 0, numFmt: 'mm-dd-yy' });
   });
 
+  it('reports a formula behind a merged cell, with or without a result, but no cell without content', () => {
+    const warnings = (body: string) => read(`<row r="1"><c r="A1"><v>1</v></c><c r="B1">${body}</c></row>`, {},
+      '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>').warnings;
+    for (const body of ['<f>C1</f>', '<f>C1</f><v/>', '<f>C1</f><v></v>', '<f t="shared" si="0"/>', '<v>0</v>', '<v xml:space="preserve">0</v>']) {
+      expect(warnings(body), body).toEqual(['1 cell(s) hidden behind merged cells hold a value or a formula that was left out, the first at row 1, column 2']);
+    }
+    for (const body of ['', '<v/>', '<v />', '<v></v>', '<is/>', '<is></is>']) expect(warnings(body), body).toEqual([]);
+  });
+
   it('reports values behind merged cells, which it leaves out', () => {
     const wb = read('<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1" t="inlineStr"><is><t>x</t></is></c><c r="D1"></c></row>', {},
       '<mergeCells><mergeCell ref="A1:D1"/></mergeCells>');
     expect(wb.rows[0]!.cells.map((cell) => cell.value)).toEqual(['1']);
-    expect(wb.warnings).toEqual(['2 cell(s) hidden behind merged cells hold a value that was left out, the first at row 1, column 2']);
+    expect(wb.warnings).toEqual(['2 cell(s) hidden behind merged cells hold a value or a formula that was left out, the first at row 1, column 2']);
   });
 });
 
@@ -204,6 +213,8 @@ describe('XLSX reader: number formats and dates', () => {
     expect(kinds([27, 28, 29, 30, 31, 36, 50, 51, 52, 53, 54, 57, 58, 71, 72, 73, 74, 77, 81])).toEqual({ values: ['2025-01-01T12:00:00Z'], warnings: [] });
     expect(kinds([32, 33, 75, 76, 78, 80])).toEqual({ values: ['12:00:00'], warnings: [] });
     expect(kinds([0, 1, 5, 8, 37, 44, 48, 49, 59, 62, 67, 70])).toEqual({ values: ['45658.5'], warnings: [] });
+    expect(kinds([79])).toEqual({ values: ['1095804:00:00'], warnings: [] });
+    expect(values('<row r="1"><c s="0"><v>1.5</v></c></row>', styles([79]))).toEqual(['36:00:00']);
     const unclear = kinds([34, 35, 55, 56, 163]);
     expect(unclear.values).toEqual(['45658.5']);
     expect(unclear.warnings).toHaveLength(5);
@@ -219,7 +230,34 @@ describe('XLSX reader: number formats and dates', () => {
   it('reads the durations of the Strict form', () => {
     const duration = (text: string): string[] => values(`<row r="1"><c t="d"><v>${text}</v></c></row>`);
     expect(['PT36H0M0.000S', 'P1DT1H', 'PT1.5S', '-PT90M'].flatMap(duration)).toEqual(['36:00:00', '25:00:00', '00:00:01.500', '-01:30:00']);
-    for (const text of ['P', 'PT', 'P1DT', 'P1M', 'P1Y', '36H', '1D']) expect(() => duration(text), text).toThrow(invalid('Invalid date'));
+    for (const text of ['P', 'PT', 'P1DT', 'P1M', 'P1Y', '36H', '1D', `PT${'9'.repeat(400)}H`, 'P2958466D']) expect(() => duration(text), text).toThrow(invalid('Invalid date'));
+  });
+
+  it('reads a number format in one pass, once for all cell formats that use it', () => {
+    const time = (ids: number[], codes: string[]): number => {
+      const formats = codes.map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${code}"/>`).join('');
+      const start = performance.now();
+      read('<row r="1"><c s="0"><v>1</v></c></row>', styles(ids, formats));
+      return performance.now() - start;
+    };
+    const long = (part: string): string => part.repeat(Math.floor(16_000 / part.length));
+    const ids = Array.from({ length: 300 }, (_, i) => 164 + i);
+    for (const part of ['s', 's.', '[', '[h', '[&lt;1', '&quot;', ';']) {
+      expect(time(ids, ids.map((id) => `${long(part)}${id}`)), part).toBeLessThan(4_000);
+    }
+    expect(time(new Array<number>(20_000).fill(164), [long('s')]), 'one format for all').toBeLessThan(4_000);
+  }, 60_000);
+
+  it('finds the date codes of a format among its other parts', () => {
+    const shown = (code: string, value = '1.5'): string => values(`<row r="1"><c s="0"><v>${value}</v></c></row>`,
+      styles([164], `<numFmt numFmtId="164" formatCode="${code}"/>`))[0]!;
+    const [date, clock, elapsed, plain] = ['1900-01-01T12:00:00Z', '12:00:00', '36:00:00', '1.5'];
+    for (const [code, value] of [
+      ['ss.00', clock], ['h:mm:ss.000', clock], ['[ss].00', elapsed], ['[h]:mm', elapsed], ['[H]&quot;0&quot;', elapsed], ['ss[Red].0', clock],
+      ['ss\\.0', plain], ['s0', plain], ['0.00', plain], ['mmm', date], ['[$-409]d', date], ['[Red]0', plain], ['General', plain], ['General&quot;d&quot;', plain],
+      ['0&quot;d', plain], ['0_d', plain], ['0*d', plain], ['0\\d', plain], ['[d', date], ['yyyy;0', date], ['0;yyyy', plain], ['[&lt;1]0;yyyy', date],
+      ['[&gt;1]yyyy;0', date], ['[&gt;=2]yyyy;0', plain], ['0;0;0;yyyy', plain], ['yyyy;@', date], ['yyyy&quot;;&quot;;0', date],
+    ] as const) expect(shown(code), code).toBe(value);
   });
 
   it('refuses a very long run of digits without trying every way to split it', () => {

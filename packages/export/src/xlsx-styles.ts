@@ -110,6 +110,7 @@ function parseFormatId(raw: string | undefined): number {
 export function parseCellStyles(rawXml: string, maxFormats: number): CellStyleInfo[] {
   const xml = sanitizeXml(rawXml, 'xl/styles.xml');
   const customFormats = new Map<number, string>();
+  const parsedFormats = new Map<number, NumberFormatSection[]>();
   let fmtCount = 0;
 
   const numFmtsInner = readTagInner(xml, 'numFmts');
@@ -150,9 +151,12 @@ export function parseCellStyles(rawXml: string, maxFormats: number): CellStyleIn
     const numFmtId = parseFormatId(attrs.numFmtId);
     const customFmt = customFormats.get(numFmtId);
     const resolvedFmt = customFmt ?? BUILTIN_NUM_FMTS.get(numFmtId);
-    const dateKind: CellStyleInfo['dateKind'] = customFmt !== undefined
-      ? parseNumberFormat(customFmt)
-      : classifyBuiltinDateFormat(numFmtId);
+    let dateKind: CellStyleInfo['dateKind'] = classifyBuiltinDateFormat(numFmtId);
+    if (customFmt !== undefined) {
+      const sections = parsedFormats.get(numFmtId) ?? parseNumberFormat(customFmt);
+      parsedFormats.set(numFmtId, sections);
+      dateKind = sections;
+    }
 
     let indent = 0;
     if (!el.selfClosing && el.bodyEnd > el.bodyStart) {

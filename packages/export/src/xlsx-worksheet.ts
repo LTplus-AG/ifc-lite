@@ -77,8 +77,8 @@ function firstTimeCheck(): (value: number) => boolean {
   };
 }
 
-/** A `<v>` or `<is>` in the body of a cell. */
-const CELL_VALUE = /<(?:[^\s<>/:]+:)?(?:v|is)[\s>]/;
+/** A formula, or a `<v>` or `<is>` with content, in the body of a cell. */
+const CELL_CONTENT = /<(?:[^\s<>/:]+:)?(?:f[\s/>]|(?:v|is)(?:\s[^>]*)?(?<!\/)>(?!\s*<\/))/;
 
 /** Merged range per covered cell; `parseMergeRanges` bounds how many there are. */
 function indexMergedCells(merges: readonly XlsxMergeRange[]): Map<number, XlsxMergeRange> {
@@ -223,7 +223,7 @@ export function parseWorksheet(
         const merge = merges.length > 0 ? mergeByCell.get(cellKey(rowNumber, colNumber)) : undefined;
         const isSlave = merge !== undefined && (rowNumber !== merge.startRow || colNumber !== merge.startCol);
         if (isSlave) {
-          if (!cellEl.selfClosing && CELL_VALUE.test(sheetDataInner.slice(cellEl.bodyStart, cellEl.bodyEnd))) {
+          if (!cellEl.selfClosing && CELL_CONTENT.test(sheetDataInner.slice(cellEl.bodyStart, cellEl.bodyEnd))) {
             if (coveredValues++ === 0) firstCovered = `row ${rowNumber}, column ${colNumber}`;
           }
           countEmpty(rowNumber);
@@ -286,7 +286,7 @@ export function parseWorksheet(
     if (!hasCells) countEmpty(rowNumber);
   });
   if (coveredValues > 0) {
-    warnings.push(`${coveredValues} cell(s) hidden behind merged cells hold a value that was left out, the first at ${firstCovered}`);
+    warnings.push(`${coveredValues} cell(s) hidden behind merged cells hold a value or a formula that was left out, the first at ${firstCovered}`);
   }
 
   if (mergeMode === 'repeat-master' && merges.length > 0) {

@@ -279,7 +279,7 @@ export function decodeXlsxCell(
         : { value: '', kind: 'empty', col: colNumber, indent };
     }
     const duration = parseIsoDuration(trimmed);
-    if (duration === undefined && !isIsoDateText(trimmed)) {
+    if (duration === undefined ? !isIsoDateText(trimmed) : !isExcelDateSerial(Math.abs(duration), date1904)) {
       throw new XlsxReadError(
         'INVALID_XLSX',
         `Invalid date cell value "${trimmed.slice(0, 40)}" at row ${rowNumber}, column ${colNumber}.`,

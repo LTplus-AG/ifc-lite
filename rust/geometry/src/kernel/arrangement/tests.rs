@@ -308,6 +308,25 @@ fn nary_union_keeps_a_gap_when_another_solid_is_farther_out() {
     }
 }
 
+/// #14476: beside a gap narrower than the band, the shorter step alone lands in a
+/// thin solid that the longer one passes. Both facing sides have to stay.
+#[test]
+fn nary_union_keeps_two_thin_solids_a_narrow_gap_apart() {
+    let (x, g) = (8192., 1. / 1024.);
+    let a = box_mesh([x - 4. * g, 0., 0.], [x, 1., 1.]);
+    let b = box_mesh([x + g, 0., 0.], [x + 5. * g, 1., 1.]);
+    // The arm brings the bounding boxes to overlap, so the pair is intersected.
+    let arm = box_mesh([x - 4. * g, 2., 0.], [x + 6. * g, 3., 1.]);
+    let with_arm: Vec<Tri> = a.iter().chain(&arm).copied().collect();
+    for (first, want) in [(&a, 8. * g), (&with_arm, 18. * g)] {
+        let (u, conforming) = super::union_all(&[first, &b]);
+        assert!(conforming);
+        let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+        assert_eq!(edge_audit(&u), (0, 0), "open and non-manifold edges, volume {volume}");
+        assert!((volume - want).abs() < 1e-9, "volume {volume}, not {want}");
+    }
+}
+
 #[test]
 fn boolean_manifest_is_pinned() {
     // The full-boolean topology fingerprint (cube[0,2]³ − cube[1,3]³),

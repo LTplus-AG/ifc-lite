@@ -84,15 +84,23 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
             ];
             let n = cross3(sub_f64(p1, p0), sub_f64(p2, p0));
             // on the union boundary iff the outer side, just past the face along
-            // +n, is outside ALL other meshes. The step is sized for each pair, so
-            // a third mesh far out doesn't widen it.
-            let on_boundary = (0..meshes.len())
-                .filter(|&m| m != k)
-                .all(|m| {
-                    let outer = offset_point(c, n, exts[k], &bands[k].with(&bands[m]));
-                    !ray_may_hit_aabb(outer, exts[m], aabbs[m])
-                        || !point_inside(outer, meshes[m], exts[m], aabbs[m])
-                });
+            // +n, is outside ALL other meshes. Far from the origin this step can
+            // cross a real gap into the next mesh. So that mesh also has to hold the
+            // point one near-coplanar band away, sized for the pair: a wider gap is
+            // real. The band alone won't do: it can end in a thin mesh that the
+            // step passes.
+            let step = exts[k] * (1.0 / 1_048_576.0);
+            let outer = offset_point(c, n, step);
+            let on_boundary = (0..meshes.len()).filter(|&m| m != k).all(|m| {
+                let holds = |p| {
+                    ray_may_hit_aabb(p, exts[m], aabbs[m]) && point_inside(p, meshes[m], exts[m], aabbs[m])
+                };
+                !holds(outer) || {
+                    let nn = dot3(n, n);
+                    let near = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();
+                    near < step && !holds(offset_point(c, n, near))
+                }
+            });
             let mut keep_this = on_boundary;
             if keep_this {
                 let key = rotate_min_first(tri);
@@ -147,16 +155,12 @@ fn ray_may_hit_aabb(p: [f64; 3], far_l: f64, (lo, hi): ([f64; 3], [f64; 3])) -> 
 }
 
 /// Step `step·n̂` off `c` along the unit-normalised `dir`. Deterministic FMA-free
-/// f64. The step is the same fraction of the extent as in [`solid_side`]'s probe,
-/// but stays within the near-coplanar band: a wider gap is a real one, and far
-/// from the origin the fraction alone would step across it.
-fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64, band: &NearBand) -> [f64; 3] {
-    let nn = dot3(dir, dir);
-    let len = nn.sqrt();
+/// f64 (mirrors [`solid_side`]'s probe).
+fn offset_point(c: [f64; 3], dir: [f64; 3], step: f64) -> [f64; 3] {
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     if len == 0.0 {
         return c;
     }
-    let step = (far_l * (1.0 / 1_048_576.0)).min(band.scaled_band2(dir, nn).sqrt() / len);
     [
         c[0] + dir[0] / len * step,
         c[1] + dir[1] / len * step,

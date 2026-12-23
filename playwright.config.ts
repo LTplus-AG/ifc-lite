@@ -131,7 +131,9 @@ export default withMergify(defineConfig({
         // diagnosed blind from the store snapshot alone, four reruns in a row
         // on 2026-09-21; the trace is what shows what the page looked like.
         // Retained only on failure, so a green run costs nothing extra.
-        trace: 'retain-on-failure',
+        // macOS: no screenshots inside the trace. With software WebGPU they keep
+        // Chrome from answering requestAdapter() during a load (#14654).
+        trace: process.platform === 'darwin' ? { mode: 'retain-on-failure', screenshots: false } : 'retain-on-failure',
         screenshot: 'only-on-failure',
         // Real Chrome, not Playwright's headless shell — the shell's
         // WebGPU device is broken under software rendering (createBuffer

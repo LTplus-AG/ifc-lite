@@ -18,6 +18,7 @@ import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
+import { noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
   clearDirectSnapshotOwner,
@@ -115,7 +116,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let retainedRead: RetainedOpfsRead | null = null;
 
   const cleanupOnMiss = async (purge: boolean) => {
-    if (committedAdoption) clearDirectSnapshotOwner({ modelId, adoption: committedAdoption });
+    if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId); }
     if (typeToken) clearSnapshotTypeIndex(typeToken);
     if (purge && matchedEntry) await deleteOpfsSnapshotEntry(matchedEntry.key, matchedEntry.dirName);
   };

@@ -15,7 +15,7 @@ import { decodeInstancedShard, type CoordinateInfo, type DecodedInstancedShard, 
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
-import { noteInstancedShardModel } from '../store/instancedShardModels.js';
+import { noteInstancedShardModel, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyCurrent, instancedShardSupplyToken, unattestInstancedShards } from '../store/instancedShardQueue.js';
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
@@ -161,6 +161,7 @@ export function commitOpfsSceneSnapshot(
     if (!committed) {
       if (decodedShards.length) {
         scene.removeInstancedTemplatesForModel(0);
+        noteInstancedShardsWithdrawn(modelId);
         if (shardsUploaded) unattestInstancedShards(modelId);
       }
       scene.abandonSceneSnapshot(adoption);

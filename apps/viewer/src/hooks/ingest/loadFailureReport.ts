@@ -16,7 +16,7 @@ import { showLoadError as reportLoadError } from '@/lib/analytics';
 import { classifyLoadError } from '@/lib/load-errors';
 import { formatLoadError } from '@/lib/load-error-message';
 import { isStaleDeploymentLoadFailure } from '@/lib/reload-resume';
-import { instancedShardRevision } from '@/store/instancedShardModels';
+import { instancedShardRevision, instancedShardsSince } from '@/store/instancedShardModels';
 
 /**
  * Show `message` as this load's failure; `retry` defaults to re-running this
@@ -77,6 +77,7 @@ export async function settleKernelRefusal(
  *
  * Call as the load starts: shards are counted from then, since a model id can
  * be reused and the shard registry remembers every id that ever had shards.
+ * Those of a stored scene that was withdrawn do not count.
  */
 export function failedPlaceholderDiscard(modelId: string): (file: File | undefined, placeholderFile?: File) => void {
   const shardsAtStart = instancedShardRevision(modelId);
@@ -85,7 +86,7 @@ export function failedPlaceholderDiscard(modelId: string): (file: File | undefin
     const model = state.models.get(modelId);
     const ownsRow = model !== undefined && (placeholderFile !== file ? model.sourceFile === placeholderFile : (model.sourceFile ?? file) === file);
     if (!file || !ownsRow || model.loadState !== 'error') return;
-    if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
+    if (model.geometryResult || model.ifcDataStore || instancedShardsSince(modelId, shardsAtStart)) return;
     if (model.loadError === 'cancelled' || (model.sourceFile && isStaleDeploymentLoadFailure(file))) return; // reload-resume reopens only a model with its own file
     state.removeModel(modelId);
   };

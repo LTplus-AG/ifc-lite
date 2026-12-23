@@ -17,12 +17,21 @@
 
 const models = new Set<string>();
 const revisions = new Map<string, number>();
+const withdrawn = new Map<string, number>();
 let sinceReset = false;
 
 export function noteInstancedShardModel(modelId: string): void {
   models.add(modelId);
   sinceReset = true;
   revisions.set(modelId, (revisions.get(modelId) ?? 0) + 1);
+}
+
+/** Everything noted for the model so far is off the scene again: the stored scene that drew it was withdrawn. */
+export function noteInstancedShardsWithdrawn(modelId: string): void { withdrawn.set(modelId, instancedShardRevision(modelId)); }
+
+/** Whether the model handed over shards after `revision`, other than those of a stored scene that was withdrawn. */
+export function instancedShardsSince(modelId: string, revision: number): boolean {
+  return instancedShardRevision(modelId) > Math.max(revision, withdrawn.get(modelId) ?? 0);
 }
 
 /** Every model that has handed shards to the renderer so far. */

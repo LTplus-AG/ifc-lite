@@ -162,7 +162,7 @@ async function finalizeAfterClick(page: Page): Promise<void> {
       return result;
     };
     g.__e2e_finalize_after_click__ = () => {
-      releaseOnCopies('after the read-back');
+      releaseOnCopies('by the test');
       return released ? 'finalize released'
         : found > 0 ? `finalize never released, although the click left ${found} bytes of mesh copies`
           : `the click left no mesh copies (${readBacks} GPU read-backs, selected ${selected()})`;
@@ -176,8 +176,9 @@ async function finalizeAfterClick(page: Page): Promise<void> {
 }
 
 /**
- * Open a cold file only once the viewport can stream. The viewer keeps no scene of a load that ends before its renderer
- * has started (`not-armed`, `not-streamed`); that is a separate matter from what these tests check (#14598).
+ * Open a file only once the renderer has started; a slow start is a separate matter from what these tests check. The
+ * viewer keeps no scene of a cold load that ends before it (`not-armed`, `not-streamed`, #14598), and a reopen waits
+ * three seconds for it, then loads the file from scratch.
  */
 async function waitForRenderer(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__ === 'function', null, { timeout: LOAD_TIMEOUT_MS });
@@ -269,6 +270,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       // 2. Online warm reopen from OPFS (zero WASM parse)
       const warmPage = await context.newPage();
       await warmPage.goto('/?perfTrace=1');
+      await waitForRenderer(warmPage);
       await openAndWaitComplete(warmPage, tempIfc);
       const warmPick = await pickOnCanvas(warmPage, coldPick.fraction);
       const warmDigest = await readDigest(warmPage, FZK_PROPERTY_ENTITY);
@@ -298,6 +300,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
       await context.setOffline(true);
       await warmPage.reload({ waitUntil: 'domcontentloaded' });
       expect(await warmPage.evaluate(() => window.crossOriginIsolated)).toBe(true);
+      await waitForRenderer(warmPage);
       await openAndWaitComplete(warmPage, tempIfc);
       const offlinePick = await pickOnCanvas(warmPage, coldPick.fraction);
       const offlineDigest = await readDigest(warmPage, FZK_PROPERTY_ENTITY);
@@ -359,6 +362,7 @@ test.describe('OPFS instant reopen and offline app shell', () => {
 
     const warmPage = await context.newPage();
     await warmPage.goto('/?perfTrace=1');
+    await waitForRenderer(warmPage);
     await openAndWaitComplete(warmPage, fixturePath, { hideSymbolic: true });
     const warmPick = await pickOnCanvas(warmPage, coldPick.fraction);
     const warmDigest = await readDigest(warmPage);

@@ -77,7 +77,7 @@ export function createViewportCameraCallbacks(
     wakeSceneProjectors();
   };
 
-  const streamed = createStreamedFraming(camera);
+  const streamed = createStreamedFraming(camera, () => rendererRef.current === renderer);
 
   const applyViewpoint = (viewpoint: CameraViewpoint, animate = true, durationMs = 300) => {
     applyViewpointToCamera(camera, viewpoint, animate, durationMs);

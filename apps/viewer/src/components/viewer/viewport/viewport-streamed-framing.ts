@@ -11,13 +11,15 @@ import type { BoundingBox3D } from '../../../utils/viewportUtils.js';
 
 /** A box that takes longer than this gets a notice that it is being looked for. */
 const NOTICE_AFTER_MS = 1000;
-const WATCH_EVERY_MS = 50;
+/** About a frame: a move already running ends in one frame, and the pose it ends in is the one to compare with. */
+const WATCH_EVERY_MS = 16;
 
 type Point = { x: number; y: number; z: number };
 export interface FramedCamera {
   getPosition(): Point;
   getTarget(): Point;
   getUp(): Point;
+  getFOV(): number;
   getOrthoSize(): number;
   getProjectionMode(): string;
   isTweening(): boolean;
@@ -25,7 +27,7 @@ export interface FramedCamera {
 
 /** The pose alone. The aspect ratio is left out: opening a panel is not a move. */
 const poseOf = (camera: FramedCamera): string => JSON.stringify([
-  camera.getPosition(), camera.getTarget(), camera.getUp(), camera.getOrthoSize(), camera.getProjectionMode(),
+  camera.getPosition(), camera.getTarget(), camera.getUp(), camera.getFOV(), camera.getOrthoSize(), camera.getProjectionMode(),
 ]);
 
 /**
@@ -64,7 +66,7 @@ type Frame = (box: BoundingBox3D) => boolean | Promise<boolean>;
  * tile is not loaded. A request ends without a word when a newer one, a move of
  * the camera, another selection or the end of the model or its 3D view overtakes it.
  */
-export function createStreamedFraming(camera: FramedCamera) {
+export function createStreamedFraming(camera: FramedCamera, isViewOpen: () => boolean) {
   let pending: AbortController | null = null;
 
   const locate = async (
@@ -83,15 +85,21 @@ export function createStreamedFraming(camera: FramedCamera) {
     const { signal } = request;
     const moved = watchMoves(camera);
     const overtaken = () => {
-      if (!signal.aborted && (moved() || !isWanted() || store.productBounds !== source)) request.abort();
+      if (!signal.aborted && (!isViewOpen() || moved() || !isWanted() || store.productBounds !== source)) request.abort();
       return signal.aborted;
     };
     const watch = setInterval(overtaken, WATCH_EVERY_MS);
     const notice = setTimeout(() => {
       if (!overtaken()) toast.info(resolve('unboundedStreaming.frame.locating'));
     }, NOTICE_AFTER_MS);
+    // Both end with the measuring: at once when the request does, and before the flight to the box.
+    const stop = () => {
+      clearInterval(watch);
+      clearTimeout(notice);
+    };
+    signal.addEventListener('abort', stop, { once: true });
     try {
-      const { box, unread } = await source(expressIds, signal);
+      const { box, unread } = await source(expressIds, signal).finally(stop);
       if (overtaken()) return false;
       if (!box) {
         if (unread) toast.error(resolve('unboundedStreaming.frame.failed'));
@@ -106,9 +114,6 @@ export function createStreamedFraming(camera: FramedCamera) {
       console.error('[Viewport] Could not find the bounds of streamed elements:', error);
       toast.error(resolve('unboundedStreaming.frame.failed'));
       return false;
-    } finally {
-      clearInterval(watch);
-      clearTimeout(notice);
     }
   };
 

@@ -32,25 +32,11 @@ function union(a: ProductBounds | null, b: ProductBounds | null): ProductBounds 
   };
 }
 
-const add = (a: MeasuredBounds, b: MeasuredBounds): MeasuredBounds => ({ box: union(a.box, b.box), unread: a.unread + b.unread });
-
 /** Offer the bounds of elements on `store` for as long as `session` lives. */
 export function bindProductBounds(
   store: Pick<UnboundedDataStore, 'productBounds'>, demand: Pick<TileDemand, 'meshProductBounds'>,
   originYup: readonly [number, number, number], session: AbortSignal,
 ): void {
-  /** Elements too large to mesh together are tried in halves. One too large alone counts as unread. */
-  async function mesh(products: Uint32Array, signal: AbortSignal): Promise<MeasuredBounds> {
-    signal.throwIfAborted();
-    try {
-      return await demand.meshProductBounds(products, originYup, signal);
-    } catch (error) {
-      if (signal.aborted || !isPermanentTileBudgetError(error)) throw error;
-      if (products.length === 1) return { box: null, unread: 1 };
-      const half = products.length >>> 1;
-      return add(await mesh(products.slice(0, half), signal), await mesh(products.slice(half), signal));
-    }
-  }
   // The demand queues one bounds job at a time, so a request waits for the one it replaces.
   let last: Promise<unknown> = Promise.resolve();
   const source: ProductBoundsSource = (ids, signal) => {
@@ -60,13 +46,30 @@ export function bindProductBounds(
       const unique = [...new Set(ids)];
       const products = pickProducts(unique);
       let found: MeasuredBounds = { box: null, unread: unique.length - products.length };
-      for (let start = 0; start < products.length; start += CHUNK) {
+      const parts: Uint32Array[] = [];
+      for (let start = 0; start < products.length; start += CHUNK) parts.push(products.slice(start, start + CHUNK));
+      let left = products.length;
+      for (let part = parts.shift(); part; part = parts.shift()) {
+        let measured: MeasuredBounds;
         try {
-          found = add(found, await mesh(products.slice(start, start + CHUNK), either));
+          measured = await demand.meshProductBounds(part, originYup, either);
         } catch (error) {
-          if (signal.aborted || session.aborted || !deadline.aborted || !found.box) throw error;
-          return { ...found, unread: found.unread + products.length - start };
+          if (signal.aborted || session.aborted) throw error;
+          if (deadline.aborted) {
+            if (!found.box) throw error;
+            return { ...found, unread: found.unread + left };
+          }
+          if (!isPermanentTileBudgetError(error)) throw error;
+          if (part.length > 1) {
+            // Too large to mesh together: try the halves. One too large alone counts as unread.
+            const half = part.length >>> 1;
+            parts.unshift(part.slice(0, half), part.slice(half));
+            continue;
+          }
+          measured = { box: null, unread: 1 };
         }
+        found = { box: union(found.box, measured.box), unread: found.unread + measured.unread };
+        left -= part.length;
       }
       return found;
     });

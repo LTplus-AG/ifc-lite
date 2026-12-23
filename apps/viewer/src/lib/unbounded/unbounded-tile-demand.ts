@@ -148,12 +148,10 @@ export class TileDemand {
     return this.queueProbe(task, signal, result => {
       const payload = decodeTilePayload(result.buffer);
       if (!payload) throw new Error('Invalid IFC mesh response for product bounds');
-      const unread = result.missingProducts.length + result.failedProducts.length;
-      if (payload.flatTriangles || payload.instanceCount) {
-        return { box: { min: payload.boundsMin, max: payload.boundsMax }, unread };
-      }
-      // Without the records they refer to, elements can look as if they had no geometry.
-      return { box: null, unread: result.missingDependencies ? productIds.length : unread };
+      // With a reference to a record the file does not have, any of them can lack a part or all of its geometry.
+      const unread = result.missingDependencies ? productIds.length : result.missingProducts.length + result.failedProducts.length;
+      const hasGeometry = payload.flatTriangles > 0 || payload.instanceCount > 0;
+      return { box: hasGeometry ? { min: payload.boundsMin, max: payload.boundsMax } : null, unread };
     });
   }
 

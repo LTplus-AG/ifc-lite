@@ -20,6 +20,9 @@ import { createViewportCameraCallbacks, type ViewportCameraCallbacksContext } fr
 const UNSET = { min: { x: -100, y: -100, z: -100 }, max: { x: 100, y: 100, z: 100 } };
 type TileBox = { min: [number, number, number]; max: [number, number, number] };
 
+/** Views of the current test. A camera flight left running would keep the process alive after a failed test. */
+const views: (() => number[])[] = [];
+
 function setup(tileBox: TileBox | null, selected: { id: number | null; ids: Set<number> } = { id: null, ids: new Set() }) {
   const camera = new Camera(), canvas = document.createElement('canvas');
   const scene = {
@@ -33,8 +36,9 @@ function setup(tileBox: TileBox | null, selected: { id: number | null; ids: Set<
     getExternalTileLayer: () => (box.current ? { getBounds: () => box.current } : null),
   } as unknown as Renderer;
   const ref = <T>(current: T) => ({ current });
+  const rendererRef: { current: Renderer | null } = { current: renderer };
   const callbacks = createViewportCameraCallbacks({
-    canvas, renderer, canvasRef: ref(canvas), rendererRef: ref(renderer), geometryRef: ref([]), geometryBoundsRef: ref(UNSET),
+    canvas, renderer, canvasRef: ref(canvas), rendererRef, geometryRef: ref([]), geometryBoundsRef: ref(UNSET),
     typeHiddenRef: ref(undefined), hiddenEntitiesRef: ref(new Set()), isolatedEntitiesRef: ref(null), ifcDataStoreRef: ref(null),
     coordinateInfoRef: ref(undefined), selectedEntityIdRef: { get current() { return selected.id; } }, selectedEntityIdsRef: { get current() { return selected.ids; } },
     clashHighlightColorsRef: ref(null), authoringOverlay: {}, updateCameraRotationRealtime() {}, calculateScale() {},
@@ -49,7 +53,10 @@ function setup(tileBox: TileBox | null, selected: { id: number | null; ids: Set<
     const { x, y, z } = camera.getTarget();
     return [x, y, z].map(Math.round);
   };
-  return { callbacks, camera, box, settledTarget };
+  views.push(settledTarget);
+  /** What the 3D view does with its renderer when it closes. */
+  const close = () => { rendererRef.current = null; };
+  return { callbacks, camera, box, settledTarget, close };
 }
 
 beforeEach(() => {
@@ -59,7 +66,10 @@ beforeEach(() => {
     schemaVersion: 'IFC4', loadedAt: 0, fileSize: 1, idOffset: 0, maxExpressId: 0xffffffff, isUnboundedStreaming: true,
   });
 });
-afterEach(() => { useViewerStore.getState().clearAllModels(); });
+afterEach(() => {
+  for (const settle of views.splice(0)) settle();
+  useViewerStore.getState().clearAllModels();
+});
 
 const CITY: TileBox = { min: [2000, 0, 4000], max: [8000, 300, 6000] };
 const actions: [string, (c: ReturnType<typeof setup>['callbacks']) => void][] = [
@@ -93,26 +103,26 @@ it('without a streamed model Home keeps the box of the loaded geometry', () => {
   assert.deepEqual(view.settledTarget().map(Math.abs), [0, 0, 0]);
 });
 
-/** Express ID -> where the element is. Element 30 has no geometry, 31 cannot be read, 32 is over the mesh budget. No tile is loaded. */
+/** Express ID -> where the element is. Element 30 has no geometry, 31 cannot be read, 32 is over the mesh budget, 33 refers to a record the file does not have. No tile is loaded. */
 const ELEMENTS = new Map<number, TileBox>([
   [448, { min: [100, 0, 40], max: [104, 4, 60] }],
   [900, { min: [300, 0, 40], max: [304, 4, 60] }],
 ]);
 
 /** A streamed model behind the real store, tile binding and demand. Only the mesher worker and the GPU layer are stand-ins. */
-function streamedModel(selected: { id: number | null; ids: Set<number> }, options: { indexed?: boolean; mesh?: () => Promise<void> } = {}) {
+function streamedModel(selected: { id: number | null; ids: Set<number> }, options: { indexed?: boolean; mesh?: (ids: number[]) => Promise<void> } = {}) {
   const view = setup(CITY, selected);
   const meshed: number[][] = [];
   const meshers = {
     async mesh({ tileId, productIds }: { tileId: number; productIds: Uint32Array }, signal: AbortSignal) {
       meshed.push([...productIds]);
-      await Promise.race([options.mesh?.(), new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
+      await Promise.race([options.mesh?.([...productIds]), new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
       if (productIds.includes(32)) throw new RangeError('IFC tile mesh budget exceeded');
       const found = [...productIds].flatMap(id => ELEMENTS.get(id) ?? []);
       const axis = (pick: 'min' | 'max', i: number) => Math[pick](...found.map(box => box[pick][i]!));
       const corner = (pick: 'min' | 'max'): [number, number, number] => found.length ? [axis(pick, 0), axis(pick, 1), axis(pick, 2)] : [0, 0, 0];
       return {
-        missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: productIds.filter(id => id === 31),
+        missingDependencies: productIds.includes(33) ? 1 : 0, missingProducts: new Uint32Array(), failedProducts: productIds.filter(id => id === 31),
         buffer: encodeTilePayload({
           tileId, originYup: [0, 0, 0], boundsMin: corner('min'), boundsMax: corner('max'),
           productIds, productColors: new Uint32Array(productIds.length), opaquePages: [], transparentPages: [],
@@ -180,6 +190,7 @@ for (const [name, selected, options, message] of [
   ['a file that is still being indexed', 448, { indexed: false }, /indexed/],
   ['an element that cannot be read', 31, {}, /Could not find/],
   ['an element over the mesh budget', 32, {}, /Could not find/],
+  ['an element with a missing record', 33, {}, /Could not find/],
   ['a mesher that fails', 448, { mesh: async () => { throw new Error('mesher failed'); } }, /Could not find/],
 ] as const) {
   it(`Frame says why the camera stays for ${name} (#14750)`, async () => {
@@ -229,7 +240,7 @@ const waitingMesh = () => {
   const held = { release: () => {} };
   return { held, mesh: () => new Promise<void>(resolve => { held.release = resolve; }) };
 };
-const poseOf = (camera: Camera) => [camera.getPosition(), camera.getTarget()];
+const poseOf = (camera: Camera) => [camera.getPosition(), camera.getTarget(), camera.getFOV()];
 
 const moves: [string, (view: ReturnType<typeof setup>) => void][] = [
   ['an orbit', ({ camera }) => camera.orbit(40, 10)],
@@ -238,6 +249,7 @@ const moves: [string, (view: ReturnType<typeof setup>) => void][] = [
   ['a step in walk mode', ({ camera }) => { const { x, y, z } = camera.getPosition(); camera.setPosition(x + 1, y, z); }],
   ['the toolbar zoom', ({ callbacks }) => callbacks.zoomIn?.()],
   ['a set rotation', ({ callbacks }) => callbacks.setCameraRotation?.({ azimuth: 10, elevation: 20 })],
+  ['a change of the field of view alone', ({ camera }) => camera.setFOV(camera.getFOV() / 2)],
   ['a rotation', ({ callbacks }) => callbacks.rotateLeft?.()],
   ['a clash region', ({ callbacks }) => callbacks.frameClashRegion?.({ x: 0, y: 0, z: 0 }, { x: 9, y: 9, z: 9 })],
 ];
@@ -291,6 +303,7 @@ const many = (first: number[]) => [...first, ...Array.from({ length: 1100 }, (_,
 for (const [name, ids, message] of [
   ['one of them cannot be read', [448, 31], /outside the view/],
   ['one of them is over the mesh budget', [448, 32], /outside the view/],
+  ['one of them lacks a record', [448, 33], /outside the view/],
   ['there are too many to measure all', many([448]), /outside the view/],
   ['there are too many to rule out geometry', many([]), /Could not find/],
 ] as const) {
@@ -336,4 +349,73 @@ it('a Frame that never gets an answer ends at its deadline and frees the reader 
   view.callbacks.frameEntities?.([900]);
   await settle();
   assert.deepEqual(view.settledTarget(), [302, 2, 50]);
+});
+
+it('a pan just after Home has ended wins over a Frame that is still being read (#14750)', async () => {
+  mock.timers.enable({ apis: ['setInterval'] });
+  const { held, mesh } = waitingMesh();
+  const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
+  view.callbacks.home?.();
+  view.callbacks.frameSelection?.();
+  await settle();
+  mock.timers.tick(50);
+  view.settledTarget();
+  mock.timers.tick(20);
+  view.camera.pan(30, 0);
+  const panned = poseOf(view.camera);
+  held.release();
+  await settle();
+  view.settledTarget();
+  mock.timers.reset();
+  assert.deepEqual(poseOf(view.camera), panned);
+});
+
+it('what was measured before the deadline counts, also within a part that had to be halved (#14750)', async () => {
+  const shown = toasts(), deadlines: AbortController[] = [];
+  mock.method(AbortSignal, 'timeout', () => { const timer = new AbortController(); deadlines.push(timer); return timer.signal; });
+  const view = streamedModel({ id: null, ids: new Set() }, { mesh: async (ids) => {
+    if (ids.length > 1) throw new RangeError('IFC tile mesh budget exceeded');
+    if (ids[0] === 900) await new Promise<void>(() => {});
+  } });
+  view.callbacks.frameEntities?.([448, 900]);
+  await settle();
+  assert.deepEqual(view.meshed, [[448, 900], [448], [900]]);
+  deadlines[0]!.abort(new DOMException('timed out', 'TimeoutError'));
+  await settle();
+  assert.deepEqual(view.settledTarget(), [102, 2, 50]);
+  assert.equal(shown.length, 1);
+  assert.match(shown[0]!, /outside the view/);
+});
+
+/** How many intervals started since this call are still running. */
+function countIntervals(): () => number {
+  const running = new Set<unknown>(), start = globalThis.setInterval, stop = globalThis.clearInterval;
+  mock.method(globalThis, 'setInterval', (...args: Parameters<typeof start>) => { const id = start(...args); running.add(id); return id; });
+  mock.method(globalThis, 'clearInterval', (id: Parameters<typeof stop>[0]) => { running.delete(id); stop(id); });
+  return () => running.size;
+}
+
+it('the camera is watched only while an element is being measured, not during the flight to it (#14750)', async () => {
+  const running = countIntervals(), { held, mesh } = waitingMesh();
+  const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
+  view.callbacks.frameSelection?.();
+  await settle();
+  assert.equal(running(), 1);
+  held.release();
+  await settle();
+  assert.equal(view.camera.isTweening(), true, 'the flight is still running');
+  assert.equal(running(), 0);
+});
+
+it('closing the 3D view ends a Frame that is still being read, without a message (#14750)', async () => {
+  const shown = toasts(), running = countIntervals(), { mesh } = waitingMesh();
+  const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
+  view.callbacks.frameSelection?.();
+  await settle();
+  assert.equal(running(), 1);
+  view.close();
+  await wait(100);
+  assert.equal(running(), 0);
+  await wait(1000);
+  assert.deepEqual(shown, []);
 });

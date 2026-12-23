@@ -6,6 +6,7 @@ import { solarReviewDe } from './de/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionDe } from './de/param-definition';
 import { siteLayersDe } from './de/site-layers';
+import { noticesDe } from './de/notices';
 import { productEditorDe } from './de/product-editor';
 import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
@@ -115,4 +116,5 @@ export default {
   ...pack43De,
   ...paramDefinitionDe,
   ...siteLayersDe,
+  ...noticesDe,
 } satisfies Catalogue;

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useSyncExternalStore } from 'react';
 import type { BCFViewpoint } from '@ifc-lite/bcf';
 import { toast } from '@/components/ui/toast';
@@ -83,7 +84,7 @@ export function useSectionViewpointCapture(createViewpoint: CreateViewpoint): {
     try {
       const snapshot = captureActiveDrawingSnapshot();
       if (!snapshot) {
-        toast.info('Open a generated 2D section before capturing it.');
+        toast.info(translate('notices.bcf.openSectionFirst'));
         return;
       }
       const viewpoint = await createViewpoint({
@@ -98,14 +99,14 @@ export function useSectionViewpointCapture(createViewpoint: CreateViewpoint): {
         includeHidden: true,
       });
       if (!viewpoint) {
-        toast.error('The 2D section viewpoint could not be created.');
+        toast.error(translate('notices.bcf.sectionViewpointFailed'));
         return;
       }
       addViewpoint(activeTopicId, viewpoint);
-      toast.success('2D section added to the topic.');
+      toast.success(translate('notices.bcf.sectionAdded'));
     } catch (error) {
       console.error('[BCFPanel] Failed to capture the 2D section:', error);
-      toast.error('The 2D section could not be captured.');
+      toast.error(translate('notices.bcf.sectionFailed'));
     }
   }, [activeTopicId, addViewpoint, createViewpoint, drawing]);
 

@@ -2378,5 +2378,9 @@
   "siteContext.world3d.osm": {
     "value": "OSM 3D",
     "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
+  },
+  "properties.address.description": {
+    "value": "Description",
+    "reason": "The French word for this address part is spelled the same as in English."
   }
 }

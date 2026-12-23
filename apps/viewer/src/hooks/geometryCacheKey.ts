@@ -76,7 +76,7 @@ export function buildGeometryCacheKey(
 
 /**
  * Options discriminator for OPFS Tier-A/Tier-B cache lookups; bumps with format or geometry output revisions.
- * `y1` counts the 2D symbols: snapshots are the one persisted entry that holds them. Raise it when the symbols of a
+ * `y2` counts the 2D symbols: snapshots are the one persisted entry that holds them. Raise it when the symbols of a
  * file change and its geometry does not.
  */
 export function buildOpfsOptionsKey(opts: {
@@ -85,5 +85,5 @@ export function buildOpfsOptionsKey(opts: {
   tessellationTier: string | undefined;
   compact: boolean;
 }): string {
-  return `v${OPFS_SNAPSHOT_FORMAT_VERSION}|f${FORMAT_VERSION}|g${GEOMETRY_OUTPUT_REVISION}|m${opts.mergeLayers ? 1 : 0}|s${opts.skipSmallCuts ? 1 : 0}|t${opts.tessellationTier ?? 'medium'}|c${opts.compact ? COMPACT_RECORDS_REVISION : 0}|y1`;
+  return `v${OPFS_SNAPSHOT_FORMAT_VERSION}|f${FORMAT_VERSION}|g${GEOMETRY_OUTPUT_REVISION}|m${opts.mergeLayers ? 1 : 0}|s${opts.skipSmallCuts ? 1 : 0}|t${opts.tessellationTier ?? 'medium'}|c${opts.compact ? COMPACT_RECORDS_REVISION : 0}|y2`;
 }

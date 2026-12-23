@@ -325,5 +325,13 @@ export const pack46It = {
   "viewerShell.dialog.promptTitle": "Inserisci un valore",
   "viewerShell.dialog.confirm": "Conferma",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "I file overlay IFCX non possono essere aggiunti ai modelli IFC4. Carica i file IFCX separatamente.",
+  "viewerShell.file.ifcxAddedAsModel": "Un altro modello era in fase di apertura. Il file IFCX viene quindi aggiunto come modello a sé, non come layer. I modelli aperti restano invariati.",
+  "viewerShell.file.ifcxLayerDiscardDescription": {
+    one: "Il modello aperto ha {count} modifica non esportata. Aggiungendo «{name}» come layer il modello viene ricaricato e la modifica viene scartata. Per conservarla, annulla ed esportala prima.",
+    other: "Il modello aperto ha {count} modifiche non esportate. Aggiungendo «{name}» come layer il modello viene ricaricato e le modifiche vengono scartate. Per conservarle, annulla ed esportale prima.",
+    many: "Il modello aperto ha {count} modifiche non esportate. Aggiungendo «{name}» come layer il modello viene ricaricato e le modifiche vengono scartate. Per conservarle, annulla ed esportale prima.",
+  },
+  "viewerShell.file.ifcxLayerDiscardConfirm": "Aggiungi e scarta modifiche",
+  "viewerShell.file.ifcxLayerEditedMeanwhile": "Il modello aperto è stato modificato durante l’aggiunta di «{name}», quindi il file non è stato aggiunto. Esporta le modifiche, poi aggiungilo di nuovo.",
   "viewerShell.toast.dismiss": "Chiudi la notifica",
 } satisfies Catalogue;

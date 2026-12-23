@@ -141,6 +141,19 @@ test('an edit while the lazy loader is pending prevents dispatch after it become
   assert.equal(dispatched, 1, 'an unchanged anchor dispatches once when the loader is ready');
 });
 
+test('a store update that says nothing about the site does not cancel a load that was just asked for', async () => {
+  seed(swissModel('m', 1, 'LN02'));
+  const captured = await resolveSiteContextAnchor('m');
+  assert.ok(captured.ok);
+  let dispatched = 0;
+  const pending = runForCurrentSiteContextAnchor('m', captured, Promise.resolve(async () => { dispatched++; }));
+  // Lands while the click is still being checked, as a finished spatial index does.
+  await Promise.resolve();
+  useViewerStore.getState().updateModel('m', { collapsed: true });
+  await pending;
+  assert.equal(dispatched, 1);
+});
+
 
 function rectangle(): FederatedModel {
   const model = swissModel('m', 1, 'LN02');

@@ -615,14 +615,17 @@ async fn streaming_zero_batch_sizes_still_complete() {
 /// (#4665). v3: keeps the site translation and rotation the server's meshes
 /// dropped (#4706). v4: fills without their authored `style` (#12726). v5: no
 /// grid axes on indexed curves (#14117). v6: raised with the other keys (#14534).
-pub(crate) const RETIRED_SYMBOLIC: [&str; 6] = [
+/// v7: raised with the other keys (viewer output revision 9).
+pub(crate) const RETIRED_SYMBOLIC: [&str; 7] = [
     "-symbolic-v1", "-symbolic-v2", "-symbolic-v3", "-symbolic-v4", "-symbolic-v5", "-symbolic-v6",
+    "-symbolic-v7",
 ];
 
 /// Every retired suffix of `json_response_cache_key`, whose comment says why
 /// each one was retired. v1 was never written: the first entries had no suffix.
-pub(crate) const RETIRED_JSON: [&str; 9] = [
+pub(crate) const RETIRED_JSON: [&str; 10] = [
     "-json-v2", "-json-v3", "-json-v4", "-json-v5", "-json-v6", "-json-v7", "-json-v8", "-json-v9", "-json-v10",
+    "-json-v11",
 ];
 
 /// A raise that forgets the lists above fails here: the current version is the

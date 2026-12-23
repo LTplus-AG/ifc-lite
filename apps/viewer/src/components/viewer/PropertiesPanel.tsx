@@ -37,6 +37,7 @@ import { MultiEntityPanel } from './properties/MultiEntityPanel';
 import { useEntitySpatialAndCoords } from './properties/useEntitySpatialAndCoords';
 import { PropertiesEmptyOrModelView, PropertiesOverviewSections } from './properties/PropertiesOverviewSections';
 import { useSelectedEntityData } from './properties/useSelectedEntityData';
+import { filterPostalAddress, isAddressReference } from './properties/postalAddress';
 import { PropertiesTabsContent } from './properties/PropertiesTabsContent';
 
 export function PropertiesPanel() {
@@ -229,7 +230,8 @@ export function PropertiesPanel() {
   const renderedGeoref = georef;
   const renderedTypeProperties = typeProperties;
   const findQuery = find.trim();
-  const foundAttributes = attributes.filter((attr) => matchesPropertySearch(attr.name, findQuery) || matchesPropertySearch(attr.value, findQuery));
+  const foundAttributes = attributes.filter((attr) => !isAddressReference(attr) && (matchesPropertySearch(attr.name, findQuery) || matchesPropertySearch(attr.value, findQuery)));
+  const foundAddress = filterPostalAddress(data.postalAddress, findQuery, t);
   const foundStructure = spatialContainment?.filter((item) => matchesPropertySearch(item.label, findQuery) || matchesPropertySearch(item.value, findQuery));
   const foundZones = zoneMembership?.filter((item) => matchesPropertySearch(item.label, findQuery) || matchesPropertySearch(item.value, findQuery));
   const foundOccurrence = filterPropertySets(occurrenceProperties, findQuery, projectUnits, unitDisplayOverrides, quantityUnitContext.status !== 'unavailable', locale);
@@ -245,7 +247,7 @@ export function PropertiesPanel() {
   const visibleClassificationCount = findQuery ? foundAssociations.classifications.length : classifications.length;
   const visibleMaterialCount = findQuery ? foundAssociations.materials.length : materialInfos.length;
   const visibleDocumentCount = findQuery ? foundAssociations.documents.length : documents.length;
-  const hasPropertyHits = foundAttributes.length + (foundStructure?.length ?? 0) + (foundZones?.length ?? 0)
+  const hasPropertyHits = foundAttributes.length + foundAddress.length + (foundStructure?.length ?? 0) + (foundZones?.length ?? 0)
     + foundOccurrence.length + foundInherited.length + foundMaterialProperties.length > 0 || hasAssociationHits;
   // Switch tabs when the only search hits live on the other Properties tab.
   useEffect(() => {
@@ -364,6 +366,7 @@ export function PropertiesPanel() {
         selectedEntity={selectedEntity}
         selectedEntityId={selectedEntityId}
         foundAttributes={foundAttributes}
+        foundAddress={foundAddress}
         foundStructure={foundStructure}
         foundZones={foundZones}
         inheritedTypeQuantities={inheritedTypeQuantities}

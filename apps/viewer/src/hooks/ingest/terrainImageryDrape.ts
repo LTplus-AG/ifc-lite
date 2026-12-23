@@ -16,6 +16,8 @@
  * again rather than reverting to flat.
  */
 
+import { getLocale, resolve as translate } from '@/i18n/registry';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import proj4 from 'proj4';
 import type { MeshData } from '@ifc-lite/geometry';
 import { toast } from '@/components/ui/toast';
@@ -24,7 +26,8 @@ import { resolveProjectionOperation } from '@/lib/geo/reproject.js';
 import { modelIndices } from '@/lib/model-placement/model-indices.js';
 import { drapeProjection, groundSampleDistance, type PlanTransform } from '@/lib/terrain-imagery/drape-projection.js';
 import { coveredFraction, type TerrainImageryDrape } from '@/lib/terrain-imagery/drape-state.js';
-import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster.js';
+import { NO_CRS_SOURCE, type GeoRasterPlacement, type Parsed } from '@/lib/terrain-imagery/georaster.js';
+import { projectionRefusalText, type ProjectionRefusal } from '@/lib/terrain-imagery/projection-refusal.js';
 import { borderedGpuUvs, decodeDrapeTexture, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture.js';
 import type { GeoRasterBundle } from '@/lib/terrain-imagery/raster-bundle.js';
 import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/read-raster.js';
@@ -71,10 +74,9 @@ function flatColour(model: FederatedModel, plan: TerrainDrapePlan): [number, num
 async function toTerrainCrs(imageCrs: string, terrainCrs: string): Promise<Parsed<PlanTransform | undefined>> {
   if (imageCrs.toUpperCase() === terrainCrs.toUpperCase()) return { ok: true, value: undefined };
   const [from, to] = await Promise.all([resolveProjectionOperation(imageCrs), resolveProjectionOperation(terrainCrs)]);
-  const refuse = (id: string, reason: string): Parsed<never> => ({
+  const refuse = (id: string, reason: ProjectionRefusal): Parsed<never> => ({
     ok: false,
-    reason: `The image is in ${imageCrs} and the terrain in ${terrainCrs}, and ${id} cannot be resolved exactly `
-      + `(${reason.replace(/-/g, ' ')}), so the image is not reprojected on a guess.`,
+    reason: translate('terrainImagery.failure.noReprojection', { imageCrs, terrainCrs, crs: id, reason: projectionRefusalText(reason) }),
   });
   if (from.kind === 'refused') return refuse(imageCrs, from.reason);
   if (to.kind === 'refused') return refuse(terrainCrs, to.reason);
@@ -114,8 +116,7 @@ async function planModel(
   if (!imageCrs) {
     return {
       ok: false,
-      reason: `${raster.name} declares no CRS with an EPSG code (read from: ${raster.placement.crsSource}). `
-        + 'Supply a .prj or .aux.xml that names one; the image is never assumed to share the terrain\'s CRS.',
+      reason: translate('terrainImagery.failure.imageWithoutCrs', { image: raster.name, source: raster.placement.crsSource === NO_CRS_SOURCE ? translate('terrainImagery.crsSource.none') : raster.placement.crsSource }),
     };
   }
   const transform = await toTerrainCrs(imageCrs, terrainCrs.value);
@@ -124,7 +125,7 @@ async function planModel(
   if (!projection.ok) return projection;
   const geometry = model.geometryResult!;
   if (geometry.meshes.some((mesh) => mesh.positions.length === 0 && mesh.indices.length > 0)) {
-    return { ok: false, reason: 'The terrain\'s geometry has been released from memory; reload it to drape imagery.' };
+    return { ok: false, reason: translate('terrainImagery.failure.geometryReleased') };
   }
   const plan = document
     ? planTerrainDrape({
@@ -153,7 +154,7 @@ async function planModel(
 /** Swap the terrain's meshes for textured copies, on the GPU and in the store. */
 function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: DrapeTexture, drape: TerrainImageryDrape): void {
   const renderer = getGlobalRenderer();
-  if (!renderer || !renderer.isReady()) throw new Error('The viewport is not ready to show imagery yet.');
+  if (!renderer || !renderer.isReady()) throw new Error(translate('terrainImagery.failure.notReady'));
   const modelIndex = modelIndices(useViewerStore.getState().models).get(model.id) ?? 0;
   const geometry = model.geometryResult!;
   const meshes = [...geometry.meshes];
@@ -173,7 +174,7 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
   }
   renderer.getScene().removeMeshesForEntities(gpu.map((mesh) => mesh.expressId));
   const uploaded = renderer.addMeshes(gpu, false);
-  if (!uploaded.ok) throw new Error(`The imagery could not be uploaded to the GPU (${uploaded.reason}).`);
+  if (!uploaded.ok) throw new Error(translate('terrainImagery.failure.uploadFailed', { reason: uploaded.reason }));
   const next = { ...geometry, meshes };
   const state = useViewerStore.getState();
   if (state.geometryResult === geometry) state.setGeometryResult(next);
@@ -185,7 +186,7 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
 export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: readonly string[]): Promise<DrapeOutcome[]> {
   const models = terrainModels(modelIds);
   if (models.length === 0) {
-    throw new Error(`${raster.name} is imagery, not a model: load a LandXML terrain first, then drape its imagery on it.`);
+    throw new Error(translate('terrainImagery.failure.noTerrain', { image: raster.name }));
   }
   const planned = await Promise.all(models.map(async (model) => ({ model, planned: await planModel(model, raster) })));
   const accepted = planned.filter((entry) => entry.planned.ok);
@@ -194,7 +195,7 @@ export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: read
     .map(({ model, planned: result }) => ({ modelId: model.id, modelName: model.name, result: result as { ok: false; reason: string } }));
   if (accepted.length === 0) return outcomes;
   // Before the decode: an image the viewport cannot show is not worth decoding.
-  if (!getGlobalRenderer()?.isReady()) throw new Error('The viewport is not ready to show imagery yet.');
+  if (!getGlobalRenderer()?.isReady()) throw new Error(translate('terrainImagery.failure.notReady'));
   const first = accepted[0].planned as { ok: true; value: { plan: TerrainDrapePlan } };
   const colour = flatColour(accepted[0].model, first.value.plan);
   const texture = await raster.texture(colour);
@@ -222,10 +223,10 @@ export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: read
 export function reportDrapeOutcomes(outcomes: readonly DrapeOutcome[]): void {
   for (const { modelName, result } of outcomes) {
     if (result.ok) {
-      const percent = (coveredFraction(result.value) * 100).toFixed(1);
-      toast.success(`${result.value.sourceName} draped on ${modelName}: ${percent} % of its vertices covered.`);
+      const percent = formatLocaleNumber(getLocale(), coveredFraction(result.value) * 100, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      toast.success(translate('terrainImagery.report.draped', { source: result.value.sourceName, model: modelName, percent }));
     } else {
-      toast.error(`Imagery not draped on ${modelName}: ${result.reason}`);
+      toast.error(translate('terrainImagery.report.notDraped', { model: modelName, reason: result.reason }));
     }
   }
 }
@@ -234,7 +235,7 @@ export function reportDrapeOutcomes(outcomes: readonly DrapeOutcome[]): void {
 export async function drapeGeoRasterBundle(bundle: GeoRasterBundle): Promise<void> {
   try {
     const read = await readGeoRasterBundle(bundle);
-    if (!read.ok) { toast.error(`Imagery not draped: ${read.reason}`); return; }
+    if (!read.ok) { toast.error(translate('terrainImagery.report.notDrapedAnywhere', { reason: read.reason })); return; }
     const loaded = read.value;
     const terrains = terrainCandidates();
     if (terrains.length === 0) {
@@ -244,7 +245,7 @@ export async function drapeGeoRasterBundle(bundle: GeoRasterBundle): Promise<voi
     }
     if (terrains.some(model => (!model.landXmlDocument && !isSiteContextTerrainModel(model)) || !model.geometryResult
       || (model.loadState !== undefined && model.loadState !== 'complete'))) {
-      throw new Error('Terrain data is not ready. Wait for terrain loading to finish, or reload a failed terrain, then open its imagery again.');
+      throw new Error(translate('terrainImagery.failure.terrainNotReady'));
     }
     reportDrapeOutcomes(await drapeRasterOnTerrains({
       name: loaded.name, source: 'file', placement: loaded.placement,
@@ -253,6 +254,6 @@ export async function drapeGeoRasterBundle(bundle: GeoRasterBundle): Promise<voi
     }));
   } catch (error) {
     console.error('[terrain-imagery] drape failed:', error);
-    toast.error(`Imagery not draped: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(translate('terrainImagery.report.notDrapedAnywhere', { reason: error instanceof Error ? error.message : String(error) }));
   }
 }

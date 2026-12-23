@@ -52,8 +52,10 @@ export function emitPropertySet(
   context: DefinitionContext,
 ): number {
   assertDense(pset.Properties, `addIfcPropertySet '${pset.Name}': Properties`);
-  const propIds = pset.Properties.map(prop =>
-    context.emit('IFCPROPERTYSINGLEVALUE', `'${esc(prop.Name)}',$,${serializePropertyValue(prop)},$`));
+  // Every value is serialized before the first record is written: one that is
+  // refused must not leave the properties before it behind without a set (#14651).
+  const propArgs = pset.Properties.map(prop => `'${esc(prop.Name)}',$,${serializePropertyValue(prop)},$`);
+  const propIds = propArgs.map(args => context.emit('IFCPROPERTYSINGLEVALUE', args));
   const refs = propIds.map(id => `#${id}`).join(',');
   const psetId = context.emit('IFCPROPERTYSET',
     `'${context.newGlobalId()}',${context.ownerRef},'${esc(pset.Name)}',$,(${refs})`);

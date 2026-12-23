@@ -9,6 +9,7 @@ import { packagePortableIfcAsync, assertPortableMergeSupported } from '@/lib/exp
 import { sectionExportOptions, sectionMergeInputs } from '@/lib/export/section-export';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { hasRetainedSectionExport } from '@/store/retainedGeometry';
+import { resolve as translate } from '@/i18n/registry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { modelExportFilename } from '@/lib/export/download';
 import { buildMergeInputs } from '@/components/viewer/export-merge-inputs';
@@ -78,7 +79,7 @@ export const stepExportOperations = [
     current();
     const file = await packagePortableIfcAsync(id, result.content, result.resources);
     current();
-    return { artifact: await c.artifacts.create({ data: file.content, filename: modelExportFilename(c.model.name, file.ext), mimeType: file.mime }), diagnostics_json: JSON.stringify({ ...result.stats, schedule_refused: result.scheduleRefused !== undefined }) };
+    return { artifact: await c.artifacts.create({ data: file.content, filename: modelExportFilename(c.model.name, file.ext), mimeType: file.mime }), diagnostics_json: JSON.stringify({ ...result.stats, schedule_refused: result.scheduleRefused ? translate(result.scheduleRefused) : null }) };
   }),
   viewerOperation<MergedOptions>(exportMetadata('exports.mergedStep', 'Produce an explicit set of native merged STEP models, using the Export dialog merge-input, room visibility, unit reconciliation and section-cropping services. Skipped sources remain explicit diagnostics. Captures are rejected as inputs; no implicit active-model target and no download.'), mergedSchema, async (i, c) => {
     if (!i.include_geometry) throw invalidInput('conflict', 'The native merged STEP workflow always includes its source geometry; use the single-model geometry option instead.');

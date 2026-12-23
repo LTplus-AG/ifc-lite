@@ -154,6 +154,27 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
     assert.match(unload.text, /unexported changes/);
     assert.ok(useViewerStore.getState().models.has('A'));
   });
+  it('gives the reason when a schedule that IFC2X3 cannot hold is the only change', async () => {
+    const before = useViewerStore.getState(), models = new Map(before.models), model = models.get('A')!;
+    models.set('A', { ...model, schemaVersion: 'IFC2X3', ifcDataStore: { ...model.ifcDataStore!, schemaVersion: 'IFC2X3' } });
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const only = { models, scheduleData, scheduleIsEdited: false, scheduleSourceModelId: 'A' };
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    try {
+      useViewerStore.setState({ ...only, mutationViews: new Map() });
+      const refused = await execute('exports.changedModels');
+      assert.equal(refused.isError, true);
+      assert.ok(refused.text.includes(REASON), refused.text);
+      const view = new MutablePropertyView(null, 'A');
+      view.setAttribute(1, 'Name', 'Renamed');
+      useViewerStore.setState({ ...only, mutationViews: new Map([['A', view]]), mutationVersion: 1 });
+      const { result } = data<{ result: { schedule_spliced: boolean; schedule_refused: string | null } }>(await execute('exports.changedModels'));
+      assert.deepEqual([result.schedule_spliced, result.schedule_refused], [false, REASON]);
+    } finally {
+      useViewerStore.setState({ models: before.models, scheduleData: before.scheduleData, scheduleIsEdited: before.scheduleIsEdited, scheduleSourceModelId: before.scheduleSourceModelId });
+    }
+  });
   it('reports the actual artifact filename for a long single-model name (#10795 item 82)', async () => {
     const models = new Map(useViewerStore.getState().models);
     models.set('A', { ...models.get('A')!, name: `${'long-name-'.repeat(12)}.ifc` });

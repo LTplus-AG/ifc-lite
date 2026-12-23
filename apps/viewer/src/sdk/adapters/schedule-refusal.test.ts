@@ -56,7 +56,8 @@ const NEW_SCHEDULE: ScheduleExtraction = {
   }],
 };
 
-const NOT_IN_IFC2X3 = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file. Everything else is exported.';
+const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+const NOT_IN_IFC2X3 = `${REASON} Everything else is exported.`;
 const DATES_LOST = 'Schedule changes are not exported, because the dates of the IFC2X3 schedule would be lost. Everything else is exported.';
 
 const parse = (text: string): Promise<IfcDataStore> =>
@@ -143,25 +144,40 @@ describe('schedule changes that cannot be exported', () => {
     assert.deepEqual(messages(), []);
   });
 
-  it('reports a refused schedule to the export of all changed models', async () => {
+  it('leaves the schedule out when one changed model is exported or uploaded', async () => {
     const model = await editedModel(WITH_SCHEDULE);
-    const refused = await exportChangedModelToStep('m', model.dataStore, model.mutationView, { schema: 'IFC2X3', scheduleState: editedSchedule(model.dataStore), description: '' });
-    assert.equal(refused.scheduleRefused, true);
-    assert.match(asText(refused.content), /'Renamed'/);
+    const file = await exportChangedModelToStep('m', model.dataStore, model.mutationView, { schema: 'IFC2X3', scheduleState: editedSchedule(model.dataStore), description: '' });
+    assert.deepEqual(scheduleRecords(asText(file.content)), SCHEDULE.split('\n'));
+    assert.match(asText(file.content), /'Renamed'/);
     assert.deepEqual(messages(), [NOT_IN_IFC2X3]);
   });
 
-  it('does not report a refused schedule as written when all changes are exported', async () => {
-    const { dataStore, mutationView } = await editedModel(WITH_SCHEDULE);
+  const changes = ({ dataStore, mutationView }: { dataStore: IfcDataStore; mutationView?: MutablePropertyView }) => {
     const state: ChangesExportState = {
       models: new Map([['m', { ...fixtureModel('m'), ifcDataStore: dataStore, schemaVersion: 'IFC2X3' as const }]]),
-      ifcDataStore: null, geometryResult: null, mutationViews: new Map([['m', mutationView]]), georefMutations: new Map(),
+      ifcDataStore: null, geometryResult: null, georefMutations: new Map(),
+      mutationViews: new Map(mutationView ? [['m', mutationView]] : []),
       ...editedSchedule(dataStore), collabRoomId: null, collabRoomModels: new Map(),
     };
-    const result = await buildChangedArtifacts(state, { ...defaultBuildArtifactsDeps, resolveStepDataStore: async () => dataStore });
+    return buildChangedArtifacts(state, { ...defaultBuildArtifactsDeps, resolveStepDataStore: async () => dataStore });
+  };
+
+  it('exports the other changes of a model and does not count the refused schedule', async () => {
+    const result = await changes(await editedModel(WITH_SCHEDULE));
     assert.equal(result.files.length, 1);
     assert.match(asText(result.files[0].content), /'Renamed'/);
+    assert.equal(result.files[0].changeCount, 1);
     assert.equal(result.scheduleSpliced, false);
+    assert.equal(result.scheduleRefused, REASON);
     assert.deepEqual(messages(), [NOT_IN_IFC2X3]);
+  });
+
+  it('exports no file when the refused schedule is the only change', async () => {
+    const result = await changes({ dataStore: await parse(WITH_SCHEDULE) });
+    assert.deepEqual(result.files, []);
+    assert.deepEqual(result.skipped, [{ name: 'm', reason: REASON }], 'without a claim about everything else');
+    assert.equal(result.scheduleSpliced, false);
+    assert.equal(result.scheduleRefused, REASON);
+    assert.deepEqual(messages(), [], 'the caller shows the reason');
   });
 });

@@ -40,6 +40,7 @@ import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { scheduleRefusalNotice } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
 import { mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
 import { exportOutputInfo } from './export-output-format.js';
@@ -288,7 +289,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       }
       icon={<Download className="h-5 w-5" />}
       title={t('exportDialog.title')}
-      description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || mergeSkipNote || (scheduleRefusal && t(scheduleRefusal)) || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
+      description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || mergeSkipNote || (scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)) || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
       cancelLabel={t('common.cancel')}
       exportLabel={t('exportDialog.exportButton')}
       exportingLabel={t('exportDialog.exportingLabel')}

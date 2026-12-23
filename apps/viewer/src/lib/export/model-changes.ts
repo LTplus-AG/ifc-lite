@@ -28,12 +28,16 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
 import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
 import { sanitizeFilename, stripExtension } from './download.js';
 import { mapStepSchema, uniqueArtifactBase } from './artifact-naming.js';
+import type { ChangesExportArtifact, IfcxExportInvocation, StepExportInvocation } from './model-changes-artifact.js';
 import { roomExportPathPrefix, type RoomExportPathState } from '@/lib/collab/room-export-paths';
+
+export type { ChangesExportArtifact, IfcxExportInvocation, StepExportInvocation } from './model-changes-artifact.js';
 
 /** Synthetic id for the legacy single-model store (no federation map). */
 export const LEGACY_MODEL_ID = '__legacy__';
@@ -230,42 +234,6 @@ export function totalChangeCount(result: ChangedModelsResult): number {
 // single download or a zip, and reports `skipped`.
 // ────────────────────────────────────────────────────────────────────────────
 
-/** A produced export payload for one model, before final naming. */
-export interface ChangesExportArtifact {
-  content: string | Uint8Array;
-  ext: 'ifc' | 'ifczip' | 'ifcx';
-  mime: string;
-  scheduleRefused?: boolean; // the file is complete except for the changes of the schedule
-  /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number;
-}
-
-/** STEP export request handed to the injected `exportStep` dep. */
-export interface StepExportInvocation {
-  schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
-  georefMutations?: GeorefMutationData;
-  /** Real schedule state ONLY for the schedule-target model; null otherwise. */
-  scheduleState: ExportScheduleState | null;
-  description: string;
-}
-
-/** IFC5 export request handed to the injected `exportIfcx` dep. */
-export interface IfcxExportInvocation {
-  geometryResult: GeometryResult | null;
-  idOffset: number;
-  /**
-   * This model's `FederatedModel.maxExpressId`, so `exportIfcx` can scope
-   * `withInstancedMeshes` to `{ idOffset, maxExpressId }` rather than every
-   * loaded model's instanced occurrences (#2865/#2878 follow-up — GPU
-   * instancing stopped being primary-only on 2026-08-06, #2255). `undefined`
-   * only for the legacy single-model slot, which is provably the sole model
-   * loaded — nothing else to wrongly include.
-   */
-  maxExpressId?: number; models: ReadonlyMap<string, FederatedModel>; // models: resolves the renderer index
-  /** Room slot prefix a recipient's room model must drop from its node paths (#4444). */
-  stripPathPrefix?: string;
-}
-
 export interface BuildArtifactsDeps {
   /** Hydrate a model's exportable data store (native models may resolve null). */
   resolveStepDataStore: (modelId: string) => Promise<IfcDataStore | null>;
@@ -306,6 +274,8 @@ export interface BuildArtifactsResult {
   scheduleTargetModelId: string | null;
   /** True if the pending schedule was actually spliced into a produced STEP file. */
   scheduleSpliced: boolean;
+  /** Why the pending schedule was left out, for a reader; null when it was not. */
+  scheduleRefused: string | null;
 }
 
 /**
@@ -331,6 +301,7 @@ export async function buildChangedArtifacts(
   const skipped: SkippedModel[] = [];
   const usedNames = new Set<string>();
   let scheduleSpliced = false;
+  let scheduleRefused: string | null = null;
 
   for (const entry of changed) {
     const view = state.mutationViews.get(entry.id);
@@ -343,6 +314,7 @@ export async function buildChangedArtifacts(
       ? { ...realScheduleState, scheduleSourceModelId: entry.id }
       : null;
 
+    let changeCount = entry.changeCount;
     try {
       let artifact: ChangesExportArtifact;
 
@@ -368,13 +340,23 @@ export async function buildChangedArtifacts(
           skipped.push({ name: entry.name, reason });
           continue;
         }
+        const schema = mapStepSchema(entry.schemaVersion);
+        const refusal = scheduleArg && scheduleRefusal(schema, dataStore, scheduleArg.scheduleIsEdited);
+        if (refusal) {
+          scheduleRefused = translate(refusal);
+          changeCount -= scheduleChangeCount(state);
+          if (changeCount === 0) { // the file would be the source file again
+            skipped.push({ name: entry.name, reason: scheduleRefused });
+            continue;
+          }
+        }
         artifact = await deps.exportStep(entry.id, dataStore, view, {
-          schema: mapStepSchema(entry.schemaVersion),
+          schema,
           georefMutations: state.georefMutations.get(entry.id),
           scheduleState: scheduleArg,
-          description: `Exported from IFClite with ${entry.changeCount} modifications`,
+          description: `Exported from IFClite with ${changeCount} modifications`,
         });
-        if (scheduleArg && !artifact.scheduleRefused) scheduleSpliced = true;
+        if (scheduleArg && !refusal) scheduleSpliced = true;
       }
 
       const base = uniqueArtifactBase(
@@ -388,7 +370,7 @@ export async function buildChangedArtifacts(
         mime: artifact.mime,
         content: artifact.content,
         modelId: entry.id,
-        changeCount: entry.changeCount,
+        changeCount,
         skippedCount: artifact.skippedCount ?? 0,
       });
     } catch (err) {
@@ -396,5 +378,5 @@ export async function buildChangedArtifacts(
     }
   }
 
-  return { files, skipped, scheduleTargetModelId, scheduleSpliced };
+  return { files, skipped, scheduleTargetModelId, scheduleSpliced, scheduleRefused };
 }

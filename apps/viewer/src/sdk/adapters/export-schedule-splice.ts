@@ -19,9 +19,8 @@
 
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast-store';
-import { resolve as translate } from '@/i18n/registry';
 import { hasScheduleChanges, injectScheduleIntoStep } from './export-schedule-inject.js';
-import { scheduleRefusal, stepFileSchema, type ScheduleRefusal } from './schedule-refusal.js';
+import { scheduleRefusal, scheduleRefusalNotice, stepFileSchema, type ScheduleRefusal } from './schedule-refusal.js';
 
 export interface ExportScheduleState {
   /** In-memory schedule — generated tasks, edits, or parsed+untouched. */
@@ -99,7 +98,7 @@ export function spliceScheduleIntoExport(
     : new TextDecoder('utf-8', { fatal: false }).decode(raw);
   const refusal = scheduleRefusal(stepFileSchema(stepText), dataStore, state.scheduleIsEdited === true);
   if (refusal) {
-    toast.error(translate(refusal));
+    toast.error(scheduleRefusalNotice(refusal));
     return { ...result, scheduleRefused: refusal };
   }
   const injected = injectScheduleIntoStep(

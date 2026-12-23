@@ -10,6 +10,7 @@
  * writing an edited one again would lose them in a file of any version.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 
 /** Text keys, so that the reason and what the person reads cannot differ. */
@@ -28,6 +29,11 @@ export function scheduleRefusal(
   const replacesSource = scheduleIsEdited && source.schemaVersion === 'IFC2X3'
     && SCHEDULE_TYPES.some((type) => (source.entityIndex.byType.get(type)?.length ?? 0) > 0);
   return replacesSource ? 'notices.export.scheduleDatesFromIfc2x3' : null;
+}
+
+/** The message for a file that has everything except the changes of the schedule. */
+export function scheduleRefusalNotice(refusal: ScheduleRefusal): string {
+  return `${translate(refusal)} ${translate('notices.export.everythingElse')}`;
 }
 
 /** The schema the header of a STEP file names. */

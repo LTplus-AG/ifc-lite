@@ -59,11 +59,12 @@ export async function exportChangedModelToStep(
     application: 'ifc-lite',
   });
 
-  const { content, scheduleRefused } = invocation.scheduleState
-    ? spliceScheduleIntoExport({ content: result.content }, modelId, dataStore, invocation.scheduleState)
-    : { content: result.content, scheduleRefused: undefined };
+  let content: string | Uint8Array = result.content;
+  if (invocation.scheduleState) {
+    content = spliceScheduleIntoExport({ content }, modelId, dataStore, invocation.scheduleState).content;
+  }
 
-  return { ...await packagePortableIfcAsync(modelId, content, serialized.resources), scheduleRefused: scheduleRefused !== undefined };
+  return packagePortableIfcAsync(modelId, content, serialized.resources);
 }
 
 /**

@@ -1827,7 +1827,8 @@ export const operationContracts: readonly OperationContract[] = [
       artifact: s100(),
       files: arr(obj({ filename: str(), model_id: str(), changes: int(), skipped_psets: int() })),
       skipped: arr(obj({ name: str(), reason: str() })),
-      schedule_spliced: bool()
+      schedule_spliced: bool(),
+      schedule_refused: s55()
     }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-drawing-export", "analyticsDrawingExportOperations", [

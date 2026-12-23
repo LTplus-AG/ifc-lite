@@ -8,7 +8,7 @@ import { violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
 import type { TypeRef } from '../runtime/schema-meta.js';
 import type { ResolvedEntity } from '../runtime/schema-runtime.js';
-import { DERIVED, Ref, Typed, withLowerBound, type Value } from '../runtime/values.js';
+import { BinaryValue, DERIVED, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, withLowerBound, type Value } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
 import { conforms } from '../runtime/value-types.js';
 import { guard } from './guard.js';
@@ -42,6 +42,27 @@ function describe(v: Value): string {
   if (Array.isArray(v)) return `(${v.length} items)`;
   if (typeof v === 'object' && v !== null) return v.constructor.name;
   return JSON.stringify(v);
+}
+
+const SHOWN_TEXT_LENGTH = 40;
+
+/** A slot's value in STEP notation, with long strings cut and lists given by their size. */
+function stepNotation(v: Value): string {
+  if (v instanceof Ref) return `#${v.id}`;
+  if (v instanceof EnumValue) return `.${v.name}.`;
+  if (v instanceof Typed) return `${v.type.toUpperCase()}(${stepNotation(v.value)})`;
+  if (v instanceof BinaryValue) return `"${v.hex}"`;
+  if (v instanceof StepInteger) return String(v.value);
+  if (v instanceof StepReal) return stepNotation(v.value);
+  if (v === UNKNOWN) return '.U.';
+  if (typeof v === 'boolean') return v ? '.T.' : '.F.';
+  if (typeof v === 'number') return Number.isInteger(v) ? `${v}.` : String(v);
+  if (typeof v === 'string') {
+    const characters = [...v];
+    const shown = characters.length > SHOWN_TEXT_LENGTH ? `${characters.slice(0, SHOWN_TEXT_LENGTH).join('')}...` : v;
+    return `'${shown.replaceAll("'", "''")}'`;
+  }
+  return describe(v);
 }
 
 function typeLabel(t: TypeRef): string {
@@ -101,7 +122,7 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
   const entity = inst.entity;
   const qualified = qualifiedNames(entity);
   if (entity.meta.abstract) {
-    out.push({ category: 'schema', rule: 'abstract', instance: id, entity: entity.name, message: `Entity ${entity.name} is abstract` });
+    out.push({ category: 'schema', rule: 'abstract', instance: id, entity: entity.name, message: `${entity.name} is declared ABSTRACT in the schema, so a record must use one of its concrete subtypes instead` });
   }
   if (values.length !== entity.attributes.length) {
     out.push({
@@ -115,7 +136,12 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
     const sameName = qualified.attributes.has(a.name.toUpperCase());
     const attribute = `${sameName ? a.declaredBy : entity.name}.${a.name}`;
     if (a.derived) {
-      if (v !== DERIVED) out.push({ category: 'schema', rule: 'derived-in-subtype', instance: id, entity: entity.name, attribute, message: 'Attribute is derived in subtype' });
+      if (v !== DERIVED) {
+        out.push({
+          category: 'schema', rule: 'derived-in-subtype', instance: id, entity: entity.name, attribute,
+          message: `${a.name} is derived in ${entity.name}, so this slot must hold *, but it holds ${stepNotation(v)}`,
+        });
+      }
       return;
     }
     if (v === DERIVED) {
@@ -123,7 +149,12 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
       return;
     }
     if (v === undefined) {
-      if (!a.optional) out.push({ category: 'schema', rule: 'not-optional', instance: id, entity: entity.name, attribute, message: 'Attribute not optional' });
+      if (!a.optional) {
+        out.push({
+          category: 'schema', rule: 'not-optional', instance: id, entity: entity.name, attribute,
+          message: `${a.name} is mandatory in ${entity.name}, but the record leaves it unset ($)`,
+        });
+      }
       return;
     }
     if (!conforms(m, v, a.type)) {

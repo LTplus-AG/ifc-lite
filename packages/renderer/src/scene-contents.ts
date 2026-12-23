@@ -138,6 +138,9 @@ export interface SceneContents {
   hasDirectSnapshot?(): boolean;
   setDirectSnapshotHidden?(hidden: boolean): boolean;
   clearDirectSnapshot?(): void;
+  /** Hand a committed direct snapshot over to source meshes: it is drawn until the next flat clear, which frees
+   * it even for a model that stays, and leaves that model's instanced templates. False without one. */
+  retireDirectSnapshot?(): boolean;
 
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];

@@ -600,6 +600,36 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
     assert.deepEqual([target.getInstancedTemplates().length, target.getInstancedTemplatesOf(500).length, target.getInstancedTemplatesOf(501).length], [1, 1, 0]);
   });
 
+  it('#14787 a retired direct snapshot is drawn until its source meshes replace it, and its instanced templates stay', async () => {
+    const gpu = fakeGpu(), source = await coldLoad(pair(), gpu);
+    const target = await newScene(), adoption = target.adoptSceneSnapshot(await roundTrip(source.captured!.snapshot), gpu.device, gpu.pipeline);
+    assert.equal(target.retireDirectSnapshot(), false, 'nothing is committed yet');
+    assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+    target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+    const stored = target.getBatchedMeshes().slice(), drawn = ids(stored);
+    const buffers = stored.map((batch) => batch.vertexBuffer as unknown as FakeBuffer);
+    assert.equal(target.retireDirectSnapshot(), true);
+    assert.deepEqual([ids(target.getBatchedMeshes()), buffers.some((b) => b.destroyed)], [drawn, false], 'the picture does not change before the rebuild');
+    target.clearFlatGeometryForRebuild(pair(), new Set([0]));
+    assert.deepEqual([target.hasDirectSnapshot(), target.getBatchedMeshes().length, buffers.every((b) => b.destroyed)], [false, 0, true]);
+    assert.equal(target.getInstancedTemplatesOf(500).length, 1, 'the model is still there');
+    target.queueMeshes(pair()); flushAll(target, gpu);
+    assert.deepEqual(ids(target.getBatchedMeshes()), drawn, 'each element is drawn exactly once');
+    assert.equal(target.getTriangleCounts()?.get(pair()[0].expressId), source.scene.getTriangleCounts()?.get(pair()[0].expressId), 'and counted once');
+  });
+
+  it('#14787 a retired direct snapshot of a model that left takes its instanced templates with it', async () => {
+    const gpu = fakeGpu(), snapshot = await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot);
+    for (const clear of [(scene: Scene) => scene.clearFlatGeometryForRebuild([], new Set([1])), (scene: Scene) => scene.clearFlatGeometry()]) {
+      const target = await newScene(), adoption = target.adoptSceneSnapshot(snapshot, gpu.device, gpu.pipeline);
+      assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+      target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+      assert.equal(target.retireDirectSnapshot(), true);
+      clear(target);
+      assert.deepEqual([target.hasDirectSnapshot(), target.getBatchedMeshes().length, target.getInstancedTemplatesOf(500).length], [false, 0, 0]);
+    }
+  });
+
   it('applies model translation once across adoption, commitDirect, reassignment, and lodParts, and reports recovery failure', async () => {
     const gpu = fakeGpu(), withPage: SceneSnapshot = { ...(await coldLoad(pair(), gpu)).captured!.snapshot, compactPages: [samplePage(0, 77)] };
     const same = await newScene(), ad0 = same.adoptSceneSnapshot(await roundTrip(withPage), gpu.device, gpu.pipeline)!;

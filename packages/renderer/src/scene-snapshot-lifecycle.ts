@@ -66,7 +66,7 @@ export class SceneSnapshotLifecycle {
   private capture: FinishedBatchCapture | null = null;
   private hydration: { snapshot: SceneSnapshot; batches: Set<BatchedMesh>; compactPages: Set<BatchedMesh>; batchModels: Map<BatchedMesh, number> } | null = null;
   private adoptedCompact: BatchedMesh[] = [];
-  private directSnapshot: { modelIndices: Set<number>; batches: BatchedMesh[]; compactPages: BatchedMesh[]; batchModels: Map<BatchedMesh, number>; hidden: boolean; triangles: SnapshotTriangleCounts | null } | null = null;
+  private directSnapshot: { modelIndices: Set<number>; batches: BatchedMesh[]; compactPages: BatchedMesh[]; batchModels: Map<BatchedMesh, number>; hidden: boolean; retired: boolean; triangles: SnapshotTriangleCounts | null } | null = null;
   private quantizedEnabled = true;
   private combinedCache: { base: BatchedMesh[]; list: BatchedMesh[] } | null = null;
 
@@ -105,7 +105,7 @@ export class SceneSnapshotLifecycle {
     scene.batchedMeshes = remaining;
     this.adoptedCompact = this.adoptedCompact.filter((batch) => !ownedCompact.has(batch));
     this.hydration = null;
-    this.directSnapshot = { modelIndices, batches, compactPages, batchModels, hidden: false, triangles: SnapshotTriangleCounts.of(snapshot) };
+    this.directSnapshot = { modelIndices, batches, compactPages, batchModels, hidden: false, retired: false, triangles: SnapshotTriangleCounts.of(snapshot) };
     this.combinedCache = null;
     return true;
   }
@@ -125,14 +125,17 @@ export class SceneSnapshotLifecycle {
     return hidden ? filterVisibleSelectionBoxes(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates) : boxes;
   }
 
-  /** Destroy a committed direct snapshot's GPU batches, compact pages, and instanced templates. */
-  clearDirect(release = true): boolean {
+  /** Its owner supplies the source meshes from now on: draw it until the next flat clear, which frees it although its models stay (#14787). */
+  retireDirect(): boolean { if (!this.directSnapshot) return false; this.directSnapshot.retired = true; return true; }
+
+  /** Destroy a committed direct snapshot's GPU batches, compact pages, and the instanced templates of models not in `keep`. */
+  clearDirect(release = true, keep?: ReadonlySet<number>): boolean {
     const direct = this.directSnapshot;
     if (!direct) return false;
     this.directSnapshot = null; this.combinedCache = null;
     if (!release) return true;
     for (const batch of [...direct.batches, ...direct.compactPages]) destroyGpuResources(batch);
-    for (const idx of direct.modelIndices) this.scene.removeInstancedTemplatesForModel(idx);
+    for (const idx of direct.modelIndices) if (!keep?.has(idx)) this.scene.removeInstancedTemplatesForModel(idx);
     return true;
   }
 
@@ -302,7 +305,7 @@ export class SceneSnapshotLifecycle {
     const direct = this.directSnapshot;
     if (direct) {
       const drop = preserveDirectForModels ? [...direct.modelIndices].filter((idx) => !preserveDirectForModels.has(idx)) : [...direct.modelIndices];
-      if (drop.length === direct.modelIndices.size) this.clearDirect(true);
+      if (direct.retired || drop.length === direct.modelIndices.size) this.clearDirect(true, preserveDirectForModels);
       else if (drop.length > 0) {
         const dropSet = new Set(drop), keep = (b: BatchedMesh) => { const dead = dropSet.has(direct.batchModels.get(b) ?? 0); if (dead) { destroyGpuResources(b); direct.batchModels.delete(b); } return !dead; };
         direct.batches = direct.batches.filter(keep);

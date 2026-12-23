@@ -240,9 +240,11 @@ test('a rebuild on a dist that is not provably from these sources fails and drop
   for (const [name, change] of [
     ['no record', ({ root }) => rmSync(join(root, record))],
     ['unreadable record', ({ root, write }) => write(root, record, '{')],
-    ['record of a build without git', ({ root, write }) => {
-      write(root, record, JSON.stringify({ ...JSON.parse(readFileSync(join(root, record), 'utf8')), sources: null }));
+    ['record of a build without git', ({ root, write, build }) => {
       rmSync(join(root, '.git'), { recursive: true });
+      write(root, `${SRC}/${BINARY}`, CONTEXT);
+      assert.equal(build().status, 0);
+      rmSync(join(root, SRC, BINARY));
     }],
     ['other binary', ({ root, write }) => write(root, DIST_BINARY, ENGINE)],
     ['other glue', ({ root, write }) => write(root, `${SRC}/ifc_lite_context.js`, 'newer glue\n')],

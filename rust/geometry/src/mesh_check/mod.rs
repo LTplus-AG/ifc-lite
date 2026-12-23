@@ -67,6 +67,7 @@ pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
 #[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
 pub use closure::edge_multiplicity_defects;
 pub(crate) use area::surface_area;
+pub(crate) use ledger::bits_zero_folded;
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
 pub use shape::triangle_shape;
 #[cfg(feature = "test-support")]

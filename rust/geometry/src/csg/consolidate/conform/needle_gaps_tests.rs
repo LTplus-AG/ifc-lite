@@ -14,7 +14,7 @@ use crate::csg::consolidate::{
 };
 use crate::csg::ClippingProcessor;
 use crate::kernel::{arrangement::box_mesh, mesh_bridge::tris_to_mesh};
-use crate::mesh_check::{is_watertight, signed_volume, strictly_paired_at};
+use crate::mesh_check::{is_watertight, signed_volume, strictly_paired_at, Degenerate, EdgeLedger, VertexKey};
 use nalgebra::Point2;
 
 /// The flange corner of beam #796414 in `S_Office`, in millimetres: `A`-`B` is the
@@ -54,15 +54,88 @@ fn a_needle_whose_three_edges_are_open_closes_the_gap() {
     assert_eq!((output.triangle_count(), open_edges(&output)), (4, 0));
 }
 
-/// Two buckets lift the same corner from different bases.
+/// Open edges with the corners as they are stored, and on the 0.1 mm grid.
+fn open_both_ways(mesh: &Mesh) -> [usize; 2] {
+    let exact = EdgeLedger::build(mesh, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    [exact.unbalanced().count(), open_edges(mesh)]
+}
+
+/// Neighbours whose corners are a rounding step off share no edge with the needle.
+/// It would close nothing and bring open edges of its own.
 #[test]
-fn a_neighbour_a_few_steps_off_still_counts() {
+fn a_needle_never_adds_an_open_edge() {
     let near = |p: [f64; 3]| [p[0], p[1], f64::from((p[2] as f32).next_up())];
-    let mut output = mesh(&[[A, B, D], [near(B), near(C), D], [near(C), near(A), D]]);
+    // Another part 2 mm beside a 6 mm by 80 m needle, 8 km from the origin.
+    let [a, b, c] = [[8000.0, 0.0, 0.0], [8000.0, 0.006, 0.0], [8000.0, 0.0, 80.0]];
+    let (beside, d) = (|p: [f64; 3]| [8000.002, p[1], p[2]], [7990.0, 3.0, 40.0]);
+    for (gap, tris) in [
+        ([A, C, B], vec![[A, B, D], [near(B), near(C), D], [near(C), near(A), D]]),
+        ([a, c, b], vec![[beside(a), beside(b), d], [beside(b), beside(c), d], [beside(c), beside(a), d]]),
+    ] {
+        let mut output = mesh(&tris);
+        let before = open_both_ways(&output);
+        close_needle_gaps(&mut output, &[needle(gap)]);
+        let after = open_both_ways(&output);
+        assert!(after[0] <= before[0] && after[1] <= before[1], "{before:?} open edges became {after:?}");
+    }
+}
+
+/// The last cleanup of an element drops a triangle 100,000 times as long as its
+/// short edge, unless the mesh is closed. Of three needles side by side it would
+/// leave the middle one, with more open edges than without any of them.
+#[test]
+fn a_chain_the_last_cleanup_would_break_stays_out() {
+    let far = [0.0, 0.0, 40.0];
+    let [p, q, r, s] = [0.0, 0.3e-3, 0.9e-3, 1.2e-3].map(|y| [0.0, y, 0.0]);
+    let d = [-1.0, 0.0, 20.0];
+    let gaps = [needle([p, far, q]), needle([q, far, r]), needle([r, far, s])];
+    let sides = [[p, q, d], [q, r, d], [r, s, d], [s, far, d], [far, p, d]];
+    let loose = [[5.0, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]];
+    let cleaned = |tris: &[[[f64; 3]; 3]], gaps: &[Needle]| {
+        let mut output = mesh(tris);
+        close_needle_gaps(&mut output, gaps);
+        output.drop_degenerate_triangles_unless_closed();
+        (output.triangle_count(), open_both_ways(&output)[0])
+    };
+
+    assert_eq!(cleaned(&sides, &gaps), (8, 0), "a mesh that ends up closed keeps all three");
+    let open = [&sides[..], &[loose]].concat();
+    assert_eq!(cleaned(&open, &[]), (6, 8));
+    assert_eq!(cleaned(&open, &gaps), (6, 8), "elsewhere open, it gets none of them");
+}
+
+/// A needle's own reversed copy in the mesh is no neighbour that waits for it.
+#[test]
+fn a_needle_beside_its_reversed_copy_stays_out() {
+    let mut output = mesh(&[[A, B, C]]);
 
     close_needle_gaps(&mut output, &[needle([A, C, B])]);
 
-    assert_eq!(output.triangle_count(), 4);
+    assert_eq!(output.triangle_count(), 1);
+}
+
+/// `count` needles side by side from a rim to one far corner, and their neighbours.
+fn fan(count: usize) -> (Vec<Needle>, Vec<[[f64; 3]; 3]>) {
+    let rim = |i: usize| [i as f64, 0.0, 0.0];
+    let (far, d) = ([0.0, 0.0, 65536.0], [0.0, -65536.0, 0.0]);
+    let mut sides: Vec<_> = (0..count).map(|i| [rim(i), rim(i + 1), d]).collect();
+    sides.extend([[far, rim(0), d], [rim(count), far, d]]);
+    ((0..count).map(|i| needle([rim(i), far, rim(i + 1)])).collect(), sides)
+}
+
+/// With one side missing a chain comes off one needle per round. It stops at the
+/// limit and leaves the mesh as it was; the same chain with both sides goes back.
+#[test]
+fn a_long_chain_goes_back_whole_or_not_at_all() {
+    let (needles, sides) = fan(5000);
+    let mut output = mesh(&sides);
+    close_needle_gaps(&mut output, &needles);
+    assert_eq!((output.triangle_count(), open_both_ways(&output)[0]), (10_002, 0));
+
+    let mut output = mesh(&sides[..sides.len() - 1]);
+    let before = output.indices.clone();
+    close_needle_gaps(&mut output, &needles);
+    assert_eq!(output.indices, before);
 }
 
 /// The original case: the neighbour has only one of the two rim vertices.
@@ -124,9 +197,8 @@ fn added_by_the_1007_needle(by: [f64; 3], faces: fn([[f64; 3]; 5]) -> [[[f64; 3]
     output.triangle_count() - 3
 }
 
-/// Where the model has it, and moved so that no coordinate of the needle is over
-/// 2.1 m. There `reach` is 1 um and the two rim vertices are two corners; at 14 m it
-/// is 6.7 um and they are one.
+/// Where the model has it, and moved to within 2.1 m of the origin, where f32 tells
+/// its corners apart best.
 const AS_MODELLED: [f64; 3] = [0.0; 3];
 const NEAR_THE_ORIGIN: [f64; 3] = [-3.0, 3.0, -12.0];
 
@@ -143,15 +215,14 @@ fn issue_1007_a_needle_on_an_edge_two_faces_share_stays_out() {
 }
 
 /// With a face on each of its edges the same needle is no flap: its neighbours lie
-/// along both long sides, and without it the mesh has a gap 6 um wide. Known limit:
-/// at 14 m its two rim vertices count as one, so that gap stays.
+/// along both long sides, and without it the mesh has a gap 6 um wide.
 #[test]
-fn issue_1007_the_same_needle_closes_a_gap_where_its_corners_are_apart() {
-    for (by, expected) in [(AS_MODELLED, 0), (NEAR_THE_ORIGIN, 1)] {
+fn issue_1007_the_same_needle_closes_a_gap_its_neighbours_leave() {
+    for by in [AS_MODELLED, NEAR_THE_ORIGIN] {
         let added = added_by_the_1007_needle(by, |[p, q, far, inner, outer]| {
             [[far, p, inner], [q, far, outer], [p, q, inner]]
         });
-        assert_eq!(added, expected, "moved by {by:?}");
+        assert_eq!(added, 1, "moved by {by:?}");
     }
 }
 

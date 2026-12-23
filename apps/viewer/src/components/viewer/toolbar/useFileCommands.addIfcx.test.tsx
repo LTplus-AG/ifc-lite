@@ -57,6 +57,7 @@ afterEach(() => {
   cleanup();
   for (const { id } of getToasts()) dismiss(id);
   useViewerStore.setState({ models: new Map(), ifcDataStore: null, error: null });
+  state().clearLayerStack();
 });
 
 it('keeps the other open models, and adds the file as a model of its own', async () => {
@@ -104,15 +105,30 @@ it('keeps a model that opens while the file is read', async () => {
   const before = openIfcxStore();
   assert.ok(before);
   const { file, release } = slowSample('hello-wall.ifcx');
+  const errors: string[] = [];
+  const stop = useViewerStore.subscribe(({ error }) => { if (error) errors.push(error); });
   addModel(container, file);
   window.dispatchEvent(new CustomEvent('ifc-lite:add-model', { detail: renamed('hello-wall.ifcx', 'second-wall.ifcx') }));
   await waitFor(() => names().includes('second-wall.ifcx') && !state().loading, 'the other model is open');
   release();
   await waitFor(() => names().includes('hello-wall.ifcx') || !names().includes('second-wall.ifcx'), 'the file is loaded');
+  stop();
   assert.deepEqual(names(), ['hello-wall.ifcx', 'param-slice.ifcx', 'second-wall.ifcx']);
-  assert.equal(state().error, null);
+  assert.deepEqual(errors, [], 'no load is shown as failed, not even for a moment');
   assert.equal(addedAsModelMessages(), 1);
   assert.equal(openIfcxStore(), before, 'the open IFCX model was not loaded again');
+});
+
+it('keeps a model that replaces the open one while the file is read', async () => {
+  const container = await openIfcx(new Map());
+  const { file, release } = slowSample('hello-wall.ifcx');
+  addModel(container, file);
+  choose(container, 'file-input-open', renamed('hello-wall.ifcx', 'second-wall.ifcx'));
+  await waitFor(() => names().join() === 'second-wall.ifcx' && !state().loading, 'the other model is open alone');
+  release();
+  await waitFor(() => names().length === 2 || !names().includes('second-wall.ifcx'), 'the file is loaded');
+  assert.deepEqual(names(), ['hello-wall.ifcx', 'second-wall.ifcx']);
+  assert.equal(addedAsModelMessages(), 1);
 });
 
 it('still offers Retry when the layer cannot be read', async () => {

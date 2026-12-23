@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { OpfsRequestError } from './opfs-storage-error.js';
-import type { AppendScanPayload, FinalizeColdPayload, WarmCheckResult } from './opfs-storage-host.js';
+import { OpfsRequestError, OpfsSilenceError } from './opfs-storage-error.js';
+import { SILENCE_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
@@ -33,6 +33,9 @@ interface StorageWorker {
 }
 type Pending = { kind: Kind; resolve: (payload: object) => void; reject: (error: Error) => void };
 
+/** Silence is counted in steps: time in which this thread slept or was busy counts as one. */
+const SILENCE_STEP_MS = 5_000;
+
 /** One dedicated worker per session. Pass the client directly to UnboundedDataStore. */
 export class OpfsStorageClient implements UnboundedOpfsLookup {
   private readonly pending = new Map<number, Pending>();
@@ -40,6 +43,10 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private failure?: Error;
   private closing?: Promise<void>;
   private readonly abort = () => this.dispose();
+  /** Runs while a request waits for its answer. */
+  private watch?: ReturnType<typeof setInterval>;
+  private silentMs = 0;
+  private limitMs = SILENCE_LIMIT_MS;
 
   constructor(
     private readonly signal?: AbortSignal,
@@ -47,11 +54,13 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       new URL('./opfs-storage.worker.ts', import.meta.url), { type: 'module' },
     ),
   ) {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string }>) => {
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string } & { alive?: number }>) => {
+      this.heard(data.alive);
       const { id, ok, error, name, ...payload } = data;
       const request = this.pending.get(id);
       if (!request) return;
       this.pending.delete(id);
+      this.heard();
       if (ok) request.resolve(payload);
       else request.reject(new OpfsRequestError(error ?? 'OPFS worker request failed', request.kind, name));
     };
@@ -61,6 +70,16 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     else signal?.addEventListener('abort', this.abort, { once: true });
   }
 
+  /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
+  private heard(limitMs = SILENCE_LIMIT_MS): void {
+    this.silentMs = 0;
+    this.limitMs = limitMs;
+    if (this.failure || !this.pending.size) {
+      clearInterval(this.watch);
+      this.watch = undefined;
+    }
+  }
+
   private request<C extends Command>(command: C, transfers: Transferable[] = []): Promise<Reply<C['kind']>> {
     if (this.failure) return Promise.reject(this.failure);
     if (this.closing) return Promise.reject(new Error('OPFS client closing'));
@@ -68,6 +87,10 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     return new Promise((resolve, reject) => {
       // The dispatcher echoes only the id. Correlate the payload with the originating command here.
       this.pending.set(id, { kind: command.kind, resolve: payload => resolve(payload as Reply<C['kind']>), reject });
+      this.watch ??= setInterval(() => {
+        this.silentMs += SILENCE_STEP_MS;
+        if (this.silentMs >= this.limitMs) this.stop(new OpfsSilenceError(this.silentMs / 1000));
+      }, SILENCE_STEP_MS);
       try {
         this.worker.postMessage({ ...command, id }, transfers);
       } catch (error) {
@@ -169,5 +192,6 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     this.worker.terminate();
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
+    this.heard();
   }
 }

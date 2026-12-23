@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import assert from 'node:assert/strict';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
+import { reportSteps, signsOfLife } from './opfs-storage-host.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -179,6 +180,83 @@ describe('storage worker while tiles load (#14653)', () => {
       });
     }
   }
+
+  describe('when the browser never answers (#14704)', () => {
+    beforeEach(() => { mock.timers.enable({ apis: ['setInterval'] }); });
+    afterEach(() => { mock.timers.reset(); });
+    /** What became of `request` after so many seconds, and when it got there. */
+    async function outcome(request: Promise<unknown>, seconds: number) {
+      let result: { after: number; error?: unknown } | undefined, after = 0;
+      request.then(() => { result = { after }; }, (error: unknown) => { result = { after, error }; });
+      for (await settled(); !result && after < seconds; await settled()) { after += 5; mock.timers.tick(5000); }
+      return result;
+    }
+
+    for (const [step, changes] of [['open', 1], ['written', 2]] as const) {
+      it(`reports the loss when the files go while blocks.bin is ${step}`, async () => {
+        const opfs = new MemoryOpfs(), { storage, client } = tab(opfs);
+        // It is emptied, then written. Both still succeed, and then the file does not close.
+        let seen = 0;
+        opfs.onChange = name => { if (name === 'blocks.bin' && ++seen === changes) opfs.dropped = 'normal'; };
+        const result = await outcome(indexStreamed(client, 3), 100);
+        assert.ok(isStorageLost(result?.error), String(result?.error));
+        assert.ok(storage.terminated && result!.after <= 20, `${result?.after} s`);
+        await assert.rejects(client.readCachedTile(1), isStorageLost);
+      });
+    }
+
+    it('reports the loss when a saved index cannot be read to its end', async () => {
+      const opfs = new MemoryOpfs(), first = tab(opfs);
+      await indexStreamed(first.client, 3);
+      first.client.dispose();
+      opfs.onRead = name => (name === 'tiles_meta.bin' ? new Promise(() => {}) : undefined);
+      const result = await outcome(reopen(tab(opfs).client), 200);
+      assert.ok(isStorageLost(result?.error), String(result?.error));
+    });
+
+    it('reports the loss when the worker is gone, whatever waits for it', async () => {
+      const { storage, client } = tab(new MemoryOpfs());
+      await indexStreamed(client, 3);
+      // Nothing waits: silence says nothing.
+      mock.timers.tick(3_600_000);
+      assert.equal((await client.readTileProducts(1)).length, 1);
+      storage.stuck = true;
+      const results = await Promise.all([client.writeCachedTile(1, tile(1), true), client.readTileProducts(2)].map(request => outcome(request, 200)));
+      for (const result of results) assert.ok(isStorageLost(result?.error));
+    });
+
+    it('waits for a worker that is at work, however long it takes', async () => {
+      const opfs = new MemoryOpfs(), { client } = tab(opfs);
+      let wait = 0, done: () => void = () => {};
+      opfs.onOpen = () => { wait++; return new Promise<void>(resolve => { done = resolve; }); };
+      const indexing = indexStreamed(client, 3);
+      let ended = false;
+      void indexing.finally(() => { ended = true; });
+      // Every step takes 55 s, so all of them take many minutes.
+      for (await settled(); !ended; await settled()) { mock.timers.tick(55_000); done(); }
+      await indexing;
+      assert.ok(wait > 15, `${wait} steps`);
+    });
+
+    it('gives the disk longer to take what was written than to close a file', () => {
+      const limits: number[] = [];
+      let now = 0;
+      const alive = signsOfLife(limitMs => { limits.push(limitMs); }, () => now);
+      const done = () => {}, h = reportSteps({ getSize: () => 0, read: () => 0, write: () => 0, truncate: done, flush: done, close: done }, alive);
+      for (; now < 3000; now += 10) h.write(new Uint8Array(1), { at: 0 });
+      assert.deepEqual(limits, [60_000, 60_000, 60_000], 'once a second');
+      h.flush();
+      h.close();
+      assert.deepEqual(limits.slice(3), [600_000, 60_000, 15_000, 60_000]);
+    });
+  });
+
+  it('reports the loss when a stored table is shorter than it was written (#14704)', async () => {
+    const opfs = new MemoryOpfs(), { client } = tab(opfs);
+    await indexStreamed(client, 3);
+    for (const name of ['tile_products.sst', 'guid.sst']) opfs.files.set(name, new Uint8Array(4));
+    await assert.rejects(client.readTileProducts(2), isStorageLost);
+  });
 
   it('closes the files of an index that failed for want of space (#14704)', async () => {
     const opfs = new MemoryOpfs();

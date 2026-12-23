@@ -170,13 +170,14 @@ describe('cold scan publication (#13165)', () => {
     assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
   });
 
-  it('does not try to invalidate an index the browser has already dropped (#14704)', async () => {
+  it('passes the loss of the storage on after the rollback (#14704)', async () => {
     const h = await startScan();
     h.batch();
     const lost = new OpfsRequestError('not found', 'finalizeCold', 'NotFoundError');
     h.writes[0]!.reject(lost);
     await assert.rejects(h.promise, error => error === lost);
-    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate']);
+    // Not every such error means that all files are gone, so the unfinished index goes.
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
   });
 
   it('refuses excess batches without sending a credit after failure', async () => {

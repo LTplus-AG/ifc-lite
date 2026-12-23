@@ -14,7 +14,12 @@ import type { UnboundedStorageFailureReason } from './opfs-quota-guard.js';
 
 const LOST = new Set(['NotFoundError', 'InvalidStateError', 'NotReadableError', 'UnknownError']);
 
-/** The browser no longer has the file. */
+/** A stored file is shorter than what was written to it. */
+export function shortRead(what: string, got: number, wanted: number): Error {
+  return Object.assign(new Error(`${what} (${got}/${wanted})`), { name: 'NotReadableError' });
+}
+
+/** The browser no longer has the file, or can no longer read it. */
 export function isLostStorageError(error: unknown): boolean {
   return LOST.has((error as { name?: string } | null)?.name ?? '');
 }
@@ -26,8 +31,14 @@ export class OpfsRequestError extends Error {
     this.name = name;
   }
 
-  /** The stored files are gone. A failed write alone does not count: what it would have saved is on screen. */
+  /** The stored files cannot be read. A failed write alone does not count: what it would have saved is on screen. */
   get storageLost(): boolean { return this.request !== 'writeCachedTile' && isLostStorageError(this); }
+}
+
+/** The storage worker gives no sign of life any more. */
+export class OpfsSilenceError extends OpfsRequestError {
+  constructor(seconds: number) { super(`The OPFS worker has not answered for ${seconds} s`, 'worker', 'TimeoutError'); }
+  override get storageLost(): boolean { return true; }
 }
 
 function requestError(error: unknown): OpfsRequestError | undefined {
@@ -47,9 +58,9 @@ export function storageFailure(error: unknown) {
   return undefined;
 }
 
-/** The same for a load refused before it starts. Only more room is worth a retry. */
+/** The same for a load refused before it starts. What the browser cannot do at all is not worth a retry. */
 export function storageRefusal(reason: UnboundedStorageFailureReason) {
   return reason === 'insufficient-disk-quota' || reason === 'private-browsing-or-tiny-quota'
     ? { key: 'unboundedStreaming.error.storageTooSmall', code: 'unbounded_storage_too_small', retry: true } as const
-    : { key: 'unboundedStreaming.error.storageUnsupported', code: 'unbounded_storage_unsupported', retry: false } as const;
+    : { key: 'unboundedStreaming.error.storageUnsupported', code: 'unbounded_storage_unsupported', retry: reason === 'quota-unavailable' } as const;
 }

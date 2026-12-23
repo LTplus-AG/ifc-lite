@@ -7,6 +7,7 @@
  * over OPFS `FileSystemSyncAccessHandle`.
  */
 
+import { shortRead } from './opfs-storage-error.js';
 import { SST_PAGE_BYTES, type SyncAccessHandleLike } from './sorted-run-table.js';
 
 const MAX_MERGE_FANIN = 64;
@@ -195,7 +196,7 @@ export class SortedGuidTable {
       if (take <= 0) { idx[r] = 0; len[r] = 0; return; }
       const byteLen = take * 12;
       const got = this.runHandle!.read(new Uint8Array(bufs[r]!.buffer, 0, byteLen), { at: off[r]! });
-      if (got !== byteLen) throw new Error(`SortedGuidTable: short run read (${got}/${byteLen})`);
+      if (got !== byteLen) throw shortRead('SortedGuidTable: short run read', got, byteLen);
       off[r] = off[r]! + byteLen; rem[r] = rem[r]! - take; idx[r] = 0; len[r] = take;
     };
     for (let r = 0; r < k; r++) refill(r);
@@ -253,7 +254,7 @@ export class SortedGuidTable {
       const count = Math.min(SortedGuidTable.RECORDS_PER_PAGE, this.totalRecords - startRec);
       const byteLen = count * 12;
       const got = this.sstHandle.read(this.pageScratchBytes.subarray(0, byteLen), { at: startRec * 12 });
-      if (got !== byteLen) throw new Error(`SortedGuidTable: short SST page read (${got}/${byteLen})`);
+      if (got !== byteLen) throw shortRead('SortedGuidTable: short SST page read', got, byteLen);
       let l = 0, r = count;
       while (l < r) {
         const m = (l + r) >>> 1;

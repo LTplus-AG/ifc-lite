@@ -5,7 +5,7 @@
 /** The streaming storage worker without a browser: real dispatcher and session on files in memory. */
 
 import { OpfsStorageClient } from '../lib/unbounded/opfs-storage-client.js';
-import type { OpfsDirLike, OpfsStorageHost } from '../lib/unbounded/opfs-storage-host.js';
+import { reportSteps, signsOfLife, type OpfsDirLike, type OpfsStorageHost, type SignOfLife } from '../lib/unbounded/opfs-storage-host.js';
 import { OpfsStorageController, type UnboundedManifest } from '../lib/unbounded/opfs-storage-session.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from '../lib/unbounded/opfs-worker-dispatch.js';
 import type { SyncAccessHandleLike } from '../lib/unbounded/sorted-run-table.js';
@@ -20,6 +20,8 @@ export class MemoryOpfs {
   private readonly locks = new Map<string, object>();
   /** Called with each open; a returned promise delays it, for ever if it never settles. */
   onOpen?: (name: string) => Promise<void> | void;
+  /** The same for each file read without opening it. */
+  onRead?: (name: string) => Promise<void> | void;
   /** Size at which a tile segment is out of space. */
   segmentQuota = Infinity;
   /**
@@ -80,12 +82,13 @@ export class MemoryOpfs {
     };
   }
 
-  host(owner: object): OpfsStorageHost {
+  host(owner: object, alive: SignOfLife = () => {}): OpfsStorageHost {
+    const openSync = async (name: string) => { alive(); return reportSteps(await this.open(owner, name), alive); };
     const dir: OpfsDirLike = {
-      openSync: (name) => this.open(owner, name),
-      readSmallFile: async (name) => this.files.get(name)?.slice().buffer ?? null,
+      openSync,
+      readSmallFile: async (name) => (await this.onRead?.(name), this.files.get(name)?.slice().buffer ?? null),
       writeSmallFile: async (name, data) => {
-        const h = await this.open(owner, name);
+        const h = await openSync(name);
         try { h.truncate(0); h.write(data, { at: 0 }); h.flush(); } finally { h.close(); }
       },
       removeEntry: async (name) => {
@@ -117,12 +120,17 @@ export class MemoryStorageWorker implements StorageWorker {
   unreadable?: (request: OpfsWorkerRequest) => boolean;
   private readonly kinds = new Map<unknown, OpfsWorkerRequest['kind']>();
   private readonly dispatch;
-  private stuck = false;
+  /** Set by a `close()` that does not return, or by a test: nothing comes from this worker any more. */
+  stuck = false;
 
   constructor(readonly opfs: MemoryOpfs) {
     const outer = opfs.onStuck;
     opfs.onStuck = owner => { if (owner === this) this.stuck = true; else outer?.(owner); };
-    this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this)), (reply, transfer) => {
+    let now = 0;
+    const alive = signsOfLife(limitMs => {
+      if (!this.terminated && !this.stuck) this.onmessage?.(new MessageEvent('message', { data: { alive: limitMs } }));
+    }, () => { now += 1000; return now; });
+    this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this, alive)), (reply, transfer) => {
       const data = structuredClone(reply, { transfer });
       const kind = this.kinds.get(reply.id);
       if (this.terminated || this.stuck || (kind && this.dropReply?.(kind))) return;

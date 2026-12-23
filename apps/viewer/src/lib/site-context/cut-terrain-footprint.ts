@@ -30,10 +30,16 @@ async function cutPieces(pieces: readonly GroundPiece[], pads: Iterable<Pad>, tr
   const anyHasUvs = pieces.some(({ mesh }) => mesh.uvs !== undefined);
   const out: GroundPiece[] = [];
   for (const piece of pieces) {
-    const reached = isSkirtMesh(piece.mesh, anyHasUvs) ? [] : masks.filter((mask) => reaches(piece.mesh, mask, translation));
-    if (!reached.length) { out.push(piece); continue; }
+    if (isSkirtMesh(piece.mesh, anyHasUvs)) { out.push(piece); continue; }
     // Detach texture channels for `subtractTerrain`, which preserves interpolated UVs.
     const { textureRef, textureBitmap, texture, ...plain } = piece.mesh;
+    const reached = masks.filter((mask) => reaches(piece.mesh, mask, translation));
+    if (!reached.length) {
+      // It keeps its buffers, but what `subtractTerrain` refuses is refused here too.
+      await subtractTerrain([plain], masks[0] ?? [], translation);
+      out.push(piece);
+      continue;
+    }
     let left: MeshData[] = [plain];
     for (const mask of reached) left = (await subtractTerrain(left, mask, translation)).filter((mesh) => mesh.indices.length > 0);
     for (const mesh of left) {
@@ -246,7 +252,13 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
     };
 
     // All pads into the uncut ground. If that is too much, this pad into the ground as it is, holes and all.
-    const ways = [...(kept ? [{ ground: kept.uncut, cuts: [...allPads.values()] }] : []), { ground: today, cuts: [ownPad] }];
+    // Where a pad covered everything there is no such ground, and cutting nothing must not count as a cut.
+    const hasUvs = kept?.uncut.some(({ mesh }) => mesh.uvs !== undefined) ?? false;
+    const groundIsLeft = !kept || today.some(({ mesh }) => !isSkirtMesh(mesh, hasUvs));
+    const ways = [
+      ...(kept ? [{ ground: kept.uncut, cuts: [...allPads.values()] }] : []),
+      ...(groundIsLeft ? [{ ground: today, cuts: [ownPad] }] : []),
+    ];
     for (const [attempt, { ground, cuts }] of ways.entries()) {
       const isLast = attempt === ways.length - 1;
       let cut: GroundPiece[];

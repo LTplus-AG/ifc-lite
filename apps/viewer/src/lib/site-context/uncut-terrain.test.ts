@@ -194,21 +194,65 @@ for (const value of [Number.NaN, Infinity]) {
   });
 }
 
+for (const [what, damage] of [
+  ['a height that is not a number', (mesh) => { mesh.positions[1] = Number.NaN; }],
+  ['an infinite normal', (mesh) => { mesh.normals[1] = Infinity; }],
+  ['an image position that is not a number', (mesh) => { mesh.uvs![0] = Number.NaN; }],
+  ['several objects in one mesh', (mesh) => { mesh.entityIds = new Uint32Array(mesh.positions.length / 3); }],
+] as Array<[string, (mesh: MeshData) => void]>) {
+  test(`a terrain is also refused for ${what} in a piece the pad does not reach (#14745)`, async () => {
+    const east = ground(2, 4, 2, { origin: [200, 0, 0] });
+    damage(east);
+    const pieces = [ground(1), east];
+    const { cut } = open([pieces]);
+    const { cut: done, refused } = await cut();
+    assert.deepEqual([done, refused.map(({ modelId }) => modelId)], [[], ['t1']]);
+    assert.deepEqual(meshesOf('t1').map((mesh, i) => mesh === pieces[i]), [true, true]);
+    assert.deepEqual([...uncutTerrainMeshes()], []);
+  });
+}
+
+for (const withSkirt of [false, true]) {
+  test(`a terrain a pad covered whole${withSkirt ? ' but for its skirt' : ''} is not reported as cut when it cannot come back (#14745)`, async () => {
+    const { uvs: _uvs, ...skirt } = ground(2, 4, 2, { origin: [200, 0, 0] });
+    const large: Box = [-70, -70, 70, 70];
+    const { cut, move, refuse } = open([withSkirt ? [ground(1), skirt] : [ground(1)]], { house: large });
+    await cut();
+    assert.deepEqual(meshesOf('t1').map((mesh) => mesh.expressId), withSkirt ? [2] : []);
+    const shown = store().models.get('t1')!.geometryResult;
+    move('house', 500, 0);
+    refuse(1);
+    const { cut: done, refused } = await cut();
+    assert.deepEqual([done, refused.map(({ modelId }) => modelId)], [[], ['t1']]);
+    assert.match(refused[0]!.reason, /device-lost/);
+    assert.equal(store().models.get('t1')!.geometryResult, shown);
+
+    // The record is still there, so the ground comes back as soon as the renderer takes it.
+    assert.deepEqual((await cut()).cut, ['t1']);
+    near(area(meshesOf('t1').filter((mesh) => mesh.expressId === 1)), SURFACE);
+  });
+}
+
 // ---- Other ground or another building under the same id ---------------------
 
 test('a terrain that is replaced under the same id is not taken for the old one (#14745)', async () => {
   const { cut, move } = open([[ground()]]);
   await cut();
   const { geometryResult } = store().models.get('t1')!;
-  const [cutMesh] = geometryResult!.meshes;
   move('house', 30, 20);
-
   const other = ground(1, 41);
   store().updateModel('t1', { geometryResult: { ...geometryResult!, meshes: [other] } });
   await cut();
   near(area(meshesOf('t1')), 80 ** 2 - PAD, 'the new ground, with one pad');
+});
 
-  // The same triangles between other points: only the vertices tell.
+test('other points under the same triangles are not taken for the old terrain (#14745)', async () => {
+  const { cut, move } = open([[ground()]]);
+  await cut();
+  const { geometryResult } = store().models.get('t1')!;
+  const [cutMesh] = geometryResult!.meshes;
+  move('house', 30, 20);
+  // The index buffer is the one of the last cut, so only the vertices tell.
   const { positions } = cutMesh!;
   store().updateModel('t1', { geometryResult: { ...geometryResult!, meshes: [{ ...cutMesh!, positions: positions.map((value, i) => (i % 3 === 1 ? Math.sin(i) : value)) }] } });
   await cut();

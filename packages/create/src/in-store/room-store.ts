@@ -153,7 +153,7 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       }).spaceId;
       if (classification == null) draft.setPositionalAttribute(added, 9, null);
       rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(keptFace, link), areasOf(keptFace));
-      cloneElementMetadata(store, view, draft, link.expressId, [added]);
+      cloneElementMetadata(store, view, draft, link.expressId, [added], options.guidRandom);
       setRoomAreasInStore(draft, added, areasOf(cutFace), chain.thickness, getModelLengthUnitScale(store));
       handled.add(kept.face).add(face.face);
       out.created.push(added); out.remesh.push(link.expressId, added);

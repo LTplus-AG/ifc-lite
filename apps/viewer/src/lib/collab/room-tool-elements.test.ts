@@ -15,6 +15,8 @@ import assert from 'node:assert/strict';
 import * as collab from '@ifc-lite/collab';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { noticesDe as de } from '@/i18n/locales/de/notices.js';
+import { registerLocale, setLocale } from '@/i18n/registry.js';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
@@ -313,6 +315,20 @@ describe('undoing an add (#14700)', () => {
 });
 
 describe('undo and redo of an add on a storey without a placement (#14700)', () => {
+  it('says in the chosen language that it failed', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const messages = t.mock.method(toast, 'error', () => {});
+    await sharedRoom();
+    added(add(useViewerStore.getState(), ELEMENTS[0]));
+    await settleRemesh();
+    useViewerStore.setState({ mirrorEntityRemove: () => { throw new Error('offline'); } });
+    registerLocale('de', de);
+    setLocale('de');
+    try { useViewerStore.getState().undo(MODEL); } finally { setLocale('en'); }
+    assert.deepEqual(messages.mock.calls.map(({ arguments: [text] }) => text),
+      ['Diese Änderung konnte nicht rückgängig gemacht werden. Es wurde nichts geändert.']);
+  });
+
   it('takes the storey back too, and gives it its placement again', async () => {
     const room = await sharedRoom(), state = () => useViewerStore.getState();
     const placement = () => refersTo(room.doc, pathForEntity(room.store, 31)!, 'ObjectPlacement');

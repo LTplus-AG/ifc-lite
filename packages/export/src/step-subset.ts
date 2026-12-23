@@ -313,10 +313,11 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   return { keep, rewritten: spatial.rewritten };
 }
 
-/** Serialize the subset back into a valid STEP file (sorted, header preserved). */
+/** Serialize the subset back into a valid STEP file (records in file order, header preserved).
+ * Sorting them by number would reorder the property sets of an element (#14588). */
 export function serializeSubset({ keep, rewritten }: Subset, parsed: ParsedStep): string {
-  const kept = [...keep].filter((id) => parsed.instances.has(id)).sort((a, b) => a - b);
-  const lines = kept.map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
+  const lines: string[] = [];
+  for (const [id, record] of parsed.instances) if (keep.has(id)) lines.push(rewritten.get(id) ?? record.full);
   return parsed.header + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
 }
 

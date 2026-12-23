@@ -121,6 +121,40 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
   };
 }
 
+/** The part of the effective index {@link propertyRelationsInFileOrder} reads. */
+interface PropertyRelations extends Pick<CompleteEntityIndex, 'get'> {
+  readonly byType: { get(type: string): Iterable<number> | undefined };
+  isOverlayCreated(id: number): boolean;
+}
+
+/**
+ * `records` (ascending by id), with each `IfcRelDefinesByProperties` in the
+ * place of the one the file has at that turn. Everything else stays put.
+ *
+ * A reader takes an element's property sets in the order of their relations,
+ * and a relation an earlier save split off stands right beside its original
+ * under a high number. Written by number it would move behind later relations,
+ * and an edit by name would reach another of two sets with one name (#14588).
+ */
+export function propertyRelationsInFileOrder(
+  records: Iterable<[number, ExportEntityRef]>,
+  index: PropertyRelations,
+): Iterable<[number, ExportEntityRef]> {
+  const relations = new Map<number, ExportEntityRef>();
+  for (const id of index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
+    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
+    if (ref) relations.set(id, ref);
+  }
+  const inFile = [...relations].sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
+  if (inFile.every(([id], i) => i === 0 || inFile[i - 1][0] < id)) return records;
+  return {
+    *[Symbol.iterator]() {
+      let turn = 0;
+      for (const record of records) yield relations.has(record[0]) ? inFile[turn++] : record;
+    },
+  };
+}
+
 /** Largest EXPRESS id across a (complete) entity index. */
 export function getMaxExpressId(index: CompleteEntityIndex): number {
   let max = 0;

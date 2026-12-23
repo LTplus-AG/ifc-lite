@@ -14,9 +14,10 @@
  * such element left, the original serves the first edited ones instead.
  *
  * A set can then be named by two relations, as IFC4 allows
- * (`IfcPropertySetDefinition.DefinesOccurrence` is `SET [0:?]`). An edited
- * element's own sets can change places for a reader that sorts by record
- * number: the new relation has a high one.
+ * (`IfcPropertySetDefinition.DefinesOccurrence` is `SET [0:?]`). The new
+ * relation has a high record number, so the order of the sets holds only as long
+ * as the relations keep their order in the file: a later save
+ * (`propertyRelationsInFileOrder`) and the subset export see to that (#14588).
  *
  * Every relation this export writes or rewrites spells several sets as the
  * typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14588): one the session

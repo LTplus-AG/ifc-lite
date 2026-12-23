@@ -297,7 +297,7 @@ export function uploadTileToGpu(
   }
 
   // Phase 1c: Pin referenced resident prototypes, then reserve protoPool slices.
-  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek);
+  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek, ctx.frameCounter);
   let pinnedProtoKeys: number[] = [];
   try {
     const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
@@ -324,7 +324,7 @@ export function uploadTileToGpu(
     }
 
     // Phase 2: Commit prototypes, GPU writes, and bound instance groups.
-    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos);
+    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos, ctx.frameCounter);
     const commitPages = (planned: PlannedFlatPage[]): ResidentFlatPageGpu[] => planned.map((p) => {
       ctx.tilePool.upload(p.vb, p.vertices);
       ctx.tilePool.upload(p.ib, p.idxBytes);
@@ -352,7 +352,7 @@ export function uploadTileToGpu(
       const flags = buildInstanceFlags(expressIds, ctx.vis);
       ctx.tilePool.upload(ibSlice, bytes);
       ctx.tilePool.upload(instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
-      ctx.protos.addRef(protoKey);
+      ctx.protos.addRef(protoKey, ctx.frameCounter);
       instancedGroups.push({ protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count, transparent });
       instTriangles += count * proto.triangles;
     }

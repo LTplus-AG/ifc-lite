@@ -89,6 +89,7 @@ export interface SharedPrototypeGpu {
   triangles: number;
   localBounds: readonly [number, number, number, number, number, number];
   refCount: number;
+  lastUsedFrame: number;
 }
 
 export interface ResidentUnboundedTile {

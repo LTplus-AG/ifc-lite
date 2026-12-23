@@ -148,7 +148,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   registerPrototype(payload: UnboundedPrototypePayload): number | null {
     if (this.destroyed) return null;
-    return this.protos.register(payload);
+    return this.protos.register(payload, this.frameCounter);
   }
 
   private retireTileResources(tile: ResidentUnboundedTile): void {

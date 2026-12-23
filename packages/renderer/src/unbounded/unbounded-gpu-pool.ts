@@ -8,8 +8,8 @@
  * Prevents Dawn/D3D12 heap fragmentation caused by rapid per-tile buffer
  * create/destroy churn:
  *   - Allocates fixed-size `GPUBuffer` arenas (<= 64 MiB slabs up to a hard
- *     <= 512 MiB ceiling) partitioned into uniform pages (`GPU_PAGE_BYTES`).
- *     A slice always takes whole pages.
+ *     <= 512 MiB ceiling) partitioned into uniform 64 KiB pages managed by an
+ *     integer free-list.
  *   - Uploads are split into `<= 4 MiB` chunks and strictly gated on a 32 MiB
  *     in-flight byte credit ceiling; excess chunks are queued and drained as
  *     `onSubmittedWorkDone` returns credits (supporting single uploads > 32 MiB
@@ -18,12 +18,7 @@
  *     so an in-flight render pass never reads overwritten memory.
  */
 
-/**
- * The least a slice takes. A streamed model has thousands of small slices: a shared
- * shape takes two and each group of its instances two more, mostly far below 4 KiB.
- * Must be a multiple of 4, for the offsets of vertex and index buffers.
- */
-export const GPU_PAGE_BYTES = 1024;
+export const GPU_PAGE_BYTES = 64 * 1024; // 64 KiB pages (1,024 pages per 64 MiB slab)
 const ARENA_SLAB_BYTES = 64 * 1024 * 1024; // 64 MiB per GPUBuffer slab
 const MAX_WRITE_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per writeBuffer call
 const MAX_INFLIGHT_UPLOAD_BYTES = 32 * 1024 * 1024; // 32 MiB queue credit cap
@@ -39,9 +34,7 @@ export interface GpuPageSlice {
 
 interface ArenaSlab {
   buffer: GPUBuffer;
-  freePages: number;
-  /** No free run of `n` pages starts before page `from[n]`. Longer runs start looking at the last entry. */
-  from: Uint32Array;
+  pages: number;
   /** Page state: 0 = free, 1 = allocated, 2 = retiring (waiting for GPU). */
   state: Uint8Array;
 }
@@ -51,9 +44,6 @@ interface QueuedChunk {
   byteOffset: number;
   data: Uint8Array<ArrayBuffer>;
 }
-
-/** Run lengths a slab remembers. Almost all slices of shapes and instance groups are shorter. */
-const REMEMBERED_PAGES = 16;
 
 export function pageRoundedBytes(byteLength: number): number {
   if (!Number.isFinite(byteLength)) return Infinity;
@@ -120,7 +110,7 @@ export class UnboundedGpuPagePool {
     return this.inFlightUploadBytes + this.deferredUploadBytes + aligned <= MAX_INFLIGHT_UPLOAD_BYTES;
   }
 
-  /** Allocate a contiguous run of pages for `byteLength`, or `null` if pool is full, invalid, or exceeds slab cap. */
+  /** Allocate a contiguous run of 64 KiB pages for `byteLength`, or `null` if pool is full, invalid, or exceeds slab cap. */
   allocate(byteLength: number): GpuPageSlice | null {
     if (this.destroyed || !Number.isFinite(byteLength) || byteLength <= 0) return null;
     const aligned = Math.ceil(byteLength / 4) * 4;
@@ -142,7 +132,7 @@ export class UnboundedGpuPagePool {
       usage: this.usage,
     });
     const slabIndex = this.slabs.length;
-    this.slabs.push({ buffer, freePages: slabPages, from: new Uint32Array(REMEMBERED_PAGES + 1), state: new Uint8Array(slabPages) });
+    this.slabs.push({ buffer, pages: slabPages, state: new Uint8Array(slabPages) });
     this.allocatedBytes += bytes;
     return this.claim(slabIndex, 0, pagesNeeded, aligned);
   }
@@ -245,7 +235,14 @@ export class UnboundedGpuPagePool {
     this.cancelQueuedForSlice(slice);
     const slab = this.slabs[slice.slabIndex];
     if (!slab) return;
-    this.livePayloadBytes = Math.max(0, this.livePayloadBytes - this.markFree(slab, slice, 1) * GPU_PAGE_BYTES);
+    let releasedPages = 0;
+    for (let i = 0; i < slice.pageCount; i++) {
+      if (slab.state[slice.startPage + i] === 1) {
+        slab.state[slice.startPage + i] = 0;
+        releasedPages++;
+      }
+    }
+    this.livePayloadBytes = Math.max(0, this.livePayloadBytes - releasedPages * GPU_PAGE_BYTES);
   }
 
   /** Release a slice back to the free-list AFTER the GPU finishes any pending submission. */
@@ -267,7 +264,14 @@ export class UnboundedGpuPagePool {
     this.retiringPayloadBytes += bytes;
     const finalize = () => {
       if (this.destroyed) return;
-      this.retiringPayloadBytes = Math.max(0, this.retiringPayloadBytes - this.markFree(slab, slice, 2) * GPU_PAGE_BYTES);
+      let finalized = 0;
+      for (let i = 0; i < slice.pageCount; i++) {
+        if (slab.state[slice.startPage + i] === 2) {
+          slab.state[slice.startPage + i] = 0;
+          finalized++;
+        }
+      }
+      this.retiringPayloadBytes = Math.max(0, this.retiringPayloadBytes - finalized * GPU_PAGE_BYTES);
     };
     const done = this.device.queue.onSubmittedWorkDone?.();
     if (done) void done.then(finalize, finalize);
@@ -289,44 +293,26 @@ export class UnboundedGpuPagePool {
   }
 
   private findFreeRun(pagesNeeded: number): { slabIndex: number; startPage: number } | null {
-    const known = Math.min(pagesNeeded, REMEMBERED_PAGES);
-    for (let slabIndex = 0; slabIndex < this.slabs.length; slabIndex++) {
-      const { state, freePages, from } = this.slabs[slabIndex]!;
-      if (freePages < pagesNeeded) continue;
-      let first = state.length;
-      for (let start = state.indexOf(0, from[known]); start >= 0;) {
-        let end = start + 1;
-        while (end - start < pagesNeeded && state[end] === 0) end++;
-        if (end - start >= known) first = Math.min(first, start);
-        if (end - start === pagesNeeded) {
-          from[known] = first;
-          return { slabIndex, startPage: start };
+    for (let s = 0; s < this.slabs.length; s++) {
+      const st = this.slabs[s]!.state;
+      let runStart = 0;
+      let runLen = 0;
+      for (let p = 0; p < st.length; p++) {
+        if (st[p] === 0) {
+          if (runLen === 0) runStart = p;
+          runLen++;
+          if (runLen >= pagesNeeded) return { slabIndex: s, startPage: runStart };
+        } else {
+          runLen = 0;
         }
-        start = state.indexOf(0, end);
       }
-      from[known] = first;
     }
     return null;
   }
 
-  /** Free the pages of `slice` that are in `state`. Returns how many. */
-  private markFree(slab: ArenaSlab, slice: GpuPageSlice, state: number): number {
-    let freed = 0;
-    for (let page = slice.startPage; page < slice.startPage + slice.pageCount; page++) {
-      if (slab.state[page] !== state) continue;
-      slab.state[page] = 0;
-      freed++;
-    }
-    slab.freePages += freed;
-    // A run that these pages complete may start before them.
-    for (let n = 1; n <= REMEMBERED_PAGES; n++) slab.from[n] = Math.min(slab.from[n]!, Math.max(0, slice.startPage - n + 1));
-    return freed;
-  }
-
   private claim(slabIndex: number, startPage: number, pageCount: number, byteLength: number): GpuPageSlice {
     const slab = this.slabs[slabIndex]!;
-    slab.state.fill(1, startPage, startPage + pageCount);
-    slab.freePages -= pageCount;
+    for (let i = 0; i < pageCount; i++) slab.state[startPage + i] = 1;
     this.livePayloadBytes += pageCount * GPU_PAGE_BYTES;
     return {
       slabIndex,

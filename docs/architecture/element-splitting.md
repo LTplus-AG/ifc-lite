@@ -361,7 +361,9 @@ Single shared helper `cloneElementMetadata(dataStore, view, editor,
 sourceExpressId, targetExpressIds)` (`metadata-clone.ts`) that:
 
 1. Walks every `IfcRelDefinesByProperties` referencing the source,
-   appends the target to its `RelatedObjects` list.
+   appends the target to its `RelatedObjects` list. When the relation names
+   several sets and the target may take only some of them, the target gets
+   its own relation for those.
 2. Same for `IfcRelDefinesByType` (occurrence → type).
 3. Same for `IfcRelAssociatesClassification` and
    `IfcRelAssociatesMaterial`.

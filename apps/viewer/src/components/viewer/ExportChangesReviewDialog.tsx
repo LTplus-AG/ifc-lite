@@ -177,8 +177,8 @@ export function ExportChangesReviewDialog({
               models: t('exportChangesReviewDialog.modelsCount', { count: groups.length }),
             })
       }
-      contentClassName="sm:max-w-2xl overflow-hidden"
-      optionsClassName="py-2"
+      contentClassName="sm:max-w-2xl"
+      optionsClassName="space-y-4 py-2 pr-1"
       cancelLabel={t('common.cancel')}
       exportLabel={t('exportChangesReviewDialog.exportButton')}
       exportingLabel={t('exportChangesReviewDialog.exportingLabel')}
@@ -191,7 +191,7 @@ export function ExportChangesReviewDialog({
           {t('exportChangesReviewDialog.emptyStateMessage')}
         </p>
       ) : (
-        <div className="max-h-dialog-body overflow-y-auto pr-1 space-y-4 py-2">
+        <div className="space-y-4">
           {groups.map((group) => (
             <div key={group.modelId}>
               <div className="text-xs font-semibold text-foreground mb-1.5 truncate" title={group.modelName}>

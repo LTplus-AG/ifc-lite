@@ -71,8 +71,9 @@ export interface Mutation {
   oldQuantityType?: number;
   /** Previous unit; null records an explicitly absent unit. */
   oldUnit?: string | null;
-  /** The quantity had the file's own unit, `oldUnit` being its symbol or null without one: undo leaves it so (#14755). */
+  /** The quantity had (or, by this write, has) the file's own unit; `oldUnit` (or `unit`) is only its symbol, if it has one (#14755). */
   oldUnitFromFile?: true;
+  unitFromFile?: true;
   /** Unit (for quantities) */
   unit?: string;
   /** Explicitly removed unit in a quantity edit; absent in older histories. */
@@ -194,7 +195,6 @@ export interface QuantityMutation {
   value?: number;
   /** Quantity type (Length, Area, Volume, etc.) */
   quantityType?: number;
-  /** Unit (optional). */
   unit?: string;
   /** Explicitly clear an inherited source unit rather than retaining it. */
   unitRemoved?: boolean;

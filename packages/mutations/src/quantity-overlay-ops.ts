@@ -10,6 +10,7 @@ import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
+import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
@@ -146,6 +147,9 @@ export function createQuantitySetOverlay(
   return mutation;
 }
 
+/** The unit a quantity has in the file, whatever an edit named since. A string or `undefined` cannot say so. */
+export const FILE_UNIT = Symbol('unit of the file');
+
 /** Set a single quantity value (creating its quantity set if absent). */
 export function writeQuantityOverlay(
   ctx: QuantityOverlayContext,
@@ -154,7 +158,7 @@ export function writeQuantityOverlay(
   quantName: string,
   value: number,
   qType: QuantityType,
-  unit: string | null | undefined,
+  unit: string | null | undefined | typeof FILE_UNIT,
   skipHistory: boolean,
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'edit');
@@ -170,7 +174,7 @@ export function writeQuantityOverlay(
   );
 
   const unitRemoved = unit === null || (unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
-  const effectiveUnit = unit === undefined ? before.namedUnit : unit ?? undefined;
+  const effectiveUnit = unit === FILE_UNIT ? undefined : unit === undefined ? before.namedUnit : unit ?? undefined;
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
   const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
@@ -214,7 +218,8 @@ export function writeQuantityOverlay(
     ...(before.oldUnitFromFile ? { oldUnitFromFile: true } : {}),
     newValue: value,
     quantityType: qType,
-    unit: effectiveUnit,
+    unit: unit === FILE_UNIT ? findQuantityInBaseSets(baseQsets, qsetName, quantName)?.explicitUnit : effectiveUnit,
+    ...(unit === FILE_UNIT ? { unitFromFile: true } : {}),
     unitRemoved,
   };
 

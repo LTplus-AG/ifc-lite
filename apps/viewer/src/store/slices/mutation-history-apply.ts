@@ -97,10 +97,10 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     view.restoreSetOverlay(mutation.setOverlay.before);
   } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
     replayPropertyMutation(view, mutation, 'undo', true);
-  } else if (mutation.type === 'CREATE_QUANTITY') {
-    // Undo creation: remove the quantity mutation
-    view.removeQuantityMutation(mutation.entityId, mutation.psetName!, mutation.propName);
-  } else if (mutation.type === 'UPDATE_QUANTITY') {
+  } else if (mutation.type === 'CREATE_QUANTITY' && !mutation.propName) {
+    // A whole set from a record without a snapshot.
+    view.removeQuantityMutation(mutation.entityId, mutation.psetName!);
+  } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
     replayQuantityMutation(view, mutation, 'undo', true);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (mutation.attributeName) {

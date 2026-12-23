@@ -15,6 +15,7 @@ type QuantityReplayTarget = {
   /** Sets the value in the unit the file states, `symbol`: `null` if it cannot be read, `undefined` if this kind does not use it. */
   setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, symbol: string | null | undefined, skipHistory?: boolean): unknown;
+  removeQuantityMutation?(entityId: number, qsetName: string, name: string): unknown;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -26,13 +27,22 @@ export function replayQuantityMutation(
 ): void {
   const { entityId, psetName, propName } = mutation, undo = direction === 'undo';
   const value = undo ? mutation.oldValue : mutation.newValue;
-  if (!psetName || !propName || value === undefined) return;
+  if (!psetName || !propName) return;
   const replay = (write: () => void) => skipHistory && target.replayRecord ? target.replayRecord(mutation, direction, write) : write();
-  if (undo && value === null) {
-    // Only a deleted quantity has no old value. An early history, which names no old unit, may just not know it.
-    if (mutation.oldUnit !== undefined && target.deleteQuantity) replay(() => target.deleteQuantity?.(entityId, psetName, propName, skipHistory));
+  // There was no quantity before: it was new, or deleted in the session. Earlier
+  // versions recorded the second case as an update without an old value (#14666).
+  if (undo && (mutation.type === 'CREATE_QUANTITY' || value === null)) {
+    // An early history, which names no old unit, may just not know the old value: then nothing is deleted.
+    if (mutation.type !== 'CREATE_QUANTITY' && mutation.oldUnit === undefined) return;
+    // `null`: neither the file nor an added set has it, so only its own row has to go.
+    replay(() => {
+      if (!target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
+        target.removeQuantityMutation?.(entityId, psetName, propName);
+      }
+    });
     return;
   }
+  if (value === undefined) return;
   const needsCurrent = undo
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;

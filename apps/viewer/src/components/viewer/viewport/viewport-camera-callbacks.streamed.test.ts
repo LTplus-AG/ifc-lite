@@ -93,7 +93,7 @@ it('without a streamed model Home keeps the box of the loaded geometry', () => {
   assert.deepEqual(view.settledTarget().map(Math.abs), [0, 0, 0]);
 });
 
-/** Express ID -> where the element is. Element 30 has no geometry, and no tile is loaded. */
+/** Express ID -> where the element is. Element 30 has no geometry, 31 cannot be read, 32 is over the mesh budget. No tile is loaded. */
 const ELEMENTS = new Map<number, TileBox>([
   [448, { min: [100, 0, 40], max: [104, 4, 60] }],
   [900, { min: [300, 0, 40], max: [304, 4, 60] }],
@@ -104,14 +104,15 @@ function streamedModel(selected: { id: number | null; ids: Set<number> }, option
   const view = setup(CITY, selected);
   const meshed: number[][] = [];
   const meshers = {
-    async mesh({ tileId, productIds }: { tileId: number; productIds: Uint32Array }) {
+    async mesh({ tileId, productIds }: { tileId: number; productIds: Uint32Array }, signal: AbortSignal) {
       meshed.push([...productIds]);
-      await options.mesh?.();
+      await Promise.race([options.mesh?.(), new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); })]);
+      if (productIds.includes(32)) throw new RangeError('IFC tile mesh budget exceeded');
       const found = [...productIds].flatMap(id => ELEMENTS.get(id) ?? []);
       const axis = (pick: 'min' | 'max', i: number) => Math[pick](...found.map(box => box[pick][i]!));
       const corner = (pick: 'min' | 'max'): [number, number, number] => found.length ? [axis(pick, 0), axis(pick, 1), axis(pick, 2)] : [0, 0, 0];
       return {
-        missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array(),
+        missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: productIds.filter(id => id === 31),
         buffer: encodeTilePayload({
           tileId, originYup: [0, 0, 0], boundsMin: corner('min'), boundsMax: corner('max'),
           productIds, productColors: new Uint32Array(productIds.length), opaquePages: [], transparentPages: [],
@@ -177,7 +178,9 @@ it('a large set of streamed elements is measured in parts (#14750)', async () =>
 for (const [name, selected, options, message] of [
   ['an element without geometry', 30, {}, /no geometry/],
   ['a file that is still being indexed', 448, { indexed: false }, /indexed/],
-  ['an element that cannot be read', 448, { mesh: async () => { throw new Error('mesher failed'); } }, /Could not find/],
+  ['an element that cannot be read', 31, {}, /Could not find/],
+  ['an element over the mesh budget', 32, {}, /Could not find/],
+  ['a mesher that fails', 448, { mesh: async () => { throw new Error('mesher failed'); } }, /Could not find/],
 ] as const) {
   it(`Frame says why the camera stays for ${name} (#14750)`, async () => {
     mock.method(console, 'error', () => {});
@@ -218,6 +221,119 @@ it('the newest Frame wins while an earlier one is still being read (#14750)', as
   waiting[0]!();
   await settle();
   waiting[1]!();
+  await settle();
+  assert.deepEqual(view.settledTarget(), [302, 2, 50]);
+});
+
+const waitingMesh = () => {
+  const held = { release: () => {} };
+  return { held, mesh: () => new Promise<void>(resolve => { held.release = resolve; }) };
+};
+const poseOf = (camera: Camera) => [camera.getPosition(), camera.getTarget()];
+
+const moves: [string, (view: ReturnType<typeof setup>) => void][] = [
+  ['an orbit', ({ camera }) => camera.orbit(40, 10)],
+  ['a wheel step', ({ camera }) => camera.zoom(-50, false, 400, 300, 800, 600)],
+  ['a pan', ({ camera }) => camera.pan(30, 0)],
+  ['a step in walk mode', ({ camera }) => { const { x, y, z } = camera.getPosition(); camera.setPosition(x + 1, y, z); }],
+  ['the toolbar zoom', ({ callbacks }) => callbacks.zoomIn?.()],
+  ['a set rotation', ({ callbacks }) => callbacks.setCameraRotation?.({ azimuth: 10, elevation: 20 })],
+  ['a rotation', ({ callbacks }) => callbacks.rotateLeft?.()],
+  ['a clash region', ({ callbacks }) => callbacks.frameClashRegion?.({ x: 0, y: 0, z: 0 }, { x: 9, y: 9, z: 9 })],
+];
+for (const [name, move] of moves) {
+  it(`${name} wins over a Frame that is still being read (#14750)`, async () => {
+    const shown = toasts(), { held, mesh } = waitingMesh();
+    const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
+    view.callbacks.frameSelection?.();
+    await settle();
+    assert.deepEqual(view.meshed, [[448]]);
+    move(view);
+    held.release();
+    await settle();
+    view.settledTarget();
+    const moved = poseOf(view.camera);
+    const alone = streamedModel({ id: 448, ids: new Set() });
+    move(alone);
+    alone.settledTarget();
+    assert.deepEqual(moved, poseOf(alone.camera));
+    assert.deepEqual(shown, []);
+  });
+}
+
+it('a move that was running before Frame does not stop it (#14750)', async () => {
+  const { held, mesh } = waitingMesh();
+  const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
+  view.callbacks.home?.();
+  view.callbacks.frameSelection?.();
+  view.settledTarget();
+  await wait(100);
+  held.release();
+  await settle();
+  assert.deepEqual(view.settledTarget(), [102, 2, 50]);
+});
+
+it('a box that takes long is announced, a quick one is not (#14750)', async () => {
+  const shown = toasts();
+  const quick = streamedModel({ id: null, ids: new Set() });
+  quick.callbacks.frameEntities?.([448]);
+  await wait(1050);
+  quick.settledTarget();
+  assert.deepEqual(shown, []);
+  const slow = streamedModel({ id: null, ids: new Set() }, { mesh: () => wait(1100) });
+  slow.callbacks.frameEntities?.([448]);
+  await wait(1200);
+  assert.deepEqual(slow.settledTarget(), [102, 2, 50]);
+  assert.deepEqual(shown, ['Looking for the selection in the file…']);
+});
+
+const many = (first: number[]) => [...first, ...Array.from({ length: 1100 }, (_, i) => 10_000 + i)];
+for (const [name, ids, message] of [
+  ['one of them cannot be read', [448, 31], /outside the view/],
+  ['one of them is over the mesh budget', [448, 32], /outside the view/],
+  ['there are too many to measure all', many([448]), /outside the view/],
+  ['there are too many to rule out geometry', many([]), /Could not find/],
+] as const) {
+  it(`Frame does not hide that ${name} (#14750)`, async () => {
+    const shown = toasts();
+    const view = streamedModel({ id: null, ids: new Set(ids) });
+    const before = view.settledTarget();
+    view.callbacks.frameSelection?.();
+    await settle();
+    assert.equal(shown.length, 1);
+    assert.match(shown[0]!, message);
+    assert.deepEqual(view.settledTarget(), ids[0] === 448 ? [102, 2, 50] : before);
+  });
+}
+
+for (const end of ['the model or its 3D view goes away', 'something else is selected'] as const) {
+  it(`Frame ends without a message when ${end} (#14750)`, async () => {
+    mock.method(console, 'error', () => {});
+    const shown = toasts(), { mesh } = waitingMesh();
+    const selected = { id: 448, ids: new Set<number>() };
+    const view = streamedModel(selected, { mesh });
+    view.callbacks.frameSelection?.();
+    await settle();
+    if (end === 'something else is selected') selected.id = 900;
+    else view.session.abort();
+    await wait(1100);
+    assert.deepEqual(shown, []);
+  });
+}
+
+it('a Frame that never gets an answer ends at its deadline and frees the reader (#14750)', async () => {
+  mock.method(console, 'error', () => {});
+  const shown = toasts(), deadlines: AbortController[] = [], waiting = [() => new Promise<void>(() => {})];
+  mock.method(AbortSignal, 'timeout', () => { const timer = new AbortController(); deadlines.push(timer); return timer.signal; });
+  const view = streamedModel({ id: null, ids: new Set() }, { mesh: async () => { await waiting.pop()?.(); } });
+  view.callbacks.frameEntities?.([448]);
+  await settle();
+  assert.equal(deadlines.length, 1);
+  deadlines[0]!.abort(new DOMException('timed out', 'TimeoutError'));
+  await settle();
+  assert.equal(shown.length, 1);
+  assert.match(shown[0]!, /Could not find/);
+  view.callbacks.frameEntities?.([900]);
   await settle();
   assert.deepEqual(view.settledTarget(), [302, 2, 50]);
 });

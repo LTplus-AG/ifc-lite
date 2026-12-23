@@ -77,11 +77,9 @@ export function createViewportCameraCallbacks(
     wakeSceneProjectors();
   };
 
-  // Bounds in a streamed model arrive later. Any other camera move in between wins.
-  const streamed = createStreamedFraming();
+  const streamed = createStreamedFraming(camera);
 
   const applyViewpoint = (viewpoint: CameraViewpoint, animate = true, durationMs = 300) => {
-    streamed.cancel();
     applyViewpointToCamera(camera, viewpoint, animate, durationMs);
     // Unchanged mode: skip the store write, which notifies every subscriber.
     if (useViewerStore.getState().projectionMode !== viewpoint.projectionMode) {
@@ -142,7 +140,6 @@ export function createViewportCameraCallbacks(
 
   return {
     setPresetView: (view) => {
-      streamed.cancel();
       // Pass actual geometry bounds to avoid distance drift. When the Cesium
       // world-context basemap is actually rendering, TOP/BOTTOM read as a map
       // (north up) instead of the building's IfcSite axes; elsewhere they stay
@@ -159,7 +156,6 @@ export function createViewportCameraCallbacks(
       calculateScale();
     },
     setPresetDirection: (direction) => {
-      streamed.cancel();
       // Diagonals are never north-up: the Cesium top remap only concerns the pole views.
       camera.setPresetDirection(
         direction,
@@ -170,7 +166,6 @@ export function createViewportCameraCallbacks(
       calculateScale();
     },
     fitAll: () => {
-      streamed.cancel();
       // Zoom to fit without changing view direction, framing what is VISIBLE (#5884).
       // While Cesium georeference placement editing is active, frame the current
       // transformed draft + gizmo ring without mutating the draft; outside edit
@@ -196,7 +191,6 @@ export function createViewportCameraCallbacks(
       calculateScale();
     },
     home: () => {
-      streamed.cancel();
       const models = useViewerStore.getState().models;
       const box = noModelShown(models.values())
         ? null
@@ -245,12 +239,14 @@ export function createViewportCameraCallbacks(
     frameSelection: (durationMs = 300) => {
       if (deferSelectionFrameWhileHeld(durationMs)) return false;
       const ids = idsToFrame();
-      const streamedFrame = streamed.frame(ids, ({ min, max }) => {
+      const isStillSelected = () => {
         const now = idsToFrame();
-        if (now.length !== ids.length || now.some((id, i) => id !== ids[i])) return false; // selected something else
+        return now.length === ids.length && now.every((id, i) => id === ids[i]);
+      };
+      const streamedFrame = streamed.frame(ids, ({ min, max }) => {
         wakeSceneProjectors();
         return frameSelectionBounds(camera, renderer, min, max, durationMs, calculateScale);
-      });
+      }, isStillSelected);
       if (streamedFrame) return streamedFrame;
       const bounds = useViewerStore.getState().cameraCallbacks.selectionBounds?.();
       if (!bounds) return false;
@@ -259,7 +255,6 @@ export function createViewportCameraCallbacks(
     },
     // A caller's NaN duration must not reach the camera animation, which would never finish.
     frameBounds: (min, max, options) => {
-      streamed.cancel();
       const rawDuration = options?.durationMs;
       const durationMs = typeof rawDuration === 'number' && Number.isFinite(rawDuration) ? rawDuration : 300;
       wakeSceneProjectors();
@@ -282,7 +277,6 @@ export function createViewportCameraCallbacks(
       if (bounds) frame(bounds.min, bounds.max);
     },
     frameBuildingExtent: () => {
-      streamed.cancel();
       const target = computeBuildingExtentBounds(ctx, renderer);
       if (!target) return;
       if (isValidFrameSpan(target.min, target.max)) {

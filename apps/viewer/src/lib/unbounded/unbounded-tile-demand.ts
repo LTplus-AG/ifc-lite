@@ -13,6 +13,8 @@ import type { TileTask } from './unbounded-sparse-tile.js';
 
 type Point = readonly [number, number, number];
 export interface ProductBounds { min: Point; max: Point }
+/** `box` is null when none of the elements read has geometry. */
+export interface MeasuredBounds { box: ProductBounds | null; unread: number }
 interface ProbeJob {
   signal: AbortSignal;
   run(): Promise<void>;
@@ -139,15 +141,19 @@ export class TileDemand {
     });
   }
 
-  /** The box around several products, null when none of them has geometry. Works before their
+  /** The box around several products, and how many of them could not be read. Works before their
    * tiles are loaded, and like the probe above it leaves tiles and cache alone (#14750). */
-  meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<ProductBounds | null> {
+  meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> {
     const task = { tileId: 0, originYup: [...originYup] as [number, number, number], productIds };
     return this.queueProbe(task, signal, result => {
       const payload = decodeTilePayload(result.buffer);
       if (!payload) throw new Error('Invalid IFC mesh response for product bounds');
-      if (!payload.flatTriangles && !payload.instanceCount) return null;
-      return { min: payload.boundsMin, max: payload.boundsMax };
+      const unread = result.missingProducts.length + result.failedProducts.length;
+      if (payload.flatTriangles || payload.instanceCount) {
+        return { box: { min: payload.boundsMin, max: payload.boundsMax }, unread };
+      }
+      // Without the records they refer to, elements can look as if they had no geometry.
+      return { box: null, unread: result.missingDependencies ? productIds.length : unread };
     });
   }
 

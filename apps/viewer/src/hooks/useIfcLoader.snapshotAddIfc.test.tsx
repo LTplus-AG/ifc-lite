@@ -42,7 +42,7 @@ const until = async (done: () => boolean, turns: number) => { for (let turn = 0;
 for (const outcome of ['served', 'miss'] as const) {
   for (const from of ['the same component', 'another component'] as const) {
     it(`an IFC file added from ${from} during a reopen takes its ids after the reopened model (${outcome})`, { skip: harness.skip }, async (t) => {
-      let parsed = false, adding: Promise<void> | undefined, early = false;
+      let parsed = false, adding: Promise<void> | undefined, early = false, loading = false;
       const { log } = console;
       mock.method(console, 'log', (...args: unknown[]) => { if (String(args[0]).startsWith('[useIfc] finalizing:')) parsed = true; log(...args); });
       storeSnapshot(t, async ({ beginLoad, finalizeModel, setGeometryResult }) => {
@@ -51,7 +51,9 @@ for (const outcome of ['served', 'miss'] as const) {
         adding = loader!.loadFile(ifc('added.ifc'), { kind: 'federated', modelId: 'added' });
         // Another component's add parses beside the reopen and must reach its registration before the reopen ends. The same one's waits earlier.
         if (from === 'another component') assert.ok(await until(() => parsed, 2000), 'the added file is parsed and meshed while the reopen runs');
-        early = await until(() => state().models.has('added'), 60);
+        await until(() => state().models.has('added') || !state().loading, 60);
+        early = state().models.has('added');
+        loading = state().loading;
         if (outcome === 'miss') return 'miss';
         const mesh: MeshData = { expressId: wallId, color: [1, 1, 1, 1], positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) };
         const geometry = { meshes: [mesh], totalVertices: 3, totalTriangles: 1, coordinateInfo };
@@ -64,6 +66,7 @@ for (const outcome of ['served', 'miss'] as const) {
         await adding;
       });
       assert.equal(early, false, 'nothing registers before the reopened model');
+      assert.equal(loading, true, 'the viewer counts as loading while the added file waits');
       const { models } = state();
       assert.deepEqual([...models.keys()], ['stored', 'added']);
       assert.equal(models.get('stored')?.loadState, 'complete');

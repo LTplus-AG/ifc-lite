@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractPredefinedPropertySetNames, type IfcDataStore } from '@ifc-lite/parser';
-import { PARAMETER_VALUES_SET, type EffectiveChange, type MutablePropertyView } from '@ifc-lite/mutations';
+import { extractPredefinedPropertySetNames, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PARAMETER_VALUES_SET, type EffectiveChange, type MutablePropertyView, type Mutation, type StoreEditor } from '@ifc-lite/mutations';
+import { createStyleEntityReader } from './style-entity-reader.js';
 
 /**
  * The property and quantity set records `source` no longer has, although its
@@ -25,16 +26,31 @@ export function deletedDefinitions(view: MutablePropertyView | null, source: num
 
 /** Repeat the source's detaches by GlobalId on `target`. A host that reads the new
  * element through its source would otherwise show the detached sets on it again. */
-export function carryDetachedSets(store: IfcDataStore, view: MutablePropertyView, target: number, changes: readonly EffectiveChange[]): void {
+export function carryDetachedSets(store: IfcDataStore, editor: StoreEditor, target: number, changes: readonly EffectiveChange[]): void {
   const detached = changes.filter(change => change.setGlobalId !== undefined);
   if (!detached.length) return;
-  // The view refuses a detach under the name of a read-only set the target has.
-  // Without it only such a host's list differs: the target is not related to the detached set.
-  const readOnly = new Set([PARAMETER_VALUES_SET, ...extractPredefinedPropertySetNames(store, view.resolveBaseEntityId(target), view, target)]);
-  // Replayed, because the target's own relationships do not list these sets.
-  view.applyMutations(detached.filter(({ kind, setName }) => kind === 'qset-deleted' || !readOnly.has(setName!))
-    .map(({ kind, setName, setGlobalId, setExpressId }) => ({
+  const view = editor.getMutationView(), read = createStyleEntityReader(store, editor);
+  // The view refuses a detach under the name of a read-only set the target has, or
+  // one that selects another record. Without it only such a host's list differs:
+  // the target is not related to the detached set.
+  const base = view.resolveBaseEntityId(target);
+  const readOnly = new Set([PARAMETER_VALUES_SET, ...extractPredefinedPropertySetNames(store, base, view, target)]);
+  const listed = { 'pset-deleted': extractPropertiesOnDemand(store, base, view, target), 'qset-deleted': extractQuantitiesOnDemand(store, base, view) };
+  const rows: Mutation[] = [];
+  for (const { kind, setName, setGlobalId, setExpressId } of detached) {
+    if (kind !== 'pset-deleted' && kind !== 'qset-deleted') continue;
+    // A kept set may have taken over the GlobalId since, so select the record by what it is called now.
+    // Replay refuses a blank GlobalId, so a cleared one keeps the selector of the detach.
+    const now = setExpressId === undefined ? undefined : read(setExpressId)?.attributes;
+    const name = typeof now?.[2] === 'string' ? now[2] : setName, globalId = typeof now?.[0] === 'string' && now[0].trim() ? now[0] : setGlobalId;
+    if (name === undefined || (kind === 'pset-deleted' && readOnly.has(name))) continue;
+    if (setExpressId !== undefined && listed[kind].some(set => set.name === name && set.globalId === globalId
+      && 'expressId' in set && set.expressId !== setExpressId)) continue;
+    rows.push({
       id: '', timestamp: 0, modelId: '', entityId: target, type: kind === 'qset-deleted' ? 'DETACH_QUANTITY_SET' : 'DETACH_PROPERTY_SET',
-      psetName: setName, setGlobalId, ...(setExpressId !== undefined && { setExpressId }),
-    })));
+      psetName: name, setGlobalId: globalId, ...(setExpressId !== undefined && { setExpressId }),
+    });
+  }
+  // Replayed, because the target's own relationships do not list these sets.
+  view.applyMutations(rows);
 }

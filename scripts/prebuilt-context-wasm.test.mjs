@@ -10,10 +10,10 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { INPUTS_FILE } from './lib/wasm-build-inputs.mjs';
@@ -122,7 +122,7 @@ async function fixture(t) {
     }
     return result;
   };
-  return { root, bin, manifests, published, write, eligible, online, fetch, build };
+  return { root, aside, bin, manifests, published, write, eligible, online, fetch, build };
 }
 
 test('sources equal to the release tags and no wasm-pack: the build output has the context WASM', async (t) => {
@@ -213,17 +213,52 @@ test('a refused fetch leaves an unverified context WASM as it was', async (t) =>
   assert.deepEqual(readFileSync(join(root, SRC, BINARY)), ENGINE);
 });
 
-test('a build whose context WASM is gone does not keep the copy of an earlier build', async (t) => {
-  const { root, write, build } = await fixture(t);
+/** Another job: a fresh checkout, the engine, and the finished dist as actions/upload-artifact hands it over. */
+function receiveFinishedBuild({ root, aside, write, build }) {
   write(root, 'packages/wasm/pkg/ifc-lite_bg.wasm', ENGINE);
   write(root, `${SRC}/${BINARY}`, CONTEXT);
   assert.equal(build().status, 0);
-  assert.deepEqual(readFileSync(join(root, DIST_BINARY)), CONTEXT);
-  rmSync(join(root, SRC, BINARY));
-  const failed = build();
-  assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /dist has no context metadata WASM/);
-  assert.equal(existsSync(join(root, DIST_BINARY)), false);
+  const handedOver = mkdtempSync(join(aside, 'build-output-'));
+  // Hidden files are left out of an artifact by default.
+  cpSync(join(root, 'packages/tiles3d/dist'), handedOver, { recursive: true, filter: (path) => !basename(path).startsWith('.') });
+  git(root, 'clean', '-fdxq', '-e', 'node_modules');
+  assert.equal(existsSync(join(root, SRC, BINARY)), false);
+  cpSync(handedOver, join(root, 'packages/tiles3d/dist'), { recursive: true });
+  write(root, 'packages/wasm/pkg/ifc-lite_bg.wasm', ENGINE);
+}
+
+test('a rebuild on a finished dist keeps its context WASM', async (t) => {
+  const repo = await fixture(t);
+  receiveFinishedBuild(repo);
+  // Twice: the first rebuild must leave the record for the next.
+  for (const rebuilt of [repo.build(), repo.build()]) assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  assert.deepEqual(readFileSync(join(repo.root, DIST_BINARY)), CONTEXT);
+});
+
+test('a rebuild on a dist that is not provably from these sources fails and drops its context WASM', async (t) => {
+  const record = join(dirname(DIST_BINARY), 'ifc_lite_context.build.json');
+  for (const [name, change] of [
+    ['no record', ({ root }) => rmSync(join(root, record))],
+    ['unreadable record', ({ root, write }) => write(root, record, '{')],
+    ['record of a build without git', ({ root, write }) => {
+      write(root, record, JSON.stringify({ ...JSON.parse(readFileSync(join(root, record), 'utf8')), sources: null }));
+      rmSync(join(root, '.git'), { recursive: true });
+    }],
+    ['other binary', ({ root, write }) => write(root, DIST_BINARY, ENGINE)],
+    ['other glue', ({ root, write }) => write(root, `${SRC}/ifc_lite_context.js`, 'newer glue\n')],
+    ['other Rust sources', ({ root, write }) => write(root, 'rust/core/lib.rs', 'pub fn changed() {}\n')],
+    ['other build script', ({ root, write }) => write(root, 'packages/tiles3d/scripts/build-metadata-wasm.mjs', '// other flags\n')],
+  ]) {
+    await t.test(name, async (t) => {
+      const repo = await fixture(t);
+      receiveFinishedBuild(repo);
+      change(repo);
+      const failed = repo.build();
+      assert.equal(failed.status, 1, failed.stdout);
+      assert.match(failed.stderr, /dist has no context metadata WASM/);
+      assert.equal(existsSync(join(repo.root, DIST_BINARY)), false);
+    });
+  }
 });
 
 test('a clean Vercel checkout takes the prebuilt path', async (t) => {

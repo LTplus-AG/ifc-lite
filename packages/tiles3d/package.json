@@ -54,6 +54,7 @@
   },
   "files": [
     "dist",
+    "!dist/metadata-wasm/ifc_lite_context.build.json",
     "README.md"
   ],
   "engines": {

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IfcTypeEnumToString, SPATIAL_STRUCTURE_TYPE_ENUMS } from '@ifc-lite/data';
 import { refuseTooWideAtLoad } from './columnar-source-read.js';
 import { EntityExtractor, IfcParser } from './index.js';
 import { contiguousSourceBytes } from './source-bytes.js';
@@ -57,20 +58,23 @@ describe('a record too wide to build, when a file loads (#14546)', () => {
   });
 
   // Without the container's row, the valid records under it left the hierarchy.
-  it.each([1, 2, 3])('keeps what is under a refused container in the hierarchy (#%i)', async (wide) => {
+  // The list is the hierarchy's own, so a container added there is tested here.
+  it.each(SPATIAL_STRUCTURE_TYPE_ENUMS.map((type) => IfcTypeEnumToString(type)))('keeps what is under a refused %s in the hierarchy', async (type) => {
     const refusals = spyOnRefusals();
-    const tail = (id: number) => pad(id === wide ? 260 : 0);
-    const store = await load(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;
-#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$${tail(1)});
-#2=IFCBUILDING('0aBcDeFgHiJkLmNoPqRsT1',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$${tail(2)});
-#3=IFCBUILDINGSTOREY('0aBcDeFgHiJkLmNoPqRsT2',$,'S',$,$,$,$,$,.ELEMENT.,3.${tail(3)});
+    const project = type === 'IfcProject';
+    const contained = async (extra: number) => {
+      const store = await load(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X3'));\nENDSEC;\nDATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$${pad(project ? extra : 0)});
+#2=${project ? 'IFCSITE' : type.toUpperCase()}('0aBcDeFgHiJkLmNoPqRsT1',$,'C',$,$,$,$,$,$,$${pad(project ? 0 : extra)});
 #10=IFCWALL('0aBcDeFgHiJkLmNoPqRsT3',$,'Good',$,$,$,$,$,$);
 #20=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT4',$,$,$,#1,(#2));
-#21=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT5',$,$,$,#2,(#3));
-#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('0aBcDeFgHiJkLmNoPqRsT6',$,$,$,(#10),#3);
+#21=IFCRELCONTAINEDINSPATIALSTRUCTURE('0aBcDeFgHiJkLmNoPqRsT5',$,$,$,(#10),#2);
 ENDSEC;\nEND-ISO-10303-21;\n`);
-    expect(refusals()).toEqual([wide]);
-    expect([...store.spatialHierarchy!.elementToStorey]).toEqual([[10, 3]]);
+      return store.spatialHierarchy?.project.children.map((node) => [node.expressId, node.elements]);
+    };
+    expect(await contained(0)).toEqual([[2, [10]]]);
+    expect(await contained(260)).toEqual([[2, [10]]]);
+    expect(refusals()).toEqual([project ? 1 : 2]);
   });
 
   // The length unit is read from the id index again, after the check at load.

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { IfcTypeEnumFromString, isSpatialStructureType } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { MAX_SEPARATORS, refuseTooWideAtLoad } from './columnar-source-read.js';
@@ -291,8 +292,10 @@ export async function prepareColumnarEntities(
     if (cat === CAT_SKIP) continue;
     const ref = refAt(i);
     // A refused container is reported and keeps its row: without one, the valid
-    // records under it would drop out of the spatial hierarchy.
-    if (source !== undefined && refuseTooWideAtLoad(source, ref) && cat !== CAT_SPATIAL) continue;
+    // records under it would drop out of the spatial hierarchy. The hierarchy
+    // says what a container is; CAT_SPATIAL lacks IfcSpatialZone.
+    if (source !== undefined && refuseTooWideAtLoad(source, ref)
+      && !isSpatialStructureType(IfcTypeEnumFromString(type))) continue;
     if (cat === CAT_PROPERTY_ENTITY) {
       if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
       else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);

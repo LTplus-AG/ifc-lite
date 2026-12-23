@@ -141,6 +141,46 @@ describe('#14624 StepExporter', () => {
     expect(text).toContain(repeated('C'));
     expect(warnings.filter(w => w.startsWith('Entity #12 appears more than once'))).toHaveLength(1);
   });
+
+  describe('a record number shared by a wall and a property value in the deferred index', () => {
+    const wall = (id: number, name = 'W') => `#${id}=IFCWALL('1AAAAAAAAAAAAAAAAAAA${id}',$,'${name}',$,$,$,$,$,$);`;
+    const value = (id: number, text = 'x') => `#${id}=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('${text}'),$);`;
+    const project = RECORDS[2];
+    const lines = (text: string) => text.match(/^#\d+=.*$/gm)?.filter(line => line !== project);
+    const dropped = (warnings: string[]) => warnings.filter(w => w.includes('appears more than once')).map(w => /#(\d+)/.exec(w)![1]);
+
+    it.each([
+      ['the value last', [wall(10), wall(11), value(10)], [wall(11), value(10)], ['10']],
+      ['the wall last', [value(10), wall(10), wall(11)], [wall(10), wall(11)], ['10']],
+      ['other values before and after it', [value(12), wall(10), wall(11), value(10), value(13)], [value(12), wall(11), value(10), value(13)], ['10']],
+      ['three records of the number', [value(10, 'a'), wall(10), wall(11), value(10, 'b')], [wall(11), value(10, 'b')], ['10', '10']],
+      ['a wall between two values', [value(10, 'a'), wall(11), value(10, 'b'), wall(10)], [wall(11), wall(10)], ['10', '10']],
+    ])('is written once, %s', async (_case, records, expected, warned) => {
+      for (const deferred of [true, false]) {
+        const opened = await open(file([project, ...records]), deferred);
+        expect(opened.store.deferredEntityIndex?.has(10) ?? false).toBe(deferred);
+        const { text, warnings } = run(opened);
+        expect(lines(text)).toEqual(expected);
+        expect(dropped(warnings)).toEqual(warned);
+      }
+    });
+
+    it('is written once after the record between them was deleted', async () => {
+      const opened = await open(file([project, wall(10), wall(11), value(10)]), true);
+      new StoreEditor(opened.store, opened.view).removeEntity(11);
+      const { text, warnings } = run(opened);
+      expect(lines(text)).toEqual([value(10)]);
+      expect(dropped(warnings)).toEqual(['10']);
+    });
+
+    it('is neither written nor reported once it is deleted', async () => {
+      const opened = await open(file([project, wall(10), wall(11), value(10)]), true);
+      new StoreEditor(opened.store, opened.view).removeEntity(10);
+      const { text, warnings } = run(opened);
+      expect(lines(text)).toEqual([wall(11)]);
+      expect(dropped(warnings)).toEqual([]);
+    });
+  });
 });
 
 describe('#14624 serializeSubset', () => {

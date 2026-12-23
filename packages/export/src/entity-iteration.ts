@@ -46,9 +46,9 @@ export interface CompleteEntityIndex {
 
 /**
  * Returns a view over the COMPLETE set of source entities — the primary
- * `entityIndex.byId` plus any `deferredEntityIndex`. The two indexes are
- * disjoint by construction (deferred atoms are removed from `byId`), so the
- * merged view never yields a duplicate id.
+ * `entityIndex.byId` plus any `deferredEntityIndex`. A record is in one of the
+ * two (deferred atoms are removed from `byId`), so the merged view yields an id
+ * twice only when the file does.
  *
  * Fast path: when there is no deferred index the primary index is returned
  * directly (no wrapper allocation, identical iteration order and cost).
@@ -132,8 +132,10 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
  * A repeated express id keeps the LAST record with that id, the one core's index
  * resolves it to (#7682, EXPORT-STEP-11; the Rust twin is `step_index::RecordIndex`),
  * and each record dropped is reported in `warnings`, in the Rust writer's words.
- * Equal ids are adjacent in the index, in file order, but not in source order, so
- * they are found before the walk; only their offsets are held.
+ * They are found before the walk; only their offsets are held. Within one index
+ * equal ids are adjacent, in file order. An id can also be in both the primary
+ * index and the deferred one, which comes second, so from the first step back in
+ * the ids on, each record is compared with the one the index answers for its id.
  */
 export function* writtenSourceRecords(
   index: CompleteEntityIndex,
@@ -141,16 +143,22 @@ export function* writtenSourceRecords(
   warnings: string[],
 ): Generator<[number, ExportEntityRef]> {
   const superseded = new Set<number>();
-  let heldId = -1, heldOffset = -1;
-  for (const [id, ref] of index) {
-    if (id === heldId && !isDeleted(id)) {
-      superseded.add(heldOffset);
-      warnings.push(
-        `Entity #${id} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
-      );
-    }
+  /** Of two records with one id, only the later can be the last. */
+  const dropEarlier = (id: number, a: number, b: number) => {
+    const earlier = Math.min(a, b);
+    if (a === b || superseded.has(earlier) || isDeleted(id)) return;
+    superseded.add(earlier);
+    warnings.push(
+      `Entity #${id} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
+    );
+  };
+  let heldId = -1, heldOffset = -1, steppedBack = false;
+  for (const [id, { byteOffset }] of index) {
+    if (id === heldId) dropEarlier(id, heldOffset, byteOffset);
+    steppedBack ||= id < heldId;
+    if (steppedBack) dropEarlier(id, index.get(id)?.byteOffset ?? byteOffset, byteOffset);
     heldId = id;
-    heldOffset = ref.byteOffset;
+    heldOffset = byteOffset;
   }
   for (const entry of inSourceOrder(index)) {
     if (!superseded.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;

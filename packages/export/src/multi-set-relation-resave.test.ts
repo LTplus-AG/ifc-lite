@@ -155,9 +155,8 @@ ${records}ENDSEC;`);
   });
 
   it.each([
-    // The parser keeps property values in an index of their own here, so #10 comes up in both.
-    ['the last number of all', 10, ['10 RELDEFINESBYPROPERTIES', '30 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '10 PROPERTYSINGLEVALUE']],
-    // #30 ends one index and starts the other, which drops the relation of that number.
+    // The parser keeps property values in an index of their own here, so the number is in both. Its last record is the one written (#14624).
+    ['a number in the middle of its index', 10, ['30 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '10 PROPERTYSINGLEVALUE']],
     ['the relation written right before it', 30, ['10 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '30 PROPERTYSINGLEVALUE']],
   ] as const)('saves a file that repeats a relation number for a property value, %s', async (_case, id, expected) => {
     const value = `#${id}=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('x'),$);\n`;

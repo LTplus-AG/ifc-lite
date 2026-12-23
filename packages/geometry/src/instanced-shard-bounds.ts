@@ -33,22 +33,28 @@ function keepsBoxes(m: Float32Array, at: number): boolean {
 interface TemplateBox { corners: Float32Array; complete: boolean }
 
 function templateBox(positions: Float32Array): TemplateBox {
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    const corners = new Float32Array(24);
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     let complete = true;
+    // Runs over every template vertex on the main thread, hence locals and plain
+    // comparisons (all false for NaN), as in `scanBounds`.
     for (let i = 0; i < positions.length; i += 3) {
-        if (!Number.isFinite(positions[i]) || !Number.isFinite(positions[i + 1]) || !Number.isFinite(positions[i + 2])) {
+        const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+        if (x > -Infinity && x < Infinity && y > -Infinity && y < Infinity && z > -Infinity && z < Infinity) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+            if (z < z0) z0 = z;
+            if (z > z1) z1 = z;
+        } else {
             complete = false;
-            continue;
-        }
-        for (let a = 0; a < 3; a++) {
-            const v = positions[i + a];
-            if (v < lo[a]) lo[a] = v;
-            if (v > hi[a]) hi[a] = v;
         }
     }
+    const corners = new Float32Array(24);
     for (let c = 0; c < 8; c++) {
-        for (let a = 0; a < 3; a++) corners[c * 3 + a] = (c >> a) & 1 ? hi[a] : lo[a];
+        corners[c * 3] = c & 1 ? x1 : x0;
+        corners[c * 3 + 1] = c & 2 ? y1 : y0;
+        corners[c * 3 + 2] = c & 4 ? z1 : z0;
     }
     return { corners, complete };
 }

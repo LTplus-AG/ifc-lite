@@ -45,7 +45,11 @@ function movesPending(state: ViewerState, only?: string): boolean {
 
 /** Whether a run can go on with `now`: hiding, collapsing or renaming a model writes a new map, but moves no shape. */
 export function sameShapes(start: ViewerState['models'], now: ViewerState['models']): boolean {
-  return start === now || (sameModels(start, now) && [...start].every(([id, model]) => now.get(id)!.geometryResult === model.geometryResult));
+  return start === now || (sameModels(start, now) && [...start].every(([id, model]) => {
+    const current = now.get(id)!;
+    // The id range decides which shapes in the scene are the model's own.
+    return current.geometryResult === model.geometryResult && current.maxExpressId === model.maxExpressId;
+  }));
 }
 
 /** The same models with the same data. Their shapes may have been released or read back. */
@@ -105,9 +109,10 @@ export async function atOneStoreyHeight<T>(
     signal.addEventListener('abort', abort, { once: true });
     const waiting = movesPending(start, modelId);
     let moved = false;
+    let gone = false;
     let compared = start.appliedEntityLevelOffsets;
     const unsubscribe = useViewerStore.subscribe((now) => {
-      if (replaced(now)) return abort();
+      if (replaced(now)) { gone = true; return abort(); }
       const drained = waiting && !movesPending(now, modelId);
       const still = sameOffsets(compared, now.appliedEntityLevelOffsets, modelId);
       // The same storeys in a new Map: the next change in the store need not compare them again.
@@ -123,7 +128,8 @@ export async function atOneStoreyHeight<T>(
     } catch (err) {
       if (signal.aborted) throw err;
       const now = useViewerStore.getState();
-      if (replaced(now) || (moved && changed(now))) throw unreadable(err, now) ? err : new ClashRunInterruptedError('modelsChanged');
+      // A model that was taken away and put back ended the read all the same.
+      if (gone || (moved && changed(now))) throw unreadable(err, now) ? err : new ClashRunInterruptedError('modelsChanged');
       // Whatever a disturbed attempt failed with, it is not this run's answer.
       if (!moved) throw err;
       if (reads === MAX_READS) throw new ClashRunInterruptedError('storeysKeptMoving');

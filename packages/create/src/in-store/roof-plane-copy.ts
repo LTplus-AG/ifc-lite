@@ -87,7 +87,7 @@ export function copyRoofPlaneParts(store: IfcDataStore, editor: StoreEditor, sou
     }
     for (const change of deletions) view.deleteQuantity(id, quantitySet, change.name!);
     for (const set of properties.filter(set => set.name === propertySet)) for (const p of set.properties) {
-      view.setProperty(id, set.name, p.name, p.value, p.type, units.property(set, p), false, p.dataType);
+      view.setProperty(id, set.name, p.name, p.value, p.type, units.property(p), false, p.dataType);
     }
     for (const change of propertyDeletions) view.deleteProperty(id, propertySet, change.name!);
   };

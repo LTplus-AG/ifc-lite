@@ -64,7 +64,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
         carrySharedPropertyEdits(view, source, target, set);
         continue;
       }
-      const propertyUnits = new Map(set.members.map((property, i) => [property, units.property(set.from[i], property)] as const));
+      const propertyUnits = new Map(set.members.map(property => [property, units.property(property)] as const));
       const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: propertyUnits.get(property) })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);

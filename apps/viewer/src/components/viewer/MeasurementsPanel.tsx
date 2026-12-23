@@ -17,8 +17,8 @@
 
 import { consumeMeasurementDestination, useMeasurementDestination } from '@/lib/panels/measurement-destination';
 import { useEffect, useState } from 'react';
-import { Boxes, Crosshair, List, Ruler, Trash2, X } from 'lucide-react';
-import { IconButton } from '@/components/ui/icon-button';
+import { Boxes, Crosshair, List, Ruler, Trash2 } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useViewerStore } from '@/store';
@@ -28,7 +28,7 @@ import { MeasurementList } from './tools/MeasurementList';
 import { MeasurePointReadout } from './tools/MeasurePointReadout';
 import { MeasureQuantities } from './tools/MeasureQuantities';
 import { SweptDiskInspection } from './properties/SweptDiskInspection';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useAssistantAction } from './assistant/AssistantAction';
 
 type PanelTab = 'list' | 'point' | 'quantities' | 'centreline';
 
@@ -40,6 +40,7 @@ const TABS: ReadonlyArray<{ id: PanelTab; labelKey: TranslationKey; titleKey: Tr
 ];
 
 export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const { confirmDialog } = useDialogs();
   const pointMode = useViewerStore((s) => s.activeTool === 'measure' && s.measureMode === 'point');
@@ -84,34 +85,26 @@ export function MeasurementsPanel({ onClose }: { onClose?: () => void }) {
       s.radiusMeasurements.length,
   );
 
+  const clearAll = async () => {
+    if (await confirmDialog({ description: t('measure.clearAllConfirm'), destructive: true })) clearMeasurements();
+  };
+
   return (
     <Tabs value={tab} onValueChange={(value) => setTab(value as PanelTab)} className="flex h-full flex-col">
-      {/* House header — icon, title, close, the same shape as every other
-          docked side panel (Environment, Point clouds, Cost). */}
-      <div className="flex items-center gap-2 border-b p-3">
-        <Ruler className="h-4 w-4 text-overlay-accent" />
-        <span className="flex-1 text-sm font-medium">{t('measure.panel.title')}</span>
-        {count > 0 && <span className="text-xs tabular-nums text-muted-foreground">{count}</span>}
-        {count > 0 && (
-          <IconButton
-            label={t('measure.clearAll')}
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={async () => {
-              if (await confirmDialog({ description: t('measure.clearAllConfirm'), destructive: true })) clearMeasurements();
-            }}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-        <AssistantAction />
-        {onClose && (
-          <IconButton label={t('measure.panel.close')} variant="ghost" size="icon" className="h-6 w-6" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<Ruler className="text-overlay-accent" />}
+        title={t('measure.panel.title')}
+        meta={count > 0 && <span className="text-xs tabular-nums text-muted-foreground">{count}</span>}
+        actions={[
+          count > 0 && {
+            id: 'measurements-clear', label: t('measure.clearAll'), icon: <Trash2 className="h-4 w-4" />,
+            onSelect: () => void clearAll(),
+          },
+          assistantAction,
+        ]}
+        onClose={onClose}
+        closeLabel={t('measure.panel.close')}
+      />
 
       <TabsList className="flex h-auto justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5" aria-label={t('measure.panel.title')}>
         {TABS.map(({ id, labelKey, titleKey, icon: Icon }) => (

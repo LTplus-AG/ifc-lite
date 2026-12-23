@@ -30,6 +30,7 @@ for (const screen of screens.split(',')) if (!SCREENS[screen]) throw new Error(`
 
 /** In the page: holds the world still and lets one level draw alone. Returns the stretch in which both levels are seen. */
 function rig(k) {
+  const FRAMES = 24;
   const { world } = window;
   const { composer } = world.parts;
   world.wake = () => {};
@@ -55,7 +56,8 @@ function rig(k) {
   };
   window.photograph = (p, only) => {
     alone = only;
-    draw(p);
+    // Edges are smoothed with the frames before, and the one before may be from far away: draw until nothing of it is left.
+    for (let i = 0; i < FRAMES; i++) draw(p);
     return document.querySelector('canvas').toDataURL('image/png');
   };
   const seen = [];
@@ -85,8 +87,6 @@ for (const screen of screens.split(',')) for (const k of pairs) {
   const [from, to] = await page.evaluate(rig, k);
   mkdirSync(`${out}/${name}`, { recursive: true });
   const take = async (file, p, only) => {
-    // Twice: the first picture may still smooth its edges with the one before.
-    await page.evaluate(([p, only]) => window.photograph(p, only), [p, only]);
     const url = await page.evaluate(([p, only]) => window.photograph(p, only), [p, only]);
     writeFileSync(`${out}/${name}/${file}.png`, Buffer.from(url.split(',')[1], 'base64'));
   };

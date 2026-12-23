@@ -111,6 +111,15 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     signal.removeEventListener('abort', dispose);
     session.dispose();
   };
+  const fail = (error: Error) => {
+    const storage = storageFailure(error);
+    const message = storage ? resolve(storage.key) : error.message;
+    if (owns()) {
+      useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
+        interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
+    }
+    args.onError(message, storage?.code ?? 'unbounded_error');
+  };
   signal.addEventListener('abort', dispose, { once: true });
   try {
     await session.start({
@@ -180,13 +189,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         warned = true;
       },
       onError(error) {
-        if (owns()) {
-          const storage = storageFailure(error);
-          const message = storage ? resolve(storage.key) : error.message;
-          useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
-            interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
-          args.onError(message, storage?.code ?? 'unbounded_error');
-        }
+        if (owns()) fail(error);
         dispose();
       },
     });
@@ -197,7 +200,13 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       console.warn('[useIfc] Local streaming prerequisites unavailable before admission; falling back to standard loader:', error.message);
       return 'fallback';
     }
-    if (isCurrent() && !signal.aborted && error instanceof UnboundedPreAdmissionError && error.storage?.reason) {
+    if (!isCurrent() || signal.aborted) throw error;
+    if (error instanceof Error && storageFailure(error)) {
+      fail(error);
+      args.settle();
+      return 'handled';
+    }
+    if (error instanceof UnboundedPreAdmissionError && error.storage?.reason) {
       const { reason, requiredBytes, availableBytes } = error.storage;
       const { key, code, retry } = storageRefusal(reason);
       const message = resolve(key, { needed: formatSize(requiredBytes), available: formatSize(availableBytes ?? 0) });

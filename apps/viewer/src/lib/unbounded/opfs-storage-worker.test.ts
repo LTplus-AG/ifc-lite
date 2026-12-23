@@ -159,6 +159,27 @@ describe('storage worker while tiles load (#14653)', () => {
     });
   }
 
+  for (const dropped of ['normal', 'private'] as const) {
+    for (const request of ['checkWarm', 'beginCold'] as const) {
+      it(`answers ${request} with an error when the browser drops the files while they are opened in a ${dropped} window (#14704)`, async () => {
+        const opfs = new MemoryOpfs();
+        const first = tab(opfs);
+        await indexStreamed(first.client, 3);
+        first.client.dispose();
+        // In the middle of the files, and for a saved index also with the last one.
+        for (const file of request === 'checkWarm' ? ['styles.sst', 'manifest.json'] : ['styles.sst']) {
+          opfs.dropped = undefined;
+          opfs.onOpen = name => { if (name === file) opfs.dropped = dropped; };
+          const { client } = tab(opfs);
+          const answer = (request === 'checkWarm' ? reopen(client) : client.beginCold(STREAMED.key)).then(() => 'no error', (error: unknown) => error);
+          const result = await Promise.race([answer, settled().then(() => 'no answer')]);
+          assert.ok(isStorageLost(result), `${file}: ${String(result)}`);
+          client.dispose();
+        }
+      });
+    }
+  }
+
   it('closes the files of an index that failed for want of space (#14704)', async () => {
     const opfs = new MemoryOpfs();
     const { client } = tab(opfs);

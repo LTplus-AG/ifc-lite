@@ -1373,20 +1373,22 @@ function addStreamingModel(id: string) {
 
 const NOT_FOUND = { name: 'NotFoundError', error: 'A requested file or directory could not be found at the time an operation was processed.' };
 const FULL = { name: 'QuotaExceededError', error: 'The operation failed because it would cause the application to exceed its storage quota.' };
-for (const [when, failure, code, says] of [
-  ['the browser drops the files while the model is indexed', NOT_FOUND, 'unbounded_storage_lost', /deleted the working files.*Load the file again/],
-  ['the browser drops the files of an open model', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /deleted the working files.*Load the file again/],
-  ['the disk is full while the model is indexed', FULL, 'unbounded_storage_full', /storage is full/],
+for (const [when, failing, failure, code, says] of [
+  ['the browser drops the files while a saved index is opened', 'checkWarm', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['the browser drops the files of a saved model before its first tile is read', 'readCachedTile', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['the browser drops the files while the model is indexed', 'finalizeCold', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['the browser drops the files of an open model', 'tiles', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['the disk is full while the model is indexed', 'finalizeCold', FULL, 'unbounded_storage_full', /storage is full/],
 ] as const) {
   it(`ends the model with a plain message and a Retry when ${when} (#14704)`, async () => {
     withWebGPU();
     await withFakeGpuGlobals(async (device) => {
       const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
       const fixture = await makeWarmFixture('dropped.ifc', 33);
-      const failing = failure.name === 'InvalidStateError' ? 'readCachedTile' : 'finalizeCold';
+      const open = failing === 'readCachedTile' ? 'warm' : 'cold';
       serveStreamingIndex({
-        ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }),
-        fails: kind => (kind === failing ? failure : undefined),
+        ...fixture, open, lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }),
+        fails: kind => (kind === (failing === 'tiles' ? 'readCachedTile' : failing) ? failure : undefined),
       });
       const { renderer, layer } = makeStubRenderer(device);
       markGlobalRendererConfigured(renderer);
@@ -1400,7 +1402,7 @@ for (const [when, failure, code, says] of [
           begin: () => addStreamingModel('dropped'),
           publish: () => {}, settle: () => {}, onError: (message, errorCode, retry) => { errors.push({ message, code: errorCode, retry }); },
         });
-        if (failing === 'readCachedTile') {
+        if (failing === 'tiles') {
           await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
           layer()!.onCameraFrame!([5, 5, 5], 1, 800);
         }

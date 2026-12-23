@@ -1894,10 +1894,20 @@ merged ranges, and sheet visibility state, and refuses files over the configured
 limits with a structured `XlsxReadError`. A limit you pass must be a whole number
 of 0 or more; `undefined` keeps the default.
 
-A damaged or contradictory file is refused with the code `INVALID_XLSX` instead of
-being read in part: XML that is cut off or malformed, a worksheet that is missing
-from the archive, a cell that is given twice or stands in another row than its
-reference says, a cell format the workbook does not have, and an invalid date.
+The reader takes the files that spreadsheet programs write. No value it understands
+is returned wrong or left out without a message: it either refuses the file with the
+code `INVALID_XLSX` or adds a line to `warnings`.
+
+| Part | Read | Refused | Read with a warning |
+| --- | --- | --- | --- |
+| Workbook | Transitional and Strict form, sheets in any order, hidden sheets; chart, dialog and macro sheets are skipped | A sheet, string or format file that is declared but missing, a sheet that points to another kind of file, two sheets with one name or one file | |
+| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, unknown entities, a document type | |
+| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values hidden behind merged cells, errors, formulas without a result |
+| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format or number format the workbook does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
+| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape that names no character |
+
+It is no validator: XML that is broken in ways no program writes can still be read
+when the table itself is not affected.
 
 Reading is synchronous. A sheet near the limits can take a few seconds, so call the
 reader in a worker when the files may be large and a page must stay responsive.

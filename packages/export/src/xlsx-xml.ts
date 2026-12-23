@@ -9,6 +9,7 @@
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
+import { decodeOoxmlEscapes } from './xlsx-xml-entities.js';
 import {
   decodeXmlEntities,
   decodeXmlText,
@@ -62,6 +63,8 @@ const REL_ATTRS = new Set(['Id', 'Target', 'Type', 'TargetMode']);
 const WORKBOOK_PR_ATTRS = new Set(['date1904']);
 const SHEET_ATTRS = new Set(['name', 'state']);
 const SHEET_LOCAL_ATTRS = new Set(['id']);
+/** Tabs that are no worksheet: charts, and the dialogs and macro sheets of old versions. */
+const SHEET_TYPES_WITHOUT_CELLS = /\/(?:chartsheet|dialogsheet|xlMacrosheet|xlIntlMacrosheet)$/;
 
 /**
  * Extract concatenated `<t>` runs in linear time while skipping phonetic ruby
@@ -189,17 +192,21 @@ export function parseRelationships(rawXml: string, baseDir = 'xl'): WorkbookRela
         }
         ids.add(attrs.Id);
       }
-      if (attrs.TargetMode?.toLowerCase() === 'external') return;
-      if (!attrs.Id || !attrs.Target) return;
-      const resolved = resolveOpcTarget(baseDir, attrs.Target);
-      if (!resolved) return;
       const type = attrs.Type ?? '';
-      byId.set(attrs.Id, { target: resolved, type });
-      if (sharedStringsTarget === undefined && type.endsWith('/sharedStrings')) {
-        sharedStringsTarget = resolved;
-      } else if (stylesTarget === undefined && type.endsWith('/styles')) {
-        stylesTarget = resolved;
+      const isStrings = type.endsWith('/sharedStrings');
+      const isStyles = type.endsWith('/styles');
+      const resolved = attrs.TargetMode?.toLowerCase() === 'external' || !attrs.Target
+        ? undefined
+        : resolveOpcTarget(baseDir, attrs.Target);
+      if (isStrings || isStyles) {
+        const known = isStrings ? sharedStringsTarget : stylesTarget;
+        if (resolved === undefined || (known !== undefined && known !== resolved)) {
+          throw new XlsxReadError('INVALID_XLSX', `The workbook has no single file for its ${isStrings ? 'shared strings' : 'cell formats'}.`);
+        }
+        if (isStrings) sharedStringsTarget = resolved;
+        else stylesTarget = resolved;
       }
+      if (attrs.Id && resolved !== undefined) byId.set(attrs.Id, { target: resolved, type });
     },
     { withBody: false },
   );
@@ -248,7 +255,7 @@ export function parseWorkbook(
         });
       }
       const attrs = parseAttributes(workbookXml, el.attrStart, el.attrEnd, SHEET_ATTRS, SHEET_LOCAL_ATTRS);
-      const name = attrs.name;
+      const name = attrs.name !== undefined ? decodeOoxmlEscapes(attrs.name) : undefined;
       const relId = findRelIdAttr(attrs);
       // Leaving a sheet out would move the next one to its place, and the reader would return the wrong table.
       if (!name) throw new XlsxReadError('INVALID_XLSX', 'The workbook has a sheet without a name.');
@@ -258,7 +265,10 @@ export function parseWorkbook(
       }
       if (names.has(name)) throw new XlsxReadError('INVALID_XLSX', `The workbook has two sheets named "${name}".`);
       names.add(name);
-      if (rel.type !== '' && !rel.type.endsWith('/worksheet')) return;
+      if (SHEET_TYPES_WITHOUT_CELLS.test(rel.type)) return;
+      if (!rel.type.endsWith('/worksheet')) {
+        throw new XlsxReadError('INVALID_XLSX', `Worksheet "${name}" points to a file that is no worksheet.`);
+      }
       const state: XlsxSheetState = attrs.state === 'hidden' || attrs.state === 'veryHidden' ? attrs.state : 'visible';
       sheets.push({ name, state, target: rel.target });
     },

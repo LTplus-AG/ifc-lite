@@ -3,34 +3,29 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Cell reference, merged-cell range, and typed cell value decoding for
- * `xlsx-worksheet.ts`.
+ * Typed cell value decoding for `xlsx-worksheet.ts`.
  */
 
 import { guardSpreadsheetFormula } from './csv-cell.js';
-import { XlsxReadError, type XlsxLimits } from './xlsx-zip.js';
+import { XlsxReadError } from './xlsx-zip.js';
 import {
   decodeXmlText,
   decodeXstringXml,
   findClosingTag,
-  forEachElement,
-  parseAttributes,
-  readTagInner,
   scanTag,
   skipSpecialMarkup,
 } from './xlsx-xml-scan.js';
 import { extractTextRuns, type SharedStringEntry } from './xlsx-xml.js';
-import { isIsoDateText, numberText, parseXmlIndex, parseXmlNumber } from './xlsx-number-format.js';
-import { dateKindOf, formatExcelDate, formatExcelTime, isExcelDateSerial, type CellStyleInfo } from './xlsx-styles.js';
-
-export interface XlsxMergeRange {
-  readonly ref: string;
-  /** 1-based inclusive column and row bounds. */
-  readonly startCol: number;
-  readonly startRow: number;
-  readonly endCol: number;
-  readonly endRow: number;
-}
+import { isIsoDateText, numberText, parseIsoDuration, parseXmlIndex, parseXmlNumber } from './xlsx-number-format.js';
+import {
+  FIRST_CUSTOM_FORMAT,
+  dateKindOf,
+  excelDay,
+  formatExcelDate,
+  formatExcelTime,
+  isExcelDateSerial,
+  type CellStyleInfo,
+} from './xlsx-styles.js';
 
 export type XlsxCellKind =
   | 'empty'
@@ -64,74 +59,11 @@ export interface XlsxCell {
   readonly guardedFormulaText?: boolean;
 }
 
-export const EXCEL_MAX_ROWS = 1_048_576;
-export const EXCEL_MAX_COLS = 16_384;
-
-const MERGE_CELL_ATTRS = new Set(['ref']);
-
 const hasFormulaGuardPrefix = (text: string): boolean =>
   text.startsWith("'") && guardSpreadsheetFormula(text.slice(1), { exemptNumbers: false }) === text;
 
 export function emptyCell(col: number): XlsxCell {
   return { value: '', kind: 'empty', col, indent: 0 };
-}
-
-function colLettersToIndex(letters: string): number {
-  let col = 0;
-  for (let i = 0; i < letters.length; i++) col = col * 26 + (letters.charCodeAt(i) - 64);
-  return col - 1;
-}
-
-export function parseCellRef(ref: string): { col: number; row: number } | null {
-  const m = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(ref.trim());
-  if (!m) return null;
-  const col = colLettersToIndex(m[1]!.toUpperCase());
-  const row = Number(m[2]!);
-  if (col < 0 || col >= EXCEL_MAX_COLS || row < 1 || row > EXCEL_MAX_ROWS) return null;
-  return { col, row };
-}
-
-export function parseMergeRanges(xml: string, limits: XlsxLimits): XlsxMergeRange[] {
-  const block = readTagInner(xml, 'mergeCells');
-  if (!block) return [];
-  const merges: XlsxMergeRange[] = [];
-  let coveredTotal = 0;
-
-  forEachElement(
-    block,
-    'mergeCell',
-    (el) => {
-      if (merges.length >= limits.maxMerges) {
-        throw new XlsxReadError('XLSX_LIMIT_EXCEEDED', `Worksheet exceeds the ${limits.maxMerges}-merged-range limit.`, {
-          details: { limitKind: 'merges', limit: limits.maxMerges },
-        });
-      }
-      const ref = parseAttributes(block, el.attrStart, el.attrEnd, MERGE_CELL_ATTRS).ref?.trim() ?? '';
-      const parts = ref.split(':');
-      if (parts.length < 1 || parts.length > 2) {
-        throw new XlsxReadError('INVALID_XLSX', `Invalid merged cell range "${ref.slice(0, 40)}".`);
-      }
-      const start = parseCellRef(parts[0]!);
-      const end = parts[1] !== undefined ? parseCellRef(parts[1]!) : start;
-      if (!start || !end) {
-        throw new XlsxReadError('INVALID_XLSX', `Invalid merged cell range "${ref.slice(0, 40)}".`);
-      }
-      const startCol = Math.min(start.col, end.col) + 1;
-      const endCol = Math.max(start.col, end.col) + 1;
-      const startRow = Math.min(start.row, end.row);
-      const endRow = Math.max(start.row, end.row);
-      coveredTotal += (endRow - startRow + 1) * (endCol - startCol + 1);
-      if (coveredTotal > limits.maxMergedCells) {
-        throw new XlsxReadError('XLSX_LIMIT_EXCEEDED', `Worksheet merges more than ${limits.maxMergedCells} cells.`, {
-          details: { limitKind: 'merged-cells', limit: limits.maxMergedCells },
-        });
-      }
-      merges.push({ ref, startCol, startRow, endCol, endRow });
-    },
-    { withBody: false },
-  );
-
-  return merges;
 }
 
 interface CellChildren {
@@ -205,6 +137,9 @@ function scanCellChildren(xml: string, start: number, end: number, isXstringV: b
     pos = tag.selfClosing ? tag.tagEnd : findClosingTag(xml, tag.tagEnd, end, tag.local).closeEnd;
   }
 
+  if (vText !== undefined && isEntry !== undefined) {
+    throw new XlsxReadError('INVALID_XLSX', 'Worksheet cell with more than one value.');
+  }
   return { hasFormula, vText, isEntry, keptEscape };
 }
 
@@ -229,6 +164,11 @@ function uncachedFormulaCell(
   return { value: '', kind: 'formula-uncached', col: colNumber, indent, ...fmtExtra };
 }
 
+/** An empty text that is the result of a formula is a value; any other one is an empty cell. */
+function emptyText(hasFormula: boolean, col: number, indent: number, fmtExtra: { numFmt?: string }): XlsxCell {
+  return hasFormula ? { value: '', kind: 'formula', col, indent, ...fmtExtra } : { value: '', kind: 'empty', col, indent };
+}
+
 export function decodeXlsxCell(
   cellType: string,
   style: CellStyleInfo | undefined,
@@ -248,6 +188,13 @@ export function decodeXlsxCell(
     ? scanCellChildren(xml, bodyStart, bodyEnd, cellType === 'str')
     : { hasFormula: false, vText: undefined, isEntry: undefined, keptEscape: undefined };
 
+  if (cellType === 'inlineStr' ? !!vText?.trim() : isEntry !== undefined) {
+    throw new XlsxReadError(
+      'INVALID_XLSX',
+      `The value of the cell at row ${rowNumber}, column ${colNumber} does not match its type "${cellType.slice(0, 40)}".`,
+    );
+  }
+
   if (cellType === 'e') {
     const code = vText?.trim() || '#ERROR';
     warnings.push(`Row ${rowNumber}, column ${colNumber}: spreadsheet formula error ${code}`);
@@ -264,7 +211,7 @@ export function decodeXlsxCell(
       throw new XlsxReadError('INVALID_XLSX', `Out-of-range shared string index ${vText} at row ${rowNumber}.`);
     }
     const entry = sharedStrings[idx]!;
-    if (entry.text === '') return { value: '', kind: 'empty', col: colNumber, indent };
+    if (entry.text === '') return emptyText(hasFormula, colNumber, indent, fmtExtra);
     warnKeptEscape(entry.keptEscape, rowNumber, colNumber, warnings);
     const kind: XlsxCellKind = hasFormula ? 'formula' : entry.isRichText ? 'richText' : 'string';
     return {
@@ -278,9 +225,9 @@ export function decodeXlsxCell(
   }
   if (cellType === 'inlineStr') {
     const entry: SharedStringEntry = isEntry ?? { text: '', isRichText: false };
-    if (entry.text === '') return { value: '', kind: 'empty', col: colNumber, indent };
+    if (entry.text === '') return emptyText(hasFormula, colNumber, indent, fmtExtra);
     warnKeptEscape(entry.keptEscape, rowNumber, colNumber, warnings);
-    const kind: XlsxCellKind = entry.isRichText ? 'richText' : 'string';
+    const kind: XlsxCellKind = hasFormula ? 'formula' : entry.isRichText ? 'richText' : 'string';
     return {
       value: entry.text,
       kind,
@@ -296,11 +243,7 @@ export function decodeXlsxCell(
         ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
         : { value: '', kind: 'empty', col: colNumber, indent };
     }
-    if (vText === '') {
-      return hasFormula
-        ? { value: '', kind: 'formula', col: colNumber, indent, ...fmtExtra }
-        : { value: '', kind: 'empty', col: colNumber, indent };
-    }
+    if (vText === '') return emptyText(hasFormula, colNumber, indent, fmtExtra);
     warnKeptEscape(keptEscape, rowNumber, colNumber, warnings);
     return {
       value: vText,
@@ -335,13 +278,15 @@ export function decodeXlsxCell(
         ? uncachedFormulaCell(rowNumber, colNumber, indent, fmtExtra, warnings)
         : { value: '', kind: 'empty', col: colNumber, indent };
     }
-    if (!isIsoDateText(trimmed)) {
+    const duration = parseIsoDuration(trimmed);
+    if (duration === undefined && !isIsoDateText(trimmed)) {
       throw new XlsxReadError(
         'INVALID_XLSX',
         `Invalid date cell value "${trimmed.slice(0, 40)}" at row ${rowNumber}, column ${colNumber}.`,
       );
     }
-    return { value: trimmed, kind: hasFormula ? 'formula' : 'date', col: colNumber, indent, ...fmtExtra };
+    const value = duration === undefined ? trimmed : formatExcelTime(duration, true);
+    return { value, kind: hasFormula ? 'formula' : 'date', col: colNumber, indent, ...fmtExtra };
   }
   if (cellType !== '' && cellType !== 'n') {
     throw new XlsxReadError(
@@ -363,6 +308,13 @@ export function decodeXlsxCell(
       `Invalid numeric cell value "${rawNumText.slice(0, 40)}" at row ${rowNumber}, column ${colNumber}.`,
     );
   }
+  if (style?.undefinedFormat !== undefined) {
+    const format = `number format ${style.undefinedFormat}`;
+    if (style.undefinedFormat >= FIRST_CUSTOM_FORMAT) {
+      throw new XlsxReadError('INVALID_XLSX', `The workbook does not define ${format} (row ${rowNumber}, column ${colNumber}).`);
+    }
+    warnings.push(`Row ${rowNumber}, column ${colNumber}: the meaning of ${format} depends on the language of the program, so the value was read as a number and not as a date or time`);
+  }
   let dateKind = dateKindOf(style, parsedNum);
   const elapsed = dateKind === 'elapsed-time';
   if (dateKind !== 'none' && !isExcelDateSerial(elapsed ? Math.abs(parsedNum) : parsedNum, date1904)) {
@@ -371,10 +323,17 @@ export function decodeXlsxCell(
   }
   if (dateKind === 'date') {
     const iso = formatExcelDate(parsedNum, date1904);
-    if (!date1904 && Math.floor(parsedNum) === 60) {
+    if (!date1904 && excelDay(parsedNum) === 60) {
       warnings.push(`Row ${rowNumber}, column ${colNumber}: 29 February 1900 does not exist and was read as 1 March 1900`);
     }
-    return { value: iso, kind: hasFormula ? 'formula' : 'date', col: colNumber, indent, ...fmtExtra };
+    return {
+      value: iso,
+      kind: hasFormula ? 'formula' : 'date',
+      col: colNumber,
+      indent,
+      ...(hasFormula ? { rawNumber: parsedNum } : {}),
+      ...fmtExtra,
+    };
   }
   if (dateKind !== 'none') {
     const timeText = formatExcelTime(parsedNum, elapsed);

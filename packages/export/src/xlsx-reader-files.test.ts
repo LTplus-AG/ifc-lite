@@ -36,15 +36,15 @@ describe('XLSX reader: empty cells', () => {
     const blank = {
       'self-closing cells': '<row r="1"><c/><c/><c/><c/></row>',
       'cells with an empty value': '<row r="1"><c><v/></c><c><v></v></c><c t="s"><v/></c><c t="inlineStr"><is/></c></row>',
-      'rows': '<row/><row/><row></row><row/>',
+      'rows': '<row/><row/><row></row><row> </row>',
     };
     for (const [kind, rows] of Object.entries(blank)) {
       expect(refusal(() => readLimited(rows, { maxEmptyCells: 3 })).details, kind)
         .toMatchObject({ limitKind: 'empty-cells', limit: 3 });
       expect(readLimited(rows, { maxEmptyCells: 4 }).rows, kind).toEqual([]);
     }
-    const merged = '<row r="1"><c r="A1"><v>1</v></c><c r="B1"/><c r="B1"/></row>';
-    const range = '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>';
+    const merged = '<row r="1"><c r="A1"><v>1</v></c><c r="B1"/><c r="C1"/></row>';
+    const range = '<mergeCells><mergeCell ref="A1:C1"/></mergeCells>';
     expect(refusal(() => readLimited(merged, { maxEmptyCells: 1 }, range)).details)
       .toMatchObject({ limitKind: 'empty-cells' });
   });
@@ -57,7 +57,7 @@ describe('XLSX reader: empty cells', () => {
   it('stops at the limit in a small file with very many empty cells next to many merged ranges', () => {
     expect(DEFAULT_XLSX_LIMITS.maxEmptyCells).toBe(1_000_000);
     const merges = Array.from({ length: 2_000 }, (_, i) => `<mergeCell ref="A${i + 2}:B${i + 2}"/>`).join('');
-    const rows = `<row r="1">${'<c r="C1"/>'.repeat(60_000)}</row>`;
+    const rows = Array.from({ length: 6 }, (_, i) => `<row r="${i + 3_000}">${'<c/>'.repeat(10_000)}</row>`).join('');
     const bytes = buildWorkbook([{ name: 'S', xml: sheet(rows, `<mergeCells>${merges}</mergeCells>`) }]);
     expect(bytes.length).toBeLessThan(100_000);
     expect(refusal(() => readXlsxWorkbook(bytes, { limits: { maxEmptyCells: 30_000 } })).details)

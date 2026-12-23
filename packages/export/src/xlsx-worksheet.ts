@@ -19,16 +19,14 @@ import {
 import { parseXmlIndex } from './xlsx-number-format.js';
 import type { SharedStringEntry } from './xlsx-xml.js';
 import type { CellStyleInfo } from './xlsx-styles.js';
+import { decodeXlsxCell, emptyCell, type XlsxCell } from './xlsx-cell-decode.js';
 import {
   EXCEL_MAX_COLS,
   EXCEL_MAX_ROWS,
-  decodeXlsxCell,
-  emptyCell,
   parseCellRef,
   parseMergeRanges,
-  type XlsxCell,
   type XlsxMergeRange,
-} from './xlsx-cell-decode.js';
+} from './xlsx-cell-ref.js';
 
 export interface XlsxRichRow {
   /** 1-based worksheet row number. */
@@ -61,6 +59,27 @@ function inferRowNumberFromCells(xml: string, start: number, end: number): numbe
 
 const cellKey = (row: number, col: number): number => row * (EXCEL_MAX_COLS + 1) + col;
 
+/** Whether each number comes for the first time. Rows and columns nearly always go up, and then this needs no `Set`. */
+function firstTimeCheck(): (value: number) => boolean {
+  const ascending: number[] = [];
+  let highest = -1;
+  let seen: Set<number> | undefined;
+  return (value) => {
+    if (seen === undefined && value > highest) {
+      highest = value;
+      ascending.push(value);
+      return true;
+    }
+    seen ??= new Set(ascending);
+    if (seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  };
+}
+
+/** A `<v>` or `<is>` in the body of a cell. */
+const CELL_VALUE = /<(?:[^\s<>/:]+:)?(?:v|is)[\s>]/;
+
 /** Merged range per covered cell; `parseMergeRanges` bounds how many there are. */
 function indexMergedCells(merges: readonly XlsxMergeRange[]): Map<number, XlsxMergeRange> {
   const byCell = new Map<number, XlsxMergeRange>();
@@ -73,6 +92,10 @@ function indexMergedCells(merges: readonly XlsxMergeRange[]): Map<number, XlsxMe
     }
   }
   return byCell;
+}
+
+function refuseRepeatedCell(rowNumber: number, colIndex: number): never {
+  throw new XlsxReadError('INVALID_XLSX', `Worksheet row ${rowNumber} gives the cell in column ${colIndex + 1} more than once.`);
 }
 
 export function parseWorksheet(
@@ -94,6 +117,9 @@ export function parseWorksheet(
   let runningCells = 0;
   let emptyCells = 0;
   let totalText = 0;
+  let coveredValues = 0;
+  let firstCovered = '';
+  const isNewRow = firstTimeCheck();
 
   const checkCells = (count: number, rowNumber: number): void => {
     if (count <= limits.maxCells) return;
@@ -118,9 +144,7 @@ export function parseWorksheet(
       parsedRows.set(rowNumber, rowMap);
       rowMaxCols.set(rowNumber, -1);
     }
-    if (rowMap.has(colIndex)) {
-      throw new XlsxReadError('INVALID_XLSX', `Worksheet row ${rowNumber} gives the cell in column ${colIndex + 1} more than once.`);
-    }
+    if (rowMap.has(colIndex)) refuseRepeatedCell(rowNumber, colIndex);
     rowMap.set(colIndex, cell);
     const prevMax = rowMaxCols.get(rowNumber) ?? -1;
     if (colIndex > prevMax) {
@@ -163,6 +187,7 @@ export function parseWorksheet(
     if (!Number.isInteger(rowNumber) || rowNumber < 1 || rowNumber > EXCEL_MAX_ROWS) {
       throw new XlsxReadError('INVALID_XLSX', `Invalid worksheet row number "${rowAttrs.r ?? ''}".`);
     }
+    if (!isNewRow(rowNumber)) throw new XlsxReadError('INVALID_XLSX', `The worksheet gives row ${rowNumber} more than once.`);
     seqRow = rowNumber;
     if (rowEl.selfClosing || rowEl.bodyEnd <= rowEl.bodyStart) {
       countEmpty(rowNumber);
@@ -170,6 +195,8 @@ export function parseWorksheet(
     }
 
     let nextCol = 0;
+    let hasCells = false;
+    const isNewCol = firstTimeCheck();
     forEachElement(
       sheetDataInner,
       'c',
@@ -188,12 +215,17 @@ export function parseWorksheet(
         } else {
           colIndex = nextCol;
         }
+        if (!isNewCol(colIndex)) refuseRepeatedCell(rowNumber, colIndex);
         nextCol = colIndex + 1;
+        hasCells = true;
 
         const colNumber = colIndex + 1;
-        const merge = mergeByCell.get(cellKey(rowNumber, colNumber));
+        const merge = merges.length > 0 ? mergeByCell.get(cellKey(rowNumber, colNumber)) : undefined;
         const isSlave = merge !== undefined && (rowNumber !== merge.startRow || colNumber !== merge.startCol);
         if (isSlave) {
+          if (!cellEl.selfClosing && CELL_VALUE.test(sheetDataInner.slice(cellEl.bodyStart, cellEl.bodyEnd))) {
+            if (coveredValues++ === 0) firstCovered = `row ${rowNumber}, column ${colNumber}`;
+          }
           countEmpty(rowNumber);
           return;
         }
@@ -205,6 +237,10 @@ export function parseWorksheet(
         // The format decides whether a number is a date. Only 0 can be missing: it is the standard format.
         if (style === undefined && styleIdx !== 0) {
           throw new XlsxReadError('INVALID_XLSX', `The workbook has no cell format "${rawStyle}" (row ${rowNumber}, column ${colNumber}).`);
+        }
+        if (cellEl.selfClosing && !style?.indent && attrs.t === undefined) {
+          countEmpty(rowNumber);
+          return;
         }
         const cell = decodeXlsxCell(
           attrs.t ?? '',
@@ -247,7 +283,11 @@ export function parseWorksheet(
       },
       { start: rowEl.bodyStart, end: rowEl.bodyEnd },
     );
+    if (!hasCells) countEmpty(rowNumber);
   });
+  if (coveredValues > 0) {
+    warnings.push(`${coveredValues} cell(s) hidden behind merged cells hold a value that was left out, the first at ${firstCovered}`);
+  }
 
   if (mergeMode === 'repeat-master' && merges.length > 0) {
     for (const merge of merges) {

@@ -33,7 +33,7 @@ const expectInvalid = (run: () => unknown, message: string, label = message): vo
 
 /** The archive with the given text files replaced, or removed when `null`. */
 function withParts(bytes: Uint8Array, parts: Record<string, string | null>): Uint8Array {
-  const files = unzipSync(bytes);
+  const files: Record<string, Uint8Array> = unzipSync(bytes);
   for (const [name, content] of Object.entries(parts)) {
     if (content === null) delete files[name];
     else files[name] = enc(content);
@@ -100,6 +100,9 @@ describe('XLSX reader refuses: contradictory cells', () => {
       '<row r="1"><c r="A1"><v>1</v></c><c r="A1"><v>2</v></c></row>',
       '<row r="1"><c r="A1"><v>1</v></c></row><row r="1"><c r="A1"><v>2</v></c></row>',
       '<row r="1"><c r="B1"><v>1</v></c><c r="A1"><v>1</v></c><c><v>2</v></c></row>',
+      '<row r="1"><c r="A1"/><c r="A1"><v>42</v></c></row>',
+      '<row r="1"><c r="C1"/><c r="B1"/><c r="A1"/><c r="B1"><v>42</v></c></row>',
+      '<row r="2"><c><v>1</v></c></row><row r="1"/><row r="2"><c r="B2"><v>1</v></c></row>',
     ]) {
       expectInvalid(() => read(rows), 'more than once', rows);
     }

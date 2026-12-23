@@ -26,7 +26,7 @@ import {
   type XlsxSheetState,
 } from './xlsx-xml.js';
 import { parseCellStyles } from './xlsx-styles.js';
-import type { XlsxMergeRange } from './xlsx-cell-decode.js';
+import type { XlsxMergeRange } from './xlsx-cell-ref.js';
 import { parseWorksheet, type XlsxRichRow } from './xlsx-worksheet.js';
 
 export {
@@ -143,11 +143,16 @@ function loadWorkbookIndex(bytes: Uint8Array, limits: XlsxLimits) {
 
   const rels = parseRelationships(decodeUtf8Xml(decoder, relsBytes, relsPath!), baseDir);
   const { sheets: allSheets, date1904 } = parseWorkbook(decodeUtf8Xml(decoder, workbookBytes, workbookPath!), rels, limits.maxEntries);
+  const files = new Set<string>();
   const readable = allSheets.map((s) => {
     const resolved = resolveEntry(s.target);
     if (resolved === undefined) {
       throw new XlsxReadError('INVALID_XLSX', `Worksheet "${s.name}" is missing from the XLSX archive.`);
     }
+    if (files.has(resolved)) {
+      throw new XlsxReadError('INVALID_XLSX', `Worksheet "${s.name}" has the same file as another worksheet.`);
+    }
+    files.add(resolved);
     return { ...s, target: resolved };
   });
   const descriptors: XlsxSheetDescriptor[] = readable.map((s, index) => ({
@@ -201,12 +206,17 @@ export function readXlsxWorkbook(bytes: Uint8Array, options: XlsxReadOptions = {
   }
 
   const chosen = readable[chosenIdx]!;
-  const sstPath = resolveEntry(rels.sharedStringsTarget ?? 'xl/sharedStrings.xml');
-  const sstBytes = sstPath ? archive.readEntry(sstPath) : undefined;
-  const sharedStrings = sstBytes ? parseSharedStrings(decodeUtf8Xml(decoder, sstBytes, sstPath!), limits.maxSharedStrings, limits.maxTextChars) : [];
-  const stylesPath = resolveEntry(rels.stylesTarget ?? 'xl/styles.xml');
-  const stylesBytes = stylesPath ? archive.readEntry(stylesPath) : undefined;
-  const styles = stylesBytes ? parseCellStyles(decodeUtf8Xml(decoder, stylesBytes, stylesPath!), limits.maxFormats) : [];
+  // Without its strings or formats a cell would lose its text, or a date would be read as a number.
+  const readPart = (declared: string | undefined, standard: string): string | undefined => {
+    const path = resolveEntry(declared ?? standard);
+    if (path !== undefined) return decodeUtf8Xml(decoder, archive.readEntry(path)!, path);
+    if (declared === undefined) return undefined;
+    throw new XlsxReadError('INVALID_XLSX', `"${declared}" is missing from the XLSX archive.`);
+  };
+  const stringsXml = readPart(rels.sharedStringsTarget, 'xl/sharedStrings.xml');
+  const sharedStrings = stringsXml !== undefined ? parseSharedStrings(stringsXml, limits.maxSharedStrings, limits.maxTextChars) : [];
+  const stylesXml = readPart(rels.stylesTarget, 'xl/styles.xml');
+  const styles = stylesXml !== undefined ? parseCellStyles(stylesXml, limits.maxFormats) : [];
 
   const sheetBytes = archive.readEntry(chosen.target)!;
   const { rows, merges, warnings } = parseWorksheet(

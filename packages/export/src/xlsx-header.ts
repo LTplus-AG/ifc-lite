@@ -12,7 +12,8 @@
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
-import type { XlsxCell, XlsxMergeRange } from './xlsx-cell-decode.js';
+import type { XlsxCell } from './xlsx-cell-decode.js';
+import type { XlsxMergeRange } from './xlsx-cell-ref.js';
 import type { XlsxWorkbookSheet } from './xlsx-reader.js';
 import type { XlsxRichRow } from './xlsx-worksheet.js';
 

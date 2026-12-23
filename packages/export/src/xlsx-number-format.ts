@@ -90,9 +90,22 @@ export function isIsoDateText(text: string): boolean {
   return (at === 0 || isDay(text.slice(0, at))) && isTime(text.slice(at + 1));
 }
 
+/**
+ * The days an ISO 8601 duration such as `PT36H0M0.000S` stands for, or
+ * `undefined`. Excel writes an elapsed time this way in the Strict form of the
+ * format. Years and months have no fixed length and are not taken.
+ */
+export function parseIsoDuration(text: string): number | undefined {
+  const found = /^(-?)P(?!$)(?:(\d+)D)?(?:T(?!$)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:[.,]\d+)?)S)?)?$/.exec(text);
+  if (!found) return undefined;
+  const [days, hours, minutes, seconds] = found.slice(2).map((part?: string) => Number(part?.replace(',', '.') ?? 0));
+  const total = days! + hours! / 24 + minutes! / 1440 + seconds! / 86_400;
+  return found[1] ? -total : total;
+}
+
 /** The number a decimal XML number stands for; `NaN` for other forms `Number()` takes, such as `0x10`. */
 export function parseXmlNumber(text: string): number {
-  return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) ? Number(text) : Number.NaN;
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) ? Number(text) : Number.NaN;
 }
 
 /** The index or row number `text` holds, or `NaN` when it is not made of digits only. */

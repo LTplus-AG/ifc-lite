@@ -83,7 +83,8 @@ export function decodeXmlEntities(text: string): string {
     entity !== undefined ? decodeEntity(full, entity) : invalidEntity(text, at));
 }
 
-function decodeOoxmlEscapes(text: string, onKeptEscape?: KeptEscapeHandler): string {
+/** Decode `_xHHHH_` escapes only, for an attribute whose XML entities are decoded already. */
+export function decodeOoxmlEscapes(text: string, onKeptEscape?: KeptEscapeHandler): string {
   if (!text.includes('_x')) return text;
   return text.replace(OOXML_ESCAPE_RE, (full, hex: string) => decodeOoxmlEscape(full, hex, onKeptEscape));
 }

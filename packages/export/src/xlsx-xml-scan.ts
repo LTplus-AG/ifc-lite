@@ -12,7 +12,7 @@
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
-import { checkXmlStructure } from './xlsx-xml-check.js';
+import { checkXmlStructure, isNameChar, isNameStart } from './xlsx-xml-check.js';
 import { decodeXmlEntities, decodeXmlText, decodeXstringXml } from './xlsx-xml-entities.js';
 
 export { decodeXmlEntities, decodeXmlText, decodeXstringXml };
@@ -22,8 +22,8 @@ export const MAX_XLSX_ATTR_CHARS = 16_384;
 
 const VERSION_ATTRS = new Set(['version']);
 
-/** What `sanitizeXml` stops at: comments, CDATA sections, DTD declarations and the XML declaration. */
-const CHECKED_MARKUP = /<!--|<!\[CDATA\[|<![Dd][Oo][Cc][Tt][Yy][Pp][Ee]\b|<![Ee][Nn][Tt][Ii][Tt][Yy]\b|<\?xml(?=[ \t\n\r?])/g;
+/** What `sanitizeXml` stops at: comments, CDATA sections, DTD declarations and processing instructions. */
+const CHECKED_MARKUP = /<!--|<!\[CDATA\[|<![Dd][Oo][Cc][Tt][Yy][Pp][Ee]\b|<![Ee][Nn][Tt][Ii][Tt][Yy]\b|<\?/g;
 
 export interface ScannedTag {
   readonly name: string;
@@ -46,12 +46,6 @@ export function localName(tag: string): string {
   const idx = tag.indexOf(':');
   return idx >= 0 ? tag.slice(idx + 1) : tag;
 }
-
-const isNameStart = (code: number): boolean =>
-  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
-
-const isNameChar = (code: number): boolean =>
-  isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46 || code === 58;
 
 const isWhitespace = (code: number): boolean =>
   code === 32 || code === 9 || code === 10 || code === 13;
@@ -142,9 +136,10 @@ function findPiEnd(xml: string, start: number): number {
 
 /**
  * Strip a leading UTF-8 BOM, normalize line ends, reject disallowed DTD/ENTITY declarations and
- * non-1.0 XML declarations, and remove XML comments in linear time while
- * leaving CDATA sections intact. Text in a comment or CDATA section is no declaration.
- * What is left must be one complete element.
+ * non-1.0 XML declarations, and remove comments and processing instructions in
+ * linear time while leaving CDATA sections intact. Text in a comment or CDATA
+ * section is no declaration. What is left must be one complete element, and comes
+ * back without elements of other namespaces.
  */
 export function sanitizeXml(rawXml: string, partName: string): string {
   const text = rawXml.charCodeAt(0) === 0xfeff ? rawXml.slice(1) : rawXml;
@@ -167,20 +162,25 @@ export function sanitizeXml(rawXml: string, partName: string): string {
       markup.lastIndex = end + 3;
     } else if (xml.startsWith('<!', at)) {
       throw new XlsxReadError('INVALID_XLSX', `Disallowed XML declaration in "${partName}".`);
-    } else if (!versionChecked) {
-      const end = findPiEnd(xml, at + 5);
-      const { version } = parseAttributes(xml, at + 5, end, VERSION_ATTRS);
-      if (version !== undefined && version !== '1.0') {
-        throw new XlsxReadError('INVALID_XLSX', `Unsupported XML version "${version}" in "${partName}".`);
+    } else {
+      let end: number;
+      if (!versionChecked && /^<\?xml[ \t\n?]/.test(xml.slice(at, at + 6))) {
+        end = findPiEnd(xml, at + 5);
+        const { version } = parseAttributes(xml, at + 5, end, VERSION_ATTRS);
+        if (version !== undefined && version !== '1.0') {
+          throw new XlsxReadError('INVALID_XLSX', `Unsupported XML version "${version}" in "${partName}".`);
+        }
+        versionChecked = true;
+      } else {
+        end = xml.indexOf('?>', at + 2);
+        if (end < 0) throw new XlsxReadError('INVALID_XLSX', `Unclosed XML processing instruction in "${partName}".`);
       }
-      versionChecked = true;
-      markup.lastIndex = end + 2;
+      parts.push(xml.slice(pos, at));
+      pos = markup.lastIndex = end + 2;
     }
   }
   parts.push(xml.slice(pos));
-  const clean = parts.join('');
-  checkXmlStructure(clean, partName);
-  return clean;
+  return checkXmlStructure(parts.join(''), partName);
 }
 
 /** Advance past a CDATA block, XML comment, processing instruction, or markup declaration at `lt`. */

@@ -7,18 +7,35 @@
  * every tag closed by its own name in the right order. The scanner reads only
  * the elements it looks for, so without this check a part that is cut off would
  * give the first half of a table as if it were the whole one.
+ *
+ * The scanner compares names without their prefix, so elements of other
+ * namespaces are taken out here, with all they hold: a program may put its own
+ * `<c>` or `<row>` anywhere. `<extLst>`, the place for extensions, goes too. Of
+ * `<mc:AlternateContent>`, only the `<mc:Fallback>` stays (ECMA-376 part 3).
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
 
 /** Far more levels than any workbook part has. */
 const MAX_XML_DEPTH = 256;
+const COMPATIBILITY_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 
 const isSpace = (code: number): boolean => code === 32 || code === 9 || code === 10 || code === 13;
 
-/** Whether an element name can start with `code`. Letters beyond ASCII are taken as valid. */
-const startsName = (code: number): boolean =>
-  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 58 || code >= 128;
+/** Whether a name can start with `code`. Every letter beyond ASCII is taken as valid. */
+export const isNameStart = (code: number): boolean =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code >= 128;
+
+/** Whether `code` can stand in a name, the colon behind a prefix included. */
+export const isNameChar = (code: number): boolean =>
+  isNameStart(code) || (code >= 48 && code <= 57) || code === 45 || code === 46 || code === 58;
+
+/** Namespaces declared on one element, by prefix (`''` for the default one). */
+interface NamespaceScope {
+  readonly depth: number;
+  readonly byPrefix: Map<string, string>;
+  readonly outer: NamespaceScope | undefined;
+}
 
 function hasText(xml: string, start: number, end: number): boolean {
   for (let i = start; i < end; i++) if (!isSpace(xml.charCodeAt(i))) return true;
@@ -39,14 +56,72 @@ function findTagEnd(xml: string, start: number): number {
   return -1;
 }
 
-/** Refuse a part whose tags do not form one complete element. `xml` has no comments and no DTD any more. */
-export function checkXmlStructure(xml: string, partName: string): void {
+/** The attributes in `text` as written, up to the first malformed one, which the scanner reports. */
+function* rawAttributes(text: string): Generator<[name: string, value: string]> {
+  const attribute = /\s*([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  for (let found = attribute.exec(text); found !== null; found = attribute.exec(text)) {
+    yield [found[1]!, found[2] ?? found[3] ?? ''];
+  }
+}
+
+/**
+ * Refuse a part whose tags do not form one complete element, and return it
+ * without the elements of other namespaces. `xml` has no comments, no
+ * processing instructions and no DTD any more.
+ */
+export function checkXmlStructure(xml: string, partName: string): string {
   const refuse = (problem: string): never => {
     throw new XlsxReadError('INVALID_XLSX', `Malformed XML in "${partName}": ${problem}.`);
   };
   const open: string[] = [];
-  let rootSeen = false;
+  /** What stays, up to `keptTo`. */
+  const kept: string[] = [];
+  let keptTo = 0;
+  /** Depth of the element that is being taken out, or -1. */
+  let cutDepth = -1;
+  /** Depths of the open elements of which only the content stays. */
+  const unwrapped: number[] = [];
+  let scope: NamespaceScope | undefined;
+  let rootNamespace: string | undefined;
+  /** Whether names without a prefix are in the namespace of the root, as nearly all of them are. */
+  let plainIsRoot = false;
+  let nextDeclaration = xml.indexOf('xmlns');
   let pos = 0;
+
+  const namespaceOf = (prefix: string): string => {
+    for (let at = scope; at !== undefined; at = at.outer) {
+      const uri = at.byPrefix.get(prefix);
+      if (uri !== undefined) return uri;
+    }
+    return prefix === '' ? '' : refuse(`the prefix "${prefix.slice(0, 40)}" is not declared`);
+  };
+
+  const setScope = (next: NamespaceScope | undefined): void => {
+    scope = next;
+    plainIsRoot = rootNamespace !== undefined && namespaceOf('') === rootNamespace;
+  };
+
+  /** Whether the element stays, goes, or leaves its content behind. */
+  const fateOf = (name: string, attributes: string): 'keep' | 'cut' | 'unwrap' => {
+    const colon = name.indexOf(':');
+    const local = name.slice(colon + 1);
+    const uri = namespaceOf(colon < 0 ? '' : name.slice(0, colon));
+    if (rootNamespace === undefined) {
+      rootNamespace = uri;
+      setScope(scope);
+    }
+    if (uri === rootNamespace) return local === 'extLst' ? 'cut' : 'keep';
+    if (uri !== COMPATIBILITY_NS) return 'cut';
+    if (local === 'AlternateContent' || local === 'Fallback') return 'unwrap';
+    if (local === 'Choice') {
+      const requires = [...rawAttributes(attributes)].find(([attr]) => attr === 'Requires')?.[1].trim() ?? '';
+      // A choice in the language of the workbook itself would be the one to read. No known program writes one.
+      if (requires.split(/\s+/).every((prefix) => prefix === '' || namespaceOf(prefix) === rootNamespace)) {
+        refuse('an alternative without a requirement');
+      }
+    }
+    return 'cut';
+  };
 
   for (;;) {
     const lt = xml.indexOf('<', pos);
@@ -61,12 +136,16 @@ export function checkXmlStructure(xml: string, partName: string): void {
       const expected = open.pop();
       if (name !== expected) refuse(`</${name.slice(0, 40)}> closes ${expected === undefined ? 'nothing' : `<${expected.slice(0, 40)}>`}`);
       pos = gt + 1;
-      continue;
-    }
-    if (next === 63) {
-      const end = xml.indexOf('?>', lt + 2);
-      if (end < 0) refuse('a processing instruction is cut off');
-      pos = end + 2;
+      const depth = open.length;
+      if (cutDepth === depth) {
+        cutDepth = -1;
+        keptTo = pos;
+      } else if (unwrapped.length > 0 && unwrapped[unwrapped.length - 1] === depth) {
+        unwrapped.pop();
+        kept.push(xml.slice(keptTo, lt));
+        keptTo = pos;
+      }
+      if (scope?.depth === depth) setScope(scope.outer);
       continue;
     }
     if (next === 33) {
@@ -76,26 +155,52 @@ export function checkXmlStructure(xml: string, partName: string): void {
       continue;
     }
 
-    if (!startsName(next)) refuse('"<" does not start a tag');
+    if (!isNameStart(next)) refuse('"<" does not start a tag');
     let nameEnd = lt + 2;
-    while (nameEnd < xml.length) {
-      const ch = xml.charCodeAt(nameEnd);
-      if (isSpace(ch) || ch === 47 || ch === 62) break;
-      nameEnd++;
-    }
+    let hasPrefix = false;
+    for (let ch = xml.charCodeAt(nameEnd); isNameChar(ch); ch = xml.charCodeAt(++nameEnd)) if (ch === 58) hasPrefix = true;
+    const behind = xml.charCodeAt(nameEnd);
     const gt = findTagEnd(xml, nameEnd);
     if (gt < 0) refuse('a tag is cut off');
-    if (open.length === 0) {
-      if (rootSeen) refuse('more than one root element');
-      rootSeen = true;
+    if (!isSpace(behind) && behind !== 47 && behind !== 62) refuse('a tag has an invalid name');
+    if (open.length === 0 && rootNamespace !== undefined) refuse('more than one root element');
+    const selfClosing = xml.charCodeAt(gt - 1) === 47;
+    const depth = open.length;
+    pos = gt + 1;
+
+    if (cutDepth < 0) {
+      if (nextDeclaration >= 0 && nextDeclaration < lt) nextDeclaration = xml.indexOf('xmlns', lt);
+      const outer = scope;
+      if (nextDeclaration >= 0 && nextDeclaration < gt) {
+        const byPrefix = new Map<string, string>();
+        for (const [attr, uri] of rawAttributes(xml.slice(nameEnd, gt))) {
+          if (attr === 'xmlns') byPrefix.set('', uri);
+          else if (attr.startsWith('xmlns:')) byPrefix.set(attr.slice(6), uri);
+        }
+        if (byPrefix.size > 0) setScope({ depth, byPrefix, outer });
+      }
+      const fate = plainIsRoot && !hasPrefix && !xml.startsWith('extLst', lt + 1)
+        ? 'keep'
+        : fateOf(xml.slice(lt + 1, nameEnd), xml.slice(nameEnd, gt));
+      if (fate !== 'keep') {
+        kept.push(xml.slice(keptTo, lt));
+        keptTo = pos;
+        if (!selfClosing) {
+          if (fate === 'cut') cutDepth = depth;
+          else unwrapped.push(depth);
+        }
+      }
+      if (selfClosing && scope !== outer) setScope(outer);
     }
-    if (xml.charCodeAt(gt - 1) !== 47) {
-      if (open.length >= MAX_XML_DEPTH) refuse(`elements nested more than ${MAX_XML_DEPTH} deep`);
+    if (!selfClosing) {
+      if (depth >= MAX_XML_DEPTH) refuse(`elements nested more than ${MAX_XML_DEPTH} deep`);
       open.push(xml.slice(lt + 1, nameEnd));
     }
-    pos = gt + 1;
   }
 
   if (open.length > 0) refuse(`<${open[open.length - 1]!.slice(0, 40)}> is never closed`);
-  if (!rootSeen) refuse('no element');
+  if (rootNamespace === undefined) refuse('no element');
+  if (keptTo === 0) return xml;
+  kept.push(xml.slice(keptTo));
+  return kept.join('');
 }

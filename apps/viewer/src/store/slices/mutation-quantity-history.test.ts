@@ -59,3 +59,32 @@ it('#6232 legacy quantity history restores value while retaining effective metad
   assert.deepEqual(read(),{...effective,value:before.value});
   useViewerStore.getState().redo(MODEL);assert.deepEqual(read(),effective);
 });
+
+it('#14826 deleting a quantity added to a set of the file can be undone and redone',async()=>{
+  const {view,qset,name,read}=await seed(false),area=read();
+  const names=()=>view.getQuantitiesForEntity(ID).find(set=>set.name===qset)?.quantities.map(quantity=>quantity.name);
+  const added=view.setQuantity(ID,qset,'Added',7,QuantityType.Volume);
+  useViewerStore.getState().recordMutationBatch(MODEL,[added]);
+  const deletion=view.deleteQuantity(ID,qset,'Added');
+  assert.ok(deletion);
+  useViewerStore.getState().recordMutationBatch(MODEL,[deletion]);
+  assert.deepEqual(names(),[name]);
+  useViewerStore.getState().undo(MODEL);assert.deepEqual(names(),[name,'Added']);
+  useViewerStore.getState().redo(MODEL);assert.deepEqual(names(),[name]);
+  assert.deepEqual(read(),area);
+});
+
+it('#14827 a quantity written into a deleted set of the file can be undone and redone',async()=>{
+  const {view,qset,name}=await seed(false);
+  const values=()=>view.getQuantitiesForEntity(ID).filter(set=>set.name===qset).map(set=>set.quantities.map(quantity=>[quantity.name,quantity.value]));
+  const original=values();
+  useViewerStore.getState().recordMutationBatch(MODEL,[view.deleteQuantitySet(ID,qset)]);
+  const steps=[values()];
+  for(const [member,value] of [['Added',7],[name,8],[name,9]] as const) {
+    useViewerStore.getState().recordMutationBatch(MODEL,[view.setQuantity(ID,qset,member,value,QuantityType.Area)]);
+    steps.push(values());
+  }
+  assert.deepEqual(steps,[[],[[['Added',7]]],[[['Added',7],[name,8]]],[[['Added',7],[name,9]]]]);
+  for(const step of [...steps.slice(0,-1).reverse(),original]) {useViewerStore.getState().undo(MODEL);assert.deepEqual(values(),step);}
+  for(const step of steps) {useViewerStore.getState().redo(MODEL);assert.deepEqual(values(),step);}
+});

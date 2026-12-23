@@ -9,7 +9,7 @@
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
-import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
+import { computeSetClaims, mutatedMembersForInstance, targetsSet } from './same-name-set-claims.js';
 import { keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
@@ -24,6 +24,7 @@ export interface QuantityOverlayContext {
   modelId: string;
   quantityMutations: Map<string, QuantityMutation>;
   quantityKeysByEntity: Map<number, Set<string>>;
+  quantityTargets: Map<string, readonly [string, string]>;
   deletedQsets: Set<string>;
   newQsets: Map<number, Map<string, QuantitySet>>;
   refuseParameterValues: (entityId: number, name: string, action: string) => void;
@@ -158,17 +159,14 @@ export function writeQuantityOverlay(
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'edit');
   const key = quantityKey(entityId, qsetName, quantName);
-  const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
+  // Nothing of a deleted set comes back, neither its members nor their units: the write starts a new set (#14827).
+  const setMasked = ctx.deletedQsets.has(`${entityId}:${qsetName}`);
+  const baseQsets = setMasked ? [] : ctx.getBaseQuantitiesForEntity(entityId);
+  const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
+  const existing = setMasked && !authored ? undefined : ctx.quantityMutations.get(key);
+  const before = quantityHistoryBefore(existing, baseQsets, authored, qsetName, quantName);
 
-  const before = quantityHistoryBefore(
-    ctx.quantityMutations.get(key),
-    baseQsets,
-    ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
-    qsetName,
-    quantName,
-  );
-
-  const unitRemoved = unit === null || (unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
+  const unitRemoved = unit === null || (unit === undefined && existing?.unitRemoved === true);
   const effectiveUnit = unit === undefined ? before.oldUnit ?? undefined : unit ?? undefined;
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
@@ -275,6 +273,8 @@ export function deleteQuantityOverlay(
     quantName,
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
+    addedToBaseSet: !ctx.deletedQsets.has(`${entityId}:${qsetName}`)
+      && ctx.quantityMutations.get(quantityKey(entityId, qsetName, quantName))?.operation === 'SET',
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => { ctx.deleteQuantityMutation(entityId, key); },
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
@@ -295,6 +295,10 @@ export function deleteQuantitySetOverlayOp(
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'delete');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  // Quantities added to the file's set go with it; the base ones get their DELETE rows below.
+  for (const key of ctx.quantityKeysByEntity.get(entityId) ?? []) {
+    if (targetsSet(ctx.quantityTargets, key, qsetName)) ctx.deleteQuantityMutation(entityId, key);
+  }
   return runDeleteQuantitySetOverlay({
     modelId: ctx.modelId,
     entityId,

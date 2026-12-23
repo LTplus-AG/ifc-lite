@@ -199,6 +199,29 @@ describe('standard footprint roof plane measurements (#9357)', () => {
     expect(values(children[1], 'Qto_SlabBaseQuantities').find(q => q.name === 'NetVolume')!.value).toBeGreaterThan(0);
   });
 
+  it('an opening withholds the net values a rebuild wrote again into saved sets without them (#14826)', async () => {
+    const first = await session(), { roofId } = addRoofToStore(first.editor, first.anchor, HIP), plane = parts(first, roofId)[0];
+    const cut = (s: Session) => addOpeningToStore(s.editor, resolveHostAnchor(s.store, plane, s.view), { Position: [5, 1], Width: 1, Depth: 1, CutDepth: 6 });
+    cut(first);
+    const store = await parse(exportText(first)), view = new MutablePropertyView(null, 'reopened');
+    view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+    view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+    const s = { ...first, store, view, editor: new StoreEditor(store, view) };
+    const net = (id = plane, set = 'Qto_SlabBaseQuantities') => Object.keys(quantities(s, id, set)).filter(name => name.startsWith('Net'));
+    expect(net()).toEqual([]);
+    for (const type of ['IFCRELVOIDSELEMENT', 'IFCOPENINGELEMENT']) for (const id of store.entityIndex.byType.get(type) ?? []) s.editor.removeEntity(id);
+    editFootprintRoofInStore(store, s.editor, roofId, { Thickness: .3 });
+    expect(net().sort()).toEqual(['NetArea', 'NetVolume']);
+    cut(s);
+    expect([net(), net(roofId, 'Qto_RoofBaseQuantities')]).toEqual([[], []]);
+    const reopened = await parse(exportText(s));
+    for (const id of [plane, roofId]) {
+      const names = extractQuantitiesOnDemand(reopened, id).flatMap(set => set.quantities).map(q => q.name);
+      expect(names).toContain('GrossArea');
+      expect(names.filter(name => name.startsWith('Net'))).toEqual([]);
+    }
+  });
+
   it('declared millimetres, square centimetres, cubic millimetres and degrees survive export (#9357)', async () => {
     const initial = await session();
     const add = (type: string, attributes: Parameters<StoreEditor['addEntity']>[1]) => `#${initial.editor.addEntity(type, attributes).expressId}`;

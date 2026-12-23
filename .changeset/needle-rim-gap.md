@@ -2,4 +2,4 @@
 "@ifc-lite/wasm": patch
 ---
 
-A long steel member that is cut, for example square to its length, no longer loses a narrow triangle that both neighbouring faces still need, which used to leave a hole along the member.
+A long steel member that is cut, for example square to its length, no longer loses a narrow triangle that both neighbouring faces still need, which used to leave a hole along the member. The triangle only comes back where the neighbouring faces store its corners exactly alike. Where they differ by a rounding step, the hole stays as before (#14824).

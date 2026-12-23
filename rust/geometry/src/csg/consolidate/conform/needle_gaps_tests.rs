@@ -387,7 +387,7 @@ fn the_source_cleanup_still_opens_a_face_narrower_than_its_grid() {
 
 /// Known limit: every face computes its corners on its own, so two that meet can
 /// store them a rounding step apart, wide faces too. A needle between two such faces
-/// shares no edge with them and stays out. The mesh is then as without needles.
+/// shares no edge with them and stays out (#14824). The mesh is then as without it.
 #[test]
 fn corners_a_rounding_step_apart_keep_a_narrow_face_open() {
     for unit in [1.0, 1000.0] {

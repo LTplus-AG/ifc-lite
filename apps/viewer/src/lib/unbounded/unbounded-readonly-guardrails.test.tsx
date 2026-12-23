@@ -193,6 +193,10 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
 
     const ctx = { surface: 'palette' as const, addModel: () => {}, openFiles: () => {} };
     assert.deepEqual(
+      paletteAvailability(surfaceCommand('schedule:generate', 'palette'), { ...ctx, activateBottomPanel: () => {} }, state),
+      { status: 'disabled', reasonKey: 'unboundedStreaming.schedule.reason' }, '#14751',
+    );
+    assert.deepEqual(
       paletteAvailability(surfaceCommand('tool:measure', 'palette'), ctx, state),
       { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' },
     );
@@ -746,6 +750,9 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       'unboundedStreaming.chip.title',
       'unboundedStreaming.chip.aria',
       'unboundedStreaming.chip.ariaWithSize',
+      'unboundedStreaming.schedule.reason',
+      'unboundedStreaming.schedule.title',
+      'unboundedStreaming.schedule.message',
     ] as const;
 
     const packs: readonly Record<string, unknown>[] = [en, pack29De, pack27Fr, pack33It, pack31Ru];

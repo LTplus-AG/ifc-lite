@@ -8,6 +8,9 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
+import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index';
+import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store';
+import { buildSpatialHierarchyFacade } from '@/lib/unbounded/unbounded-spatial-tree';
 import type { FederatedModel } from '@/store';
 import { useViewerStore } from '@/store';
 import { cleanup, render, settle } from '@/test/render.js';
@@ -107,5 +110,37 @@ describe('GanttPanel schedule publishing', () => {
     const plain = fixtureModel('plain');
     act(() => useViewerStore.setState({ ...fixtureModels(plain), ifcDataStore: plain.ifcDataStore }));
     assert.equal(useViewerStore.getState().scheduleData, null);
+  });
+});
+
+/** The panel's text and its toolbar button for generating, on a streamed or a normal model with a storey. */
+function openOn(model: FederatedModel) {
+  useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: model.ifcDataStore });
+  const ui = render(<GanttPanel />);
+  const generate = ui.querySelector<HTMLButtonElement>('button[aria-label="Generate construction schedule"]');
+  assert.ok(generate);
+  return { text: [...ui.querySelectorAll('h3, p')].map((node) => node.textContent).join(' '), generate };
+}
+
+describe('GanttPanel on a streamed model (#14751)', () => {
+  it('says the schedule was not read instead of claiming there is none, and does not offer to generate one', () => {
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), {
+      lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+    });
+    store.setSpatialHierarchy(buildSpatialHierarchyFacade({ nodes: [
+      { expressId: 1, kind: 1, elevation: NaN, name: 'Project', parentId: 0, containedCount: 0 },
+      { expressId: 4, kind: 4, elevation: 0, name: 'Ground', parentId: 1, containedCount: 12 },
+    ] }, 1));
+    const { text, generate } = openOn({ ...fixtureModel('large'), ifcDataStore: store, isUnboundedStreaming: true });
+    assert.doesNotMatch(text, /No schedule found|doesn't define/);
+    assert.match(text, /Schedule not read.*streaming mode.*may contain IfcTask records/);
+    assert.equal(generate.disabled, true);
+    assert.match(generate.textContent ?? '', /not available in read-only streaming mode/);
+  });
+
+  it('still says a normal model without tasks has no schedule', () => {
+    const { text } = openOn(fixtureModel('plain'));
+    assert.match(text, /No schedule found/);
+    assert.doesNotMatch(text, /streaming/);
   });
 });

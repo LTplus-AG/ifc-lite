@@ -19,6 +19,7 @@ import garden  # noqa: E402
 import harbour  # noqa: E402
 import leaves  # noqa: E402
 import numpy as np  # noqa: E402
+import plot  # noqa: E402
 import stage  # noqa: E402
 from outlook_mesh import grid_mesh, triangles  # noqa: E402
 from stage import lib  # noqa: E402
@@ -139,7 +140,7 @@ def sails():
 
 
 def coping():
-    """The granite edge of the quay, along the line the photograph shows."""
+    """The granite edge of the neighbours' quay, along the line the photograph shows."""
     line = garden.QUAY
     points, faces = [], []
     for k, (x, y) in enumerate(line):
@@ -196,13 +197,22 @@ def output(stem):
         tree.links.new(source.outputs[socket], file.inputs[0])
 
 
+def own_ground(z, half):
+    """Our plot flat at the height of its lawn, and deep water right before its wall: `level` in plot_shapes.py."""
+    at = (np.arange(len(z)) + 0.5) * 2 * half / len(z) - half
+    x, y = np.meshgrid(at, -at)
+    x0, x1, y0, y1 = plot.GARDEN
+    z = np.where((x >= x0) & (x <= x1) & (y >= y0) & (y <= y1), -0.03, z)
+    return np.where((x >= x0 - 1) & (x <= x1 + 1) & (y < y0) & (y > y0 - 6), LAKE - 3.0, z).astype("f4")
+
+
 def scenery(site, city, sector=False):
     """Everything that stands, grows and floats around the plot."""
     data = np.load(os.path.join(city, "outlook.npz"))
-    close = garden.levelled(data["close"])
+    close = own_ground(garden.levelled(data["close"]), 102.4)
     grid_mesh("lawn", -102.4, 102.4, 204.8 / 410, close, ground_material("lawn", os.path.join(city, "ground0.png"), 0.16))
     garden.plot(close)
-    grid_mesh("quarter", -409.6, 409.6, 819.2 / 820, data["round"] - 0.02, ground_material("quarter", os.path.join(city, "ground1.png"), 0.2), hole=102)
+    grid_mesh("quarter", -409.6, 409.6, 819.2 / 820, own_ground(data["round"], 409.6) - 0.02, ground_material("quarter", os.path.join(city, "ground1.png"), 0.2), hole=102)
     far_country(site, sector)
     bpy.ops.mesh.primitive_plane_add(size=16000, location=(0, 0, LAKE))
     bpy.context.object.data.materials.append(water_material())
@@ -212,6 +222,7 @@ def scenery(site, city, sector=False):
         triangles(f"walls {k}", walls[pick], tint[pick] / 0.61, bay[pick] / 4, toned(f"facade {k}", os.path.join(city, f"facade-{k}.png")))
     triangles("roofs", roofs, data["roof_tone"], None, toned("roof", roughness=0.75))
     triangles("far houses", data["far"], data["far_colour"], None, toned("far house"))
+    triangles("garden", data["garden"], data["garden_tone"], None, toned("garden", roughness=0.8))
     harbour.moorings(data["boats"])
     coping()
     sails()

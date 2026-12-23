@@ -6,11 +6,12 @@ import bpy
 import lawn
 import leaves
 import numpy as np
+from plot import HEDGE, HEDGES
 from stage import plain_material
 
 CELL = 204.8 / 410
-QUAY = np.array([(-26, -39.6), (30, -39.6), (90, -40.9), (124, -42.6)], "f8")
-HEDGES = ((53.0, -28.2, 53.0, 14.0), (53.0, -28.6, 88.0, -28.6))
+# The neighbours' quay, east of ours.
+QUAY = np.array([(53.7, -40.1), (90, -40.9), (124, -42.6)], "f8")
 
 
 def _axes(shape):
@@ -96,7 +97,7 @@ def turf(z, material, half=0.25):
     home = bpy.data.collections.new("turf")
     bpy.context.scene.collection.children.link(home)
     step = half * 2
-    x, y = np.meshgrid(np.arange(-20, 30, step), np.arange(-35, 11, step))
+    x, y = np.meshgrid(np.arange(-26, 53, step), np.arange(-35, 15, step))
     x, y = x.ravel() + rng.uniform(-0.05, 0.05, x.size), y.ravel() + rng.uniform(-0.05, 0.05, x.size)
     # The building stands on the middle of the plot.
     keep = (lawn.inside(x, y) > 0.16) & ~((np.abs(x) < 13.0) & (np.abs(y) < 6.5))
@@ -135,7 +136,7 @@ def hedges(z, material):
     """Hornbeam between the plot and the courts next door, 1.7 m high."""
     rng = np.random.default_rng(8)
     long = 1.5
-    meshes = [_sheets(f"hedge {k}", *_bush(rng, long, 0.75, 1.7, 26000), material) for k in range(3)]
+    meshes = [_sheets(f"hedge {k}", *_bush(rng, long, 0.75, HEDGE, 26000), material) for k in range(3)]
     core = bpy.data.meshes.new("hedge core")
     a, b, c = long / 2, 0.24, 1.45
     core.from_pydata([(-a, -b, 0), (a, -b, 0), (a, b, 0), (-a, b, 0), (-a, -b, c), (a, -b, c), (a, b, c), (-a, b, c)], [],

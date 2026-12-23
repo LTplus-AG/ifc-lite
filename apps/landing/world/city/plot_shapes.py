@@ -118,12 +118,12 @@ def _stems(sheet, trees):
                 sheet.quad((*(foot + a), z - 0.2), (*(foot + b), z - 0.2), (*(head + b * 0.7), z + height * 0.42), (*(head + a * 0.7), z + height * 0.42), tone)
 
 
-def everything(trees):
-    """Quay, hedges, boats and the stems of the trees round the house."""
+def everything(trees, hedges=True):
+    """Quay, hedges, boats and the stems of the trees round the house. outlook.py grows its hedges leaf by leaf."""
     rng, sheet = random.Random(9), Sheet()
     for size, middle in plot.WALLS:
         _wall(sheet, size, middle, rng)
-    for run in plot.HEDGES:
+    for run in plot.HEDGES if hedges else ():
         _hedge(sheet, run, rng)
     for row in plot.BOATS:
         _boat(sheet, row)

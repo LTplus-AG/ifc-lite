@@ -13,7 +13,7 @@ import numpy as np
 from scipy import ndimage
 
 import frame
-import survey
+import plot_shapes
 
 LAKE = frame.LAKE - frame.H0
 # Plaster by a roll of the dice, from one tone to another: the same table as `render` in src/world/levels/city/houses.ts.
@@ -99,9 +99,13 @@ def main():
         points, colours = far_houses(site)
     quarter = np.load(f"{city}/houses.npz")
     boats = moored()
+    trees = plot_shapes.trees(np.load(f"{city}/quarter.npz")["trees"])
+    # Their stems come with the grown trees.
+    garden, garden_tone = plot_shapes.everything(trees[:0], hedges=False)
     np.savez(f"{city}/outlook.npz", close=terrain(102.4, 410), round=terrain(409.6, 820), far=points, far_colour=colours,
              walls=quarter["walls"].astype("f4"), bay=quarter["bay"].astype("f4"), kind=quarter["kind"], tint=plaster(quarter["tint"]).astype("f4"),
-             roofs=quarter["roofs"].astype("f4"), roof_tone=quarter["roof_tone"], trees=np.load(f"{city}/quarter.npz")["trees"], boats=boats)
+             roofs=quarter["roofs"].astype("f4"), roof_tone=quarter["roof_tone"], trees=trees, boats=boats,
+             garden=garden.astype("f4"), garden_tone=garden_tone.astype("f4"))
     print("outlook", len(points), "far triangles,", len(boats), "boats", os.path.getsize(f"{city}/outlook.npz") >> 20, "MB")
 
 

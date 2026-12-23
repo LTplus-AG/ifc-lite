@@ -78,16 +78,19 @@ export function mergeStoredFlatMeshes(
   return merged;
 }
 
-/** Whether the scene holds an instanced occurrence of a global id that belongs to `modelId`, drawn or suppressed. */
+/**
+ * Whether the scene has a readable instanced occurrence of a global id that belongs to `modelId`. A suppressed one
+ * (an appearance preview draws its replacement) does not count: no reader takes it.
+ */
 function sceneInstancesOf(state: Pick<ViewerState, 'models'>, modelId: string): (globalId: number) => boolean {
   const scene = getGlobalRenderer()?.getScene();
   const snapshot = typeof scene?.getInstancedClashSnapshot === 'function' ? scene.getInstancedClashSnapshot() : null;
   if (!snapshot) return () => false;
   const owner = modelIndices(state.models).get(modelId);
-  return (id) => snapshot.entityMap.get(id)?.some(({ templateIndex }) => {
+  return (id) => !snapshot.isSuppressed(id) && (snapshot.entityMap.get(id)?.some(({ templateIndex }) => {
     const template = snapshot.templates[templateIndex];
     return template && (owner === undefined || (template.modelIndex ?? (state.models.size <= 1 ? 0 : undefined)) === owner);
-  }) ?? false;
+  }) ?? false);
 }
 
 /**

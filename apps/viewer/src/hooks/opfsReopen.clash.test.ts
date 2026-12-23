@@ -277,3 +277,19 @@ it('#14760 a see-through occurrence, which only the flat mesh draws, is not miss
   assert.deepEqual((await clashInput()).map(({ ref }) => ref), [1, 2, 3, 5]);
   assert.deepEqual((await gatherClashElements()).elements.map(({ ref }) => ref).sort(), [1, 2, 3, 5]);
 });
+
+it('#14760 an instanced shape taken out for an appearance preview is missing until its replacement is applied', async () => {
+  for (const id of [3, 5]) { // instanced only, and with its own mesh as well
+    await firstOpening([[3, 0], [5, -0.5]]);
+    const scene = await reopen();
+    const preview = scene.retainInstancedOccurrence(id, 0);
+    preview.setSuppressed(true);
+    for (const gather of [buildClashCatalog, gatherClashElements]) await assert.rejects(gather(), /“house” could not be read/);
+    preview.setSuppressed(false);
+    assert.equal((await clashInput()).length, 5, 'the preview was cancelled');
+    preview.setSuppressed(true);
+    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, [wall(id, 30, [1, 0, 0, 1])]]]));
+    assert.deepEqual((await clashInput()).filter(({ ref }) => ref === id).map(({ box }) => box[0]), [30], 'the preview was applied');
+    assert.equal((await gatherClashElements()).elements.filter(({ ref }) => ref === id).length, 1);
+  }
+});

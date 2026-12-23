@@ -4,6 +4,7 @@
 
 import type { JSONSchemaType } from 'ajv';
 import type { ClashRule } from '@ifc-lite/sdk';
+import { isAbortError } from '@/lib/runs/abort';
 import { operation } from './contract';
 import { invalidInput, stale, unavailable } from './refusals';
 
@@ -20,6 +21,7 @@ const schema: JSONSchemaType<ClashInput> = {
     }, required: ['id', 'name', 'a', 'b', 'mode', 'tolerance', 'clearance'], additionalProperties: false,
   } } }, required: ['rules'], additionalProperties: false,
 };
+const changedDuringRun = () => stale('Geometry or placement changed during clash analysis. Discarded result.');
 export const clashOperations = [operation<ClashInput>({
   id: 'clash.analyze', owner: 'clash', description: 'Run parameterized clash rules against live native geometry of the selected model. Uses the panel geometry collector (including instanced occurrences and exclusions) and SDK engine. Selectors are IFC type globs. Returns an analysis result without replacing the panel report or its visibility. Background execution supports cancellation.',
   effects: ['read'], capability: 'read', implementation: 'sdk',
@@ -39,11 +41,14 @@ export const clashOperations = [operation<ClashInput>({
     if (!gathered.elements.length) throw unavailable('No native mesh geometry is loaded for this model.');
     const result = await c.model.bim.clash.run(gathered.elements, rules, { signal, exclusions: gathered.exclusions, onProgress: progress => c.progress?.({ phase: progress.phase, done: progress.done, total: progress.total }) });
     return { gathered, result };
+  }).catch((error: unknown) => {
+    // Storeys that moved along with an edit abort the read; only the caller's own signal is a cancel.
+    throw isAbortError(error) && !c.signal?.aborted ? changedDuringRun() : error;
   });
   c.checkpoint?.();
   const state = useViewerStore.getState();
   if (!federationIsCurrent(gathered.federationIdentity, state.models) || !jobPlacementIsCurrent(gathered.federationIdentity, state)) {
-    throw stale('Geometry or placement changed during clash analysis. Discarded result.');
+    throw changedDuringRun();
   }
   return { result, groups: c.model.bim.clash.group(result), model_id: c.model.id };
 })];

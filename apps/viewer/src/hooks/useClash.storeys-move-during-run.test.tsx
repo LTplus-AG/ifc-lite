@@ -9,9 +9,9 @@
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcParser } from '@ifc-lite/parser';
@@ -64,10 +64,13 @@ let restoreWorker = () => {};
 /** Called at the point of the run where the storeys can move. */
 let midRun = () => {};
 let reached = 0;
+let setViewportReady: (ready: boolean) => void;
 
 function Harness({ worker }: { worker: boolean }) {
+  const [ready, setReady] = useState(true);
+  setViewportReady = setReady;
   api = useClash();
-  return <StoreyLift onRenderer={(renderer) => { if (worker) setGlobalRendererRef({ current: renderer }); }} />;
+  return <StoreyLift ready={ready} onRenderer={(renderer) => { if (worker) setGlobalRendererRef({ current: renderer }); }} />;
 }
 
 const upperWallAt = () => useViewerStore.getState().models.get('A')!.geometryResult!.meshes[1].positions[1];
@@ -78,6 +81,8 @@ function show(mode: LevelDisplayMode): void {
   for (let i = 0; i < 5 && upperWallAt() !== at; i++) flushSync(() => {});
   assert.equal(upperWallAt(), at, 'setup: the upper wall moved');
 }
+
+const edit = () => useViewerStore.setState((s) => ({ mutationVersion: s.mutationVersion + 1 }));
 
 async function mount(worker: boolean, cachedModel: boolean): Promise<void> {
   useViewerStore.getState().clearAllModels();
@@ -161,7 +166,29 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     }
   }
 
-  it('the agent operation clash.analyze finds what is shown', async (t) => {
+  for (const { what, worker, detect } of RUNS.filter((r) => r.worker)) {
+    it(`${what} finds what is shown when a move recorded before it reaches the meshes during it`, async (t) => {
+      if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+      await mount(true, false);
+      restoreWorker = installClashWorker((type) => { if (type === worker) midRun(); });
+      await act(async () => { show('exploded'); });
+      await act(async () => { setViewportReady(false); });
+      await act(async () => { useViewerStore.setState({ levelDisplayMode: 'stacked' }); });
+      const recorded = useViewerStore.getState().appliedEntityLevelOffsets;
+      assert.equal(upperWallAt(), 7, 'setup: the move is recorded, the mesh has not moved');
+      const seq = useViewerStore.getState().clashRunSeq;
+      midRun = () => { midRun = () => {}; assert.equal(upperWallAt(), 7); flushSync(() => setViewportReady(true)); show('stacked'); };
+      await act(async () => { await detect(); });
+      const state = useViewerStore.getState();
+      assert.equal(state.appliedEntityLevelOffsets, recorded, 'setup: only the meshes moved during the run');
+      assert.equal(state.clashError, null);
+      assert.equal(state.clashRunSeq, seq + 1, 'one result is published');
+      assert.equal(state.clashResult!.clashes.length, 1);
+    });
+  }
+
+  /** Runs clash.analyze on the walls; `midRun` is called once the boxes are compared. */
+  async function analyze(t: TestContext) {
     await mount(false, false);
     const run = ClashNamespace.prototype.run;
     t.mock.method(ClashNamespace.prototype, 'run', function (this: ClashNamespace, ...[elements, rules, options]: Parameters<typeof run>) {
@@ -170,12 +197,70 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
     const input = { rules: [{ id: 'walls', name: 'Walls', a: 'IfcWall', b: 'IfcWall', mode: 'hard', tolerance: 0, clearance: 0 }] };
     await act(async () => { show('exploded'); });
+    return async () => {
+      let out: Awaited<ReturnType<typeof dispatchMainViewerTool>> | undefined;
+      await act(async () => { out = await dispatchMainViewerTool(host, 'viewer_operation_inspect', { model_id: 'A', operation_id: 'clash.analyze', input }); });
+      return out;
+    };
+  }
+
+  it('the agent operation clash.analyze finds what is shown', async (t) => {
+    const dispatch = await analyze(t);
     midRun = () => { midRun = () => {}; show('stacked'); };
-    let out: Awaited<ReturnType<typeof dispatchMainViewerTool>> | undefined;
-    await act(async () => { out = await dispatchMainViewerTool(host, 'viewer_operation_inspect', { model_id: 'A', operation_id: 'clash.analyze', input }); });
+    const out = await dispatch();
     assert.equal(out!.isError, false, out!.text);
     assert.equal(upperWallAt(), 0, 'setup: the storeys moved during the run');
     assert.equal((out!.structured as { result: { result: ClashResult } }).result.result.clashes.length, 1);
+  });
+
+  it('clash.analyze answers that the model changed, not that it was cancelled, when an edit came with the move', async (t) => {
+    const dispatch = await analyze(t);
+    midRun = () => { midRun = () => {}; show('stacked'); edit(); };
+    const out = await dispatch();
+    assert.equal(out!.isError, true);
+    assert.match(out!.text, /Geometry or placement changed during clash analysis/);
+    assert.doesNotMatch(out!.text, /cancel/i);
+  });
+
+  it('an edit made while a restarted run waits for the meshes ends it', async () => {
+    await mount(false, true);
+    const seq = useViewerStore.getState().clashRunSeq;
+    let reads = 0;
+    let editedAfter = 0;
+    midRun = () => {
+      if (++reads > 1) return;
+      flushSync(() => setViewportReady(false));
+      flushSync(() => useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 10 }));
+      for (let i = 0; i < 5 && !useViewerStore.getState().pendingMeshTranslations; i++) flushSync(() => {});
+      assert.ok(useViewerStore.getState().pendingMeshTranslations?.size, 'setup: the move is pending');
+      // The run waits up to four frames for the meshes; the edit lands in the second.
+      requestAnimationFrame(() => requestAnimationFrame(() => { editedAfter = reads; edit(); }));
+    };
+    await act(async () => { await api.run([RULE]); });
+    assert.equal(editedAfter, 1, 'setup: the edit came before the second read');
+    assert.equal(useViewerStore.getState().clashRunSeq, seq, 'nothing is published');
+    assert.equal(useViewerStore.getState().clashRunning, false);
+  });
+
+  it('an edit made while the first read waits for the meshes ends the run', async () => {
+    await mount(false, false);
+    await act(async () => { setViewportReady(false); });
+    await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 10 }); });
+    assert.ok(useViewerStore.getState().pendingMeshTranslations?.size, 'setup: the move is pending');
+    const seq = useViewerStore.getState().clashRunSeq;
+    let waits = 0;
+    let editedInWait = 0;
+    const frame = globalThis.requestAnimationFrame;
+    // The run waits one frame to paint, then up to four for the meshes; the edit lands in the second of those.
+    globalThis.requestAnimationFrame = (callback) => { if (++waits === 3) { editedInWait = waits; edit(); } return frame(callback); };
+    try {
+      await act(async () => { await api.run([RULE]); });
+    } finally {
+      globalThis.requestAnimationFrame = frame;
+    }
+    assert.equal(editedInWait, 3, 'setup: the edit came during the wait');
+    assert.equal(useViewerStore.getState().clashRunSeq, seq, 'nothing is published');
+    assert.equal(useViewerStore.getState().clashRunning, false);
   });
 
   it('cancelling a run that starts over ends it', async () => {

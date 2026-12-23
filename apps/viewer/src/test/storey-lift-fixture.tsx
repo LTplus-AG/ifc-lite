@@ -9,8 +9,11 @@ import { useViewerStore } from '@/store';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
 
-/** What the viewport mounts to lift the storeys: the offsets, drained into a real scene that moves the meshes in place. */
-export function StoreyLift({ onRenderer }: { onRenderer?: (renderer: Renderer) => void } = {}): null {
+/**
+ * What the viewport mounts to lift the storeys: the offsets, drained into a real scene that moves the meshes in place.
+ * With `ready` false the moves are recorded but stay pending, as in a viewport that is not initialized.
+ */
+export function StoreyLift({ onRenderer, ready = true }: { onRenderer?: (renderer: Renderer) => void; ready?: boolean } = {}): null {
   useLevelDisplayEffect();
   const pending = useViewerStore((s) => s.pendingMeshTranslations);
   const clearPending = useViewerStore((s) => s.clearPendingMeshTranslations);
@@ -25,6 +28,6 @@ export function StoreyLift({ onRenderer }: { onRenderer?: (renderer: Renderer) =
     } as unknown as Renderer;
     onRenderer?.(rendererRef.current);
   }
-  usePlacementMutationDrain({ rendererRef, isInitialized: true, gpuRecoveryEpoch: 0, kind: 'translations', pending, clearPending });
+  usePlacementMutationDrain({ rendererRef, isInitialized: ready, gpuRecoveryEpoch: 0, kind: 'translations', pending, clearPending });
   return null;
 }

@@ -195,10 +195,15 @@ pub(crate) fn js_to_number(v: &Value) -> f64 {
     }
 }
 
+/// `string.trim()`: JavaScript counts U+FEFF as whitespace, Rust does not.
+pub(crate) fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+
 /// `Number(string)`: whitespace-trimmed decimal, `Infinity`, or hex/octal/
 /// binary prefixes; anything else is NaN. The empty string is 0.
 fn string_to_number(s: &str) -> f64 {
-    let t = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let t = js_trim(s);
     if t.is_empty() {
         return 0.0;
     }

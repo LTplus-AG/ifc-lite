@@ -15,13 +15,12 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
-import { useViewerStore, type FederatedModel } from '@/store';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { localIdInParseRange } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
-import { withPendingMoves } from '@/lib/model-placement/placed-geometry';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
@@ -30,7 +29,8 @@ import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportCon
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
-import { ClashRunInterruptedError, sameShapes } from './one-storey-height';
+import { assertUnchanged, ClashRunInterruptedError, sameShapes } from './one-storey-height';
+import { withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import {
   absorbF32WorldBounds,
@@ -101,12 +101,13 @@ export async function buildClashCatalog(
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
-  const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
+  const begun = useViewerStore.getState();
+  const reopened = [...begun.models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   if (scopeNeedsReleasedReadback(modelIds)) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds, undefined, { stored: 'skip' });
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun), modelIds, undefined, { stored: 'skip' });
   }
-  return buildClashCatalogInner(signal, modelIds, undefined, stored);
+  return buildClashCatalogInner(signal, modelIds, undefined, stored, begun);
 }
 
 type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
@@ -126,10 +127,12 @@ async function buildClashCatalogInner(
   modelIds: ReadonlySet<string> | undefined,
   releasedContext: ReleasedExportContext | undefined,
   storedModels: StoredModels,
+  begun: ViewerState,
 ): Promise<ClashCatalog> {
   const state = useViewerStore.getState();
+  assertUnchanged(begun, state);
   const startPlacementRev = state.modelPlacement.revision;
-  const startModels = state.models;
+  const { models: startModels, pendingMeshTranslations: pending } = state;
   const scene = getGlobalRenderer()?.getScene();
   const snap = !releasedContext && scene && typeof scene.getInstancedClashSnapshot === 'function'
     ? scene.getInstancedClashSnapshot()
@@ -202,10 +205,10 @@ async function buildClashCatalogInner(
 
     const stored = storedModels.get(geometryResult);
     if (!stored && getOpfsAnalysisBacking(store)) throw new ClashRunInterruptedError('modelsChanged');
-    const resident = withPendingMoves(geometryResult.meshes, state.pendingMeshTranslations);
+    const resident = withPendingMoves(geometryResult.meshes, pending);
     const flatMeshes = stored ? mergeStoredFlatMeshes(state, modelId, stored, resident) : resident;
     const sourceMeshes = useFallback
-      ? withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
+      ? withPendingInstanceMoves(withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes, flatMeshes.length, pending, releasedContext)
       : flatMeshes;
     assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
     // Fixed with the check above: an appearance preview that starts while this run yields must not take shapes out of it (#14770).
@@ -299,6 +302,7 @@ async function buildClashCatalogInner(
         const storedName = store.entities.getName(local);
         const baseKey = storedGuid || syntheticKey(modelId, local);
         const ref = state.toGlobalId(modelId, local);
+        const move = pending?.get(globalExpressId);
 
         for (let oi = 0; oi < occurrences.length; oi += 1) {
           const occ = occurrences[oi];
@@ -318,7 +322,8 @@ async function buildClashCatalogInner(
           mat3Scratch[6] = dv.getFloat32(b + 32, true); mat3Scratch[7] = dv.getFloat32(b + 36, true); mat3Scratch[8] = dv.getFloat32(b + 40, true);
           // Live scene instance buffers & canonical anchors are already maintained in the placed render frame
           // by `useModelPlacementSync` -> `Scene.translateSceneModel`/`placeSceneInstances` (matching `withInstancedMeshes`).
-          const origin = readOccurrenceOrigin(tpl, b, dv);
+          const placed = readOccurrenceOrigin(tpl, b, dv);
+          const origin = move ? addOrigins(placed, move) : placed;
 
           let ok = false, isExact = false;
           if (tryExactIdentityInstancedBounds(proto.localMin, proto.localMax, proto.allFinite, mat3Scratch, origin, tmpBox, 0)) {

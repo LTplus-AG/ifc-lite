@@ -29,6 +29,7 @@ import { isGeorefMutation } from './mutation-history-prune.js';
 import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
+import { resolve } from '@/i18n/registry';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
@@ -180,9 +181,8 @@ function takeBack(failed: Replay, applied: readonly Mutation[], direction: Direc
 
 function reportFailure(direction: Direction, error: unknown, whole: boolean): void {
   console.error(`${direction} failed and was taken back`, error);
-  if (!whole) toast.error(`Could not ${direction} this change, and part of it could not be put back in the shared room. Reload the room to see what the others see.`);
-  else if (error instanceof ElementInUseError) toast.error(`Could not ${direction} this change: something else still uses the element. Nothing was changed.`);
-  else toast.error(`Could not ${direction} this change. Nothing was changed.`);
+  const outcome = !whole ? 'NotWhole' : error instanceof ElementInUseError ? 'InUse' : 'Failed';
+  toast.error(resolve(`notices.edit.${direction}${outcome}`));
 }
 
 /** Keep body, properties and restored identities in the same room transaction. `restoring` runs back what an undo or

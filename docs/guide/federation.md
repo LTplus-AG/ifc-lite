@@ -545,7 +545,8 @@ const result = await parseFederatedIfcx([
 `addIfcxOverlay` adds a further layer to an existing result. In the viewer,
 open a stack by dropping several `.ifcx` files together or by choosing
 **Open .ifcx files** in the empty **Layer stack** panel. When an IFCX stack is
-the only open model, **Add model** appends overlays to it. While another model
+the only open model, **Add model** appends overlays to it. This loads the model
+again, so the viewer asks first if it has unexported changes. While another model
 is still loading, the file becomes a model of its own instead. The panel lists the
 strongest layer first. A loaded non-IFCX model cannot accept IFCX overlays.
 

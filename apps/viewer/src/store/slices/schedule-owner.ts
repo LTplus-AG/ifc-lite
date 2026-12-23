@@ -48,7 +48,10 @@ function hasUnownedSchedule(state: Partial<ViewerState>): boolean {
 function withoutScheduleMark(state: Partial<ViewerState>): Set<string> {
   const dirtyModels = new Set(state.dirtyModels);
   const owner = state.scheduleSourceModelId;
-  if (owner && !state.mutationViews?.has(owner) && !state.georefMutations?.has(owner)) dirtyModels.delete(owner);
+  const view = owner ? state.mutationViews?.get(owner) : undefined;
+  // A view can be there without a change in it: reading a property is enough to make one.
+  const viewChanged = view !== undefined && (view.hasPendingChanges() || view.getMutationCount() > 0);
+  if (owner && !viewChanged && !state.georefMutations?.has(owner)) dirtyModels.delete(owner);
   return dirtyModels;
 }
 
@@ -56,7 +59,7 @@ function withoutScheduleMark(state: Partial<ViewerState>): Set<string> {
 export function dropUnownedSchedule(state: Partial<ViewerState>): Partial<ViewerState> {
   if (!hasUnownedSchedule(state)) return {};
   return {
-    ...noSchedule(), playbackTime: 0, playbackIsPlaying: false,
+    ...noSchedule(), playbackTime: 0, playbackIsPlaying: false, animationEnabled: false,
     dirtyModels: withoutScheduleMark(state), mutationVersion: (state.mutationVersion ?? 0) + 1,
   };
 }

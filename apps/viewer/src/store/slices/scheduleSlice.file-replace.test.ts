@@ -114,16 +114,26 @@ describe('schedule of a file without a registered model', () => {
     'a reset': () => state().resetViewerState(),
     'clearing all models': () => state().clearAllModels(),
   })) {
-    it(`leaves no history and no open transaction after ${how}`, async () => {
+    it(`leaves no redo history after ${how}`, async () => {
       openUnregistered(await parse(step('Pour')));
       state().updateTask(TASK, { name: 'One' });
       state().updateTask(TASK, { name: 'Two' });
       state().undoScheduleEdit();
+      assert.equal(state().scheduleUndoStack.length, 1);
       assert.equal(state().scheduleRedoStack.length, 1);
+      leave();
+      assertNoSchedule();
+    });
+
+    it(`leaves no open transaction and no animation after ${how}`, async () => {
+      openUnregistered(await parse(step('Pour')));
+      state().playSchedule();
       state().beginScheduleTransaction('Drag');
       assert.equal(state().scheduleTransaction.active, true);
       leave();
       assertNoSchedule();
+      const { animationEnabled, playbackIsPlaying, playbackTime } = state();
+      assert.deepEqual({ animationEnabled, playbackIsPlaying, playbackTime }, { animationEnabled: false, playbackIsPlaying: false, playbackTime: 0 });
     });
   }
 
@@ -136,6 +146,17 @@ describe('schedule of a file without a registered model', () => {
     state().setIfcDataStore(second);
     assertNoSchedule();
     assert.equal(state().hasChanges('__legacy__'), true);
+  });
+
+  it('drops the unsaved mark when there is only a view without a change', async () => {
+    const [first, second] = await Promise.all([parse(step('Pour')), parse(step('Excavate'))]);
+    openUnregistered(first);
+    state().registerMutationView('__legacy__', new MutablePropertyView(first.properties, '__legacy__'));
+    edits['a generated']();
+    assert.equal(state().hasChanges('__legacy__'), true);
+    state().setIfcDataStore(second);
+    assert.ok(state().mutationViews.has('__legacy__'), 'the view is still there');
+    assert.equal(state().hasChanges('__legacy__'), false);
   });
 
   it('keeps an edit when the same bytes are read more fully', async () => {

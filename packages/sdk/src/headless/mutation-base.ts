@@ -5,7 +5,7 @@
 import { configureAuthoredQuantityReader } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  extractPredefinedPropertySetNames,
+  extractPredefinedPropertySetRefs,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   extractTypeEntityOwnQuantities,
@@ -31,7 +31,7 @@ export function configureSourceMutationView(store: IfcDataStore, view: MutablePr
     return result;
   };
   view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
-  view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetNames(store, id, current, occurrenceId));
+  view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetRefs(store, id, current, occurrenceId));
   configureAuthoredQuantityReader(store, view, id => isTypeObject(id)
     ? extractTypeEntityOwnQuantities(store, id)
     : extractQuantitiesOnDemand(store, id));

@@ -14,7 +14,7 @@
  * `Readonly`-wrapped view of its own maps at call time).
  */
 
-import type { DetachedSet, DetachedSets } from './detached-sets.js';
+import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type {
   AttributeMutation,
@@ -74,8 +74,6 @@ export interface EffectiveChangesResolvers {
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
   /** `MutablePropertyView`'s private `getBaseQuantitiesForEntity`. */
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
-  /** Whether a detach names a read-only set, which stays, so that nothing changed (#14584). */
-  detachesNothing?: (entityId: number, row: DetachedSet) => boolean;
 }
 
 /** Stringify an overlay value for `EffectiveChange.previousValue` / `.newValue`. */
@@ -143,11 +141,9 @@ function collectAttributeAndTypeChanges(
 }
 
 /** Whole-pset / whole-qset add-or-delete overlay entries. */
-function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, resolvers: EffectiveChangesResolvers, changes: EffectiveChange[]): void {
+function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, changes: EffectiveChange[]): void {
   for (const [entityId, rows] of snapshot.detachedSets ?? []) {
-    for (const row of rows.values()) {
-      if (resolvers.detachesNothing?.(entityId, row)) continue;
-      const { kind, name, globalId, expressId } = row;
+    for (const { kind, name, globalId, expressId } of rows.values()) {
       changes.push({ entityId, kind: kind === 'property' ? 'pset-deleted' : 'qset-deleted', setName: name, setGlobalId: globalId,
         ...(expressId !== undefined && { setExpressId: expressId }) });
     }
@@ -371,7 +367,7 @@ export function collectEffectiveChanges(
   const preserveNoOp = new WeakSet<EffectiveChange>();
 
   collectAttributeAndTypeChanges(snapshot, resolvers, changes);
-  collectSetLevelChanges(snapshot, resolvers, changes);
+  collectSetLevelChanges(snapshot, changes);
   collectPropertyChanges(snapshot, resolvers, changes, preserveNoOp);
   collectQuantityChanges(snapshot, resolvers, changes);
   collectEntityChanges(snapshot, changes);

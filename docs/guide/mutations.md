@@ -106,7 +106,12 @@ cannot replay the operation, but cannot mistake it for a name-wide deletion.
 Undo removes the selector from the replayable mutations while retaining its undo
 history. Predefined property sets remain read-only. So does the derived
 `IfcxParam_Values` set, even before an extractor is installed; a stored detach of
-it still loads but leaves the set visible.
+such a set still loads but leaves the set visible. It is not counted as a change:
+`getEffectiveChanges()`, `hasPendingChanges()` and `getPendingWriteGroupCount()`
+leave it out. For ordinary elements that needs a `setPredefinedSetNames` lookup that
+returns `extractPredefinedPropertySetRefs`, as the viewer and the SDK install it:
+the property reader does not list their predefined sets, and a name alone does not
+say which set is meant.
 
 The journal and effective changes expose the selected identifier as
 `setGlobalId`. When the extractor exposes a unique native record, `setExpressId`

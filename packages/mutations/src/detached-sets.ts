@@ -23,7 +23,7 @@ export function detachKey({ kind, name, globalId }: DetachedSet): string {
   return JSON.stringify([kind, name, globalId]);
 }
 
-function recordId(set: object): number | undefined {
+export function recordId(set: object): number | undefined {
   return 'expressId' in set && typeof set.expressId === 'number' && Number.isSafeInteger(set.expressId) && set.expressId > 0
     ? set.expressId : undefined;
 }
@@ -81,14 +81,12 @@ export function attached<T extends { name: string; globalId?: string; predefined
 }
 
 /** Whether a selector names only read-only sets, which `attached` never hides:
- * it deletes nothing. One that names no listed set may still select a record. */
-export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean {
-  const named = sets.filter(set => {
-    const nativeId = recordId(set);
-    return row.expressId !== undefined && nativeId !== undefined ? nativeId === row.expressId
-      : set.name === row.name && set.globalId === row.globalId;
-  });
-  return named.length > 0 && named.every(set => isReadOnly(row.kind, set));
+ * it deletes nothing. Undefined if it names none of the sets. A selector with a
+ * record number names that record only, whatever its GlobalId is now. */
+export function selectsReadOnly(row: DetachedSet, sets: readonly { name: string; globalId?: string; predefined?: boolean }[]): boolean | undefined {
+  const named = sets.filter(set => row.expressId !== undefined ? recordId(set) === row.expressId
+    : set.name === row.name && set.globalId === row.globalId);
+  return named.length ? named.every(set => isReadOnly(row.kind, set)) : undefined;
 }
 
 export function detachedIds(masks: DetachedSets, id: number, kind: Kind, name: string) {

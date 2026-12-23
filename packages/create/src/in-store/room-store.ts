@@ -176,7 +176,7 @@ function planRooms(store: IfcDataStore, editor: StoreEditor, touched: readonly T
   return { keepers, merged };
 }
 
-/** Redraw a room as `kept` and give each of its cut faces a room of its own, with its metadata. */
+/** Redraw a room as `kept` and give each of its cut faces a room of its own, still without the room's metadata. */
 function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPlan, kept: LayoutFace, globalIdScopes: readonly GlobalIdScope[], options: AuthoringGuidOptions): number[] {
   const { link, chain, cut } = plan, view = draft.getMutationView();
   const attrs = readAttributes(store, view, draft, link.expressId);
@@ -200,9 +200,13 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
     return id;
   });
   rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(kept, link), areasOf(kept));
-  cloneElementMetadata(store, view, draft, link.expressId, added, options.guidRandom);
-  added.forEach((id, i) => setRoomAreasInStore(draft, id, areasOf(cut[i]), chain.thickness, getModelLengthUnitScale(store)));
   return added;
+}
+
+/** Give the rooms cut from `plan` its metadata, except the areas, which are their own. */
+function carryRoomMetadata(store: IfcDataStore, draft: StoreEditor, { link, chain, cut }: RoomPlan, added: readonly number[], options: AuthoringGuidOptions): void {
+  cloneElementMetadata(store, draft.getMutationView(), draft, link.expressId, [...added], options.guidRandom);
+  added.forEach((id, i) => setRoomAreasInStore(draft, id, areasOf(cut[i]), chain.thickness, getModelLengthUnitScale(store)));
 }
 
 /** Native layout edit keeps the larger split/merged room identity and its metadata; every other piece of a split room becomes a room (#14642). */
@@ -211,10 +215,12 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
     const out: LayoutSync = { created: [], deleted: [], remesh: [] }, view = draft.getMutationView();
     const seen = new Set(view.getMutations().map(mutation => mutation.id));
     const { keepers, merged } = planRooms(store, draft, touchedRooms(before, after));
+    const splits: { plan: RoomPlan; added: number[] }[] = [];
     for (const face of after) {
       const plan = keepers.get(face.face);
       if (!plan?.cut.length) continue;
       const added = splitRoomInStore(store, draft, plan, face, globalIdScopes, options);
+      splits.push({ plan, added });
       out.created.push(...added); out.remesh.push(plan.link.expressId, ...added);
     }
     for (const face of after) {
@@ -227,6 +233,8 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       if (!draft.removeEntity(link.expressId)) throw new Error('Room layout could not remove merged room');
       out.deleted.push(link.expressId);
     }
+    // After the merges: a new room must not join a parent this edit removes, or it leaves the file without one (#14636).
+    for (const { plan, added } of splits) carryRoomMetadata(store, draft, plan, added, options);
     // Native callers pass the storey after a changed layout operation.
     if (editedStoreyId !== undefined && !view.getMutations().some(mutation => !seen.has(mutation.id))) {
       recordSessionMutation(view, editedStoreyId, 'room-layout');

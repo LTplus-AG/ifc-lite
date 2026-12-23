@@ -71,7 +71,7 @@ async function session(faces: readonly LayoutFace[]) {
   const sync = (after: readonly LayoutFace[]) => recordCompoundMutation(view, draft => syncRoomLayoutInStore(store, new StoreEditor(store, draft), before, after, [{ dataStore: store, view }], STOREY));
   const undo = () => undoRecordedMutationOperations(view, 1, () => { throw new Error('The layout change must undo as one step'); });
   const snapshot = () => structuredClone({ entities: [...view.getNewEntities()].sort((a, b) => a.expressId - b.expressId), mutations: view.getMutations(), changes: view.getEffectiveChanges() });
-  return { rooms, attributes, quantity, expectRoomPerFace, expectMetadata, sync, undo, snapshot };
+  return { editor, rooms, attributes, quantity, expectRoomPerFace, expectMetadata, sync, undo, snapshot };
 }
 
 /** The GlobalIds the next `count` pieces of `source` get in a model that has none yet. */
@@ -109,6 +109,14 @@ describe('#14642 one room cut into several faces in one call', () => {
     expect(s.snapshot()).toEqual(start);
   });
 
+  it('gives a part that lies inside another its own room, and the original keeps the outer one', async () => {
+    const s = await session([face(1, 20, 24)]);
+    const after = [face(1, 20, 24), face(2, 21, 22), face(3, 22.5, 23.5)];
+    const result = s.sync(after);
+    expect(result.created).toHaveLength(2);
+    expect(s.expectRoomPerFace(after)).toEqual([s.rooms[0], ...result.created]);
+  });
+
   it('splits two rooms in the same call, each with pieces of its own', async () => {
     const s = await session([face(1, 20, 24), face(2, 24, 30)]);
     const guids = s.rooms.map(id => String(s.attributes(id)[0])), start = s.snapshot();
@@ -124,6 +132,18 @@ describe('#14642 one room cut into several faces in one call', () => {
     expect(pieces[4]).toBe(s.rooms[1]);
     expect(new Set(result.created.map(piece => s.attributes(piece)[0]))).toEqual(new Set(guids.flatMap(guid => pieceIds(guid, 2))));
     s.undo();
+    expect(s.snapshot()).toEqual(start);
+  });
+});
+
+describe('#14642 a layout change that cannot finish', () => {
+  it('leaves nothing behind when the second of two rooms is refused after the first was split', async () => {
+    const s = await session([face(1, 20, 24), face(2, 24, 30)]);
+    // USERDEFINED needs an ObjectType, which only the room builder checks: too late for the first room.
+    s.editor.setPositionalAttribute(s.rooms[1], 9, '.USERDEFINED.');
+    s.editor.setPositionalAttribute(s.rooms[1], 4, null);
+    const start = s.snapshot();
+    expect(() => s.sync([face(1, 20, 22), face(3, 22, 24), face(2, 24, 27), face(4, 27, 30)])).toThrow('ObjectType is required');
     expect(s.snapshot()).toEqual(start);
   });
 });

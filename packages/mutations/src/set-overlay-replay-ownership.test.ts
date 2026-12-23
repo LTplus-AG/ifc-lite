@@ -53,6 +53,24 @@ describe('a row of another set that has the same key', () => {
   });
 });
 
+it('writes only the recorded quantities where a changed row may be one of another set', () => {
+  const session = new MutablePropertyView(null, 'm');
+  const { after } = session.createQuantitySet(1, 'P', [{ name: 'Extra:A', value: 4, quantityType }, { name: 'B', value: 2, quantityType }]).setOverlay!;
+  if (after.kind !== 'quantity') throw new Error('Expected a quantity set');
+  after.entries = after.entries.map(([key, row]) => [key, { ...row, value: 7 }]);
+  after.created!.quantities.forEach(member => { member.value = 7; });
+  session.restoreSetOverlay(after);
+  const journal = session.exportMutations(), alone = open({}), beside = open({ 'P:Extra': { A: 1 } });
+  alone.importMutations(journal);
+  expect(quantities(alone)).toEqual({ P: { 'Extra:A': 7, B: 7 } });
+  beside.importMutations(journal);
+  expect(quantities(beside).P).toEqual({ 'Extra:A': 4, B: 2 });
+  // Passed on, the record still says what the first session did.
+  const next = open({});
+  next.importMutations(beside.exportMutations());
+  expect(quantities(next)).toEqual({ P: { 'Extra:A': 7, B: 7 } });
+});
+
 describe('a record that cannot be used as it is', () => {
   it('replays from its own rows when its two sides name different elements', () => {
     const side = (entityId: number, name: string, created: boolean): SetOverlaySnapshot => ({

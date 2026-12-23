@@ -50,8 +50,8 @@ function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind']
 }
 
 /** What a replay reads of a side, whatever number its element has. */
-const content = ({ entityId, setName, masked, created, entries }: SetOverlaySnapshot): unknown => plain([masked, created,
-  entries.map(([key, row]) => [key.slice(`${entityId}:${setName}:`.length), row])]);
+const content = ({ entityId, setName, masked, created, entries, otherSets }: SetOverlaySnapshot): unknown => plain([masked, created,
+  (entries as Array<[string, unknown]>).filter(([key]) => !otherSets?.includes(key)).map(([key, row]) => [key.slice(`${entityId}:${setName}:`.length), row])]);
 
 /** A row that names a record of the file the journal was written for. */
 function namesRecord(row: PropertyMutation | QuantityMutation): boolean {
@@ -79,27 +79,37 @@ const quantityOf = (name: string, { quantityType, value, unit }: QuantityMutatio
 export interface SetReplayTarget {
   restoreSetOverlay?(snapshot: SetOverlaySnapshot): void;
   getForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
-  getQuantitiesForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
+  getQuantitiesForEntity?(entityId: number, baseProvider?: undefined, includeEmptyInstances?: boolean): ReadonlyArray<{ name: string }>;
   getPropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
-  getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): unknown;
 }
 
-/** Whether a row the edited set does not own belongs to another set: `P` with the member
- * `Extra:A` and `P:Extra` with the member `A` share one key. */
-function ownedByAnotherSet(target: SetReplayTarget, kind: SetOverlaySnapshot['kind'], entityId: number, setName: string, member: string): boolean {
-  const path = `${setName}:${member}`;
-  for (let at = path.indexOf(':'); at >= 0; at = path.indexOf(':', at + 1)) {
-    if (at === setName.length) continue;
-    const other = [entityId, path.slice(0, at), path.slice(at + 1)] as const;
-    if (kind === 'property' ? target.getPropertyMutation?.(...other) : target.getQuantityMutation?.(...other)) return true;
-  }
-  return false;
+/** Tells of a recorded row whether it may mean another set of the target: `P` with the member
+ * `Extra:A` and `P:Extra` with the member `A` share one key. Property rows know their set, so
+ * there only an edit counts; a quantity row changes what every such set shows. */
+function sharedRows(target: SetReplayTarget, kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): (member: string) => boolean {
+  let names: Set<string> | undefined;
+  return member => {
+    const path = `${setName}:${member}`;
+    for (let at = path.indexOf(':'); at >= 0; at = path.indexOf(':', at + 1)) {
+      if (at === setName.length) continue;
+      const other = path.slice(0, at);
+      if (kind === 'property') {
+        if (!target.getPropertyMutation || target.getPropertyMutation(entityId, other, path.slice(at + 1))) return true;
+      } else {
+        if (!target.getQuantitiesForEntity) return true;
+        names ??= new Set(target.getQuantitiesForEntity(entityId, undefined, true).map(set => set.name));
+        if (names.has(other)) return true;
+      }
+    }
+    return false;
+  };
 }
 
 /**
  * Write a whole set with `write` and bring it to the recorded state. Only what the
  * recorded edit changed is applied: rows the target already had stay, and so do
  * its detached sets, because undoing a detach leaves it in recorded snapshots.
+ * Where a changed row may be one of another set, the plain write is all that is certain.
  */
 export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, recorded: RecordedSetOverlay | null, write: () => unknown): void {
   // Only a creation that left no set needs to know whether the target shows one.
@@ -119,11 +129,16 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const had: Rows = new Map(start.entries), rows: Rows = new Map(had), edits: Rows = new Map();
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
+  const others = new Set(live.after.otherSets), shared = sharedRows(target, kind, entityId, setName);
+  // Whether an edited row can only be one of this set. Property rows of another set are never among `own` and `had`.
+  const isOwn = (local: string, member: string) => !others.has(local)
+    && ((kind === 'property' && (own.has(local) || had.has(local))) || !shared(member));
+  const stays = new Set<string>(after.entries.map(([key]) => key));
+  let certain = before.entries.every(([key]) => stays.has(key) || !had.has(rekey(key)) || isOwn(rekey(key), key.slice(from.length)));
   // The target's own rows first, then the recorded ones in their order.
   for (const [key] of [...before.entries, ...after.entries]) rows.delete(rekey(key));
   for (const [key, row] of after.entries) {
     const local = rekey(key), member = key.slice(from.length);
-    if (!own.has(local) && ownedByAnotherSet(target, kind, entityId, setName, member)) continue;
     // A row that is the same before and after may still be written: by a deletion, which
     // touches every row, or as a member of the created set, which a copy then adjusts.
     // Any other was left alone and is the target's own: another value, or none, as for
@@ -132,8 +147,9 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     const kept = leftAlone ? had.get(local) : after.entityId !== entityId && namesRecord(row) ? own.get(local) : row;
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
+    certain &&= leftAlone || isOwn(local, member);
   }
-  const next = structuredClone({
+  const next = !certain ? live.after : structuredClone({
     ...live.after,
     masked: after.masked === before.masked ? live.after.masked : after.masked,
     created: after.created ?? (before.created ? null : editedSet(start.created, listed || deletion ? null : live.after.created, edits)),
@@ -145,5 +161,5 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   if (!sameOverlayValue(content(live.before), content(earlier)) || !sameOverlayValue(content(next), content(after))) {
     live.recorded = structuredClone({ before: earlier, after: later });
   }
-  target.restoreSetOverlay(next);
+  if (certain) target.restoreSetOverlay(next);
 }

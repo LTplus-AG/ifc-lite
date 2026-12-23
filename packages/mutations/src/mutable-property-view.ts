@@ -181,10 +181,10 @@ export class MutablePropertyView extends MutableOverlayState {
       : detachSet(this.overlayContext(), entityId, 'property', psetName, options.globalId);
   }
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {
-    const baseId = this.resolveBaseEntityId(entityId);
-    const read = (view: MutablePropertyView) => this.quantityExtractor?.(baseId, view, entityId) ?? [];
-    return attached(this.detachedSets, entityId, 'quantity', read(this), () => read(new MutablePropertyView(this.baseTable, this.modelId)));
+    return attached(this.detachedSets, entityId, 'quantity', this.sourceQuantitySets(entityId),
+      () => this.sourceQuantitySets(entityId, new MutablePropertyView(this.baseTable, this.modelId)));
   }
+  protected override sourceQuantitySets(id: number, view: MutablePropertyView = this): QuantitySet[] { return this.quantityExtractor?.(this.resolveBaseEntityId(id), view, id) ?? []; }
   getQuantitiesForEntity(entityId: number, baseProvider?: (baseId: number) => QuantitySet[], includeEmptyInstances = false): QuantitySet[] {
     return readQuantitiesForEntity(this.overlayContext(), entityId, baseProvider, includeEmptyInstances);
   }
@@ -374,12 +374,12 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      sourceQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), this, id) ?? [],
+      sourceQuantitySets: id => this.sourceQuantitySets(id),
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       sourcePropertySets: id => this.sourcePropertySets(id),
       originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
-      originalQuantitySets: id => this.quantityExtractor?.(this.resolveBaseEntityId(id), new MutablePropertyView(this.baseTable, this.modelId), id) ?? [],
+      originalQuantitySets: id => this.sourceQuantitySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
       setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
       deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),

@@ -19,10 +19,10 @@ type Fields = Record<string, unknown>;
 /** One side of a record's `setOverlay`, or null when any part of it cannot be read. */
 export function readSetOverlay(value: unknown, kind: Kind, setName: string | undefined): SetOverlaySnapshot | null {
   if (!isRecord(value) || setName === undefined || value.kind !== kind || value.setName !== setName) return null;
-  const { entityId, masked, entries, created } = value;
+  const { entityId, masked, entries, created, otherSets = [] } = value;
   if (typeof entityId !== 'number' || !Number.isSafeInteger(entityId) || typeof masked !== 'boolean' || !Array.isArray(entries)) return null;
   const members: unknown = created === null ? [] : isRecord(created) ? created[kind === 'property' ? 'properties' : 'quantities'] : undefined;
-  if (!Array.isArray(members)) return null;
+  if (!Array.isArray(members) || !Array.isArray(otherSets)) return null;
   const prefix = `${entityId}:${setName}:`;
   const rows = <M>(read: (row: Fields, name: string) => M | undefined): Array<[string, M]> => (entries as unknown[]).flatMap(entry => {
     const [name, row] = namedRow(entry, prefix) ?? [];
@@ -44,7 +44,10 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     side = { ...base, kind, entries: rows((row, name) => quantityEdit(row, name, setName)),
       created: created === null ? null : { name: setName, ...(id !== undefined && { globalId: id }), quantities } };
   }
-  if (side.entries.length === entries.length && read === members.length) return side;
+  if (side.entries.length === entries.length && read === members.length) {
+    // Rows that the edit found beside its own say nothing about it.
+    return { ...side, entries: side.entries.filter(([key]) => !otherSets.includes(key)) } as SetOverlaySnapshot;
+  }
   console.warn(`[applyMutations] Ignored the recorded state of set "${setName}": a row or member is malformed`);
   return null;
 }

@@ -215,6 +215,13 @@ export function buildSpatialAncestryIndex(
   };
 }
 
+/** The Name a created entity was authored with; text that looks like a STEP token is held as `{ literal }`. */
+export function authoredElementName(record: { readonly attributes?: readonly unknown[] } | null | undefined): string {
+  const name = record?.attributes?.[2];
+  if (name && typeof name === 'object' && 'literal' in name && typeof name.literal === 'string') return name.literal;
+  return typeof name === 'string' ? name : '';
+}
+
 /**
  * Register a freshly-authored element into an ALREADY-BUILT spatial hierarchy,
  * in place, so it's a first-class citizen the instant it's created — visible in

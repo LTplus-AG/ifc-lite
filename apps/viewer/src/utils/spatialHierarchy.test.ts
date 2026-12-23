@@ -11,7 +11,7 @@ import {
   RelationshipType,
   StringTable,
 } from '@ifc-lite/data';
-import { rebuildSpatialHierarchy, rebuildOnDemandMaps, registerAuthoredElement, buildSpatialAncestryIndex, collectSpatialContainerNames } from './spatialHierarchy';
+import { authoredElementName, rebuildSpatialHierarchy, rebuildOnDemandMaps, registerAuthoredElement, buildSpatialAncestryIndex, collectSpatialContainerNames } from './spatialHierarchy';
 import { MATERIAL_DEF_TYPES } from './materialDefinitionTypes';
 
 describe('registerAuthoredElement', () => {
@@ -49,6 +49,13 @@ describe('registerAuthoredElement', () => {
     registerAuthoredElement(h, 4, 60, 'IFCSLAB', 'Floor');
     assert.equal(h.elementToStorey.get(60), 4);
     assert.deepEqual(h.getStoreyElements(4), [60], 'slab joins the storey contained list');
+  });
+
+  it('names an element whose name looks like a STEP token (#14568)', () => {
+    assert.equal(authoredElementName({ attributes: ['guid', null, { literal: '#12' }] }), '#12');
+    assert.equal(authoredElementName({ attributes: ['guid', null, 'Wall'] }), 'Wall');
+    assert.equal(authoredElementName({ attributes: ['guid', null, null] }), '');
+    assert.equal(authoredElementName(undefined), '');
   });
 
   it('is idempotent for repeated registration', () => {

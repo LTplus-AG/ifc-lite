@@ -13,6 +13,7 @@ import { parse as parseYaml } from 'yaml';
 import { permissionBlocks, scan } from './lib/workflow-permissions.mjs';
 import { decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { SPLIT_LANE_JOBS } from './lib/native-adapter-split.mjs';
+import { INPUTS_FILE } from './lib/wasm-build-inputs.mjs';
 
 const REPO = join(import.meta.dirname, '..');
 const WORKFLOW = '.github/workflows/geometry-platform.yml';
@@ -344,13 +345,19 @@ test('a geometry change in the first stacked entry still runs under a viewer-onl
   assert.match(result.reason, /rust\/geometry\/src\/foo.rs/);
 });
 
-test('#14816 a batch with only the script that copies the tiles3d context WASM runs the lane', (context) => {
-  const { root, commit } = batchRepo(context);
-  const script = 'packages/tiles3d/scripts/copy-metadata-wasm.mjs';
-  commit(script);
-  const decision = decideBatch(root, eventPaths(realWorkflow(), 'pull_request'), decider, queue);
-  // The whole answer: a failed decision runs the lane too, with another reason.
-  assert.deepEqual(decision, { run: true, reason: `1 of 1 changed file(s) are batch triggers: ${script}` });
+test('#14816 a batch with only one file of the tiles3d build runs the lane', (context) => {
+  // From the build line and the imports, so that the next script cannot be forgotten. The input list is read, not imported.
+  // Not package.json itself: half of its changes are version bumps, and each would run the lane of over an hour.
+  const { build } = JSON.parse(readFileSync(join(REPO, 'packages/tiles3d/package.json'), 'utf8')).scripts;
+  const steps = [...build.matchAll(/node (scripts\/\S+)/g)].map((step) => `packages/tiles3d/${step[1]}`);
+  assert.notEqual(steps.length, 0, 'the build line names no script, so nothing would be checked');
+  for (const file of [...scriptImports(REPO, steps), INPUTS_FILE]) {
+    const { root, commit } = batchRepo(context);
+    commit(file);
+    const decision = decideBatch(root, eventPaths(realWorkflow(), 'pull_request'), decider, queue);
+    // The whole answer: a failed decision runs the lane too, with another reason.
+    assert.deepEqual(decision, { run: true, reason: `1 of 1 changed file(s) are batch triggers: ${file}` });
+  }
 });
 
 test('a linear queue push editing the decision itself runs even before glob matching', (context) => {

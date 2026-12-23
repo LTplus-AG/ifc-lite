@@ -3,9 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
+import { effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { TranslationKey } from '@/i18n';
-import { readEffectiveEntity } from '@/lib/effective-entity';
 import { asExpressIdRef } from '@/lib/placement-core';
 import { matchesPropertySearch } from './propertySearch';
 
@@ -46,20 +45,22 @@ export function isAddressReference(attribute: { name: string; value: unknown }):
  * The filled-in parts of the postal address an IfcSite or IfcBuilding points
  * to, with this session's edits applied. Empty when there is none, or when the
  * store cannot read the records (a streamed model holds only a summary).
+ *
+ * `effectiveMetadataRecord` reads a `$` this session wrote as no value, and
+ * keeps a dollar sign that is quoted text.
  */
 export function readPostalAddress(
   store: IfcDataStore | null | undefined,
   entityId: number | undefined,
   view: MutablePropertyView | null | undefined,
 ): PostalAddressPart[] {
-  const owner = store && entityId ? readEffectiveEntity(store, entityId, view) : null;
+  const owner = store && entityId ? effectiveMetadataRecord(store, entityId, view ?? undefined) : null;
   if (!store || !owner) return [];
-  const slot = getAttributeNamesForSchema(owner.type, store.schemaVersion)
-    .findIndex((name) => ADDRESS_ATTRIBUTES.includes(name));
+  const slot = owner.names.findIndex((name) => ADDRESS_ATTRIBUTES.includes(name));
   const addressId = slot < 0 ? null : asExpressIdRef(owner.attributes[slot]);
-  const address = addressId === null ? null : readEffectiveEntity(store, addressId, view);
+  const address = addressId === null ? null : effectiveMetadataRecord(store, addressId, view ?? undefined);
   if (address?.type.toUpperCase() !== 'IFCPOSTALADDRESS') return [];
-  return getAttributeNamesForSchema(address.type, store.schemaVersion).flatMap((name, index) => {
+  return address.names.flatMap((name, index) => {
     const raw = address.attributes[index];
     const texts = (Array.isArray(raw) ? raw : [raw])
       .filter((text): text is string => typeof text === 'string' && text.trim() !== '');

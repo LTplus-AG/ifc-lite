@@ -92,7 +92,8 @@ describe('the address of a site or building in the properties panel (#14112)', (
   before(() => { initialState = useViewerStore.getState(); });
   afterEach(() => {
     cleanup();
-    useViewerStore.setState(initialState, true);
+    // The store fills `storeEditors` in place, so the initial state holds the last test's editor.
+    useViewerStore.setState({ ...initialState, storeEditors: new Map() }, true);
   });
 
   for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3']) {
@@ -115,10 +116,11 @@ describe('the address of a site or building in the properties panel (#14112)', (
     assert.ok(!container.textContent?.includes(String(ADDRESS)));
   });
 
-  it('leaves out unset and blank parts and offers no editing', async () => {
+  it('leaves out unset and blank parts and offers no editing, with edit mode on', async () => {
     const { container } = await mountPanel(source({
       address: "IFCPOSTALADDRESS($,'',$,$,('','Example Street 12',' '),$,'Sampletown','  ',$,$)",
     }));
+    assert.ok(container.querySelector('button[aria-label="Add property"]'), 'the panel itself is in edit mode');
     assert.deepEqual(addressRows(container), [['Address lines', 'Example Street 12'], ['Town', 'Sampletown']]);
     assert.equal(addressSection(container)?.querySelector('input, textarea, [aria-label^="Edit"]'), null);
   });
@@ -154,6 +156,32 @@ describe('the address of a site or building in the properties panel (#14112)', (
     useViewerStore.getState().setPositionalAttributesBatch(MODEL_ID, [{ entityId: ADDRESS, index: 6, value: 'Newtown' }]);
     await settle();
     assert.deepEqual(addressRows(container).find(([label]) => label === 'Town'), ['Town', 'Newtown']);
+  });
+
+  it('leaves out a part this session cleared', async () => {
+    const { container } = await mountPanel(source());
+    useViewerStore.getState().setAttribute(MODEL_ID, ADDRESS, 'Town', '$');
+    useViewerStore.getState().setPositionalAttributesBatch(MODEL_ID, [{ entityId: ADDRESS, index: 7, value: '$' }]);
+    await settle();
+    assert.deepEqual(addressRows(container), FULL_ROWS.filter(([label]) => label !== 'Town' && label !== 'Region'));
+  });
+
+  it('shows only the filled-in part of an address created in this session', async () => {
+    const { container } = await mountPanel(source({ siteAddress: '$' }));
+    const view = useViewerStore.getState().getMutationView(MODEL_ID);
+    assert.ok(view);
+    const { expressId } = view.createEntity('IfcPostalAddress', ['$', '$', '$', '$', '$', '$', 'Berlin', '$', '$', '$']);
+    useViewerStore.getState().setPositionalAttributesBatch(MODEL_ID, [{ entityId: SITE, index: 13, value: `#${expressId}` }]);
+    await settle();
+    assert.deepEqual(addressRows(container), [['Town', 'Berlin']]);
+  });
+
+  it('keeps a dollar sign that is text, from the file and from this session', async () => {
+    const { container } = await mountPanel(source({ address: "IFCPOSTALADDRESS($,$,$,$,$,'$','Sampletown',$,$,$)" }));
+    assert.deepEqual(addressRows(container), [['Postal box', '$'], ['Town', 'Sampletown']]);
+    useViewerStore.getState().setPositionalAttributesBatch(MODEL_ID, [{ entityId: ADDRESS, index: 6, value: { literal: '$' } }]);
+    await settle();
+    assert.deepEqual(addressRows(container), [['Postal box', '$'], ['Town', '$']]);
   });
 
   it('shows no address and does not fail for a streamed model, which reads only a summary of the site', async () => {

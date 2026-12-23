@@ -32,6 +32,8 @@ export function buildRelationships(dataModel: DataModel): {
   const entityToQsets = new Map<number, Array<ServerQuantitySet>>();
   const typeOwnPsets = new Map<number, Array<ServerPropertySetEntry>>();
   const typeOwnQsets = new Map<number, Array<ServerQuantitySet>>();
+  // The rows come in file order, which is the order an element's sets are listed
+  // in, each once however many relations name it, as in the local parser (#14624).
   const unmappedRelTypes = new Set<string>();
   let sawRelId = false;
 
@@ -45,12 +47,14 @@ export function buildRelationships(dataModel: DataModel): {
       const pset = dataModel.propertySets.get(rel.relating_id);
       if (pset) {
         if (!psetTarget.has(rel.related_id)) psetTarget.set(rel.related_id, []);
-        psetTarget.get(rel.related_id)!.push(pset);
+        const sets = psetTarget.get(rel.related_id)!;
+        if (!sets.includes(pset)) sets.push(pset);
       }
       const qset = (dataModel as { quantitySets?: Map<number, ServerQuantitySet> }).quantitySets?.get(rel.relating_id);
       if (qset) {
         if (!qsetTarget.has(rel.related_id)) qsetTarget.set(rel.related_id, []);
-        qsetTarget.get(rel.related_id)!.push(qset);
+        const sets = qsetTarget.get(rel.related_id)!;
+        if (!sets.includes(qset)) sets.push(qset);
       }
       if (upperType === 'TYPEHASPROPERTYSETS') continue;
     }

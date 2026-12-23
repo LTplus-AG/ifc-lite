@@ -10,3 +10,5 @@ Before, both wrote them by record number. If a file had its records in another o
 `exportStep` with a mutation log, the writer for files too large for `StepExporter`, had the same fault and now keeps the file order too.
 
 Property records that were indexed separately on large files are also written at their own place now, not after all other records.
+
+If a file uses one record number twice, once for a property value and once for something else, `StepExporter` could write both. It now writes only the last of them and reports the other.

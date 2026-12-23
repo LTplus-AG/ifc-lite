@@ -656,10 +656,14 @@ fn issue_14115_a_very_short_bspline_segment_is_read() {
 /// A curve on one point is no segment, also where rounding moves it.
 #[test]
 fn issue_14115_a_bspline_segment_on_one_point_is_refused() {
-    for weights in [None, Some("(3.,1.)")] {
-        let back = "(12000000.2,0.),(12000002.2,0.),(12000002.2,2.),(12000000.2,2.),(12000000.2,0.)";
-        let point = closed_by_polyline(1, &["(12000000.2,0.)", "(12000000.2,0.)"], "(2,2),(0.,1.)", weights, back);
-        assert!(point.result.is_err(), "{weights:?}: {:?}", point.failures);
+    // At the second place rounding makes several samples that differ.
+    for x in [12000000.2, 12000000000.2] {
+        let at = |dx: f64, y: f64| format!("({:?},{y:?})", x + dx);
+        let back = [at(0.0, 0.0), at(2.0, 0.0), at(2.0, 2.0), at(0.0, 2.0), at(0.0, 0.0)].join(",");
+        for weights in [None, Some("(3.,1.)")] {
+            let point = closed_by_polyline(1, &[&at(0.0, 0.0), &at(0.0, 0.0)], "(2,2),(0.,1.)", weights, &back);
+            assert!(point.result.is_err(), "{x} {weights:?}: {:?}", point.failures);
+        }
     }
 }
 

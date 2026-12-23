@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { StringTable, QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, StringTable, QuantityType } from '@ifc-lite/data';
 import { parseIfcx } from './index.js';
 import { extractProperties } from './property-extractor.js';
 import { parseV5aKey } from './types.js';
@@ -18,7 +18,7 @@ function createNode(path: string): ComposedNode {
   };
 }
 
-function extract(node: ComposedNode): Array<{ name: string; value: unknown }> {
+function extract(node: ComposedNode): Array<{ name: string; type: PropertyValueType; value: unknown }> {
   const composed = new Map([[node.path, node]]);
   const pathToId = new Map([[node.path, 1]]);
   const table = extractProperties(composed, pathToId, new StringTable());
@@ -39,6 +39,19 @@ describe('extractProperties — typed records and internal carriers (#1031)', ()
     assert.ok(fireRating, 'FireRating extracted');
     // The actual scalar, not a JSON blob of the record.
     assert.strictEqual(fireRating.value, 'F30');
+  });
+
+  it('reads the digits of an integer beyond 2^53 as an integer, and those of a label as text (#14585)', () => {
+    const digits = '1234567890123456789';
+    const node = createNode('wall');
+    node.attributes.set('bsi::ifc::v5a::Pset_A::Tag', { type: 'IfcInteger', value: digits });
+    node.attributes.set('bsi::ifc::v5a::Pset_A::Code', { type: 'IfcLabel', value: digits });
+
+    const read = Object.fromEntries(extract(node).map(({ name, type, value }) => [name, { type, value }]));
+    assert.deepStrictEqual(read, {
+      Tag: { type: PropertyValueType.Integer, value: digits },
+      Code: { type: PropertyValueType.String, value: digits },
+    });
   });
 
   it('skips ifclite:: internal carriers other than classifications', () => {

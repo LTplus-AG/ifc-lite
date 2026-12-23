@@ -21,7 +21,7 @@ export interface GroundReading {
   nearby: number | null;
 }
 
-/** Ground this close (degrees, about two kilometres) may stand in while the exact place is read. */
+/** Ground this close (degrees, about two kilometres) may stand in until the exact place is read, or when it gives no height. */
 const NEARBY_DEGREES = 0.02;
 
 /** Holds the reading of one place at a time. Asking for another place gives up on the previous one. */
@@ -29,26 +29,28 @@ export class GroundHeightReader {
   private place: LatLon | null = null;
   private known: GroundHeight | null = null;
   private later: Promise<GroundHeight> | null = null;
-  private nearby: number | null = null;
+  /** The last height read, and where. */
+  private lent: { height: number; place: LatLon } | null = null;
   private request: AbortController | null = null;
 
   at(place: LatLon): GroundReading {
     const from = this.place;
     if (!from || from.lat !== place.lat || from.lon !== place.lon) {
-      const near = from && Math.abs(from.lat - place.lat) < NEARBY_DEGREES && Math.abs(from.lon - place.lon) < NEARBY_DEGREES;
-      const nearby = near ? (this.known?.ok ? this.known.height : this.nearby) : null;
+      const last = from && this.known?.ok ? { height: this.known.height, place: from } : this.lent;
       this.stop();
       this.place = place;
-      this.nearby = nearby;
+      // Measured from where it was read, so that many short moves do not carry it away.
+      const near = last && Math.abs(last.place.lat - place.lat) < NEARBY_DEGREES && Math.abs(last.place.lon - place.lon) < NEARBY_DEGREES;
+      this.lent = near ? last : null;
     }
     // A host that did not answer is asked again the next time the view is rebuilt.
     if (!this.later && (!this.known || (!this.known.ok && this.known.reason === 'unavailable'))) this.read(place);
-    return { known: this.known, later: this.later, nearby: this.nearby };
+    return { known: this.known, later: this.later, nearby: this.lent?.height ?? null };
   }
 
   stop(): void {
     this.request?.abort();
-    this.request = this.later = this.known = this.nearby = this.place = null;
+    this.request = this.later = this.known = this.lent = this.place = null;
   }
 
   private read(place: LatLon): void {

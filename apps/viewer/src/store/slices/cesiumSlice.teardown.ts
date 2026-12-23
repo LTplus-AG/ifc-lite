@@ -12,9 +12,10 @@
  * thing the migration rules forbid. Splitting at the teardown seam beats
  * raising a budget; the seam is the one this refactor exists to create.
  *
- * Everything here is session-reset only. The Cesium overlay is not touched by
- * `removeModel`, `clearAllModels` or the resync purge today, so both
- * other scopes return `{}`.
+ * Almost everything here is session-reset only: `removeModel`, `clearAllModels`
+ * and the resync purge leave the Cesium overlay as it is. The exception is the
+ * mark that a model's heights are ellipsoidal, which goes with its model: a new
+ * model under the same id would otherwise get the geoid correction too (#14679).
  *
  * `resetCesiumPlacementDraft()` clears two fields and stays as
  * it is: it is a user-facing "cancel the placement edit", not a teardown, and
@@ -23,7 +24,11 @@
  */
 
 import { DEFAULT_GROUND_OPACITY } from '@/lib/geo/ground-xray';
-import { defineSliceTeardown, notApplicable } from '../teardown.js';
+import { defineSliceTeardown, type TeardownState } from '../teardown.js';
+
+/** The model shown is gone, and a height that includes its geoid step with it. */
+const shownUnmarked = (state: TeardownState) => (state.cesiumHeightsAreEllipsoidal
+  ? { cesiumHeightsAreEllipsoidal: false, cesiumTerrainSaveHeight: null } : {});
 
 export const cesiumTeardown = defineSliceTeardown(
   'cesiumSlice',
@@ -67,7 +72,14 @@ export const cesiumTeardown = defineSliceTeardown(
       cesiumPlacementDraftModelId: null,
       cesiumPlacementDraft: null,
     }),
-    'model-removed': notApplicable,
-    'all-models-cleared': notApplicable,
+    'model-removed': ({ modelId }, state) => ({
+      ...(state.cesiumEllipsoidalModelIds?.has(modelId)
+        ? { cesiumEllipsoidalModelIds: new Set([...state.cesiumEllipsoidalModelIds].filter((id) => id !== modelId)) } : {}),
+      ...(state.cesiumSourceModelId === modelId ? shownUnmarked(state) : {}),
+    }),
+    'all-models-cleared': (_scope, state) => ({
+      ...(state.cesiumEllipsoidalModelIds?.size ? { cesiumEllipsoidalModelIds: new Set<string>() } : {}),
+      ...shownUnmarked(state),
+    }),
   },
 );

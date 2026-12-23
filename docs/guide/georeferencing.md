@@ -34,9 +34,9 @@ Every ground height the viewer suggests is read from the open terrain tiles of [
 - **Detailed national or regional model**: a bare-earth model in most countries that publish one. The height is in that model's own height system, for example LN02 in Switzerland or NAP in the Netherlands.
 - **About 30 m detail**: the worldwide model, with heights in EGM2008. It includes roofs and trees, so the value can be too high in a city or a forest. A few national models are equally coarse and keep their own height system.
 
-IFClite does not convert the height to the model's vertical datum; national systems can differ from EGM2008 by a metre or more. If you marked the model's heights as ellipsoidal, the EGM96 geoid height is added when you apply the value. The mark applies to that model only. The suggestion is not survey data.
+IFClite does not convert the height to the model's vertical datum; national systems can differ from EGM2008 by a metre or more. If you marked the model's heights as ellipsoidal, the EGM96 geoid height is added when you apply the value. The mark applies to that model only and goes when the model is removed. The suggestion is not survey data.
 
-The 3D world does not wait for this height. The model is placed first, and the suggestion appears in the panel when the terrain service has answered. A height you entered in the meantime stays as it is. If you move the model, the old suggestion disappears and the height at the new place is read.
+The 3D world does not wait for this height. The model is placed first, and the suggestion appears in the panel when the terrain service has answered. A height you entered in the meantime stays as it is. If the ground turns out to lie above the camera, the camera rises to it over one second. If you move the model, the old suggestion disappears and the height at the new place is read. After a move of less than about two kilometres, the 3D view keeps the ground it had until the new height arrives, also when the service gives none. That height is not offered as a suggestion.
 
 ## Show
 

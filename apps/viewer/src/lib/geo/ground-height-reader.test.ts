@@ -56,6 +56,22 @@ describe('ground height beside the view', () => {
     await far.later;
   });
 
+  it('keeps lending that height when the exact place gives none, but only as long as it is close', async () => {
+    tiles = stubTerrainTiles(1660);
+    const reader = new GroundHeightReader(), here = place();
+    await reader.at(here).later;
+    tiles.restore();
+    tiles = stubTerrainTiles(null, { status: 503 });
+    const step = (degrees: number) => ({ ...here, lon: here.lon + degrees });
+    await reader.at(step(0.015)).later;
+    const failed = reader.at(step(0.015));
+    assert.deepEqual([failed.known, failed.nearby], [{ ok: false, reason: 'unavailable' }, 1660]);
+    await failed.later;
+    const further = reader.at(step(0.03));
+    assert.equal(further.nearby, null, 'three kilometres from where it was read');
+    await further.later;
+  });
+
   it('gives up on a silent host when the place changes or the view closes', async () => {
     tiles = stubTerrainTiles(1660, { answer: new Promise(() => {}) });
     const reader = new GroundHeightReader();

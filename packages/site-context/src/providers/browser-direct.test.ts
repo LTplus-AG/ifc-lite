@@ -197,6 +197,47 @@ describe('Mapterhorn browser-direct terrain', () => {
     expect(await at(180.1)).toBeNull();
   });
 
+  it('asks only for tiles with a pixel that counts, so an unpublished neighbour does not cost the detail', async () => {
+    for (const [lon, own] of [[179.99999731779099, 2 ** 17 - 1], [-179.99999731779099, 0]]) {
+      const columns = new Set<number>();
+      // Exactly on the centre of the outermost zoom 17 pixel: the one across the date line weighs nothing.
+      const found = await readTerrainHeight({
+        lat: 30, lon, decodeTile: async blob => terrariumPixels(Number(await blob.text())),
+        fetch: async url => {
+          const [zoom, x] = url.split('/').slice(3).map(Number);
+          if (zoom === 17) columns.add(x);
+          if (zoom === 17 && x === own) return new Response('100');
+          return zoom === 12 ? new Response('200') : new Response(null, { status: 404 });
+        },
+      });
+      expect(found).toMatchObject({ height: 100, detailed: true });
+      expect([...columns]).toEqual([own]);
+    }
+  });
+
+  it('gives a point height or none right up to the latitude limit', async () => {
+    for (const lat of [84.9999999995, -84.9999999995]) {
+      const at = (status: number) => readTerrainHeight({
+        lat, lon: 8.54, decodeTile: async () => terrariumPixels(100), fetch: async () => new Response(status === 200 ? 'tile' : null, { status }),
+      });
+      expect((await at(200))?.height).toBeCloseTo(100, 6);
+      expect(await at(404)).toBeNull();
+    }
+  });
+
+  it('does not take a transparent pixel for a height', async () => {
+    const at = (column: number) => {
+      const pixels = terrariumPixels(400);
+      pixels[(201 * 512 + column) * 4 + 3] = 0;
+      return readTerrainHeight({
+        lat: 47.37501746853, lon: 9, decodeTile: async () => pixels,
+        fetch: async url => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+      });
+    };
+    expect(await at(205)).toBeNull();
+    expect((await at(206))?.height).toBe(400);
+  });
+
   it('rejects when the read is cancelled or times out while a tile is being decoded', async () => {
     const cancelledRead = () => {
       const controller = new AbortController();

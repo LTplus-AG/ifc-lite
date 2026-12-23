@@ -16,6 +16,8 @@ export async function realignLoadedModels(addModel: NativeModelAdder) {
   const missing = snapshot.find(model => !model.sourceFile); if (missing) throw new MissingAlignmentSourceError(missing.name);
   // clearAllModels also empties sourceTags; a reloaded model gets its tag back so revision checks keep seeing it.
   const tags = new Map(state.sourceTags);
+  // The same goes for the mark that a model's heights are ellipsoidal (#14679).
+  const ellipsoidal = state.cesiumEllipsoidalModelIds;
   const workflow = startWorkflowRun('realign');
   const supersession = watchLoadSupersession('primary');
   const failed: string[] = [];
@@ -38,6 +40,12 @@ export async function realignLoadedModels(addModel: NativeModelAdder) {
           continue;
         }
         const tag = tags.get(model.id); if (tag) useViewerStore.getState().setSourceTag(reloaded.id, tag);
+        if (ellipsoidal.has(model.id)) {
+          useViewerStore.setState((s) => ({
+            cesiumEllipsoidalModelIds: new Set([...s.cesiumEllipsoidalModelIds, model.id]),
+            ...(s.cesiumSourceModelId === model.id ? { cesiumHeightsAreEllipsoidal: true, cesiumTerrainSaveHeight: null } : {}),
+          }));
+        }
         if (model.visible === false) useViewerStore.getState().setModelVisibility(model.id, false);
         loaded++;
       } catch (error) {

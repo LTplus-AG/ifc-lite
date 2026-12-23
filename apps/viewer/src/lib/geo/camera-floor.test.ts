@@ -57,4 +57,71 @@ describe('camera floor', () => {
     heights(floor, 1660, 1700);
     assert.equal(1600 + floor.lift(1660, 1600, 2100), 1660);
   });
+
+  /** 1660 m from afar, corrected to `exact`: the camera at 10 m is on its way there for a tenth of a second. */
+  function correcting(exact: number, late = false): CameraFloor {
+    const floor = new CameraFloor();
+    heights(floor, late ? null : 1660, 10);
+    for (let now = 2000; now <= 2100; now += 20) floor.lift(exact, 10, now);
+    return floor;
+  }
+
+  it('a camera that flies up while the floor glides is drawn where it is', () => {
+    assert.equal(1700 + correcting(1668).lift(1668, 1700, 2100), 1700);
+    assert.equal(1700 + correcting(1660, true).lift(1660, 1700, 2100), 1700);
+    const floor = new CameraFloor();
+    heights(floor, 1660, 10);
+    assert.equal(1700 + floor.lift(1668, 1700, 2000), 1700, 'also in the frame that brings the correction');
+  });
+
+  it('a camera that dives while the floor glides stays on the floor', () => {
+    const drawn = -90 + correcting(1668).lift(1668, -90, 2100);
+    assert.ok(drawn >= 1660 && drawn <= 1668, `between the two floors, not at ${drawn} m`);
+    const floor = new CameraFloor();
+    heights(floor, 1660, 10);
+    const first = -90 + floor.lift(1668, -90, 2000);
+    assert.ok(first >= 1660 && first <= 1668, `also in the frame that brings the correction, not at ${first} m`);
+  });
+
+  it('corrections that follow each other within a second stay smooth and end on the last floor', () => {
+    const floor = new CameraFloor();
+    heights(floor, null, 10);
+    const drawn = [10];
+    for (let i = 0; i <= 150; i++) {
+      const now = 2000 + i * 1000 / 60;
+      const ground = now < 2300 ? 1660 : now < 2600 ? 1668 : 1652;
+      drawn.push(10 + floor.lift(ground, 10, now));
+    }
+    assert.ok(largestStep(drawn) < 0.03 * 1660, `spread out, not ${largestStep(drawn)} m in one frame`);
+    assert.equal(drawn.at(-1), 1652);
+  });
+
+  it('a new height of the model during a glide moves nothing on screen either', () => {
+    const floor = correcting(1668), still = correcting(1668);
+    const above = floor.lift(68, -1590, 2120) - 1590 - 68, expected = still.lift(1668, 10, 2120) + 10 - 1668;
+    assert.ok(Math.abs(above - expected) < 0.5, `${above} m from the floor, not ${expected}`);
+  });
+
+  it('a second correction during the glide continues from where the floor is at that moment', () => {
+    const floor = correcting(1668, true);
+    const before = 10 + floor.lift(1668, 10, 2400);
+    assert.ok(before > 100 && before < 1600, `on its way, at ${before} m`);
+    assert.ok(Math.abs(10 + floor.lift(1652, 10, 2400) - before) < 1e-6);
+    const drawn = heights(floor, 1652, 10, 2400);
+    assert.ok(drawn.every((y, i) => i === 0 || y >= drawn[i - 1]), 'and only upwards from there');
+    assert.equal(drawn.at(-1), 1652);
+  });
+
+  it('a floor that drops never pulls the camera below the height the user chose', () => {
+    const floor = new CameraFloor();
+    heights(floor, 1660, 1655);
+    const drawn = heights(floor, 1000, 1655, 2000);
+    assert.equal(drawn[0], 1660, 'from where it was');
+    assert.ok(drawn.every((y) => y >= 1655));
+    assert.equal(drawn.at(-1), 1655);
+    const flying = new CameraFloor();
+    heights(flying, 1660, 10);
+    flying.lift(1000, 10, 2000);
+    assert.equal(1300 + flying.lift(1000, 1300, 2900), 1300, 'also when it is moved up on the way down');
+  });
 });

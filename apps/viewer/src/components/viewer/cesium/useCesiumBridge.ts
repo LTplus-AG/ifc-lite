@@ -196,7 +196,8 @@ export function useCesiumBridge({
         setCesiumTerrainSource(found);
         setCesiumTerrainHeight(found?.ok ? found.height : null);
         setCesiumTerrainSaveHeight(found?.ok ? groundInModelFrame(found.height, { lat, lon }, heightsAreEllipsoidal) : null);
-        const surface = found?.ok ? found.height : found ? null : nearby;
+        // Ground read close by is no suggestion, but better to stand on than none, also when this place gives no height.
+        const surface = found?.ok ? found.height : nearby;
         // terrainClipY stays in viewer-space; it represents the world terrain
         // altitude expressed in the camera bridge's committed frame. Draft
         // placement edits must not move this floor, or the camera will drift.
@@ -216,7 +217,7 @@ export function useCesiumBridge({
       };
       publishGround(ground?.known ?? null, ground?.nearby ?? null);
       void ground?.later?.then((found) => {
-        if (!cancelled && lifetime.isLive(viewer)) publishGround(found, null);
+        if (!cancelled && lifetime.isLive(viewer)) publishGround(found, ground.nearby);
       });
 
       // World-camera stability: when this rebuild changes the placement

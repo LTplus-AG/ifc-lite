@@ -373,3 +373,21 @@ test('a ground height is dropped as soon as the model moves, also when it cannot
     tiles.restore();
   }
 });
+
+test('a height read close by stays the ground of the view when the exact place gives none, and is never offered (#14679)', async () => {
+  const conversion = { ...TEST_MAP_CONVERSION, eastings: 2650000 };
+  const { rerender } = renderCommits(openWorld(conversion), () => null);
+  let tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  try {
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSaveHeight === 545.5, 'the height at the first place');
+    tiles.restore();
+    tiles = stubTerrainTiles(null, { status: 503 });
+    rerender(<CesiumOverlay mapConversion={{ ...conversion, eastings: 2650200 }} projectedCRS={TEST_PROJECTED_CRS} />);
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSource?.ok === false, 'the exact place gives no height');
+    assert.deepEqual(suggested(), [null, { ok: false, reason: 'unavailable' }, null]);
+    const { cesiumTerrainClipY } = useViewerStore.getState();
+    assert.ok(cesiumTerrainClipY !== null && Math.abs(cesiumTerrainClipY - 145.5) < 0.01, `the floor stays 145.5 m above the model, not ${cesiumTerrainClipY}`);
+  } finally {
+    tiles.restore();
+  }
+});

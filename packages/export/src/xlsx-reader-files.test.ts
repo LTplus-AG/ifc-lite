@@ -91,6 +91,11 @@ describe('XLSX reader: dates', () => {
     expect(dates([1, 59, 61, 45_658])).toEqual(['1900-01-01', '1900-02-28', '1900-03-01', '2025-01-01']);
   });
 
+  it('gives a cell without a style the first cell format', () => {
+    const cells = read('<row r="1"><c><v>45658</v></c><c s="1"><v>45658</v></c></row>', styles(14, 0)).rows[0]!.cells;
+    expect(cells.map((c) => c.value)).toEqual(['2025-01-01', '45658']);
+  });
+
   it('counts 1904 workbooks from 1 January 1904 without the false leap day', () => {
     expect(dates([0, 59, 60, 61, 44_196], { date1904: true }))
       .toEqual(['1904-01-01', '1904-02-29', '1904-03-01', '1904-03-02', '2025-01-01']);
@@ -150,6 +155,31 @@ describe('XLSX reader: numbers and text', () => {
   it('reads line ends as XML defines them and keeps an escaped carriage return', () => {
     const cells = read(`<row r="1">${text('a\r\nb\rc')}${text('a_x000D_\nb')}</row>`).rows[0]!.cells;
     expect(cells.map((c) => c.value)).toEqual(['a\nb\nc', 'a\r\nb']);
+  });
+
+  it('reads a character written as two escaped halves, and keeps a half that stands alone', () => {
+    const cases: Array<[stored: string, expected: string]> = [
+      ['_xD83D__xDE00_', '\u{1F600}'],
+      ['a_xd83d__xde00_b_xD83D__xDE01_', 'a\u{1F600}b\u{1F601}'],
+      ['<![CDATA[_xD83D__xDE00_]]>', '\u{1F600}'],
+      ['_xD83D__xD83D__xDE00_', '_xD83D_\u{1F600}'],
+      ['_xDE00__xD83D_', '_xDE00__xD83D_'],
+      ['_x005F_xD83D__xDE00_', '_xD83D__xDE00_'],
+    ];
+    const workbook = read(`<row r="1">${cases.map(([stored]) => text(stored)).join('')}</row>`);
+    expect(workbook.rows[0]!.cells.map((c) => c.value)).toEqual(cases.map(([, expected]) => expected));
+    expect(workbook.warnings.map((warning) => warning.slice(0, 16))).toEqual(['Row 1, column 4:', 'Row 1, column 5:', 'Row 1, column 6:']);
+  });
+
+  it('reads text that looks like a declaration, and still refuses a real one behind it', () => {
+    const page = '<![CDATA[<!DOCTYPE html><?xml version="1.1"?><!ENTITY a "b">]]>';
+    const comment = '<!-- <!DOCTYPE html> <?xml version="1.1"?> -->';
+    expect(read(`<row r="1">${comment}${text(page)}</row>`).rows[0]?.cells[0]?.value).toBe(page.slice(9, -3));
+    for (const declaration of ['<!DOCTYPE html>', '<!ENTITY a "b">']) {
+      expect(refusal(() => read(`<row r="1">${comment}${text(page)}${declaration}</row>`)).message).toMatch(/Disallowed XML declaration/);
+    }
+    const versioned = (before: string) => buildWorkbook([{ name: 'S', xml: `${before}<?xml version="1.1"?>${sheet('')}` }]);
+    expect(refusal(() => readXlsxWorkbook(versioned(comment))).message).toMatch(/Unsupported XML version/);
   });
 
   it('lists and selects sheets named in any script', () => {

@@ -21,6 +21,9 @@ export const MAX_XLSX_ATTR_CHARS = 16_384;
 
 const VERSION_ATTRS = new Set(['version']);
 
+/** What `sanitizeXml` stops at: comments, CDATA sections, DTD declarations and the XML declaration. */
+const CHECKED_MARKUP = /<!--|<!\[CDATA\[|<![Dd][Oo][Cc][Tt][Yy][Pp][Ee]\b|<![Ee][Nn][Tt][Ii][Tt][Yy]\b|<\?xml(?=[ \t\n\r?])/g;
+
 export interface ScannedTag {
   readonly name: string;
   readonly local: string;
@@ -137,56 +140,40 @@ function findPiEnd(xml: string, start: number): number {
 /**
  * Strip a leading UTF-8 BOM, normalize line ends, reject disallowed DTD/ENTITY declarations and
  * non-1.0 XML declarations, and remove XML comments in linear time while
- * leaving CDATA sections intact.
+ * leaving CDATA sections intact. Text in a comment or CDATA section is no declaration.
  */
 export function sanitizeXml(rawXml: string, partName: string): string {
   const text = rawXml.charCodeAt(0) === 0xfeff ? rawXml.slice(1) : rawXml;
   // XML reads every literal line end as one line feed; a real carriage return is written `&#13;`.
   const xml = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
-  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(xml)) {
-    throw new XlsxReadError('INVALID_XLSX', `Disallowed XML declaration in "${partName}".`);
-  }
-
-  let declPos = xml.indexOf('<?xml');
-  while (declPos >= 0) {
-    const after = declPos + 5;
-    if (after < xml.length && (isWhitespace(xml.charCodeAt(after)) || xml.charCodeAt(after) === 63)) {
-      const declEnd = findPiEnd(xml, after);
-      const xmlVersion = parseAttributes(xml, after, declEnd, VERSION_ATTRS).version;
-      if (xmlVersion !== undefined && xmlVersion !== '1.0') {
-        throw new XlsxReadError('INVALID_XLSX', `Unsupported XML version "${xmlVersion}" in "${partName}".`);
-      }
-      break;
-    }
-    declPos = xml.indexOf('<?xml', after);
-  }
-
-  if (!xml.includes('<!--')) return xml;
   const parts: string[] = [];
   let pos = 0;
-  // Each position is looked up again only after it was passed: searching from
-  // `pos` every time would take quadratic time in a crafted file.
-  let commentAt = xml.indexOf('<!--');
-  let cdataAt = xml.indexOf('<![CDATA[');
-  while (pos < xml.length) {
-    if (commentAt < pos) commentAt = xml.indexOf('<!--', pos);
-    if (commentAt < 0) {
-      parts.push(xml.slice(pos));
-      break;
+  let versionChecked = false;
+  const markup = new RegExp(CHECKED_MARKUP);
+  for (let found = markup.exec(xml); found !== null; found = markup.exec(xml)) {
+    const at = found.index;
+    if (xml.startsWith('<!--', at)) {
+      const end = xml.indexOf('-->', at + 4);
+      if (end < 0) throw new XlsxReadError('INVALID_XLSX', `Unclosed XML comment in "${partName}".`);
+      parts.push(xml.slice(pos, at));
+      pos = markup.lastIndex = end + 3;
+    } else if (xml.startsWith('<![', at)) {
+      const end = xml.indexOf(']]>', at + 9);
+      if (end < 0) throw new XlsxReadError('INVALID_XLSX', `Unclosed CDATA section in "${partName}".`);
+      markup.lastIndex = end + 3;
+    } else if (xml.startsWith('<!', at)) {
+      throw new XlsxReadError('INVALID_XLSX', `Disallowed XML declaration in "${partName}".`);
+    } else if (!versionChecked) {
+      const end = findPiEnd(xml, at + 5);
+      const { version } = parseAttributes(xml, at + 5, end, VERSION_ATTRS);
+      if (version !== undefined && version !== '1.0') {
+        throw new XlsxReadError('INVALID_XLSX', `Unsupported XML version "${version}" in "${partName}".`);
+      }
+      versionChecked = true;
+      markup.lastIndex = end + 2;
     }
-    if (cdataAt >= 0 && cdataAt < pos) cdataAt = xml.indexOf('<![CDATA[', pos);
-    if (cdataAt >= 0 && cdataAt < commentAt) {
-      const cdataEnd = xml.indexOf(']]>', cdataAt + 9);
-      if (cdataEnd < 0) throw new XlsxReadError('INVALID_XLSX', `Unclosed CDATA section in "${partName}".`);
-      parts.push(xml.slice(pos, cdataEnd + 3));
-      pos = cdataEnd + 3;
-      continue;
-    }
-    if (commentAt > pos) parts.push(xml.slice(pos, commentAt));
-    const commentEnd = xml.indexOf('-->', commentAt + 4);
-    if (commentEnd < 0) throw new XlsxReadError('INVALID_XLSX', `Unclosed XML comment in "${partName}".`);
-    pos = commentEnd + 3;
   }
+  parts.push(xml.slice(pos));
   return parts.join('');
 }
 

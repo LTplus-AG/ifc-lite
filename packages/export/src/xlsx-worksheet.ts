@@ -193,7 +193,8 @@ export function parseWorksheet(
         }
 
         const rawStyle = attrs.s?.trim();
-        const styleIdx = rawStyle !== undefined && rawStyle !== '' ? Number(rawStyle) : -1;
+        // Without `s`, a cell has the first cell format (ECMA-376 §18.3.1.4).
+        const styleIdx = rawStyle ? Number(rawStyle) : 0;
         const style = Number.isInteger(styleIdx) && styleIdx >= 0 && styleIdx < styles.length ? styles[styleIdx] : undefined;
         const cell = decodeXlsxCell(
           attrs.t ?? '',

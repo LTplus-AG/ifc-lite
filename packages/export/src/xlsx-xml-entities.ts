@@ -13,15 +13,18 @@
  * CDATA only `_xHHHH_` escapes are decoded.
  *
  * XML character references to illegal code points are malformed XML and refused.
- * An `_xHHHH_` sequence that names no character (NUL, UTF-16 surrogates) is
+ * Two `_xHHHH_` escapes in a row that hold the halves of a UTF-16 surrogate pair
+ * give one character. A sequence that names no character (NUL, a lone half) is
  * ordinary text to XML, so it is kept as written and reported to the caller.
  */
 
 import { XlsxReadError } from './xlsx-zip.js';
 
 const XML_ENTITY_RE = /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g;
-const OOXML_ESCAPE_RE = /_x([0-9A-Fa-f]{4})_/g;
-const XSTRING_PLAIN_RE = /&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);|_x([0-9A-Fa-f]{4})_/g;
+/** One escape, or the two escapes of a surrogate pair. */
+const OOXML_ESCAPE = '_x([Dd][89ABab][0-9A-Fa-f]{2}__x[Dd][C-Fc-f][0-9A-Fa-f]{2}|[0-9A-Fa-f]{4})_';
+const OOXML_ESCAPE_RE = new RegExp(OOXML_ESCAPE, 'g');
+const XSTRING_PLAIN_RE = new RegExp(`${XML_ENTITY_RE.source}|${OOXML_ESCAPE}`, 'g');
 
 /** Called with each `_xHHHH_` sequence that names no character and stays literal text. */
 export type KeptEscapeHandler = (escape: string) => void;
@@ -55,11 +58,12 @@ function decodeEntity(full: string, entity: string): string {
 }
 
 /**
- * Decode one `_xHHHH_` escape. NUL and lone UTF-16 surrogates are not text, so
- * such a sequence is taken as literal text: kept as written and reported.
+ * Decode one match of `OOXML_ESCAPE`. NUL and lone UTF-16 surrogates are not text,
+ * so such a sequence is taken as literal text: kept as written and reported.
  */
 function decodeOoxmlEscape(full: string, hex: string, onKeptEscape?: KeptEscapeHandler): string {
-  const code = parseInt(hex, 16);
+  const code = parseInt(hex, 16); // Of a pair: the first half, as parsing stops at `_`.
+  if (hex.length > 4) return String.fromCharCode(code, parseInt(hex.slice(-4), 16));
   if (code === 0 || (code >= 0xd800 && code <= 0xdfff)) {
     onKeptEscape?.(full);
     return full;

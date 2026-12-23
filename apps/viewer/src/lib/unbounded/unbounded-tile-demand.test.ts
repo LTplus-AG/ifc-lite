@@ -14,9 +14,9 @@ function meta(tileId: number, x: number): UnboundedTileMeta {
   return { tileId, min: [x, 0, 0], max: [x + 2, 2, 2], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
 }
 
-function encoded(tileId: number, flatTriangles = 0) {
+function encoded(tileId: number, flatTriangles = 0, x = 0) {
   return encodeTilePayload({
-    tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1],
+    tileId, originYup: [0, 0, 0], boundsMin: [x, 0, 0], boundsMax: [x + 1, 1, 1],
     productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(0xff123456),
     opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles, instanceCount: 0,
   });
@@ -144,6 +144,35 @@ describe('streaming demand (#13165)', () => {
     assert.deepEqual([...s.visible], [0]);
     assert.deepEqual(s.uploaded, []);
     assert.deepEqual(s.warnings, []);
+  });
+
+  it('finds out in idle time where tiles without a position are, and none takes a place before that', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES, far = 2000;
+    // Without a position a tile has the box of the model. Tile 1 turns out to be near, tile 2 far away.
+    const unplaced = (tileId: number): UnboundedTileMeta => ({ ...meta(tileId, -far), max: [far, 2, 2], unplaced: true });
+    const tiles = [unplaced(1), unplaced(2), ...Array.from({ length: n }, (_, i) => meta(i + 3, 10 + i))], order: number[] = [];
+    const s = setup(tiles, async id => { order.push(id); return encoded(id, 0, id === 2 ? far : 0); });
+    s.demand.update([0, 0, 0], 800, 0);
+    for (let i = 0; i < 400; i++) await setImmediate();
+    assert.deepEqual(order.slice(0, n), tiles.slice(2).map(tile => tile.tileId), 'first all tiles whose place is known');
+    assert.deepEqual(order.slice(n), [1, 1, 2], 'tile 1 is asked for again as it is near');
+    assert.deepEqual(tiles.slice(0, 2).map(({ min, unplaced }) => [min[0], unplaced]), [[0, false], [far, false]]);
+    assert.ok(s.visible.has(1) && !s.visible.has(2) && !s.visible.has(n + 2), 'the least important one made room');
+    assert.equal(s.visible.size, n);
+    s.controller.abort();
+  });
+
+  it('meshes and stores a tile without a position once, also when the camera never moves', async () => {
+    const tiles = Array.from({ length: 3 * DEFAULT_MAX_RESIDENT_TILES }, (_, i): UnboundedTileMeta => ({ ...meta(i + 1, 0), unplaced: true }));
+    const store = new Map<number, ArrayBuffer>();
+    const s = setup(tiles, async id => store.get(id) ?? null, 0, id => { const mesh = encoded(id, 1, id); store.set(id, mesh); return mesh; });
+    s.demand.update([0, 0, 0], 800, 0);
+    for (let i = 0; i < 3000; i++) await setImmediate();
+    assert.deepEqual(s.meshed, tiles.map(tile => tile.tileId));
+    assert.ok(tiles.every(tile => !tile.unplaced));
+    assert.deepEqual([...s.visible].sort((a, b) => a - b), tiles.slice(0, DEFAULT_MAX_RESIDENT_TILES).map(tile => tile.tileId));
+    assert.deepEqual(s.warnings, []);
+    s.controller.abort();
   });
 
   it('takes a probe tile next without opening a third read slot (#13165)', async () => {
@@ -326,8 +355,8 @@ describe('streaming demand (#13165)', () => {
   });
 
   describe('a tile that needs more mesh than one may have', () => {
-    /** `mib` is the mesh of each product. A tile may have 32. */
-    function parts(tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>) {
+    /** `mib` is the mesh of each product, `at` where it stands. A tile may have 32. */
+    function parts(tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>, at = new Map<number, number>()) {
       const visible = new Map<number, number[]>([[0, []]]), saved: number[] = [], warnings: Error[] = [], controller = new AbortController();
       let meshed = new Map<number, number[]>(), peak = 0;
       const demand = new TileDemand(tiles, {
@@ -341,7 +370,7 @@ describe('streaming demand (#13165)', () => {
           mesh: async ({ tileId, productIds }) => {
             if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
             meshed = new Map(meshed).set(tileId, [...productIds]);
-            return { buffer: encoded(tileId), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+            return { buffer: encoded(tileId, 0, at.get(productIds[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
           },
         },
         onWarning: err => warnings.push(err),
@@ -391,6 +420,16 @@ describe('streaming demand (#13165)', () => {
       demand.setProbeTile(last);
       await settle();
       assert.deepEqual(shown().slice(0, 4), [11, 12, 13, 15]);
+      controller.abort();
+    });
+
+    it('finds the place of every part when the tile had none, and ranks them by the box of all', async () => {
+      const tiles = [{ ...meta(1, -500), max: [500, 2, 2] as const, productCount: 2, unplaced: true }, meta(2, 5)].map(tile => ({ ...tile, max: [...tile.max] as [number, number, number] }));
+      const { controller, demand, settle, shown } = parts(tiles, new Map([[1, [11, 12]], [2, [21]]]), mesh, new Map([[11, 40], [12, 90]]));
+      demand.update([0, 0, 0], 800, 0);
+      await settle(60);
+      assert.deepEqual(shown(), [11, 12, 21]);
+      assert.deepEqual([tiles[0]!.min[0], tiles[0]!.max[0], tiles[0]!.unplaced], [40, 91, false]);
       controller.abort();
     });
 
@@ -467,6 +506,29 @@ describe('streaming demand (#13165)', () => {
         controller.abort();
       });
     }
+  });
+
+  it('leaves out products that cannot be placed at all, and says so once each', async () => {
+    const n = DEFAULT_MAX_RESIDENT_TILES;
+    const tiles = Array.from({ length: 2 * n }, (_, i): UnboundedTileMeta => i < n ? { ...meta(i + 1, 0), unplaced: true } : meta(i + 1, 0));
+    const visible = new Set([0]), warnings: Error[] = [], controller = new AbortController();
+    const demand = new TileDemand(tiles, {
+      signal: controller.signal,
+      cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 200), writeCachedTile: async () => true },
+      layer: fakeLayer(visible),
+      meshers: {
+        // The mesher refuses a product whose placement it cannot read.
+        mesh: async ({ tileId }) => ({ buffer: encoded(tileId, tileId > n ? 1 : 0), missingDependencies: 0,
+          missingProducts: new Uint32Array(), failedProducts: tileId > n ? new Uint32Array() : Uint32Array.of(tileId + 200) }),
+      },
+      onWarning: err => warnings.push(err),
+      onUpload: () => {},
+    });
+    demand.update([0, 0, 0], 800, 0);
+    for (let i = 0; i < 2000; i++) await setImmediate();
+    assert.deepEqual([...visible].sort((a, b) => a - b), tiles.slice(n).map(tile => tile.tileId), 'all places are left to the other tiles');
+    assert.equal(warnings.length, n, 'each tile that shows nothing is reported');
+    controller.abort();
   });
 
   it('classifies deterministic 32 MiB mesh-budget rejection as permanent, backfills healthy tiles, and keeps transient errors retryable', async () => {

@@ -2,13 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { UNBOUNDED_INSTANCE_STRIDE, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
 } from './unbounded-demand-scheduler.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
+import { hasProductGeometry, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 
 type Point = readonly [number, number, number];
 interface ProductBounds { min: Point; max: Point }
@@ -31,31 +32,6 @@ export function completeTile(result: EncodedTile): boolean {
 /** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
 
-const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
-
-function isPermanentTileBudgetError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return PERMANENT_TILE_BUDGET_PATTERN.test(message);
-}
-
-/** The diagnostic mesh has one requested root. Flat pages use the product
- * table, but mapped occurrences carry their own little-endian u32 Express ID
- * after the transform and colour. A shared prototype cannot identify a pick. */
-function hasProductGeometry(tile: UnboundedTilePayload, id: number): boolean {
-  if (tile.flatTriangles && tile.productIds.includes(id)) return true;
-  if (!tile.instanceCount) return false;
-  let count = 0;
-  for (const { instances } of tile.instancedGroups) {
-    if (instances.byteLength % UNBOUNDED_INSTANCE_STRIDE !== 0) return false;
-    const view = new DataView(instances.buffer, instances.byteOffset, instances.byteLength);
-    for (let end = UNBOUNDED_INSTANCE_STRIDE; end <= view.byteLength; end += UNBOUNDED_INSTANCE_STRIDE) {
-      if (view.getUint32(end - Uint32Array.BYTES_PER_ELEMENT, true) !== id) return false;
-      count++;
-    }
-  }
-  return count === tile.instanceCount;
-}
-
 interface DemandOptions {
   cache: TileCache;
   meshers: Pick<RecyclingMesherPool, 'mesh'>;
@@ -77,6 +53,9 @@ export class TileDemand {
   /** The products of each part. */
   private readonly split = new Map<number, Uint32Array>();
   private lastId?: number;
+  /** Tiles, and parts of tiles, whose place in the model is not known yet. */
+  private unplaced: UnboundedTileMeta[];
+  private placing = false;
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -89,6 +68,7 @@ export class TileDemand {
   private latest?: { eye: Point; height: number; forward?: Point };
 
   constructor(private readonly tiles: UnboundedTileMeta[], private readonly options: DemandOptions) {
+    this.unplaced = tiles.filter(tile => tile.unplaced);
     options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
   }
 
@@ -121,7 +101,8 @@ export class TileDemand {
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
     const ranked = selectDemandTiles({
-      tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+      // Nobody knows how near one without a place is. It takes part once `place` has found out.
+      tiles: this.unplaced.length ? this.tiles.filter(tile => !tile.unplaced) : this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
       hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
@@ -199,9 +180,12 @@ export class TileDemand {
 
   private markPermanentFailure(id: number): void {
     this.permanentFailed.add(id);
-    if (this.last) {
-      this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
-    }
+    this.unplaced = this.unplaced.filter(tile => tile.tileId !== id);
+    this.rankAgain();
+  }
+
+  private rankAgain(): void {
+    if (this.last) this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
     this.targets = this.buildTargets();
   }
 
@@ -215,9 +199,9 @@ export class TileDemand {
     parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
     this.parts.set(first, parts).set(other.tileId, parts);
     this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
+    if (other.unplaced) this.unplaced.push(other);
     this.attempted.delete(tile.tileId);
-    if (this.last) this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
-    this.targets = this.buildTargets();
+    this.rankAgain();
     return true;
   }
 
@@ -228,7 +212,7 @@ export class TileDemand {
   }
 
   private pump(): void {
-    const { layer, signal, onWarning } = this.options;
+    const { layer, signal } = this.options;
     if (signal.aborted) return;
     const probe = this.queuedProbe;
     if (probe && this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) {
@@ -244,18 +228,48 @@ export class TileDemand {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
       if (this.running.has(id) || this.attempted.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
-      this.running.add(id);
-      this.attempted.add(id);
-      void this.load(tile).catch(error => {
-        if (signal.aborted) return;
-        const err = error instanceof Error ? error : new Error(String(error));
-        if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
-        onWarning(err);
-      }).finally(() => {
-        this.running.delete(id);
-        this.pump();
-      });
+      this.start(tile, this.load);
     }
+    // Everything the view asks for is there or on its way.
+    if (this.placing || this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
+    const next = this.unplaced.find(({ tileId }) => !this.running.has(tileId) && !this.attempted.has(tileId));
+    if (!next) return;
+    this.placing = true;
+    this.start(next, this.place);
+  }
+
+  private start(tile: UnboundedTileMeta, job: (tile: UnboundedTileMeta) => Promise<void>): void {
+    const { signal, onWarning } = this.options, id = tile.tileId;
+    this.running.add(id);
+    this.attempted.add(id);
+    void job.call(this, tile).catch(error => {
+      if (signal.aborted) return;
+      const err = error instanceof Error ? error : new Error(String(error));
+      if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
+      onWarning(err);
+    }).finally(() => {
+      this.running.delete(id);
+      if (job === this.place) this.placing = false;
+      this.pump();
+    });
+  }
+
+  /** Mesh a tile only to learn where it is. From then on it counts by its distance like any other. */
+  private async place(tile: UnboundedTileMeta): Promise<void> {
+    const { cache, signal } = this.options, ready = await this.fetch(tile, () => !signal.aborted);
+    if (!ready || signal.aborted) return;
+    if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
+    this.attempted.delete(tile.tileId);
+    this.rankAgain();
+  }
+
+  private setPlace(tile: UnboundedTileMeta, { boundsMin, boundsMax }: UnboundedTilePayload): void {
+    this.unplaced = this.unplaced.filter(other => other !== tile);
+    // The parts of a tile rank by the first of them, so that one has the box of all.
+    const first = this.parts.get(tile.tileId)?.[0] ?? tile, known = !first.unplaced;
+    first.min = known ? boundsMin.map((v, i) => Math.min(v, first.min[i]!)) as [number, number, number] : [...boundsMin];
+    first.max = known ? boundsMax.map((v, i) => Math.max(v, first.max[i]!)) as [number, number, number] : [...boundsMax];
+    first.unplaced = tile.unplaced = false;
   }
 
   /** The resident tiles this view needs less than `id`, the least important first. The preview stands in for all. */
@@ -319,15 +333,28 @@ export class TileDemand {
   }
 
   private async load(tile: UnboundedTileMeta): Promise<void> {
-    const { cache, meshers, layer, signal, onUpload, onWarning } = this.options;
-    const id = tile.tileId;
+    const { cache, layer, signal, onUpload } = this.options, id = tile.tileId;
+    const ready = await this.fetch(tile, () => this.wanted(id));
+    if (!ready || !this.wanted(id)) return;
+    if (await this.upload(id, ready.payload)) {
+      if (layer.hasTile(0)) layer.evictTile(0);
+      onUpload(ready.payload);
+    }
+    // Also without room: the next view asks for many of the same tiles.
+    // decodeTilePayload owns its page data, so the encoded bytes can move.
+    if (ready.save && !signal.aborted) await cache.writeCachedTile(id, ready.save, true);
+  }
+
+  /** The mesh of a tile, and what to store of it. Nothing when it was split, has nothing to show or is not `needed` any more. */
+  private async fetch(tile: UnboundedTileMeta, needed: () => boolean): Promise<{ payload: UnboundedTilePayload; save?: ArrayBuffer } | undefined> {
+    const { cache, meshers, signal, onWarning } = this.options, id = tile.tileId;
     const part = this.split.get(id), cached = await cache.readCachedTile(id);
-    if (!this.wanted(id)) return;
+    if (!needed()) return;
     let payload = cached && decodeTilePayload(cached);
     let save: ArrayBuffer | undefined;
     if (!payload || payload.tileId !== id) {
       const productIds = part ?? await cache.readTileProducts(id);
-      if (!this.wanted(id)) return;
+      if (!needed()) return;
       if (!part && (!productIds.length || productIds.length !== tile.productCount)) {
         throw new Error('Invalid IFC tile product index for tile ' + id);
       }
@@ -338,7 +365,7 @@ export class TileDemand {
         if (!signal.aborted && isPermanentTileBudgetError(error) && this.splitTile(tile, productIds)) return;
         throw error;
       }
-      if (!this.wanted(id)) return;
+      if (!needed()) return;
       payload = decodeTilePayload(result.buffer);
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
       // The store knows a tile by its id and all its products.
@@ -356,13 +383,7 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
-    if (!this.wanted(id)) return;
-    if (await this.upload(id, payload)) {
-      if (layer.hasTile(0)) layer.evictTile(0);
-      onUpload(payload);
-    }
-    // Also without room: the next view asks for many of the same tiles.
-    // decodeTilePayload owns its page data, so the encoded bytes can move.
-    if (save && !signal.aborted) await cache.writeCachedTile(id, save, true);
+    if (tile.unplaced) this.setPlace(tile, payload);
+    return { payload, save };
   }
 }

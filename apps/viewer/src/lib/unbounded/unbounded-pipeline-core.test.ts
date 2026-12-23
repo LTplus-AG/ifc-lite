@@ -28,7 +28,7 @@ import {
 import type { UnboundedTileMeta } from './tile-codec.js';
 
 describe('Unbounded streaming pipeline core (#13165)', () => {
-  it('SpatialTileBinner bins Z-up products into Y-up spatial tiles, isolates unresolved parents, and suppresses overflow HLOD', () => {
+  it('SpatialTileBinner bins Z-up products into Y-up spatial tiles, keeps products without a position apart, and suppresses overflow HLOD', () => {
     const binner = new SpatialTileBinner(3 * 1024 ** 3);
     assert.deepEqual(binner.getBoundsMinYup(), [-50, -50, -50]);
     assert.deepEqual(binner.getBoundsMaxYup(), [50, 50, 50]);
@@ -52,7 +52,8 @@ describe('Unbounded streaming pipeline core (#13165)', () => {
     assert.equal(binner.totalProducts, 4);
     assert.equal(res.tileKeys[0], res.tileKeys[1], 'nearby resolved products share one spatial tile');
     assert.notEqual(res.tileKeys[0], res.tileKeys[2], 'distant resolved product starts a separate tile');
-    assert.notEqual(res.tileKeys[0], res.tileKeys[3], 'unresolved parent uses u:<parent> cell bucket');
+    assert.notEqual(res.tileKeys[0], res.tileKeys[3], 'a product without a position gets a tile without one');
+    assert.deepEqual(binner.tiles.map(tile => !!tile.unplaced), [false, false, true]);
     assert.equal(binner.tiles.length, 3);
     // Product 101 at Z-up (1, 2, 3) -> Y-up (1, 3, -2), expanded by +-1.5m.
     assert.ok(binner.getBoundsMinYup()[2]! <= -3.5);

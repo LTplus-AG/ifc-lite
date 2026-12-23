@@ -131,7 +131,7 @@ export async function* scanFile(
     const tile = binner.assignBatch({
       prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent, lengthScale: frame.lengthScale, effRtcX, effRtcY, effRtcZ,
     });
-    if (binner.tiles.length > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
+    if (binner.tileCount > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
     return tile;
   }
 

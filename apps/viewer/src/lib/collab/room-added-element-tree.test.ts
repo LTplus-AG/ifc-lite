@@ -267,15 +267,16 @@ describe('edges read off relationship records (#14699)', () => {
     assert.deepEqual(composed(), { storeyA: ['assembly'], assembly: ['free'], free: [] });
   });
 
-  it('leaves out an inherited child that a later template takes away', () => {
-    const { doc, relate, composed } = room('storeyA', 'giving', 'taking', 'old', 'new');
-    collab.setChild(doc, 'giving', 'new', 'old');
-    collab.setChild(doc, 'taking', 'new', 'old');
-    collab.removeChild(doc, 'taking', 'new');
-    collab.setInherit(doc, 'storeyA', 'a', 'giving');
-    collab.setInherit(doc, 'storeyA', 'b', 'taking');
-    relate(CONTAINED, 'storeyA', 'new');
-    assert.deepEqual(composed().storeyA, ['new']);
+  it('does not take a part along with a deleted element that a later template took it away from', () => {
+    const { doc, relate, composed } = room('storeyA', 'giving', 'taking', 'assembly', 'part', 'free');
+    collab.setChild(doc, 'giving', 'part', 'part');
+    collab.setChild(doc, 'taking', 'part', 'part');
+    collab.removeChild(doc, 'taking', 'part');
+    collab.setInherit(doc, 'assembly', 'a', 'giving');
+    collab.setInherit(doc, 'assembly', 'b', 'taking');
+    collab.setAttribute(doc, 'assembly', 'ifclite::deleted', true);
+    relate(AGGREGATES, 'part', 'free');
+    assert.deepEqual(composed(), { storeyA: [], giving: ['part'], taking: [], part: ['free'], free: [] });
   });
 
   it('does not place an element by a relationship that was taken out of its holder', () => {

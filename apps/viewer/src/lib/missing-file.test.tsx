@@ -141,6 +141,16 @@ for (const how of Object.keys(FAILURES)) {
       assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
     });
 
+    it('offline: neither asks the site nor reloads, though a newer version is live and nothing is open', async (t) => {
+      newer();
+      t.mock.getter(window.navigator, 'onLine', () => false);
+      const ui = render(<StaleDeploymentNotice />);
+      await fail(how);
+      assert.equal(requests.length, 0);
+      assert.equal(reload.mock.callCount(), 0);
+      assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.offline')));
+    });
+
     for (const [what, answer] of Object.entries({
       'the request fails': () => Promise.reject(new TypeError('Failed to fetch')),
       'the site answers with an error': () => new Response('no', { status: 503 }),
@@ -194,15 +204,6 @@ describe('#14702 what counts as open', () => {
     assert.equal(reload.mock.callCount(), 0);
     assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsaved')));
   });
-});
-
-it('#14702 offline: neither asks the site nor reloads', async (t) => {
-  t.mock.getter(window.navigator, 'onLine', () => false);
-  const ui = render(<StaleDeploymentNotice />);
-  await fail('an engine binary, unhandled');
-  assert.equal(requests.length, 0);
-  assert.equal(reload.mock.callCount(), 0);
-  assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.offline')));
 });
 
 it('#14702 asks the live site: no cookie that pins the old version, no cache', async () => {

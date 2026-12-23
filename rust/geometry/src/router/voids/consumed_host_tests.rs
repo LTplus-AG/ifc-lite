@@ -496,3 +496,24 @@ fn an_opening_that_only_touches_the_wall_leaves_it_whole() {
         }
     }
 }
+
+/// An opening 1 mm clear of the wall is dropped by the parametric cut, which still
+/// cuts the window beside it. One that touches the wall sends both to the exact kernel.
+#[test]
+fn an_opening_clear_of_the_wall_keeps_the_window_on_the_parametric_cut() {
+    let router = GeometryRouter::new();
+    let host = param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1]);
+    let window = param_box([-1.0, 0.0, 1.5], [0.5, 0.5, 0.1]);
+    let cut = |openings| router.try_param_rect_cut(&wall(), &context(vec![], Some(ParamRectCut { host, openings })));
+    let alone = cut(vec![window]).expect("the window alone cuts");
+    for (gap, cuts) in [(1.0e-3, true), (0.0, false)] {
+        for side in [-1.0, 1.0] {
+            let beside = param_box([1.0, side * (0.1 + gap + 0.3), 1.5], [0.5, 0.5, 0.3]);
+            let out = cut(vec![window, beside]);
+            assert_eq!(out.is_some(), cuts, "{gap} m clear of side {side}");
+            if let Some(mesh) = out {
+                assert_eq!((mesh.positions, mesh.indices), (alone.positions.clone(), alone.indices.clone()));
+            }
+        }
+    }
+}

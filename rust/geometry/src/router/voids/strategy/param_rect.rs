@@ -118,9 +118,10 @@ impl Execution {
             let eps = 1.0e-4;
             // An opening that ends on a face it never passes removes nothing. The
             // margin would cut a notch as deep as itself there, so leave it to the
-            // exact kernel (ISSUE_068 wall #426780, #14657).
+            // exact kernel (ISSUE_068 wall #426780, #14657). One further away than
+            // the margin stays: the cut below drops it.
             let reach = (cf[pen] + half_f[pen]).min(host.half[pen]) - (cf[pen] - half_f[pen]).max(-host.half[pen]);
-            if reach <= eps {
+            if reach.abs() <= eps {
                 return None;
             }
             let mut bmin = [cf[0] - half_f[0], cf[1] - half_f[1], cf[2] - half_f[2]];

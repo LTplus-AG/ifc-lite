@@ -39,18 +39,20 @@ fn removed_is_the_mitre(removed: f64) -> bool {
 }
 
 /// An 8 x 0.25 x 2 m wall mitred at its +X end by a wedge that removes
-/// 1/512 m³ of 4 m³ (0.05 %; the kernel's f32 output lands at about 0.057 %).
-/// The mitred wall is still six planar quads, so the kernel's cut has the
-/// host's triangle count, and the volume it removed is under the 0.1 % noise
-/// band. On origin/main the loop read that real cut as "no change", threw it
-/// away, and the fallback's engulf guard then left the wall un-cut.
+/// 1/512 m³ of 4 m³ (0.05 %). The mitred wall is still six planar quads, so the
+/// kernel's cut has the host's triangle count, and the volume it removed is under
+/// the 0.1 % noise band. The mitre leaves the corner the top face's diagonal ends
+/// in: cutting that one off puts a vertex 0.24 mm beside the new corner, and the
+/// needle that closes the gap adds two triangles (#14657). Before #4692 the loop
+/// read that real cut as "no change", threw it away, and the fallback's engulf
+/// guard then left the wall un-cut.
 #[test]
 fn a_same_count_cut_under_the_volume_band_is_kept_4692() {
     let host =
         GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(8.0, 0.25, 2.0));
-    // The mitre runs from (8, 0) to (8 - 1/128, 0.25), extended past both faces.
+    // The mitre runs from (8, 0.25) to (8 - 1/128, 0), extended past both faces.
     let wedge = triangular_prism(
-        [(8.007_812_5, -0.25), (8.5, 0.5), (7.984_375, 0.5)],
+        [(8.007_812_5, 0.5), (7.984_375, -0.25), (8.5, -0.25)],
         -1.0,
         3.0,
     );

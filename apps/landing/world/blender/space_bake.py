@@ -373,9 +373,7 @@ def light(work, stop, samples, panoramas):
     lib.reset()
     blend = os.path.join(out, f"{stop}-stage.blend")
     bpy.ops.wm.open_mainfile(filepath=blend)
-    space_light.refresh(work, close=stop == "node")
-    # This close, lake light mirrored off a washer's rim draws a hard white ring on the plate; bolt.py leaves it out too.
-    bpy.context.scene.cycles.caustics_reflective = stop != "node"
+    space_light.refresh(work)
     pano = os.path.join(work, "..", "city", "context-pano.exr")
     since = max(os.path.getmtime(p) for p in (blend, pano) if os.path.exists(p))
     with open(os.path.join(out, f"{stop}-bake.json"), encoding="utf8") as f:
@@ -388,6 +386,8 @@ def light(work, stop, samples, panoramas):
     camera = bpy.context.scene.camera
     for name, group in groups.items():
         path = todo(name)
+        # Lake light mirrored off a washer's rim draws a hard white ring on the plate; bolt.py leaves it out too.
+        bpy.context.scene.cycles.caustics_reflective = stop != "node" and name != "steel"
         if path:
             bake(bpy.data.objects[name], path, group["size"], samples, camera)
     for name, spot, size, count, hidden in panoramas:

@@ -4,6 +4,7 @@
 """Surfaces of the steel connection, seen from half a metre: iron-mica paint, zinc flake, marker paint."""
 import bpy
 
+import bolt_materials
 from nodes import Graph
 
 
@@ -27,9 +28,10 @@ def _inside(g, distance):
     return g.math("SUBTRACT", 1.0, ao.outputs["AO"])
 
 
-def painted_steel(name="PaintedSteel"):
+def painted_steel(name="PaintedSteel", maps=None):
     """Warm dark grey iron-mica paint, the colour and gloss of bolt_materials.mica_paint: sprayed, so slightly orange-peeled,
-    brushed by hand along the welds, worn thin at corners and round the bolts, dust where nobody wipes."""
+    brushed by hand along the welds, worn thin at corners, dust where nobody wipes. With the `maps` of the bolt stop the end plate
+    carries what that stop shows on it: the red seal and the dirt round the washers, and no scratches of its own."""
     found = bpy.data.materials.get(name)
     if found:
         return found
@@ -60,18 +62,13 @@ def painted_steel(name="PaintedSteel"):
     gate = g.ramp(g.noise(17.0, 3, 0.6), 0.38, 0.54)
     primer = g.mul(g.ramp(ragged, 0.16, 0.21), gate)
     bare = g.mul(g.ramp(ragged, 0.22, 0.28), gate)
-    # The spanner and the washers have rubbed thin, broken rings round the bolts (axes as in node_steel.py).
-    row = g.math("ABSOLUTE", g.math("SUBTRACT", g.math("ABSOLUTE", g.math("SUBTRACT", g.z, 9.35)), 0.12))
-    dy, dz = g.math("SUBTRACT", g.math("ABSOLUTE", g.add(g.y, 3.25)), 0.07), g.math("SUBTRACT", row, 0.05)
-    ring = g.math("SQRT", g.add(g.mul(dy, dy), g.mul(dz, dz)))
-    ring = g.math("ABSOLUTE", g.math("SUBTRACT", g.add(ring, g.mul(g.math("SUBTRACT", g.noise(210.0, 3), 0.5), 0.003)), 0.0193))
-    ring = g.mul(g.mul(g.ramp(ring, 0.0004, 0.0010, 1.0, 0.0), g.ramp(g.noise(64.0, 3, 0.6), 0.48, 0.58)), flat_x)
-    primer, bare = g.math("MAXIMUM", primer, ring), g.math("MAXIMUM", bare, g.mul(ring, 0.6))
     # A few scuffs and scratches on the flats.
     scratch = g.noise((1, 1, 1), 2, 0.4, g.join(g.mul(g.add(across, g.mul(run, 0.35)), 900.0), g.mul(run, 14.0), 2.0))
     hair = g.noise((1, 1, 1), 1, 0.3, g.join(g.mul(g.math("SUBTRACT", g.mul(run, 0.8), across), 1500.0), g.mul(g.add(run, across), 9.0), 6.0))
     scuff = g.math("MAXIMUM", g.mul(g.ramp(scratch, 0.72, 0.745), g.ramp(g.noise(11.0, 3), 0.54, 0.62)),
                    g.mul(g.ramp(hair, 0.77, 0.80), g.ramp(g.noise(7.0, 2, 0.5), 0.52, 0.60)))
+    plate = g.mul(flat_x, g.math("LESS_THAN", g.x, 9.531)) if maps else 0.0
+    scuff = g.mul(scuff, g.math("SUBTRACT", 1.0, plate))
     rust = g.mul(g.ramp(g.noise(300.0, 4, 0.7), 0.5, 0.64), g.mul(primer, 0.75))
     colour = g.blend(primer, paint, (0.235, 0.075, 0.045))
     colour = g.blend(bare, colour, (0.46, 0.45, 0.435))
@@ -85,12 +82,18 @@ def painted_steel(name="PaintedSteel"):
     dust = g.mul(g.mul(g.add(g.mul(ledge, 0.34), g.add(crease, 0.02)), patch), grit)
     dust = g.math("MINIMUM", dust, 0.6)
     colour = g.blend(dust, colour, (0.27, 0.272, 0.27))
-    g.set("Base Color", colour)
     rough = g.add(g.mix(g.mul(brushed, bristle), 0.42, 0.50), g.mul(g.math("SUBTRACT", cloud, 0.5), 0.12))
     rough = g.mix(g.mul(bare, 1.0), g.mix(primer, rough, 0.75), 0.33)
-    g.set("Roughness", g.mix(dust, rough, 0.95))
-    g.set("Metallic", g.mul(bare, g.math("SUBTRACT", 1.0, dust)))
-    g.set("Specular IOR Level", 0.5)
+    rough, metal = g.mix(dust, rough, 0.95), g.mul(bare, g.math("SUBTRACT", 1.0, dust))
+    gloss = 0.5
+    if maps:
+        shade, dull = bolt_materials.seat(g)
+        colour, gloss = g.tint(colour, g.mix(plate, 1.0, shade)), g.mix(plate, 0.5, g.mul(dull, 0.5))
+        colour, metal, rough, _ = bolt_materials.coat(g, maps, colour, metal, rough)
+    g.set("Base Color", colour)
+    g.set("Roughness", rough)
+    g.set("Metallic", metal)
+    g.set("Specular IOR Level", gloss)
     strokes = g.add(g.add(g.mul(bristle, 0.42), g.mul(broad, 0.55)), g.mul(lap, 0.22))
     height = g.add(g.mul(brushed, strokes), g.mul(peel, 0.24))
     height = g.math("SUBTRACT", height, g.add(g.mul(primer, 1.1), g.mul(scuff, 0.4)))
@@ -129,13 +132,14 @@ def zinc_flake(name="ZincFlake"):
     return g.material
 
 
-def marker(name, colour, cover=0.92):
-    """Paint-marker: opaque in the middle of the stroke, streaky where it runs dry."""
+def marker(name, colour, cover=0.92, place=None):
+    """Paint-marker: opaque in the middle of the stroke, streaky where it runs dry. `place` gives the point in the building's metres
+    where a scene has other units."""
     found = bpy.data.materials.get(name)
     if found:
         return found
     g = Graph(name)
-    streak = g.noise((900.0, 900.0, 900.0), 3, 0.6)
+    streak = g.noise((900.0, 900.0, 900.0), 3, 0.6, place(g) if place else None)
     # Dry streaks show the steel's paint colour instead of being transparent, so the stroke bakes as one surface.
     full = g.mul(g.ramp(streak, 0.26, 0.40, 0.25, 1.0), cover)
     g.set("Base Color", g.tint(g.blend(full, (0.085, 0.088, 0.092), colour), g.mix(streak, 0.86, 1.08)))

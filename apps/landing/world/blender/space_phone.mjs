@@ -6,7 +6,7 @@
 /**
  * The phone's copy of a mesh, packed. Fewer triangles, measured piece by piece: no surface moves by more than MOST metres,
  * and none by more than a share of how thick its own piece is, so the arm of a lamp stays an arm. Called by space_pack.py.
- *   node world/blender/space_phone.mjs IN.glb OUT.glb MOST
+ *   node world/blender/space_phone.mjs IN.glb OUT.glb MOST [MESH=MOST ...]
  */
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -17,9 +17,11 @@ const { EXTMeshoptCompression, KHRMeshQuantization } = await import(need.resolve
 const { prune, quantize, reorder, weld } = await import(need.resolve('@gltf-transform/functions'));
 const { MeshoptEncoder, MeshoptSimplifier } = need('meshoptimizer');
 
-const [input, output, largest] = process.argv.slice(2);
+const [input, output, largest, ...finer] = process.argv.slice(2);
 const most = Number(largest);
-if (!(most > 0)) throw new Error('usage: space_phone.mjs IN.glb OUT.glb MOST');
+if (!(most > 0)) throw new Error('usage: space_phone.mjs IN.glb OUT.glb MOST [MESH=MOST ...]');
+/** Meshes with a limit of their own. */
+const own = new Map(finer.map((pair) => pair.split('=')).map(([name, limit]) => [name, Number(limit)]));
 /** Of a piece's thickness, and what nobody sees on a phone, in metres. */
 const SHARE = 0.2;
 const LEAST = 0.002;
@@ -52,7 +54,7 @@ function piecesOf(at, index) {
 }
 
 /** Sorts the triangles by how far they may move, and the backs of sheets apart from their fronts, which have other light. */
-function byAllowance(at, index) {
+function byAllowance(at, index, limit) {
   const { pieceOf, spot } = piecesOf(at, index);
   const met = new Set();
   const pieces = new Map();
@@ -76,10 +78,10 @@ function byAllowance(at, index) {
   }
   const groups = new Map();
   for (const { area, volume, low, high, front, back } of pieces.values()) {
-    if (most > DUST && Math.hypot(...high.map((v, k) => v - low[k])) < DUST) continue;
+    if (limit > DUST && Math.hypot(...high.map((v, k) => v - low[k])) < DUST) continue;
     // Twice the volume over the area is how thick a sheet is, and half as thick as a rod.
     const thick = area > 0 ? (2 * Math.abs(volume)) / area : 0;
-    const allowed = 2 ** Math.floor(Math.log2(Math.min(most, Math.max(LEAST, thick * 2 * SHARE))));
+    const allowed = 2 ** Math.floor(Math.log2(Math.min(limit, Math.max(LEAST, thick * 2 * SHARE))));
     if (!groups.has(allowed)) groups.set(allowed, [[], []]);
     for (const vertex of front) groups.get(allowed)[0].push(vertex);
     for (const vertex of back) groups.get(allowed)[1].push(vertex);
@@ -96,7 +98,7 @@ for (const mesh of doc.getRoot().listMeshes()) {
     const at = Float32Array.from(primitive.getAttribute('POSITION').getArray());
     const index = Uint32Array.from(primitive.getIndices().getArray());
     const kept = [];
-    const parts = [...byAllowance(at, index)].flatMap(([allowed, sides]) => sides.map((triangles) => ({ allowed, triangles })));
+    const parts = [...byAllowance(at, index, own.get(mesh.getName()) ?? most)].flatMap(([allowed, sides]) => sides.map((triangles) => ({ allowed, triangles })));
     for (const { allowed, triangles } of parts) {
       if (!triangles.length) continue;
       const [fewer] = MeshoptSimplifier.simplify(Uint32Array.from(triangles), at, 3, 3, allowed, ['ErrorAbsolute', 'Sparse']);

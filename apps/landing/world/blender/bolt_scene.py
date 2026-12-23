@@ -1,7 +1,8 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
-"""Geometry around the hero bolt, in centimetres about anchors.json `bolt`, IFC axes (Z up).
+"""Geometry around the hero bolt, in centimetres about anchors.json `bolt`, IFC axes (Z up). node.py builds all eight bolts
+of the connection from it too, so there is one bolt and not two; `in_building` puts them in their place.
 
 Sizes follow ISO 4017 (M20: 30 across flats, 12.5 high), ISO 7089 (washer 37 x 3) and the building's connection:
 a 300 x 540 x 40 end plate, an HEB 500 beam with its web 70 mm north of the bolt, welds a 6.
@@ -10,12 +11,28 @@ import math
 
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
 
 COS, SIN = math.cos(math.radians(38)), math.sin(math.radians(38))
 SLOPE = math.tan(math.radians(30))
 CORNER = 30 / math.sqrt(3)
 SEAT = 0.625  # x of the washer's upper face, where the head bears
 PLATE = 0.925  # x of the painted face of the end plate
+HOME = (9.52, -3.32, 9.42)  # anchors.json `bolt`, in the building's metres
+# The other bolts beside the hero: ((y, z) in cm, how far each is turned from it).
+NEIGHBOURS = (((0, 10.0), 0.24), ((0, -14.0), -0.33), ((0, -24.0), 0.45), ((14.0, 10.0), -0.2), ((14.0, 0), 0.37), ((14.0, -14.0), 0.14), ((14.0, -24.0), -0.41))
+
+
+def in_building(obj):
+    """From centimetres about the bolt to the building's metres."""
+    obj.data.transform(Matrix.LocRotScale(Vector(HOME), None, Vector((0.01, 0.01, 0.01))))
+    return obj
+
+
+def about_bolt(obj):
+    """The way back."""
+    obj.data.transform(Matrix.LocRotScale(Vector(HOME), None, Vector((0.01, 0.01, 0.01))).inverted())
+    return obj
 
 
 def place(p, at=(0.0, 0.0), turn=0.0):
@@ -140,25 +157,6 @@ def box(name, lo, hi, material, bevel=0.0):
         obj.data.polygons.foreach_set("use_smooth", [True] * 6)
         obj.modifiers.new("Normals", "WEIGHTED_NORMAL")
     return obj
-
-
-def weld(name, material, corner, along, sides, leg=0.85, length=40.0, seed=1):
-    """A fillet weld: `corner` starts it, `along` is its direction, `sides` the two directions its legs lie in."""
-    rng = np.random.default_rng(seed)
-    n, m = 700, 15
-    s, u = np.meshgrid(np.linspace(0, length, n), np.linspace(0, 1, m), indexing="ij")
-    phase = np.cumsum(rng.normal(1, 0.16, n))[:, None] * (length / n) * 2 * math.pi / 0.19
-    arc = (u - 0.5) ** 2 * 9.0
-    ripple = 0.006 * np.cos(phase + arc) * np.sin(math.pi * u) ** 0.6
-    wander = 0.05 * np.interp(s[:, 0], np.linspace(0, length, 60), rng.normal(0, 1, 60))[:, None]
-    bulge = np.sin(math.pi * u) * (0.10 + ripple / 0.16 + wander * 0.4)
-    a, b = np.array(sides[0], float), np.array(sides[1], float)
-    out = (a + b) / math.sqrt(2)
-    w = leg * (1 + wander * 0.8)
-    p = np.array(corner) + s[..., None] * np.array(along, float) + (w * (1 - u))[..., None] * a + (w * u)[..., None] * b
-    p = p + (bulge * 0.62)[..., None] * out * 0.5
-    inward = np.dot(np.cross(np.array(along, float), b - a), out) < 0
-    return grid(name, p, material, np.stack([s * 10, u * 10], -1), flip=bool(inward))
 
 
 # The sun comes in between two window posts, so it lies on the bolt as a band and leaves the web in shade. Measured

@@ -9,6 +9,8 @@ export interface Mood {
   sun: number;
   /** 1 while the light rakes over the whole connection as it does in the node, 0 once two posts frame it. */
   open: number;
+  /** 1 while the connection stop still shows this steel in its own light, 0 at the bolt. */
+  early: number;
   room: number;
   studio: number;
   closeness: number;
@@ -34,6 +36,7 @@ export function moodAt(s: number): Mood {
   return {
     sun: SUN * (1 - evening),
     open: 1 - ramp(-0.6, -0.15, s),
+    early: 1 - ramp(-0.36, -0.04, s),
     room: 1 - evening,
     studio: evening,
     closeness: ramp(0.1, 0.6, s),

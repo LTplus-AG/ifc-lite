@@ -11,8 +11,8 @@
  * to, origin on the bearing face). world/blender/bolt_materials.py uses the same numbers for the path-traced still.
  */
 
-/** 1 below the ground the next stop will lay, given the height over the hero vertex in mm. */
-export const SUNKEN = `float sunken(float height) { return 1.0 - smoothstep(-0.6, -0.05, height); }`;
+/** How dark it is below the ground the next stop will lay, given the height over the hero vertex in mm and how far that has come. */
+export const SUNKEN = `float sunken(float height, float sink) { return sink * (1.0 - smoothstep(mix(-0.6, -0.08, sink), mix(-0.05, 0.0, sink), height)); }`;
 
 export const SURFACE_VERTEX_PARS = /* glsl */ `
 varying vec3 vPlace;
@@ -44,6 +44,9 @@ uniform float aside;          // 0..1, what is not the head sinks into it
 uniform float sink;           // 0..1, what lies below the hero vertex goes dark first
 uniform float open;           // 1 while the light falls past the posts on both sides
 uniform vec3 sunlight;        // the glint's light, for its second bounce off the washer
+uniform vec3 tint;            // the share of this light the connection stop shows as well, while that one gives way
+uniform vec3 tintTop;         // the same for the top of a head, which that stop shows brighter
+uniform vec3 lift;            // and what it has more of in the shade
 
 const float SEAT = 0.625;     // cm, world X of the washer's face; the plate's is 0.925
 const float PLATE = 0.925;
@@ -53,8 +56,13 @@ const vec3 AXIS_X = vec3(0.0, 0.615661475, 0.788010754);
 const vec3 AXIS_Y = vec3(0.0, 0.788010754, -0.615661475);
 const vec3 AXIS_Z = vec3(-1.0, 0.0, 0.0);
 const vec3 HERO = vec3(17.320508, 0.0, 10.727241);
+#ifdef OTHER
+uniform vec3 other;           // a bolt beside the hero: cm above it, cosine and sine of its turn
+#else
+const vec3 other = vec3(0.0, 1.0, 0.0);
+#endif
 
-#ifdef HEAD
+#if defined(HEAD) && !defined(OTHER)
   #define gone dusk
 #else
   #define gone max(dusk, aside)
@@ -62,12 +70,14 @@ const vec3 HERO = vec3(17.320508, 0.0, 10.727241);
 float ramp(float a, float b, float x) { return smoothstep(a, b, x); }
 ${SUNKEN}
 vec2 slopeAt(vec2 texel) { return (texel - 0.50196) * 2.0; }
-vec3 boltPlace() {
-  vec3 p = (vPlace - vec3(SEAT, 0.0, 0.0)) * 10.0;
-  return vec3(dot(p, AXIS_X), dot(p, AXIS_Y), dot(p, AXIS_Z));
+vec3 toWorld(vec3 v) { return AXIS_X * (v.x * other.y - v.y * other.z) + AXIS_Y * (v.x * other.z + v.y * other.y) + AXIS_Z * v.z; }
+vec3 toBoltFrame(vec3 v) {
+  float x = dot(v, AXIS_X), y = dot(v, AXIS_Y);
+  return vec3(x * other.y + y * other.z, y * other.y - x * other.z, dot(v, AXIS_Z));
 }
-vec3 toWorld(vec3 v) { return AXIS_X * v.x + AXIS_Y * v.y + AXIS_Z * v.z; }
-vec3 toBoltFrame(vec3 v) { return vec3(dot(v, AXIS_X), dot(v, AXIS_Y), dot(v, AXIS_Z)); }
+vec3 boltPlace() {
+  return toBoltFrame((vPlace - vec3(SEAT, other.x, 0.0)) * 10.0);
+}
 
 /** The light lies on the bolt as a band between two window posts, soft at both sides. */
 float lightBand() {
@@ -96,10 +106,14 @@ vec4 zinc(vec2 mm, float rub, out vec2 slope, out float metal, out float polish,
 
 /** How much of the steel the torque seal hides. bolt_textures.py draws the film along one line over head, washer and plate. */
 float sealFilm(vec3 p) {
+  #ifdef OTHER
+    return 0.0;
+  #else
   float d = dot(p.xy, vec2(0.8660254, 0.5)), u = dot(p.xy, vec2(-0.5, 0.8660254)) - 2.1;
   vec2 at = vec2(u / 8.0 + 0.5, (d + 12.5 - p.z - 8.0) / 34.0);
   vec2 inside = step(vec2(0.0), at) * step(at, vec2(1.0));
   return texture2D(sealMap, at).r * inside.x * inside.y;
+  #endif
 }
 /** Paint over steel: where it is thin it is a red glaze on the metal, only a full film hides it. */
 void coat(float film, inout vec3 base, inout float metal, inout float rough) {
@@ -174,7 +188,9 @@ float faceted = 0.0;
     vec3 p = boltPlace();
     Edge e = headEdge(p);
     // The studio's facets are clean steel with the faintest grain, so their edges can speak.
-    faceted = 1.0 - ramp(reach - 2.2, reach, distance(p, HERO));
+    #ifndef OTHER
+      faceted = 1.0 - ramp(reach - 2.2, reach, distance(p, HERO));
+    #endif
     float wide = 1.0 - ramp(0.0, 0.9, e.gap);
     float rub = 1.0 - ramp(0.0, 0.12, e.gap);
     vec4 skin = zinc(e.mm, max(rub, wide * ramp(0.35, 0.7, texture2D(finishMap, e.mm / 32.0).g)), slope, metal, polish, bloom);
@@ -211,6 +227,13 @@ float faceted = 0.0;
   roughnessFactor = mix(skin.a, 0.8, dust);
   coat(film, diffuseColor.rgb, metalnessFactor, roughnessFactor);
 }
+#elif defined(CHALK)
+{
+  // The fitter's paint marker, a little streaky.
+  diffuseColor.rgb = vec3(0.70, 0.69, 0.645) * mix(0.86, 1.08, texture2D(finishMap, vMm / 11.0).g);
+  metalnessFactor = 0.0;
+  roughnessFactor = 0.55;
+}
 #elif defined(PAINT)
 {
   vec3 mica = texture2D(paintMap, vMm / 24.0).rgb;
@@ -224,6 +247,15 @@ float faceted = 0.0;
   coat(sealFilm(boltPlace()), diffuseColor.rgb, metalnessFactor, roughnessFactor);
 }
 #endif
+`;
+
+/** The finished light: in the connection stop's colours at first, dark once the level has given way. */
+export const SURFACE_LIGHT = /* glsl */ `
+vec3 share = tint;
+#ifdef HEAD
+  share = mix(tint, tintTop, ramp(12.1, 12.45, boltPlace().z));
+#endif
+outgoingLight = mix(outgoingLight * share + lift, vec3(0.00244), max(gone, sunken((vPlace.y - 1.066359) * 10.0, sink)));
 `;
 
 /** Replaces three's environment lookups: the plate and washer are near, so their mirror image has to shift with the eye. */
@@ -269,13 +301,13 @@ vec3 surroundings(vec3 ray, float rough) {
     if (ray.x > 0.01) {
       vec3 hit = vPlace + ray * (max(PLATE - vPlace.x, 0.0) / ray.x);
       look = hit - PROBE;
-      gain *= 1.0 - 0.6 * exp(-max(length(hit.yz) - 1.85, 0.0) * 1.4);
+      gain *= 1.0 - 0.6 * exp(-max(length(hit.yz - vec2(other.x, 0.0)) - 1.85, 0.0) * 1.4);
       if (vPlace.x < SEAT) {
         // A rough flat mirrors the washer's rim softly, the more so the further away it is.
         float away = (SEAT - vPlace.x) / ray.x;
         float spread = 0.06 + 1.2 * rough * rough * away;
         hit = vPlace + ray * away;
-        washer = 1.0 - ramp(1.85 - spread, 1.85 + spread, length(hit.yz));
+        washer = 1.0 - ramp(1.85 - spread, 1.85 + spread, length(hit.yz - vec2(other.x, 0.0)));
         if (washer > 0.0) near = offWasher(ray, rough, hit.z);
       }
     }

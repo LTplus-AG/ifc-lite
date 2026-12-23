@@ -7,6 +7,7 @@ import os
 
 import bpy
 
+from bolt_scene import HOME, NEIGHBOURS
 from nodes import Graph
 
 
@@ -32,6 +33,28 @@ def image_node(g, path, scale, turn=0.0, offset=(0.0, 0.0)):
     return g.split(node.outputs[0])
 
 
+# Where the bolt is in the scene and how long a centimetre is there: about the origin in bolt.py, in the building in node.py.
+FRAME = {"home": (0.0, 0.0, 0.0), "cm": 1.0}
+
+
+def in_building():
+    """To be called before the first material in a scene that has the building's own axes and metres."""
+    FRAME.update(home=HOME, cm=0.01)
+
+
+def place(g):
+    """The shaded point in centimetres about the bolt."""
+    node = g.tree.nodes.new("ShaderNodeVectorMath")
+    node.operation = "SUBTRACT"
+    node.inputs[1].default_value = FRAME["home"]
+    g.tree.links.new(g.tree.nodes.new("ShaderNodeNewGeometry").outputs["Position"], node.inputs[0])
+    scaled = g.tree.nodes.new("ShaderNodeVectorMath")
+    scaled.operation = "SCALE"
+    scaled.inputs["Scale"].default_value = 1 / FRAME["cm"]
+    g.tree.links.new(node.outputs[0], scaled.inputs[0])
+    return scaled.outputs[0]
+
+
 COS38, SIN38 = math.cos(math.radians(38)), math.sin(math.radians(38))
 
 
@@ -40,7 +63,7 @@ def from_bolt(g, x, y, z, offset):
     dot = g.tree.nodes.new("ShaderNodeVectorMath")
     dot.operation = "DOT_PRODUCT"
     dot.inputs[1].default_value = (-10 * z, 10 * (SIN38 * y - COS38 * x), 10 * (SIN38 * x + COS38 * y))
-    g.tree.links.new(g.tree.nodes.new("ShaderNodeNewGeometry").outputs["Position"], dot.inputs[0])
+    g.tree.links.new(place(g), dot.inputs[0])
     return g.add(dot.outputs["Value"], offset + 6.25 * z)
 
 
@@ -67,13 +90,13 @@ def coat(g, maps, base, metal, rough):
 def seat(g):
     """Shade and dirt round every washer on the plate: the share of light the paint still scatters, and of its gloss."""
     away = None
-    for z in (0.0, 10.0, -14.0, -24.0):
+    for y, z in ((0.0, 0.0), *(at for at, _ in NEIGHBOURS)):
         far = g.tree.nodes.new("ShaderNodeVectorMath")
         far.operation = "DISTANCE"
-        far.inputs[1].default_value = (0, 0, z)
+        far.inputs[1].default_value = (0, y, z)
         flat = g.tree.nodes.new("ShaderNodeVectorMath")
         flat.operation, flat.inputs[1].default_value = "MULTIPLY", (0, 1, 1)
-        g.tree.links.new(g.tree.nodes.new("ShaderNodeNewGeometry").outputs["Position"], flat.inputs[0])
+        g.tree.links.new(place(g), flat.inputs[0])
         g.tree.links.new(flat.outputs[0], far.inputs[0])
         away = far.outputs["Value"] if away is None else g.math("MINIMUM", away, far.outputs["Value"])
     away = g.math("MAXIMUM", g.add(g.mul(away, 10), -18.4), 0.0)
@@ -99,7 +122,7 @@ def slope_normal(g, du, dv, radius=0.0):
         tree.links.new(node.outputs[0], g.bsdf.inputs["Normal"])
         return
     bevel = tree.nodes.new("ShaderNodeBevel")
-    bevel.samples, bevel.inputs["Radius"].default_value = 12, radius
+    bevel.samples, bevel.inputs["Radius"].default_value = 12, radius * FRAME["cm"]
     tree.links.new(node.outputs[0], bevel.inputs["Normal"])
     tree.links.new(bevel.outputs[0], g.bsdf.inputs["Normal"])
 
@@ -108,7 +131,7 @@ def wear(g, radius):
     """1 where an edge is rounded, from how far the bevelled normal leans."""
     tree = g.tree
     bevel = tree.nodes.new("ShaderNodeBevel")
-    bevel.samples, bevel.inputs["Radius"].default_value = 12, radius
+    bevel.samples, bevel.inputs["Radius"].default_value = 12, radius * FRAME["cm"]
     dot = tree.nodes.new("ShaderNodeVectorMath")
     dot.operation = "DOT_PRODUCT"
     tree.links.new(bevel.outputs[0], dot.inputs[0])

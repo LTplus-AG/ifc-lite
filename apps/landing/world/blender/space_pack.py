@@ -240,7 +240,7 @@ def slim(source, keep):
     return target
 
 
-def mesh(source, target, keep, coarse):
+def mesh(source, target, keep, coarse, finer=()):
     """Quantises and packs with meshopt. Part numbers stay whole numbers. The phone's copy may stray by `coarse` metres."""
     tools = os.path.join(APP, "node_modules", ".bin", "gltf-transform")
     phone, plain = (target.replace(".glb", end) for end in ("-s.glb", "-plain.glb"))
@@ -249,7 +249,7 @@ def mesh(source, target, keep, coarse):
                     "--flatten", "false", "--instance", "false", "--palette", "false", "--prune-attributes", "false", "--weld", "true"], **quiet)
     # 16 bits: the usual 14 round to half a millimetre across the room, as much as some things lie apart.
     subprocess.run([tools, "meshopt", plain, target, "--level", "high", "--quantize-position", "16"], **quiet)
-    subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "space_phone.mjs"), plain, phone, str(coarse)], **quiet)
+    subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "space_phone.mjs"), plain, phone, str(coarse), *finer], check=True)
     os.remove(plain)
     for path in (target, phone):
         print(f"{os.path.basename(path):22} {os.path.getsize(path) / 1024:7.0f} KB")
@@ -267,7 +267,7 @@ def main():
         sheet = {"parts": report["parts"], "groups": {}}
         for name in report["groups"]:
             sheet["groups"][name] = light(os.path.join(out, f"{stop}-{name}.exr"), os.path.join(public, f"{name}.webp"), QUALITY.get(name, 70), SMALL.get(name, 0.5),
-                                          covered=COVERED if stop == "node" and name == "steel" else 0.0)
+                                          covered=COVERED if name == "steel" else 0.0)
         sheet["probe"] = light(os.path.join(out, f"{stop}-probe.exr"), os.path.join(public, "probe.webp"), 80, None, 99.95)
         if stop == "space":
             sheet.update(outside(os.path.join(out, "..", "..", "city"), public))
@@ -275,7 +275,8 @@ def main():
             # Out of focus behind the steel, so it stays small.
             sheet["view"] = picture(bokeh(shrink(read(os.path.join(out, f"{stop}-view.exr")), (WIDE, WIDE // 2)), BLUR), os.path.join(public, "view.webp"), 92)
         mesh(os.path.join(out, f"{stop}-raw.glb"), os.path.join(public, f"{stop}.glb"), {"floor", "steel", "glass", "bolts", "hero"},
-             0.015 if stop == "space" else 0.0005)
+             # The bolt stop takes over the round heads, whose outline must not have moved by then.
+             *((0.015, ("steel=0.001",)) if stop == "space" else (0.0005, ("bolts=0.0001", "hero=0.0001"))))
         with open(os.path.join(public, f"{stop}.json"), "w", encoding="utf8") as f:
             json.dump(sheet, f)
     if not what or "plate" in what:

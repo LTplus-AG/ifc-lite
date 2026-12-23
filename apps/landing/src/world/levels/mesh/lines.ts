@@ -72,7 +72,7 @@ ${SUNKEN}
 varying float vAcross, vHalf, vKind, vAlpha, vHeight;
 void main() {
   float cover = clamp(vHalf + 0.5 - abs(vAcross), 0.0, 1.0);
-  gl_FragColor = vec4(vKind > 1.5 ? red : ink, cover * vAlpha * (1.0 - sink * sunken(vHeight)));
+  gl_FragColor = vec4(vKind > 1.5 ? red : ink, cover * vAlpha * (1.0 - sunken(vHeight, sink)));
 }`;
 
 const DOT_VERTEX = /* glsl */ `
@@ -89,7 +89,7 @@ void main() {
   vec4 c = projectionMatrix * view;
   c.xy += vCorner * 2.0 / frame * c.w;
   gl_Position = view.z > -nearest ? vec4(0.0) : c;
-  vAlpha = awake(at) * near(at) * fade * (1.0 - sink * sunken(at.y));
+  vAlpha = awake(at) * near(at) * fade * (1.0 - sunken(at.y, sink));
 }`;
 
 const DOT_FRAGMENT = /* glsl */ `

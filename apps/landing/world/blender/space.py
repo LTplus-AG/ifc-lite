@@ -23,7 +23,7 @@ import space_bake as bake  # noqa: E402
 import space_scene  # noqa: E402
 
 # Atlas size in pixels and faces allowed per imported model.
-ATLAS = {"floor": (3584, 2002), "shell": (2048, 2048), "frames": (2048, 2048), "outside": (1536, 1536), "steel": (2048, 2048), "services": (1536, 1536), "props": (3072, 3072)}
+ATLAS = {"floor": (3584, 2002), "shell": (2048, 2048), "frames": (2048, 2048), "outside": (1536, 1536), "steel": (3072, 3072), "services": (1536, 1536), "props": (3072, 3072)}
 BUDGET = {"desk_lamp_arm_01": 2600, "potted_plant_02": 6000, "Coat": 3600, "CardModel": 7000, "modern_arm_chair_01": 3000, "Duct branch": 1100, "metal_stool_02": 2000,
           "stationery_supplies": 1000, "measuring_tape_01": 500}
 # Closed solids with sound normals: the page draws their front only, so from above one looks into the room.
@@ -119,7 +119,7 @@ def prepare(work, out, scene, cam, objects, scale):
                 p = obj.data.vertices[loop.vertex_index].co
                 layer.data[loop.index].uv = ((p.x - 3.25) / 8.95, (p.y + 5.0) / 5.0)
         else:
-            bake.unwrap(obj, eyes, px)
+            bake.unwrap(obj, eyes, px, power=1.35 if name == "steel" else 1.0)
         made.append(obj)
         report["groups"][name] = {"size": px, "faces": len(obj.data.polygons)}
     for obj in objects:

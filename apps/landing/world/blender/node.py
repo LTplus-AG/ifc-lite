@@ -11,7 +11,6 @@
 It stands in the finished room (space_scene.py), so its reflections and its background are real.
 """
 import json
-import math
 import os
 import sys
 
@@ -21,7 +20,6 @@ import bpy  # noqa: E402
 from mathutils import Vector  # noqa: E402
 
 import lib  # noqa: E402
-import node_materials  # noqa: E402
 import node_steel as steel  # noqa: E402
 import node_welds  # noqa: E402
 import space_bake as bake  # noqa: E402
@@ -30,7 +28,6 @@ import space_scene  # noqa: E402
 NODE = (9.6, -3.25, 9.35)
 REST = {"azimuth": -48, "elevation": 2, "distance": 0.9, "fov": 35}
 NEAR = 1.15
-WEB = -3.25 - 0.0145 / 2
 
 
 def camera():
@@ -41,38 +38,6 @@ def camera():
     cam.data.dof.focus_distance = (focus - cam.location).dot(view)
     cam.data.dof.aperture_fstop = 5.6
     return cam
-
-
-def marks():
-    """What the fitter and the inspector left: a tick, torque lines, the piece mark, the red seal on the hero bolt."""
-    white = node_materials.marker("MarkerWhite", (0.74, 0.73, 0.68))
-    red = node_materials.marker("TorqueSeal", (0.72, 0.012, 0.018), 1.0)
-    y0, z0 = steel.HERO
-    # Seen from the west, south (-y) is on the right.
-    tick = steel.bend([(-3.300, 9.346), (-3.309, 9.334), (-3.315, 9.329), (-3.327, 9.352), (-3.346, 9.379)])
-    made = [steel.stroke("Tick", white, tick, 0.0052)]
-    for i, (y, z) in enumerate([(y, z) for y in steel.BOLT_Y for z in steel.BOLT_Z]):
-        if (y, z) == steel.HERO:
-            continue
-        a = (0.4, -0.7, 1.9, 0.9, 2.6, -0.3, 0.2, 1.2)[i]
-        line = [(y + math.cos(a) * r, z + math.sin(a) * r) for r in (0.0195, 0.034)]
-        made.append(steel.stroke(f"Torque{i}", white, line, 0.0036, seed=i))
-    d = (0.5, 0.866)
-    made.append(steel.stroke("SealPlate", red, [(y0 + d[0] * 0.0186, z0 + d[1] * 0.0186), (y0 + d[0] * 0.031, z0 + d[1] * 0.031)], 0.005))
-    made.append(steel.stroke("SealWasher", red, [(y0 + d[0] * 0.0158, z0 + d[1] * 0.0158), (y0 + d[0] * 0.0184, z0 + d[1] * 0.0184)], 0.005, x=9.5262))
-    made.append(steel.stroke("SealHead", red, [(y0 + d[0] * 0.0035, z0 + d[1] * 0.0035), (y0 + d[0] * 0.0141, z0 + d[1] * 0.0141)], 0.005, x=9.51375))
-    # The piece mark: the assembly's own reference in the IFC file, by hand across the web.
-    glyphs = {"T": (0.74, [[(0, 1), (0.62, 0.97)], [(0.33, 0.98), (0.29, 0)]]),
-              "F": (0.80, [[(0, 1), (0.02, 0)], [(0, 0.98), (0.52, 1.03)], [(0.01, 0.52), (0.42, 0.56)]]),
-              "0": (0.62, [[(0.30, 1), (0.08, 0.78), (0, 0.45), (0.10, 0.08), (0.28, 0), (0.46, 0.20), (0.52, 0.58), (0.42, 0.90), (0.26, 1.01)]]),
-              "1": (0.30, [[(0, 0.74), (0.20, 1), (0.19, 0)]])}
-    at, high = 9.170, 0.056
-    for i, letter in enumerate("TF01"):
-        advance, lines = glyphs[letter]
-        drawn = [[(at + (u + 0.05 * w) * high, 9.428 + (w + 0.05 * i) * high) for u, w in points] for points in lines]
-        made.append(steel.stroke(f"Mark{i}", white, [steel.bend(line) if len(line) > 3 else line for line in drawn], 0.0056, seed=10 * i, web=WEB))
-        at += advance * high
-    return made
 
 
 def near_only(obj, radius=NEAR):
@@ -110,7 +75,7 @@ def prepare(work, out, cam, parts, scale):
         print(f"[node] {obj.name}: {before} -> {after}")
         if after:
             kept.append(obj)
-    # The numerals lie on the bolt heads, but do not cover them.
+    # A washer lies on the plate, but does not cover it.
     heads = [o for o in kept if o.name.startswith(("Bolts", "HeroBolt"))]
     kept = heads + bake.uncover([o for o in kept if o not in heads])
     for name, objects in parts.items():
@@ -135,7 +100,6 @@ def main():
         bake.light(work, "node", int(rest[0]) if rest else 512, [("view", None, (4096, 2048), 256, own), ("probe", (9.3, -3.62, 9.36), (1024, 512), 256, own)])
         return
     scene, objects = space_scene.build(work, detail=True)
-    seal = marks()
     cam = camera()
     scene.view_settings.exposure = 1.1
     scene.cycles.caustics_reflective = False
@@ -146,14 +110,14 @@ def main():
         lib.plate(os.path.join(out, "node-plate.png"), cam, 2560, 1440, int(rest[0]) if rest else 1024)
         # Where the steel is: space_pack.py puts the room behind it as far out of focus as the page does.
         for obj in bpy.data.objects:
-            obj.hide_render = obj.type == "MESH" and obj.get("group") != "steel" and obj not in seal
+            obj.hide_render = obj.type == "MESH" and obj.get("group") != "steel"
         scene.render.film_transparent, scene.render.image_settings.color_mode = True, "RGBA"
         lib.plate(os.path.join(out, "node-mask.png"), cam, 2560, 1440, 64)
     elif mode == "prepare":
         own = [o for o in objects if o.get("group") == "steel"]
-        hero = [o for o in own if o.name.startswith("HeroBolt")] + [o for o in seal if o.name.startswith("Seal")]
+        hero = [o for o in own if o.name.startswith("HeroBolt")]
         # Paint strokes go with the bolts: a small mesh keeps a third of a millimetre when its positions are rounded.
-        bolts = [o for o in own if o.name.startswith("Bolts")] + [o for o in seal if o not in hero]
+        bolts = [o for o in own if o.name.startswith(("Bolts", "Tick", "Torque", "Mark"))]
         rest_of = [o for o in own if o not in hero and o not in bolts]
         prepare(work, out, cam, {"steel": rest_of, "bolts": bolts, "hero": hero}, float(rest[0]) if rest else 1.0)
     else:

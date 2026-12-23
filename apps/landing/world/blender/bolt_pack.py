@@ -3,12 +3,15 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Turns the bolt's Blender output into the files the page loads.
 
-    uv run --with numpy --with scipy --with pillow --with OpenEXR python world/blender/bolt_pack.py WORK_DIR PUBLIC/world [maps,light,env,plate,upright,mesh,mesh-upright]
+    uv run --with numpy --with scipy --with pillow --with OpenEXR python world/blender/bolt_pack.py WORK_DIR PUBLIC/world [maps,light,env,shape,plate,upright,mesh,mesh-upright]
 """
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 
 import numpy as np
 from PIL import Image
@@ -97,6 +100,21 @@ def env():
         print(target, small.shape, "max", small.max().round(2))
 
 
+def shape():
+    """The steel round the head, from bolt-raw.glb. The phone's copy has a third of the triangles, where that moves nothing by more than a hair."""
+    tools = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "node_modules", ".bin", "gltf-transform")
+    with tempfile.TemporaryDirectory() as aside:
+        whole, less, packed = (os.path.join(aside, f"{name}.glb") for name in ("whole", "less", "packed"))
+        run = lambda *how: subprocess.run([tools, *how], check=True, stdout=subprocess.DEVNULL)  # noqa: E731
+        run("weld", os.path.join(WORK, "bolt-raw.glb"), whole)
+        run("simplify", whole, less, "--ratio", "0.33", "--error", "0.0002")
+        for source, target in ((whole, "bolt.glb"), (less, "bolt-s.glb")):
+            # 16 bits: the pattern of a texture in millimetres must not swim.
+            run("meshopt", source, packed, "--level", "high", "--quantize-position", "16", "--quantize-texcoord", "16")
+            swap(os.path.join(BOLT, target), lambda name: shutil.copyfile(packed, name))
+            print(f"{target} {os.path.getsize(os.path.join(BOLT, target)) / 1024:.0f} kB")
+
+
 def still(picture, path, small):
     """Packs a finished picture, 0 to 255 and not yet rounded. Fine noise keeps the soft greys free of bands."""
     noise = np.random.default_rng(1).random(picture.shape[:2])[..., None]
@@ -133,4 +151,4 @@ def mesh_upright():
 
 
 for job in JOBS:
-    {"maps": maps, "light": light, "env": env, "plate": plate, "upright": upright, "mesh": mesh, "mesh-upright": mesh_upright}[job]()
+    {"maps": maps, "light": light, "env": env, "shape": shape, "plate": plate, "upright": upright, "mesh": mesh, "mesh-upright": mesh_upright}[job]()

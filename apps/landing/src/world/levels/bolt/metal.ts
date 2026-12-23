@@ -18,6 +18,7 @@ import {
   RGBAFormat,
   ShaderChunk,
   Texture,
+  Vector3,
   Vector4,
   type WebGLRenderer,
   type WebGLRenderTarget,
@@ -25,7 +26,7 @@ import {
 import type { LevelContext } from '../../contract.js';
 import type { Mood } from './mood.js';
 import { studioPixel } from './studio.js';
-import { SURFACE_ENVIRONMENT, SURFACE_NORMAL, SURFACE_PARS, SURFACE_VERTEX, SURFACE_VERTEX_PARS } from './surface.js';
+import { SURFACE_ENVIRONMENT, SURFACE_LIGHT, SURFACE_NORMAL, SURFACE_PARS, SURFACE_VERTEX, SURFACE_VERTEX_PARS } from './surface.js';
 
 /** Equirectangular sizes: the room comes as a file (env.bin), the studio is drawn here. */
 const ROOM_WIDTH = 128;
@@ -40,7 +41,7 @@ export function glint(): DirectionalLight {
   return light;
 }
 
-export type Kind = 'head' | 'marks' | 'washer' | 'zinc' | 'paint';
+export type Kind = 'head' | 'marks' | 'washer' | 'zinc' | 'paint' | 'chalk';
 
 /** World axes of the bolt's own frame, Y up: X is the hexagon corner the camera falls to, Z points out of the plate. */
 export const BOLT_FRAME = new Matrix4().set(
@@ -68,8 +69,20 @@ function prefilter(renderer: WebGLRenderer, source: DataTexture): WebGLRenderTar
   return target;
 }
 
+type Rgb = readonly [number, number, number];
+/** The share of red, green and blue that is left, another share for the top of a head, and what is added in light and shade alike. */
+export interface Early { tint: Rgb; top?: Rgb; lift?: Rgb }
+
+export interface Making {
+  light?: { map: Texture; scale: number };
+  /** While the connection stop gives way, so both show one colour. */
+  early?: Early;
+  /** A bolt beside the hero: centimetres above it, and its turn in radians. */
+  beside?: { up: number; turn: number };
+}
+
 export interface Steel {
-  make(kind: Kind, light?: { map: Texture; scale: number }): MeshStandardMaterial;
+  make(kind: Kind, how?: Making): MeshStandardMaterial;
   set(mood: Mood): void;
   dispose(): void;
 }
@@ -137,19 +150,21 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
     sunlight: { value: new Color() },
   };
   const made: MeshStandardMaterial[] = [];
+  const tints: Array<{ now: Color; early: Color; late: Color }> = [];
 
-  const make: Steel['make'] = (kind, light) => {
+  const make: Steel['make'] = (kind, { light, early, beside } = {}) => {
     const onHead = kind === 'head' || kind === 'marks';
     const material = new MeshStandardMaterial();
     material.name = `bolt ${kind}`;
     material.envMap = roomTarget.texture;
     material.metalness = 1;
     const defines: Record<string, unknown> = { ...material.defines };
-    if (kind === 'paint') defines.PAINT = '';
+    if (kind === 'paint' || kind === 'chalk') defines[kind.toUpperCase()] = '';
     else defines.ZINC = '';
     if (onHead) defines.HEAD = defines.NEAR_PLATE = '';
     else defines.HAS_MM = '';
     if (kind === 'washer') defines.BY_HEAD = '';
+    if (beside) defines.OTHER = '';
     material.defines = defines;
     if (light) {
       light.map.channel = 1;
@@ -157,8 +172,14 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
       // The bake is reflected light for a white surface; three wants irradiance, pi times that.
       material.lightMapIntensity = light.scale * Math.PI;
     }
+    const own = { tint: { value: new Color(1, 1, 1) }, tintTop: { value: new Color(1, 1, 1) }, lift: { value: new Color(0, 0, 0) }, other: { value: beside ? new Vector3(beside.up, Math.cos(beside.turn), Math.sin(beside.turn)) : null } };
+    if (early) {
+      tints.push({ now: own.tint.value, early: new Color(...early.tint), late: new Color(1, 1, 1) });
+      tints.push({ now: own.tintTop.value, early: new Color(...(early.top ?? early.tint)), late: new Color(1, 1, 1) });
+      tints.push({ now: own.lift.value, early: new Color(...(early.lift ?? [0, 0, 0])), late: new Color(0, 0, 0) });
+    }
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, shared);
+      Object.assign(shader.uniforms, shared, { tint: own.tint, tintTop: own.tintTop, lift: own.lift }, beside ? { other: own.other } : {});
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${SURFACE_VERTEX_PARS}`)
         .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n${SURFACE_VERTEX}`);
@@ -170,9 +191,9 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
           'getDirectionalLightInfo( directionalLight, directLight );',
           'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= lightBand();',
         ))
-        .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight, vec3(0.00244), max(gone, sink * sunken((vPlace.y - 1.066359) * 10.0)));\n#include <opaque_fragment>');
+        .replace('#include <opaque_fragment>', `${SURFACE_LIGHT}\n#include <opaque_fragment>`);
     };
-    material.customProgramCacheKey = () => `bolt-${kind}`;
+    material.customProgramCacheKey = () => `bolt-${kind}${beside ? '-beside' : ''}`;
     made.push(material);
     return material;
   };
@@ -189,6 +210,7 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
       shared.open.value = mood.open;
       shared.sink.value = mood.sink;
       shared.sunlight.value.copy(SUN_COLOUR).multiplyScalar(mood.sun);
+      for (const { now, early, late } of tints) now.lerpColors(late, early, mood.early);
     },
     dispose() {
       for (const material of made) material.dispose();

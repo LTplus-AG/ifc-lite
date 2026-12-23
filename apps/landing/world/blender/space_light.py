@@ -28,19 +28,18 @@ def sun(energy=4.2):
     return obj
 
 
-def glint(close=False, center=(9.62, -3.30, 9.36), radius=0.75):
+def glint(center=(9.62, -3.30, 9.36), radius=0.75):
     """The sun again, thrown up by the lake: the only sunlight that can reach the connection, which sits high in the
-    shadow of the slab. A soft-edged patch with the net of bright lines that small waves draw. `close` is the light of
-    the connection's own picture: the height, colour and strength bolt.py uses, and calmer water, so stop 6 takes over
-    a surface lit the same way."""
-    energy, rise, bright, dim = (78.0, 0.12, 1.30, 0.80) if close else (75.0, 0.30, 1.75, 0.42)
+    shadow of the slab. A soft-edged patch with the net of bright lines that small waves draw. Height, colour and
+    strength are those of bolt.py, so stops 4, 5 and 6 hand over a surface lit the same way."""
+    energy, rise, bright, dim = 78.0, 0.12, 1.30, 0.80
     data = bpy.data.lights.new("Glint", "SPOT")
     direction = Vector((0.366, 0.785, rise)).normalized()
     distance = 14.0
     data.spot_size = 2 * math.atan(radius / distance)
     data.spot_blend = 0.55
     data.shadow_soft_size = 0.02
-    data.color = (1.0, 0.86, 0.68) if close else (1.0, 0.90, 0.77)
+    data.color = (1.0, 0.86, 0.68)
     data.energy = energy * distance * distance
     data.use_nodes = True
     tree = data.node_tree
@@ -84,12 +83,12 @@ def bounce(energy=4.5):
     return obj
 
 
-def refresh(work, close=False):
+def refresh(work):
     """Puts today's lights into a stored scene, so light can change without unwrapping anything again."""
     for obj in [o for o in bpy.data.objects if o.type == "LIGHT"]:
         bpy.data.objects.remove(obj)
     sun()
-    glint(close)
+    glint()
     bounce()
     print("[light] sky:", sky(work))
 

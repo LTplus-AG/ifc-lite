@@ -94,6 +94,20 @@ def _line(p0, p1, normal, leg, step):
     return [(p0.lerp(p1, i / count), normal, leg) for i in range(count + 1)]
 
 
+def _ring(side, step):
+    """The weld round one half of the beam: under the upper flange, down the web, along the lower one."""
+    b, x = BEAM, PLATE["x0"]
+    half = _around(b["y"] + side * (b["b"] / 2 - 0.002), b["y"] + side * b["tw"] / 2, b["z"] - b["h"] / 2 + b["tf"], b["z"] + b["h"] / 2 - b["tf"], b["r"], step)
+    return [((x, u, v), (0, *n), leg) for (u, v), n, leg in half]
+
+
+def beside_hero(material, step=0.0007, points=10):
+    """The one weld the bolt stop shows, on the hero's side of the web. The same bead as in `welds`."""
+    part = Part("Weld", material)
+    mark = part.bm.faces.layers.int.new(STRIP)
+    return _close(part, [_bead(part, mark, _ring(-1, step), (-1, 0, 0), 3, points)])
+
+
 def welds(material, step=0.0007, points=10):
     """Beam to end plate and stiffeners to column, only where a camera in the room can see them."""
     b, c, x = BEAM, COLUMN, PLATE["x0"]
@@ -104,17 +118,21 @@ def welds(material, step=0.0007, points=10):
     for z, normal in ((top, (0, 0, 1)), (bottom, (0, 0, -1))):
         beads.append((_line((x, b["y"] + half, z), (x, b["y"] - half, z), normal, FLANGE, step), west, points))
     for side in (-1, 1):
-        ring = _around(b["y"] + side * half, b["y"] + side * b["tw"] / 2, bottom + b["tf"], top - b["tf"], b["r"], step)
-        beads.append(([((x, u, v), (0, *n), leg) for (u, v), n, leg in ring], west, points))
+        beads.append((_ring(side, step), west, points))
     # The stiffeners stand further back, so a coarser bead does.
     inner, coarse = c["h"] / 2 - c["tf"], step * 1.5
     ring = _around(c["y"] - c["b"] / 2 + 0.014, c["y"] - c["tw"] / 2, c["x"] - inner, c["x"] + inner, c["r"], coarse, WEB)
     for z in (bottom + b["tf"] / 2, top - b["tf"] / 2):
         for up in (1, -1):
             beads.append(([((v, u, z + up * 0.010), (n[1], n[0], 0), leg) for (u, v), n, leg in ring], (0, 0, up), max(3, points * 2 // 3)))
+    return _close(part, [_bead(part, mark, path, away, seed + 1, across) for seed, (path, away, across) in enumerate(beads)])
+
+
+def _close(part, beads):
+    """Ends the object with every bead facing out of the steel. `beads` holds what `_bead` gave back."""
     out, ends = [], [0]
-    for seed, (path, away, across) in enumerate(beads):
-        out += _bead(part, mark, path, away, seed + 1, across)
+    for ways in beads:
+        out += ways
         ends.append(len(out))
     obj = part.done(None)
     # A bead has no floor, so Blender guesses which side is out; the page draws only that one.

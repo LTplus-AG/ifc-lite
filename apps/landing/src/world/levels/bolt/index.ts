@@ -6,18 +6,28 @@
 import { Box3, Color, Group, Matrix4, Mesh, Object3D, PCFShadowMap, Vector3 } from 'three';
 import type { IfcFact, LoadLevel } from '../../contract.js';
 import { type Facts, headGeometry, loadFacts, loadHead } from './head.js';
-import { BOLT_FRAME, glint, type Kind, loadSteel } from './metal.js';
+import { BOLT_FRAME, type Early, glint, type Kind, loadSteel, type Making } from './metal.js';
 import { moodAt } from './mood.js';
 
+/** The zinc in the connection stop's colours: measured in both stops at the same pixels, halfway from one to the other. */
+const ZINC: Early = { tint: [0.52, 0.57, 0.58], top: [1.4, 1.46, 1.39] };
+const WASHER: Early = { tint: [0.55, 0.6, 0.6] };
 /** Parts of bolt.glb: material, and the baked light each one has. */
-const PARTS: Record<string, { kind: Kind; light?: string }> = {
-  marks: { kind: 'marks' },
-  washer: { kind: 'washer', light: 'washer' },
-  plate: { kind: 'paint', light: 'plate' },
-  web: { kind: 'paint', light: 'web' },
-  weld: { kind: 'paint', light: 'weld' },
+const PARTS: Record<string, Omit<Making, 'light'> & { kind: Kind; light?: string }> = {
+  marks: { kind: 'marks', early: ZINC },
+  washer: { kind: 'washer', light: 'washer', early: WASHER },
+  'washer-0': { kind: 'zinc', early: WASHER },
+  'washer-1': { kind: 'zinc', early: WASHER },
+  plate: { kind: 'paint', light: 'plate', early: { tint: [0.674, 0.71, 0.712], lift: [0.0183, 0.0169, 0.0126] } },
+  web: { kind: 'paint', light: 'web', early: { tint: [0.7, 0.755, 0.77] } },
+  weld: { kind: 'paint', light: 'weld', early: { tint: [0.76, 0.81, 0.8] } },
   top: { kind: 'paint', light: 'top' },
-  column: { kind: 'paint' },
+  column: { kind: 'paint', early: { tint: [0.78, 0.83, 0.825] } },
+  // The fitter's strokes lie on the plate, in the plate's light.
+  chalk: { kind: 'chalk', light: 'plate', early: { tint: [0.76, 0.817, 0.82] } },
+  // The bolts above and below, turned as in NEIGHBOURS in world/blender/bolt_scene.py.
+  'head-0': { kind: 'head', early: ZINC, beside: { up: 10, turn: 0.24 } },
+  'head-1': { kind: 'head', early: ZINC, beside: { up: -14, turn: -0.33 } },
 };
 /** anchors.json `bolt` in this level; journey.ts puts the origin the same distance beside it. */
 const ANCHOR: [number, number, number] = [-0.29568, 0, -0.35238];
@@ -37,7 +47,7 @@ export const load: LoadLevel = async (context) => {
   const hero = new Set<Object3D>();
   const washers = new Set<Object3D>();
 
-  const head = new Mesh(headGeometry(file), steel.make('head'));
+  const head = new Mesh(headGeometry(file), steel.make('head', { early: ZINC }));
   head.applyMatrix4(new Matrix4().copy(BOLT_FRAME).scale(head.scale.clone().setScalar(0.1)));
   head.castShadow = head.receiveShadow = true;
   hero.add(head);
@@ -48,7 +58,7 @@ export const load: LoadLevel = async (context) => {
   await Promise.all(found.map(async (mesh) => {
     const part = PARTS[mesh.name] ?? { kind: 'zinc' as const };
     const map = part.light ? await context.texture(`bolt/${part.light}-lm.avif`, 'light') : undefined;
-    mesh.material = steel.make(part.kind, map && part.light ? { map, scale: scales[part.light] } : undefined);
+    mesh.material = steel.make(part.kind, { ...part, light: map && part.light ? { map, scale: scales[part.light] } : undefined });
     mesh.receiveShadow = true;
     mesh.castShadow = CASTS.has(mesh.name);
     if (mesh.name === 'marks') hero.add(mesh);

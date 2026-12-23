@@ -23,6 +23,10 @@ from mathutils import Vector  # noqa: E402
 import bolt_materials as mats  # noqa: E402
 import bolt_scene as parts  # noqa: E402
 import lib  # noqa: E402
+import node_marks  # noqa: E402
+import node_materials  # noqa: E402
+import node_welds  # noqa: E402
+from space_kit import TILE  # noqa: E402
 
 PUBLIC = os.path.join(HERE, "..", "..", "public", "world")
 argv = lib.args()
@@ -130,6 +134,42 @@ def room():
     panorama(work("room.exr"), ORIGIN + Vector((-0.03, -0.03, 0.02)), 1024, int(OPT.get("room_samples", 2048)))
 
 
+def in_metres(g):
+    """The shaded point in the building's metres, so a marker stroke has its streaks where the connection stop has them."""
+    node = g.tree.nodes.new("ShaderNodeVectorMath")
+    node.operation = "MULTIPLY_ADD"
+    g.tree.links.new(g.position, node.inputs[0])
+    node.inputs[1].default_value, node.inputs[2].default_value = (0.01, 0.01, 0.01), parts.HOME
+    return node.outputs[0]
+
+
+def chalk():
+    """The fitter's strokes on the plate, one object. Their first UVs run in mm along y and z, like the plate's."""
+    strokes = node_marks.on_plate(node_materials.marker("MarkerWhite", node_marks.WHITE, place=in_metres), 0.0003)
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in strokes:
+        parts.about_bolt(obj).select_set(True)
+    bpy.context.view_layer.objects.active = strokes[0]
+    bpy.ops.object.join()
+    data = strokes[0].data
+    for v in data.vertices:
+        # Paint, not a strip of card: from this close the gap the other stop leaves under it would throw a shadow.
+        v.co.x = parts.PLATE - 0.012
+    for loop, uv in zip(data.loops, data.uv_layers[0].data):
+        co = data.vertices[loop.vertex_index].co
+        uv.uv = (co.y * 10, co.z * 10)
+    lightmap_layer(strokes[0], "plate")
+    return strokes[0]
+
+
+def weld(material):
+    """The connection stop's own bead, with its first UVs in mm."""
+    obj = parts.about_bolt(node_welds.beside_hero(material))
+    for uv in obj.data.uv_layers[0].data:
+        uv.uv = uv.uv * TILE["steel"] * 1000
+    return obj
+
+
 def build():
     """The connection at the bolt, in centimetres, lit by the room picture and the sun."""
     scene = lib.reset(int(OPT.get("samples", 256)))
@@ -158,11 +198,11 @@ def build():
     made["web"] = parts.box("Web", (-120, 6.275, -29.2), (parts.PLATE, 7.725, 15.2), paint)
     made["top"] = parts.box("Top flange", (-120, -8, 15.2), (parts.PLATE, 22, 18.0), paint, 0.1)
     made["bottom"] = parts.box("Bottom flange", (-120, -8, -32), (parts.PLATE, 22, -29.2), paint, 0.1)
-    made["weld"] = parts.weld("Weld", bead, (parts.PLATE, 6.275, -29.2), (0, 0, 1), ((-1, 0, 0), (0, -1, 0)), length=44.4)
-    made["weld top"] = parts.weld("Weld top", bead, (parts.PLATE, -8, 15.2), (0, 1, 0), ((-1, 0, 0), (0, 0, -1)), leg=1.1, length=14.2, seed=2)
-    for i, (z, turn) in enumerate(((10.0, 0.4), (-14.0, 0.9), (-24.0, 0.2))):
-        made[f"head {i}"] = parts.smooth_head(f"Neighbour {i}", metal, (0, z), turn, 96)
-        made[f"washer {i}"] = parts.washer(f"Neighbour washer {i}", flat, (0, z), 96)
+    made["weld"], made["chalk"] = weld(bead), chalk()
+    # Those behind the web do not show from here.
+    for i, (at, turn) in enumerate(n for n in parts.NEIGHBOURS if n[0][0] == 0):
+        made[f"head {i}"] = parts.smooth_head(f"Neighbour {i}", metal, at, turn, 96, cap=marked)
+        made[f"washer {i}"] = parts.washer(f"Neighbour washer {i}", flat, at, 96)
     parts.posts(paint, TO_GLINT)
     return scene, made
 
@@ -209,10 +249,17 @@ def bake(made):
 
 def lightmap_layer(obj, key):
     """Plate, web and flange get their visible face laid flat and enlarged round the bolt; the rest unwraps itself."""
+    data = obj.data
+    if key == "weld":
+        # One strip, along the bead and across it.
+        drawn, strip = data.uv_layers[0].data, data.uv_layers.new(name="Lightmap").data
+        lo, hi = ([side(uv.uv[k] for uv in drawn) for k in (0, 1)] for side in (min, max))
+        for uv, at in zip(strip, drawn):
+            uv.uv = [0.01 + 0.98 * (at.uv[k] - lo[k]) / (hi[k] - lo[k]) for k in (0, 1)]
+        return
     if key not in ("plate", "web", "top"):
         lib.lightmap_uv(obj, 0.01)
         return
-    data = obj.data
     layer = data.uv_layers.new(name="Lightmap")
     axes = {"plate": (1, 2), "web": (0, 2), "top": (0, 1)}[key]
     lo, hi = {"plate": ((-9, -9), (7, 9)), "web": ((-22, -10), (2.2, 10)), "top": ((-30, -8), (2, 6.3))}[key]
@@ -245,7 +292,7 @@ def main():
     if "bake" in STAGES:
         bake(made)
     if "glb" in STAGES:
-        keep = ("marks", "washer", "plate", "column", "web", "top", "weld", "head 0", "washer 0", "head 1", "washer 1")
+        keep = ("marks", "washer", "plate", "column", "web", "top", "weld", "chalk", "head 0", "washer 0", "head 1", "washer 1")
         bpy.ops.object.select_all(action="DESELECT")
         for key in keep:
             made[key].name = key.replace(" ", "-")

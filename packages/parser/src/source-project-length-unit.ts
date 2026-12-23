@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
+import { SURVEY_LENGTH_UNITS, foldUnitLabel } from './survey-length-units.js';
 import { SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
 
 /** Split a map-unit label into upper-cased alphanumeric tokens. */
@@ -49,8 +50,8 @@ function isUsSurveyFootTokens(tokens: string[]): boolean {
  * Exact-match table from a folded label to the canonical unit name the rest of
  * this module compares against. DERIVED rather than hand-written: the two base
  * spellings crossed with {@link SI_PREFIXES} — the same list {@link siPrefixOf}
- * reads, so the two cannot drift — plus the foot spellings this exporter can
- * write as an `IfcConversionBasedUnit`.
+ * reads, so the two cannot drift — plus the foot spellings, the inch, yard and
+ * mile, and the EPSG survey units.
  *
  * A `Map` rather than an object literal so a label like `CONSTRUCTOR` cannot
  * resolve through `Object.prototype`.
@@ -62,6 +63,7 @@ const MAP_UNIT_CANONICAL_NAME: Map<string, string> = (() => {
     for (const prefix of Object.keys(SI_PREFIX_MULTIPLIERS)) table.set(`${prefix}${spelling}`, `${prefix}METRE`);
   }
   for (const foot of ['FOOT', 'FEET']) table.set(foot, 'FOOT');
+  for (const name of ['INCH', 'YARD', 'MILE', ...SURVEY_LENGTH_UNITS.map(([unit]) => unit)]) table.set(foldUnitLabel(name), name);
   // The US survey foot is a different ratio from the international foot
   // (1200/3937 vs 0.3048) and is spelled several ways in the wild. These are
   // the accepted glued spellings, matched exactly rather than sniffed for; the
@@ -84,7 +86,8 @@ const MAP_UNIT_CANONICAL_NAME: Map<string, string> = (() => {
  * What the normalisation accepts:
  * - any case and any separators: `metres`, `Meters`, `MILLI-METRE`;
  * - `METRE` and `METER`, each carrying any `IfcSIPrefix` member;
- * - `FOOT` and `FEET`;
+ * - `FOOT` and `FEET`, `INCH`, `YARD`, `MILE`;
+ * - the EPSG survey units by their full name (`Clarke's link`);
  * - one English plural suffix, stripped once and re-matched exactly;
  * - the US survey foot, glued or separated in any word order.
  *
@@ -98,11 +101,10 @@ const MAP_UNIT_CANONICAL_NAME: Map<string, string> = (() => {
  *   energy), `FOOTPRINT`, and by `SQUARE FOOT` and `CUBIC FEET` — an area and
  *   a volume written as a LENGTH unit, which is a wrong DIMENSION rather than
  *   a wrong magnitude, and no scale factor can be right for it;
- * - a survey foot with no nationality: `SURVEY FOOT`, `CLARKE'S FOOT`,
- *   `INDIAN FOOT`, `SEARS FOOT`, `BRITISH FOOT (1936)` are five different
- *   ratios, and `includes('FOOT')` gave every one of them the international
- *   0.3048;
- * - `INCH`, `YARD`, `MILE` and anything else this exporter cannot express.
+ * - a survey foot that is not one of those: `SURVEY FOOT`, `INDIAN FOOT`,
+ *   `SEARS FOOT`, `BRITISH FOOT (1936)` have their own ratios, and
+ *   `includes('FOOT')` gave every one of them the international 0.3048;
+ * - anything else this exporter cannot express.
  *
  * Normalising a recognisable spelling onto a table entry is NOT that
  * approximation: the answer is still one exact table hit, so `MILLIMETERS`
@@ -111,9 +113,8 @@ const MAP_UNIT_CANONICAL_NAME: Map<string, string> = (() => {
  * Sibling of `inferMapUnitScaleFromLabel` in
  * packages/parser/src/map-unit-label.ts and `infer_map_unit_scale` in
  * rust/core/src/unit_labels.rs, which apply these same rules on the reading
- * side. This exporter's accepted set is the smaller one — it writes only what
- * it can express as an `IfcNamedUnit` — but no spelling may be accepted here
- * that those refuse, or refused here that those accept as a length.
+ * side: no spelling may be accepted here that those refuse, or refused here
+ * that those accept as a length.
  */
 export function normalizeMapUnitName(unitName: string): string {
   const normalized = unitName.trim().toUpperCase().replace(/\s+/g, ' ');

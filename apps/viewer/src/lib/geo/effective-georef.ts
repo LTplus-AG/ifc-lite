@@ -5,6 +5,7 @@
 import {
   extractGeoreferencingOnDemand,
   extractLengthUnitScale,
+  normalizeMapUnitName,
   type GeoreferenceInfo,
   type IfcDataStore,
   type MapConversion,
@@ -267,12 +268,12 @@ export function getEffectiveGeoreference(
   };
 }
 
-/** Display suffix for the map unit declared by an IfcProjectedCRS. */
-export function mapUnitDisplaySuffix(unit: string | undefined): 'm' | 'mm' | 'ftUS' | 'ft' {
-  const mapUnit = unit?.toUpperCase();
-  if (!mapUnit) return 'm';
-  if (/^MILLI(?:METRE|METER)S?$/.test(mapUnit)) return 'mm';
-  if (mapUnit.includes('US') && mapUnit.includes('FOOT')) return 'ftUS';
-  if (mapUnit.includes('FOOT') || mapUnit.includes('FEET')) return 'ft';
-  return 'm';
+const UNIT_SUFFIX: Record<string, string> = {
+  METRE: 'm', MILLIMETRE: 'mm', CENTIMETRE: 'cm', KILOMETRE: 'km', INCH: 'in', FOOT: 'ft', YARD: 'yd', MILE: 'mi', 'US SURVEY FOOT': 'ftUS',
+};
+
+/** Display suffix for the map unit declared by an IfcProjectedCRS; a unit without a common abbreviation shows by name. */
+export function mapUnitDisplaySuffix(unit: string | undefined): string {
+  if (!unit) return 'm';
+  return UNIT_SUFFIX[normalizeMapUnitName(unit)] ?? unit;
 }

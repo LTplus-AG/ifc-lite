@@ -35,7 +35,7 @@ pub(crate) const IFC2X3_REFUSAL: &str = "Georeferencing creation and editing req
 
 fn unit_warning(name: &str) -> String {
     format!(
-        "Cannot express map unit {} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.",
+        "Cannot express map unit {} as an IfcNamedUnit: only metres (with any SI prefix), INCH, FOOT, YARD, MILE, US SURVEY FOOT and the survey units EPSG names (such as CLARKE'S LINK) are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.",
         Value::String(name.to_string())
     )
 }
@@ -73,13 +73,13 @@ fn map_unit(pass: &mut Pass<'_, '_>, name: &str) -> Result<Option<u32>, Unwritab
         pass.georef_lines.push((id, format!("#{id}=IFCSIUNIT(*,.LENGTHUNIT.,{token},.METRE.);")));
         return Ok(Some(id));
     }
-    if normalized == "FOOT" || normalized == "US SURVEY FOOT" {
+    // Any other unit the readers know, by its own name and exact ratio (#14603).
+    if let Some(factor) = ifc_lite_core::infer_map_unit_scale(&normalized) {
         let (dim, si, measure, unit) = (pass.allocate()?, pass.allocate()?, pass.allocate()?, pass.allocate()?);
-        let factor = if normalized == "US SURVEY FOOT" { ifc_lite_core::US_SURVEY_FOOT_M } else { 0.3048 };
         pass.georef_lines.push((dim, format!("#{dim}=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);")));
         pass.georef_lines.push((si, format!("#{si}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);")));
         pass.georef_lines.push((measure, format!("#{measure}=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE({}),#{si});", to_step_real(factor)?)));
-        pass.georef_lines.push((unit, format!("#{unit}=IFCCONVERSIONBASEDUNIT(#{dim},.LENGTHUNIT.,'{normalized}',#{measure});")));
+        pass.georef_lines.push((unit, format!("#{unit}=IFCCONVERSIONBASEDUNIT(#{dim},.LENGTHUNIT.,{},#{measure});", quoted(&normalized))));
         return Ok(Some(unit));
     }
     Ok(None)

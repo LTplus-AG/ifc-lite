@@ -38,8 +38,9 @@ fn canonical(key: &str) -> Option<String> {
     }
     match key {
         "FOOT" | "FEET" => Some("FOOT".to_string()),
+        "INCH" | "YARD" | "MILE" => Some(key.to_string()),
         _ if ifc_lite_core::is_us_survey_foot_key(key) => Some("US SURVEY FOOT".to_string()),
-        _ => None,
+        _ => ifc_lite_core::survey_length_unit(key).map(|(name, _)| name.to_string()),
     }
 }
 

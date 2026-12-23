@@ -237,6 +237,8 @@ fn emit<W: Write>(
     let collected = collect(&mut pass, &mut base).map_err(unwritable)?;
     if let Some(georef) = &log.georef_mutations {
         super::georef::apply(&mut pass, georef, &declared_schema(content, converting, &target)).map_err(unwritable)?;
+        let regenerated: Vec<String> = collected.new_psets.iter().flat_map(|(_, sets, _)| sets).map(|set| set.name.clone()).collect();
+        super::georef_sets::update(&mut pass, georef, &regenerated).map_err(unwritable)?;
     }
     retain_shared_atoms(&mut pass);
     if converting { pass.left_out = super::boundaries_left_out(&pass, &src, &collected, &source_label, &target); }

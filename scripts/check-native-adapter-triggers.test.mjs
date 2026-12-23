@@ -742,6 +742,17 @@ test('a WASM handover that names its bundles instead of taking every one is repo
   assert.ok(audit(root).some((f) => f.includes('na-wasm must hand over every bundle build-wasm.sh writes')));
 });
 
+test('every job that takes the engine from na-wasm also takes the tiles3d context WASM', (context) => {
+  const unsent = copyTree(context);
+  inJob(unsent, 'na-wasm', 'name: na-split-context-wasm', 'name: na-split-other');
+  assert.ok(audit(unsent).some((f) => f.includes('na-wasm must hand over the tiles3d context WASM')));
+  for (const id of ['na-viewer', 'na-cli-parity']) {
+    const root = copyTree(context);
+    inJob(root, id, 'name: na-split-context-wasm', 'name: na-split-other');
+    assert.ok(audit(root).some((f) => f.includes(`split job ${id} takes na-wasm's engine`)), id);
+  }
+});
+
 test('browser-corpus still receives the engine and the CLI dist it downloads', (context) => {
   const root = copyTree(context);
   inJob(root, 'na-viewer', '          name: cli-dist\n', '          name: na-split-cli-dist\n');

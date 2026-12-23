@@ -173,4 +173,9 @@ test('in CI a build with the engine but no context WASM fails; other builds with
   assert.equal(failed.status, 1);
   assert.match(failed.stderr, /dist has no context metadata WASM/);
   assert.equal(build({ CI: '' }).status, 0, 'a local checkout without wasm-pack still builds');
+  // geometry-platform.yml: another job built the engine and hands both files over.
+  write(root, `${SRC}/${BINARY}`, CONTEXT);
+  const handedOver = build();
+  assert.equal(handedOver.status, 0, handedOver.stderr);
+  assert.deepEqual(readFileSync(join(root, DIST_BINARY)), CONTEXT);
 });

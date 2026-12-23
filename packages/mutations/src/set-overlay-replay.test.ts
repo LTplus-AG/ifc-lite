@@ -65,6 +65,51 @@ describe('replaying a whole-set record (#14584)', () => {
     expect(ordinary(target)).toEqual([{ Keep: 'base', Own: 'mine' }]);
   });
 
+  describe.each(['property', 'quantity'] as const)('of a %s set, applied to a target with other values', kind => {
+    const write = (view: MutablePropertyView, name: string, value: number) => kind === 'property'
+      ? view.setProperty(1, 'P', name, value, PropertyValueType.Real) : view.setQuantity(1, 'P', name, value, QuantityType.Count);
+    const create = (view: MutablePropertyView, members: Record<string, number>) => kind === 'property'
+      ? view.createPropertySet(1, 'P', Object.entries(members).map(([name, value]) => ({ name, value, type: PropertyValueType.Real })))
+      : view.createQuantitySet(1, 'P', Object.entries(members).map(([name, value]) => ({ name, value, quantityType: QuantityType.Count })));
+    const edits = (view: MutablePropertyView) => Object.fromEntries(['A', 'B'].map(name => [name,
+      (kind === 'property' ? view.getPropertyMutation(1, 'P', name) : view.getQuantityMutation(1, 'P', name))?.value]));
+    /** The session's edits after its first one, applied where that one has another value. */
+    function later(members: Record<string, number>) {
+      const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+      write(session, 'A', 1);
+      const cursor = session.getMutationCount();
+      create(session, members);
+      write(target, 'A', 9);
+      target.applyMutations(session.getMutations(cursor));
+      return target;
+    }
+
+    it('keeps a member the recorded edit left alone, also through undo and redo', () => {
+      const target = later({ B: 2 });
+      expect(edits(target)).toEqual({ A: 9, B: 2 });
+      const { before, after } = target.getMutations().at(-1)!.setOverlay!;
+      target.restoreSetOverlay(before);
+      expect(edits(target)).toEqual({ A: 9, B: undefined });
+      target.restoreSetOverlay(after);
+      expect(edits(target)).toEqual({ A: 9, B: 2 });
+    });
+
+    it('still writes a member that the recorded edit set to the value it had', () => {
+      expect(edits(later({ A: 1, B: 2 }))).toEqual({ A: 1, B: 2 });
+    });
+  });
+
+  it('does not hide the set of a target when the recorded edit found it deleted', () => {
+    const session = open(false);
+    session.deletePropertySet(1, SET);
+    const cursor = session.getMutationCount();
+    session.createPropertySet(1, SET, [{ name: 'New', value: 'n' }]);
+    const target = open(false);
+    target.applyMutations(session.getMutations(cursor));
+    expect(session.isPropertySetDeleted(1, SET)).toBe(true);
+    expect(target.isPropertySetDeleted(1, SET)).toBe(false);
+  });
+
   it('does not bring back a detach that was undone', () => {
     const session = open(false);
     const { before } = session.deletePropertySet(1, SET, { globalId: 'g2' }).setOverlay!;
@@ -190,14 +235,14 @@ describe('a set whose name starts another set name (#14584)', () => {
 
 describe('malformed rows in the recorded state of a set (#14584)', () => {
   /** Replay one record whose own `newValue` is fine, with the given state after it. */
-  function load(type: 'CREATE_PROPERTY_SET' | 'CREATE_QUANTITY', newValue: unknown, created: object | null, entries: unknown[]) {
+  function load(type: 'CREATE_PROPERTY_SET' | 'CREATE_QUANTITY', newValue: unknown, created: object | null, entries: unknown[], earlier: unknown[] = []) {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const side = { kind: type === 'CREATE_QUANTITY' ? 'quantity' : 'property', entityId: 7, setName: 'Set', masked: false };
     const view = new MutablePropertyView(null, 'm');
     try {
       view.importMutations(JSON.stringify({ mutations: [{
         id: 'm1', type, timestamp: 1, modelId: 'm', entityId: 7, psetName: 'Set', newValue,
-        setOverlay: { before: { ...side, created: null, entries: [] }, after: { ...side, created, entries } },
+        setOverlay: { before: { ...side, created: null, entries: earlier }, after: { ...side, created, entries } },
       }] }));
       return { view, warnings: warn.mock.calls.map(([text]) => String(text)) };
     } finally { warn.mockRestore(); }
@@ -234,6 +279,13 @@ describe('malformed rows in the recorded state of a set (#14584)', () => {
     expect(view.getQuantityMutation(7, 'Set', 'Good')).toEqual(area);
     expect(warnings).toContain('[applyMutations] Skipped 1 malformed row(s) of created set "Set"');
     expect(warnings).toContain('[applyMutations] Skipped 1 malformed edit(s) of set "Set"');
+  });
+
+  it('replays a record whose earlier state has malformed entries', () => {
+    const { view } = load('CREATE_PROPERTY_SET', [{ name: 'Good', value: 'g', type: PropertyValueType.Label }],
+      { name: 'Set', globalId: 'g', properties: [{ name: 'Good', value: 'g', type: PropertyValueType.Label }] },
+      [[propertyKey(7, 'Set', 'Good'), good]], [null, 'text', [propertyKey(7, 'Set', 'Other')]]);
+    expect(view.getPropertyMutationsForSet(7, 'Set')).toEqual([['Good', good]]);
   });
 
   it('keeps everything a renamed member carries', () => {

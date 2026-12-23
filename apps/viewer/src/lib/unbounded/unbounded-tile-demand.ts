@@ -176,9 +176,13 @@ export class TileDemand {
     const probe = this.probeTile ? this.partsOf(this.probeTile) : [], own = !this.probeTile || this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
     // The part with the product first, then the others in their order.
     probe.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
-    probe.length = Math.min(probe.length, MAX_PARTS);
-    const first = new Map([...probe, ...framed].map(part => [part.tileId, part]));
-    return [...first.values(), ...this.cameraTargets.filter(tile => !first.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
+    const first = new Map([...probe.slice(0, MAX_PARTS), ...framed].map(part => [part.tileId, part]));
+    const deferred = new Set(probe.slice(MAX_PARTS).map(part => part.tileId));
+    const others: UnboundedTileMeta[] = [], more: UnboundedTileMeta[] = [];
+    for (const tile of this.cameraTargets) {
+      if (!first.has(tile.tileId)) (deferred.has(tile.tileId) ? more : others).push(tile);
+    }
+    return [...first.values(), ...others, ...more].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
   private markPermanentFailure(id: number): void {

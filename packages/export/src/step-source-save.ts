@@ -61,6 +61,7 @@ export function trySourceSave(
       fileSize: content.byteLength,
       warnings: [],
       georeferencingWarnings: [],
+      unitWarnings: [],
     },
   };
 }

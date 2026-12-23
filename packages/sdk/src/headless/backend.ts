@@ -16,6 +16,7 @@ import type {
   StoreBackendMethods,
   SpatialBackendMethods,
   ExportBackendMethods,
+  ExportStepCallOptions,
   LensBackendMethods,
   FilesBackendMethods,
   ScheduleBackendMethods,
@@ -37,7 +38,7 @@ import { configureSourceMutationView } from './mutation-base.js';
 import { MutablePropertyView, StoreEditor, storeHasSourceEntity } from '@ifc-lite/mutations';
 import { validateStepTargetSchema } from '@ifc-lite/data';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';
-import { escapeCsvCell, exportToStep, StepExporter, type StepExportOptions } from '@ifc-lite/export';
+import { escapeCsvCell, StepExporter, type StepExportOptions } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createStructuralAdapter } from './headless-backend-structural.js';
 import { createQueryAdapter } from './backend-query.js';
@@ -363,15 +364,14 @@ export class HeadlessBackend implements BimBackend {
           exportOpts.isolatedEntityIds = isolatedIds;
           exportOpts.hiddenEntityIds = new Set<number>();
         }
-        if (!includeMutations) return exportToStep(store, { ...exportOpts, applyMutations: false });
-        const georefMutations = this.georefSession.exportMutations();
-        if (this.mutationView || georefMutations) {
-          const exporter = new StepExporter(store, this.mutationView ?? undefined);
-          const result = exporter.export({ schema, ...exportOpts, ...(georefMutations ? { georefMutations } : {}) });
-          assertGeorefWritten(result.stats.georeferencingWarnings, target?.family ?? store.schemaVersion ?? 'IFC4');
-          return new TextDecoder().decode(result.content);
-        }
-        return exportToStep(store, exportOpts);
+        const georefMutations = includeMutations ? this.georefSession.exportMutations() : undefined;
+        const result = new StepExporter(store, includeMutations ? this.mutationView ?? undefined : undefined).export({
+          schema, ...exportOpts, ...(includeMutations ? {} : { applyMutations: false }), ...(georefMutations ? { georefMutations } : {}),
+        });
+        assertGeorefWritten(result.stats.georeferencingWarnings, target?.family ?? store.schemaVersion ?? 'IFC4');
+        const { onWarning } = opts as Pick<ExportStepCallOptions, 'onWarning'>;
+        for (const warning of result.stats.warnings) onWarning?.(warning);
+        return new TextDecoder().decode(result.content);
       },
       download(): void { /* CLI / MCP write to disk via tools, not the SDK download path */ },
     };

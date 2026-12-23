@@ -1665,9 +1665,11 @@ const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except for
-`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
-splits it when an edit reaches one of its sets, and writes the list as
+Rust writer derives instead of drawing at random, and except for units and
+`IfcRelDefinesByProperties`. Units: the Rust writer resolves only the project's
+length units by IFC name (`METRE`) and writes a regenerated quantity without its
+unit (#14673). When one `IfcRelDefinesByProperties` names several sets, only
+`StepExporter` splits it when an edit reaches one of its sets, and writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
 relation. In IFC2X3, `StepExporter` gives each set of such a relation a relation of its
 own, also when nobody edited it, while the Rust writer leaves the relation without
@@ -1824,9 +1826,9 @@ success. Images use the existing inventory limits (32 MiB per encoded image,
 
 Default-history `MutablePropertyView.setQuantity` edits on an `IfcTypeObject` subtype save the replacement `IfcElementQuantity` in the type's `HasPropertySets`. A type is never placed in `IfcRelDefinesByProperties.RelatedObjects`. When another type shares the original definition, it retains that definition. Untouched physical quantity members retain their native IDs and attributes, including complex quantities; edited scalar members retain their source description, native unit reference and Formula when those fields were not edited. Unrelated property sets, including one with the same name as a quantity set, keep their ownership. Ordinary occurrence quantity edits continue to use `IfcRelDefinesByProperties`.
 
-Type-owned quantity edits preserve an existing explicit native unit when no replacement or removal is requested. A change of quantity dimension refuses export when that retained unit is incompatible with the new IFC measure type. Explicit unit removal remains intentional; compatible same-dimension edits preserve the native unit.
+Type-owned quantity edits preserve an existing explicit native unit when no replacement or removal is requested. When the quantity changes to another kind, the unit it had in the file is left out: the value is saved without a unit, reads in the project's unit, and `stats.warnings` names the unit, the type, the set and the quantity. Explicit unit removal remains intentional; compatible same-dimension edits preserve the native unit.
 
-New type-owned scalar quantity members with explicit unit intent must resolve a native unit reference before export. The new-member resolver currently supports assigned Length units; an unassigned requested Length unit or an explicit unit of another quantity dimension refuses instead of saving the value in implicit project units. This applies both to new type-owned sets and members copied into existing type-owned sets; ordinary occurrence serialization retains its existing contract. Adding the first scalar member to a native complex-only set is associated with that set through its source GlobalId, and its opaque members remain unchanged. Like every edited type-owned quantity set, the saved copy receives a fresh GlobalId, so look up the edited set on the type's `HasPropertySets` rather than by the source GlobalId. An edited native definition without a readable GlobalId is unavailable to the current reader and refuses export; an unchanged source definition is not made unreadable merely by lacking export identity.
+A unit named for a type-owned scalar quantity is written as on an occurrence: the file's unit of that kind and size, or a new record of a standard unit. One that cannot be written is left out and reported in the same way. Both cases used to stop the export. This applies both to new type-owned sets and members copied into existing type-owned sets. Adding the first scalar member to a native complex-only set is associated with that set through its source GlobalId, and its opaque members remain unchanged. Like every edited type-owned quantity set, the saved copy receives a fresh GlobalId, so look up the edited set on the type's `HasPropertySets` rather than by the source GlobalId. An edited native definition without a readable GlobalId is unavailable to the current reader and refuses export; an unchanged source definition is not made unreadable merely by lacking export identity.
 
 ### Export a section crop
 

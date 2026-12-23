@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useTranslation } from '@/i18n';
+import { ExportWarningDetails } from '@/components/viewer/ExportWarningDetails';
 import { SourceWriteBackFolder } from './SourceWriteBackFolder';
 import { useSourceProviderHydration } from './useSourceProviderHydration';
 import { SourceWriteBackHistory } from './SourceWriteBackHistory';
@@ -99,6 +100,7 @@ function BoundWriteBackDialog({ binding, provider, modes, onClose }: {
       </DialogHeader>
       {saved ? <>
         <output className="block">{t('sources.writeBack.saved')}</output>
+        {saved.warnings && <ExportWarningDetails warnings={saved.warnings} limit={5} />}
         {saved.result.revision ? <>
           {!saved.linked && <p role="alert">{t('sources.writeBack.savedUnlinked')}</p>}
           <SourceWriteBackHistory provider={provider} ctx={ctx} projectId={binding.tag.projectId} file={saved.result.file} created={saved.result.revision} />

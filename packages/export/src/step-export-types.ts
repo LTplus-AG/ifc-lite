@@ -186,7 +186,7 @@ export interface StepExportResult {
      * Same `string[]` shape as `MergeExportResult.stats.warnings`.
      */
     warnings: string[];
-    /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[];
+    /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[]; /** The `warnings` about values saved without their unit (#14672). */ unitWarnings?: string[];
   };
 }
 
@@ -371,7 +371,7 @@ export interface ExportPass {
   readonly relationSplits: Map<number, RelationSplit>; // shared rel → how it is written without the elements copied on write off its sets (#5794, #14583)
   readonly newGeorefLines: string[];
   readonly warnings: string[];
-  readonly georeferencingWarnings: string[]; // the `warnings` the georef phase added (stats.georeferencingWarnings)
+  readonly georeferencingWarnings: string[]; readonly unitWarnings: string[]; // the `warnings` those phases added (same names in `stats`)
   /** The slots an IFC2X3 downgrade must settle: `OwnerHistory` by reuse
    *  (#4686), every other required slot from the generated table (#4714). The
    *  owner history is settled by `export()` once `willBeEmitted` can answer,

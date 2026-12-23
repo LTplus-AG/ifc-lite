@@ -14,6 +14,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
@@ -124,6 +125,16 @@ describe('changed-model export (real exporters, #1534)', () => {
     assert.ok(!a.includes('BETA-EDITED'), 'model a is not contaminated by model b');
     assert.ok(b.includes('BETA-EDITED'), 'model b carries its edited Name');
     assert.ok(!b.includes('ALPHA-EDITED'), 'model b is not contaminated by model a');
+  });
+
+  it('hands on what the exporter could not write, with the file it concerns (#14672)', async () => {
+    const { state, resolve } = twoEditedModels();
+    state.mutationViews.get('b')!.setProperty(1, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const { files } = await buildChangedArtifacts(state, { ...defaultBuildArtifactsDeps, resolveStepDataStore: resolve });
+    const byId = new Map(files.map((f) => [f.modelId, f.warnings]));
+    assert.deepStrictEqual(byId.get('a'), []);
+    assert.strictEqual(byId.get('b')!.length, 1);
+    assert.match(byId.get('b')![0], /^The unit "furlong" could not be written for Pset_New\.A of IfcWall "BETA-EDITED" \(#1\)\./);
   });
 
   it('bundles multiple models into a zip that round-trips to both files', async () => {

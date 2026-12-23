@@ -4,6 +4,7 @@
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
+import { copiedPropertyUnit, copiedQuantityUnit } from '../copied-quantity-unit.js';
 import { readFileRecord } from '../step-record-attrs.js';
 import { carryDetachedSets } from '../deleted-definitions.js';
 
@@ -48,7 +49,8 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   const quantities = namedMembers(view.getQuantitiesForEntity(source).filter(set => quantityNames.has(set.name)), set => set.quantities).filter(set => set.members.length > 0);
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
-    + quantities.reduce((sum, set) => sum + 1 + set.members.length, 0)
+    + quantities.reduce((sum, set) => sum + 1 + set.members.length
+      + set.members.filter(quantity => view.getQuantityMutation(source, set.name, quantity.name)?.unitRemoved).length, 0)
     + changes.filter(change => change.deleted || change.setGlobalId !== undefined).length);
   const total = (writesByEditor.get(editor) ?? 0) + writes;
   if (total > MAX_EFFECTIVE_METADATA_WRITES) throw new Error('Effective metadata cloning exceeds 10000 writes in one operation; no metadata is silently omitted');
@@ -61,13 +63,14 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
         carrySharedPropertyEdits(view, source, target, set);
         continue;
       }
-      const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: property.unit })));
+      const propertyUnits = new Map(set.members.map(property => [property, copiedPropertyUnit(store, view, source, set.name, property)] as const));
+      const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: propertyUnits.get(property) })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       // The constructor preserves empty/null members; typed values also retain
       // their native declared data type through the normal mutation writer.
       for (const property of set.members) if (property.dataType !== undefined && !deletedProperties.has(propertyKey(source, set.name, property.name))) {
-        view.setProperty(target, set.name, property.name, property.value, property.type, property.unit, false, property.dataType);
+        view.setProperty(target, set.name, property.name, property.value, property.type, propertyUnits.get(property), false, property.dataType);
       }
       existingProperties.add(set.name);
     }
@@ -86,9 +89,12 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     }
     for (const set of quantities) {
       if (existingQuantities.has(set.name)) continue;
-      const mutation = view.createQuantitySet(target, set.name, set.members.map(quantity => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: quantity.unit })));
+      const units = set.members.map(quantity => copiedQuantityUnit(store, view, source, set.name, quantity));
+      const mutation = view.createQuantitySet(target, set.name, set.members.map((quantity, i) => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: units[i] ?? undefined })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isQuantitySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
+      // The copy may read the source's saved set, so a unit the session removed is removed here as well.
+      set.members.forEach((quantity, i) => { if (units[i] === null) view.setQuantity(target, set.name, quantity.name, quantity.value, quantity.type, null); });
       existingQuantities.add(set.name);
     }
   }

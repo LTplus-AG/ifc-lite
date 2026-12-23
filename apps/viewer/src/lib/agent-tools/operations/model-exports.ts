@@ -19,8 +19,8 @@ export const modelExportOperations = [
     features: ['export.files'], effects: ['artifact'], capability: 'commands-and-edits', implementation: 'native-store', policy: { artifact: 'native-export' },
     outputSchema: { type: 'object', properties: {
       artifact, files: { type: 'array', items: { type: 'object', properties: {
-        filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' },
-      }, required: ['filename', 'model_id', 'changes', 'skipped_psets'], additionalProperties: false } },
+        filename: { type: 'string' }, model_id: { type: 'string' }, changes: { type: 'integer' }, skipped_psets: { type: 'integer' }, warnings: { type: 'array', items: { type: 'string' } },
+      }, required: ['filename', 'model_id', 'changes', 'skipped_psets', 'warnings'], additionalProperties: false } },
       skipped: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, reason: { type: 'string' } }, required: ['name', 'reason'], additionalProperties: false } },
       schedule_spliced: { type: 'boolean' },
     }, required: ['artifact', 'files', 'skipped', 'schedule_spliced'], additionalProperties: false },
@@ -49,7 +49,7 @@ export const modelExportOperations = [
     current();
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
-    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount })),
+    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, warnings: file.warnings })),
       skipped: result.skipped, schedule_spliced: result.scheduleSpliced };
   }),
 ];

@@ -8,14 +8,18 @@
  * alone gives other values than the session had (#14584).
  */
 
+import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Rows = Map<string, PropertyMutation | QuantityMutation>;
 type SetOverlay = NonNullable<Mutation['setOverlay']>;
-/** The rows a recorded edit changed on each side, and the keys of those it left as they were. */
-type RecordedSetOverlay = SetOverlay & { unchanged: string[] };
+/** With the keys of the rows that are the same before and after the recorded edit. */
+type RecordedSetOverlay = SetOverlay & { unchanged: Set<string> };
+
+/** A recorded row as a change file gives it back, so that a journal replays the same from memory. */
+const plain = (row: unknown): unknown => JSON.parse(JSON.stringify(row ?? null, encodeNonFiniteNumbers), decodeNonFiniteNumbers);
 
 /** The recorded sides of a whole-set edit, or null for a record without usable
  * ones (hand-built, or older than #5965), which replays from its own fields.
@@ -25,13 +29,12 @@ export function recordedSetOverlay(mutation: Mutation, kind: SetOverlaySnapshot[
   const before = readSetOverlay(setOverlay?.before, kind, psetName);
   const after = readSetOverlay(setOverlay?.after, kind, psetName, true);
   if (!before || !after) return null;
-  // Compared as recorded, because `before` keeps no checked rows. Either side may hold a malformed entry.
+  // `before` keeps no checked rows, so compare what was recorded. A malformed entry may be there.
   const [earlier, later] = [setOverlay!.before, setOverlay!.after]
     .map(side => new Map<unknown, unknown>((side.entries as unknown[]).filter((entry): entry is [unknown, unknown] => Array.isArray(entry))));
-  const unchanged = new Set(before.entries.map(([key]) => key)
-    .filter(key => later.has(key) && sameOverlayValue(earlier.get(key), later.get(key))));
-  for (const side of [before, after]) side.entries = side.entries.filter(([key]) => !unchanged.has(key)) as typeof side.entries;
-  return { before, after, unchanged: [...unchanged] };
+  const unchanged = new Set(after.entries.map(([key]) => key)
+    .filter(key => earlier.has(key) && sameOverlayValue(plain(earlier.get(key)), plain(later.get(key)))));
+  return { before, after, unchanged };
 }
 
 /** A row that names a record of the file the journal was written for. */
@@ -58,19 +61,20 @@ export function replaySetOverlay(
   const deletion = (written as Mutation).type.startsWith('DELETE');
   const start = deletion ? live.after : live.before;
   const own: Rows = new Map(live.after.entries);
-  const rows: Rows = new Map(start.entries);
-  for (const [key] of before.entries) rows.delete(rekey(key));
+  const had: Rows = new Map(start.entries), rows: Rows = new Map(had);
+  const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
+  const members = new Set(created?.map(member => from + member.name));
+  // The target's own rows first, then the recorded ones in their order.
+  for (const [key] of [...before.entries, ...after.entries]) rows.delete(rekey(key));
   for (const [key, row] of after.entries) {
     const target = rekey(key);
-    const kept = after.entityId !== entityId && namesRecord(row) ? own.get(target) : row;
+    // A row that is the same before and after may still be written: by a deletion, which
+    // touches every row, or as a member of the created set, which a copy then adjusts.
+    // Any other was left alone and is the target's own: another value, or none, as for
+    // the rows of `Q:Extra` that earlier versions recorded for `Q` too.
+    const leftAlone = unchanged.has(key) && !(deletion ? row.operation === 'DELETE' : members.has(key));
+    const kept = leftAlone ? had.get(target) : after.entityId !== entityId && namesRecord(row) ? own.get(target) : row;
     if (kept) rows.set(target, kept);
-  }
-  // A row the edit left alone is what the replayed write gives here: the target may
-  // have another value, or none, as for the rows of `Q:Extra` that earlier versions
-  // recorded for `Q` too.
-  for (const key of unchanged) {
-    const row = own.get(rekey(key));
-    if (row) rows.set(rekey(key), row);
   }
   const next = structuredClone({
     ...live.after,

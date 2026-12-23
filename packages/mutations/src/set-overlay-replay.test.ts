@@ -73,6 +73,24 @@ describe('replaying a whole-set record (#14584)', () => {
       : view.createQuantitySet(1, 'P', Object.entries(members).map(([name, value]) => ({ name, value, quantityType: QuantityType.Count })));
     const edits = (view: MutablePropertyView) => Object.fromEntries(['A', 'B'].map(name => [name,
       (kind === 'property' ? view.getPropertyMutation(1, 'P', name) : view.getQuantityMutation(1, 'P', name))?.value]));
+    /** What a reader sees. The file has the set with `A` = 0. */
+    const open = () => {
+      const view = new MutablePropertyView(null, 'm');
+      view.setOnDemandExtractor(() => [{ name: 'P', globalId: 'p', properties: [{ name: 'A', value: 0, type: PropertyValueType.Real }] }]);
+      view.setQuantityExtractor(() => [{ name: 'P', globalId: 'p', quantities: [{ name: 'A', value: 0, type: QuantityType.Count }] }]);
+      return view;
+    };
+    const listed = (view: MutablePropertyView) => (kind === 'property'
+      ? view.getForEntity(1).map(set => set.properties.map(p => [p.name, p.value]))
+      : view.getQuantitiesForEntity(1).map(set => set.quantities.map(q => [q.name, q.value])));
+    /** What a copy does after it wrote the set: `A` is deleted, or gets back a value. */
+    function adjust(view: MutablePropertyView, members: Record<string, number>, value: number | null): void {
+      const after = create(view, members).setOverlay!.after;
+      const key = kind === 'property' ? propertyKey(1, 'P', 'A') : quantityKey(1, 'P', 'A');
+      after.entries = after.entries.map(([name, row]) => [name, name !== key ? row : value === null ? { operation: 'DELETE' }
+        : { operation: 'SET', value, ...(kind === 'property' ? { valueType: PropertyValueType.Real } : { quantityType: QuantityType.Count }) }]) as typeof after.entries;
+      view.restoreSetOverlay(after);
+    }
     /** The session's edits after its first one, applied where that one has another value. */
     function later(members: Record<string, number>) {
       const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
@@ -94,9 +112,63 @@ describe('replaying a whole-set record (#14584)', () => {
       expect(edits(target)).toEqual({ A: 9, B: 2 });
     });
 
+    it.each([
+      ['deletes twice', (view: MutablePropertyView) => { adjust(view, { A: 5, B: 2 }, null); adjust(view, { A: 5, B: 3 }, null); }, { A: undefined, B: 3 }],
+      ['puts back', (view: MutablePropertyView) => { write(view, 'A', 1); adjust(view, { A: 5, B: 2 }, 1); }, { A: 1, B: 2 }],
+    ])('gives the session a member that a copy %s, from memory and from a file', (_what, edit, expected) => {
+      const session = open(), memory = open(), file = open();
+      edit(session);
+      memory.applyMutations(session.getMutations());
+      file.importMutations(session.exportMutations());
+      for (const view of [session, memory, file]) {
+        expect(edits(view)).toEqual(expected);
+        expect(listed(view)).toEqual(listed(session));
+      }
+    });
+
+    it('shows a reader the kept member', () => {
+      const session = open(), target = open();
+      write(session, 'A', 1);
+      const cursor = session.getMutationCount();
+      create(session, { B: 2 });
+      write(target, 'A', 9);
+      target.applyMutations(session.getMutations(cursor));
+      expect(listed(target)).toEqual([[['A', 9], ['B', 2]]]);
+      expect(edits(target)).toEqual({ A: 9, B: 2 });
+    });
+
     it('still writes a member that the recorded edit set to the value it had', () => {
       expect(edits(later({ A: 1, B: 2 }))).toEqual({ A: 1, B: 2 });
     });
+  });
+
+  it('keeps edits the target already had when its own journal is replayed as well', () => {
+    const session = open();
+    carry(session, 1, { Note: null });
+    const target = open();
+    target.setProperty(1, SET, 'Keep', 'mine', PropertyValueType.Label);
+    const cursor = target.getMutationCount();
+    target.importMutations(session.exportMutations());
+    const again = open();
+    again.importMutations(target.exportMutations());
+    // The copy only names `Keep` to write the whole set, so a third view keeps its own value.
+    const other = open();
+    other.setProperty(1, SET, 'Keep', 'other', PropertyValueType.Label);
+    other.applyMutations(target.getMutations(cursor));
+    for (const [view, value] of [[target, 'mine'], [again, 'mine'], [other, 'other']] as const) {
+      expect(ordinary(view)).toEqual([{ Keep: value }]);
+      expect(view.getPropertyValue(1, SET, 'Keep')).toBe(value);
+    }
+  });
+
+  it.each([['with', true], ['without', false]])('keeps a member deleted before its set, %s a reader', (_what, reader) => {
+    const session = open(false), fresh = reader ? open(false) : new MutablePropertyView(null, 'm');
+    session.deleteProperty(1, SET, 'Note');
+    session.deletePropertySet(1, SET);
+    fresh.importMutations(session.exportMutations());
+    const rows = (view: MutablePropertyView) => view.getPropertyMutationsForSet(1, SET).map(([name, row]) => [name, row.operation]);
+    expect(rows(fresh)).toEqual(rows(session));
+    expect(fresh.isPropertySetDeleted(1, SET)).toBe(true);
   });
 
   it('does not hide the set of a target when the recorded edit found it deleted', () => {

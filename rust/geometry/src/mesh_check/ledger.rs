@@ -146,7 +146,7 @@ impl EdgeLedger {
     }
 
     #[inline]
-    fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
+    pub(crate) fn record_edge(&mut self, from: Key3, to: Key3) -> &(u32, u32) {
         let (lo, hi, forward) = if from < to { (from, to, true) } else { (to, from, false) };
         let slot = self.uses.entry((lo, hi)).or_insert((0, 0));
         if forward {

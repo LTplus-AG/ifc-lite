@@ -77,6 +77,25 @@ describe('materializeShardOccurrences', () => {
     assert.deepEqual(materializeShardOccurrences(shard(), 0, 'k', (id) => id === 12).map((m) => m.expressId), [12]);
   });
 
+  it('#14582 keeps the template triangle order under a mirroring matrix, because the mesher already wound it', () => {
+    // As the global plan ships a mirrored copy: the source's own vertices, a
+    // mirroring matrix, and triangles already reversed for it.
+    const s = shard();
+    s.templates[1].indices = Uint32Array.from([0, 2, 1, 1, 2, 3]);
+    s.instances = [{ templateIndex: 1, entityId: 21, color: [1, 1, 1, 1],
+      transform: Float32Array.from([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }];
+    const [mesh] = materializeShardOccurrences(s, 0, 'k');
+    assert.deepEqual([...mesh.indices], [0, 2, 1, 1, 2, 3]);
+    const at = (values: Float32Array, i: number) => [0, 1, 2].map((k) => values[i * 3 + k]);
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => at(mesh.positions, mesh.indices[t + k]));
+      const [u, v] = [b, c].map((p) => p.map((x, k) => x - a[k]));
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const normal = at(mesh.normals, mesh.indices[t]);
+      assert.ok(face.reduce((sum, x, k) => sum + x * normal[k], 0) > 0, 'the triangle faces along its normal');
+    }
+  });
+
   it('iterateInstancedPieces yields template-local geometry and transforms without copying arrays (#12881)', () => {
     const scene = new Scene();
     const s = shard();

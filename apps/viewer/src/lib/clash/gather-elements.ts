@@ -9,10 +9,10 @@ import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
-import { withPendingMoves } from '@/lib/model-placement/placed-geometry';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
 import { ClashRunInterruptedError } from './one-storey-height';
+import { withPendingInstanceMoves, withPendingMoves } from './pending-moves';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
 export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
@@ -60,10 +60,10 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       // instanced for this model), so this is a no-op for every case this bug
       // did not touch.
       const geometry = flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes };
-      const meshes = withInstancedMeshes(geometry, {
+      const meshes = withPendingInstanceMoves(withInstancedMeshes(geometry, {
         modelId: model.id, idOffset: model.idOffset ?? 0,
         maxExpressId: model.maxExpressId ?? 0,
-      }, context).meshes;
+      }, context).meshes, flatMeshes.length, current.pendingMeshTranslations, context);
       assertModelShapesComplete(state, model, meshes, flatMeshes.length);
       if (meshes.length === 0) continue;
       // `useIfcLoader` shifts every `mesh.expressId` into the GLOBAL id space by

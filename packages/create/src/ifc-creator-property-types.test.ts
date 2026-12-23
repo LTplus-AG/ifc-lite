@@ -129,6 +129,13 @@ describe('text under a declared numeric type (#14651)', () => {
     }
   });
 
+  it.each([
+    ['IfcCountMeasure', 'IFCCOUNTMEASURE(9007199254740993)'],
+    ['IfcNumericMeasure', 'IFCNUMERICMEASURE(9007199254740993)'],
+  ])('keeps every digit of a whole number with an exponent under %s', (type, written) => {
+    expect(line('9007199254740993e0', type)).toContain(`'P',$,${written},$)`);
+  });
+
   it('keeps a fraction under a type that holds one', () => {
     expect(line('25e-1', 'IfcReal')).toContain("'P',$,IFCREAL(2.5),$)");
     expect(line('2.5', 'IfcCountMeasure')).toContain("'P',$,IFCCOUNTMEASURE(2.5),$)");

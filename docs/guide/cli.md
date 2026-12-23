@@ -1010,7 +1010,7 @@ echo '{"Start":[0,0,0],"End":[10,0,0],"Height":3,"Thickness":0.2}' \
 | `--project <str>` | Project name |
 | `--storey <str>` | Storey name |
 | `--elevation <N>` | Storey elevation |
-| `--pset <json>` | Add property set (JSON). Text under a numeric `Type` is written as the number it states and blank text as no value; any other text is an error, and so is a fraction under an integer type |
+| `--pset <json>` | Add property set (JSON). Text under a numeric `Type` is written as the number it states and blank text as no value; any other text is an error, and so is text with a fraction under an integer type |
 | `--qset <json>` | Add element quantity (JSON) |
 | `--material <json>` | Add material (JSON) |
 | `--color <r,g,b>` | Set color (0-1 per channel) |

@@ -93,7 +93,8 @@ export interface PropertyDef {
    * Defaults to IfcLabel for strings, IfcInteger/IfcReal for numbers, IfcBoolean
    * for booleans. A numeric value may declare any measure type and is written as it.
    * Text under a numeric type is written as the number it states and blank text as
-   * no value (`$`); any other text throws, a fraction under an integer type included.
+   * no value (`$`); any other text throws, and so does text with a fraction
+   * under an integer type.
    */
   Type?: PropertyType;
 }

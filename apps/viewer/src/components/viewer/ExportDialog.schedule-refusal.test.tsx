@@ -6,9 +6,10 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ScheduleExtraction } from '@ifc-lite/parser';
+import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { render, cleanup } from '@/test/render';
+import { exportModelStep } from '@/lib/export/model-step-export';
+import { advance, click, press, render, cleanup } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
 import { openExportDialog, shellText } from './export-dialog-scope.test-support';
@@ -42,6 +43,30 @@ describe('export dialog with schedule changes that cannot be written', () => {
     await openWith('IFC4', schedule);
     assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
     assert.match(shellText(), /been modified/);
+  });
+
+  /** An IFC4 file with a project and these records. */
+  const ifc4 = (records: string) => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\n${records}\nENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const chooseIfc2x3 = async () => {
+    const select = [...document.querySelectorAll('[role="combobox"]')].find((node) => node.textContent?.includes('IFC4 (current)'))!;
+    press(select, 'ArrowDown'); await advance(10);
+    click([...document.querySelectorAll('[role="option"]')].find((node) => /IFC2X3/.test(node.textContent ?? ''))!); await advance(10);
+  };
+  const TIMES = `#20=IFCTASKTIME($,$,$,.WORKTIME.,'P3D','2024-01-01T08:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$,$);
+#21=IFCTASK('0GUID00000000000000021',$,'Pour',$,$,'T1',$,$,$,.F.,$,#20,.CONSTRUCTION.);`;
+
+  it('says nothing when the schedule of an IFC4 file stops the whole export to IFC2X3', async () => {
+    for (const [records, note] of [['', true], [TIMES, false]] as const) {
+      const ifcDataStore = await ifc4(records);
+      useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion: 'IFC4' }),
+        dirtyModels: new Set(), scheduleData: schedule, scheduleIsEdited: false, scheduleSourceModelId: 'house.ifc' });
+      openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
+      await chooseIfc2x3();
+      assert.equal(NOTE.test(shellText()), note, shellText());
+      cleanup();
+      const exported = exportModelStep({ modelId: 'house.ifc', dataStore: ifcDataStore, options: { schema: 'IFC2X3' }, scheduleState: null });
+      if (note) await exported; else await assert.rejects(exported, /IFCTASKTIME has no representation in IFC2X3/);
+    }
   });
 
   it('says nothing for IFC2X3 without schedule changes', async () => {

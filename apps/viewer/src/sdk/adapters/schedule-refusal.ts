@@ -31,6 +31,14 @@ export function scheduleRefusal(
   return replacesSource ? 'notices.export.scheduleDatesFromIfc2x3' : null;
 }
 
+/** Records of a schedule from IFC4 on that stop a whole export to IFC2X3: the converter has no form for them. */
+const STOPS_IFC2X3 = ['IFCTASKTIME', 'IFCTASKTIMERECURRING', 'IFCLAGTIME', 'IFCWORKTIME', 'IFCRECURRENCEPATTERN', 'IFCTIMEPERIOD', 'IFCEVENTTIME', 'IFCRESOURCETIME'];
+
+/** Whether an IFC2X3 export of this file writes nothing at all, so that a message on what is left out would be wrong. */
+export function scheduleStopsIfc2x3(source: Pick<IfcDataStore, 'entityIndex'>): boolean {
+  return STOPS_IFC2X3.some((type) => (source.entityIndex.byType.get(type)?.length ?? 0) > 0);
+}
+
 /** The message for a file that has everything except the changes of the schedule. */
 export function scheduleRefusalNotice(refusal: ScheduleRefusal): string {
   return `${translate(refusal)} ${translate('notices.export.everythingElse')}`;

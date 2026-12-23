@@ -70,6 +70,8 @@ export const noticesIt = {
   'notices.export.emptySets': { one: '{count} set di proprietà vuoto omesso (IFCX non può rappresentare un set vuoto)', many: '{count} set di proprietà vuoti omessi (IFCX non può rappresentare un set vuoto)', other: '{count} set di proprietà vuoti omessi (IFCX non può rappresentare un set vuoto)' },
   'notices.export.sharedNames': { one: '{count} proprietà ha lo stesso nome in più set di proprietà ed è stato conservato un solo valore', many: '{count} proprietà hanno lo stesso nome in più set di proprietà ed è stato conservato un solo valore per ciascuna', other: '{count} proprietà hanno lo stesso nome in più set di proprietà ed è stato conservato un solo valore per ciascuna' },
   'notices.export.lostLags': { one: '{count} dipendenza è stata esportata senza il suo ritardo, illeggibile nel file di origine', many: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine', other: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine' },
+  'notices.export.scheduleNotInIfc2x3': 'Le modifiche al programma non vengono esportate, perché un programma non può essere scritto in un file IFC2X3. Tutto il resto viene esportato.',
+  'notices.export.scheduleDatesFromIfc2x3': 'Le modifiche al programma non vengono esportate, perché le date del programma IFC2X3 andrebbero perse. Tutto il resto viene esportato.',
   'notices.export.ifcx': 'IFCX esportato. Nodi: {nodes}, mesh: {meshes}, proprietà: {properties}',
   'notices.export.csv.entities': 'Entità esportate in CSV',
   'notices.export.csv.properties': 'Proprietà esportate in CSV',

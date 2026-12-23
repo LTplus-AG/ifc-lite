@@ -7,7 +7,7 @@ import { countStepEntities, type SectionExportOptions, type StepExportOptions } 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
-import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
 import { stepExportSource } from './step-records.js';
 
@@ -48,7 +48,7 @@ export async function exportModelStep(input: {
   });
   // Crop first: its visible-only closure keeps only what products and relationships
   // reference, so a schedule spliced earlier would lose its unattached tasks.
-  let exported: { content: string | Uint8Array } = result;
+  let exported: ExportResultLike = { content: result.content };
   if (input.section) {
     const bytes = typeof result.content === 'string' ? new TextEncoder().encode(result.content) : result.content;
     const { exportSectionedStep } = await import('@ifc-lite/export');
@@ -59,6 +59,7 @@ export async function exportModelStep(input: {
     : exported;
   return {
     content: spliced.content,
+    scheduleRefused: spliced.scheduleRefused,
     stats: input.section ? { ...result.stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : result.stats,
     resources: serialized.resources,
   };

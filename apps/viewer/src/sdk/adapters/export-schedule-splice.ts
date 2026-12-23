@@ -18,7 +18,10 @@
  */
 
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
+import { toast } from '@/components/ui/toast-store';
+import { resolve as translate } from '@/i18n/registry';
 import { hasScheduleChanges, injectScheduleIntoStep } from './export-schedule-inject.js';
+import { scheduleRefusal, stepFileSchema, type ScheduleRefusal } from './schedule-refusal.js';
 
 export interface ExportScheduleState {
   /** In-memory schedule — generated tasks, edits, or parsed+untouched. */
@@ -37,6 +40,8 @@ export interface ExportScheduleState {
 
 export interface ExportResultLike {
   content: string | Uint8Array;
+  /** Set when the file is complete except for the changes of the schedule. */
+  scheduleRefused?: ScheduleRefusal;
 }
 
 export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState): boolean {
@@ -45,6 +50,17 @@ export function hasScheduleChangesForModel(modelId: string, state: ExportSchedul
     if (state.loadedModelCount !== undefined ? state.loadedModelCount > 1 : !(state.scheduleData?.tasks.length)) return false;
   }
   return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
+}
+
+/** Why an export of this model will leave its pending schedule changes out, or null when there are none or they are written. */
+export function pendingScheduleRefusal(
+  modelId: string,
+  targetSchema: string,
+  source: IfcDataStore | null | undefined,
+  state: ExportScheduleState,
+): ScheduleRefusal | null {
+  if (!source || !hasScheduleChangesForModel(modelId, state)) return null;
+  return scheduleRefusal(targetSchema, source, state.scheduleIsEdited);
 }
 
 /**
@@ -57,7 +73,8 @@ export function hasScheduleChangesForModel(modelId: string, state: ExportSchedul
  * Uint8Array) with the schedule either (a) left alone — no pending
  * schedule, or source-model doesn't match the export target, (b)
  * appended for a generated schedule, or (c) strip-and-rewritten for an
- * edited schedule.
+ * edited schedule. A schedule that cannot be written (`schedule-refusal.ts`)
+ * is left out with a message, and the rest of the file stays as it is.
  *
  * Gate logic:
  *   • match if `scheduleSourceModelId === modelId` (federated session)
@@ -80,6 +97,11 @@ export function spliceScheduleIntoExport(
   const stepText = typeof raw === 'string'
     ? raw
     : new TextDecoder('utf-8', { fatal: false }).decode(raw);
+  const refusal = scheduleRefusal(stepFileSchema(stepText), dataStore, state.scheduleIsEdited === true);
+  if (refusal) {
+    toast.error(translate(refusal));
+    return { ...result, scheduleRefused: refusal };
+  }
   const injected = injectScheduleIntoStep(
     stepText,
     state.scheduleData ?? null,

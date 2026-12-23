@@ -26,7 +26,7 @@ import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
-import { hasScheduleChangesForModel } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { countGeneratedTasks, useViewerStore } from '@/store';
 import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -93,7 +93,8 @@ export function countExportModifications(p: CountExportModificationsParams): num
     // The single-model STEP export also applies the selected model's
     // georeferencing edits, so count them (+1) when present.
     if (hasGeorefEdits(p.georefMutations.get(p.selectedModelId))) count += 1;
-    if (hasScheduleChangesForModel(p.selectedModelId, { scheduleData: p.scheduleData, scheduleIsEdited: p.scheduleIsEdited, scheduleSourceModelId: p.scheduleSourceModelId, loadedModelCount: p.models.size })) {
+    const schedule = { ...p, loadedModelCount: p.models.size };
+    if (hasScheduleChangesForModel(p.selectedModelId, schedule) && !pendingScheduleRefusal(p.selectedModelId, p.schema, p.models.get(p.selectedModelId)?.ifcDataStore, schedule)) {
       const generated = countGeneratedTasks(p.scheduleData);
       count += generated > 0 ? generated : 1;
     }

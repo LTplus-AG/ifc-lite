@@ -235,6 +235,7 @@ export interface ChangesExportArtifact {
   content: string | Uint8Array;
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
+  scheduleRefused?: boolean; // the file is complete except for the changes of the schedule
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
   skippedCount?: number;
 }
@@ -373,7 +374,7 @@ export async function buildChangedArtifacts(
           scheduleState: scheduleArg,
           description: `Exported from IFClite with ${entry.changeCount} modifications`,
         });
-        if (scheduleArg) scheduleSpliced = true;
+        if (scheduleArg && !artifact.scheduleRefused) scheduleSpliced = true;
       }
 
       const base = uniqueArtifactBase(

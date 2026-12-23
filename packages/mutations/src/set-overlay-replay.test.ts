@@ -161,6 +161,51 @@ describe('replaying a whole-set record (#14584)', () => {
     }
   });
 
+  describe.each([['memory', false], ['a file', true]] as const)('passed on by a second view, from %s', (_how, file) => {
+    const send = (from: MutablePropertyView, cursor: number, to: MutablePropertyView) => file
+      ? to.importMutations(JSON.stringify({ mutations: journalOf(from).slice(cursor) })) : to.applyMutations(from.getMutations(cursor));
+
+    it.each(['edited', null])('writes a copied edit (%s) that the second view already had', value => {
+      const session = open(false), second = open(false), third = open(false);
+      carry(session, 1, { Note: value });
+      if (value === null) second.deleteProperty(1, SET, 'Note');
+      else second.setProperty(1, SET, 'Note', value, PropertyValueType.Label);
+      second.setProperty(1, SET, 'Keep', 'mine', PropertyValueType.Label);
+      const cursor = second.getMutationCount();
+      send(session, 0, second);
+      for (const name of ['Note', 'Keep']) third.setProperty(1, SET, name, 'other', PropertyValueType.Label);
+      send(second, cursor, third);
+      // The copy wrote `Note` and left `Keep` alone, whatever the second view had.
+      expect(ordinary(third)).toEqual([{ ...(value !== null && { Note: value }), Keep: 'other' }]);
+      expect(third.getPropertyMutation(1, SET, 'Note')).toMatchObject(value === null ? { operation: 'DELETE' } : { operation: 'SET', value });
+      expect(third.getPropertyValue(1, SET, 'Keep')).toBe('other');
+    });
+
+    it('does not give the third view a set that the second one created itself', () => {
+      const session = open(false), second = open(false), third = open(false);
+      carry(session, 1, { Note: 'edited' });
+      second.createPropertySet(1, SET, [{ name: 'Keep', value: 'mine' }, { name: 'Own', value: 'mine' }]);
+      const cursor = second.getMutationCount();
+      send(session, 0, second);
+      expect(ordinary(second)).toEqual([{ Note: 'edited', Keep: 'mine', Own: 'mine' }]);
+      send(second, cursor, third);
+      expect(ordinary(third)).toEqual([{ Note: 'edited', Keep: 'base' }]);
+      expect(third.getPropertyValue(1, SET, 'Own')).toBeNull();
+    });
+  });
+
+  it('replays a passed-on record from its own sides when the first ones cannot be read', () => {
+    const session = open(false), second = open(false), third = open(false);
+    carry(session, 1, { Note: 'edited' });
+    second.setProperty(1, SET, 'Keep', 'mine', PropertyValueType.Label);
+    const cursor = second.getMutationCount();
+    second.importMutations(session.exportMutations());
+    const rows = journalOf(second).slice(cursor);
+    expect(rows[0].setOverlay!.recorded).toBeDefined();
+    third.applyMutations(rows.map(row => ({ ...row, setOverlay: { ...row.setOverlay!, recorded: { before: {}, after: 'x' } as never } })));
+    expect(ordinary(third)).toEqual([{ Note: 'edited', Keep: 'base' }]);
+  });
+
   it.each([['with', true], ['without', false]])('keeps a member deleted before its set, %s a reader', (_what, reader) => {
     const session = open(false), fresh = reader ? open(false) : new MutablePropertyView(null, 'm');
     session.deleteProperty(1, SET, 'Note');

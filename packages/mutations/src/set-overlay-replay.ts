@@ -14,9 +14,10 @@ import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Rows = Map<string, PropertyMutation | QuantityMutation>;
-type SetOverlay = NonNullable<Mutation['setOverlay']>;
-/** With the keys of the rows that are the same before and after the recorded edit. */
-type RecordedSetOverlay = SetOverlay & { unchanged: Set<string> };
+type Sides = Record<'before' | 'after', SetOverlaySnapshot>;
+/** With the keys of the rows that are the same before and after the recorded edit, and
+ * both sides as they were recorded. */
+type RecordedSetOverlay = Sides & { unchanged: Set<string>; recorded: Sides };
 
 /** A recorded row as a change file gives it back, so that a journal replays the same from memory. */
 const plain = (row: unknown): unknown => JSON.parse(JSON.stringify(row ?? null, encodeNonFiniteNumbers), decodeNonFiniteNumbers);
@@ -26,15 +27,20 @@ const plain = (row: unknown): unknown => JSON.parse(JSON.stringify(row ?? null, 
  * Only `after` reaches the model, so only its rows are checked one by one. */
 export function recordedSetOverlay(mutation: Mutation, kind: SetOverlaySnapshot['kind']): RecordedSetOverlay | null {
   const { setOverlay, psetName } = mutation;
-  const before = readSetOverlay(setOverlay?.before, kind, psetName);
-  const after = readSetOverlay(setOverlay?.after, kind, psetName, true);
-  if (!before || !after) return null;
+  // A record that was replayed before still says what the first session did.
+  return (setOverlay?.recorded && readSides(setOverlay.recorded, kind, psetName)) ?? readSides(setOverlay, kind, psetName);
+}
+
+function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind'], psetName: string | undefined): RecordedSetOverlay | null {
+  const before = readSetOverlay(recorded?.before, kind, psetName);
+  const after = readSetOverlay(recorded?.after, kind, psetName, true);
+  if (!recorded || !before || !after) return null;
   // `before` keeps no checked rows, so compare what was recorded. A malformed entry may be there.
-  const [earlier, later] = [setOverlay!.before, setOverlay!.after]
+  const [earlier, later] = [recorded.before, recorded.after]
     .map(side => new Map<unknown, unknown>((side.entries as unknown[]).filter((entry): entry is [unknown, unknown] => Array.isArray(entry))));
   const unchanged = new Set(after.entries.map(([key]) => key)
     .filter(key => earlier.has(key) && sameOverlayValue(plain(earlier.get(key)), plain(later.get(key)))));
-  return { before, after, unchanged };
+  return { before, after, unchanged, recorded };
 }
 
 /** A row that names a record of the file the journal was written for. */
@@ -83,5 +89,7 @@ export function replaySetOverlay(
     entries: [...rows],
   }) as SetOverlaySnapshot;
   live.after = next; // Undo, redo and a further export read the same state.
+  const { before: earlier, after: later } = recorded.recorded;
+  if (!sameOverlayValue(plain(live.before), plain(earlier))) live.recorded = structuredClone({ before: earlier, after: later });
   restore(next);
 }

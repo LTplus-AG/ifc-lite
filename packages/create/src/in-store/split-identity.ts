@@ -12,7 +12,7 @@ export interface SplitIdentity { Name?: string; Description?: string; ObjectType
 /** The source's attributes as export writes them. A rename is stored by attribute
  * name, which a reader of positional edits alone would miss (#14568). */
 export function readSplitSource(store: IfcDataStore, editor: StoreEditor, id: number): { attributes: readonly unknown[]; identity: SplitIdentity } | null {
-  const source = createStyleEntityReader(store, editor)(id);
+  const source = createStyleEntityReader(store, editor, 'exported')(id);
   if (!source) return null;
   const { type, attributes } = source, identity: SplitIdentity = {};
   // The eighth attribute of a space is its LongName; every other split element has its Tag there.

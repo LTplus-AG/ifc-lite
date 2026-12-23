@@ -9,6 +9,7 @@ import { useChanged } from '@/hooks/useChanged';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { authoredElementName } from '@/utils/spatialHierarchy';
 import { appearanceOwners } from '@/lib/appearance/scope';
 import { appearanceAssets } from '@/lib/appearance/model-assets';
 import type { AppearanceAssetOwner } from '@/lib/appearance/assets';
@@ -45,7 +46,7 @@ export function useScanTransfer(work: ScanTransferWorkbench) {
   const view = useViewerStore(state => state.mutationViews.get(work.targetId));
   const owners = appearanceOwners(useViewerStore.getState(), work.targetId);
   const selectedCount = owners.selectedProductIds.length;
-  const targets = owners.productIds.map(id => ({ id, name: String(view?.getNewEntity(id)?.attributes[2] ?? model?.ifcDataStore?.entities.getName(id) ?? '') || `IFC object #${id}` }));
+  const targets = owners.productIds.map(id => ({ id, name: authoredElementName(view?.getNewEntity(id)) || model?.ifcDataStore?.entities.getName(id) || `IFC object #${id}` }));
   void selected; void scalar;
   function release() {
     const current = draft.current; draft.current = null;

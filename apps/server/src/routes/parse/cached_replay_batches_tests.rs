@@ -108,12 +108,12 @@ async fn seed_cache_from_batches(
     let metadata_bytes = serde_json::to_vec(&sample_metadata_header(cache_key, total_meshes)).unwrap();
     state
         .cache
-        .set_bytes(&format!("{cache_key}-parquet-metadata-v8"), &metadata_bytes)
+        .set_bytes(&format!("{cache_key}-parquet-metadata-v9"), &metadata_bytes)
         .await
         .unwrap();
     state
         .cache
-        .set_bytes(&format!("{cache_key}-parquet-v12"), &combined)
+        .set_bytes(&format!("{cache_key}-parquet-v14"), &combined)
         .await
         .unwrap();
     seed_current_data_model(state, cache_key).await;

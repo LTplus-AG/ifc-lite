@@ -122,6 +122,25 @@ export function validateJsonGraph(root: unknown): void {
   }
 }
 
+/** One place per added record, live or deleted, and the saved list follows them. */
+function creationPositions(state: Record<string, unknown>, nextExpressId: number): void {
+  if (state.creationPositions === undefined) return;
+  const live = list(state.createdEntities).map(item => record(item).expressId as number);
+  const places = new Map([...live, ...list(state.forgotten).map(item => record(item).expressId as number)].map(expressId => [expressId, expressId]));
+  const listed = new Set<number>();
+  for (const item of list(state.creationPositions)) {
+    const [expressId, position] = tuple(item, 2) as [number, number]; id(expressId);
+    // A position at or above the next id would place records created later before this one.
+    if (typeof position !== 'number' || !(position >= Number.MIN_SAFE_INTEGER && position < nextExpressId)
+      || !places.has(expressId) || listed.has(expressId)) throw new TypeError('Invalid snapshot creation position.');
+    listed.add(expressId); places.set(expressId, position);
+  }
+  if (new Set(places.values()).size !== places.size) throw new TypeError('Two records share a snapshot creation position.');
+  for (let i = 1; i < live.length; i++) {
+    if (places.get(live[i - 1])! > places.get(live[i])!) throw new TypeError('Snapshot records do not follow their creation positions.');
+  }
+}
+
 export function validateSnapshot(value: unknown): asserts value is OverlaySnapshotV1 {
   validateJsonGraph(value);
   const dto = record(value);
@@ -160,6 +179,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
     for (const row of list(rows.detachedSets ?? [])) detached(row);
     journal(rows.journal);
   }
+  creationPositions(state, dto.nextExpressId as number);
 }
 
 const replayableTypes = new Set(['CREATE_PROPERTY', 'UPDATE_PROPERTY', 'DELETE_PROPERTY', 'CREATE_PROPERTY_SET', 'DELETE_PROPERTY_SET', 'DETACH_PROPERTY_SET', 'DETACH_QUANTITY_SET', 'CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET', 'UPDATE_ATTRIBUTE', 'UPDATE_POSITIONAL_ATTRIBUTE', 'UPDATE_ENTITY_TYPE', 'CREATE_ENTITY', 'DELETE_ENTITY']);

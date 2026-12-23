@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { detachKey, type DetachedSet } from './detached-sets.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
+import { positionsFromListOrder, savedPositions } from './entity-order.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
 import { attributeKey, propertyKey, quantityKey } from './types.js';
@@ -48,7 +49,9 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
       property: [...state.deletedPsets].map(key => [entityId(key), setName(key)]),
       quantity: [...state.deletedQsets].map(key => [entityId(key), setName(key)]),
     },
-    createdEntities: [...state.newEntities.values()], tombstones: [...state.tombstones], aliases: [...state.entityAliases],
+    createdEntities: [...state.newEntities.values()],
+    ...(state.creationPositions.size && { creationPositions: [...state.creationPositions] }),
+    tombstones: [...state.tombstones], aliases: [...state.entityAliases],
     forgotten: [...state.forgottenCreatedEntities].map(id => ({ expressId: id, rows: state.forgottenEntityOverlay.has(id) ? forgottenRows(id, state.forgottenEntityOverlay.get(id)!, state) : null })),
   };
 }
@@ -86,8 +89,13 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const [id, name] of dto.state.deletedSets.property) { const key = id + ':' + name; if (state.deletedPsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedPsets.add(key); }
   for (const [id, name] of dto.state.deletedSets.quantity) { const key = id + ':' + name; if (state.deletedQsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedQsets.add(key); }
   for (const [id, row] of dto.state.detachedSets ?? []) bucket(state.detachedSets, id, detachKey(row), row);
+  const live = dto.state.createdEntities.map(row => row.expressId), deleted = dto.state.forgotten.map(row => row.expressId);
+  const saved = dto.state.creationPositions;
+  const positions = saved ? savedPositions(saved, [...live, ...deleted]) : positionsFromListOrder(live, deleted);
+  for (const [id, position] of positions) { unique(state.creationPositions, id, position); state.positionFloor = Math.min(state.positionFloor, Math.floor(position)); }
   for (const row of dto.state.createdEntities) {
-    unique(state.newEntities, row.expressId, row);
+    if (state.newEntities.has(row.expressId)) throw new Error('Duplicate overlay snapshot target.');
+    state.newEntities.set(row.expressId, row, state.creationPositions.get(row.expressId) ?? row.expressId);
     state.nextAllocatedId = Math.max(state.nextAllocatedId, row.expressId);
   }
   for (const id of dto.state.tombstones) { if (state.tombstones.has(id) || state.newEntities.has(id)) throw new Error('Conflicting entity tombstone.'); state.tombstones.add(id); }

@@ -9,6 +9,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import { projectionRefusalText } from '@/lib/terrain-imagery/projection-refusal.js';
 import proj4 from 'proj4';
 import { localViewerToProjected } from '@ifc-lite/geometry';
 import type { FederatedModel } from '@/store';
@@ -107,7 +108,7 @@ async function fetchBitmap(url: string): Promise<ImageBitmap> {
 /** The tile mosaic over `bounds` (terrain CRS), stitched onto one canvas. */
 async function xyzMosaic(spec: Extract<TileSourceSpec, { kind: 'xyz' }>, terrainCrs: string, bounds: PlanBounds) {
   const operation = await resolveProjectionOperation(terrainCrs);
-  if (operation.kind === 'refused') return { ok: false as const, reason: translate('terrainImagery.failure.crsUnresolved', { crs: terrainCrs, reason: operation.reason.replace(/-/g, ' ') }) };
+  if (operation.kind === 'refused') return { ok: false as const, reason: translate('terrainImagery.failure.crsUnresolved', { crs: terrainCrs, reason: projectionRefusalText(operation.reason) }) };
   const toLonLat = proj4(operation.definition, 'EPSG:4326');
   const [minX, minY, maxX, maxY] = bounds;
   const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map((corner) => toLonLat.forward(corner) as number[]);

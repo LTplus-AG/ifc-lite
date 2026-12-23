@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 /// The flat transport's mesh table.
 ///
-/// `-parquet-v6` (issue #3888; now `-parquet-v13`): the `vertex_start`/`vertex_count` and
+/// `-parquet-v6` (issue #3888; now `-parquet-v15`): the `vertex_start`/`vertex_count` and
 /// `index_start`/`index_count` columns no longer name a block this row OWNS.
 /// Several rows can point at ONE shared block — the rotation-aware shape
 /// sharing `/optimized` has carried since #3575, brought to the flat route —
@@ -152,7 +152,7 @@ impl<'a> MeshRow<'a> {
     ///
     /// Here rather than at the call site so the field order is stated once,
     /// next to the schema whose column order it feeds. On every unshared row,
-    /// which is every row of a `-parquet-v12` payload, the block is `mesh`'s own.
+    /// which is every row of a `-parquet-v14` payload, the block is `mesh`'s own.
     pub fn new(mesh: &'a crate::types::MeshData, placement: RowPlacement) -> Self {
         Self {
             express_id: mesh.express_id,

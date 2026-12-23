@@ -10,7 +10,6 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
-import type { EntityNeighbours } from './entity-order.js';
 import { restoreDisplaced, rowsInReach, withDisplaced } from './displaced-rows.js';
 import { setPropertyMutations, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
@@ -20,7 +19,6 @@ import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMu
 import { quantityKey } from './types.js';
 /** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
-  neighbours?: EntityNeighbours; // in creation order when it was deleted; not in saved snapshots
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
   quantityEntries: Array<[key: string, mutation: QuantityMutation]>;
   attributeEntries: Array<[key: string, mutation: AttributeMutation]>;
@@ -55,6 +53,9 @@ export class MutableOverlayState {
   protected positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>> = new Map(); // entityId -> argIndex -> value
   protected typeMutations: Map<number, EntityTypeMutation> = new Map(); // entityId -> retype intent
   protected newEntities: NewEntityMap = new NewEntityMap();
+  /** Creation positions of added records, live or deleted, that differ from the express id. */
+  protected creationPositions: Map<number, number> = new Map();
+  protected positionFloor = 1; // No position is lower, also not in an open undo record. A merge lowers it.
   // Class and possible-reference rows; no geometry payload is copied here.
   protected overriddenEntities: NewEntityMap = new NewEntityMap();
   protected overriddenSourceIds: Set<number> = new Set();
@@ -293,8 +294,7 @@ export class MutableOverlayState {
     const { entityId, setName } = copy;
     restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId);
-    const prefix = `${entityId}:${setName}:`;
-    const maskKey = `${entityId}:${setName}`;
+    const maskKey = `${entityId}:${setName}`, prefix = `${maskKey}:`;
     const [masks, sets] = copy.kind === 'property'
       ? [this.deletedPsets, this.newPsets as Map<number, Map<string, unknown>>]
       : [this.deletedQsets, this.newQsets as Map<number, Map<string, unknown>>];
@@ -352,6 +352,7 @@ export class MutableOverlayState {
       positionalAttrMutations: this.positionalAttrMutations,
       typeMutations: this.typeMutations,
       newEntities: this.newEntities,
+      creationPositions: this.creationPositions, positionFloor: this.positionFloor,
       overriddenEntities: this.overriddenEntities,
       overriddenSourceIds: this.overriddenSourceIds,
       tombstones: this.tombstones,
@@ -376,7 +377,7 @@ export class MutableOverlayState {
       this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
       this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);
       this.newPsets = OrderedOverlayMap.from(this.newPsets);
-      this.newEntities = NewEntityMap.from(this.newEntities);
+      this.newEntities = NewEntityMap.from(this.newEntities, this.creationPositions);
       this.overriddenEntities = NewEntityMap.from(this.overriddenEntities);
       // Detached initialization stays silent; a live restoration notifies once the view is whole.
       if (revision === undefined) for (const id of changedIds ?? [undefined]) overlayChanged(this, id);

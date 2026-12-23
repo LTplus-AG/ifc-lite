@@ -221,7 +221,7 @@ export function useFileCommands(): FileCommands {
     if (newFilesAreIfcx && existingIsIfcx && !publishClosesModels(useViewerStore.getState())) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
-      addIfcxLayer(supportedFiles, handles);
+      void addIfcxLayer(supportedFiles, handles);
     } else if (newFilesAreIfcx && !existingIsIfcx && ifcDataStore) {
       // User trying to add IFCX to IFC4 model - won't work
       console.warn('[toolbar] Cannot add IFCX files to non-IFCX model');
@@ -312,7 +312,7 @@ export function useFileCommands(): FileCommands {
     const failedNames = reads.filter((r) => !r.fresh).map((r) => `"${r.model.name}"`);
 
     if (ok.length === 0) {
-      toast.error(`Couldn't re-read ${failedNames.join(', ')}. Files may have moved, been deleted, or access was denied.`);
+      toast.error(t('notices.reload.unreadable', { files: failedNames.join(', ') }));
       return;
     }
 
@@ -320,7 +320,7 @@ export function useFileCommands(): FileCommands {
     // would silently drop every failed model from the scene. Refuse instead:
     // the user keeps the loaded (stale) federation and gets told why.
     if (targets.length > 1 && failedNames.length > 0) {
-      toast.error(`Refresh cancelled: couldn't re-read ${failedNames.join(', ')}. Keeping the loaded models.`);
+      toast.error(t('notices.reload.cancelled', { files: failedNames.join(', ') }));
       return;
     }
 
@@ -353,7 +353,9 @@ export function useFileCommands(): FileCommands {
 
     // Any failed read returned early above, so reaching here means every
     // targeted model was re-read and reloaded.
-    toast.success(ok.length === 1 ? `Refreshed "${ok[0].fresh.name}"` : `Refreshed ${ok.length} models`);
+    toast.success(ok.length === 1
+      ? t('notices.reload.file', { file: ok[0].fresh.name })
+      : t('notices.reload.models', { count: ok.length }));
   }, [loadFile, addModel, clearAllModels, t]);
 
   useFileHostRegistration({ handleOpenClick, handleAddModelClick, handleRefresh,

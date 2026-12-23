@@ -33,6 +33,7 @@
     "ModelBounds": "struct { max_x: f64; max_y: f64; max_z: f64; min_x: f64; min_y: f64; min_z: f64; sample_count: usize }",
     "ParseEvent": "enum { Completed { duration_ms: f64; entity_count: usize; triangle_count: usize }; EntityScanned { id: u32; ifc_type: IfcType; position: usize }; Error { message: String; position: Option<usize> }; GeometryReady { id: u32; triangle_count: usize; vertex_count: usize }; Progress { entities_processed: usize; percent: f32; phase: String; total_entities: usize }; Started { file_size: usize; timestamp: f64 } }",
     "ProfileCategory": "enum { Arbitrary; Composite; Parametric }",
+    "ProjectUnitMap": "struct {  }",
     "ProjectUnits": "struct {  }",
     "RecordWidthLimit": "enum { Attributes; Tokens }",
     "ResolvedUnit": "struct { si_scale: f64; symbol: String }",

@@ -8,7 +8,7 @@
 
 use super::GeometryRouter;
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{is_geometry_job, EntityDecoder, RtcVerdict};
+use ifc_lite_core::{is_geometry_job, EntityDecoder, ProjectUnitMap, RtcVerdict};
 
 /// Cap on usable translation samples per RTC detection window.
 const MAX_SAMPLES: usize = 50;
@@ -110,6 +110,63 @@ impl GeometryRouter {
         self.detect_rtc_anchor_for_file(content, decoder)
             .map(RtcVerdict::of_anchor)
             .or_else(|| ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale))
+    }
+
+    /// [`Self::detect_rtc_offset_for_file`] for a file whose projects use
+    /// different units (#14634): the same window and the same vote, with every
+    /// sample read in the units of its own project. A millimetre project read
+    /// in metres would vote for an origin a thousand times too far out, and
+    /// every mesh of the file would lose its precision to it.
+    ///
+    /// Leaves `decoder` seeded with the scales it came with.
+    pub fn detect_rtc_offset_for_projects(
+        &self,
+        content: &[u8],
+        units: &ProjectUnitMap,
+        decoder: &mut EntityDecoder,
+    ) -> Option<RtcVerdict> {
+        // Not drained: these mesh nothing.
+        let routers: Vec<Self> = units
+            .groups()
+            .iter()
+            .map(|scales| {
+                let mut router = Self::with_scale(scales.geometry_length_scale());
+                if scales.length_unit_refused.is_some() {
+                    router.refuse_length_unit();
+                }
+                router
+            })
+            .collect();
+        let own = (decoder.length_unit_scale(), decoder.plane_angle_to_radians());
+        let mut seeded = None;
+        let mut samples: Vec<(f64, f64, f64)> = Vec::new();
+        for (id, start, end) in file_geometry_spans(content) {
+            if samples.len() == MAX_SAMPLES {
+                break;
+            }
+            let group = units.group_of(id);
+            if group != seeded {
+                let (length, angle) = group.map_or(own, |group| {
+                    let scales = &units.groups()[group];
+                    (scales.geometry_length_scale(), scales.plane_angle_to_radians)
+                });
+                decoder.seed_unit_scales(length, angle);
+                seeded = group;
+            }
+            let router = group.map_or(self, |group| &routers[group]);
+            if router.length_unit_refused() {
+                continue;
+            }
+            if let Ok(entity) = decoder.decode_at_uncached(start, end) {
+                samples.extend(router.sample_element_translation(&entity, decoder));
+            }
+        }
+        decoder.seed_unit_scales(own.0, own.1);
+        if !samples.is_empty() {
+            return Some(RtcVerdict::of_anchor(Self::rtc_offset_from_translations(&samples)));
+        }
+        let scale = self.unit_scale();
+        ifc_lite_core::scan_placement_bounds(content, scale).rtc_offset(scale)
     }
 }
 

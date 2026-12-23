@@ -73,6 +73,7 @@ mod prepass_type_material;
 mod prepass_wire;
 mod processor;
 mod product_geometry_audit;
+pub mod project_units;
 pub use product_geometry_audit::ProductGeometryAudit;
 pub mod scan;
 pub mod discovery;

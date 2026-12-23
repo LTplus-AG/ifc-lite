@@ -54,7 +54,7 @@ fn c4_11b_mid_scan_meta_leases_a_partial_index_and_tail_meta_a_complete_one() {
             bytes,
             &Default::default(),
             false,
-            |discovery, decoder, mode| {
+            |discovery, decoder, mode, _| {
                 calls += 1;
                 if jobs > 50 {
                     assert!(matches!(mode, MetaMode::StreamingPartial { .. }));

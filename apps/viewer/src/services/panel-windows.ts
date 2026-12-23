@@ -28,6 +28,7 @@ import { getViewerStoreApi } from '@/store';
 import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { resolve } from '@/i18n/registry';
+import { toast } from '@/components/ui/toast-store';
 
 interface DocumentPictureInPictureApi {
   requestWindow(options?: { width?: number; height?: number }): Promise<Window>;
@@ -136,7 +137,7 @@ function detach(id: WorkspacePanelId, closeWindow: boolean): void {
 
 /**
  * Tear `id` off into a PiP / popup window. Returns the window kind, or null if
- * the browser blocked it or the host switched the panel off (`lib/features`).
+ * the browser blocked it (which it reports) or the host switched the panel off (`lib/features`).
  * Safe to call from a click handler (consumes the user activation
  * synchronously before the first await).
  */
@@ -171,7 +172,10 @@ export async function openPanelWindow(id: WorkspacePanelId): Promise<PanelWindow
     win = window.open('', `ifc-lite-panel-${id}`, features);
     kind = 'popup';
   }
-  if (!win) return null; // blocked by a popup blocker
+  if (!win) { // blocked by a popup blocker; the panel stays where it was
+    toast.error(resolve('shellChrome.activityBar.popOutBlocked'));
+    return null;
+  }
   observeWindowInput(win); // its input publishes a held edit too (#10535)
 
   try {

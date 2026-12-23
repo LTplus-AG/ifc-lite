@@ -70,19 +70,22 @@ export interface PsetPropertySinks {
   roundedIntegers: RoundedInteger[];
 }
 
+const isNumeric = (type: PropertyValueType): boolean => type === PropertyValueType.Real || type === PropertyValueType.Integer;
+
 /**
  * The type a value is written as. A bounded value reads as its display text,
  * `9 [1 – 9]`, under the type of its bounds. As a number that is `NaN`, which
  * JSON writes as `null`, so text that is no number goes out as text (#14649).
  */
 function writtenType({ value, type }: PsetLike['properties'][number]): PropertyValueType {
-  const numeric = type === PropertyValueType.Real || type === PropertyValueType.Integer;
-  return numeric && typeof value === 'string' && !Number.isFinite(Number(value)) ? PropertyValueType.Text : type;
+  return isNumeric(type) && typeof value === 'string' && !Number.isFinite(Number(value)) ? PropertyValueType.Text : type;
 }
 
 /** IFCX uses native JSON types rather than IFC wrapped types, except for an integer beyond 2^53. */
 function toIfcxValue(value: PropertyValue, type: PropertyValueType): PropertyValue | TypedPropertyValue {
   if (value === null || value === undefined) return null;
+  // Blank text states no number, but `Number('')` is 0.
+  if (isNumeric(type) && typeof value === 'string' && value.trim() === '') return null;
   const exact = ifcxPropertyValue(value, type);
   if (exact !== value) return exact;
   switch (type) {

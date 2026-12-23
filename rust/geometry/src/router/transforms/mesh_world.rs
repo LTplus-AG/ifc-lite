@@ -4,6 +4,7 @@
 
 //! Final mesh world transform: f32 local-frame relativization + RTC fold + inverse-transpose normals.
 
+use super::super::frame_parts::position_extent;
 use super::super::GeometryRouter;
 use crate::{Mesh, Point3, Vector3};
 use nalgebra::Matrix4;
@@ -12,10 +13,11 @@ use nalgebra::Matrix4;
 // mapped translation into vertices can visibly perturb small IFC features.
 pub(crate) const LARGE_MAPPED_ORIGIN_M: f64 = 1_000.0;
 
-// Beyond 1,000 km an absolute f32 coordinate has 6 cm spacing or worse, which
-// no longer holds an opening or a host face (#6478). Nearer RTC-frame meshes keep
-// the absolute frame the native router has always used.
-pub(crate) const FAR_RTC_FRAME_M: f64 = 1_000_000.0;
+// Beyond this distance from the frame origin a mesh is stored in its own local
+// frame. The exact cuts allow for the f32 spacing at the operands' coordinates,
+// so what they allow grows with the distance: a 2 mm sheet was cut wrongly from
+// 5 km on, a 20 mm wall from 40 km on.
+pub(crate) const FAR_RTC_FRAME_M: f64 = LARGE_MAPPED_ORIGIN_M;
 
 #[inline]
 fn source_point<const HAS_ORIGIN: bool>(chunk: &[f32], origin: [f64; 3]) -> Point3<f64> {
@@ -110,16 +112,12 @@ impl GeometryRouter {
     /// during raw world-coordinate triangulation are guarded by `rtc_applied`.
     #[inline]
     pub(crate) fn transform_mesh_world(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) {
-        // Native normally keeps absolute f32 vertices, but an intermediate
-        // mapped origin at this scale needs the same local frame as the viewer.
-        // Opening cutters also use this policy when their mapped origin is large.
+        // Native normally keeps absolute f32 vertices, but a mesh far from the
+        // frame origin needs the same local frame as the viewer. Opening cutters
+        // use this policy too.
         let frame = self.world_frame();
-        let needs_local_frame = frame.needs_local_frame(mesh, transform);
-        frame.transform_mesh_world_framed(
-            mesh,
-            transform,
-            self.local_frame_enabled() || needs_local_frame,
-        );
+        let framed = self.local_frame_enabled() || frame.needs_local_frame(mesh, transform);
+        frame.transform_mesh_world_framed(mesh, transform, framed);
     }
 
     /// The captured RTC frame that world placement and its predicates use.
@@ -130,7 +128,7 @@ impl GeometryRouter {
 
     #[cfg(test)]
     pub(crate) fn needs_local_frame(&self, mesh: &Mesh, transform: &Matrix4<f64>) -> bool {
-        self.world_frame().needs_local_frame(mesh, transform)
+        self.world_frame().needs_local_frame(&mut mesh.clone(), transform)
     }
 
     #[cfg(test)]
@@ -187,24 +185,32 @@ impl WorldFrame {
 
     /// Whether a mesh placed by `transform` must be stored in a per-mesh local
     /// frame: its mapped origin is large ([`Self::mapped_origin_needs_local_frame`]),
-    /// or the model RTC offset leaves it at least [`FAR_RTC_FRAME_M`] from the
-    /// RTC origin. In the second case absolute f32 positions would sit on a
-    /// coarse grid (0.5 m at 5,000 km), quantising host geometry and collapsing
-    /// opening cutters into degenerate boxes (#6478). Shared by host and cutter
-    /// placement so both are framed before any f32 cast.
-    pub(crate) fn needs_local_frame(&self, mesh: &Mesh, transform: &Matrix4<f64>) -> bool {
+    /// or its centre lies at least [`FAR_RTC_FRAME_M`] from the origin of the
+    /// output frame, with or without a model RTC offset. In the second case
+    /// absolute f32 positions would sit on a coarse grid (4 mm at 50 km, 0.5 m
+    /// at 5,000 km), quantising host geometry and collapsing opening cutters
+    /// into degenerate boxes (#6478). Shared by host and cutter placement so
+    /// both are framed before any f32 cast.
+    ///
+    /// Every mesh passes here right before it is placed, and placement publishes
+    /// the same box as `local_bounds` (#1474). It is stored here, so the vertices
+    /// are read once.
+    pub(crate) fn needs_local_frame(&self, mesh: &mut Mesh, transform: &Matrix4<f64>) -> bool {
         if self.mapped_origin_needs_local_frame(mesh, transform) {
             return true;
         }
-        if !self.has_rtc_offset() || mesh.is_empty() {
+        let Some(extent) = position_extent(&mesh.positions) else {
             return false;
+        };
+        // With an origin, placement measures in f64 (#5792); a box that is
+        // already published (#5698) stays.
+        if mesh.origin == [0.0; 3] {
+            mesh.local_bounds = mesh.local_bounds.or(Some(extent));
         }
-        let (min, max) = mesh.bounds();
-        let centre = transform.transform_point(&Point3::new(
-            mesh.origin[0] + (min.x as f64 + max.x as f64) / 2.0,
-            mesh.origin[1] + (min.y as f64 + max.y as f64) / 2.0,
-            mesh.origin[2] + (min.z as f64 + max.z as f64) / 2.0,
-        ));
+        let mid = |axis: usize| {
+            mesh.origin[axis] + (extent[axis] as f64 + extent[axis + 3] as f64) / 2.0
+        };
+        let centre = transform.transform_point(&Point3::new(mid(0), mid(1), mid(2)));
         let rtc = self.pending_rtc_offset(mesh);
         [centre.x - rtc.0, centre.y - rtc.1, centre.z - rtc.2]
             .iter()
@@ -249,7 +255,8 @@ impl WorldFrame {
         // itself (issue #1474): `mesh.positions` is still untouched here — both
         // branches below only start mutating it in their own loops — so this is
         // exactly the object-space extent `transform` is about to bake into
-        // world space. A single extra min/max pass, no allocation.
+        // world space. One min/max pass, no allocation, and none at all when
+        // `needs_local_frame` has just stored the box.
         mesh.local_bounds = mesh.local_bounds.or_else(|| {
             if mesh.positions.is_empty() {
                 None
@@ -276,20 +283,7 @@ impl WorldFrame {
                     enclosing(max[2], false),
                 ])
             } else {
-                let mut min = [f32::INFINITY; 3];
-                let mut max = [f32::NEG_INFINITY; 3];
-                for chunk in mesh.positions.chunks_exact(3) {
-                    for k in 0..3 {
-                        let value = chunk[k];
-                        if value < min[k] {
-                            min[k] = value;
-                        }
-                        if value > max[k] {
-                            max[k] = value;
-                        }
-                    }
-                }
-                Some([min[0], min[1], min[2], max[0], max[1], max[2]])
+                position_extent(&mesh.positions)
             }
         });
         mesh.local_to_world = Some(crate::math::mat4::from_na(transform));

@@ -10,6 +10,7 @@
  * is testable end to end against the real LandXML mesh builder.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { localViewerToProjected, type CoordinateInfo, type MeshData, type ModelSpatialReference } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { drapeUv, uvCovered, type DrapeProjection } from '@/lib/terrain-imagery/drape-projection.js';
@@ -74,7 +75,7 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
   const crs = terrainCrsOf(document);
   if (!crs.ok) return crs;
   if (crs.value !== projection.crs) {
-    return { ok: false, reason: `The projection is expressed in ${projection.crs}, the terrain in ${crs.value}.` };
+    return { ok: false, reason: translate('terrainImagery.failure.crsMismatch', { imageCrs: projection.crs, terrainCrs: crs.value }) };
   }
   if (!document.units) return { ok: false, reason: 'The terrain has no resolved units, so it has no rendered surface.' };
   const surfaces = new Map<string, LandXmlTinSurface>(document.surfaces.map((surface) => [surface.sourceId, surface]));
@@ -113,7 +114,7 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
   }
   if (meshes.length === 0) return { ok: false, reason: 'The model has no rendered TIN surface to drape.' };
   if (covered === 0) {
-    return { ok: false, reason: 'The image covers no vertex of this terrain: it lies elsewhere in the same CRS.' };
+    return { ok: false, reason: translate('terrainImagery.failure.elsewhere') };
   }
   return { ok: true, value: { terrainCrs: crs.value, meshes, totalVertices: seen.size, coveredVertices: covered } };
 }
@@ -124,7 +125,7 @@ export function siteContextTerrainCrs(spatialReference?: ModelSpatialReference):
   if (id) return { ok: true, value: id };
   return {
     ok: false,
-    reason: 'The terrain declares no horizontal EPSG coordinate system, so imagery cannot be placed on it.',
+    reason: translate('terrainImagery.failure.noCrs'),
   };
 }
 
@@ -141,7 +142,7 @@ export function planProjectedTerrainDrape(
   const crs = siteContextTerrainCrs(source.spatialReference);
   if (!crs.ok) return crs;
   if (crs.value.toUpperCase() !== projection.crs.toUpperCase()) {
-    return { ok: false, reason: `The projection is expressed in ${projection.crs}, the terrain in ${crs.value}.` };
+    return { ok: false, reason: translate('terrainImagery.failure.crsMismatch', { imageCrs: projection.crs, terrainCrs: crs.value }) };
   }
   const ref = source.spatialReference!;
   const coordInfo = source.preAlignment?.coordinateInfo ?? source.coordinateInfo;
@@ -170,7 +171,7 @@ export function planProjectedTerrainDrape(
         yupOffset,
       );
       if (!projected) {
-        return { ok: false, reason: 'Could not project terrain vertices back into the declared CRS.' };
+        return { ok: false, reason: translate('terrainImagery.failure.verticesNotProjected') };
       }
       const [u, vCoord] = drapeUv(projection, projected[0], projected[1]);
       uvs[v * 2] = u;
@@ -180,9 +181,9 @@ export function planProjectedTerrainDrape(
     }
     meshes.push({ index, uvs });
   }
-  if (meshes.length === 0) return { ok: false, reason: 'The terrain model has no surface meshes to drape.' };
+  if (meshes.length === 0) return { ok: false, reason: translate('terrainImagery.failure.noMeshes') };
   if (coveredVertices === 0) {
-    return { ok: false, reason: 'The image covers no vertex of this terrain: it lies elsewhere in the same CRS.' };
+    return { ok: false, reason: translate('terrainImagery.failure.elsewhere') };
   }
   return { ok: true, value: { terrainCrs: crs.value, meshes, totalVertices, coveredVertices } };
 }

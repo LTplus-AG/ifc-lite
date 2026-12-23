@@ -206,7 +206,7 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
         <div className="w-32 pt-2">
           <Label>{t('geometryExport.glb.colorSourceLabel')}</Label>
         </div>
-        <div className="flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-2">
           <Select
             value={colorSource}
             onValueChange={(v) => setColorSource(v as ColorSource)}

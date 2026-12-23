@@ -118,9 +118,14 @@ export function captureSiteContextAnchorInputs(modelId: string) {
   };
 }
 
+/**
+ * Whether the site is still the one that was captured. The store also publishes a new `models` map for things that
+ * say nothing about it, such as a finished spatial index. Those must not count: the panel would be torn down and
+ * rebuilt, and a click that was under way would be lost. The placement covers the model and its reference model.
+ */
 export function siteContextAnchorInputsCurrent(inputs: ReturnType<typeof captureSiteContextAnchorInputs>): boolean {
   const now = captureSiteContextAnchorInputs(inputs.modelId);
-  return inputs.models === now.models && inputs.mutations === now.mutations && inputs.override === now.override
+  return inputs.mutations === now.mutations && inputs.override === now.override
     && inputs.geometry === now.geometry && inputs.data === now.data && inputs.placement === now.placement;
 }
 

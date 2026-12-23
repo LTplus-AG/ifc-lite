@@ -29,6 +29,8 @@
  *   Data: positions (Float32 × positionsLen), normals (Float32 × normalsLen),
  *         indices (Uint32 × indicesLen). Offsets/lengths are ELEMENT counts;
  *         indices stay local to each template's vertex range (0-based).
+ *         The encoders give each template its own range in each pool; the reader
+ *         only checks that all templates together read no more than a pool holds.
  *
  * VERSIONING: APPEND-ONLY FIELDS AND A STRIDE THE READER READS.
  *
@@ -242,6 +244,7 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
   const view = new DataView(buffer);
 
   const templates: DecodedInstancedTemplate[] = [];
+  let posRead = 0, nrmRead = 0, idxRead = 0;
   for (let t = 0; t < templateCount; t += 1) {
     const base = templateTableOffset + t * TEMPLATE_RECORD_BYTES;
     const posOff = view.getUint32(base, true);
@@ -264,6 +267,14 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
       idxOff + idxLen > indicesLen
     ) {
       throw new Error(`Instanced shard template ${t} pool offset out of bounds`);
+    }
+    // The encoders give each template a range of its own, so all templates
+    // together never read more than the pools hold.
+    posRead += posLen;
+    nrmRead += nrmLen;
+    idxRead += idxLen;
+    if (posRead > positionsLen || nrmRead > normalsLen || idxRead > indicesLen) {
+      throw new Error(`Instanced shard templates up to ${t} read more than their pools hold`);
     }
     templates.push({
       positions: positions.subarray(posOff, posOff + posLen),

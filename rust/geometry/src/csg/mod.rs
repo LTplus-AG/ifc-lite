@@ -19,6 +19,7 @@ use census::record_csg_op;
 mod consolidate;
 mod degenerate_check;
 mod group_cut;
+mod half;
 mod normals;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
@@ -441,7 +442,7 @@ impl ClippingProcessor {
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
-        self.clip_mesh_with_eps(mesh, plane)
+        self.clip_mesh_with_eps(mesh, plane, false)
             .map(|(clipped, _)| clipped)
     }
 
@@ -450,11 +451,12 @@ impl ClippingProcessor {
         plane_eps::PlaneEps::new(mesh, self.epsilon).for_normal(&plane.normal)
     }
 
-    /// [`Self::clip_mesh`], also returning the epsilon it classified with: a
-    /// kept vertex lies up to that far behind `plane`, so whoever looks for
-    /// the section on the result has to look that far too.
+    /// [`Self::clip_mesh`], or [`Self::clip_half`] for `one_half`, also
+    /// returning the epsilon it classified with: a kept vertex lies up to that
+    /// far behind `plane`, so whoever looks for the section on the result has
+    /// to look that far too.
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane) -> Result<(Mesh, f64)> {
+    pub(crate) fn clip_mesh_with_eps(&self, mesh: &Mesh, plane: &Plane, one_half: bool) -> Result<(Mesh, f64)> {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
 
@@ -494,8 +496,17 @@ impl ClippingProcessor {
 
             let triangle = Triangle::new(v0, v1, v2);
 
+            let only_touches = one_half
+                && [v0, v1, v2].iter().all(|v| plane.signed_distance(v) <= eps);
+
             // Clip triangle
             match plane_eps::clip_triangle_with_epsilon(&triangle, plane, eps) {
+                // Faces point away from their material, so a face on the plane
+                // that points into this half bounds the other one.
+                ClipResult::AllFront(tri)
+                    if only_touches && tri.cross_product().dot(&plane.normal) > 0.0 => {}
+                // The other half keeps this triangle whole.
+                ClipResult::Split(_) if only_touches => {}
                 ClipResult::AllFront(tri) => {
                     // Keep original triangle
                     add_triangle_to_mesh(&mut result, &tri);

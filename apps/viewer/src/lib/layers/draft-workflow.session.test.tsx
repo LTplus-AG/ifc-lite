@@ -126,6 +126,35 @@ it('a session draft that loads moves the baseline to before the load and clears 
   assert.equal(after.undoStacks.get(modelId), undefined, 'the published edits were cleared');
 });
 
+for (const replaced of [false, true]) {
+  it(`a session draft whose recomposition fails ${replaced ? 'after' : 'before'} the scene is replaced ${replaced ? 'starts after the published edits' : 'keeps its edits in the next draft'}`, async (t: TestContext) => {
+    await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+    session = await createCollabSession({ roomId: `draft-room-fails-${replaced}`, user: { id: 'u1', name: 'alice' }, provider: 'memory' });
+    createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+    const baseline = session.captureDocState();
+    setAttribute(session.doc, 'wall-guid-1', 'bsi::ifc::v5a::Pset_FireSafety::FireRating', 'REI90');
+    useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline, collabPeers: [], collabPeersSinceBaseline: false } as never);
+    const published = session.captureDocState();
+    if (!replaced) failPreflightRead(t);
+    let reset = false;
+
+    await act(async () => assert.rejects(publishLocalLayerDraft('session', 'fire pass', 'alice', {
+      addIfcxOverlays: async (files, options) => {
+        useViewerStore.setState({ collabPeersSinceBaseline: true }); // a peer joins during the load
+        return hookApi!.addIfcxOverlays(files, {
+          ...options,
+          onPrimaryReset: () => { reset = true; options?.onPrimaryReset?.(); throw new Error('failed after the reset'); },
+        });
+      },
+    }), /re-composition did not load/));
+
+    const after = useViewerStore.getState();
+    assert.equal(reset, replaced, 'precondition: the failure came where the case says');
+    assert.deepEqual([...(after.collabDraftBaseline ?? [])], [...(replaced ? published : baseline)]);
+    assert.equal(after.collabPeersSinceBaseline, true, 'the peer still marks the next draft hybrid');
+  });
+}
+
 it('#12335 a viewer draft whose recomposition fails keeps its pending edits', async (t: TestContext) => {
   const FIRE = 'bsi::ifc::v5a::Pset_FireSafety::FireRating';
   const base = { header: { id: 'base-layer', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '' }, imports: [], schemas: {},

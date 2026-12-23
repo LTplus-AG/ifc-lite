@@ -20,9 +20,10 @@ import { emptyPlacementState } from '@/lib/model-placement/state';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
 import { modelEditTarget } from './mutation-modelling-records';
+import { seedSharedMeshedIds } from '@/lib/object-count';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy';
 
-const MODEL = 'm', STOREY = 40, WALL = 50, OTHER_WALL = 55, PROJECTION = 60, MARKING = 70, SHARED_MARKING = 71;
+const MODEL = 'm', STOREY = 40, WALL = 50, OTHER_WALL = 55, OPENING = 57, PROJECTION = 60, MARKING = 70, SHARED_MARKING = 71;
 
 const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
 const FIXTURE = `ISO-10303-21;
@@ -46,13 +47,21 @@ DATA;
 #51=IFCLOCALPLACEMENT(#41,#21);
 #55=IFCWALL(${guid(55)},$,'Other host',$,$,#56,$,$,$);
 #56=IFCLOCALPLACEMENT(#41,#21);
-#60=IFCPROJECTIONELEMENT(${guid(60)},$,'Projection',$,$,#61,$,$,$);
+#57=IFCOPENINGELEMENT(${guid(57)},$,'Opening without a shape',$,$,#58,$,$,$);
+#58=IFCLOCALPLACEMENT(#51,#21);
+#59=IFCRELVOIDSELEMENT(${guid(59)},$,$,$,#50,#57);
+#60=IFCPROJECTIONELEMENT(${guid(60)},$,'Projection',$,$,#61,#80,$,$);
 #61=IFCLOCALPLACEMENT(#51,#21);
 #62=IFCRELPROJECTSELEMENT(${guid(62)},$,$,$,#50,#60);
-#70=IFCSURFACEFEATURE(${guid(70)},$,'Marking',$,$,#72,$,$,$);
-#71=IFCSURFACEFEATURE(${guid(71)},$,'Shared marking',$,$,#73,$,$,$);
+#70=IFCSURFACEFEATURE(${guid(70)},$,'Marking',$,$,#72,#81,$,$);
+#71=IFCSURFACEFEATURE(${guid(71)},$,'Shared marking',$,$,#73,#82,$,$);
 #72=IFCLOCALPLACEMENT(#51,#21);
 #73=IFCLOCALPLACEMENT(#41,#21);
+#80=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
+#81=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
+#82=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));
+#83=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#84));
+#84=IFCEXTRUDEDAREASOLID($,#21,$,1.);
 #74=IFCRELADHERESTOELEMENT(${guid(74)},$,$,$,#50,(#70,#71));
 #75=IFCRELADHERESTOELEMENT(${guid(75)},$,$,$,#55,(#71));
 ENDSEC;
@@ -70,13 +79,14 @@ function mesh(expressId: number, entityIds?: number[]): MeshData {
   } as MeshData;
 }
 
-async function seed(meshes: MeshData[] = [WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING].map(id => mesh(id))) {
+async function seed(meshes: MeshData[] = [WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING].map(id => mesh(id)), instanced: number[] = []) {
   modelRotationBaker.clear();
   const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(FIXTURE).buffer as ArrayBuffer, { disableWorkerScan: true });
   const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
   const geometryResult = {
     meshes, totalTriangles: meshes.length, totalVertices: 3 * meshes.length,
     coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false },
+    instancedGeometryAabbs: new Map(instanced.map(id => [id, { min: [0, 0, 0], max: [1, 1, 1] }])),
   } as unknown as GeometryResult;
   useViewerStore.setState({
     ...fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, geometryResult, maxExpressId: 200 }),
@@ -85,7 +95,7 @@ async function seed(meshes: MeshData[] = [WALL, OTHER_WALL, PROJECTION, MARKING,
     undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(), dirtyModels: new Set(),
     removedMeshes: new Map(), removedNewEntities: new Map(), hiddenEntities: new Set(), pendingMeshRemovals: null,
   });
-  return ifcDataStore;
+  return { ifcDataStore, geometryResult };
 }
 
 const drawn = () => useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes.map(m => m.expressId).sort((a, b) => a - b);
@@ -102,7 +112,7 @@ for (const [name, remove] of CALLERS) describe(`deleting a host takes its featur
     assert.equal(remove(WALL), true);
     assert.deepEqual(drawn(), [OTHER_WALL, SHARED_MARKING], 'the surface feature another wall still has stays drawn');
     assert.ok([WALL, PROJECTION, MARKING].every(id => useViewerStore.getState().pendingMeshRemovals?.has(id)), 'the renderer is told to drop all three');
-    assert.deepEqual(hidden(), [], 'what is gone from the scene needs no hiding, and plain records never do');
+    assert.deepEqual(hidden(), [], 'neither what left the scene nor the opening, which has no shape, counts as hidden');
 
     useViewerStore.getState().undo(MODEL);
     assert.deepEqual(drawn(), [WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING]);
@@ -119,16 +129,33 @@ for (const [name, remove] of CALLERS) describe(`deleting a host takes its featur
     assert.deepEqual(drawn(), []);
   });
 
-  it('hides a feature whose mesh other elements share, and shows it again on undo', async () => {
-    await seed([mesh(WALL), mesh(MARKING, [MARKING, OTHER_WALL])]);
+  it('hides a feature that is drawn as an instance or in a mesh other elements share, and shows it again on undo', async () => {
+    await seed([mesh(WALL), mesh(OTHER_WALL, [OTHER_WALL, MARKING])], [PROJECTION]);
     remove(WALL);
-    assert.deepEqual(hidden(), [PROJECTION, MARKING], 'products without a mesh of their own are hidden, plain records are not');
+    assert.deepEqual(hidden(), [PROJECTION, MARKING], 'the opening has no shape to draw');
     useViewerStore.getState().undo(MODEL);
     assert.deepEqual(hidden(), []);
   });
 
+  it('hides an opening that got its shape in the session', async () => {
+    await seed();
+    modelEditTarget(useViewerStore.getState(), MODEL)!.editor.setPositionalAttribute(OPENING, 6, '#80');
+    remove(WALL);
+    assert.deepEqual(hidden(), [OPENING]);
+  });
+
+  it('hides a host and its features in a reopened snapshot after an element was added', async () => {
+    const { geometryResult } = await seed([]);
+    // The snapshot has no meshes to read; its drawn ids are known for this one result object only.
+    seedSharedMeshedIds(geometryResult, new Set([WALL, OTHER_WALL, PROJECTION, MARKING, SHARED_MARKING]));
+    useViewerStore.getState().appendGeometryBatch(MODEL, [mesh(150)]);
+    assert.notEqual(useViewerStore.getState().models.get(MODEL)!.geometryResult, geometryResult);
+    remove(WALL);
+    assert.deepEqual(hidden(), [WALL, PROJECTION, MARKING]);
+  });
+
   it('takes a feature authored in the session out of the tree and the scene, and undo puts it back', async () => {
-    const { spatialHierarchy } = await seed();
+    const { ifcDataStore: { spatialHierarchy } } = await seed();
     const { editor } = modelEditTarget(useViewerStore.getState(), MODEL)!;
     const authored = editor.addEntity('IfcSurfaceFeature', ['0000000000000000000100', null, 'New marking', null, null, null, null, null, null]).expressId;
     editor.addEntity('IfcRelAdheresToElement', ['0000000000000000000101', null, null, null, `#${WALL}`, [`#${authored}`]]);

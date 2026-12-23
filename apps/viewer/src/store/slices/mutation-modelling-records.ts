@@ -23,13 +23,14 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 
 import type { StoreApi } from 'zustand';
 import { MutablePropertyView, StoreEditor, type Mutation, type NewEntity } from '@ifc-lite/mutations';
-import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import { liveEntityType, readRelatedLists, removeProductInStore } from '@ifc-lite/create';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
-import { completeEntityRemoval } from './mutation-mesh-stash.js';
+import { withSessionEdits } from '@/lib/effective-entity';
+import { completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
 // (`store-adapter-storey`), and leaving them out keeps the storey planners off
@@ -200,14 +201,15 @@ function stashForgottenRecords(
  * with their host leave the scene and the tree here; `expressId` itself is left to the caller.
  */
 export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number, mirror = true): boolean {
-  const { modelId } = target;
-  const removed = recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId), undefined, false, undefined, undefined, mirror);
+  const { modelId, dataStore, view } = target;
+  const removed = recordResolvedModellingCommit(store, target, (editor, source) => removeProductInStore(source, editor, expressId), undefined, false, undefined, undefined, mirror);
   for (const id of removed) {
     if (id === expressId) continue;
     const record = store.getState().removedNewEntities.get(`${modelId}:${id}`);
-    // The view no longer holds the entity: its class is in the stashed record or in the source file.
-    const type = record?.type ?? liveEntityType(target.dataStore, id);
-    if (type && getInheritanceChainAcrossSchemas(type).includes('IfcProduct')) completeEntityRemoval(store.getState, store.setState, modelId, id, record);
+    const source = record ? null : dataStore.getEntity(id);
+    // Edits made to a session record after its creation are not in the stash, so only its class is known.
+    const entity = record ? { type: record.type, attributes: [] } : source && withSessionEdits(dataStore, id, source, view);
+    if (entity && mayBeDrawn(entity)) completeEntityRemoval(store.getState, store.setState, modelId, id, record);
   }
   return removed.length > 0;
 }

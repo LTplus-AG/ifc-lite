@@ -44,7 +44,7 @@ it('names the ABSTRACT entity type a record uses', async () => {
 
 it('names the derived attribute and shows the value held in place of *', async () => {
   const unit = (dimensions: string) => `#1=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);#2=IFCSIUNIT(${dimensions},.LENGTHUNIT.,$,.METRE.);`;
-  for (const held of ['#1', '$', '7', '2.', '.METRE.', "'it''s'", 'IFCLABEL(\'x\')']) {
+  for (const held of ['#1', '$', '7', '-7', '1000000000000000000000', '2.', '0.25', '1.E-7', '-1.5E-7', '1.E+21', '.METRE.', "'it''s'", 'IFCLABEL(\'x\')']) {
     const message = await messageOf('derived-in-subtype', unit(held));
     expect(message).toContain('Dimensions is derived in IfcSIUnit');
     expect(message.endsWith(`must hold *, but it holds ${held}`), message).toBe(true);

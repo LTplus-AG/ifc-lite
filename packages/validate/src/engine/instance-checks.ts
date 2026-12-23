@@ -46,17 +46,24 @@ function describe(v: Value): string {
 
 const SHOWN_TEXT_LENGTH = 40;
 
+/** A REAL in STEP notation, where the mantissa keeps its decimal point before an exponent: 2., 1.E-7. */
+function realNotation(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  const [mantissa, exponent] = String(value).split('e');
+  return `${mantissa.includes('.') ? mantissa : `${mantissa}.`}${exponent === undefined ? '' : `E${exponent}`}`;
+}
+
 /** A slot's value in STEP notation, with long strings cut and lists given by their size. */
 function stepNotation(v: Value): string {
   if (v instanceof Ref) return `#${v.id}`;
   if (v instanceof EnumValue) return `.${v.name}.`;
   if (v instanceof Typed) return `${v.type.toUpperCase()}(${stepNotation(v.value)})`;
   if (v instanceof BinaryValue) return `"${v.hex}"`;
-  if (v instanceof StepInteger) return String(v.value);
+  if (v instanceof StepInteger) return Number.isInteger(v.value) ? BigInt(v.value).toString() : String(v.value);
   if (v instanceof StepReal) return stepNotation(v.value);
   if (v === UNKNOWN) return '.U.';
   if (typeof v === 'boolean') return v ? '.T.' : '.F.';
-  if (typeof v === 'number') return Number.isInteger(v) ? `${v}.` : String(v);
+  if (typeof v === 'number') return realNotation(v);
   if (typeof v === 'string') {
     const characters = [...v];
     const shown = characters.length > SHOWN_TEXT_LENGTH ? `${characters.slice(0, SHOWN_TEXT_LENGTH).join('')}...` : v;

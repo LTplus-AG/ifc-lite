@@ -5,15 +5,15 @@
 import { BATCH_CONSTANTS } from './constants.js';
 import { tombstoneInstanceRecords } from './instanced-tombstones.js';
 import { hostsOtherEntities } from './mesh-entity-hosting.js';
-import type { Scene } from './scene.js';
+import type { SceneEntityLayer } from './scene-entity-layer.js';
 
 export interface SceneEntityRemovalBridge {
-  tombstonedTemplates(scene: Scene): Set<number>;
-  onGeometryChanged(scene: Scene): void;
-  markBucketDirty(scene: Scene, key: string): void;
-  bumpInstancedEntityRevision(scene: Scene): void;
-  removeGpuEntity(scene: Scene, expressId: number): boolean;
-  bumpTemplateSelectedCount(scene: Scene, expressId: number, delta: number): void;
+  tombstonedTemplates(scene: SceneEntityLayer): Set<number>;
+  onGeometryChanged(scene: SceneEntityLayer): void;
+  markBucketDirty(scene: SceneEntityLayer, key: string): void;
+  bumpInstancedEntityRevision(scene: SceneEntityLayer): void;
+  removeGpuEntity(scene: SceneEntityLayer, expressId: number): boolean;
+  bumpTemplateSelectedCount(scene: SceneEntityLayer, expressId: number, delta: number): void;
 }
 
 /** Drop the per-entity selection-highlight meshes for `expressId` (frozen
@@ -22,7 +22,7 @@ export interface SceneEntityRemovalBridge {
  *  translate or removal, which mutate the underlying geometry but don't touch
  *  these standalone highlight meshes. A pooled merge holding the entity (#9835)
  *  is a frozen copy of it too, so it goes whole and is rebuilt the same way. */
-export function evictHighlightMeshesIn(scene: Pick<Scene, 'removeMeshesWhere'>, expressId: number, hydratedOnly = false): void {
+export function evictHighlightMeshesIn(scene: Pick<SceneEntityLayer, 'removeMeshesWhere'>, expressId: number, hydratedOnly = false): void {
   scene.removeMeshesWhere(
     (mesh) => mesh.mergedSelection?.ids?.has(expressId) === true || (mesh.expressId === expressId && (!hydratedOnly || mesh.hydrated === true)),
   );
@@ -36,7 +36,7 @@ export function evictHighlightMeshesIn(scene: Pick<Scene, 'removeMeshesWhere'>, 
  * entities' slots; `tombstonedTemplates` keeps the discarding shader on while
  * they exist (#10639). Returns true if the id was instanced. (#1238)
  */
-export function removeInstancedEntityIn(scene: Scene, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
+export function removeInstancedEntityIn(scene: SceneEntityLayer, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
   const occurrences = scene.instancedEntityMap.get(expressId);
   if (!occurrences) return false;
   const device = scene.instancedDevice;
@@ -68,7 +68,7 @@ export function removeInstancedEntityIn(scene: Scene, bridge: SceneEntityRemoval
 }
 
 /** Remove every mesh registered for `expressId` from the scene. */
-export function removeMeshesForEntityIn(scene: Scene, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
+export function removeMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
   scene.compact?.drop([expressId]); // off its pages; the registrations go below
   scene.triangleCounts.remove(expressId);
   bridge.onGeometryChanged(scene);
@@ -153,7 +153,7 @@ export function removeMeshesForEntityIn(scene: Scene, bridge: SceneEntityRemoval
 }
 
 /** Bulk variant of `removeMeshesForEntityIn`. */
-export function removeMeshesForEntitiesIn(scene: Pick<Scene, 'compact' | 'removeMeshesForEntity'>, expressIds: Iterable<number>): number {
+export function removeMeshesForEntitiesIn(scene: Pick<SceneEntityLayer, 'compact' | 'removeMeshesForEntity'>, expressIds: Iterable<number>): number {
   const ids = [...expressIds];
   scene.compact?.drop(ids); // off their pages; the registrations go below
   let count = 0;

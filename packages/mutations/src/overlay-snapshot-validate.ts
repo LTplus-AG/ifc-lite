@@ -27,6 +27,14 @@ function edit(value: unknown): void {
   optionalText(row.unit); optionalText(row.dataType); optionalEnum(row.valueType); optionalEnum(row.quantityType);
   if (row.unitRemoved !== undefined && typeof row.unitRemoved !== 'boolean') throw new TypeError('Invalid snapshot unit flag.');
 }
+/** Rows that an edit took from another set (#14584). */
+function displaced(value: unknown): void {
+  for (const item of value === undefined ? [] : list(value)) {
+    const row = tuple(item, 3); text(row[0]);
+    if (row[1] !== null) edit(row[1]);
+    for (const part of tuple(row[2], 2)) text(part);
+  }
+}
 function propertyValue(value: unknown): void {
   const pending = [value];
   while (pending.length) {
@@ -85,7 +93,7 @@ function journal(value: unknown): void {
     // Undo and redo restore these sides (#13912).
     if (row.setOverlay !== undefined) {
       const overlay = record(row.setOverlay);
-      for (const side of [overlay.before, overlay.after]) if (side !== undefined) checkDetachedFields(record(side));
+      for (const side of [overlay.before, overlay.after]) if (side !== undefined) { checkDetachedFields(record(side)); displaced(record(side).displaced); }
     }
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');
     ids.add(row.id);

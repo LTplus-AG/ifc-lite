@@ -161,6 +161,10 @@ export function writeQuantityOverlay(
   ctx.refuseParameterValues(entityId, qsetName, 'edit');
   const key = quantityKey(entityId, qsetName, quantName);
   const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
+  // An edit that takes the row of another set must give it back on undo, which one old value cannot do.
+  const target = ctx.quantityTargets.get(key);
+  const taking = ctx.quantityMutations.has(key) && target !== undefined && target[0] !== qsetName
+    ? ctx.captureSetOverlay('quantity', entityId, qsetName) : null;
 
   const before = quantityHistoryBefore(
     ctx.quantityMutations.get(key),
@@ -218,6 +222,7 @@ export function writeQuantityOverlay(
     unitRemoved,
   };
 
+  if (taking) ctx.stampSetOverlay(mutation, taking);
   if (!skipHistory) ctx.pushHistory(mutation);
   return mutation;
 }

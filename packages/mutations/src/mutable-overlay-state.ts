@@ -11,6 +11,7 @@ import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import type { EntityNeighbours } from './entity-order.js';
+import { restoreDisplaced, rowsInReach, withDisplaced } from './displaced-rows.js';
 import { setPropertyMutations, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -271,9 +272,8 @@ export class MutableOverlayState {
     const targets = kind === 'property' ? this.propertyTargets : this.quantityTargets;
     const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) =>
       [...(keys ?? [])]
-        .filter(key => targetsSet(targets, key, setName))
-        .map((key): [string, M] => [key, rows.get(key)!]);
-    const detached = detachedIds(this.detachedSets, entityId, kind, setName);
+        .filter(key => targetsSet(targets, key, setName)).map((key): [string, M] => [key, rows.get(key)!]);
+    const detached = { ...detachedIds(this.detachedSets, entityId, kind, setName), ...rowsInReach(this.overlayState(), kind, entityId, setName) };
     return structuredClone(kind === 'property'
       ? {
         kind, entityId, setName, ...detached, masked: this.deletedPsets.has(maskKey),
@@ -316,12 +316,15 @@ export class MutableOverlayState {
       }
       for (const [key, row] of copy.entries) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     }
+    restoreDisplaced(this.overlayState(), copy, (key, row, target) => copy.kind === 'property'
+      ? this.setPropertyMutation(entityId, key, row as PropertyMutation, target) : this.setQuantityMutation(entityId, key, row as QuantityMutation, target),
+    key => copy.kind === 'property' ? this.deletePropertyMutation(entityId, key) : this.deleteQuantityMutation(entityId, key));
   }
 
   /** Capture both sides for undo / redo (#5965). */
   protected stampSetOverlay(mutation: Mutation, before: SetOverlaySnapshot): void {
     this.markOverlayChanged(mutation.entityId);
-    mutation.setOverlay = { before, after: this.captureSetOverlay(before.kind, before.entityId, before.setName) };
+    mutation.setOverlay = withDisplaced(before, this.captureSetOverlay(before.kind, before.entityId, before.setName));
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */

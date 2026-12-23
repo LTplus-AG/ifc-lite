@@ -24,6 +24,7 @@ import { activeModelName, downloadDataUrl, downloadBlob, modelExportFilename } f
 import '@/i18n/catalogues/render-panel.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from './render-panel-controls';
@@ -89,7 +90,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           <TabsTrigger className="flex-1 px-2" value="results">{t('ifcrender.results')}</TabsTrigger>
         </TabsList>
         {onClose && !hostHasHeader && tab !== 'local' &&
-          <IconButton label={t('renderPanel.close')} onClick={onClose}><X className="size-4" /></IconButton>}
+          <IconButton label={t('renderPanel.close')} onClick={onClose} data-panel-close=""><X className="size-4" /></IconButton>}
       </div>}
       content={<RenderWorkspace tab={tab} select={setTab} />} />
   </Tabs>;
@@ -117,7 +118,6 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
   const set = (patch: Partial<PhotorealSettings>) => updatePhotorealSettings(patch);
   const L = PHOTOREAL_LIMITS;
   const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
-  const hostHasHeader = useContext(PanelHostHeaderContext);
   const liveStatus = useSyncExternalStore(subscribePhotoreal, readLiveStatus, readLiveStatus);
   const live = !requested && liveStatus === 'ready';
   const settleAutoStart = useRenderAutoStart(available && liveStatus === 'unsupported');
@@ -159,11 +159,21 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b p-3">
-        {!hostHasHeader && <>
-          <RenderPanelIcon className="h-4 w-4 text-muted-foreground" />
-          <span className="flex-1 text-sm font-medium">{t('ribbon.view.render')}</span>
-        </>}
+      <PanelHeader
+        icon={<RenderPanelIcon />}
+        title={t('ribbon.view.render')}
+        actions={[
+          showSavePng && {
+            id: 'render-save-png', label: t('exportCommands.screenshot.tooltip'), icon: <Download className="h-4 w-4" />,
+            disabled: !canSavePng, onSelect: () => { void handleSavePng(); },
+          },
+        ]}
+        onClose={onClose}
+        closeLabel={t('renderPanel.close')}
+      />
+
+      {/* Not in the header: with this switch beside it, Close does not fit the narrowest panel. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1.5">
         {liveStatus === 'ready' || liveStatus === 'preparing' ? (
           <SegmentedControl size="sm" label={t('ribbon.view.render')}
             value={requested ? 'trace' : 'live'}
@@ -191,35 +201,21 @@ function LocalRenderPanel({ onClose }: { onClose?: () => void }) {
           {requested ? <Square className="h-3 w-3 fill-current" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />}
           {t(requested ? 'renderPanel.stop' : 'renderPanel.start')}
         </Button>}
-        {showSavePng && <IconButton
-          label={t('exportCommands.screenshot.tooltip')}
-          className="h-7 w-7"
-          disabled={!canSavePng}
-          onClick={() => { void handleSavePng(); }}
-        >
-          <Download className="h-3.5 w-3.5" aria-hidden />
-        </IconButton>}
-        {onClose && !hostHasHeader && (
-          <IconButton label={t('renderPanel.close')} className="h-6 w-6" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
+        <output className="min-w-0 basis-full text-2xs text-muted-foreground">
+          {live ? t('renderPanel.liveReady') : liveStatus === 'preparing' && !requested
+            ? t('renderPanel.status.preparing') : active ? t(photorealStatusKey(stats), {
+            samples: stats?.samples ?? 0,
+            total: samples,
+          }) : requested ? t('renderPanel.status.preparing')
+            : t(available ? 'renderPanel.status.off' : 'renderPanel.status.unavailable')}
+          {active && stats?.sunClamped && (
+            <span className="block text-warning">{t('renderPanel.light.sunClamped')}</span>
+          )}
+          {active && stats?.hdriFailed && (
+            <span className="block text-destructive">{t('renderPanel.light.hdriFailed')}</span>
+          )}
+        </output>
       </div>
-
-      <output className="block border-b px-3 py-1.5 text-2xs text-muted-foreground">
-        {live ? t('renderPanel.liveReady') : liveStatus === 'preparing' && !requested
-          ? t('renderPanel.status.preparing') : active ? t(photorealStatusKey(stats), {
-          samples: stats?.samples ?? 0,
-          total: samples,
-        }) : requested ? t('renderPanel.status.preparing')
-          : t(available ? 'renderPanel.status.off' : 'renderPanel.status.unavailable')}
-        {active && stats?.sunClamped && (
-          <span className="block text-warning">{t('renderPanel.light.sunClamped')}</span>
-        )}
-        {active && stats?.hdriFailed && (
-          <span className="block text-destructive">{t('renderPanel.light.hdriFailed')}</span>
-        )}
-      </output>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2 flex flex-col gap-3 text-xs">
         <Section title={t('renderPanel.quality.title')}>

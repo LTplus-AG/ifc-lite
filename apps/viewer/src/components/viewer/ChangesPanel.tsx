@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo, useState } from 'react';
-import { Bot, Focus, History, RotateCcw, X } from 'lucide-react';
+import { Bot, Focus, History, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -20,7 +20,7 @@ import { changeOperations, type ChangeOperation } from '@/lib/changes/change-ope
 import { revertChangeOperation, type RevertRefusal } from '@/lib/changes/revert-change-operation';
 import { ExportChangesButton } from './ExportChangesButton';
 import { ExportDialog } from './ExportDialog';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useAssistantAction } from './assistant/AssistantAction';
 import { useChangedModels } from '@/hooks/useUnexportedChanges';
 import { totalChangeCount } from '@/lib/export/model-changes';
 
@@ -47,6 +47,7 @@ function refusalKey(reason: RevertRefusal): TranslationKey {
 /** Active undo operations, one federated batch per row, with per-entity Jump. */
 export function ChangesPanel({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
+  const assistantAction = useAssistantAction();
   const undoStacks = useViewerStore(state => state.undoStacks);
   const mutationBatchTags = useViewerStore(state => state.mutationBatchTags);
   const mutationVersion = useViewerStore(state => state.mutationVersion);
@@ -72,13 +73,17 @@ export function ChangesPanel({ onClose }: { onClose?: () => void }) {
   };
 
   return <div className="flex h-full min-h-0 flex-col" aria-label={t('changesPanel.title')}>
-    <div className="flex items-center gap-2 border-b p-3">
-      <History className="h-4 w-4" aria-hidden="true" />
-      <h2 className="flex-1 text-sm font-medium">{t('changesPanel.title')}</h2>
-      <span className="text-xs text-muted-foreground">{t('changesPanel.rowCount', { count: rows.length })}</span>
-      <AssistantAction />
-      {onClose && <IconButton label={t('changesPanel.close')} className="h-6 w-6" onClick={onClose}><X className="h-3.5 w-3.5" /></IconButton>}
-    </div>
+    <PanelHeader
+      icon={<History />}
+      title={t('changesPanel.title')}
+      meta={<span className="text-xs text-muted-foreground">
+        <span aria-hidden="true">({rows.length})</span>
+        <span className="sr-only">{t('changesPanel.rowCount', { count: rows.length })}</span>
+      </span>}
+      actions={[assistantAction]}
+      onClose={onClose}
+      closeLabel={t('changesPanel.close')}
+    />
     {error && <p role="alert" className="px-3 pt-2 text-xs text-destructive">{t(error)}</p>}
     <div className="min-h-0 flex-1 overflow-y-auto">
       {rows.length === 0

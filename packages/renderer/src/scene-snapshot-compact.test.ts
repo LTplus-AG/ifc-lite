@@ -16,6 +16,8 @@ import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry, type Co
 import { loadCompactPages } from './compact-page-deps.js';
 import { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
+import { uploadIndividualMesh } from './individual-mesh-upload.js';
+import { hydratePickMeshes, planPickMeshHydration } from './pick-mesh-budget.js';
 import { colorSaltByte, packEntityLane } from './scene-geometry.js';
 import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
 import type { BatchedMesh } from './types.js';
@@ -150,16 +152,28 @@ const decoded = (): number => compactHydrationStats().meshes - decodedBefore;
 await loadCompactGeometry();
 
 /** The cold load: queue, drain, finalize with a capture armed. Returns the snapshot, its sources and the scene. */
-async function coldLoad(meshes: MeshData[], gpu: ReturnType<typeof fakeGpu>) {
+async function coldLoad(meshes: MeshData[], gpu: ReturnType<typeof fakeGpu>, beforeFinalize: (scene: Scene) => void = () => {}) {
   const scene = await newScene();
   const out: { captured: { snapshot: SceneSnapshot; sources: readonly MeshData[]; unchanged: () => boolean } | null; dropped: string | null } = { captured: null, dropped: null };
   scene.captureNextFinalize((snapshot, sources, unchanged) => { out.captured = { snapshot, sources, unchanged }; }, (reason) => { out.dropped = reason; });
   scene.clearFlatGeometry();
   scene.queueMeshes(meshes);
   flushAll(scene, gpu);
+  beforeFinalize(scene);
   await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
   flushAll(scene, gpu);
   return { scene, ...out };
+}
+
+/** What a click or hover pick on a small model leaves in the scene: one hydrated copy per piece (`PickingManager.pickRoute`). */
+function pickOnce(scene: Scene, gpu: ReturnType<typeof fakeGpu>): void {
+  const plan = planPickMeshHydration(scene);
+  assert.equal(plan.overBudget, false, 'fixture: small enough for individual pick meshes');
+  assert.equal(hydratePickMeshes(scene, plan, (piece) => {
+    const { expressId, modelIndex, color } = piece;
+    scene.addMesh({ expressId, modelIndex, color, hydrated: true, ...uploadIndividualMesh(gpu.device, piece, scene.getIndividualMeshFrame(piece)) });
+    return { ok: true, value: undefined };
+  }), true);
 }
 
 describe('finished-scene snapshot of a compact load', () => {
@@ -221,6 +235,27 @@ describe('finished-scene snapshot of a compact load', () => {
     } finally {
       limits.STREAMING_FRAGMENT_MAX_INDICES = maxIndices;
     }
+  });
+
+  it('#14580 a pick between the last upload and the finalize does not cost the load its snapshot', async () => {
+    const gpu = fakeGpu();
+    const plain = await coldLoad(load(), gpu);
+    const picked = await coldLoad(load(), gpu, (scene) => pickOnce(scene, gpu));
+    assert.equal(picked.scene.getMeshes().length, 5, 'the pick copies are still in the scene');
+    assert.equal(picked.dropped, null);
+    assert.ok(picked.captured, 'the copies duplicate pieces the snapshot already holds');
+    assert.deepEqual(picked.captured.snapshot, plain.captured!.snapshot, 'and leave no trace in it');
+    assert.equal(picked.captured.unchanged(), true);
+  });
+
+  it('an individual mesh that is scene geometry of its own is still not captured', async () => {
+    const gpu = fakeGpu();
+    const out = await coldLoad(load(), gpu, (scene) => {
+      const own = triangle(50, 8, RED);
+      scene.addMesh({ expressId: 50, modelIndex: 0, color: RED, ...uploadIndividualMesh(gpu.device, own, scene.getIndividualMeshFrame(own)) });
+    });
+    assert.equal(out.captured, null, 'a reopen from the snapshot would lose #50');
+    assert.equal(out.dropped, 'not-exact');
   });
 
   it('a paged mesh traded for another after the swap (same count on pages) changes the captured scene', async () => {

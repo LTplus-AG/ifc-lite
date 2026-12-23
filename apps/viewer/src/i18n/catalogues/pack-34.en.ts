@@ -43,6 +43,7 @@ export const pack34En = {
   'layersPanel.draft.localRefNote': "Freezes the pending edits as a content-addressed layer on the local ref '{ref}' and stacks it onto the composition.",
   'layersPanel.draft.otherModels': 'Publishing reloads the layer stack and would close the other open models. Export the changes you want to keep in them, then close them.',
   'layersPanel.draft.modelLoading': 'A model is still loading. Wait until it has loaded before you publish.',
+  'layersPanel.draft.storedNotLoaded': 'The layer was published onto "{ref}" but not loaded, because another model was being opened or a workflow was started meanwhile. The published edits stay pending and are already in that layer; publishing them again adds a second layer.',
   'layersPanel.draft.entityCountPhrase': { one: '{count} edited entity', other: '{count} edited entities' },
   'layersPanel.draft.editCountPhrase': { one: '{count} edit', other: '{count} edits' },
   'layersPanel.draft.publishedPartialUnresolved': "Published to '{ref}', but {entityPhrase} had no stable identity and stayed out. Pending edits were kept; the layer was not stacked.",

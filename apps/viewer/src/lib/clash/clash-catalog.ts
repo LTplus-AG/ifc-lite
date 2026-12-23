@@ -25,6 +25,7 @@ import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
 import type { ClashFederationIdentity } from './federation-identity';
+import { rememberDetectedLift } from './level-shift';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import {
   absorbF32WorldBounds,
@@ -319,6 +320,9 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
+  const readBack = releasedContext?.prepared;
+  rememberDetectedLift(federationIdentity, state,
+    readBack ? [...readBack.flat.keys(), ...readBack.instanced].map((mesh) => mesh.expressId) : []);
   const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
   checkFrameCurrent();
   return catalog;

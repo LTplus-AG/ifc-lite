@@ -309,7 +309,6 @@ test('#14814 a position given to a file without one stays in the JSON delta with
   assert.deepEqual(georefValues(view), values);
 });
 
-// One axis value without the other is no rotation, so giving the missing one can turn the model.
 for (const [axis, field, value] of [
   [{ xAxisAbscissa: -1 }, 'xAxisOrdinate', 0], [{ xAxisOrdinate: 1 }, 'xAxisAbscissa', 1], [{ xAxisAbscissa: 1 }, 'xAxisOrdinate', 0],
 ] as const) {
@@ -360,6 +359,17 @@ const TWO_IDS: [string, () => void, [string, number][]][] = [
   ['the newer edit undone and redone', () => {
     under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 6); state().undo('default'); state().redo('default'); clearBoth();
   }, [[SCALE, 6]]],
+  ['an older edit undone, then redone after a newer one', () => {
+    under('__legacy__', 'scale', 5); state().undo('__legacy__'); under('default', 'scale', 6); state().redo('__legacy__');
+  }, [[SCALE, 6], [SCALE, 5]]],
+  ['the same without a history', () => {
+    under('__legacy__', 'scale', 5); state().undo('__legacy__'); under('default', 'scale', 6); state().redo('__legacy__'); clearBoth();
+  }, [[SCALE, 5]]],
+  ['two edits redone after a newer one, the second undone again', () => {
+    under('__legacy__', 'scale', 4); state().setGeorefField('__legacy__', 'mapConversion', 'scale', 5, 4);
+    state().undo('__legacy__'); state().undo('__legacy__'); under('default', 'scale', 6);
+    state().redo('__legacy__'); state().redo('__legacy__'); state().undo('__legacy__'); clearBoth();
+  }, [[SCALE, 4]]],
   ['only the newer edit without a history', () => { under('default', 'scale', 6); under('__legacy__', 'scale', 5); clearCost(); }, [[SCALE, 6], [SCALE, 5]]],
   ['both edits with their history', () => { under('default', 'scale', 6); under('__legacy__', 'scale', 5); }, [[SCALE, 6], [SCALE, 5]]],
   ['no history at all', () => {

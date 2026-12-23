@@ -30,8 +30,9 @@ export function orderGeorefEdits(before: object | undefined, after: object, edit
   valueOrder.set(after, order);
 }
 
-/** Undo gives a field back the order of the value it restores, redo that of the edit. */
+/** Undo gives a field back the order of the value it restores. Redo writes the value once more, so it is the newest again. */
 export function orderReplayedGeorefEdit(before: object | undefined, after: object, edit: Mutation, direction: 'undo' | 'redo'): void {
-  const order = editOrder.get(edit)?.[direction === 'undo' ? 'before' : 'after'] ?? 0;
-  valueOrder.set(after, { ...(before && valueOrder.get(before)), [edit.propName!]: order });
+  const field = edit.propName!, known = editOrder.get(edit), orders = before && valueOrder.get(before);
+  if (known && direction === 'redo') editOrder.set(edit, { before: orders?.[field] ?? 0, after: ++last });
+  valueOrder.set(after, { ...orders, [field]: editOrder.get(edit)?.[direction === 'undo' ? 'before' : 'after'] ?? 0 });
 }

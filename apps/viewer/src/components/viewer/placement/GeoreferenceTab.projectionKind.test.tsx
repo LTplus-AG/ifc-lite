@@ -394,7 +394,6 @@ it('keeps a pending change through an undo of the applied move (#14151)', async 
   assert.equal(useViewerStore.getState().cesiumPlacementDraft?.eastings, 7, 'the edited draft stays as it is');
 });
 
-// One axis value without the other is no rotation: -1 with an ordinate of 0 would turn the model by 180 degrees.
 for (const axis of [{ xAxisAbscissa: -1 }, { xAxisOrdinate: 1 }, {}]) {
   it(`undoing an applied move adds no axis value to a file that states ${JSON.stringify(axis)} (#14814)`, async () => {
     const { xAxisAbscissa: _abscissa, xAxisOrdinate: _ordinate, scale: _scale, id: _id, sourceCRS: _source, targetCRS: _target, ...position } = conversion;

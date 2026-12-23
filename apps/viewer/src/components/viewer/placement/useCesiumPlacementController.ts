@@ -135,7 +135,7 @@ export function useCesiumPlacementController({
       { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings },
       { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight },
       // MapConversion's cos/sin pair is optional in the IFC schema. A value the file does not state is recorded as
-      // missing, so that undo removes it: -1 without an ordinate is no rotation, -1 with ordinate 0 turns by 180° (#14814).
+      // missing, so that undo removes it and leaves no axis value behind that the file does not state (#14814).
       { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa },
       { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate },
     ]);

@@ -4,9 +4,11 @@
 
 /** #14504: the classifications of a model, their references and the elements each applies to. */
 
+import { RelationshipGraphBuilder, RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { describe, expect, it } from 'vitest';
-import { IfcParser, buildClassificationUsageTree, extractClassificationsOnDemand, type ClassificationUsageNode } from './index.js';
+import type { ClassificationInfo } from './classification-resolver.js';
+import { IfcParser, buildClassificationUsageTree, extractClassificationsOnDemand, type ClassificationUsageNode, type IfcDataStore } from './index.js';
 
 async function parse(data: string, schema = 'IFC4') {
   const ifc = `ISO-10303-21;
@@ -151,5 +153,74 @@ ${associate(20, '#1', 11)}${associate(21, '#2', 12)}`, 'IFC2X3'));
     let depth = 0;
     for (; node.children.length > 0; node = node.children[0]) depth++;
     expect([depth, node.elementIds]).toEqual([5000, [1]]);
+  });
+});
+
+/** A model opened from the processing server: no source bytes, only the graph and the rows
+ *  the server resolved, in the shape `apps/viewer/src/utils/serverDataModel.ts` builds. */
+function serverStore(rows: [elementId: number, targetId: number, info?: ClassificationInfo][], types: [typeId: number, occurrenceId: number][] = []): IfcDataStore {
+  const graph = new RelationshipGraphBuilder();
+  const byId = new Map<number, object>();
+  const resolvedClassifications = new Map<number, ClassificationInfo[]>();
+  let relationId = 1000;
+  for (const [elementId, targetId, info] of rows) {
+    graph.addEdge(targetId, elementId, RelationshipType.AssociatesClassification, relationId++);
+    byId.set(elementId, {});
+    if (info) resolvedClassifications.set(elementId, [...(resolvedClassifications.get(elementId) ?? []), info]);
+  }
+  for (const [typeId, occurrenceId] of types) {
+    graph.addEdge(typeId, occurrenceId, RelationshipType.DefinesByType, relationId++);
+    byId.set(occurrenceId, {});
+  }
+  return {
+    source: new Uint8Array(0), entityIndex: { byId, byType: new Map() }, relationships: graph.build(), resolvedClassifications,
+  } as unknown as IfcDataStore;
+}
+
+describe('buildClassificationUsageTree without source bytes (#14504)', () => {
+  const walls = { system: 'eBKP-H', identification: 'C2.1', name: 'Outer walls' };
+
+  it('builds system, reference and elements from the forwarded rows, merging equal ones', () => {
+    const tree = buildClassificationUsageTree(serverStore([
+      [1, 50, walls], [2, 51, { ...walls }], [3, 52, { ...walls, name: 'Inner walls' }], [4, 53, { ...walls, system: 'Other' }],
+    ]));
+    expect(outline(tree)).toEqual([
+      ['eBKP-H', [], [['C2.1 Outer walls', [1, 2], []], ['C2.1 Inner walls', [3], []]]],
+      ['Other', [], [['C2.1 Outer walls', [4], []]]],
+    ]);
+    // The server names no entity ids and no editions, so the rows must not invent any.
+    const nodes = tree.flatMap(root => [root, ...root.children]);
+    expect(nodes.every(node => node.expressIds.length === 0 && node.editions.length === 0)).toBe(true);
+    expect(new Set(nodes.map(node => node.key)).size).toBe(nodes.length);
+  });
+
+  it('puts a row without a system under no-system and an unreadable one under unresolved', () => {
+    const tree = buildClassificationUsageTree(serverStore([
+      [1, 50, { identification: 'A' }], [2, 51], [3, 52, { identification: 'B', unresolved: true }],
+    ]));
+    expect(outline(tree)).toEqual([['no-system', [], [['A', [1], []]]], ['unresolved', [2], [['B', [3], []]]]]);
+  });
+
+  it('puts an element classified by the IfcClassification itself on the system, as with source bytes', async () => {
+    // The server forwards such a target with its Name as both system and name.
+    const server = buildClassificationUsageTree(serverStore([[1, 10, { system: 'Uniclass 2015', name: 'Uniclass 2015', location: 'https://uniclass.example' }]]));
+    const parsed = buildClassificationUsageTree(await parse(`${wall(1)}
+#10=IFCCLASSIFICATION('bSI','2015',$,'Uniclass 2015','d','https://uniclass.example',$);
+${associate(20, '#1', 10)}`));
+    expect(outline(parsed)).toEqual([['Uniclass 2015', [1], []]]);
+    expect(outline(server)).toEqual(outline(parsed));
+  });
+
+  it('gives a type\'s row to its occurrences and agrees with the per-element reader', () => {
+    const store = serverStore([[1, 50, walls], [9, 51, { system: 'eBKP-H', identification: 'D', name: 'Services' }], [3, 52]], [[9, 1], [9, 2]]);
+    const tree = buildClassificationUsageTree(store);
+    expect(outline(tree)).toEqual([
+      ['eBKP-H', [], [['C2.1 Outer walls', [1], []], ['D Services', [1, 2], []]]], ['unresolved', [3], []],
+    ]);
+    const fromTree = (id: number) => tree.flatMap(root => [root, ...root.children].filter(node => node.elementIds.includes(id))
+      .map(node => [root.Name, node.Identification, root.kind === 'unresolved']));
+    for (const id of [1, 2, 3]) {
+      expect(fromTree(id)).toEqual(extractClassificationsOnDemand(store, id).map(info => [info.system, info.identification, info.unresolved ?? false]));
+    }
   });
 });

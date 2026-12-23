@@ -98,7 +98,7 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const live = (write() as Mutation | null | undefined)?.setOverlay;
   if (!target.restoreSetOverlay || !recorded || !live) return;
   const { before, after, unchanged } = recorded;
-  const { kind, entityId, setName } = live.after;
+  const { entityId, setName } = live.after;
   // A caller may have renumbered the record (a room exported as STEP).
   const from = `${after.entityId}:${setName}:`, to = `${entityId}:${setName}:`;
   const rekey = (key: string) => to + key.slice(from.length);

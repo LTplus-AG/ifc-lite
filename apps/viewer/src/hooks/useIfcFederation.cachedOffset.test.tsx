@@ -147,8 +147,6 @@ async function ends<T>(load: Promise<T>): Promise<T> {
 const giveTime = async () => { for (let turn = 0; turn < 40; turn++) await new Promise((done) => setTimeout(done, 5)); };
 
 const openPrimary = () => toolbar.loadFile(ifc('primary'), { kind: 'primary', modelId: PRIMARY });
-const addIfc = () => federation.addModel(ifc('added'), { modelId: ADDED });
-
 
 const priorBlob = globalThis.Blob;
 Reflect.set(globalThis, 'Blob', NativeBlob); // fake-indexeddb clones Node's
@@ -195,11 +193,13 @@ async function rewriteEntries(change: (entry: Record<string, unknown>) => void):
   } finally { db.close(); }
 }
 const entries = () => rewriteEntries(() => undefined);
-/** The background write of this test's file has landed, meshed against its own offset or another model's. */
-async function saved(own = true): Promise<void> {
+/** Turns the stored entry into one from before the fix, which does not say whose offset it has. */
+const asOldEntry = () => rewriteEntries((entry) => { delete entry.ownFrame; entry.old = true; });
+/** The background write of this test's file has landed; `asOldEntry` entries do not count. Must not wait for anything only the fix writes. */
+async function saved(): Promise<void> {
   for (let landed = false; !landed;) {
     await new Promise((done) => setTimeout(done, 10));
-    await rewriteEntries((entry) => { landed = entry.ownFrame === own; });
+    await rewriteEntries((entry) => { landed = !entry.old; });
   }
 }
 
@@ -237,15 +237,16 @@ async function oldEntry(at: Point): Promise<{ added: Scene; file: File }> {
   const name = `added-${test}`, added = scene(name, at, 'instanced'), file = await cacheable(name);
   added.foreign = SITE;
   await store(file);
-  assert.equal(await rewriteEntries((entry) => { delete entry.ownFrame; }), 1);
+  assert.equal(await asOldEntry(), 1);
   added.foreign = undefined; added.opened = deferred();
   return { added, file };
 }
 
 it('an old entry at a distant model\'s offset, opened alone, is meshed again and replaced', async () => {
   const { added, file } = await oldEntry(LOCAL);
-  await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `again-${test}` })); upload(); await ends(saved()); });
+  await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `again-${test}` })); });
   assert.equal(added.opened.settled(), true, 'meshed again');
+  await act(async () => { upload(); await ends(saved()); });
   assert.deepEqual(rendered(`again-${test}`), [20, 0, -30]);
   added.opened = deferred();
   await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `third-${test}` })); });
@@ -345,7 +346,7 @@ const OUTSIDE: Point = [SITE[0] + 10_010.1234, SITE[1] - 300.4567, 410.789];
 it('stored while added just inside the limit, the model opens alone from the cache within 1 mm', async () => {
   scene('primary', SITE, 'instanced');
   const name = `added-${test}`, added = scene(name, INSIDE, 'instanced'), file = await cacheable(name);
-  await act(async () => { await ends(openPrimary()); await ends(add(file)); upload(); await ends(saved(false)); });
+  await act(async () => { await ends(openPrimary()); await ends(add(file)); upload(); await ends(saved()); });
   added.opened = deferred();
   await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `alone-${test}` })); });
   assert.equal(added.opened.settled(), false);
@@ -354,6 +355,9 @@ it('stored while added just inside the limit, the model opens alone from the cac
   const at = rendered(`alone-${test}`), wanted = ifcToViewerAxes({ x: INSIDE[0] - offset.x, y: INSIDE[1] - offset.y, z: INSIDE[2] - offset.z });
   const off = Math.max(Math.abs(at[0] - wanted.x), Math.abs(at[1] - wanted.y), Math.abs(at[2] - wanted.z));
   assert.ok(off < 0.001, `${off} m off`);
+  let own: unknown;
+  await rewriteEntries((entry) => { own = entry.ownFrame; });
+  assert.equal(own, false, 'stored at the primary\'s offset, and says so');
 });
 
 it('added just outside the limit, the model is not stored', async () => {
@@ -387,10 +391,11 @@ for (const old of [false, true]) {
     added.long = 15_000;
     await store(file);
     if (old) {
-      await rewriteEntries((entry) => { delete entry.ownFrame; });
+      await asOldEntry();
       added.opened = deferred();
-      await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `again-${test}` })); upload(); await ends(saved()); });
+      await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `again-${test}` })); });
       assert.equal(added.opened.settled(), true);
+      await act(async () => { upload(); await ends(saved()); });
     }
     for (const time of ['second', 'third']) {
       added.opened = deferred();

@@ -966,6 +966,13 @@ project's units, so it draws a federated model at the wrong scale, or with the
 wrong arcs and slopes. Load the source files side by side instead, or export
 them in the same units before merging.
 
+The viewer compares the length and angle units of all projects when it loads such
+a file. If any of them differs, a warning names the units and the one the 3D view
+uses, and the **Load report** keeps it. This also covers files reopened from the
+browser cache and read-only streaming. There is no warning for a model that a
+server parsed, since the viewer then has no source to read the units from, nor in
+the CLI, the SDK or the exports. The warning does not convert anything.
+
 #### Spatial matching strategy
 
 By default, `IfcSite`/`IfcBuilding` are matched by Name (case-insensitive),

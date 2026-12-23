@@ -8,7 +8,10 @@ import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
+import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { readMixedProjectUnits } from '../../lib/unbounded/unbounded-project-units.js';
+import { mixedProjectUnitMessages } from '../../lib/units/mixed-project-units.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
 import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
@@ -85,6 +88,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     return JSON.stringify(pose.projectionMode === 'orthographic' ? pose : { ...pose, orthoSize: undefined });
   };
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
+  let streamedStore: UnboundedDataStore | undefined;
+  /** #14566: the index knows the projects, their units are read from the file. */
+  const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[]) => {
+    const mixedProjectUnits = await readMixedProjectUnits(store, projectIds);
+    if (!owns() || streamedStore !== store || mixedProjectUnits.length === 0) return;
+    useViewerStore.getState().updateModel(modelId, { mixedProjectUnits });
+    for (const message of mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)) toast.error(message);
+  };
   const session = new UnboundedSessionCoordinator(
     file,
     renderer,
@@ -130,6 +141,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         const geometryResult: GeometryResult = {
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
+        streamedStore = dataStore;
         state.setIfcDataStore(dataStore);
         state.setGeometryResult(geometryResult);
         state.updateCoordinateInfo(coordinateInfo);
@@ -148,7 +160,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, projectIds }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -171,6 +183,11 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
             truncatedRecordCount + ' places with missing or incomplete records.');
         }
         activeRenderer.requestRender();
+        if (streamedStore) {
+          reportMixedUnits(streamedStore, projectIds).catch((error: unknown) => {
+            console.warn(`[useIfc] ${file.name}: could not compare the units of its projects`, error);
+          });
+        }
       },
       onWarning(error) {
         if (!owns()) return;

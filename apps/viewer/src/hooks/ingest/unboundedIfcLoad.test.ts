@@ -10,6 +10,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { useViewerStore } from '@/store/index.js';
+import { dismiss, getToasts } from '@/components/ui/toast-store.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
@@ -363,16 +364,18 @@ it('returns fallback without error or scene replacement when optional <2 GiB str
   }
 });
 
-async function makeWarmFixture(name: string, maxId = 1) {
+/** Its records are unreadable zeros unless `text` gives the file a content. */
+async function makeWarmFixture(name: string, maxId = 1, text?: string) {
   const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
   const { serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
   const { serializeSpatialTree } = await import('../../lib/unbounded/unbounded-spatial-tree.js');
   const { streamingFileKey } = await import('../../lib/unbounded/unbounded-warm-index.js');
   const { UNBOUNDED_MANIFEST_VERSION } = await import('../../lib/unbounded/opfs-storage-host.js');
-  const file = new File([new Uint8Array(104)], name, { lastModified: 0 });
+  const file = new File([text ?? new Uint8Array(104)], name, { lastModified: 0 });
   const fingerprint = await streamingFileKey(file);
   const blockIndex = new EntityBlockIndex(64);
-  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
+  const [start, bytes] = text === undefined ? [55, 20] : [0, file.size];
+  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(start), Uint32Array.of(0), Uint32Array.of(bytes));
   const blocks = blockIndex.finalize();
   const empty = { count: 0, fences: [] };
   const warmPayload = {
@@ -1345,6 +1348,57 @@ for (const [open, scanFails] of [['cold', false], ['cold', true], ['warm', false
         assert.doesNotMatch(panel.textContent ?? '', /No classification systems/, 'the scan does not index classifications');
       } finally {
         useViewerStore.getState().clearAllModels();
+      }
+    });
+  });
+}
+
+for (const [open, second, expected] of [
+  ['cold', '.MILLI.', ['m', 'mm']], ['warm', '.MILLI.', ['m', 'mm']], ['warm', '$', undefined],
+] as const) {
+  it(`${expected ? 'warns' : 'stays quiet'} when a ${open} streaming open holds a metre project and a second one in ${second === '$' ? 'metres' : 'millimetres'} (#14566)`, async () => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const text = ["ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;",
+        ...[['1', '$'], ['2', second]].flatMap(([p, prefix]) => [
+          `#${p}=IFCPROJECT('p${p}',$,'P',$,$,$,$,(),#${p}0);`, `#${p}0=IFCUNITASSIGNMENT((#${p}1));`,
+          `#${p}1=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`]), 'ENDSEC;END-ISO-10303-21;'].join('\n');
+      const fixture = await makeWarmFixture(`mixed-${open}-${expected ? 'mm' : 'm'}.ifc`, 21, text);
+      const nodes = [1, 2].map((expressId) => (
+        { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
+      serveStreamingIndex({ ...fixture, open, lengthScale: 1, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+      const { renderer } = makeStubRenderer(device);
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      for (const { id } of getToasts()) dismiss(id);
+      const model = () => useViewerStore.getState().models.get('mixed');
+      const warnings = () => getToasts().filter(({ message }) => /different length units/.test(message));
+      try {
+        await loadUnboundedIfc({
+          file: fixture.file, modelId: 'mixed', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => {
+            useViewerStore.getState().upsertModel({
+              id: 'mixed', name: fixture.file.name, ifcDataStore: null, geometryResult: null,
+              visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: fixture.file.size,
+              idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
+            });
+          },
+          publish: () => {}, settle: () => {}, onError: (message) => { assert.fail(message); },
+        });
+        await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+        if (expected) {
+          await waitFor(() => warnings().length > 0, 'the warning is shown');
+          assert.match(warnings()[0]!.message, /\(m, mm\).*first project’s unit \(m\)/);
+          assert.deepEqual(model()?.mixedProjectUnits, [{ kind: 'length', units: [...expected] }]);
+        } else {
+          await new Promise((done) => setTimeout(done, 100));
+          assert.deepEqual(warnings(), []);
+        }
+      } finally {
+        useViewerStore.getState().clearAllModels();
+        for (const { id } of getToasts()) dismiss(id);
       }
     });
   });

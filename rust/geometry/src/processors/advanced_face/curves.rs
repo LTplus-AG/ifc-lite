@@ -261,7 +261,7 @@ pub(super) fn sample_bspline_edge_curve_range(
     Ok(match parse_bspline_curve(curve, decoder)? {
         Some(parsed) => {
             let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-            sample_between(&parsed, start, curve_forward, trim_range, quality, tolerance)
+            sample_between(&parsed, start, curve_forward, trim_range, quality, tolerance, &mut Vec::new())
         }
         None => vec![*start],
     })
@@ -279,21 +279,26 @@ pub(super) fn sample_bspline_curve_polyline(
     let Some(parsed) = parse_bspline_curve(curve, decoder)? else {
         return Ok(Vec::new());
     };
-    Ok(sample_whole(&parsed, decoder, quality))
+    Ok(sample_whole(&parsed, decoder, quality, &mut Vec::new()))
 }
 
 /// A decoded curve sampled over its whole domain, both endpoints included.
+/// `params` gets the parameter of each point; the last one is the domain's end.
 pub(super) fn sample_whole(
     parsed: &BSplineCurve,
     decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    params: &mut Vec<f64>,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
     let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance);
+    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance, params);
     let end = parsed.at(t_max);
     if points.last().is_none_or(|last| (last - end).norm_squared() >= tol::SAMPLE_END_COINCIDENT_SQ) {
         points.push(end);
+        params.push(t_max);
+    } else if let Some(last) = params.last_mut() {
+        *last = t_max;
     }
     points
 }
@@ -302,7 +307,8 @@ pub(super) fn sample_whole(
 /// `trim_range` clamped to it; the end point is left to the caller.
 ///
 /// Sample in curve order and reverse only the interior when walking
-/// backwards, so adjacent faces share bit-identical edge points.
+/// backwards, so adjacent faces share bit-identical edge points. `params` gets
+/// the points' parameters, in curve order.
 fn sample_between(
     parsed: &BSplineCurve,
     start: &Point3<f64>,
@@ -310,6 +316,7 @@ fn sample_between(
     trim_range: Option<(f64, f64)>,
     quality: TessellationQuality,
     tolerance: f64,
+    params: &mut Vec<f64>,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
 
@@ -351,6 +358,7 @@ fn sample_between(
     // distance comparisons. The next edge supplies the closing vertex.
     let mut points = Vec::with_capacity(breaks.len());
     points.push(*start);
+    params.push(t_lo);
     let mut lo = (t_lo, parsed.at(t_lo));
     let mut prev = lo.1;
     for (&t, &depth) in breaks[1..].iter().zip(&depths) {
@@ -358,6 +366,7 @@ fn sample_between(
         refine_span(parsed, lo, hi, None, depth, &off_chord, &mut |t, pt| {
             if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
                 points.push(pt);
+                params.push(t);
                 prev = pt;
             }
         });

@@ -195,6 +195,32 @@ fn a_displaced_grid_knot_keeps_the_peak() {
     assert_eq!(with_knot_breaks(&grid, &tight, 1, 2, bends), grid);
 }
 
+// #14341: a cubic with corners at 0.49, 0.495 and 0.515. They take the place
+// of the grid sample 0.5, which is on no knot, and the S after 0.495 passes
+// through its chord's middle: it was read as a straight line.
+#[test]
+fn a_displaced_grid_sample_beside_a_corner_keeps_its_bend() {
+    let content = "#100=IFCCARTESIANPOINT((0.0,0.0,0.));\n#101=IFCCARTESIANPOINT((0.163333333333,0.333333333333,0.));\n#102=IFCCARTESIANPOINT((0.326666666667,0.666666666667,0.));\n\
+#103=IFCCARTESIANPOINT((0.49,1.0,0.));\n#104=IFCCARTESIANPOINT((0.491666666667,0.666666666667,0.));\n#105=IFCCARTESIANPOINT((0.493333333333,0.333333333333,0.));\n\
+#106=IFCCARTESIANPOINT((0.495,0.0,0.));\n#107=IFCCARTESIANPOINT((0.501666666667,1.0,0.));\n#108=IFCCARTESIANPOINT((0.508333333333,-1.0,0.));\n\
+#109=IFCCARTESIANPOINT((0.515,0.0,0.));\n#110=IFCCARTESIANPOINT((0.676666666667,0.0,0.));\n#111=IFCCARTESIANPOINT((0.838333333333,0.0,0.));\n\
+#112=IFCCARTESIANPOINT((1.0,0.0,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(3,(#100,#101,#102,#103,#104,#105,#106,#107,#108,#109,#110,#111,#112),\
+.UNSPECIFIED.,.F.,.F.,(4,3,3,3,4),(0.,0.49,0.495,0.515,1.),.UNSPECIFIED.);\n";
+    let points = sample(content);
+    let peak = Point3::new(0.5, 0.28125, 0.0);
+    assert!(points.iter().any(|p| (p - peak).norm() < 1e-9), "{peak:?} is missing from {points:?}");
+}
+
+// #14341: the corner 0.4 lies on the grid's chord from 0.25 to 0.5, but not
+// on the chord that is left once 0.3 breaks it.
+#[test]
+fn a_corner_on_the_grid_chord_is_tested_again_beside_a_break() {
+    let (grid, knots) = ([0.0, 0.25, 0.5, 1.0], [0.0, 0.0, 0.3, 0.4, 1.0, 1.0]);
+    let bends = |t: f64, a: f64, _: f64| t == 0.3 || (t == 0.4 && a == 0.3);
+    assert_eq!(with_knot_breaks(&grid, &knots, 1, 128, bends), [0.0, 0.3, 0.4, 0.5, 1.0]);
+}
+
 #[test]
 fn the_corner_fallback_holds_the_cap_too() {
     // Two corners pushed beside the grid make 4 spans: within a cap of 4,

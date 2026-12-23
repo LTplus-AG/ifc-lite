@@ -15,10 +15,10 @@ import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
-export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext, signal?: AbortSignal): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
-    const settling = storedModelChangesSettled(); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+    const settling = storedModelChangesSettled(modelIds, signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
     if (settling) await settling;
     const state = useViewerStore.getState();
     const elements: ClashElement[] = [];
@@ -31,7 +31,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       const store = model.ifcDataStore;
       const geometryResult = model.geometryResult;
       if (!store || !geometryResult) continue;
-      const flat = await readStoredFlatMeshes(model);
+      const flat = await readStoredFlatMeshes(model, { signal });
       const current = useViewerStore.getState();
       const live = current.models.get(modelId);
       if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store

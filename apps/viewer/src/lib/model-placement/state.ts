@@ -162,6 +162,20 @@ export function importPlacements(state: PlacementState, incoming: ReadonlyMap<st
   return commitPlacements(state, before, after);
 }
 
+/**
+ * Put models in the place saved for them, which is not a command to undo. A pending move of such a model starts from the
+ * restored place from now on: kept with its old start, applying it would replace the heading and the lock with what
+ * they were before. It ends where it cannot go on honestly, on a locked model or from a point picked on one that moved.
+ */
+export function restorePlacements(state: PlacementState, restored: ReadonlyMap<string, ModelPlacement>): PlacementState {
+  const placements = new Map([...state.placements, ...restored]);
+  const { preview } = state;
+  const movedUnder = (id: string | undefined) => id !== undefined && !samePlacement(placementFor(state, id), restored.get(id) ?? placementFor(state, id));
+  const ends = preview && (preview.modelIds.some((id) => restored.get(id)?.locked) || movedUnder(preview.source?.modelId) || movedUnder(preview.target?.modelId));
+  return { ...state, placements, revision: state.revision + 1,
+    preview: !preview || ends ? null : { ...preview, before: new Map([...preview.before].map(([id, start]) => [id, restored.get(id) ?? start])) } };
+}
+
 export function resetPlacements(state: PlacementState, ids: readonly string[]): PlacementState {
   const before = new Map<string, ModelPlacement>();
   const after = new Map<string, ModelPlacement>();

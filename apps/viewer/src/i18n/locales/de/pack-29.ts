@@ -102,6 +102,7 @@ export const pack29De = {
   "modelLoad.storedUnreadable": "„{model}“ bleibt, wo es war, weil einige Formen nicht gelesen werden konnten. Falls eine Darstellungsvorschau offen ist, zuerst anwenden oder abbrechen. Sonst Datei erneut öffnen.",
   "modelLoad.placementChanged": "Es wurde nichts verschoben, weil sich die Position der Modelle inzwischen geändert hat. Bitte erneut versuchen.",
   "modelLoad.addedModelRemoved": "„{added}“ wurde wieder geschlossen, weil es nicht in eine gemeinsame Position mit den anderen Modellen gebracht werden konnte. {reason}",
+  "modelLoad.savedPositionEndedMove": "Die unfertige Verschiebung wurde beendet, weil die gespeicherte Position von „{model}“ wiederhergestellt wurde.",
   "modelLoad.savedPositionNotApplied": "Die gespeicherte Position von „{model}“ wurde nicht angewendet. {reason}",
   "newIfc.title": "Neue IFC-Datei prüfen",
   "newIfc.scope": "Erstellt nur ein neues Projekt, natives Grundstück/Gebäude und die angegebenen Geschosse. Einheiten und Höhen müssen angegeben werden; Bauteilgeometrie und Entwurfsanforderungen werden nicht abgeleitet.",

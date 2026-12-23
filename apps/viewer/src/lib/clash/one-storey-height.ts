@@ -4,6 +4,7 @@
 
 import { resolve as t } from '@/i18n/registry';
 import { captureFederationIdentity, federationIsCurrent } from '@/lib/federation/federation-identity';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { useViewerStore, type ViewerState } from '@/store';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
 
@@ -62,6 +63,9 @@ const readableModels = (models: ViewerState['models'], only?: string) =>
  * is under way. `modelId` names the only model `read` takes elements from; without it, it reads them all.
  */
 export async function atOneStoreyHeight<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>, modelId?: string): Promise<T> {
+  // A turn or shift that waits for a reopened model's shapes comes first: during the run it would end it (#14787).
+  const settling = storedModelChangesSettled(modelId === undefined ? undefined : new Set([modelId]), signal);
+  if (settling) await settling;
   const { mutationVersion, modelPlacement: { revision }, models } = useViewerStore.getState();
   const readable = readableModels(models, modelId);
   const replaced = (now: ViewerState) => now.models !== models && !federationIsCurrent(readable, now.models);

@@ -126,3 +126,42 @@ it('#14787 a saved move without a heading needs no read', async () => {
   assert.deepEqual(placementFor(state().modelPlacement, MODEL).translation, [5, 0, 0]);
   assert.equal(read.reads, 0);
 });
+
+for (const [name, picked] of [['a move', false], ['a move with a point picked on the model', true]] as const) {
+  it(`#14787 ${name} begun while the saved heading waits does not wipe that heading`, async () => {
+    await saveHeading();
+    await open(reopen);
+    const read = holdReads(MODEL);
+    identify();
+    act(() => {
+      state().openReposition([MODEL]);
+      if (picked) state().setMoveAnchor('source', { modelId: MODEL, point: [1, 0, 0], kind: 'point' });
+      state().previewModelTranslation([5, 0, 0]);
+    });
+    read.release();
+    await settled(() => heading() === QUARTER.angle);
+    const { preview } = state().modelPlacement;
+    if (picked) assert.equal(preview, null, 'the picked point is somewhere else now');
+    else assert.deepEqual(preview?.delta, [5, 0, 0], 'the move goes on from the restored place');
+    assert.equal(state().repositionOpen, !picked);
+    act(() => state().applyModelTranslation());
+    assert.equal(heading(), QUARTER.angle);
+    assert.deepEqual(placementFor(state().modelPlacement, MODEL).translation, picked ? [0, 0, 0] : [5, 0, 0]);
+    assert.equal(savedHeading(), QUARTER.angle, 'still saved');
+  });
+}
+
+it('#14787 a move begun while a locked saved position waits ends when that is restored, and the lock stays', async () => {
+  await saveHeading();
+  act(() => state().setModelPositionLocked(MODEL, true));
+  await open(reopen);
+  const read = holdReads(MODEL);
+  identify();
+  act(() => { state().openReposition([MODEL]); state().previewModelTranslation([5, 0, 0]); });
+  read.release();
+  await settled(() => heading() === QUARTER.angle);
+  act(() => state().applyModelTranslation());
+  const { locked, translation, rotation } = placementFor(state().modelPlacement, MODEL);
+  assert.deepEqual([locked, translation, rotation.angle], [true, [0, 0, 0], QUARTER.angle]);
+  assert.ok(getToasts().some(({ message }) => /move.*“house”/i.test(message)), 'the user is told why the move ended');
+});

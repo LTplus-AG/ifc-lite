@@ -15,6 +15,7 @@ import { subscribeModelRotationSync } from '../components/viewer/useModelRotatio
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { cancelActivity, useActivityJournal } from '../lib/activity/activity-journal.js';
 import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
+import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { keepsFlatMeshesStored } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { StoredModelChangeRefused } from '../lib/geometry-backing/stored-model-residency.js';
 import { makePlacementManifest, type PlacementManifest } from '../lib/model-placement/manifest.js';
@@ -24,11 +25,13 @@ import type { ModelRotation } from '../lib/model-placement/rotation.js';
 import type { TwoPointAlignment } from '../lib/model-placement/two-point-align.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { getGlobalRenderer } from '../lib/renderer-ref.js';
+import { collectSources } from '../lib/solar-analysis/geometry.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { ensureMutationAuthoringRuntime } from '../store/slices/mutationSlice.lazy.js';
 import { holdReads, modelNamed, rebuildScene, shapes, turnInstancedShapes } from '../test/reopened-model-control.js';
 import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import { fixtureModel } from '../test/store-fixture.js';
 
 const QUARTER: ModelRotation = { angle: Math.PI / 2, pivot: [4, 0, 0] };
 const EIGHTH: ModelRotation = { angle: Math.PI / 4, pivot: [4, 0, 0] };
@@ -253,6 +256,55 @@ it('#14787 an align whose model was moved during the read is refused: the picked
   assert.equal(heading(), 0);
   assert.deepEqual(placementFor(state().modelPlacement, MODEL).translation, [5, 0, 0]);
   assert.ok(isStored());
+});
+
+const alignment = () => state().alignModels([MODEL], ALIGNMENT);
+const beginMove = (id: string, apply = false) => { state().openReposition([id]); state().previewModelTranslation([5, 0, 0]); if (apply) state().applyModelTranslation(); };
+for (const [name, command, meanwhile] of [
+  ['an align whose moving model is being moved', alignment, () => beginMove(MODEL)],
+  ['an align whose reference model was moved', alignment, () => beginMove('other', true)],
+  ['a heading while a move of another model is begun', () => turn(QUARTER), () => beginMove('other')],
+  ['an import while a move of another model is begun', () => {
+    const manifest = makePlacementManifest(state().models, new Map([[MODEL, { translation: [0, 0, 0], rotation: QUARTER, locked: false }]]), placementFrameKey(state()));
+    return state().importModelPlacements(manifest, new Map(manifest.models.map(({ instanceId }) => [instanceId, instanceId])));
+  }, () => beginMove('other')],
+  ['a reset while a move of another model is begun', () => { turn(QUARTER)?.catch(() => {}); return state().resetModelTranslations([MODEL]); }, () => beginMove('other')],
+] as const) {
+  it(`#14787 ${name} is refused, and that move is left as it is`, async () => {
+    await firstOpening();
+    await reopened();
+    state().addModel({ ...fixtureModel('other'), idOffset: 100 });
+    const read = holdReads(MODEL);
+    const pending = command();
+    meanwhile();
+    const { placements, preview } = state().modelPlacement;
+    read.release();
+    await assert.rejects(Promise.resolve(pending), refusedAs('moved', /./));
+    assert.equal(state().modelPlacement.placements, placements);
+    assert.equal(state().modelPlacement.preview, preview);
+    assert.ok(isStored());
+  });
+}
+
+it('#14787 a cancelled analysis stops waiting at once and leaves the turn alone; one of another model does not wait', async () => {
+  const expected = await onFirstOpening(() => turn(QUARTER));
+  await reopened();
+  state().addModel({ ...fixtureModel('other'), idOffset: 100 });
+  const read = holdReads(MODEL);
+  const turning = turn(QUARTER);
+  const soon = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('still waiting')), 500).unref(); })]);
+  const others = new Set(['other']);
+  await soon(Promise.all([buildClashCatalog(undefined, others), shapes(others), collectSources([], new AbortController().signal, ['other'])]));
+  const cancel = new AbortController();
+  const running = [buildClashCatalog(cancel.signal), collectSources([], cancel.signal), gatherClashElements(undefined, undefined, cancel.signal)];
+  const ends = Promise.all(running.map((run) => assert.rejects(soon(run), { name: 'AbortError' })));
+  cancel.abort();
+  await ends;
+  assert.equal(heading(), 0, 'the turn still waits');
+  read.release();
+  await turning;
+  assert.equal(read.reads, 1, 'its read was not ended');
+  assert.deepEqual(await shapes(new Set([MODEL])), expected);
 });
 
 it('#14787 cancelling the real read stops it and leaves the stored copy on disk', async () => {

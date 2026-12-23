@@ -13,11 +13,13 @@ import { useChanged } from '@/hooks/useChanged';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
+import { resolve } from '@/i18n/registry';
 import type { PlacementAnchor } from '@/lib/model-placement/state';
 import { ALIGN_REFUSAL_KEYS, nextAlignStep, recordAlignPick, roleForAlignStep, solveAlignPoints,
   type AlignPoints, type AlignStep } from '@/lib/model-placement/two-point-align-session';
 import type { TwoPointAlignResult } from '@/lib/model-placement/two-point-align';
 import type { PickRole } from './useRepositionPicking';
+import { StoredModelChangeRefused } from '@/lib/geometry-backing/stored-model-residency';
 import { whenPlacementCommitted } from './placement-commit';
 
 export interface TwoPointAlignSession {
@@ -52,7 +54,8 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   const [cleared, setCleared] = useState(false);
   const pointsRef = useRef<AlignPoints>({});
   const activeRef = useRef(false);
-  const applyingRef = useRef(false);
+  /** The apply that waits for a reopened model's shapes (#14787). It is withdrawn when its points no longer count. */
+  const applyingRef = useRef<AbortController | null>(null);
   const revisionRef = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -63,6 +66,8 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   }, []);
 
   const commitPoints = useCallback((next: AlignPoints) => {
+    applyingRef.current?.abort();
+    applyingRef.current = null;
     pointsRef.current = next;
     revisionRef.current = useViewerStore.getState().modelPlacement.revision;
     setPoints(next);
@@ -105,17 +110,19 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
       if (!solved) throw new Error('Pick all four points first.');
       if (!solved.ok) throw new Error(t(ALIGN_REFUSAL_KEYS[solved.reason]));
       const ids = selectedRef.current;
-      const pending = store.alignModels(ids, solved.alignment);
-      applyingRef.current = Boolean(pending);
+      const applying = new AbortController();
+      const pending = store.alignModels(ids, solved.alignment, { signal: applying.signal });
+      if (pending) applyingRef.current = applying;
+      const settled = () => { if (applyingRef.current === applying) applyingRef.current = null; };
       whenPlacementCommitted(pending, () => {
-        applyingRef.current = false;
+        settled();
         // Back to a fresh preview for the same models, as the move Apply does, unless the panel was closed while waiting.
         if (!pending || useViewerStore.getState().repositionOpen) store.openReposition(ids);
         setError('');
         exit();
       }, setError);
       // Refused, the picked points stay: nothing has moved, and the user can apply them again.
-      pending?.catch(() => { applyingRef.current = false; }); // swallow-ok: whenPlacementCommitted shows the refusal
+      pending?.catch(settled); // swallow-ok: whenPlacementCommitted shows the refusal
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
   }, [exit, setError, t]);
 
@@ -141,6 +148,8 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   }
   useLayoutEffect(() => () => {
     activeRef.current = false;
+    applyingRef.current?.abort(new StoredModelChangeRefused(resolve('modelLoad.placementChanged'), 'moved'));
+    applyingRef.current = null;
     pointsRef.current = {};
   }, [selectionKey, reference]);
 

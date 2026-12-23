@@ -193,7 +193,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
 
       const out = await atOneStoreyHeight(abortController.signal, async (signal) => {
-        const gathered = await gatherClashElements();
+        const gathered = await gatherClashElements(undefined, undefined, signal);
         if (!owns()) return null;
         const { elements, exclusions } = gathered;
         if (elements.length === 0) return 'empty';
@@ -351,7 +351,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
       // The scan itself does not wait, so gathering is all that can be disturbed.
-      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, () => gatherClashElements());
+      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, (signal) => gatherClashElements(undefined, undefined, signal));
       if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');

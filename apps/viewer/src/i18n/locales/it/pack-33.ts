@@ -100,6 +100,7 @@ export const pack33It = {
   "modelLoad.storedUnreadable": "“{model}” resta dov’era perché alcune sue forme non sono state lette. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file.",
   "modelLoad.placementChanged": "Non è stato spostato nulla perché nel frattempo la posizione dei modelli è cambiata. Riprova.",
   "modelLoad.addedModelRemoved": "“{added}” è stato richiuso perché non è stato possibile portarlo in una posizione comune con gli altri modelli. {reason}",
+  "modelLoad.savedPositionEndedMove": "Lo spostamento in corso è stato interrotto perché è stata ripristinata la posizione salvata di “{model}”.",
   "modelLoad.savedPositionNotApplied": "La posizione salvata di “{model}” non è stata applicata. {reason}",
   "newIfc.title": "Revisiona nuovo file IFC",
   "newIfc.scope": "Crea solo un nuovo progetto, Site/Building nativi e i piani forniti. Unità e quote devono essere fornite; non vengono dedotte geometrie di elementi né requisiti di progetto.",

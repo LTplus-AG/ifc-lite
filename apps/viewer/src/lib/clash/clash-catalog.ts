@@ -99,11 +99,11 @@ export async function buildClashCatalog(
   signal?: AbortSignal,
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
-  const settling = storedModelChangesSettled(); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+  const settling = storedModelChangesSettled(modelIds, signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
   if (settling) await settling;
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
-  const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
+  const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened, signal) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   if (scopeNeedsReleasedReadback(modelIds)) {
     return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds, undefined, { stored: 'skip' });
   }
@@ -113,10 +113,10 @@ export async function buildClashCatalog(
 type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
 
 /** Flat meshes of the models reopened from a stored copy (#14760), read before the catalog fixes the state it is built from. */
-async function readStoredModels(reopened: readonly FederatedModel[]): Promise<StoredModels> {
+async function readStoredModels(reopened: readonly FederatedModel[], signal?: AbortSignal): Promise<StoredModels> {
   const stored = new Map<GeometryResult, readonly MeshData[]>();
   for (const model of reopened) {
-    const meshes = await readStoredFlatMeshes(model);
+    const meshes = await readStoredFlatMeshes(model, { signal });
     if (meshes && model.geometryResult) stored.set(model.geometryResult, meshes);
   }
   return stored;

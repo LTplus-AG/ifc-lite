@@ -8,8 +8,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { IfcParser, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView, StoreEditor, changeSetToOps } from '@ifc-lite/mutations';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 
@@ -73,4 +74,19 @@ it('#14827 a quantity written into a deleted set of the file can be undone and r
   assert.deepEqual(steps,[[],[[['Added',7]]],[[['Added',7],[name,8]]],[[['Added',7],[name,9]]]]);
   for(const step of [...steps.slice(0,-1).reverse(),original]) {useViewerStore.getState().undo(MODEL);assert.deepEqual(values(),step);}
   for(const step of steps) {useViewerStore.getState().redo(MODEL);assert.deepEqual(values(),step);}
+});
+
+for(const kind of ['pset','qset'] as const) it(`#14827 a layer published after Undo does not delete the ${kind==='pset'?'property':'quantity'} set whose deletion was undone`,async()=>{
+  const {view,qset}=await seed(false),store=useViewerStore.getState(),set=kind==='pset'?'Pset_Own':qset;
+  useViewerStore.setState({ifcDataStore:store.models.get(MODEL)!.ifcDataStore}); // the composition's own model
+  const write=(name:string,value:number)=>kind==='pset'?view.setProperty(ID,set,name,value,PropertyValueType.Real):view.setQuantity(ID,set,name,value,QuantityType.Area);
+  const published=()=>changeSetToOps({id:'c',name:'c',createdAt:0,applied:false,mutations:pendingCompositionMutations()},{globalIdOf:()=>'wall'}).ops;
+  const target={entity:'wall',componentKey:`${kind}:${set}`},own=(values:Record<string,number>)=>({op:'set-component',...target,values});
+  const tombstone={op:'tombstone-component',...target};
+  const expected=[[],[own({Before:1})],[tombstone],[tombstone,own({After:2})]];
+  const edits=[()=>write('Before',1),()=>kind==='pset'?view.deletePropertySet(ID,set):view.deleteQuantitySet(ID,set),()=>write('After',2)];
+  assert.deepEqual(published(),expected[0]);
+  edits.forEach((edit,i)=>{store.recordMutationBatch(MODEL,[edit()]);assert.deepEqual(published(),expected[i+1]);});
+  for(const ops of expected.slice(0,-1).reverse()) {store.undo(MODEL);assert.deepEqual(published(),ops);}
+  for(const ops of expected.slice(1)) {store.redo(MODEL);assert.deepEqual(published(),ops);}
 });

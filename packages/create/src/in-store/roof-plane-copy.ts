@@ -4,7 +4,7 @@
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, StoreEditor } from '@ifc-lite/mutations';
-import { copiedPropertyUnit, copiedQuantityUnit } from './copied-quantity-unit.js';
+import { copiedUnits } from './copied-quantity-unit.js';
 import { getFootprintRoofPlaneParts } from './roof-plane-parts.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { refId } from './host-geometry-frame.js';
@@ -73,6 +73,7 @@ export function copyRoofPlaneParts(store: IfcDataStore, editor: StoreEditor, sou
     return editor.addEntity(record.type, attributes).expressId;
   };
   const copyMeasurements = (original: number, id: number, quantitySet: string, propertySet: string) => {
+    const units = copiedUnits(store, view, original);
     const quantities = view.getQuantitiesForEntity(original, base => extractQuantitiesOnDemand(store, base));
     const properties = view.getForEntity(original, baseProperties);
     const deletions = view.getEffectiveChanges(original).filter(change => change.kind === 'quantity'
@@ -82,11 +83,11 @@ export function copyRoofPlaneParts(store: IfcDataStore, editor: StoreEditor, sou
     spend(quantities.filter(set => set.name === quantitySet).reduce((sum, set) => sum + set.quantities.length, 0)
       + properties.filter(set => set.name === propertySet).reduce((sum, set) => sum + set.properties.length, 0) + deletions.length + propertyDeletions.length);
     for (const set of quantities.filter(set => set.name === quantitySet)) for (const q of set.quantities) {
-      view.setQuantity(id, set.name, q.name, q.value, q.type, copiedQuantityUnit(store, view, original, set.name, q));
+      view.setQuantity(id, set.name, q.name, q.value, q.type, units.quantity(set, q));
     }
     for (const change of deletions) view.deleteQuantity(id, quantitySet, change.name!);
     for (const set of properties.filter(set => set.name === propertySet)) for (const p of set.properties) {
-      view.setProperty(id, set.name, p.name, p.value, p.type, copiedPropertyUnit(store, view, original, set.name, p), false, p.dataType);
+      view.setProperty(id, set.name, p.name, p.value, p.type, units.property(set, p), false, p.dataType);
     }
     for (const change of propertyDeletions) view.deleteProperty(id, propertySet, change.name!);
   };

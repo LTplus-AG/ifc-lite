@@ -4,7 +4,7 @@
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
-import { copiedPropertyUnit, copiedQuantityUnit } from '../copied-quantity-unit.js';
+import { copiedUnits } from '../copied-quantity-unit.js';
 import { readFileRecord } from '../step-record-attrs.js';
 import { carryDetachedSets } from '../deleted-definitions.js';
 
@@ -55,6 +55,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   const total = (writesByEditor.get(editor) ?? 0) + writes;
   if (total > MAX_EFFECTIVE_METADATA_WRITES) throw new Error('Effective metadata cloning exceeds 10000 writes in one operation; no metadata is silently omitted');
   writesByEditor.set(editor, total);
+  const units = copiedUnits(store, view, source);
   for (const target of targets) {
     const existingProperties = new Set(view.getForEntity(target).map(set => set.name));
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));
@@ -63,7 +64,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
         carrySharedPropertyEdits(view, source, target, set);
         continue;
       }
-      const propertyUnits = new Map(set.members.map(property => [property, copiedPropertyUnit(store, view, source, set.name, property)] as const));
+      const propertyUnits = new Map(set.members.map((property, i) => [property, units.property(set.from[i], property)] as const));
       const mutation = view.createPropertySet(target, set.name, set.members.map(property => ({ name: property.name, value: property.value, type: property.type, unit: propertyUnits.get(property) })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isPropertySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
@@ -89,12 +90,12 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     }
     for (const set of quantities) {
       if (existingQuantities.has(set.name)) continue;
-      const units = set.members.map(quantity => copiedQuantityUnit(store, view, source, set.name, quantity));
-      const mutation = view.createQuantitySet(target, set.name, set.members.map((quantity, i) => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: units[i] ?? undefined })));
+      const quantityUnits = set.members.map((quantity, i) => units.quantity(set.from[i], quantity));
+      const mutation = view.createQuantitySet(target, set.name, set.members.map((quantity, i) => ({ name: quantity.name, value: quantity.value, quantityType: quantity.type, unit: quantityUnits[i] ?? undefined })));
       retainDeletedMembers(view, mutation, changes);
       if (view.isQuantitySetDeleted(source, set.name)) retainDeletedSet(view, mutation);
       // The copy may read the source's saved set, so a unit the session removed is removed here as well.
-      set.members.forEach((quantity, i) => { if (units[i] === null) view.setQuantity(target, set.name, quantity.name, quantity.value, quantity.type, null); });
+      set.members.forEach((quantity, i) => { if (quantityUnits[i] === null) view.setQuantity(target, set.name, quantity.name, quantity.value, quantity.type, null); });
       existingQuantities.add(set.name);
     }
   }
@@ -122,15 +123,16 @@ function unroundedValue(store: IfcDataStore, view: MutablePropertyView, source: 
 }
 
 /** Named mutations claim the first owning instance of each member. Keep that
- * priority in the overlay while export retains the distinct saved definitions. */
+ * priority in the overlay while export retains the distinct saved definitions.
+ * `from` holds the set each member was read from. */
 function namedMembers<S extends { name: string }, M extends { name: string }>(
   sets: readonly S[], members: (set: S) => readonly M[],
-): { name: string; members: M[] }[] {
-  const groups = new Map<string, { name: string; members: M[]; names: Set<string> }>();
+): { name: string; members: M[]; from: S[] }[] {
+  const groups = new Map<string, { name: string; members: M[]; from: S[]; names: Set<string> }>();
   for (const set of sets) {
-    const group = groups.get(set.name) ?? { name: set.name, members: [], names: new Set<string>() };
+    const group = groups.get(set.name) ?? { name: set.name, members: [], from: [], names: new Set<string>() };
     for (const member of members(set)) if (!group.names.has(member.name)) {
-      group.names.add(member.name); group.members.push(member);
+      group.names.add(member.name); group.members.push(member); group.from.push(set);
     }
     groups.set(set.name, group);
   }

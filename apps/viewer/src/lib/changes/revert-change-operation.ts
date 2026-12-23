@@ -104,6 +104,8 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
     for (const modelId of live.modelIds) {
       const current = store.getState();
       if (ids.has(current.undoStacks.get(modelId)?.at(-1)?.id ?? '')) current.undo(modelId);
+      // Refused, since something else still uses what it would remove; the undo has said so.
+      if (ids.has(store.getState().undoStacks.get(modelId)?.at(-1)?.id ?? '')) return { ok: false, reason: 'newer-conflict' };
     }
     // The viewer's Ctrl+Y addresses the active model. Keep the just-undone
     // operation reachable even when the drawer row belonged to another model.

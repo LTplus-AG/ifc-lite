@@ -97,7 +97,11 @@ export function mirrorStoreOverlayDelta(
       for (const id of removed) state.mirrorEntityRemove(modelId, id);
     } catch (error) {
       failure = error;
-      for (const edit of edits.slice(0, sent).reverse()) send(edit, edit.prior);
+      // The one that failed too: it can have reached the room before it did.
+      for (const edit of edits.slice(0, sent + 1).reverse()) {
+        try { send(edit, edit.prior); }
+        catch (restoreError) { console.error(`could not take back ${edit.name} of #${edit.id}`, restoreError); }
+      }
       throw error;
     }
   });

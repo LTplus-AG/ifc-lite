@@ -82,6 +82,7 @@ export function writePositionalAttributeOverlay(
   }
   const stored = snapshotAttributeValue(value);
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
+  const wasCleared = oldValue === null && entityMap.has(index);
   entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
   ctx.markAttributeChanged(entityId, index);
@@ -98,6 +99,7 @@ export function writePositionalAttributeOverlay(
     attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
+    ...(wasCleared ? { oldValueCleared: true as const } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();

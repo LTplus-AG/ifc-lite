@@ -226,7 +226,7 @@ describe('the numbers of a recipient\'s elements (#14699)', () => {
     assert.equal(new StoreEditor(store, view).addEntity('IfcWall', []).expressId, span - 1, 'the last one is given');
     assert.throws(() => new StoreEditor(store, view).addEntity('IfcWall', []), /not have enough safe entity IDs/);
     assert.throws(() => new StoreEditor(store, view).runAtomic((draft) => draft.addEntity('IfcWall', [])), /not have enough safe entity IDs/);
-    assert.equal(createRemoteOverlayEntity(store, view, r.pathOf('a', 'theirs'), 'IfcWall', {}, (reason) => said.push(reason)), false);
+    assert.equal(createRemoteOverlayEntity(store, view, r.pathOf('a', 'theirs'), 'IfcWall', {}, (reason) => said.push(reason)), null);
     assert.match(said.join(), /no more new elements.*Leave the room and join it again/);
     assert.equal(view.getNewEntities().length, 1);
   });

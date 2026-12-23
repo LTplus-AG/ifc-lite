@@ -17,7 +17,7 @@
  */
 
 import type { StoreApi } from 'zustand';
-import type { Mutation } from '@ifc-lite/mutations';
+import type { Mutation, NewEntity } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { hasAppearanceHistoryEntry, replayAppearanceHistory } from '@/lib/appearance/history.js';
 import { applyRedoToView, applyUndoToView } from './mutation-history-apply.js';
@@ -26,11 +26,11 @@ import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
-import { isLegacyMutationRef } from '@/sdk/adapters/model-compat';
+import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
-import { isPartInUse } from './mutation-parts-in-use.js';
+import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
 
 type Get = () => ViewerState;
@@ -94,17 +94,38 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
   else replay();
 }
 
-/** Apply one step of the view's own history, or of the command a synthetic step reverses. False without its view.
- * `created` holds the records the step's batch added, null for a mutation that is no batch. */
-function replayStep(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, mutation: Mutation, direction: Direction, created: ReadonlySet<number> | null): boolean {
+/** One run of undo or redo over the steps of a batch. */
+interface Replay {
+  get: Get;
+  set: Set;
+  api: StoreApi<ViewerState>;
+  modelId: string;
+  /** The records the batch added, null for a mutation that is no batch. */
+  created: ReadonlySet<number> | null;
+  /** The records taken back so far. They are in the store before any step that could read them. */
+  stash: Map<string, NewEntity>;
+  inUse: PartsInUse;
+}
+
+function startReplay(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, top: Mutation | undefined, created: ReadonlySet<number> | null): Replay {
+  const target = top && (inverseMutationTargets(api).get(top.id) ?? top);
+  const inUse = new PartsInUse(getModelForRef(get(), modelId)?.ifcDataStore ?? undefined,
+    (target && viewForHistory(get(), modelId, target)) ?? undefined, created ?? new Set(target ? [target.entityId] : []));
+  return { get, set, api, modelId, created, stash: new Map(), inUse };
+}
+
+/** Apply one step of the view's own history, or of the command a synthetic step reverses. False without its view. */
+function replayStep(replay: Replay, mutation: Mutation, direction: Direction): boolean {
+  const { get, set, api, modelId, created, stash } = replay;
   const inverseTarget = inverseMutationTargets(api).get(mutation.id);
   // A synthetic step replays the original command in the opposite direction.
   const target = inverseTarget ?? mutation;
   const view = viewForHistory(get(), modelId, target);
   if (!view) return false;
+  if (target.type !== 'CREATE_ENTITY') commitStash(replay);
   if ((direction === 'undo') !== (inverseTarget !== undefined)) {
-    if (created && target.type === 'CREATE_ENTITY' && isPartInUse(get(), modelId, view, target.entityId)) return true;
-    applyUndoToView(get, set, modelId, view, target);
+    if (target.type === 'CREATE_ENTITY' && replay.inUse.mustStay(target.entityId)) return true;
+    applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
     if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
   } else {
@@ -112,6 +133,18 @@ function replayStep(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: str
     if (created) mirrorSlotStep(get(), modelId, view, target, created);
   }
   return true;
+}
+
+/** The records taken back so far, for a redo to restore, as part of a store update. */
+function takeStash({ stash }: Replay): (s: ViewerState) => Partial<ViewerState> {
+  if (stash.size === 0) return () => ({});
+  const taken = [...stash];
+  stash.clear();
+  return (s) => ({ removedNewEntities: new Map([...s.removedNewEntities, ...taken]) });
+}
+
+function commitStash(replay: Replay): void {
+  if (replay.stash.size > 0) replay.set(takeStash(replay));
 }
 
 /** The records the batch on top of the stack added or, for a synthetic one, its original did. */
@@ -126,32 +159,47 @@ function createdByTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], ta
   return created;
 }
 
-/** A step that failed part-way: put back what the run had applied, so it is still there to try again, and say so. */
-function takeBack(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, applied: readonly Mutation[], direction: Direction, created: ReadonlySet<number> | null, error: unknown): void {
-  console.error(`${direction} failed and was taken back`, error);
+/** A step that failed part-way: put back what the run had applied, so it is still there to try again. False when part
+ * of it could not be: the view, tree and meshes are back even so, since publishing comes last in every step. */
+function takeBack(failed: Replay, applied: readonly Mutation[], direction: Direction): boolean {
+  commitStash(failed);
+  const replay = startReplay(failed.get, failed.set, failed.api, failed.modelId, applied[0], failed.created);
+  let whole = true;
   for (const mutation of applied) {
-    try { replayStep(get, set, api, modelId, mutation, direction === 'undo' ? 'redo' : 'undo', created); }
-    catch (restoreError) { console.error(`could not take back ${mutation.type} on #${mutation.entityId}`, restoreError); }
+    try { replayStep(replay, mutation, direction === 'undo' ? 'redo' : 'undo'); }
+    catch (restoreError) {
+      whole = false;
+      console.error(`could not take back ${mutation.type} on #${mutation.entityId}`, restoreError);
+    }
   }
-  toast.error(`Could not ${direction} this change: ${error instanceof Error ? error.message : String(error)}. Nothing was changed.`);
+  commitStash(replay);
+  return whole;
+}
+
+function reportFailure(direction: Direction, error: unknown, whole: boolean): void {
+  console.error(`${direction} failed and was taken back`, error);
+  if (!whole) toast.error(`Could not ${direction} this change, and part of it could not be put back in the shared room. Reload the room to see what the others see.`);
+  else if (error instanceof ElementInUseError) toast.error(`Could not ${direction} this change: something else still uses the element. Nothing was changed.`);
+  else toast.error(`Could not ${direction} this change. Nothing was changed.`);
 }
 
 /** Keep body, properties and restored identities in the same room transaction. */
-function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
+function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction, restoring = false): void {
   pruneInverseMutationTargets(api);
   const { source } = stackKeys(direction);
   const moved: Mutation[] = [];
   const flush = () => {
-    if (moved.length === 0) return;
-    const run = moved.splice(0);
-    set((s) => moveTop(s, direction, modelId, run));
+    if (moved.length === 0) return commitStash(replay);
+    const run = moved.splice(0), stashed = takeStash(replay);
+    set((s) => ({ ...moveTop(s, direction, modelId, run), ...stashed(s) }));
     markReverted(api, modelId, run, direction === 'undo');
     // Undoing a Revert puts the reverted edit back into effect.
     const targets = inverseMutationTargets(api);
     markReverted(api, modelId, run.flatMap((mutation) => targets.get(mutation.id) ?? []), direction === 'redo');
   };
 
-  const created = createdByTop(api, get()[source].get(modelId) ?? [], get().mutationBatchTags);
+  const start = get()[source].get(modelId) ?? [];
+  const replay = startReplay(get, set, api, modelId, start[start.length - 1], createdByTop(api, start, get().mutationBatchTags));
   let batchId: string | undefined, failed = false;
   for (let first = true; ; first = false) {
     const stack = get()[source].get(modelId) ?? [];
@@ -184,9 +232,15 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
       continue;
     }
     try {
-      if (!replayStep(get, set, api, modelId, mutation, direction, created)) break;
+      if (!replayStep(replay, mutation, direction)) break;
     } catch (error) {
-      takeBack(get, set, api, modelId, [mutation, ...moved.splice(0).reverse()], direction, created, error);
+      const whole = takeBack(replay, [mutation, ...moved.splice(0).reverse()], direction);
+      // Members of this batch that went to the other stack before it failed come back too.
+      const other = get()[stackKeys(direction).destination].get(modelId) ?? [];
+      if (!restoring && batchId !== undefined && get().mutationBatchTags.get(other[other.length - 1]?.id ?? '') === batchId) {
+        replayHistoryBatch(get, set, api, modelId, direction === 'undo' ? 'redo' : 'undo', true);
+      }
+      reportFailure(direction, error, whole);
       failed = true;
       break;
     }

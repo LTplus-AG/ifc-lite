@@ -8,6 +8,8 @@ import { entityForPath, registerEntityPath, unregisterEntityPath } from './entit
 import { applyRemoteAttribute } from './mutation-bridge';
 export { deleteRemoteOverlayEntity } from './remote-entity-delete';
 
+/** Create the entity a peer added, without its attributes. Returns what writes those, to run once every entity of the
+ * same change is there, since one can refer to another that comes after it (#14700). Null when it is not taken. */
 export function createRemoteOverlayEntity(
   store: IfcDataStore,
   view: MutablePropertyView,
@@ -16,10 +18,16 @@ export function createRemoteOverlayEntity(
   attributes: Readonly<Record<string, unknown>>,
   onRejected?: (reason: string) => void,
   sourceExpressId?: number,
-): boolean {
-  if (!isInstantiable(ifcClass)) return false;
+): (() => void) | null {
+  if (!isInstantiable(ifcClass)) return null;
+  const write = (expressId: number) => () => {
+    for (const [name, value] of Object.entries(attributes)) {
+      const rejected = applyRemoteAttribute(view, store, expressId, name, value);
+      if (rejected) onRejected?.(rejected);
+    }
+  };
   const currentOwner = entityForPath(store, entityPath);
-  if (currentOwner !== null && !view.isDeleted(currentOwner)) return false;
+  if (currentOwner !== null && !view.isDeleted(currentOwner)) return null;
   const register = (expressId: number): void => {
     // A local delete keeps the path registration so outbound tombstoning can
     // resolve it. A later peer recreation of the same room path is a new live
@@ -32,11 +40,7 @@ export function createRemoteOverlayEntity(
     const source = store.getEntity?.(sourceExpressId);
     if (source && !store.entities.getGlobalId(sourceExpressId) && source.type.toUpperCase() === ifcClass.toUpperCase()) {
       register(sourceExpressId);
-      for (const [name, value] of Object.entries(attributes)) {
-        const rejected = applyRemoteAttribute(view, store, sourceExpressId, name, value);
-        if (rejected) onRejected?.(rejected);
-      }
-      return true;
+      return write(sourceExpressId);
     }
   }
   const initial = getInheritanceChainAcrossSchemas(ifcClass).includes('IfcRoot') ? [guid] : [];
@@ -45,12 +49,8 @@ export function createRemoteOverlayEntity(
   catch (error) {
     if (!(error instanceof ExpressIdsExhaustedError)) throw error;
     onRejected?.('this model can take no more new elements in this session. Leave the room and join it again to see the latest ones.');
-    return false;
+    return null;
   }
   register(created.expressId);
-  for (const [name, value] of Object.entries(attributes)) {
-    const rejected = applyRemoteAttribute(view, store, created.expressId, name, value);
-    if (rejected) onRejected?.(rejected);
-  }
-  return true;
+  return write(created.expressId);
 }

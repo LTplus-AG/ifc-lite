@@ -184,9 +184,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onRejectedWrite: rejectRemoteWrite,
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
-        if (view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes,
-          rejectRemoteWrite, sourceExpressId))
-          set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+        const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
+        return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
       },
       onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
         const view = roomMutationViewFor(get(), modelId);

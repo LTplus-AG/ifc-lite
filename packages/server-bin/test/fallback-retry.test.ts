@@ -169,6 +169,7 @@ describe.skipIf(process.platform === 'win32')('starting with an older fallback s
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -295,7 +296,7 @@ describe.skipIf(process.platform === 'win32')('starting with an older fallback s
     await closed;
   });
 
-  it('unpacking counts towards the 60 seconds, even while it blocks the timers', async () => {
+  it('time runs out before unpacking, without a timer firing: keeps the older server', async () => {
     publish(VERSION);
     const checksum = `${assetPath(VERSION)}.sha256`;
     const serve = routes.get(checksum)!;
@@ -303,6 +304,44 @@ describe.skipIf(process.platform === 'win32')('starting with an older fallback s
     routes.set(checksum, (req, res) => { advance(MINUTE); serve(req, res); });
     expect(await start()).toBe(OLDER);
     expect(warnings.join('\n')).toMatch(/took longer than 60 seconds/);
+    expect(versionFile()).toBe(`${VERSION}\nfallback ${OLDER}\n`);
+  });
+
+  it('time runs out while unpacking: does not replace the older server afterwards', async () => {
+    publish(VERSION);
+    vi.mocked(console.log).mockImplementation((text: string) => {
+      if (text === 'Extracting archive...') advance(MINUTE);
+    });
+    expect(await start()).toBe(OLDER);
+    expect(warnings.join('\n')).toMatch(/took longer than 60 seconds/);
+    expect(versionFile()).toBe(`${VERSION}\nfallback ${OLDER}\n`);
+  });
+
+  it('a hanging unpacker is stopped at the deadline', async () => {
+    // Loaded here because the module is new: the other tests must also load on older code.
+    const { installArchive } = await import('../src/staged-install.js');
+    const tools = mkdtempSync(join(pkg.root, 'tools-'));
+    writeFileSync(join(tools, 'unzip'), '#!/bin/sh\nexec sleep 4\n', { mode: 0o755 });
+    vi.stubEnv('PATH', `${tools}:${process.env.PATH}`);
+    publish(VERSION);
+    const stagingDir = mkdtempSync(join(pkg.root, 'hanging-'));
+    const archivePath = join(stagingDir, archiveName);
+    writeFileSync(archivePath, makeArchive(VERSION));
+    const digest = createHash('sha256').update(readFileSync(archivePath)).digest('hex');
+    routes.set(`${assetPath(VERSION)}.sha256`, (_req, res) => res.end(`${digest}\n`));
+
+    const { platform, binaryPath } = binary.getBinaryInfo();
+    const startedAt = performance.now();
+    await expect(installArchive({
+      stagingDir, archivePath, binaryPath,
+      assetUrl: `https://github.com${assetPath(VERSION)}`,
+      platformInfo: { ...platform, archiveType: 'zip' },
+      versionFile: join(cacheDir, 'version.txt'),
+      sidecar: VERSION,
+      deadline: Date.now() + 300,
+    })).rejects.toThrow(/unzip ETIMEDOUT/);
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    expect(runningVersion(binaryPath)).toBe(OLDER);
     expect(versionFile()).toBe(`${VERSION}\nfallback ${OLDER}\n`);
   });
 

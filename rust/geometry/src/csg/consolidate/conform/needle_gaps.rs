@@ -27,6 +27,7 @@ use crate::mesh::Mesh;
 use crate::mesh_check::{Degenerate, EdgeLedger, Key3, VertexKey};
 use nalgebra::{Point3, Vector3};
 use rustc_hash::FxHashSet;
+use std::cmp::Ordering;
 
 /// A dropped triangle and the normal of its face.
 pub(in crate::csg::consolidate) type Needle = ([Point3<f64>; 3], Vector3<f64>);
@@ -42,12 +43,12 @@ pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped:
     let corners = Corners::new(dropped);
     // Two consolidations of one input can drop the same needle: take it once. A
     // needle whose corners meet within reach is a double point, not a gap.
-    let mut seen = FxHashSet::default();
+    let mut seen = FxHashSet::<Key3>::default();
     let mut needles: Vec<([u32; 3], &Needle)> = Vec::new();
     for needle in dropped {
         let [Some(a), Some(b), Some(c)] = needle.0.map(|p| corners.find(single(&p))) else { continue };
         let ids = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
-        if a != b && b != c && c != a && seen.insert(ids) {
+        if a != b && b != c && c != a && seen.insert(ids.map(i64::from)) {
             needles.push((ids, needle));
         }
     }
@@ -70,7 +71,7 @@ pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped:
         edges_of(&needles.iter().flat_map(|(ids, _)| *ids).collect::<Vec<u32>>())
     };
     // The mesh stays as it is while needles are left out, so only theirs are recounted.
-    let (around, mut own) = (edges_of(&nearby), needle_edges(&needles));
+    let (mut around, mut own) = (edges_of(&nearby), needle_edges(&needles));
     // First without the needles that would leave an edge open, so none of them
     // stands in the way of a good one; then without any that crowds an edge.
     // Each round drops all it finds at once: the order of `dropped` is no input.
@@ -91,16 +92,16 @@ pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped:
         }
     }
     // Needles that only close each other are a loose sheet, not a gap in the mesh.
-    let mut held: FxHashSet<(Key3, Key3)> = FxHashSet::default();
+    // One that goes back is part of the mesh around the next.
     let mut found = true;
     while found {
         found = false;
         needles.retain(|&(ids, (v, normal))| {
-            let joined = sides(&ids)
-                .iter()
-                .any(|&(a, b)| around.directed_uses(b, a).0 > 0 || held.contains(&(b, a)));
+            let joined = sides(&ids).iter().any(|&(a, b)| around.directed_uses(b, a).0 > 0);
             if joined {
-                held.extend(sides(&ids));
+                for (a, b) in sides(&ids) {
+                    around.record_edge(a, b);
+                }
                 supported_cells::append(output, v, normal);
                 output.plane_tags = None; // one per triangle
                 found = true;
@@ -120,6 +121,14 @@ fn single(p: &Point3<f64>) -> [f32; 3] {
     [p.x as f32, p.y as f32, p.z as f32]
 }
 
+/// Sort by the coordinates in the order of `axes`. One function for both orders, so
+/// the engine carries one sort.
+fn sort_along(points: &mut [(u32, [f32; 3])], axes: [usize; 3]) {
+    points.sort_unstable_by(|(_, a), (_, b)| {
+        axes.iter().map(|&k| a[k].total_cmp(&b[k])).find(|o| o.is_ne()).unwrap_or(Ordering::Equal)
+    });
+}
+
 /// The needles' corners. Two buckets lift one corner from their own bases, so it
 /// can differ by a few f32 steps between them.
 struct Corners {
@@ -133,17 +142,20 @@ struct Corners {
 
 impl Corners {
     fn new(needles: &[Needle]) -> Self {
-        let mut points: Vec<[f32; 3]> = needles.iter().flat_map(|(v, _)| v.iter().map(single)).collect();
-        points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])).then(a[2].total_cmp(&b[2])));
-        points.dedup();
-        let largest = points.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
+        let mut points: Vec<(u32, [f32; 3])> =
+            needles.iter().flat_map(|(v, _)| v.iter().map(|p| (0, single(p)))).collect();
+        sort_along(&mut points, [0, 1, 2]);
+        points.dedup_by_key(|(_, p)| *p);
+        for (rank, (id, _)) in (0..).zip(&mut points) {
+            *id = rank;
+        }
+        let largest = points.iter().flat_map(|(_, p)| p).fold(0.0f32, |m, v| m.max(v.abs()));
         let spread = [0usize, 1, 2].map(|k| {
-            let along = points.iter().map(|p| p[k]);
+            let along = points.iter().map(|(_, p)| p[k]);
             along.clone().fold(f32::MIN, f32::max) - along.fold(f32::MAX, f32::min)
         });
         let axis = (1..3).fold(0usize, |widest, k| if spread[k] > spread[widest] { k } else { widest });
-        let mut points: Vec<(u32, [f32; 3])> = (0..).zip(points).collect();
-        points.sort_by(|(_, a), (_, b)| a[axis].total_cmp(&b[axis]));
+        sort_along(&mut points, [axis, (axis + 1) % 3, (axis + 2) % 3]);
         Self { points, axis, reach: largest * (1.0 / 2_097_152.0) }
     }
 

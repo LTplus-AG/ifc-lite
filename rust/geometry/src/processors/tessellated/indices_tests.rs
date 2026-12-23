@@ -328,26 +328,3 @@ fn vertical_window_winds_every_triangle_like_the_outer_ring_13373() {
         assert_eq!(area, sign * (4. * 5. - 2. * 2.));
     }
 }
-
-/// #14546: a point list too wide for one record gives no geometry, and the
-/// decoder counts the refusal.
-#[test]
-fn a_point_list_too_wide_is_refused_and_counted_14546() {
-    use super::{read_point_list, read_point_list_f64};
-    let source = |after: usize| format!("#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)){});", ",$".repeat(after));
-    let (widest, too_wide) = (source(255), source(256));
-    for rtc in [None, Some((0.0, 0.0, 0.0))] {
-        let mut decoder = EntityDecoder::new(&widest);
-        assert_eq!(read_point_list(&mut decoder, 1, rtc).unwrap(), [1.0, 2.0, 3.0]);
-        assert_eq!(decoder.refused_records(), 0);
-
-        let mut decoder = EntityDecoder::new(&too_wide);
-        let error = read_point_list(&mut decoder, 1, rtc).unwrap_err().to_string();
-        assert!(error.contains("#1 holds more than 256 attributes"), "{error}");
-        assert_eq!(decoder.refused_record_ids(), [1]);
-    }
-    assert_eq!(read_point_list_f64(&mut EntityDecoder::new(&widest), 1).unwrap(), [1.0, 2.0, 3.0]);
-    let mut decoder = EntityDecoder::new(&too_wide);
-    assert!(read_point_list_f64(&mut decoder, 1).is_err());
-    assert_eq!(decoder.refused_record_ids(), [1]);
-}

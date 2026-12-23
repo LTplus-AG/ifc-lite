@@ -8,8 +8,7 @@
 
 use super::tokenizer::{token_at_depth, ws, Token};
 use crate::error::RecordWidthLimit;
-use super::StepListItems;
-use crate::limits::{MAX_STEP_RECORD_ATTRIBUTES, MAX_STEP_RECORD_TOKENS};
+use crate::limits::MAX_STEP_RECORD_TOKENS;
 use nom::error::{Error, ErrorKind};
 use nom::IResult;
 use std::cell::Cell;
@@ -78,25 +77,6 @@ pub(super) fn token_list<'a>(
     }
 }
 
-/// Whether a record whose first attribute holds `tokens` values stays inside
-/// both bounds with the attributes in `rest`, the bytes after that attribute.
-/// For a reader that builds the first attribute itself (#14546). A syntax error
-/// in `rest` is no width refusal, so it answers `true`.
-pub(crate) fn record_tail_fits(rest: &[u8], tokens: usize) -> bool {
-    let Some(left) = MAX_STEP_RECORD_TOKENS.checked_sub(tokens) else { return false };
-    let Ok((tail, ())) = ws(rest) else { return true };
-    let Some(b',') = tail.first() else { return true };
-    let max_items = MAX_STEP_RECORD_ATTRIBUTES - 1;
-    // Too short to pass the value bound: only the attributes need a count. Over
-    // it, the tokenizer decides, as it stops at a syntax error.
-    if tail.len() <= left && StepListItems::at(tail, 1).take(max_items + 1).count() <= max_items {
-        return true;
-    }
-    let budget = RecordBudget::of(left);
-    let _ = ws(&tail[1..]).and_then(|(items, ())| token_list(items, 0, max_items, &budget));
-    budget.refused_limit().is_none()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,20 +104,5 @@ mod tests {
             assert_eq!(list(input, tokens), (true, None), "{input}");
             assert_eq!(list(input, tokens - 1), (false, Some(RecordWidthLimit::Tokens)), "{input}");
         }
-    }
-    /// #14546: the attributes after a point list count with what it holds.
-    #[test]
-    fn the_rest_of_a_record_shares_its_bounds_14546() {
-        let attributes = |count: usize| format!("{});", ",$".repeat(count));
-        assert!(record_tail_fits(attributes(255).as_bytes(), 1));
-        assert!(!record_tail_fits(attributes(256).as_bytes(), 1));
-        let max = MAX_STEP_RECORD_TOKENS;
-        assert!(record_tail_fits(b");", max));
-        assert!(!record_tail_fits(b");", max + 1));
-        assert!(record_tail_fits(b", ('a,b', $));", max - 3));
-        assert!(!record_tail_fits(b", ('a,b', $));", max - 2));
-        assert!(record_tail_fits(b",,;", max - 1), "a syntax error is no width refusal");
-        let malformed = format!(",!{}", attributes(300));
-        assert!(record_tail_fits(malformed.as_bytes(), 1), "nor is one before the attribute bound");
     }
 }

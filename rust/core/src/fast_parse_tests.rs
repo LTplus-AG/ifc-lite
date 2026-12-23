@@ -489,34 +489,14 @@ fn coordinate_list_refuses_an_empty_outer_list() {
     assert_eq!(extract_coordinate_list_from_entity_f64(one), Some(vec![1.0, 2.0, 3.0]));
 }
 
-/// #14546: a point list wider than one record may be is refused here as the
-/// tokenizer refuses it, and the widest allowed one is still read.
+/// #14546: the width bounds protect the tokenizer. This reader builds one flat
+/// number per coordinate, so it keeps the shape of a record the decoder refuses.
 #[test]
-fn a_point_list_record_too_wide_is_refused_14546() {
-    let attributes = |after: usize| format!("#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)){});", ",$".repeat(after));
-    let points = |count: usize| {
-        format!("#1=IFCCARTESIANPOINTLIST3D(({}));", vec!["(1,2,3)"; count].join(","))
-    };
-    // The list is one value and each point four, up to 2^24.
-    let most = (crate::limits::MAX_STEP_RECORD_TOKENS - 1) / 4;
-    for (record, fits) in [
-        (attributes(255), true),
-        (attributes(256), false),
-        (points(most), true),
-        (points(most + 1), false),
-    ] {
-        let bytes = record.as_bytes();
-        assert_eq!(extract_coordinate_list_from_entity(bytes).is_some(), fits);
-        assert_eq!(extract_coordinate_list_from_entity_f64(bytes).is_some(), fits);
-    }
-    // The decoder draws the line at the same attribute. Its value bound has its
-    // own small-budget tests; 2^24 decoded values would take gigabytes here.
-    for (after, fits) in [(255, true), (256, false)] {
-        let record = attributes(after);
-        assert_eq!(crate::EntityDecoder::new(record.as_bytes()).decode_at(0, record.len()).is_ok(), fits);
-    }
-    // A long `TagList` is one attribute.
-    let tags = format!("#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)),({}));", vec!["'a,b'"; 500].join(","));
-    assert!(extract_coordinate_list_from_entity(tags.as_bytes()).is_some());
-    assert!(extract_coordinate_list_from_entity_f64(tags.as_bytes()).is_some());
+fn a_point_list_too_wide_for_the_decoder_is_still_read_14546() {
+    let record = format!("#1=IFCCARTESIANPOINTLIST3D(((1.,2.,3.)){});", ",$".repeat(256));
+    let bytes = record.as_bytes();
+    let mut decoder = crate::EntityDecoder::new(bytes);
+    assert!(decoder.decode_at(0, bytes.len()).is_err());
+    assert_eq!(extract_coordinate_list_from_entity(bytes), Some(vec![1.0, 2.0, 3.0]));
+    assert_eq!(extract_coordinate_list_from_entity_f64(bytes), Some(vec![1.0, 2.0, 3.0]));
 }

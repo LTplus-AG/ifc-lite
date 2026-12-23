@@ -7,8 +7,9 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
-import { failedPlaceholderDiscard, loadFailureReporter } from './loadFailureReport.js';
+import { isStaleDeploymentLoadFailure, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
+import { __resetStaleDeploymentForTests } from '@/lib/stale-deployment';
+import { announceOrShowFailure, failedPlaceholderDiscard, loadFailureReporter } from './loadFailureReport.js';
 import { planReplacedSceneRestore, type ReplacedScene } from './primaryReplacement.js';
 
 const activity = { fail: (message: string) => message };
@@ -36,6 +37,43 @@ function placeholderRow(id: string, sourceFile: File | undefined, overrides: Par
     ...overrides,
   } as unknown as FederatedModel;
 }
+
+describe('announceOrShowFailure', () => {
+  const missingChunk = new TypeError('Failed to fetch dynamically imported module: /assets/x.js');
+  const settle = async (err: unknown, resumable: File | undefined, stale = false) => {
+    let cards = 0;
+    // Offline is an announced failure that asks no site.
+    const online = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      const reported = await announceOrShowFailure(err, resumable, () => stale, () => { cards += 1; });
+      return { reported, cards };
+    } finally {
+      if (online) Object.defineProperty(navigator, 'onLine', online);
+      else Reflect.deleteProperty(navigator, 'onLine');
+      __resetStaleDeploymentForTests();
+    }
+  };
+
+  it('leaves an announced failure to the notice and remembers the file for the reload', async () => {
+    const file = new File(['ifc'], 'a.ifc');
+    assert.deepEqual(await settle(missingChunk, file), { reported: true, cards: 0 });
+    assert.equal(isStaleDeploymentLoadFailure(file), true);
+  });
+
+  it('shows the card for a composition, which no reload reopens, and for any other failure', async () => {
+    const file = new File(['ifc'], 'b.ifc');
+    assert.deepEqual(await settle(missingChunk, undefined), { reported: true, cards: 1 });
+    assert.deepEqual(await settle(new Error('bad file'), file), { reported: true, cards: 1 });
+    assert.equal(isStaleDeploymentLoadFailure(file), false);
+  });
+
+  it('reports nothing for a load that was replaced during the check', async () => {
+    const file = new File(['ifc'], 'c.ifc');
+    assert.deepEqual(await settle(missingChunk, file, true), { reported: false, cards: 0 });
+    assert.equal(isStaleDeploymentLoadFailure(file), false);
+  });
+});
 
 describe('loadFailureReporter Retry', () => {
   it('re-runs the load by default', () => {

@@ -47,13 +47,12 @@ import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
 import type { GeometryProcessorDisposer } from './ingest/geometryHandleDisposal.js';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
+import { announceOrShowFailure, failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { visibilityWitness } from '../utils/visibilityWitness.js';
 import { classifyLoadError } from '../lib/load-errors.js';
 import { formatLoadError } from '../lib/load-error-message.js';
-import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
-import { surfaceStaleDeployment } from '../lib/missing-file.js';
+import { beginResumableLoad } from '@/lib/reload-resume'; import { planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { localStreamingMode } from './ingest/unboundedEligibility.js';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '../store/unboundedStreaming.js';
 
@@ -187,11 +186,7 @@ export function useIfcLoader() {
         if (!initialized && candidate?.sourceFile === file && candidate.loadState === 'pending' && !candidate.geometryResult) updateModel(modelId, { sourceReadRefused: true });
         const message = formatLoadError(error, file.name, 'ifc_model_load');
         if (initialized) updateModel(modelId, { loadState: 'error', loadError: message });
-        const announced = await surfaceStaleDeployment(error);
-        if (isStale()) return;
-        if (announced && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // a composition is not resumed: it gets the card
-        else showLoadError(message, classifyLoadError(error, 'ifc_model_load'));
-        settleLoadUi();
+        if (await announceOrShowFailure(error, options?.ifcxOverlays ? undefined : file, isStale, () => showLoadError(message, classifyLoadError(error, 'ifc_model_load')))) settleLoadUi();
       },
       finish: () => { primarySession?.settle(false); metadataAbort.abort(); releaseCanceller(); } });
     /** Nothing joins a streamed model, whose elements keep their own ids. An add refused late ends as a cancelled one does: its format takes back what it drew (#14656). */

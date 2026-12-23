@@ -14,15 +14,13 @@ import { getGeometryStreamWatchdogMs as getGeometryStreamWatchdogMsImpl, type St
 import type { ViewerState } from '@/store';
 import type { StallPhaseHandle, TessellationQuality } from '@ifc-lite/geometry';
 import { attachCapturedLoad } from '@/lib/error-reports/correlation';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import { posthog } from '../../lib/analytics.js';
 import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
 import { notifyResourceRetry, resolveResourceRetryTier } from '../../lib/resource-retry.js';
-import { surfaceStaleDeployment } from '../../lib/missing-file.js';
 import { handOffToRetry, type createModelLoadActivity } from '../modelLoadCanceller.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
-import type { LoadFailureReporter } from './loadFailureReport.js';
+import { announceOrShowFailure, type LoadFailureReporter } from './loadFailureReport.js';
 import { toast } from '../../components/ui/toast.js';
 import { memoryAccounting } from '../../lib/perf/memoryAccounting.js';
 import { nextFrameOrTimeout } from '../../utils/frameWait.js';
@@ -373,10 +371,7 @@ export async function settleGeometryStreamFailure(ctx: GeometryStreamFailureCont
   stream.state.keepDrawnInstances();
   // Terminal, like the outer catch: a model left 'streaming-geometry' reads as still loading (and resumable).
   updateModel(modelId, { loadState: 'error', loadError: geometryError });
-  const announced = await surfaceStaleDeployment(err);
-  if (isStale()) return;
-  if (announced) noteStaleDeploymentLoadFailure(file); // resumed after the reload
-  else showLoadError(geometryError, kind, kernelFailure?.retry);
+  if (!await announceOrShowFailure(err, file, isStale, () => showLoadError(geometryError, kind, kernelFailure?.retry))) return;
   activity.error = geometryError;
   // Flat properties: posthog-js spreads this object onto the event, so a
   // wrapper key would bury `error_kind` in an unfilterable nested blob.

@@ -92,7 +92,9 @@ export function deriveEntityIdentity(input: {
 /**
  * Map a change set's mutations onto component-granular ops keyed by
  * stable entity identity. Mutations fold LWW per (entity, componentKey)
- * in change-set order, matching layer composition semantics.
+ * in change-set order, matching layer composition semantics. A set that is
+ * deleted and then edited again yields its `tombstone-component` followed by a
+ * `set-component`: apply the ops in the order given.
  */
 export function changeSetToOps(
   changeSet: ChangeSet,
@@ -123,6 +125,8 @@ export function changeSetToOps(
   // Fold per (entity, componentKey); entity-level ops tracked separately.
   const components = new Map<string, Map<string, Record<string, PropertyValue | null> | null>>();
   const entityOps = new Map<string, ChangeSetOp>();
+  // Sets deleted at some point, as `entity\ncomponentKey`. A later edit must not hide that the members before it are gone.
+  const deletedSets = new Set<string>();
 
   const componentFor = (entity: string) => {
     let perEntity = components.get(entity);
@@ -152,7 +156,7 @@ export function changeSetToOps(
     if (mutation.type === 'SESSION_EDIT') continue;
     const entity = identityOf(mutation.entityId);
     if (entity === undefined) continue;
-    applyMutation(mutation, entity, setMember, componentFor, entityOps, resolver, skipped);
+    applyMutation(mutation, entity, setMember, componentFor, entityOps, resolver, skipped, deletedSets);
   }
 
   const ops: ChangeSetOp[] = [...entityOps.values()];
@@ -169,11 +173,8 @@ export function changeSetToOps(
   for (const [entity, perEntity] of components) {
     if (entityOps.get(entity)?.op === 'tombstone-entity') continue;
     for (const [componentKey, values] of perEntity) {
-      if (values === null) {
-        ops.push({ op: 'tombstone-component', entity, componentKey });
-      } else {
-        ops.push({ op: 'set-component', entity, componentKey, values });
-      }
+      if (deletedSets.has(`${entity}\n${componentKey}`)) ops.push({ op: 'tombstone-component', entity, componentKey });
+      if (values !== null) ops.push({ op: 'set-component', entity, componentKey, values });
     }
   }
 
@@ -187,7 +188,8 @@ function applyMutation(
   componentFor: (entity: string) => Map<string, Record<string, PropertyValue | null> | null>,
   entityOps: Map<string, ChangeSetOp>,
   resolver: EntityIdentityResolver,
-  skipped: Mutation[]
+  skipped: Mutation[],
+  deletedSets: Set<string>
 ): void {
   switch (mutation.type) {
     case 'CREATE_PROPERTY':
@@ -265,8 +267,9 @@ function applyMutation(
     case 'DELETE_QUANTITY_SET':
       if (mutation.setGlobalId !== undefined) throw new Error('A name-based component cannot represent a set deletion by GlobalId.');
       if (mutation.psetName) {
-        const kind = mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset';
-        componentFor(entity).set(`${kind}:${mutation.psetName}`, null);
+        const componentKey = `${mutation.type === 'DELETE_PROPERTY_SET' ? 'pset' : 'qset'}:${mutation.psetName}`;
+        componentFor(entity).set(componentKey, null);
+        deletedSets.add(`${entity}\n${componentKey}`);
       }
       break;
     case 'UPDATE_ATTRIBUTE':

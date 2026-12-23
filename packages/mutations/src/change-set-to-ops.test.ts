@@ -90,6 +90,26 @@ describe('changeSetToOps', () => {
     });
   });
 
+  it.each([
+    ['property written', 'pset', 'DELETE_PROPERTY_SET', [['CREATE_PROPERTY', { propName: 'New', newValue: 2 }]], { New: 2 }],
+    ['quantity written', 'qset', 'DELETE_QUANTITY_SET', [['CREATE_QUANTITY', { propName: 'New', newValue: 2 }]], { New: 2 }],
+    ['quantity deleted', 'qset', 'DELETE_QUANTITY_SET', [['DELETE_QUANTITY', { propName: 'Old' }]], { Old: null }],
+    ['property set created', 'pset', 'DELETE_PROPERTY_SET', [['CREATE_PROPERTY_SET', { newValue: [{ name: 'New', value: 2 }] as unknown as PropertyValue }]], { New: 2 }],
+    ['quantity written, before a second deletion of the set', 'qset', 'DELETE_QUANTITY_SET',
+      [['CREATE_QUANTITY', { propName: 'New', newValue: 2 }], ['DELETE_QUANTITY_SET', {}]], null],
+  ] as Array<[string, string, MutationType, Array<[MutationType, Partial<Mutation>]>, Record<string, PropertyValue | null> | null]>)(
+    'keeps the deletion of a set that is edited afterwards: %s', (_, kind, deletion, edits, values) => {
+      const psetName = 'Own', target = { entity: '3fAx$GlobalId42', componentKey: `${kind}:${psetName}` };
+      const { ops } = changeSetToOps(changeSet([
+        mutation('UPDATE_QUANTITY', 42, { psetName, propName: 'Before', newValue: 1 }),
+        mutation(deletion, 42, { psetName }),
+        ...edits.map(([type, fields]) => mutation(type, 42, { psetName, ...fields })),
+      ]), resolver);
+      expect(ops.filter(op => 'componentKey' in op && op.componentKey === target.componentKey)).toEqual([
+        { op: 'tombstone-component', ...target }, ...values ? [{ op: 'set-component', ...target, values }] : [],
+      ]);
+    });
+
   it('an entity-level delete alone emits only tombstone-entity', () => {
     const result = changeSetToOps(changeSet([mutation('DELETE_ENTITY', 10)]), resolver);
     expect(result.ops).toEqual([{ op: 'tombstone-entity', entity: '3fAx$GlobalId10' }]);

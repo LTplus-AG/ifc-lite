@@ -256,6 +256,35 @@ describe('publishViewerDraft (#1717 V2)', () => {
     assert.strictEqual(state.get('wall-guid-1')?.components.get('pset:Pset_FireSafety'), undefined);
   });
 
+  it('a set that was deleted and then written into has only what was written, not the old members', async () => {
+    const LENGTH = 'bsi::ifc::v5a::Qto_Own::Length', ADDED = 'bsi::ifc::v5a::Qto_Own::Added';
+    const store = await BrowserLayerStore.open();
+    const base = makeBase();
+    base.data[0].attributes = { ...base.data[0].attributes, [LENGTH]: 30 };
+    const result = publishViewerDraft({
+      store,
+      stackFiles: [base],
+      mutations: [
+        mutation({ id: 'm1', type: 'DELETE_QUANTITY_SET', psetName: 'Qto_Own' }),
+        mutation({ id: 'm2', type: 'CREATE_QUANTITY', psetName: 'Qto_Own', propName: 'Added', newValue: 2 }),
+        mutation({ id: 'm3', type: 'DELETE_PROPERTY_SET', psetName: 'Pset_FireSafety' }),
+        mutation({ id: 'm4', type: 'CREATE_PROPERTY', psetName: 'Pset_FireSafety', propName: 'FireRating', newValue: 'REI90' }),
+      ],
+      pathOf: (id) => (id === 7 ? 'wall-guid-1' : undefined),
+      intent: 'Replace two sets',
+      authorPrincipal: 'author',
+      refName: 'local',
+      created: '2026-07-11T12:00:00Z',
+    });
+    const attributes = result.file.data.find((n) => n.path === 'wall-guid-1')?.attributes;
+    assert.strictEqual(attributes?.[LENGTH], null);
+    assert.strictEqual(attributes?.[ADDED], 2);
+    // A member written again keeps its new value: the deletion comes first.
+    assert.strictEqual((attributes?.[FIRE] as { value?: unknown } | null)?.value, 'REI90');
+    const composed = extractStackState([base, result.file]).get('wall-guid-1')?.components.get('qset:Qto_Own');
+    assert.deepStrictEqual(composed, { [ADDED]: 2 });
+  });
+
   it('a whole-pset deletion on a CUSTOM-named set (not Pset_-prefixed) still tombstones its members', async () => {
     // `@ifc-lite/merge`'s `componentKeyForAttribute` used to classify
     // `bsi::ifc::v5a::<Set>::<Member>` by matching a literal "Pset_"/

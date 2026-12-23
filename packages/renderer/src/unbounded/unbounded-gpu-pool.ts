@@ -54,13 +54,8 @@ interface QueuedChunk {
 
 /** Which pages of a pool would be free. Changes nothing in the pool. */
 export class FreePages {
-  private count: number;
-
-  /** `used` has one entry per page of each slab: 1 when it is taken. `unallocated` are the lengths of slabs that can still be added. */
-  constructor(private readonly used: Uint8Array[], private readonly unallocated: readonly number[]) {
-    this.count = unallocated.reduce((sum, pages) => sum + pages, 0);
-    for (const pages of used) for (const page of pages) this.count += 1 - page;
-  }
+  /** `used` has one entry per page of each slab: 1 when it is taken. `unallocated` are the lengths of slabs that can still be added. `count` pages are free in all. */
+  constructor(private readonly used: Uint8Array[], private readonly unallocated: readonly number[], private count: number) {}
 
   /** Count a taken slice as free, or as taken again. */
   set({ slabIndex, startPage, pageCount }: GpuPageSlice, free: boolean): void {
@@ -332,8 +327,15 @@ export class UnboundedGpuPagePool {
   /** A copy of the pages to plan with. All that is retiring counts as free. */
   freePages(): FreePages {
     const unallocated: number[] = [];
+    const count = (this.maxBytes - this.livePayloadBytes) / GPU_PAGE_BYTES;
     for (let left = this.maxBytes - this.allocatedBytes; left >= GPU_PAGE_BYTES; left -= this.slabMaxBytes) unallocated.push(Math.min(this.slabMaxBytes, left) / GPU_PAGE_BYTES);
-    return new FreePages(this.slabs.map(({ state }) => state.map((page) => page === 1 ? 1 : 0)), unallocated);
+    // Native copies and searches: a pool has up to half a million pages, and each upload to a full one plans on such a copy.
+    const used = this.slabs.map(({ state }) => {
+      const pages = state.slice();
+      for (let page = pages.indexOf(2); page >= 0; page = pages.indexOf(2, page + 1)) pages[page] = 0;
+      return pages;
+    });
+    return new FreePages(used, unallocated, count);
   }
 
   private findFreeRun(pagesNeeded: number): { slabIndex: number; startPage: number } | null {

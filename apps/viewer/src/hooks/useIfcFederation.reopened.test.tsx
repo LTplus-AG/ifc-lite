@@ -110,6 +110,44 @@ it('#14787 the order does not matter, and a turned one keeps its heading', async
   for (const [loadedAt, turned] of [[0, false], [2, true]] as const) assert.deepEqual(...await afterAdd([], loadedAt, turned));
 });
 
+it('#14787 a turn asked for while the reopened model waits to join the shared frame is about the same point of the model', async () => {
+  const turn = () => state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] });
+  await open('first', []);
+  await turn();
+  await add();
+  const expected = await shapes(HOUSE);
+  await open('reopened');
+  const read = holdReads(MODEL);
+  const adding = add();
+  await settle();
+  const turning = turn();
+  read.release();
+  await Promise.all([adding, turning]);
+  assert.deepEqual(modelNamed(MODEL).geometryResult?.coordinateInfo.wasmRtcOffset, FAR);
+  assert.deepEqual(await shapes(HOUSE), expected);
+});
+
+it('#14787 closing the added model ends its wait at once: the reopened one is not read for it, but still for a turn', async () => {
+  await open('first', []);
+  for (const turned of [false, true]) {
+    await open('reopened');
+    const read = holdReads(MODEL);
+    const adding = add();
+    await settle();
+    const turning = turned ? state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] }) : undefined;
+    turning?.catch(() => {}); // the workspace frame went with the added model
+    state().removeModel('far');
+    const outcome = await Promise.race([adding, new Promise((resolve) => setTimeout(resolve, 500, 'still waiting'))]);
+    const job = useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
+    read.release();
+    await settle();
+    assert.equal(outcome, null);
+    assert.equal(useActivityJournal.getState().jobs.find(({ id }) => id === job?.id)?.outcome, turned ? 'completed' : 'cancelled', 'the read goes on only for the turn');
+    assert.ok(keepsFlatMeshesStored(modelNamed(MODEL)), 'nothing was brought into memory');
+    assert.equal(modelNamed(MODEL).geometryResult?.coordinateInfo.wasmRtcOffset, undefined);
+  }
+});
+
 it('#14787 two reopened models are read one by one and both joined', async () => {
   await open('first', []);
   await open('reopened');

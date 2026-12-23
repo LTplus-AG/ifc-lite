@@ -17,8 +17,9 @@ export function useModelPlacementPersistence(): void {
   // move, lock, reset or import, including an edit subsequently undone.
   const automatic = useRef(new Map<string, ModelPlacement>());
   const restoring = useRef(false);
-  // Reopened models whose saved heading waits for their shapes, or was refused: not asked for again (#14787).
-  const unapplied = useRef(new Map<string, IfcDataStore>());
+  // Reopened models whose saved heading waits for their shapes, or was refused: not asked for again (#14787). What is
+  // saved for them stays saved meanwhile, whatever place they stand in.
+  const unapplied = useRef(new Map<string, { store: IfcDataStore; waiting: boolean }>());
   const knownIdentities = useRef(new Map<string, string | undefined>());
   // The frame identity the last save/restore ran under. Compared against a
   // fresh `placementFrameKey(state)`, NOT against `placementFrameKey(previous)`:
@@ -26,15 +27,27 @@ export function useModelPlacementPersistence(): void {
   // `geometryResult.coordinateInfo` in place, so the previous store snapshot
   // already reads the NEW key and the two would never differ.
   const lastFrameKey = useRef<string | null>(null);
-  /** Without the models the user has placed anew since: that placement is theirs to keep. */
-  const stillUnapplied = (state: ViewerState) => new Set([...unapplied.current.keys()].filter((id) => !state.modelPlacement.placements.has(id)));
-  /** Put a reopened model in its saved place once its shapes are in memory, read afresh: the workspace may have changed. */
+  const save = (state: ViewerState) => saveWorkspacePlacements(localStorage, state, new Set(unapplied.current.keys()));
+  /** Once a saved place was refused, a new one the user gives the model replaces it for good. Say so, and let it be saved. */
+  const giveWayToUser = (state: ViewerState) => {
+    for (const [id, { waiting }] of unapplied.current) {
+      if (waiting || !state.modelPlacement.placements.has(id)) continue;
+      unapplied.current.delete(id);
+      toast.info(t('modelLoad.savedPositionNotApplied', { model: state.models.get(id)?.name ?? '', reason: t('modelLoad.savedPositionReplaced') }));
+    }
+  };
+  /**
+   * Put a reopened model in its saved place once its shapes are in memory, read afresh: the workspace may have changed.
+   * A move the user applied meanwhile is added to it. A heading cannot come in between: it waits for the same shapes.
+   */
   const turnReopened = (id: string, name: string) => {
     void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
-      const state = useViewerStore.getState(), placement = restoreWorkspacePlacements(localStorage, state).get(id);
+      const state = useViewerStore.getState(), moved = state.modelPlacement.placements.has(id);
+      const others = new Map([...state.modelPlacement.placements].filter(([other]) => other !== id));
+      const placement = restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: { ...state.modelPlacement, placements: others } }).get(id);
       unapplied.current.delete(id);
-      if (!placement) return;
-      automatic.current.set(id, placement);
+      if (!placement) { if (moved) save(state); return; }
+      if (!moved) automatic.current.set(id, placement);
       restoring.current = true;
       try {
         const modelPlacement = restorePlacements(state.modelPlacement, new Map([[id, placement]]));
@@ -42,9 +55,13 @@ export function useModelPlacementPersistence(): void {
         useViewerStore.setState({ modelPlacement, ...(moveEnded ? { repositionOpen: false } : {}) });
         if (moveEnded) toast.info(t('modelLoad.savedPositionEndedMove', { model: name }));
       } finally { restoring.current = false; }
+      if (moved) save(useViewerStore.getState());
     } })).catch((error: unknown) => {
       if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
       console.warn('[Reposition] A saved heading was not applied:', error instanceof Error ? error.name : 'unknown error');
+      const entry = unapplied.current.get(id), state = useViewerStore.getState();
+      if (entry) entry.waiting = false;
+      if (entry && state.modelPlacement.placements.has(id)) { giveWayToUser(state); save(state); return; }
       toast.error(t('modelLoad.savedPositionNotApplied', { model: name, reason: error instanceof Error ? error.message : String(error) }));
     });
   };
@@ -68,17 +85,17 @@ export function useModelPlacementPersistence(): void {
         else if (counts.get(fingerprint) !== 1) { revoked.add(id); automatic.current.delete(id); }
       }
       const restored = restoreWorkspacePlacements(localStorage, state);
-      for (const [id, store] of unapplied.current) if (state.models.get(id)?.ifcDataStore !== store) unapplied.current.delete(id);
+      for (const [id, { store }] of unapplied.current) if (state.models.get(id)?.ifcDataStore !== store) unapplied.current.delete(id);
       for (const [id, placement] of [...restored]) {
         const model = state.models.get(id);
         if (!model?.ifcDataStore || isZeroRotation(placement.rotation) || !keepsFlatMeshesStored(model)) continue;
         restored.delete(id);
         if (unapplied.current.has(id)) continue;
-        unapplied.current.set(id, model.ifcDataStore);
+        unapplied.current.set(id, { store: model.ifcDataStore, waiting: true });
         turnReopened(id, model.name);
       }
       if (restored.size === 0 && revoked.size === 0) {
-        if (identityCompleted) saveWorkspacePlacements(localStorage, state, stillUnapplied(state));
+        if (identityCompleted) save(state);
         return;
       }
       const next = restorePlacements(state.modelPlacement, restored);
@@ -96,10 +113,7 @@ export function useModelPlacementPersistence(): void {
         useViewerStore.setState({ modelPlacement: { ...next,
           placements, preview: cancelPreview ? null : next.preview }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
-      if (identityCompleted) {
-        const now = useViewerStore.getState();
-        saveWorkspacePlacements(localStorage, now, stillUnapplied(now));
-      }
+      if (identityCompleted) save(useViewerStore.getState());
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error('Saved model placements could not be restored. You can import a placement manifest.');
@@ -128,7 +142,7 @@ export function useModelPlacementPersistence(): void {
       : state.models !== previous.models ||
         (state.modelPlacement.placements === previous.modelPlacement.placements &&
           state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey)) return;
-    try { saveWorkspacePlacements(localStorage, state, stillUnapplied(state)); }
+    try { giveWayToUser(state); save(state); }
     catch (error) {
       console.warn('[Reposition] Placement persistence failed:', error);
       toast.error('Model placement is active but could not be saved. Export a placement manifest to keep it.');

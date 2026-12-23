@@ -19,16 +19,19 @@ import { tarballNameFromPackOutput } from './npm-pack-output.mjs';
 const GLUE = 'ifc_lite_context.js';
 const BINARY = 'ifc_lite_context_bg.wasm';
 const COMMITTED = 'packages/tiles3d/src/metadata-wasm';
-// Beside the binary: the release and SHA-256 this script installed. Git ignores it.
+// Beside the binary: the release this script installed, the binary's SHA-256 and that of the glue it fits. Git ignores it.
 const RECORD = '.prebuilt.json';
 
-const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+/** Text without the CRLF a Windows checkout may add. */
+const lines = (path) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
 
-/** The binary on disk is the one an earlier run installed from this release. */
+/** The binary on disk is the one an earlier run installed from this release, for the glue that is there now. */
 function isInstalledFrom(spec, target) {
   try {
     const record = JSON.parse(readFileSync(join(target, RECORD), 'utf8'));
-    return record.spec === spec && record.sha256 === sha256(join(target, BINARY));
+    return record.spec === spec && record.sha256 === sha256(readFileSync(join(target, BINARY)))
+      && record.glueSha256 === sha256(lines(join(target, GLUE)));
   } catch {
     return false;
   }
@@ -56,20 +59,22 @@ export function installPrebuiltContextWasm(rootDir, { force = false } = {}) {
     const published = join(scratch, 'package/dist/metadata-wasm');
     const binary = join(published, BINARY);
     if (!existsSync(binary) || statSync(binary).size === 0) throw new Error(`${spec} does not contain ${BINARY}`);
-    const lines = (path) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n');
-    if (lines(join(published, GLUE)) !== lines(join(rootDir, COMMITTED, GLUE))) {
+    const glue = lines(join(published, GLUE));
+    if (glue !== lines(join(directory, GLUE))) {
       throw new Error(`${spec} was built from other sources than this checkout: its ${GLUE} differs from ${COMMITTED}/${GLUE}`);
     }
     mkdirSync(directory, { recursive: true });
-    // Copy, then rename, so an interrupted run leaves no partial binary under the real name.
+    // Copy, record, then rename: an interrupted run leaves neither a partial binary under the real
+    // name nor a new one without a record. A record without its binary only causes another fetch.
     const incoming = join(directory, `.${BINARY}.incoming`);
     try {
       copyFileSync(binary, incoming);
+      const record = { spec, sha256: sha256(readFileSync(incoming)), glueSha256: sha256(glue) };
+      writeFileSync(join(directory, RECORD), `${JSON.stringify(record)}\n`);
       renameSync(incoming, target);
     } finally {
       rmSync(incoming, { force: true });
     }
-    writeFileSync(join(directory, RECORD), `${JSON.stringify({ spec, sha256: sha256(target) })}\n`);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

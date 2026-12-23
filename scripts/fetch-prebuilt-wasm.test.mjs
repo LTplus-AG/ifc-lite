@@ -50,8 +50,10 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   // The context engine is already there; its own install is covered in prebuilt-context-wasm.test.mjs.
   write('packages/tiles3d/package.json', JSON.stringify({ name: '@ifc-lite/tiles3d', version }));
   write('packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm', wasm);
+  write('packages/tiles3d/src/metadata-wasm/ifc_lite_context.js', 'committed glue\n');
+  const sha256 = (data) => createHash('sha256').update(data).digest('hex');
   write('packages/tiles3d/src/metadata-wasm/.prebuilt.json', JSON.stringify({
-    spec: `@ifc-lite/tiles3d@${version}`, sha256: createHash('sha256').update(wasm).digest('hex'),
+    spec: `@ifc-lite/tiles3d@${version}`, sha256: sha256(wasm), glueSha256: sha256('committed glue\n'),
   }));
   write('packages/wasm/' + core + '.d.ts', 'export function initExtras(): Promise<void>;\n');
   write('packages/wasm/' + extras + '.d.ts', 'export function example(): boolean;\n');

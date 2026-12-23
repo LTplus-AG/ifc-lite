@@ -113,10 +113,15 @@ async function fixture(t) {
     },
   });
   const fetch = (extra) => online(process.execPath, ['scripts/fetch-prebuilt-wasm.mjs'], extra);
-  /** tiles3d's own build steps around tsc; the last one's result. */
-  const build = (extra = {}) => ['build-metadata-wasm', 'copy-metadata-wasm']
-    .map((script) => spawnSync(process.execPath, [`packages/tiles3d/scripts/${script}.mjs`], { cwd: root, encoding: 'utf8', env: { ...env, ...extra } }))
-    .at(-1);
+  /** tiles3d's own build steps around tsc, stopping at the first failure as its `&&` chain does. */
+  const build = (extra = {}) => {
+    let result;
+    for (const script of ['build-metadata-wasm', 'copy-metadata-wasm']) {
+      result = spawnSync(process.execPath, [`packages/tiles3d/scripts/${script}.mjs`], { cwd: root, encoding: 'utf8', env: { ...env, ...extra } });
+      if (result.status !== 0) break;
+    }
+    return result;
+  };
   return { root, bin, manifests, published, write, eligible, online, fetch, build };
 }
 
@@ -188,6 +193,16 @@ test('a context WASM already on disk is kept only when it is the one this releas
   await fetch();
   assert.deepEqual(onDisk(), next, 'the binary of an older release stayed');
   assert.deepEqual(readdirSync(join(root, SRC)).filter((file) => file.endsWith('.incoming')), []);
+});
+
+test('an installed context WASM is refused once the committed glue no longer fits it', async (t) => {
+  const { root, write, fetch } = await fixture(t);
+  await fetch();
+  // The same glue as a Windows checkout has it still fits.
+  write(root, `${SRC}/ifc_lite_context.js`, 'committed glue\r\n');
+  await fetch({ npm_config_offline: 'true' });
+  write(root, `${SRC}/ifc_lite_context.js`, 'newer glue\n');
+  await assert.rejects(fetch(), { code: 1, stderr: /built from other sources/ });
 });
 
 test('a refused fetch leaves an unverified context WASM as it was', async (t) => {

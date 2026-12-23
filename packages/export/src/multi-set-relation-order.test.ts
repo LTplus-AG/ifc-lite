@@ -103,13 +103,13 @@ describe.each(['typed', 'bare'] as const)('#14583 the sets of an untouched eleme
     expect([...first].sort()).toEqual([...sets(s, 1)].sort());
     await expectUntouched(s, file, 2);
     // The file has a set two relations name: editing the other wall leaves the first one alone.
-    // Compared as a set: a save writes records by number, so a relation with a high one moves back.
+    // The next save keeps the relations where they stand in the file (#14588).
     const again = await open(save(file));
-    expect(sets(again, 1).sort()).toEqual([...first].sort());
+    expect(sets(again, 1)).toEqual(first);
     expect([...sets(again, 2)].sort()).toEqual([...sets(file, 2)].sort());
   });
 
-  it('keep their order in the subset export, which sorts records by number', async () => {
+  it('keep their order in the subset export', async () => {
     const s = await open(source(defs));
     s.view.setProperty(1, 'Pset_A', 'N', 'x');
     const text = save(s);
@@ -219,9 +219,10 @@ describe.each(['typed', 'bare'] as const)('#14583 the sets of an untouched eleme
 });
 
 it('#14583 no set is named by two relations in an IFC2X3 export', async () => {
-  // IFC2X3 has no relation naming several sets: the converter leaves such a slot `$` and warns, edited or not.
+  // IFC2X3 has no relation naming several sets, so each set gets one relation of its own (#14588).
   const s = await open(source(SPELLINGS.typed('#11,#13')));
   s.view.setProperty(1, 'Pset_A', 'N', 'x');
   const named = relations(save(s, { schema: 'IFC2X3' })).flatMap(rel => rel.sets);
   expect(new Set(named).size).toBe(named.length);
+  expect(named).toEqual(expect.arrayContaining([11, 13, 31]));
 });

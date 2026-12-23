@@ -77,7 +77,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
   const [cutting, setCutting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** Why the last pad cut failed. Another radius does not help when a file of the app itself is missing. */
+  const [cutFailure, setCutFailure] = useState<{ missingFile?: string | null; detail?: string } | null>(null);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
@@ -107,11 +108,11 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
 
   const cutBuildingPad = async () => {
     setCutting(true);
-    setError(null);
+    setCutFailure(null);
     try {
-      await cutAnchorFootprintFromTerrain(modelId);
+      if (!await cutAnchorFootprintFromTerrain(modelId)) setCutFailure({});
     } catch (failure) {
-      setError(describeMissingFile(failure) ?? (failure instanceof Error ? failure.message : String(failure)));
+      setCutFailure({ missingFile: describeMissingFile(failure), detail: failure instanceof Error ? failure.message : String(failure) });
     } finally {
       setCutting(false);
     }
@@ -330,7 +331,17 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               </details>
             </div>
           )}
-          {error && <p role="alert" className="text-xs text-error">{error}</p>}
+          {cutFailure !== null && (
+            <div className="text-2xs">
+              <p role="alert" className="text-xs text-error">{cutFailure.missingFile ?? t('siteContext.worldwide.cutPadFailed')}</p>
+              {!cutFailure.missingFile && cutFailure.detail && (
+                <details className="text-muted-foreground break-words">
+                  <summary>{t('siteContext.card.issues')}</summary>
+                  <p>{cutFailure.detail}</p>
+                </details>
+              )}
+            </div>
+          )}
           {KINDS.some(kind => loadedFrom(kind)?.approximate || plannedFrom(kind)?.approximatePreview) && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>}
           <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
           {grids.length > 0 && (

@@ -21,6 +21,7 @@ import { DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishLocalLayerDraft } from '@/lib/layers/draft-workflow';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { publishBlocker } from '@/lib/layers/publish-scope';
+import { LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 import { Users } from 'lucide-react';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
@@ -100,7 +101,7 @@ export function LayerDraftSection() {
         }),
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof LayerNotLoaded ? t('layersPanel.draft.storedNotLoaded', { ref: DEFAULT_LOCAL_REF }) : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -127,7 +128,7 @@ export function LayerDraftSection() {
         }),
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof LayerNotLoaded ? t('layersPanel.draft.storedNotLoaded', { ref: DEFAULT_LOCAL_REF }) : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { adoptCompoundRecords } from './compound-recording.js';
+import { countOverlayRestores, overlayRestoreCount } from './overlay-restores.js';
 import { sparseOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { guardMutableEntities } from './mutable-entity-guard.js';
@@ -17,7 +18,8 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
   try {
     const transaction = sparseOverlay(original);
     dispose = transaction.dispose;
-    const draft = access.draft({ ...transaction.state });
+    // Undo brings back the records a recorded clear removed, so their ids stay taken (#14449).
+    const draft = access.draft({ ...transaction.state }, record ? nextExpressId : undefined);
     const result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
       && 'then' in result && typeof result.then === 'function') {
@@ -30,6 +32,7 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
     if (record && prepared.changed && !prepared.written.length) throw new Error('A compound edit must record its mutations');
     if (view.getMutationRevision() !== revision || view.peekNextExpressId() !== nextExpressId) throw new Error('The IFC overlay changed during a prepared transaction.');
     guard.validate();
+    countOverlayRestores(view, overlayRestoreCount(draft));
     access.publish(prepared.publish(), prepared.changedIds);
     // Compound edits recorded on the draft stay undoable as one step each.
     adoptCompoundRecords(draft, view);

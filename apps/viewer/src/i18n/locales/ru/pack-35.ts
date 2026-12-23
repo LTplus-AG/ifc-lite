@@ -21,7 +21,7 @@ export const pack35Ru = {
   "ribbon.commandsShortcut": "Ctrl+K",
   "ribbon.infoTooltip": "Информация (?)",
   "ribbon.expand": "Развернуть ленту",
-  "ribbon.scrollStart": "Прокрутить ленту назад",
+  "ribbon.scrollStart": "Показать предыдущие команды",
   "ribbon.scrollEnd": "Показать другие команды",
   "ribbon.collapse": "Свернуть ленту",
   "ribbon.notice.message": "На ленте сохранены те же команды, сгруппированные по задачам.",

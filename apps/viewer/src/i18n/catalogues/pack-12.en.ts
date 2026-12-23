@@ -47,6 +47,12 @@ export const pack12En = {
   'viewerShell.dialog.confirm': 'Confirm',
   'viewerShell.file.ifcxOverlayRequiresIfcx': 'IFCX overlay files cannot be added to IFC4 models. Load IFCX files separately.',
   'viewerShell.file.ifcxAddedAsModel': 'Another model was being opened, so the IFCX file is added as a model of its own, not as a layer. The open models stay as they are.',
+  'viewerShell.file.ifcxLayerDiscardDescription': {
+    one: 'The open model has {count} change that has not been exported. Adding "{name}" as a layer loads the model again and discards it. To keep it, cancel and export it first.',
+    other: 'The open model has {count} changes that have not been exported. Adding "{name}" as a layer loads the model again and discards them. To keep them, cancel and export them first.',
+  },
+  'viewerShell.file.ifcxLayerDiscardConfirm': 'Add and discard changes',
+  'viewerShell.file.ifcxLayerEditedMeanwhile': 'The open model was edited while "{name}" was being added, so the file was not added. Export the changes, then add it again.',
   'viewerShell.toast.dismiss': 'Dismiss notification',
   // Shared between ActivityBar.tsx / CustomizeSidebar.tsx / SidebarPanelHost.tsx
   'shellChrome.shared.customizeSidebar': 'Customize sidebar',

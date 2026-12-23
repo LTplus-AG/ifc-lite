@@ -46,11 +46,11 @@ export function useDuplicateShortcut() {
       if (refreshed.selectedEntityId !== selectedId || !refreshed.mutationViews.has(normalizeMutationModelId(refreshed, ref.modelId))) return;
       const result = refreshed.duplicateEntity(ref.modelId, ref.expressId, direction);
       if ('error' in result) {
-        toast.error(`Couldn't duplicate: ${result.error}`);
+        toast.error(t('notices.edit.duplicateFailed', { reason: result.error }));
         return;
       }
       if (useViewerStore.getState().selectedEntityId === selectedId) refreshed.setSelectedEntityId(result.globalId);
-      toast.success(`Duplicated as #${result.expressId} (${direction}) — undo to remove`);
+      toast.success(t('notices.edit.duplicated', { id: result.expressId, direction }));
       return result.globalId;
     };
 

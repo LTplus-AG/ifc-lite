@@ -9,18 +9,9 @@ import { useIfc } from '@/hooks/useIfc';
 import { CompositionBusy } from '@/hooks/ingest/federatedIfcxActions';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
-import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
+import { editedSince, unexportedEdits } from '@/lib/export/unexported-edits';
 import { getBrowserLayerStore } from '@/lib/layers/browser-store';
 import { refStackFiles, type MergeTarget } from '@/lib/layers/merge';
-
-/** What the user can lose with the open models, and the state it was counted in. */
-function unexportedEdits() {
-  const state = useViewerStore.getState();
-  return {
-    count: totalChangeCount(collectChangedModels(state)),
-    version: [state.mutationVersion, state.georefMutations, state.scheduleData, state.scheduleIsEdited, state.scheduleSourceModelId] as const,
-  };
-}
 
 /**
  * Load merged ref: composes a local ref's stack, which closes the open models. Edits that were not
@@ -49,8 +40,7 @@ export function useLoadMergedRef(target: MergeTarget | null, setBusy: (busy: boo
         destructive: true,
       })) return;
       const keepNewEdits = () => {
-        const now = unexportedEdits();
-        if (now.count > 0 && now.version.some((part, i) => part !== agreed.version[i])) throw new Error(t('layersPanel.merge.editedWhileLoading', { ref }));
+        if (editedSince(agreed)) throw new Error(t('layersPanel.merge.editedWhileLoading', { ref }));
       };
       const store = await getBrowserLayerStore();
       const files = refStackFiles(store, ref).map(

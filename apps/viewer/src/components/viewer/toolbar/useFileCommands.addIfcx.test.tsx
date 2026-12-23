@@ -6,22 +6,26 @@
  * #14632: "Add model" with an IFCX file while the active model is IFCX, too. It lays the
  * file on that model as a layer, and the new stack is loaded as the only model.
  * With another model open that one was removed without a word.
+ * #14705: the unexported edits of the model the layer is for went the same way.
  */
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
-import { afterEach, it } from 'node:test';
+import { afterEach, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
-import { cleanup, render, waitFor } from '@/test/render.js';
+import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { getToasts, dismiss } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
+import { unexportedEdits } from '@/lib/export/unexported-edits';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { slowSample } from '@/test/slow-sample.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { useFileCommands } from './useFileCommands.js';
 
 function Host() {
-  return <>{useFileCommands().fileInputs}</>;
+  return <>{useFileCommands().fileInputs}<ConfirmDialogHost /></>;
 }
 
 const sample = (name: string) => new File([new Uint8Array(readFileSync(new URL(`../../../../public/samples/${name}`, import.meta.url)))], name);
@@ -144,4 +148,112 @@ it('still lays the file on an IFCX model that is open alone', async () => {
   await waitFor(() => state().layerStack.length === 2, 'the stack has two layers');
   assert.equal(state().models.size, 1);
   assert.equal(addedAsModelMessages(), 0);
+});
+
+const LAYER = 'param-slice-lever-length.ifcx';
+const unexported = () => unexportedEdits().count;
+const errors = () => getToasts().filter(({ type }) => type === 'error').map(({ message }) => message);
+const dialog = () => document.querySelector('[role="alertdialog"]');
+function edit(value: string) {
+  const [id, { ifcDataStore }] = [...state().models].find(([, { name }]) => name === 'param-slice.ifcx')!;
+  const { entities } = ifcDataStore!;
+  const target = [...entities.expressId].find((entity) => entities.getTypeName(entity) === 'IfcDiscreteAccessory')!;
+  getOrCreateMutationView(useViewerStore, id); // as the property editor does before its first edit
+  act(() => { state().setProperty(id, target, 'Pset_Test', 'Rating', value); });
+}
+async function answer(label: string) {
+  await waitFor(() => dialog() !== null, 'the viewer asks');
+  click([...dialog()!.querySelectorAll('button')].find((button) => button.textContent?.trim() === label)!);
+  await settle();
+}
+const agree = () => answer(resolve('viewerShell.file.ifcxLayerDiscardConfirm'));
+
+it('#14705 asks before it discards unexported edits, and keeps them on Cancel', async () => {
+  const container = await openIfcx(new Map());
+  const before = openIfcxStore();
+  edit('A');
+  addModel(container, sample(LAYER));
+  await waitFor(() => dialog() !== null, 'the viewer asks');
+  assert.ok(dialog()!.textContent?.includes(resolve('viewerShell.file.ifcxLayerDiscardDescription', { name: LAYER, count: 1 })));
+  await answer('Cancel');
+  assert.equal(dialog(), null);
+  assert.equal(unexported(), 1);
+  assert.equal(openIfcxStore(), before, 'the model was not loaded again');
+  assert.deepEqual(names(), ['param-slice.ifcx']);
+});
+
+it('#14705 adds the layer once the user agrees', async () => {
+  const container = await openIfcx(new Map());
+  edit('A');
+  addModel(container, sample(LAYER));
+  await agree();
+  await waitFor(() => state().layerStack.length === 2 && !state().loading, 'the stack has two layers');
+  assert.equal(unexported(), 0);
+  assert.deepEqual(errors(), []);
+});
+
+for (const [when, first] of [['without a question before', false], ['after the user agreed to discard an earlier one', true]] as const) {
+  it(`#14705 keeps an edit made while the file is read, ${when}`, async () => {
+    const container = await openIfcx(new Map());
+    const before = openIfcxStore();
+    if (first) edit('A');
+    const { file, release } = slowSample(LAYER);
+    let reading = false;
+    const read = file.arrayBuffer;
+    file.arrayBuffer = () => { reading = true; return read(); };
+    addModel(container, file);
+    if (first) await agree();
+    await waitFor(() => reading, 'the file is being read');
+    edit('B');
+    release();
+    await waitFor(() => errors().length > 0 || state().layerStack.length === 2, 'the add has ended');
+    assert.deepEqual(errors(), [resolve('viewerShell.file.ifcxLayerEditedMeanwhile', { name: LAYER })]);
+    assert.equal(unexported(), 1);
+    assert.equal(openIfcxStore(), before, 'the model was not loaded again');
+    assert.deepEqual(names(), ['param-slice.ifcx'], 'the file is not added as a model either');
+  });
+}
+
+/**
+ * Adds a layer that cannot be parsed the first time, so its load fails after it replaced the scene. The
+ * viewer then opens the old scene again, unless another model was added meanwhile: that one stays.
+ */
+async function failOnce(t: TestContext, container: HTMLElement, during = () => {}, open = 'param-slice.ifcx'): Promise<() => void> {
+  const text = await sample(LAYER).text(), parse = JSON.parse;
+  let failed = false;
+  t.mock.method(JSON, 'parse', (...args: Parameters<typeof JSON.parse>) => {
+    if (!failed && args[0] === text) { failed = true; during(); throw new SyntaxError('unreadable once'); }
+    return parse(...args);
+  });
+  let retry: (() => void) | null = null;
+  const stop = useViewerStore.subscribe(({ lastLoadRetry }) => { retry ??= lastLoadRetry; }); // a load that starts meanwhile takes the card away
+  addModel(container, sample(LAYER));
+  await waitFor(() => failed && retry !== null && !state().loading && names().includes(open), `the add failed, and ${open} is open`);
+  stop();
+  return () => act(() => { state().setError(null); retry!(); }); // as the error card does
+}
+
+it('a Retry adds the layer', async (t: TestContext) => {
+  const retry = await failOnce(t, await openIfcx(new Map()));
+  retry();
+  await waitFor(() => state().layerStack.length === 2 && !state().loading, 'the stack has two layers');
+});
+
+it('a Retry keeps a model that was added while the first load failed', async (t: TestContext) => {
+  const retry = await failOnce(t, await openIfcx(new Map()), () => {
+    window.dispatchEvent(new CustomEvent('ifc-lite:add-model', { detail: renamed('hello-wall.ifcx', 'second-wall.ifcx') }));
+  }, 'second-wall.ifcx');
+  retry();
+  await waitFor(() => Boolean(state().error) || state().layerStack.length === 2, 'the Retry has ended');
+  assert.ok(names().includes('second-wall.ifcx'));
+  assert.match(state().error ?? '', /Another model was opened in the meantime/);
+});
+
+it('#14705 a Retry keeps an edit made since the first load failed', async (t: TestContext) => {
+  const retry = await failOnce(t, await openIfcx(new Map()));
+  edit('A');
+  retry();
+  await waitFor(() => Boolean(state().error) || state().layerStack.length === 2, 'the Retry has ended');
+  assert.equal(unexported(), 1);
+  assert.equal(state().error, resolve('viewerShell.file.ifcxLayerEditedMeanwhile', { name: LAYER }));
 });

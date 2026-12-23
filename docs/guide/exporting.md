@@ -1187,6 +1187,10 @@ integer that the session itself held only as a rounded number. To read a file
 with all digits, use `parseIfcxJson` from `@ifc-lite/ifcx` in place of
 `JSON.parse`. The readers in this repository do.
 
+A bounded numeric property with a lower and an upper bound is written as text,
+for example `9 [1 – 9]`, also under an official key. With a single bound it is a
+number.
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional

@@ -61,31 +61,31 @@ export interface Mutation {
   valueType?: PropertyValueType;
   /** Explicit IFC value/measure dataType (e.g. `"IfcText"`, `"IFCLENGTHMEASURE"`) declared on a property edit or preserved on DELETE_PROPERTY for undo */
   dataType?: string;
+  /** The property was the file's own, without an earlier edit: an undo lets it show again. */
+  oldFromFile?: true;
+  /** The property's value type before an UPDATE_PROPERTY, for undo; absent in older histories. */
+  oldValueType?: PropertyValueType;
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent only in older history entries. */
   oldQuantityType?: number;
-  /** Previous unit; null records an explicitly absent unit. */
+  /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
   /** Unit (for quantities) */
   unit?: string;
   /** Explicitly removed unit in a quantity edit; absent in older histories. */
   unitRemoved?: boolean;
 
-  // Attribute specific fields
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
   attributeName?: string;
 
-  // Entity-type (retype) specific fields
   /** New IFC class keyword for UPDATE_ENTITY_TYPE (canonical PascalCase, e.g. "IfcColumn"). */
   entityType?: string;
-  /**
-   * Optional PredefinedType to set on the retyped entity. Validated against the
+  /** Optional PredefinedType to set on the retyped entity. Validated against the
    * target class's enum domain at export; an unknown value falls back to
-   * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class).
-   */
+   * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class). */
   predefinedType?: string | null;
 
   /**

@@ -23,6 +23,7 @@ export {
 export { PARAMETER_VALUES_SET, parameterValuesRefusal } from './parameter-values-set.js';
 export { ChangeSetManager } from './change-set.js';
 export { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
+export { replayPropertyMutation } from './property-replay.js';
 export { replayQuantityMutation } from './quantity-replay.js';
 export { recordSessionMutation } from './session-history.js';
 export { highestExistingExpressId } from './express-id-watermark.js';

@@ -7,17 +7,21 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+import { replayPropertyMutation } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import type { IfcAttributeValue, Mutation, NewEntity } from './types.js';
 
 const PSET = 'Pset_A', QSET = 'Qto_A', WALL = 1, OTHER = 2;
-const { Label } = PropertyValueType;
+const { Label, Integer, Real } = PropertyValueType;
 const { Length, Area } = QuantityType;
 
 function open(): MutablePropertyView {
   const view = new MutablePropertyView(null, 'm');
   view.setExpressIdWatermark(10);
-  view.setOnDemandExtractor(id => id > 2 ? [] : [{ name: PSET, globalId: `p${id}`, properties: ['Note', 'Keep'].map(name => ({ name, type: Label, value: 'good' })) }]);
+  view.setOnDemandExtractor(id => id > 2 ? [] : [{ name: PSET, globalId: `p${id}`, properties: [
+    ...['Note', 'Keep'].map(name => ({ name, type: Label, value: 'good' })),
+    { name: 'Gap', type: Real, value: 20, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' },
+    { name: 'Count', type: Integer, value: 5, dataType: 'IFCINTEGER' }] }]);
   view.setQuantityExtractor(id => id > 2 ? [] : [{ name: QSET, globalId: `q${id}`, quantities: ['Long', 'Wide'].map(name => ({ name, type: Length, value: 1 })) }]);
   return view;
 }
@@ -56,10 +60,7 @@ class Host {
     if (row.setOverlay) return view.restoreSetOverlay(undo ? row.setOverlay.before : row.setOverlay.after);
     switch (row.type) {
       case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY':
-        if (row.type === (undo ? 'CREATE_PROPERTY' : 'DELETE_PROPERTY')) view.deleteProperty(id, psetName, propName, true);
-        else view.setProperty(id, psetName, propName, value ?? null, row.valueType, undo && row.type === 'UPDATE_PROPERTY' ? undefined : row.unit, true,
-          undo && row.type === 'UPDATE_PROPERTY' ? row.oldDataType : row.dataType);
-        return;
+        return replayPropertyMutation(view, row, direction, true);
       case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY':
         if (undo && row.type === 'CREATE_QUANTITY') view.removeQuantityMutation(id, psetName, propName);
         else replayQuantityMutation(view, row, direction, true);
@@ -109,8 +110,8 @@ function shown(view: MutablePropertyView): unknown {
     type: view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType(id) ?? 'IfcWall',
     attributes: { Name: 'file', Tag: 'file', ...Object.fromEntries(view.getAttributeMutationsForEntity(id).map(row => [row.name, row.value])) },
     positional: [...view.getPositionalMutationsForEntity(id) ?? []].sort(([a], [b]) => a - b),
-    psets: byName(view.getForEntity(id)).map(set => [set.name, byName(set.properties).map(p => [p.name, p.value, p.unit])]),
-    qsets: byName(view.getQuantitiesForEntity(id)).map(set => [set.name, byName(set.quantities).map(q => [q.name, q.value, q.type])]),
+    psets: byName(view.getForEntity(id)).map(set => [set.name, byName(set.properties).map(p => [p.name, p.value, p.type, p.unit, p.dataType])]),
+    qsets: byName(view.getQuantitiesForEntity(id)).map(set => [set.name, byName(set.quantities).map(q => [q.name, q.value, q.type, q.unit])]),
   }));
 }
 
@@ -119,8 +120,13 @@ type Edit = (view: MutablePropertyView) => void;
 const KINDS: Record<string, [Edit, Edit]> = {
   'property value': [v => v.setProperty(WALL, PSET, 'Note', 'new', Label), v => v.setProperty(WALL, PSET, 'Note', 'newer', Label)],
   'property unit': [v => v.setProperty(WALL, PSET, 'Note', 'good', Label, 'm'), v => v.setProperty(WALL, PSET, 'Keep', 'good', Label, 'mm')],
+  'property type and unit': [v => v.setProperty(WALL, PSET, 'Count', 'many', Label, undefined, false, 'IFCLABEL'), v => v.setProperty(WALL, PSET, 'Gap', 1, Real, 'METRE')],
+  'unit after unit': [v => v.setProperty(WALL, PSET, 'Gap', 1, Real, 'METRE'), v => v.setProperty(WALL, PSET, 'Gap', 1, Real, 'FOOT', false, 'IFCREAL')],
+  'type of an added property': [v => v.setProperty(WALL, 'Pset_New', 'A', 1, Real, 'METRE', false, 'IFCLENGTHMEASURE'), v => v.setProperty(WALL, 'Pset_New', 'A', 1, Integer)],
   'added property': [v => v.setProperty(WALL, PSET, 'More', 'm', Label), v => v.setProperty(WALL, 'Pset_New', 'A', 'a', Label)],
   'deleted property': [v => v.deleteProperty(WALL, PSET, 'Note'), v => v.setProperty(WALL, PSET, 'Note', 'back', Label)],
+  // Its redo writes the deleted value back, but with another type: that is no undo of the deletion.
+  'deleted property written again with another type': [v => v.deleteProperty(WALL, PSET, 'Note'), v => v.setProperty(WALL, PSET, 'Note', 'good', PropertyValueType.Text, undefined, false, 'IFCTEXT')],
   'property set': [v => v.createPropertySet(WALL, 'Pset_New', [{ name: 'A', value: 'a' }, { name: 'B', value: 'b' }]), v => v.deletePropertySet(WALL, 'Pset_New')],
   'property set of the file': [v => v.deletePropertySet(WALL, PSET), v => v.createPropertySet(WALL, PSET, [{ name: 'Note', value: 'mine' }])],
   'one of several property sets': [v => v.deletePropertySet(WALL, PSET, { globalId: 'p1' }), v => v.setProperty(WALL, 'Pset_New', 'A', 'a', Label)],
@@ -265,15 +271,17 @@ describe('random edits, undos and redos (#14640)', () => {
   function randomEdit(random: () => number, view: MutablePropertyView): Edit {
     const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
     const id = pick([WALL, WALL, OTHER, ...view.getNewEntities().map(entity => entity.expressId)]);
-    const pset = pick([PSET, 'Pset_New']), name = pick(['Note', 'Keep', 'A']), value = pick(['good', 'x', 'y', null]);
+    const pset = pick([PSET, 'Pset_New']), name = pick(['Note', 'Gap', 'A']), value = pick(['good', 'x', 'y', null]);
+    const [amount, valueType, unit, dataType] = pick<readonly [string | number | null, PropertyValueType, string?, string?]>([
+      [value, Label], [value, Label], [value, PropertyValueType.Text, undefined, 'IFCTEXT'], [5, Integer], [5, Real], [5, Real, 'METRE', 'IFCLENGTHMEASURE'], [20, Real, 'MILLIMETRE']]);
     const qset = pick([QSET, 'Qto_New']), quantity = pick(['Long', 'Wide', 'A']), size = pick([1, 2, 3]), type = pick([Length, Area]);
     const attribute = pick(['Name', 'Tag']);
     return pick<Edit>([
-      v => v.setProperty(id, pset, name, value, Label),
-      v => v.setProperty(id, pset, name, value, Label),
+      v => v.setProperty(id, pset, name, amount, valueType, unit, false, dataType),
+      v => v.setProperty(id, pset, name, amount, valueType, unit, false, dataType),
       v => v.deleteProperty(id, pset, name),
       // Replacing an added set keeps rows of the old one, which the undo of a later edit then shows.
-      v => { if (!v.getPropertyMutationsForSet(id, pset).length) v.createPropertySet(id, pset, [{ name, value, type: Label }, { name: 'B', value: 'b', type: Label }]); },
+      v => { if (!v.getPropertyMutationsForSet(id, pset).length) v.createPropertySet(id, pset, [{ name, value: amount, type: valueType, unit, dataType }, { name: 'B', value: 'b', type: Label }]); },
       v => v.deletePropertySet(id, pset),
       // A deleted quantity written again cannot be undone: its record names no earlier value.
       v => { if (v.getQuantityMutation(id, qset, quantity)?.operation !== 'DELETE') v.setQuantity(id, qset, quantity, size, type); },
@@ -288,7 +296,7 @@ describe('random edits, undos and redos (#14640)', () => {
     ]);
   }
 
-  it.each(Array.from({ length: Number(process.env.JOURNAL_RUNS ?? 60) }, (_, seed) => seed))('replays the session, seed %i', seed => {
+  it.each(Array.from({ length: Number(process.env.JOURNAL_RUNS ?? 60) }, (_, run) => run + Number(process.env.JOURNAL_SEED ?? 0)))('replays the session, seed %i', seed => {
     const random = generator(seed), host = new Host(), steps: string[] = [];
     for (let step = 0; step < 40; step++) {
       const kind = random();

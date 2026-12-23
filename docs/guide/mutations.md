@@ -186,10 +186,10 @@ Headless hosts that manage their own undo history can pass
 `{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
 This lets `undoRecordedMutationOperations` restore a property's previous value,
 IFC type and unit after a `setProperty` call. Recording defaults to off.
-The extra history lives in memory and does not survive serialization (after
-serialization, raw replay cannot distinguish `IFCLOGICAL(.U.)` from an absent
-`$` value across a type change because both record `oldValue: null`).
+The extra history lives in memory and does not survive serialization.
 The adapter's own `undo()` and `redo()` still return `false`.
+
+Single-property edits record what an undo needs beside the old value: `oldFromFile: true` when the file's own property was edited or deleted for the first time, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. For a property, `oldUnit: null` says that no edit had set a unit. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(entityId, psetName, propName)`, which drops the session's edit so that the file's own property shows and is saved again. Older history entries do not have these fields: their old value comes back with the type of the edit.
 
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
 

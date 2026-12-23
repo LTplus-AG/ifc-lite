@@ -31,7 +31,8 @@ type State = { row: 'none' | 'absent' } | { row: 'set'; value: unknown; detail?:
 interface Slot { key: string; row(): State; shown?(): State }
 /** `before` is undefined where the record does not know it. */
 interface Edit { row: Mutation; writes: Write[] }
-interface Write { slot: Slot; before: State | undefined; after: State }
+/** `file`: before it the file's own member showed, without a row. */
+interface Write { slot: Slot; before: State | undefined; after: State; file?: true }
 
 type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs;
 
@@ -132,13 +133,18 @@ function writesOf(overlay: Overlay, record: Mutation): Write[] {
   }
   if (psetName === undefined || propName === undefined) return [];
   const kind = type.endsWith('_QUANTITY') ? 'quantity' : 'property';
+  // A deletion names the type and unit of what it deleted as its own.
+  const deleted = type === 'DELETE_PROPERTY' && record.valueType !== undefined;
   return [{
     slot: memberSlot(overlay, kind, entityId, psetName, propName),
     before: type.startsWith('CREATE') ? ABSENT
-      : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnit ?? undefined),
+      : deleted ? set(oldValue ?? null, record.valueType, record.oldUnit === null ? undefined : record.unit, record.dataType)
+      : record.oldValueType !== undefined ? set(oldValue ?? null, record.oldValueType, record.oldUnit ?? undefined, record.oldDataType)
+        : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnit ?? undefined),
     after: type.startsWith('DELETE') ? ABSENT
       : kind === 'quantity' ? set(newValue, record.quantityType, record.unit)
         : set(newValue ?? null, record.valueType, record.unit, record.dataType),
+    file: record.oldFromFile,
   }];
 }
 
@@ -158,6 +164,12 @@ function scopeOf({ type, psetName, attributeName }: Mutation): JournalScope | nu
   if (type === 'UPDATE_ENTITY_TYPE') return ['type', ''];
   if (type === 'UPDATE_ATTRIBUTE' || type === 'UPDATE_POSITIONAL_ATTRIBUTE') return ['attribute', attributeName ?? ''];
   return psetName === undefined ? null : [type.includes('QUANTITY') ? 'quantity' : 'property', psetName];
+}
+
+/** Whether `snapshot` is the state that a live record itself stores: whoever changes and restores
+ * it, as a copy does, completes that edit and undoes none. */
+export function completesRecord(history: Mutation[], snapshot: SetOverlaySnapshot): boolean {
+  return historyForEntity(history, snapshot.entityId).some(row => !row.undone && row.setOverlay?.after === snapshot);
 }
 
 /** Run a write that is not recorded, and mark the edits it undoes or redoes. */
@@ -186,7 +198,7 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, [ki
   /** Whether the overlay is at that side of an edit, as exactly as the record knows it. */
   const at = (side: 'before' | 'after', { writes }: Edit, byValue = false) => writes.every(write => {
     const state = write[side];
-    return !state || holds(write.slot, state, !byValue && knowsDetail(state));
+    return !state || (side === 'before' && write.file && write.slot.row().row === 'none') || holds(write.slot, state, !byValue && knowsDetail(state));
   });
   // Only from the state before it can an edit be redone, and the oldest one first.
   const redoable = candidates(true).filter(edit => at('before', edit)).reverse();
@@ -212,6 +224,10 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, [ki
   if (certain && (!redone || certain === newest)) return undo(certain);
   if (redone) return mark([redone], false);
   if (reverted.length) return undo(reverted[0]);
+  // A host may put back only the value, with the type or unit of the edit.
+  const valued = live.find(edit => at('before', edit, true) && edit.writes.every(({ before }) => before)
+    && edit.writes.some(({ before, after }) => before && !sameState(before, after, false)));
+  if (valued) return undo(valued);
   // An override's record may not know what it replaced: the edit before it does, or it was the file's own value.
   const [top, previous] = single ? live : [];
   return top && !top.writes[0].before && !at('after', top, true) && (!previous || at('after', previous, true)) ? undo(top) : result;

@@ -8848,6 +8848,7 @@
     "recordSessionMutation: function",
     "removedMemberIds: function",
     "renameHiddenIds: function",
+    "replayPropertyMutation: function",
     "replayQuantityMutation: function",
     "resolveTargetPset: function",
     "restoreOverlay: function",

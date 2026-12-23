@@ -8,7 +8,7 @@ import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type 
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
-import { journalToExport, markRestored, writeUnrecorded, type JournalScope } from './settled-journal.js';
+import { completesRecord, journalToExport, markRestored, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
 import { runSparseAtomic } from './sparse-atomic.js';
@@ -19,7 +19,7 @@ import { normalizeExtractedSets, predefinedSetRefusal, type PropertyExtractor, t
 import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange, SetOverlaySnapshot } from './types.js';
-import { quantityKey, attributeKey, generateMutationId } from './types.js';
+import { propertyKey, quantityKey, attributeKey, generateMutationId } from './types.js';
 import { changesForEntity } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { applyMutationsBatch } from './apply-mutations.js';
@@ -171,13 +171,11 @@ export class MutablePropertyView extends MutableOverlayState {
     return unrecorded && !this.replaying ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit) : edit();
   }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
-    // Whoever completes the state that a live record just stored applies that edit and undoes none.
-    const completes = historyForEntity(this.mutationHistory, snapshot.entityId).some(row => !row.undone && row.setOverlay?.after === snapshot);
-    this.write(!completes, snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));
+    this.write(!completesRecord(this.mutationHistory, snapshot), snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));
   }
   setProperty(
     entityId: number, psetName: string, propName: string, value: PropertyValue,
-    valueType: PropertyValueType = PropertyValueType.String, unit?: string, skipHistory: boolean = false, dataType?: string,
+    valueType: PropertyValueType = PropertyValueType.String, unit?: string | null, skipHistory: boolean = false, dataType?: string,
   ): Mutation {
     return this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
       view => writePropertyOverlay(view.overlayContext(), entityId, psetName, propName, value, valueType, unit, skipHistory, dataType)));
@@ -185,6 +183,10 @@ export class MutablePropertyView extends MutableOverlayState {
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
     return this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
       view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory)));
+  }
+  /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
+  removePropertyMutation(entityId: number, psetName: string, propName: string): void {
+    if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, propertyKey(entityId, psetName, propName)));
   }
   createPropertySet(
     entityId: number, psetName: string,
@@ -219,9 +221,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue, skipHistory: boolean = false): Mutation { return this.write(skipHistory, entityId, ['attribute', `@${index}`], () => writePositionalAttributeOverlay(this.overlayContext(), entityId, index, value, skipHistory)); }
   getPositionalMutationsForEntity(entityId: number): Map<number, IfcAttributeValue> | null { return this.positionalAttrMutations.get(entityId) ?? null; }
-  removePositionalMutation(entityId: number, index: number): void {
-    this.write(true, entityId, ['attribute', `@${index}`], () => removePositionalAttributeOverlay(this.overlayContext(), entityId, index));
-  }
+  removePositionalMutation(entityId: number, index: number): void { this.write(true, entityId, ['attribute', `@${index}`], () => removePositionalAttributeOverlay(this.overlayContext(), entityId, index)); }
   setEntityType(entityId: number, newType: string, predefinedType?: string | null, oldType?: string, skipHistory: boolean = false): Mutation {
     return this.write(skipHistory, entityId, ['type', ''], () => writeEntityTypeOverlay(this.overlayContext(), entityId, newType, predefinedType, oldType, skipHistory));
   }

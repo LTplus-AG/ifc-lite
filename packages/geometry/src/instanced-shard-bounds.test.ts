@@ -11,7 +11,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor, type MeshData } from './index.js';
 import type { GeometryWorkerRequest } from './geometry-worker-protocol.js';
+import { CoordinateHandler } from './coordinate-handler.js';
+import { scanInstancedShard } from './instanced-shard-bounds.js';
+import * as decoder from './packed-instanced-decoder.js';
 import { encodeInstancedShard } from './packed-instanced-encoder.js';
+
+vi.mock('./packed-instanced-decoder.js', async (load) => ({ ...(await load<typeof import('./packed-instanced-decoder.js')>()) }));
 
 interface Batch { meshes: MeshData[]; instancedShards?: ArrayBuffer[]; instancedOccurrences?: number }
 let batches: Batch[] = [];
@@ -202,17 +207,25 @@ describe('bounds of GPU-instanced occurrences (#14443)', () => {
       expect((await loadBounds([diagonals(1_000, () => 0)])).max.x).toBeCloseTo(10 * c, 5);
     });
 
-    it('cuts the corner box off at 100 km instead of losing part of it', async () => {
+    it('reads the vertices of an occurrence whose box reaches across 100 km', async () => {
       // The vertices lie at 99,997; the box corners reach from 99,989.9 to 100,004.1.
-      const { min, max } = await loadBounds([diagonals(1_000, () => 99_997)], moved);
-      expect(min.x).toBeCloseTo(99_997 - 10 * c, 2);
-      expect(max.x).toBe(100_000);
+      const { min, max } = await loadBounds([diagonals(1_000, (i) => (i < 5 ? 99_997 : 0))], moved);
+      expect(max.x).toBeCloseTo(99_997, 2);
+      expect(min.x).toBeCloseTo(-10 * c, 4);
       expect(min.z).toBeCloseTo(-20 * c, 4);
     });
 
     it('leaves out an occurrence whose whole box lies beyond 100 km', async () => {
       const { max } = await loadBounds([diagonals(1_000, (i) => (i === 500 ? 500_000 : 0))], moved);
       expect(max.x).toBeCloseTo(10 * c, 5);
+    });
+
+    it.each([['one shard', 1], ['two shards', 2]])('does not take a box corner within 100 km for a vertex there: %s', async (_name, parts) => {
+      // Every vertex lies at x = 100,003; the turned boxes reach from 99,995.9 to 100,010.1.
+      const { min, max } = await loadBounds(Array.from({ length: parts }, () => diagonals(1_000 / parts, () => 100_003)), moved);
+      expect(Math.abs(min.x - 100_003)).toBeLessThan(7.1);
+      expect(max.x).toBeGreaterThan(100_002.9);
+      expect(max.x).toBeLessThan(100_010.1);
     });
 
     it('keeps the finite vertices of a template that holds a corrupt one', async () => {
@@ -251,6 +264,46 @@ describe('bounds of GPU-instanced occurrences (#14443)', () => {
 
     it('reports where the geometry is when all of it lies beyond 100 km', async () => {
       expect(await loadBounds([solids([far])], moved)).toEqual(everyVertex([far]));
+    });
+  });
+
+  describe('without reading vertices it cannot use', () => {
+    /** Ten solids turned about x = 500,000, whose vertices count how often they are read. */
+    const counted = () => {
+      let reads = 0;
+      const read = decoder.readInstancedShardTables;
+      vi.spyOn(decoder, 'readInstancedShardTables').mockImplementation((payload) => {
+        const tables = read(payload);
+        for (const template of tables.templates) {
+          template.positions = new Proxy(template.positions, {
+            get: (target, key) => { if (typeof key === 'string' && /^\d+$/.test(key)) reads++; return Reflect.get(target, key, target); },
+          });
+        }
+        return tables;
+      });
+      return () => reads;
+    };
+    const far = Array.from({ length: 10 }, (_, i) => turned(0.3 + i / 10, 500_000, 0, 0));
+    /** Reading a template once for its box: each vertex is tested and then measured. */
+    const once = SOLID.length * 2;
+
+    it('leaves out occurrences that lie wholly beyond the limit by their box', () => {
+      const reads = counted();
+      const { bounds, dropped } = scanInstancedShard(solids(far).instancedShards![0], 100_000);
+      expect(bounds.min.x).toBe(Infinity);
+      expect(dropped).toBe(true);
+      expect(reads()).toBeLessThanOrEqual(once);
+    });
+
+    it('reads a model that was not moved for one box only', () => {
+      const reads = counted();
+      scanInstancedShard(solids(far).instancedShards![0]);
+      const single = reads();
+      const handler = new CoordinateHandler();
+      handler.setWasmMetadata(1, null);
+      handler.processInstancedShards(solids(far).instancedShards!);
+      expect(reads() - single).toBe(single);
+      expect(handler.getFinalCoordinateInfo().shiftedBounds).toEqual(everyVertex(far));
     });
   });
 

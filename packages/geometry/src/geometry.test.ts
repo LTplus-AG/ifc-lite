@@ -612,7 +612,7 @@ describe('CoordinateHandler', () => {
       ]);
 
       expect(handler.getOriginShift()).toEqual({ x: 0, y: 0, z: 0 });
-      // The model counts as already local, so the bounds leave out what lies beyond 100 km.
+      // Most meshes lie at the origin, so the bounds leave out what lies beyond 100 km.
       expect(handler.getFinalCoordinateInfo().originalBounds.max.x).toBe(3);
     });
 

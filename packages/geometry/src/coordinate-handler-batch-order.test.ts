@@ -119,6 +119,26 @@ describe('model already moved to the origin: one limit in every batch (#14443)',
     }
   });
 
+  it('gives a native model without a reported frame the same box, whichever part arrives first', () => {
+    const near = () => mesh(1, 1), far = () => mesh(2, 1, [500_000, 0, 0]);
+    for (const batches of [[[near()], [far()]], [[far()], [near()]], [[near(), far()]]]) {
+      const handler = new CoordinateHandler();
+      for (const batch of batches) handler.processMeshesIncremental(batch);
+      const { min, max } = handler.getFinalCoordinateInfo().originalBounds;
+      expect([min.x, max.x]).toEqual([0, 500_001]);
+    }
+  });
+
+  it('leaves a stray out of a native model that lies mostly at the origin, in every order', () => {
+    const parts = [() => mesh(1, 1), () => mesh(2, 5), () => mesh(3, 1, [500_000, 0, 0])];
+    for (const order of ORDERS) {
+      const handler = new CoordinateHandler();
+      for (const k of order) handler.processMeshesIncremental([parts[k]()]);
+      const { min, max } = handler.getFinalCoordinateInfo().originalBounds;
+      expect([min.x, max.x, max.y]).toEqual([0, 1, 5]);
+    }
+  });
+
   it('keeps every batch of a native model whose element origins are map coordinates', () => {
     const handler = new CoordinateHandler();
     for (const e of [500_000, 500_100, 500_050]) handler.processMeshesIncremental([mesh(1, 1, [e, 5_000_000, 0])]);

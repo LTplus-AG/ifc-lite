@@ -385,24 +385,34 @@ setWasmMetadata(lengthUnitScale: number | undefined, rtcOffset: Vec3 | null, exa
 
 ### Limits for the Model Bounds
 
-The model bounds cover every vertex of the flat meshes and every occurrence of the
-GPU-instanced shards. They grow by plain unions, so they do not depend on the order in
-which batches arrive. The handler keeps two boxes:
+The model bounds cover the flat meshes and the GPU-instanced shards. A mesh or an occurrence
+is measured by its vertices, or by the corners of its box where those give the same result.
+The bounds grow by plain unions, so `originalBounds` does not depend on the order in which
+batches arrive. `shiftedBounds` does where the handler shifts the model itself (see below),
+because that shift comes from the first batch. The handler keeps two boxes:
 
 | Box | Leaves out |
 |-----|------------|
 | all geometry | non-finite vertices, and vertices at or beyond `MAX_REASONABLE_COORD` (10,000 km) |
 | local geometry | the same, and vertices at or beyond `RTC_LOCAL_LIMIT_M` (100 km) |
 
-A model already moved to the origin (`wasmRtcApplied`, or inferred for a native producer)
-reports the local box. That keeps out stray vertices that missed the move and still sit at
-their map coordinates. If all its geometry lies beyond 100 km, it reports the box over all
-geometry; when WASM is known to have moved the model, only once the load has ended, so no
-camera is framed on a stray that arrives before the building. Every other model always
-reports the box over all geometry.
+These models report the local box:
 
-A single shard with a very large number of placed vertices counts by the box corners of its
-templates, so its box can be slightly larger than the geometry.
+- a model that WASM moved to the origin (`wasmRtcApplied`),
+- trusted native output, which is already local,
+- a model from a native producer that reports no frame, when more of its meshes start within
+  100 km of the origin than beyond it. All batches count, not only the first one.
+
+That keeps out stray vertices that missed the move and still sit at their map coordinates.
+If all geometry lies beyond 100 km, they report the box over all geometry; when WASM is
+known to have moved the model, only once the load has ended, so no camera is framed on a
+stray that arrives before the building. Every other model always reports the box over all
+geometry.
+
+In a single shard with more than 50 million placed vertices, occurrences wholly within the
+limit count by their box corners. Its box can then be slightly larger than the geometry, and
+how the workers divide such a model into shards can change it by that much. An occurrence
+that reaches across a limit is always measured by its vertices.
 
 The 100 km limit has two known gaps. A real part more than 100 km from the origin is left
 out, and a stray nearer than that is counted.
@@ -412,8 +422,8 @@ against `MAX_REASONABLE_COORD`.
 
 The handler decides that shift from the first batch with usable flat geometry: it shifts by
 the centre of that batch when WASM did not move the model and the centre distance or the
-size exceeds `NORMAL_COORD_THRESHOLD_M` (10 km). The shift, unlike the bounds, therefore
-depends on which batch arrives first. Instanced shards take no part in it.
+size exceeds `NORMAL_COORD_THRESHOLD_M` (10 km). The shift therefore depends on which batch
+arrives first. Instanced shards take no part in it.
 
 Native buffer streaming and adaptive native processing have no pre-pass decision and
 retain the legacy first-vertex vote; WASM callers set their authoritative frame first

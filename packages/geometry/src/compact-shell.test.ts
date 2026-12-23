@@ -327,6 +327,18 @@ describe('bounds without decoding', () => {
     expect(meshes.every((mesh) => mesh.compact)).toBe(true);
   });
 
+  it('measures a shell across the 100 km limit by its vertices, without keeping the decode', () => {
+    // The corners of its box are (99998, 0, 0) and (100001, 5, 1): the second lies outside, and with it y = 5.
+    const [shell] = adopted([{ expressId: 1, vertices: [[99_998, 0, 0], [99_999, 5, 0], [100_001, 0, 1]],
+      normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], triangles: [[0, 1, 2]] }]);
+    const before = compactHydrationStats();
+    const handler = new CoordinateHandler();
+    handler.setWasmMetadata(1, { x: 2_600_000, y: 1_200_000, z: 0 });
+    processBatchBounds(handler, [shell]);
+    expect(handler.getFinalCoordinateInfo().shiftedBounds).toEqual({ min: { x: 99_998, y: 0, z: 0 }, max: { x: 99_999, y: 5, z: 0 } });
+    expect(compactHydrationStats()).toEqual(before);
+  });
+
   it('turns shells into f32 meshes where the handler recentres positions itself', () => {
     const real = new CoordinateHandler();
     const shift = { x: 499_999, y: 0, z: 299_999 };

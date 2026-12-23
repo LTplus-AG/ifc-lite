@@ -15,7 +15,7 @@
 import type { MeshData } from './types.js';
 import type { AABB, CoordinateInfo, Vec3 } from './coordinate-types.js';
 import { finiteVec3, resolveWasmMetadataFrame, type RtcFrame } from './rtc-frame.js';
-import { inferWasmRtcApplied } from './coordinate-rtc-policy.js';
+import { inferWasmRtcApplied, localMeshMajority } from './coordinate-rtc-policy.js';
 import { scanInstancedShard } from './instanced-shard-bounds.js';
 import {
     MAX_REASONABLE_COORD,
@@ -61,9 +61,11 @@ export class CoordinateHandler {
     // Authoritative pre-pass state. Undefined is reserved for native producers
     // that cannot report their coordinate frame and therefore need inference.
     private wasmRtcApplied: boolean | undefined = undefined;
-    // The producer cannot report its frame, but its coordinates look (or, on
-    // the trusted native path, are known to be) already local.
-    private localFrameInferred: boolean = false;
+    // The trusted native path: no reported frame, but known to be local already.
+    private trustedLocal: boolean = false;
+    // Meshes within RTC_LOCAL_LIMIT_M minus meshes beyond it, over all batches
+    // of a producer that reports no frame. It chooses the box, not the shift.
+    private localMeshLead: number = 0;
 
     // World→render metadata supplied by the WASM pre-pass (issue #945). These
     // are reported on CoordinateInfo so external viewers can map externally-
@@ -125,11 +127,15 @@ export class CoordinateHandler {
         return this.buildInfo({ x: 0, y: 0, z: 0 }, zero, createZeroBounds(), false);
     }
 
-    /** Grow both boxes by one batch and return the batch's own box. */
+    /**
+     * Grow both boxes by one scan and return its box. A model known not to be
+     * moved never reports the local box, so nothing is read for it.
+     */
     private accumulate(scan: (limit: number) => BoundsScan): AABB {
         const { bounds, dropped } = scan(this.MAX_REASONABLE_COORD);
         if (dropped) this.boundsRecoveryFallbackCount++;
         expandBoundsInPlace(this.allBounds, bounds);
+        if (this.wasmRtcApplied === false) return bounds;
         // Only a batch that reaches past the limit needs a second pass.
         const local = !hasValidBounds(bounds) || boundsWithin(bounds, RTC_LOCAL_LIMIT_M)
             ? bounds
@@ -139,15 +145,17 @@ export class CoordinateHandler {
     }
 
     /**
-     * The model's box. A model moved to the origin, known or inferred, leaves
-     * out what lies beyond RTC_LOCAL_LIMIT_M, unless all its geometry lies out
-     * there. For a known move that is only certain at the end of the load:
-     * until then the box stays empty, so no camera is framed on a stray that
-     * arrived before the building.
+     * The model's box. A model that lies at the origin leaves out what lies
+     * beyond RTC_LOCAL_LIMIT_M, unless all its geometry lies out there. That is
+     * a model the WASM moved, trusted native output, or, where the producer
+     * reports no frame, one with most of its meshes within the limit. After a
+     * known move the box stays empty until local geometry or the end of the
+     * load, so no camera is framed on a stray that arrived before the building.
      */
     private modelBounds(loadEnded: boolean): AABB {
         if (this.wasmRtcApplied === true && !loadEnded) return this.localBounds;
-        const local = this.wasmRtcApplied === true || this.localFrameInferred;
+        const local = this.wasmRtcApplied === true || this.trustedLocal
+            || (this.wasmRtcApplied === undefined && this.localMeshLead > 0);
         return local && hasValidBounds(this.localBounds) ? this.localBounds : this.allBounds;
     }
 
@@ -229,14 +237,15 @@ export class CoordinateHandler {
      */
     processMeshesIncremental(batch: MeshData[]): void {
         const batchBounds = this.accumulate((limit) => scanBounds(batch, limit));
+        if (this.wasmRtcApplied === undefined) this.localMeshLead += localMeshMajority(batch, RTC_LOCAL_LIMIT_M);
 
         // Decide the shift on the first batch that has usable flat geometry
         if (!this.shiftCalculated && hasValidBounds(batchBounds)) {
             const centroid = this.calculateCentroid(batchBounds);
-            this.localFrameInferred = this.wasmRtcApplied === undefined
+            const looksLocal = this.wasmRtcApplied === undefined
                 && inferWasmRtcApplied(batch, NORMAL_COORD_THRESHOLD_M);
             // Shift only when far from the origin AND WASM didn't already apply RTC
-            if (!this.localFrameInferred && this.wasmRtcApplied !== true
+            if (!looksLocal && this.wasmRtcApplied !== true
                 && boundsRequireIncrementalShift(batchBounds, centroid)) {
                 this.originShift = centroid;
             }
@@ -254,9 +263,12 @@ export class CoordinateHandler {
      * from the bounds. They take no part in the shift decision.
      */
     processInstancedShards(shards: readonly ArrayBuffer[]): void {
+        // What an occurrence can lie inside without being read. The local box, where there is
+        // one: with a stray in it, every later shard would need the second pass too.
+        const known = this.wasmRtcApplied === false ? this.allBounds : this.localBounds;
         for (const shard of shards) {
             try {
-                this.accumulate((limit) => scanInstancedShard(shard, limit, this.localBounds));
+                this.accumulate((limit) => scanInstancedShard(shard, limit, known));
             } catch (err) {
                 // The renderer skips an unreadable shard; it must not cost the batch its flat meshes.
                 console.warn('[CoordinateHandler] unreadable instanced shard left out of the bounds:', err);
@@ -277,7 +289,7 @@ export class CoordinateHandler {
         }
 
         this.originShift = { x: 0, y: 0, z: 0 };
-        this.localFrameInferred = true;
+        this.trustedLocal = true;
         this.shiftCalculated = true;
     }
 
@@ -355,7 +367,8 @@ export class CoordinateHandler {
         this.shiftCalculated = false;
         this.originShift = { x: 0, y: 0, z: 0 };
         this.wasmRtcApplied = undefined;
-        this.localFrameInferred = false;
+        this.trustedLocal = false;
+        this.localMeshLead = 0;
         this.appliedWasmRtcOffset = null;
         this.wasmRtcFrame = undefined;
         this.lengthUnitScale = undefined;

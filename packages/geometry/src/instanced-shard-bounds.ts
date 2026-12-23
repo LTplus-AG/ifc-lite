@@ -13,10 +13,11 @@ import { INSTANCE_TRANSFORM_OFFSET, readInstancedShardTables } from './packed-in
 
 /**
  * How many placed vertices (template vertices times occurrences) one shard may
- * hold and still be measured exactly. Above it every occurrence counts by its
- * box corners, and the box can then be a little larger than the geometry. This
- * bounds the main-thread work of one shard, not of a whole load: a limit over
- * the load would make the result depend on batch order.
+ * hold and still be measured exactly. Above it an occurrence whose box corners
+ * all lie within the limit counts by those corners, and the box can then be a
+ * little larger than the geometry. This bounds the main-thread work of one
+ * shard, not of a whole load: a limit over the load would make the result
+ * depend on batch order.
  */
 const EXACT_VERTEX_LIMIT = 50_000_000;
 
@@ -53,34 +54,20 @@ function templateBox(positions: Float32Array): TemplateBox {
 }
 
 /**
- * Cut the box (min x, y, z, max x, y, z) off at `limit` on every side, and make
- * it empty when nothing of it lies within. False when it reached past `limit`.
- */
-function cutOff(box: Float64Array, limit: number): boolean {
-    let within = true, outside = false;
-    for (let a = 0; a < 3; a++) {
-        if (box[a] > -limit && box[a + 3] < limit) continue;
-        within = false;
-        if (!(box[a] < limit && box[a + 3] > -limit)) outside = true;
-        box[a] = Math.max(box[a], -limit);
-        box[a + 3] = Math.min(box[a + 3], limit);
-    }
-    if (outside) box.fill(Infinity, 0, 3).fill(-Infinity, 3);
-    return within;
-}
-
-/**
  * The box `known` grown by the shard's occurrences. Same rule as `scanBounds`:
  * vertices at or beyond `threshold`, or not finite, are left out and reported
- * through `dropped`.
+ * through `dropped`. `known` must lie within `threshold`.
  *
- * An occurrence whose box corners all land inside the box so far cannot grow
- * it, so its vertices are not read. This is exact, also in floating point: the
- * products and sums below are monotone in each operand, so no vertex lands
- * outside the corners. `known` must lie within `threshold`.
+ * The box corners of an occurrence decide whether its vertices are read. No
+ * vertex lies outside them, also in floating point: the products and sums below
+ * are monotone in each operand. So an occurrence whose corners
+ * - all land inside the box so far cannot grow it,
+ * - all lie beyond `threshold` on one side has no vertex to count,
+ * - reach across `threshold` is always read: some corner lying within says
+ *   nothing about the vertices.
  *
- * A shard above {@link EXACT_VERTEX_LIMIT} counts by box corners only, cut off
- * at `threshold`: that box holds every vertex the exact scan would count.
+ * In a shard above {@link EXACT_VERTEX_LIMIT} the remaining occurrences, those
+ * wholly within `threshold`, count by their corners.
  */
 export function scanInstancedShard(
     shard: ArrayBuffer,
@@ -139,15 +126,21 @@ export function scanInstancedShard(
         if (positions.length === 0) continue;
         const transform = record + INSTANCE_TRANSFORM_OFFSET / 4;
         const box = boxes[templateIndex] ??= templateBox(positions);
-        const inRange = place(box.corners, origin, transform, cornersOnly ? Infinity : threshold) && box.complete;
-        if (cornersOnly) {
-            const within = cutOff(placed, threshold);
-            if (!inRange || !within) dropped = true;
-        } else {
-            if (inRange && placed[0] >= min.x && placed[1] >= min.y && placed[2] >= min.z
-                && placed[3] <= max.x && placed[4] <= max.y && placed[5] <= max.z) continue;
-            if (!(inRange && keepsBoxes(m, transform)) && !place(positions, origin, transform, threshold)) dropped = true;
+        const complete = place(box.corners, origin, transform, Infinity) && box.complete;
+        // Beyond the limit on one side, or without any finite corner (the box is then empty).
+        if (!(placed[0] < threshold && placed[1] < threshold && placed[2] < threshold
+            && placed[3] > -threshold && placed[4] > -threshold && placed[5] > -threshold)) {
+            dropped = true;
+            continue;
         }
+        const within = placed[0] > -threshold && placed[1] > -threshold && placed[2] > -threshold
+            && placed[3] < threshold && placed[4] < threshold && placed[5] < threshold;
+        const cornersHold = within && (cornersOnly || complete);
+        if (cornersHold && !complete) dropped = true;
+        if (cornersHold && placed[0] >= min.x && placed[1] >= min.y && placed[2] >= min.z
+            && placed[3] <= max.x && placed[4] <= max.y && placed[5] <= max.z) continue;
+        const cornersDo = cornersHold && (cornersOnly || keepsBoxes(m, transform));
+        if (!cornersDo && !place(positions, origin, transform, threshold)) dropped = true;
         min.x = Math.min(min.x, placed[0]); min.y = Math.min(min.y, placed[1]); min.z = Math.min(min.z, placed[2]);
         max.x = Math.max(max.x, placed[3]); max.y = Math.max(max.y, placed[4]); max.z = Math.max(max.z, placed[5]);
     }

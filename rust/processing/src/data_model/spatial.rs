@@ -50,6 +50,7 @@ pub(super) fn build_spatial_hierarchy(
     refused: &RefusedRecords,
 ) -> SpatialHierarchyData {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
+    refused.watch(&mut decoder);
 
     // Build entity map for quick lookup
     let entity_map: FxHashMap<u32, &EntityMetadata> =

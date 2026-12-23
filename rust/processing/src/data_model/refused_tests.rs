@@ -96,3 +96,56 @@ fn the_row_stream_names_every_refused_record_in_one_warning_14546() {
     let (_, warnings) = refusals_warned(|| build_export_model(model(0).as_bytes()));
     assert_eq!(warnings, [""; 0]);
 }
+
+/// #14600: records with a syntax error are named with the parser's reason, and
+/// records that are referenced and not in the file are counted once each.
+#[test]
+fn unreadable_and_missing_records_join_the_one_warning_14600() {
+    let broken = "#12=IFCWALL('h',!,'Broken',$,$,$,$,$,$);\n\
+         #24=IFCPROPERTYSINGLEVALUE('Broken',$,!,$);\n\
+         #25=IFCPROPERTYSET('i',$,'Pset_Gaps',$,(#20,#24,#98,#99));\n\
+         #32=IFCRELDEFINESBYPROPERTIES('j',$,$,$,(#10),#25);\n\
+         #33=IFCRELDEFINESBYPROPERTIES('k',$,!,$,(#10),#22);\n\
+         ENDSEC;\nEND-";
+    let missing = "; referenced records not in the file: 2";
+    let check = |warnings: Vec<String>, before: &str| {
+        let [warning] = &warnings[..] else { panic!("one warning: {warnings:?}") };
+        let named = warning.strip_prefix(before).and_then(|rest| rest.strip_suffix(missing));
+        let named = named.unwrap_or_else(|| panic!("{warning}"));
+        // The parser quotes the bytes at the error, which may hold a `; `.
+        let ids: Vec<&str> = named.split("Entity ").skip(1).filter_map(|part| part.split(' ').next()).collect();
+        assert_eq!(ids, ["#12", "#24", "#33"], "{warning}");
+        assert_eq!(named.matches("cannot be read: Parse error at position").count(), 3, "{warning}");
+    };
+    let only_broken = model(0).replace("ENDSEC;\nEND-", broken);
+    let prefix = "STEP records left out of the data model: ";
+    for entities in [DataModelEntities::All, DataModelEntities::Rooted] {
+        let options = DataModelOptions::for_entities(entities);
+        let (extraction, warnings) = refusals_warned(|| extract_data_model_with(&only_broken, options));
+        check(warnings, prefix);
+        assert!(extraction.model.entities.iter().all(|entity| entity.entity_id != 12));
+    }
+    let (_, warnings) = refusals_warned(|| build_export_model(only_broken.as_bytes()));
+    check(warnings, prefix);
+
+    // Refused records come first, in the same warning.
+    let both = model(256).replace("ENDSEC;\nEND-", broken);
+    let (_, warnings) = refusals_warned(|| extract_data_model(&both));
+    check(warnings, &format!("{EXPECTED}; "));
+
+    let gap = model(0).replace("(#20,#21)", "(#20,#21,#98)");
+    let (_, warnings) = refusals_warned(|| extract_data_model(&gap));
+    assert_eq!(warnings, ["STEP records left out of the data model: referenced records not in the file: 1"]);
+}
+
+/// The warning names ten records and counts the rest.
+#[test]
+fn a_file_full_of_unreadable_records_gets_a_short_warning_14600() {
+    let walls: String = (100..150).map(|id| format!("#{id}=IFCWALL('{id}',!,$,$,$,$,$,$,$);\n")).collect();
+    let file = model(0).replace("ENDSEC;\nEND-", &format!("{walls}ENDSEC;\nEND-"));
+    let (_, warnings) = refusals_warned(|| extract_data_model(&file));
+    let [warning] = &warnings[..] else { panic!("one warning: {warnings:?}") };
+    assert_eq!(warning.matches("cannot be read").count(), 10, "{warning}");
+    assert!(warning.ends_with("; ..."), "{warning}");
+    assert!(warning.len() < 4_000, "{}", warning.len());
+}

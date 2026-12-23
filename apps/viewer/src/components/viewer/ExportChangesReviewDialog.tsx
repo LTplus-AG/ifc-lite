@@ -34,7 +34,7 @@
 
 import { useCallback } from 'react';
 import { Download } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { resolve } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
@@ -53,8 +53,8 @@ export interface ModelReviewGroup {
   entities: EntityRowGroup[];
   /** Changes counted in the badge but not itemizable here (georef / schedule). */
   unitemizedCount: number;
-  /** Georeferencing edits that this model's IFCX file does not hold (#14804). */
-  georefLeftOut: boolean;
+  /** The note on georeferencing edits that this model's file does not hold (#14804). */
+  georefLeftOut: TranslationKey | null;
 }
 
 /** `IfcTypeName #expressId — Name`, or a fallback for entities the base store
@@ -234,7 +234,7 @@ export function ExportChangesReviewDialog({
                   </div>
                 )}
                 {group.georefLeftOut && (
-                  <div className="text-2xs text-muted-foreground px-2 py-1">{t('exportDialog.ifcxGeorefNote')}</div>
+                  <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.georefLeftOut)}</div>
                 )}
               </div>
             </div>

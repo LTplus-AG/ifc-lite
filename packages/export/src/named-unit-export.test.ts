@@ -75,7 +75,7 @@ async function open(text = file()) {
   return { store, view };
 }
 
-async function save({ store, view }: Awaited<ReturnType<typeof open>>, options: { schema?: 'IFC4' | 'IFC2X3' } = {}) {
+async function save({ store, view }: Awaited<ReturnType<typeof open>>, options: { schema?: 'IFC4' | 'IFC2X3' | 'IFC4X3' } = {}) {
   const result = new StepExporter(store, view).export({ schema: options.schema ?? 'IFC4', applyMutations: true });
   const saved = await parse(result.content);
   const text = new TextDecoder().decode(result.content);
@@ -181,12 +181,12 @@ describe('units of a set that is written again', () => {
     expect(saved.warnings).toEqual(warnings);
   });
 
-  it('does not miss the unit of a set that was deleted and made anew', async () => {
+  it.each([['the same', QuantityType.Length], ['another', QuantityType.Area]])('neither gives back nor misses the unit of a set that was deleted and made anew, for a quantity of %s kind', async (_, type) => {
     const model = await open();
     model.view.deleteQuantitySet(BEAM, 'Qto_Own');
-    model.view.createQuantitySet(BEAM, 'Qto_Own', [{ name: 'Length', value: 2, quantityType: QuantityType.Area }]);
+    model.view.createQuantitySet(BEAM, 'Qto_Own', [{ name: 'Length', value: 2, quantityType: type }]);
     const saved = await save(model);
-    expect(saved.quantity('Qto_Own', 'Length')).toEqual({ name: 'Length', type: QuantityType.Area, value: 2 });
+    expect(saved.quantity('Qto_Own', 'Length')).toEqual({ name: 'Length', type, value: 2 });
     expect(saved.warnings).toEqual([]);
   });
 });
@@ -338,7 +338,7 @@ describe('a unit named by an edit', () => {
     expect(saved.warnings).toEqual([]);
   });
 
-  it.each([['a unit of the file', '#8'], ['the project unit', '#9']])('writes a unit for the quantities of a type, and never stops the export (the odd foot is %s)', async (_, project) => {
+  it.each([['a unit of the file', '#8'], ['the project unit', '#9']])('writes a unit for the quantities of a type, and exports also what cannot be written (the odd foot is %s)', async (_, project) => {
     const TYPE = 90;
     const model = await open(oddFoot(project, [
       `#${TYPE}=IFCBEAMTYPE('0BeamTypeGlobalId00090',$,'Type',$,$,(#91),$,$,$,.BEAM.);`,
@@ -385,6 +385,20 @@ describe('a unit named by an edit', () => {
     const saved = await save(model);
     expect(saved.text).toContain(`=${type === QuantityType.Area ? 'IFCQUANTITYAREA' : 'IFCQUANTITYLENGTH'}('${name}',$,${reference},35.,$);`);
     expect(saved.warnings).toEqual(warnings);
+  });
+
+  it.each([['has no name', 'Courses', 5, '#37'], ['is no reference', 'Malformed', 7, "'bad'"]])('writes a type quantity without its unit once the edit removes one that %s, also when nothing else changed', async (_, name, value, unit) => {
+    const model = await open(file([
+      "#90=IFCBEAMTYPE('0BeamTypeGlobalId00090',$,'Type',$,$,(#91),$,$,$,.BEAM.);",
+      "#91=IFCELEMENTQUANTITY('0QuantitySetGlobalId91',$,'Qto_Type',$,$,(#92,#93));",
+      `#92=IFCQUANTITYLENGTH('${name}',$,${unit},${value}.,$);`, "#93=IFCQUANTITYLENGTH('Other',$,#37,6.,$);",
+    ]));
+    model.view.setQuantity(90, 'Qto_Type', name, value, QuantityType.Length, null);
+    const { saved, text, warnings } = await save(model);
+    const members = extractTypeEntityOwnQuantities(saved, 90).flatMap(set => set.quantities);
+    expect(members.map(q => [q.name, q.value, q.explicitUnitUnresolved])).toEqual([[name, value, undefined], ['Other', 6, true]]);
+    expect(text).toContain(`=IFCQUANTITYLENGTH('${name}',$,$,${value}.,$);`);
+    expect(warnings).toEqual([]);
   });
 
   it('keeps the unit of a type quantity however many units its set states', async () => {
@@ -447,6 +461,30 @@ describe('a unit named by an edit', () => {
       expect.stringContaining('The unit "#2" could not be written for 4 values: '),
       expect.stringContaining('The unit "#31" could not be written for Pset_New.Length of '),
     ]);
+  });
+
+  // An IFC4 file does not know IfcQuantityNumber, so nothing there says which dimension its value has.
+  it.each(['IFC4X3_ADD2', 'IFC4'])('gives a number quantity only a named unit, while a property takes a derived one and money as well (from %s)', async schema => {
+    const model = await open(file([
+      "#60=IFCDERIVEDUNIT((#61,#62),.USERDEFINED.,'speed');", '#61=IFCDERIVEDUNITELEMENT(#2,1);', '#62=IFCDERIVEDUNITELEMENT(#63,-1);',
+      '#63=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);', "#64=IFCMONETARYUNIT('CHF');",
+      "#65=IFCCONTEXTDEPENDENTUNIT(#33,.USERDEFINED.,'ONE');", '#66=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(0.01),#65);',
+      "#67=IFCCONVERSIONBASEDUNIT(#33,.USERDEFINED.,'PERCENT',#66);",
+    ]).replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`));
+    const refused = { Speed: '#60', SpeedName: 'm/s', Money: '#64', MoneyName: 'CHF' };
+    const units = { ...refused, Percent: '#67', One: '#65' };
+    for (const [name, unit] of Object.entries(units)) model.view.setQuantity(BEAM, 'Qto_New', name, 3, QuantityType.Number, unit);
+    for (const [name, unit] of Object.entries(refused)) {
+      model.view.setProperty(BEAM, 'Pset_New', name, 2, PropertyValueType.Real, unit, false, name.startsWith('Money') ? 'IFCMONETARYMEASURE' : undefined);
+    }
+    const saved = await save(model, { schema: 'IFC4X3' });
+    const written = (pattern: RegExp) => Object.fromEntries([...saved.text.matchAll(pattern)].map(match => [match[1], match[2]]));
+    expect(written(/=IFCQUANTITYNUMBER\('(\w+)',\$,([^,]+),3\.,\$\);/g))
+      .toEqual({ Speed: '$', SpeedName: '$', Money: '$', MoneyName: '$', Percent: '#67', One: '#65' });
+    expect(written(/=IFCPROPERTYSINGLEVALUE\('(\w+)',\$,IFC\w+\(2\.\),([^)]+)\);/g))
+      .toEqual({ Speed: '#60', SpeedName: '#60', Money: '#64', MoneyName: '#64' });
+    expect(saved.warnings).toEqual(Object.entries(refused)
+      .map(([name, unit]) => expect.stringContaining(`The unit "${unit}" could not be written for Qto_New.${name} of IfcBeam "Beam" (#${BEAM}).`)));
   });
 
   it.each([['a unit of the file', '#8'], ['the project unit', '#9']])('gives a value without a dimension no length unit, also when it is %s', async (_, project) => {

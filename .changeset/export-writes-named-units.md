@@ -16,6 +16,7 @@ STEP export keeps the unit of a value it writes again (#14672). In a metre proje
 - Repeating the symbol shown for the file's own unit keeps that unit, whatever its size. Copies and split pieces get the same one.
 - Quantities of a type object follow the same rules. Before, the export stopped with an error when it could not resolve a unit in such a set, or when such a quantity changed its kind and kept its unit. Now a unit of the file stays as it is while the quantity keeps its kind. A unit that an edit names and the export cannot write, or that belonged to the kind the quantity had before, is left out with a warning, so check `stats.warnings` if you relied on the error.
 - A unit named by its record (`#12`) is used if it fits the value; it was dropped without a word before.
+- A quantity takes only a named unit (`IfcNamedUnit`), as the schema asks. A derived unit or a currency is written for a property, and left out with a warning for a quantity.
 - A unit that cannot be written, because it is unknown, ambiguous or of another kind than the value, still leaves the value without one, but the export now says so. The warning names the unit, the element, the set and the property or quantity.
 - A quantity of an element that changes its kind loses its unit, as before, and the export now says so.
 

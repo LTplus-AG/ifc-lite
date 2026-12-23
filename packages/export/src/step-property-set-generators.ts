@@ -287,11 +287,11 @@ function unitReference(ctx: PropertySetContext, name: string, effective: Effecti
 
 /** The unit `name` for a quantity of `ifcType`, never one of another dimension. */
 export function quantityUnitReference(
-  ctx: PropertySetContext, name: string, ifcType: string, effective: EffectiveEntityIndex, use: Omit<UnitUse, 'measure' | 'countOnly'>,
+  ctx: PropertySetContext, name: string, ifcType: string, effective: EffectiveEntityIndex, use: Omit<UnitUse, 'measure' | 'countOnly' | 'namedOnly'>,
 ): number | null {
   if (!ctx.units && ifcType !== 'IFCQUANTITYLENGTH') return null;
   return unitReference(ctx, name, effective, {
-    ...use, measure: quantityMeasure(ifcType, ctx.dataStore.schemaVersion), countOnly: ifcType === 'IFCQUANTITYCOUNT',
+    ...use, measure: quantityMeasure(ifcType, ctx.dataStore.schemaVersion), countOnly: ifcType === 'IFCQUANTITYCOUNT', namedOnly: true,
   });
 }
 

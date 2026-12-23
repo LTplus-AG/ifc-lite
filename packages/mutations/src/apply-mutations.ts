@@ -11,17 +11,17 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
-import { recordedSetOverlay, replaySetOverlay } from './set-overlay-replay.js';
+import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation, SetOverlaySnapshot } from './types.js';
+import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
  * dispatches into. Declared structurally (rather than importing the class)
  * so this module has no circular dependency on `mutable-property-view.ts`.
  */
-export interface MutationApplyTarget {
+export interface MutationApplyTarget extends SetReplayTarget {
   setProperty(
     entityId: number,
     psetName: string,
@@ -46,7 +46,6 @@ export interface MutationApplyTarget {
     skipHistory?: boolean,
   ): unknown;
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
-  getForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
   createQuantitySet(
     entityId: number,
     qsetName: string,
@@ -66,7 +65,6 @@ export interface MutationApplyTarget {
     properties: PropertyRow[],
     besidePredefined?: boolean,
   ): unknown;
-  restoreSetOverlay?(snapshot: SetOverlaySnapshot): void;
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
   renameProperty?(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): unknown;
@@ -146,7 +144,6 @@ export function applyMutationsBatch(
   }
 
   const skipped = new SkippedRenames();
-  const restore = target.restoreSetOverlay && ((snapshot: SetOverlaySnapshot) => target.restoreSetOverlay!(snapshot));
 
   // Pass 2: apply mutations against the now-complete skip set.
   for (const mutation of target.renameProperty ? replayOrder(mutations) : mutations) {
@@ -217,8 +214,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
-          replaySetOverlay(restore, recordedSetOverlay(mutation, 'property'),
-            target.deletePropertySet(mutation.entityId, mutation.psetName));
+          const { entityId, psetName } = mutation;
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'property'), () => target.deletePropertySet(entityId, psetName));
         }
         break;
 
@@ -274,11 +271,9 @@ export function applyMutationsBatch(
           // the "unhandled mutation type" warning either — so a freshly
           // created quantity set silently vanished on
           // exportMutations()/importMutations() round trip.
-          replaySetOverlay(restore, recordedSetOverlay(mutation, 'quantity'), target.createQuantitySet(
-            mutation.entityId,
-            mutation.psetName,
-            quantityRows(mutation.newValue, mutation.psetName),
-          ));
+          const { entityId, psetName, newValue } = mutation;
+          replaySetOverlay(target, mutation, recordedSetOverlay(mutation, 'quantity'),
+            () => target.createQuantitySet(entityId, psetName, quantityRows(newValue, psetName)));
         }
         break;
 
@@ -326,16 +321,10 @@ export function applyMutationsBatch(
           // where newValue = properties: Array<{ name; value; type?; unit? }>).
           // A record that left no created set only edited the ordinary set of
           // this name, which may stand beside a predefined one (#14584).
-          const recorded = restore ? recordedSetOverlay(mutation, 'property') : null;
-          const editsOnly = recorded !== null && recorded.after.created === null;
-          const listed = !editsOnly || !target.getForEntity
-            || target.getForEntity(mutation.entityId).some(set => set.name === mutation.psetName);
-          replaySetOverlay(restore, recorded, target.createPropertySet(
-            mutation.entityId,
-            mutation.psetName,
-            propertyRows(mutation.newValue, mutation.psetName),
-            editsOnly,
-          ), listed);
+          const { entityId, psetName, newValue } = mutation;
+          const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
+          replaySetOverlay(target, mutation, recorded,
+            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
         }
         break;
 

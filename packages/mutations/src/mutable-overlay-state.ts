@@ -11,7 +11,7 @@ import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import type { EntityNeighbours } from './entity-order.js';
-import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
+import { setPropertyMutations, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
@@ -157,7 +157,7 @@ export class MutableOverlayState {
 
   /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
-    return this.quantityMutations.get(quantityKey(entityId, qsetName, quantityName));
+    return targetedMutation(this.quantityMutations, this.quantityTargets, quantityKey(entityId, qsetName, quantityName), qsetName);
   }
 
   /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */

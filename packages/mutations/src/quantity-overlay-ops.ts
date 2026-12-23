@@ -23,6 +23,7 @@ export interface QuantityOverlayContext {
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
   quantityMutations: Map<string, QuantityMutation>;
+  quantityTargets: ReadonlyMap<string, readonly [string, string]>;
   quantityKeysByEntity: Map<number, Set<string>>;
   deletedQsets: Set<string>;
   newQsets: Map<number, Map<string, QuantitySet>>;
@@ -79,6 +80,7 @@ export function readQuantitiesForEntity(
         value: mutation.value ?? 0,
         unit: mutation.unit ?? undefined,
       }),
+      ctx.quantityTargets,
     );
 
     if (mutatedQuantities.length > 0 || includeEmptyInstances) {

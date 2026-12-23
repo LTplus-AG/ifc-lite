@@ -79,3 +79,57 @@ describe('numeric property values keep their declared measure type', () => {
     expect(lines).toContain("'Text',$,IFCLABEL('abc'),$)");
   });
 });
+
+describe('text under a declared numeric type (#14651)', () => {
+  const line = (NominalValue: string | number, Type: string): string =>
+    propertyLines([{ Name: 'P', NominalValue, Type: Type as 'IfcReal' }]);
+
+  it.each([
+    ['12.5', 'IfcReal', 'IFCREAL(12.5)'],
+    [' -2.5e1 ', 'IfcLengthMeasure', 'IFCLENGTHMEASURE(-25.)'],
+    ['0', 'IfcReal', 'IFCREAL(0.)'],
+    ['5', 'IfcPositiveLengthMeasure', 'IFCPOSITIVELENGTHMEASURE(5.)'],
+    ['12', 'IfcInteger', 'IFCINTEGER(12)'],
+    ['12', 'IfcCountMeasure', 'IFCCOUNTMEASURE(12)'],
+    ['12.5', 'IfcCountMeasure', 'IFCCOUNTMEASURE(12.5)'],
+    ['3', 'IfcPositiveInteger', 'IFCPOSITIVEINTEGER(3)'],
+  ])('writes %j under %s as %s', (value, type, expected) => {
+    expect(line(value, type)).toContain(`'P',$,${expected},$)`);
+  });
+
+  it('writes the same line as the number itself', () => {
+    for (const type of ['IfcReal', 'IfcInteger', 'IfcCountMeasure', 'IfcMassMeasure']) {
+      const value = (text: string | number) => line(text, type).split('=')[1];
+      expect(value('12.5')).toBe(value(12.5));
+    }
+  });
+
+  it.each(['1234567890123456789', '-1234567890123456789'])('keeps every digit of %s', (digits) => {
+    expect(line(digits, 'IfcInteger')).toContain(`IFCINTEGER(${digits})`);
+    expect(line(digits, 'IfcCountMeasure')).toContain(`IFCCOUNTMEASURE(${digits})`);
+  });
+
+  it.each(['', '   '])('writes blank text %j as no value', (blank) => {
+    for (const type of ['IfcReal', 'IfcInteger', 'IfcLengthMeasure', 'IfcCountMeasure']) {
+      expect(line(blank, type)).toContain("'P',$,$,$)");
+    }
+  });
+
+  it.each(['abc', '12,5', '12 m', '0x10', 'NaN', 'Infinity', '1e999', '.'])('refuses %j and names the property and its type', (text) => {
+    expect(() => line(text, 'IfcReal')).toThrow(`Property 'P': ${JSON.stringify(text)} is not a number, so it cannot be written as IfcReal`);
+    expect(() => line(text, 'IfcInteger')).toThrow(/IfcInteger/);
+  });
+
+  it('refuses a number that has no INTEGER literal', () => {
+    expect(() => line('1e21', 'IfcInteger')).toThrow(/STEP INTEGER/);
+    expect(() => line(Number.NaN, 'IfcInteger')).toThrow(/STEP INTEGER/);
+  });
+
+  it('leaves text under a text type alone, numeric or not', () => {
+    // IfcDescriptiveMeasure is a measure by name and a STRING by definition.
+    for (const type of ['IfcLabel', 'IfcText', 'IfcIdentifier', 'IfcDescriptiveMeasure']) {
+      expect(line('12.5', type)).toContain(`${type.toUpperCase()}('12.5')`);
+      expect(line('', type)).toContain(`${type.toUpperCase()}('')`);
+    }
+  });
+});

@@ -8,7 +8,6 @@
 //! segment is refused, and where the edge sampler's segment cap or its probes
 //! leave a bend out, [`Path::follow`] adds the points that are missing.
 
-use super::bspline::power_of_two_under;
 use super::bspline_budget::{curve_visits, note_curve_capped};
 use super::curve_breaks::chord_distance;
 use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve, ChordFit};
@@ -48,16 +47,16 @@ pub(crate) fn sample_bspline_profile_curve(
     let mut points = sample_whole(&parsed, quality, &fit, &mut params);
     // A closed curve that no sample leaves is one point, but its whole domain
     // still lies between that point and itself.
-    let closed = points.len() == 1;
-    if closed {
+    if points.len() == 1 {
         let (first, last) = parsed.domain();
         params = vec![first, last];
         points.push(points[0]);
     }
     let mut path = Path { id: curve.id, tolerance: fit.tolerance, spend: &spend, points: Vec::new() };
     path.follow(&parsed, &params, &points)?;
-    // That point and itself alone are no segment.
-    if path.points.len() < 2 + usize::from(closed) { Err(refused(curve.id)) } else { Ok(path.points) }
+    // Two ends no further apart than f64 rounds there are one point.
+    let on_one_point = |start: &Point3<f64>, end: &Point3<f64>| (end - start).norm() <= 4.0 * f64::EPSILON * start.coords.amax();
+    if matches!(&path.points[..], [start, end] if on_one_point(start, end)) { Err(refused(curve.id)) } else { Ok(path.points) }
 }
 
 fn refused(id: u32) -> Error {
@@ -179,6 +178,13 @@ fn piece(curve: &BSplineCurve, span: usize, from: f64, to: f64) -> Piece {
         power_of_two_under(weights[span - curve.degree..=span].iter().fold(0.0, |most: f64, &weight| most.max(weight)))
     });
     (0..=curve.degree).map(|ends| blossom(curve, span, scale, |level| if level <= ends { to } else { from })).collect()
+}
+
+/// The power of two that brings a finite `value >= 0` next to 1, as far as f64
+/// has one. Multiplying by it changes no other bit.
+fn power_of_two_under(value: f64) -> f64 {
+    // Biased exponents, as f64 stores them: 1023 is 2^0, 1 and 2046 the ends.
+    f64::from_bits(2046u64.saturating_sub(value.to_bits() >> 52).max(1) << 52)
 }
 
 /// The curve's polar form over knot span `span` (Piegl & Tiller, A1.7's

@@ -177,8 +177,16 @@ fn a_heavy_control_point_counts_at_a_tiny_basis_value_14733() {
     }
 }
 
-/// Ordinary weights are scaled by a power of two and then divided out, which
-/// changes no bit of the plain sum.
+/// Coordinates near the end of the f64 range: a scale on ordinary weights
+/// overflowed their sum.
+#[test]
+fn huge_coordinates_with_ordinary_weights_do_not_overflow() {
+    let row = [Point3::new(1e308, 0.0, 0.0), Point3::new(1.2e308, 0.0, 0.0)];
+    let point = evaluate_bspline_curve(0.5, 1, &row, Some(&[1.0, 1.0]), &[0.0, 0.0, 1.0, 1.0]);
+    assert!((point.x / 1.1e308 - 1.0).abs() < 1e-12, "{point:?}");
+}
+
+/// Ordinary weights give every bit of the plain sum.
 #[test]
 fn ordinary_weights_keep_every_bit_of_the_plain_sum_14225() {
     let row = [Point3::new(0.1, 0.7, 0.3), Point3::new(1.3, 2.1, -0.4), Point3::new(2.9, -0.2, 0.9)];

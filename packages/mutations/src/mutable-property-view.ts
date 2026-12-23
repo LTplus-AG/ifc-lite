@@ -67,9 +67,9 @@ export class MutablePropertyView extends MutableOverlayState {
       },
       matches: snapshot => this.matchesOverlayState(snapshot),
       publish: (snapshot, changedIds) => this.restoreOverlayState(snapshot, undefined, changedIds),
-      draft: snapshot => {
+      draft: (snapshot, minNextExpressId = 1) => {
         const draft = this.detachedReadView(snapshot);
-        draft.configureExpressIdAllocator(() => this.expressIdFloor());
+        draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()));
         registerOverlayOrigin(draft, this);
         return draft;
       },

@@ -18,7 +18,7 @@ import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometr
 import { federationFrameInfo, ifcToViewerAxes } from '@ifc-lite/geometry/world-frame';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
 import { convergeFederationRtcFrame } from './federationRtcRebase.js';
-import { noteInstancedShardModel } from '../../store/instancedShardModels.js';
+import { noteInstancedShardModel, noteInstancedShardsWithdrawn } from '../../store/instancedShardModels.js';
 
 /** Non-round, asymmetric-sign anchor: a round or zero one proves nothing. */
 const ANCHOR = { x: 1234567.891, y: -987654.321, z: 42.75 };
@@ -295,6 +295,18 @@ describe('convergeFederationRtcFrame - GPU-instanced models', () => {
     assert.strictEqual(liveModel('S').geometryResult!.coordinateInfo.wasmRtcOffset, undefined);
     assert.deepStrictEqual(liveModel('S').geometryResult!.meshes[0].origin, [2, 1, -3]);
     assert.ok(warnings.some((line) => line.includes('S use GPU-instanced')), JSON.stringify(warnings));
+  });
+
+  it('moves a model whose stored scene had instances and was withdrawn: the file drew flat meshes only', () => {
+    noteInstancedShardModel('R');
+    noteInstancedShardsWithdrawn('R');
+    seed([{ ...rawModel(1), id: 'R' }, anchoredModel(2)]);
+    assert.deepStrictEqual(captureWarnings(() => convergeFederationRtcFrame()), []);
+    assert.ok(liveModel('R').geometryResult!.coordinateInfo.wasmRtcOffset, 'it joins the frame of the far-away model');
+    noteInstancedShardModel('R');
+    seed([{ ...rawModel(1), id: 'R' }, anchoredModel(2)]);
+    captureWarnings(() => convergeFederationRtcFrame());
+    assert.strictEqual(liveModel('R').geometryResult!.coordinateInfo.wasmRtcOffset, undefined, 'instances from the file itself count again');
   });
 
   it('leaves a refused model pre-alignment snapshot in the frame its live geometry is still in', () => {

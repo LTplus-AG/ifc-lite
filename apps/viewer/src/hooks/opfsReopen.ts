@@ -297,7 +297,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       sections = await decodeMetadata();
     }
     let lost = adoptionLost();
-    if (lost) { await cleanupOnMiss(false); return lost; }
+    if (lost) { await cleanupOnMiss(lost === 'miss' && !sections); return lost; } // a corrupt copy goes either way
     if (!sections || (drawFirst && needsWorldView(sections))) {
       await cleanupOnMiss(true); // corrupt, or an entry that wrongly says it has no World View: kept, it would draw and withdraw on every open
       return 'miss';

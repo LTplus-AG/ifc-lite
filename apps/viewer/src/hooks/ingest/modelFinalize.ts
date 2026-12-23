@@ -64,7 +64,7 @@ export type FinalizeModel = (
   // Explicit shard/IFGP arguments keep non-WASM finalizes independent of the streaming locals.
   instancedShards?: ArrayBuffer[],
   gpuParametricBlobs?: ArrayBuffer[],
-) => Promise<void>;
+) => Promise<void | 'refused'>; // 'refused': `publishIf` said no, so the load goes on without ids or ends without them
 
 /**
  * What `loadFile` hands a format branch it has moved out of `useIfcLoader.ts`:
@@ -256,7 +256,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
     }
 
     // PRIMARY. From here to the publication nothing waits, so one answer covers both.
-    if (patch?.publishIf && !patch.publishIf()) return;
+    if (patch?.publishIf && !patch.publishIf()) return 'refused';
     // Registration needs only `geometryResult`, not `dataStore` (a primary GLB keeps `dataStore: null`).
     let idOffset = 0;
     let maxExpressId = 0;

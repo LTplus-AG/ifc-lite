@@ -49,11 +49,12 @@ export interface OpfsFastReopenHookParams {
       loadPath: 'cache';
       tessellationTier?: TessellationQuality;
       skipSmallCuts?: boolean;
+      publishIf?: () => boolean;
       publishWith?: (publish: () => void) => void;
       maxExpressId?: number;
     },
     instancedShards?: ArrayBuffer[],
-  ) => Promise<void>;
+  ) => Promise<void | 'refused'>;
   settleLoadUi: (progress?: { phase: string; percent: number } | null) => void;
   revalidateServedCacheHit: (params: ServedCacheHit) => Promise<void>;
   watchLoadSupersession: (kind: 'any') => { signal: AbortSignal; stop(): void };

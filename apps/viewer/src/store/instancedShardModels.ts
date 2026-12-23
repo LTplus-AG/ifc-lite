@@ -12,8 +12,8 @@
  * a model's flat meshes without its instances (the federation RTC convergence,
  * #4897) asks here. The revision also lets spatial indexing detect shard
  * delivery that occurred while its React effect was remounting (#5275).
- * Model ids are never reused, so entries are never removed, except those of
- * withdrawn scenes: only the load that withdrew one asks for them.
+ * Model ids are never reused, so entries are never removed, except when a
+ * stored scene is withdrawn: what it drew is off the scene again.
  */
 
 const models = new Set<string>();
@@ -28,15 +28,18 @@ export function noteInstancedShardModel(modelId: string): void {
 }
 
 /** Everything noted for the model so far is off the scene again: the stored scene that drew it was withdrawn. */
-export function noteInstancedShardsWithdrawn(modelId: string): void { withdrawn.set(modelId, instancedShardRevision(modelId)); }
+export function noteInstancedShardsWithdrawn(modelId: string): void {
+  models.delete(modelId); // the file may draw flat meshes only: those can still be moved onto a second model's frame
+  withdrawn.set(modelId, instancedShardRevision(modelId));
+}
 
 /** Whether the model handed over shards after `revision`, other than those of a stored scene that was withdrawn. */
 export function instancedShardsSince(modelId: string, revision: number): boolean {
   return instancedShardRevision(modelId) > Math.max(revision, withdrawn.get(modelId) ?? 0);
 }
 
-/** Every model that has handed shards to the renderer so far. */
-export function instancedShardModelIds(): string[] { return [...models]; }
+/** Every model that has handed shards to the renderer so far, a withdrawn scene's included. */
+export function instancedShardModelIds(): string[] { return [...revisions.keys()]; }
 
 export function hasInstancedShards(modelId: string): boolean {
   return models.has(modelId);

@@ -60,7 +60,8 @@ export async function waitForPrimaryIds(signal: AbortSignal): Promise<boolean> {
 export function finalizeInIdOrder(finalize: FinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
   return async (...args) => {
     if (!primary && !await waitForPrimaryIds(signal)) return;
-    await finalize(...args);
-    primary?.releaseIds(); // not after a throw: that load may still go on, or its end releases them
+    const outcome = await finalize(...args);
+    if (outcome !== 'refused') primary?.releaseIds(); // nor after a throw: that load may still go on, or its end releases them
+    return outcome;
   };
 }

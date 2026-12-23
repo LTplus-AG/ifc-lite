@@ -15,6 +15,7 @@ import { afterEach, beforeEach, it, mock, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { IfcCreator } from '@ifc-lite/create';
+import { IfcParser } from '@ifc-lite/parser';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 const harness = await import('@/test/blank-ifc-loader-harness.js');
 const { resolveEntityRef, useViewerStore } = await import('@/store');
@@ -69,9 +70,10 @@ type Moment = 'before the data is read' | 'while the model is finished';
 
 /**
  * Opens the stored copy of `file` and runs `meanwhile` after its first frame: while the data is still being
- * read, or when it is read and the finalizer has been handed the model. Resolves with the reopen's outcome.
+ * read, or while the finalizer that got the model waits. `given` runs as the reopen
+ * answers, before the loader goes on. Resolves with that outcome.
  */
-async function reopen(t: TestContext, file: File, moment: Moment, meanwhile: () => void | Promise<void>): Promise<string> {
+async function reopen(t: TestContext, file: File, moment: Moment, meanwhile: () => void | Promise<void>, given = () => {}): Promise<string> {
   await storeOnDisk(file, { worldView: false, shards: [buildShardBytes(STORED_ONLY)], maxExpressId: STORED_ONLY });
   let release!: () => void;
   disk.metadata = new Promise<void>((done) => { release = done; });
@@ -82,12 +84,13 @@ async function reopen(t: TestContext, file: File, moment: Moment, meanwhile: () 
   t.after(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
   let outcome = 'none';
   registerOpfsFastReopen(async (params) => {
-    const { finalizeModel } = params;
-    outcome = await tryOpfsFastReopen({ ...params, finalizeModel: async (...args) => {
-      if (moment === 'while the model is finished') await meanwhile();
-      return finalizeModel(...args);
-    } });
+    const { trace } = params, { span } = trace;
+    const inside = (fn: () => unknown) => async () => { await meanwhile(); return fn(); }; // the finalizer's own wait
+    if (moment === 'while the model is finished') trace.span = ((name: string, fn: () => unknown, attrs?: never) =>
+      span.call(trace, name, name === 'finalize.identityWait' ? inside(fn) : fn, attrs)) as typeof span;
+    outcome = await tryOpfsFastReopen(params);
     Reflect.deleteProperty(globalThis, 'Worker'); // the engine must not find the disk's
+    given();
     return outcome;
   });
   await act(async () => {
@@ -104,7 +107,11 @@ function assertReadFromFile(modelId: string, walls: number[]): void {
   const model = state().models.get(modelId);
   assert.notEqual(model?.loadState, 'error');
   assert.equal(model?.loadPath, 'wasm', 'the engine read the file');
-  const picked = (model?.geometryResult?.meshes ?? []).map((mesh) => resolveEntityRef(mesh.expressId));
+  assertClicksLeadTo(modelId, walls);
+}
+
+function assertClicksLeadTo(modelId: string, walls: number[]): void {
+  const picked = (state().models.get(modelId)?.geometryResult?.meshes ?? []).map((mesh) => resolveEntityRef(mesh.expressId));
   assert.deepEqual([...new Set(picked.map((ref) => ref.modelId))], [modelId]);
   assert.deepEqual([...new Set(picked.map((ref) => ref.expressId))].sort((a, b) => a - b), walls, 'everything is drawn again and can be clicked');
 }
@@ -124,9 +131,9 @@ for (const moment of ['before the data is read', 'while the model is finished'] 
     assert.equal(state().loading, false);
   });
 
-  it(`a viewer that is cleared ${moment} stays empty`, options, async (t) => {
+  for (const how of ['reset and cleared', 'only cleared'] as const) it(`a viewer that is ${how} ${moment} stays empty`, options, async (t) => {
     const first = ifc('first', 3), later = ifc('later', 2);
-    const outcome = await reopen(t, first.file, moment, () => { state().resetViewerState(); state().clearAllModels(); });
+    const outcome = await reopen(t, first.file, moment, () => { if (how === 'reset and cleared') state().resetViewerState(); state().clearAllModels(); });
     assert.equal(outcome, 'stale');
     assert.deepEqual([[...state().models.keys()], ranges, federationRegistry.getModelIds()], [[], [], []], 'no row and no ids for a model that is gone');
     assert.deepEqual([state().geometryResult, state().ifcDataStore, state().loading, state().error], [null, null, false, null]);
@@ -135,6 +142,34 @@ for (const moment of ['before the data is read', 'while the model is finished'] 
     await act(async () => { await harness.hook!.loadFile(later.file, { kind: 'federated', modelId: 'later' }); });
     assert.equal(state().models.get('later')?.idOffset, 0, 'the next model is the first one');
     assertReadFromFile('later', later.walls);
+  });
+
+  for (const readable of [true, false]) it(`an add that is ready first waits for the ids of a scene lost ${moment}, whose file ${readable ? 'is then read' : 'cannot be read either'}`, options, async (t) => {
+    const first = ifc('first', 3), added = ifc('added', 2);
+    let adding: Promise<void> | undefined, addParsed = false, readAgain = 0;
+    const parse = IfcParser.prototype.parseColumnar;
+    mock.method(IfcParser.prototype, 'parseColumnar', async function (this: IfcParser, ...args: Parameters<typeof parse>) {
+      const bytes = args[0] instanceof Uint8Array ? args[0] : new Uint8Array(args[0] as ArrayBuffer);
+      if (adding && new TextDecoder().decode(bytes.slice()).includes("'first'")) {
+        readAgain++;
+        await waitFor(() => addParsed, 'the added file is read', 4000);
+        await new Promise((done) => setTimeout(done, 100)); // long enough for the add to finish if nothing holds it back
+        assert.deepEqual(ranges, [], 'the add waits for the ids of the model drawn first');
+        if (!readable) throw new Error('the data model could not be read');
+        return parse.apply(this, args);
+      }
+      const store = await parse.apply(this, args);
+      addParsed = true;
+      return store;
+    });
+    const outcome = await reopen(t, first.file, moment, () => {
+      setGlobalRendererRef({ current: storedSceneRenderer([]).renderer });
+    }, () => { adding = harness.secondHook!.loadFile(added.file, { kind: 'federated', modelId: 'added' }); });
+    await act(async () => { await adding; });
+    assert.deepEqual([outcome, readAgain, ranges], ['miss', 1, ['first', 'added']]);
+    assert.equal(state().models.get('first')?.loadState, readable ? 'complete' : 'error');
+    assertClicksLeadTo('first', first.walls);
+    assertClicksLeadTo('added', added.walls);
   });
 
   it(`another file that is opened ${moment} is the only one left`, options, async (t) => {
@@ -153,6 +188,16 @@ for (const moment of ['before the data is read', 'while the model is finished'] 
     assert.deepEqual(disk.purged, []);
   });
 }
+
+it('a stored copy that turns out damaged is deleted, though its renderer is lost as well', options, async (t) => {
+  const first = ifc('first', 3);
+  const outcome = await reopen(t, first.file, 'before the data is read', () => {
+    disk.files.set('meta.bin', disk.files.get('meta.bin')!.slice(0, 40));
+    setGlobalRendererRef({ current: storedSceneRenderer([]).renderer });
+  });
+  assert.deepEqual([outcome, disk.purged.length], ['miss', 1]);
+  assertReadFromFile('first', first.walls);
+});
 
 /** What the export commands and dialogs switch on: a data store or a geometry result, of the model or of the viewer. */
 const exported = () => [state().ifcDataStore, state().geometryResult, state().models.get('first')?.ifcDataStore, state().models.get('first')?.geometryResult];

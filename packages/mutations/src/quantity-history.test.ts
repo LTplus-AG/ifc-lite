@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { replayQuantityMutation } from './quantity-replay.js';
@@ -66,4 +66,38 @@ it('#6232 forward replay remains compatible with a write-only quantity target', 
   delete mutation.quantityType;
   replayQuantityMutation(writeOnly, mutation);
   expect(target.getQuantitiesForEntity(7)[0].quantities[0].type).toBe(QuantityType.Count);
+});
+
+describe('undo of a quantity that was not there before (#14666)', () => {
+  const read = (view: MutablePropertyView) => view.getQuantitiesForEntity(7).map(set => [set.name, set.quantities.map(q => [q.name, q.value])]);
+
+  it.each([
+    ['of the file, after its deletion', 'Qto_Source', 'Length', (view: MutablePropertyView) => { view.deleteQuantity(7, 'Qto_Source', 'Length'); }],
+    ['of an added set, after its deletion', 'Qto_New', 'A', (view: MutablePropertyView) => {
+      view.createQuantitySet(7, 'Qto_New', ['A', 'B'].map(name => ({ name, value: 1, quantityType: QuantityType.Length })));
+      view.deleteQuantity(7, 'Qto_New', 'A');
+    }],
+    ['added to a set of the file', 'Qto_Source', 'More', () => {}],
+    ['in a new set', 'Qto_New', 'A', () => {}],
+  ])('removes it again: %s', (_case, set, name, prepare) => {
+    const view = sourceView();
+    prepare(view);
+    const before = read(view), rows = view.getQuantityMutation(7, set, name);
+    const edit = view.setQuantity(7, set, name, 5, QuantityType.Length);
+    const after = read(view);
+    expect(edit).toMatchObject({ type: 'CREATE_QUANTITY', oldValue: null });
+    replayQuantityMutation(view, edit, 'undo', true);
+    expect(read(view)).toEqual(before);
+    expect(view.getQuantityMutation(7, set, name)).toEqual(rows);
+    replayQuantityMutation(view, edit, 'redo', true);
+    expect(read(view)).toEqual(after);
+  });
+
+  it('undoes the record of an earlier version, which called it an update', () => {
+    const view = sourceView();
+    view.deleteQuantity(7, 'Qto_Source', 'Length');
+    const before = read(view), edit = view.setQuantity(7, 'Qto_Source', 'Length', 5, QuantityType.Length);
+    replayQuantityMutation(view, { ...edit, type: 'UPDATE_QUANTITY' }, 'undo', true);
+    expect(read(view)).toEqual(before);
+  });
 });

@@ -25,6 +25,9 @@ export function quantityHistoryBefore(
   // quantity reported `oldValue: null` (UPDATE_QUANTITY with nothing to
   // restore), which is exactly the null the viewer's undo handler treats
   // as "nothing to revert to" — undo silently did nothing (#2297 shape).
+  // A quantity deleted in this session is not there: writing it again creates it,
+  // and undo deletes it again (#14666).
+  const deleted = existingMutation?.operation === 'DELETE';
   const quantity = authoredQuantity ?? findQuantityInBaseSets(baseQsets, qsetName, quantName);
   const namedUnit = existingMutation?.unitRemoved ? undefined : existingMutation?.unit ?? quantity?.unit;
   const oldQuantityType = existingMutation?.quantityType ?? quantity?.type;
@@ -33,7 +36,7 @@ export function quantityHistoryBefore(
   const inherited = inheritedFileUnit(own, oldQuantityType, namedUnit, existingMutation?.unitRemoved);
   return {
     oldValue: existingMutation ? existingMutation.value ?? null : quantity?.value ?? null,
-    isUpdate: existingMutation !== undefined || quantity !== undefined,
+    isUpdate: !deleted && (existingMutation !== undefined || quantity !== undefined),
     oldQuantityType,
     oldUnit: namedUnit ?? inherited?.symbol ?? null,
     ...(inherited ? { oldUnitFromFile: inherited.fromFile } : {}),

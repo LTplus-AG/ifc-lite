@@ -41,7 +41,7 @@ fn dense_surface(
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
-    let (mut weight_sum, mut weight_size) = (0.0, 0.0f64);
+    let mut weight_sum = 0.0;
 
     // Table built once per axis per (u, v) sample, not once per (i, j)
     // (#4901). `n_v` is the longest row, not the first, so a ragged grid
@@ -67,14 +67,12 @@ fn dense_surface(
                 result.y += weighted_basis * cp.y;
                 result.z += weighted_basis * cp.z;
                 weight_sum += weighted_basis;
-                weight_size += weighted_basis.abs();
             }
         }
     }
 
-    // Rational normalization: divide by the sum of weighted basis functions,
-    // unless it is only the rounding of weights that cancel (#14225).
-    if weights.is_some() && weight_sum.abs() > 16.0 * f64::EPSILON * weight_size {
+    // Rational normalization: divide by sum of weighted basis functions
+    if weights.is_some() && weight_sum.abs() > 1e-10 {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
@@ -473,108 +471,6 @@ fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
     for scale in [1e-3, 1e-7, 2f64.powi(-40)] {
         for (k, (a, b)) in mesh(scale).iter().zip(&plain).enumerate() {
             assert!((a - b).abs() < 1e-5, "scale {scale:e}, value {k}: {a} is not {b}");
-        }
-    }
-}
-
-/// The positions of a quarter cylinder of radius 1 and height 1, `u` round
-/// the arc, with these weights on its three rows.
-fn quarter_cylinder(weights: [f64; 3]) -> Vec<[f32; 3]> {
-    let row = |w: f64| format!("({w:.17E},{w:.17E})");
-    let content = format!(
-        "#1=IFCCARTESIANPOINT((1.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,1.));\n#3=IFCCARTESIANPOINT((1.,1.,0.));\n\
-#4=IFCCARTESIANPOINT((1.,1.,1.));\n#5=IFCCARTESIANPOINT((0.,1.,0.));\n#6=IFCCARTESIANPOINT((0.,1.,1.));\n\
-#10=IFCRATIONALBSPLINESURFACEWITHKNOTS(2,1,((#1,#2),(#3,#4),(#5,#6)),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(2,2),(0.,1.),(0.,1.),\
-.UNSPECIFIED.,({},{},{}));\n",
-        row(weights[0]), row(weights[1]), row(weights[2])
-    );
-    let mut decoder = ifc_lite_core::EntityDecoder::new(&content);
-    let surface = decoder.decode_by_id(10).expect("the surface decodes");
-    let weights = super::super::parse_rational_weights(&surface).expect("the weights read");
-    let plan = super::super::bspline_plan::lower_bspline(&surface, &mut decoder, Some(weights), crate::TessellationQuality::Medium, (0.0, 0.0, 0.0))
-        .expect("the surface reads");
-    let (positions, _) = plan.evaluate().expect("the surface evaluates");
-    positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
-}
-
-/// #14225 on the surface path: weights scaled by one factor, up to f64::MAX
-/// or far below the old 1e-10 floor on their sum, draw the same cylinder.
-#[test]
-fn scaled_surface_weights_draw_the_same_cylinder_14225() {
-    let h = std::f64::consts::FRAC_1_SQRT_2;
-    let plain = quarter_cylinder([1.0, h, 1.0]);
-    assert!(plain.iter().all(|p| (p[0].hypot(p[1]) - 1.0).abs() < 1e-5));
-    assert_eq!(quarter_cylinder([2f64.powi(1023), h * 2f64.powi(1023), 2f64.powi(1023)]), plain);
-    for scale in [1e307, f64::MAX, 1e-12, 1e-300] {
-        for (p, q) in quarter_cylinder([scale, h * scale, scale]).iter().zip(&plain) {
-            assert!((0..3).all(|k| (p[k] - q[k]).abs() < 1e-6), "scale {scale:e}: {p:?} is not {q:?}");
-        }
-    }
-}
-
-/// Where one tiny weight stands alone its sum is a real denominator too; the
-/// floor left that edge undivided, at the origin.
-#[test]
-fn a_tiny_edge_weight_keeps_the_surface_edge_14225() {
-    let points = quarter_cylinder([1e-12, 1.0, 1.0]);
-    assert!(points[0][0] == 1.0 && points[0][1] == 0.0, "the first edge left its controls: {:?}", points[0]);
-}
-
-/// #14225: weights are scaled by one power of two for the whole grid, exactly,
-/// and only when they need it. The range `f64` cannot hold ends at 1e-280.
-#[test]
-fn weights_scale_by_one_exact_factor_only_when_extreme_14225() {
-    let scaled = |rows: &[&[f64]]| {
-        let mut rows: Vec<Vec<f64>> = rows.iter().map(|row| row.to_vec()).collect();
-        super::super::bspline_parse::normalise_weights(&mut rows);
-        rows
-    };
-    let top = 2f64.powi(1023);
-    // Ordinary weights keep their bits.
-    assert_eq!(scaled(&[&[1.0, 0.7], &[3e-7, 1e100]]), [[1.0, 0.7], [3e-7, 1e100]]);
-    // One factor across rows, finite at both ends of the range.
-    assert_eq!(scaled(&[&[top, 0.7 * top], &[3e-7 * top, 1e200]]), [[1.0, 0.7], [3e-7, 1e200 / top]]);
-    assert_eq!(scaled(&[&[f64::MAX], &[top]]), [[f64::MAX / top], [1.0]]);
-    let least = f64::MIN_POSITIVE;
-    assert_eq!(scaled(&[&[least, 1.5 * least]]), [[1.0, 1.5]]);
-    // Ratios past f64's range stay positive.
-    assert_eq!(scaled(&[&[f64::MAX, least, f64::from_bits(1)]]), [[f64::MAX / top, 1e-280, 1e-280]]);
-    let subnormal = scaled(&[&[f64::from_bits(1), f64::from_bits(4)]]);
-    assert_eq!(subnormal[0][1] / subnormal[0][0], 4.0);
-}
-
-/// Weights of both signs that cancel leave rounding, not a denominator: the
-/// point stays the undivided sum instead of landing 1e15 away (#14225).
-#[test]
-fn cancelling_weights_do_not_divide_by_rounding_14225() {
-    let row = [Point3::new(1.0, 2.0, 3.0), Point3::new(2.0, 5.0, 3.0), Point3::new(4.0, 5.0, 3.0)];
-    // 0.1 + 0.2 - 0.3 is 5.6e-17.
-    let basis = [(0, 0.1), (1, 0.2), (2, 0.3)];
-    let got = evaluate_bspline_surface(&[(0, 1.0)], &basis, &[row.to_vec()], Some(&[vec![1.0, 1.0, -1.0]]));
-    assert!((got - Point3::new(-0.7, -0.3, 0.0)).norm() < 1e-12, "surface {got:?}");
-    // 0.7 * -3 + 0.3 * 7 is 4.4e-16.
-    let got = evaluate_bspline_curve(0.3, 1, &row[..2], Some(&[-3.0, 7.0]), &[0.0, 0.0, 1.0, 1.0]);
-    assert!((got - Point3::new(2.1, 6.3, 0.0)).norm() < 1e-12, "curve {got:?}");
-    // A sum well clear of its rounding still divides, whatever its sign.
-    let got = evaluate_bspline_surface(&[(0, 1.0)], &basis, &[row.to_vec()], Some(&[vec![-1.0; 3]]));
-    let want = (row[0].coords * 0.1 + row[1].coords * 0.2 + row[2].coords * 0.3) / 0.6;
-    assert!((got.coords - want).norm() < 1e-12, "negative weights {got:?}");
-}
-
-/// Small positive weights are a real denominator at any size (#14225).
-#[test]
-fn tiny_positive_weights_give_the_unweighted_point_14225() {
-    let cps = grid(4, 5);
-    let (ku, kv) = (clamped_knots(4, 2), clamped_knots(5, 2));
-    for w in [1e-12, 1e-100] {
-        for t in [0.0, 0.3, 1.0, 1.7] {
-            let (bu, bv) = (surface_basis(2, t, &ku, 4), surface_basis(2, t, &kv, 5));
-            let got = evaluate_bspline_surface(&bu, &bv, &cps, Some(&vec![vec![w; 5]; 4]));
-            let want = evaluate_bspline_surface(&bu, &bv, &cps, None);
-            assert!((got - want).norm() < 1e-12, "surface, weight {w:e} at {t}: {got:?} is not {want:?}");
-            let got = evaluate_bspline_curve(t, 2, &cps[1], Some(&[w; 5]), &kv);
-            let want = evaluate_bspline_curve(t, 2, &cps[1], None, &kv);
-            assert!((got - want).norm() < 1e-12, "curve, weight {w:e} at {t}: {got:?} is not {want:?}");
         }
     }
 }

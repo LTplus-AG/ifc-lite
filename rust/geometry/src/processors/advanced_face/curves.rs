@@ -8,10 +8,11 @@
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
+use std::cell::Cell;
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
-use super::bspline_parse::{expand_knots, normalise_weights, numbers, point_row, weight_row};
+use super::bspline_parse::{expand_knots, numbers, point_row};
 use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
 use super::curve_refine::refine_span;
 
@@ -66,13 +67,16 @@ pub(super) fn parse_curve_knots(curve: &DecodedEntity) -> Result<Option<(Vec<i64
 fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<Vec<f64>, Refused> {
     let weights = curve
         .list_at(slot::IfcRationalBSplineCurveWithKnots::WEIGHTS_DATA)
-        .filter(|row| row.len() == control_points)
-        .and_then(weight_row)
+        .ok_or(Refused)?
+        .iter()
+        .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
+        .collect::<Option<Vec<_>>>()
         .ok_or(Refused)?;
-    let mut rows = [weights];
-    normalise_weights(&mut rows);
-    let [weights] = rows;
-    Ok(weights)
+    if weights.len() == control_points {
+        Ok(weights)
+    } else {
+        Err(Refused)
+    }
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -139,6 +143,9 @@ pub(super) struct BSplineCurve {
     pub(super) control_points: Vec<Point3<f64>>,
     weights: Option<Vec<f64>>,
     pub(super) knots: Vec<f64>,
+    /// Set once [`Self::at`] gave a point that is not finite. The sampler
+    /// skips a NaN, so its points alone do not show it.
+    overflowed: Cell<bool>,
 }
 
 impl BSplineCurve {
@@ -149,7 +156,15 @@ impl BSplineCurve {
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn at(&self, t: f64) -> Point3<f64> {
-        evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots)
+        let point = evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots);
+        if !point.coords.iter().all(|c| c.is_finite()) {
+            self.overflowed.set(true);
+        }
+        point
+    }
+
+    pub(super) fn overflowed(&self) -> bool {
+        self.overflowed.get()
     }
 }
 
@@ -213,7 +228,7 @@ pub(super) fn parse_bspline_curve(
     if knots.len() <= degree {
         return Ok(None);
     }
-    Ok(Some(BSplineCurve { degree, control_points, weights, knots }))
+    Ok(Some(BSplineCurve { degree, control_points, weights, knots, overflowed: Cell::new(false) }))
 }
 
 /// Sample points along a B-spline curve edge.

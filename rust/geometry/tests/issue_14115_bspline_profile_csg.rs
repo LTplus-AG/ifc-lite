@@ -312,6 +312,51 @@ fn issue_14115_only_the_unmeshable_operand_drops_where_that_cannot_over_cut() {
 }
 
 #[test]
+fn issue_14115_an_unmeshable_first_operand_in_a_cutter_drops_alone_too() {
+    // The cases above with the broken extrusion as the BASE: a union gives
+    // the same cut whichever of its operands does not mesh.
+    let one = vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into())];
+    let check = |tail: &str, volume: f64, tol: f64, what: &str| {
+        let meshed = mesh_item(&format!("{HOST}{CUTTER}{BROKEN_CUTTER}{tail}"), 46);
+        meshed.assert_volume(volume, tol, what);
+        assert_eq!(meshed.failures, one, "{what}");
+    };
+    let cut = 16.0 - FRAC_PI_4;
+    let union = "#57=IFCBOOLEANRESULT(.UNION.,#56,#45);\n";
+    check(&format!("{union}#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#57);\n"), cut, ARC_TOL, "union cutter");
+    check(
+        &format!("{union}#58=IFCCSGSOLID(#57);\n#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#58);\n"),
+        cut, ARC_TOL, "union cutter in a CSG solid",
+    );
+    // The base of a longer spine, and of a boolean that is itself a base:
+    // nothing less #6 is nothing, and the union still adds #45.
+    let less = "#58=IFCBOOLEANRESULT(.DIFFERENCE.,#56,#6);\n";
+    check(
+        &format!("{less}#57=IFCBOOLEANRESULT(.UNION.,#58,#45);\n#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#57);\n"),
+        cut, ARC_TOL, "longer spine",
+    );
+    check(
+        &format!("{less}#59=IFCCSGSOLID(#58);\n#57=IFCBOOLEANRESULT(.UNION.,#59,#45);\n\
+#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#57);\n"),
+        cut, ARC_TOL, "nested base",
+    );
+    // Added, not cut: #45 joins the host.
+    let meshed = mesh_item(&format!("{HOST}{CUTTER}{BROKEN_CUTTER}{union}#46=IFCBOOLEANRESULT(.UNION.,#6,#57);\n"), 46);
+    meshed.assert_volume(25.0 + 2.0 * FRAC_PI_4, ARC_TOL * 3.0, "added union");
+    assert_eq!(meshed.unsupported(), 1, "{:?}", meshed.failures);
+    // A hole whose union lost a part is too small, so its cutter would cut
+    // too much: the whole cutter goes, whichever operand is broken.
+    for hole in ["#56,#45", "#45,#56"] {
+        check(
+            &format!("#91=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,5.,5.);\n#90=IFCEXTRUDEDAREASOLID(#91,#44,#2,3.);\n\
+#58=IFCBOOLEANRESULT(.UNION.,{hole});\n#57=IFCBOOLEANRESULT(.DIFFERENCE.,#90,#58);\n\
+#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#57);\n"),
+            16.0, 1e-6, hole,
+        );
+    }
+}
+
+#[test]
 fn issue_14115_a_csg_cutter_whose_root_does_not_mesh_keeps_the_host() {
     // `resolve_tree_root` refuses an IfcRightCircularCylinder root.
     let data = format!(
@@ -356,6 +401,38 @@ fn issue_14115_a_bspline_whose_knots_do_not_fit_its_points_refuses_the_profile()
         let meshed = mesh_item(&data, 46);
         meshed.assert_volume(16.0, 1e-6, &what);
         assert_eq!(meshed.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into())], "{what}");
+    }
+}
+
+/// Weights whose sums overflow give points that are not finite. The sampler
+/// skips a NaN, so the first case kept only its two ends and read as the
+/// straight line between them.
+#[test]
+fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
+    // A rectangle whose lower side bulges down by a cubic, extruded 1.
+    let solid = |size: f64, weights: &str| {
+        let data = format!(
+            "{HOST}#30=IFCCARTESIANPOINTLIST2D((({size:?},0.),({size:?},{size:?}),(-{size:?},{size:?}),(-{size:?},0.)));\n\
+#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n\
+#32=IFCCARTESIANPOINT((-{size:?},0.));\n#33=IFCCARTESIANPOINT((-{size:?},-{size:?}));\n\
+#34=IFCCARTESIANPOINT(({size:?},-{size:?}));\n#35=IFCCARTESIANPOINT(({size:?},0.));\n\
+#36=IFCRATIONALBSPLINECURVEWITHKNOTS(3,(#32,#33,#34,#35),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.,{weights});\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
+        );
+        mesh_item(&data, 41)
+    };
+    // The rectangle's 2 size^2 and the bulge's 1.2 size^2.
+    solid(1000.0, "(1.,1.,1.,1.)").assert_volume(3.2e6, 3.2e4, "ordinary weights");
+    for (what, size, weights) in [
+        ("every interior sample NaN", 1000.0, "(1.,1.E308,1.E308,1.)"),
+        ("some interior samples infinite", 10.0, "(1.,1.E308,1.E308,1.)"),
+        ("the start infinite", 1000.0, "(1.E308,1.,1.,1.)"),
+        ("the end infinite", 1000.0, "(1.,1.,1.,1.E308)"),
+    ] {
+        let error = solid(size, weights).result.expect_err(what).to_string();
+        assert!(error.contains("does not describe a profile segment"), "{what}: {error}");
     }
 }
 

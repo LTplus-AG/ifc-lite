@@ -8,8 +8,10 @@ import { gpuParametricRevision, hasPendingGpuParametricBlobs, type GpuParametric
 import { invalidateSpatialIndex, buildSpatialIndexForModel } from '@/utils/loadingUtils';
 import { instancedEntityBoxes, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import { modelIndices } from './model-indices';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import type { FederatedModel } from '@/store/types';
 import { displayedTranslation } from './state';
-import { equalTranslation } from './translation';
+import { equalTranslation, toRenderTranslation } from './translation';
 import { modelLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { afterSceneSettled } from '@/lib/scene-settled';
 
@@ -42,9 +44,18 @@ export function buildPlacedSpatialIndex(state: ViewerState, modelId: string): Pr
     // Instanced and GPU-tessellated entities go in as the scene's world boxes; only those it cannot answer for are materialized.
     const instanced = instancedEntityBoxes(range);
     const geometry = withInstancedMeshes(geometryResult, range, context, instanced?.fallbackIds);
-    return buildSpatialIndexForModel(geometry.meshes, modelId, ifcDataStore, 'placed', instanced?.boxes);
+    return buildSpatialIndexForModel(geometry.meshes, modelId, ifcDataStore, 'placed', [...instanced?.boxes ?? [], ...storedBoxes(state, model)]);
     });
-  }, [modelId], undefined, { includeGpuTessellated: false });
+  }, [modelId], undefined, { includeGpuTessellated: false, stored: 'skip' });
+}
+
+/** The flat elements a reopened model keeps in its stored copy, as placed boxes: no shape is read for the index (#14770). */
+function storedBoxes(state: ViewerState, model: FederatedModel) {
+  const [x, y, z] = toRenderTranslation(displayedTranslation(state.modelPlacement, model.id));
+  return Array.from(storedFlatElements(state, model), ({ globalId, renderBox: box }) => box && { expressId: globalId, bounds: {
+    min: [box.min[0] + x, box.min[1] + y, box.min[2] + z] as [number, number, number],
+    max: [box.max[0] + x, box.max[1] + y, box.max[2] + z] as [number, number, number],
+  } }).filter((entry) => entry !== undefined);
 }
 
 /** Debounce the CPU query index, never geometry uploads. Generation guards in

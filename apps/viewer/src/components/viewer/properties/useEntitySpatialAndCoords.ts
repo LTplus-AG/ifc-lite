@@ -12,6 +12,7 @@ import type { EntityRef, FederatedModel } from '@/store/types';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
+import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
 import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
@@ -130,7 +131,7 @@ export function useEntitySpatialAndCoords({
   const entityCoordinates = useMemo(() => {
     if (!selectedEntity) return null;
     const geoResult = model?.geometryResult ?? geometryResult;
-    if (!geoResult?.meshes?.length) return null;
+    if (!geoResult?.meshes) return null;
 
     const targetExpressId = toGlobalIdFromModels(models, selectedEntity.modelId, selectedEntity.expressId);
     let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -152,7 +153,12 @@ export function useEntitySpatialAndCoords({
       }
     }
 
-    if (!found) return null;
+    if (!found) {
+      // Reopened from a stored copy (#14770): the element's box is in the copy's table.
+      const stored = model && storedFlatRenderBox(useViewerStore.getState(), model.id, targetExpressId);
+      if (!stored) return null;
+      [minX, minY, minZ] = stored.min; [maxX, maxY, maxZ] = stored.max;
+    }
     if (released) {
       const backed = releasedGeometryMetadata()?.bounds(selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId, targetExpressId);
       if (!backed) return null;

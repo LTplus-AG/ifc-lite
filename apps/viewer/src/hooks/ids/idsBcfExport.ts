@@ -23,6 +23,8 @@ import { getGlobalRenderer } from '@/hooks/useBCF';
 import { bcfWorldOffset, projectViewpointsToWorld } from '@/hooks/bcf/viewpoint-world-frame';
 import type { FederatedModel } from '@/store';
 import { useViewerStore } from '@/store';
+import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
+import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
 import { completeIdsBcfViewpoints } from './idsBcfViewpoints';
 import type { IDSBCFExportSettings, IDSExportProgress } from '@/components/viewer/IDSExportDialog';
 
@@ -87,9 +89,10 @@ export async function runIdsBcfExport({
     setBcfExportProgress({ phase: 'building', current: 0, total: 1, message: 'Computing entity bounds...' });
 
     const scene = getGlobalRenderer()?.getScene();
+    const storedBounds = createPlacedEntityBoundsLookup(null); // elements of a model reopened from its stored copy (#14770)
     entityBounds = collectIdsBcfEntityBounds(
       report, includePassingEntities, models, legacyGeometryResult, toViewerGlobalId,
-      (id) => scene?.getEntityBoundingBox(id) ?? scene?.getInstancedEntityBounds(id),
+      (id) => scene?.getEntityBoundingBox(id) ?? combineEntityBounds(storedBounds(id), scene?.getInstancedEntityBounds(id)),
       useViewerStore.getState().cameraCallbacks.resolveHighlightIds,
     );
   }

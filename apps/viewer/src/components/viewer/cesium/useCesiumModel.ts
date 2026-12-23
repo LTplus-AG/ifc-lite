@@ -31,6 +31,7 @@ import { VisibilityEpochTracker } from '@ifc-lite/renderer';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
 import { ghostExemptSelection } from '@/lib/ghost-selection';
 import { cesiumPlacementKey } from '@/lib/geo/cesium-model-glb';
+import { anyFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
 import { getCesiumModule } from './cesium-module';
 import type { CesiumModelPrimitive } from './cesium-model-renderable';
@@ -170,7 +171,7 @@ export function useCesiumModel({
   // ─── Effect 2c: Load GLB into Cesium (only when geometry changes) ───────
   // This is the heavy operation — only re-runs when geometry actually changes.
   useEffect(() => {
-    if (status !== 'ready' || !geometryResult?.meshes?.length) {
+    if (status !== 'ready' || !geometryResult || (!geometryResult.meshes?.length && !anyFlatMeshesStored())) {
       // The model must not outlive its geometry. The effect cleanup no longer
       // evicts it (#2583), so a session that unloads its model, or a viewer
       // that leaves 'ready', is torn down here instead.

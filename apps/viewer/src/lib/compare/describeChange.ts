@@ -23,17 +23,21 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { lensMaterialNames } from '@ifc-lite/rules';
+import { useViewerStore } from '@/store';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareRef } from './buildFingerprints.js';
 import { isGeometricDataName } from './geometricData.js';
 import { compareProperties, compareQuantities } from './comparePropertySets.js';
 import {
+  fromEntityAabb,
   meshBounds,
   placementMoveSummary,
   summarizeGeometryChange,
   type GeometrySummary,
+  type WorldAabb,
 } from './geometrySummary.js';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
+import { storedFlatWorldBox } from '../geometry-backing/stored-flat-evidence.js';
 
 /** One changed/added/removed field between the A and B revisions. */
 export interface FieldDelta {
@@ -255,6 +259,14 @@ function materialLabel(store: IfcDataStore, localId: number): string {
     .join(', ');
 }
 
+/** An element's absolute box: from its meshes, or from the stored copy a reopened model left them in (#14770). */
+function elementWorldBox(model: FederatedModel | undefined, ref: CompareRef): WorldAabb | null {
+  if (!model?.geometryResult) return null;
+  const own = meshBounds(model.geometryResult.meshes, ref.globalId, totalYupOffset(model.geometryResult.coordinateInfo));
+  const stored = own ? undefined : storedFlatWorldBox(useViewerStore.getState(), model.id, ref.globalId);
+  return stored ? fromEntityAabb(stored) : own;
+}
+
 function geometrySummary(
   a: FederatedModel | undefined,
   aRef: CompareRef,
@@ -265,12 +277,8 @@ function geometrySummary(
   // may have chosen different RTC offsets, and a side that lost its wasm box
   // to the NaN drop must land in the same absolute frame as a side that kept
   // it (#2659).
-  const ba = a?.geometryResult
-    ? meshBounds(a.geometryResult.meshes, aRef.globalId, totalYupOffset(a.geometryResult.coordinateInfo))
-    : null;
-  const bb = b?.geometryResult
-    ? meshBounds(b.geometryResult.meshes, bRef.globalId, totalYupOffset(b.geometryResult.coordinateInfo))
-    : null;
+  const ba = elementWorldBox(a, aRef);
+  const bb = elementWorldBox(b, bRef);
   // No boxes to compare. For a pair that is geometry-less on BOTH sides (the
   // summary checks `ref.meshed` — missing boxes alone also describe a
   // GPU-instanced entity, which must stay on the box path), the geometry

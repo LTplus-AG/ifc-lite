@@ -102,7 +102,7 @@ export async function buildClashCatalog(
   const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   if (scopeNeedsReleasedReadback(modelIds)) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds);
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds, undefined, { stored: 'skip' });
   }
   return buildClashCatalogInner(signal, modelIds, undefined, stored);
 }

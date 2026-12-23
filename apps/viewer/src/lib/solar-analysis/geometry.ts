@@ -196,7 +196,7 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
     }
     checkCurrent();
     return output;
-  }, participants.map(([id]) => id), undefined, { isCurrent: () => !signal.aborted });
+  }, participants.map(([id]) => id), undefined, { isCurrent: () => !signal.aborted, stored: 'skip' });
   checkCurrent();
   return sources;
 }

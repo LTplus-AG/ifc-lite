@@ -13,7 +13,8 @@
  * the outcome with {@link assertModelShapesComplete} before trusting it.
  */
 
-import type { MeshData } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -21,6 +22,7 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
+import { getViewerState } from '@/store/viewerStoreHandle';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
@@ -72,7 +74,10 @@ export function mergeStoredFlatMeshes(
   for (const mesh of stored) {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
     if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    merged.push(mesh.expressId === globalId ? mesh : { ...mesh, expressId: globalId });
+    if (mesh.expressId === globalId) { merged.push(mesh); continue; }
+    const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
+    shell.expressId = globalId;
+    merged.push(shell);
   }
   for (const mesh of resident) merged.push(mesh);
   return merged;
@@ -122,4 +127,61 @@ export function assertModelShapesComplete(
     const id = state.toGlobalId(model.id, stored);
     if (!instanced(id) && !remeshed.has(id)) missing(id, 'instanced shape');
   }
+}
+
+/** The stored flat meshes one export or analysis read, by model id, in local ids. */
+export type StoredMeshes = ReadonlyMap<string, readonly MeshData[]>;
+
+/** Whether any model (of `modelIds`) keeps its flat meshes in a stored copy, so geometry has to be read asynchronously. */
+export function anyFlatMeshesStored(modelIds?: Iterable<string>): boolean {
+  const scope = modelIds && new Set(modelIds);
+  return [...getViewerState().models.values()].some((model) => (!scope || scope.has(model.id)) && keepsFlatMeshesStored(model));
+}
+
+/** Read the flat meshes of every reopened model in scope. Throws unless every shape those models draw can be read (#14770). */
+export async function readStoredModels(modelIds?: Iterable<string>): Promise<StoredMeshes> {
+  const scope = modelIds && new Set(modelIds);
+  const read = new Map<string, readonly MeshData[]>();
+  for (const model of [...getViewerState().models.values()]) {
+    if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
+    const meshes = await readStoredFlatMeshes(model);
+    if (!meshes) continue;
+    // Edits made during the read count: judge the model as it is now.
+    const state = getViewerState(), current = state.models.get(model.id);
+    if (!current?.geometryResult || current.ifcDataStore !== model.ifcDataStore) throw new ModelShapesUnreadableError(model);
+    const merged = mergeStoredFlatMeshes(state, model.id, meshes, current.geometryResult.meshes);
+    assertModelShapesComplete(state, current, merged, merged.length);
+    read.set(model.id, meshes);
+  }
+  return read;
+}
+
+/** Whether an element of the stored copy that was not deleted is missing from `present`. */
+function storedElementAbsent(model: FederatedModel, state: ViewerState, present: ReadonlySet<number>): boolean {
+  const backing = model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore);
+  if (!backing) return true; // its copy is gone
+  const edits = state.getMutationView(model.id);
+  for (const { expressId } of backing.flatEvidence) {
+    if (!present.has(state.toGlobalId(model.id, expressId)) && !edits?.isDeleted(expressId)) return true;
+  }
+  return false;
+}
+
+/**
+ * `geometry` (of `modelId`, or of every visible model) with the flat meshes that stayed in a stored copy. A caller that
+ * did not read them first gets an error, never the partial list; one that already merged them itself gets it unchanged.
+ */
+export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMeshes | undefined, modelId?: string): GeometryResult {
+  const state = getViewerState();
+  let { meshes } = geometry;
+  for (const model of state.models.values()) {
+    if (modelId === undefined ? model.visible === false : model.id !== modelId) continue;
+    if (!keepsFlatMeshesStored(model)) continue;
+    const read = stored?.get(model.id);
+    if (read) { meshes = mergeStoredFlatMeshes(state, model.id, read, meshes); continue; }
+    if (storedElementAbsent(model, state, new Set(meshes.map((mesh) => mesh.expressId)))) {
+      throw new ModelShapesUnreadableError(model, new Error('The stored meshes were not read before this export'));
+    }
+  }
+  return meshes === geometry.meshes ? geometry : { ...geometry, meshes };
 }

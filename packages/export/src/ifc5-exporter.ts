@@ -29,6 +29,7 @@ import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from '.
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows } from './ifc5-effective-rows.js';
+import { buildChangesOnlyTombstones, IFCX_TOMBSTONE_SCHEMAS } from './ifc5-tombstones.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import type {
@@ -263,6 +264,10 @@ export class Ifc5Exporter {
       });
     }
 
+    // A changes-only file states each deletion as a tombstone (#14757). Full exports write none.
+    const tombstones = options.changesOnly ? buildChangesOnlyTombstones(this.dataStore, effective, options.stripPathPrefix) : [];
+    nodes.push(...tombstones);
+
     nodes.push(...appearance.images);
     const stepSchemas = options.preserveStep
       ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes) : {};
@@ -280,7 +285,7 @@ export class Ifc5Exporter {
         timestamp: new Date().toISOString(),
       },
       imports,
-      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...stepSchemas },
+      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...stepSchemas, ...(tombstones.length ? IFCX_TOMBSTONE_SCHEMAS : {}) },
       data: nodes,
     };
 

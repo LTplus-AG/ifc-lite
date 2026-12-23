@@ -50,6 +50,13 @@ export interface Ifc5ExportOptions {
   stripPathPrefix?: string;
   /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */
   preserveStep?: boolean;
+  /**
+   * A changes-only export (default: false). Besides the live entities the
+   * caller selected, it writes an `ifclite::deleted` tombstone node for each
+   * source entity the mutations deleted, so the file states the deletion
+   * instead of leaving it out (#14757). Full exports are unchanged.
+   */
+  changesOnly?: boolean;
 }
 
 /** Result of IFC5 export */

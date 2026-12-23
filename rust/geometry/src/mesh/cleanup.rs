@@ -139,6 +139,18 @@ impl Mesh {
         min_edge > 0.0 && max_edge / min_edge > MAX_ASPECT
     }
 
+    /// Whether a later cleanup may drop triangle `t`: the aspect test above, or a
+    /// height below the grid of [`Self::clean_degenerate`], which runs in metres.
+    /// `metres` is the length of one unit here. The margin of one more grid step is
+    /// for the rounding when the mesh is scaled.
+    pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3], metres: f64) -> bool {
+        self.is_degenerate_triangle(t) || {
+            let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
+            tjunction::height(a, b, c)
+                .is_none_or(|h| h * metres < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
+        }
+    }
+
     /// Weld vertices that share a position, regardless of normal.
     ///
     /// Returns a new mesh where vertices at the same position (within

@@ -16,17 +16,23 @@
 //! a ring have one triangle that closes them. That triangle comes from the cut
 //! face's own triangulation, so it covers no opening.
 //!
-//! Corners are compared as they are stored, bit for bit. So every edge a needle
-//! brings is closed, and the mesh ends up with fewer open edges, never with more.
+//! Corners are compared as they are stored, bit for bit, so a needle goes back only
+//! where all three of its edges are paired in this mesh.
+//!
+//! Two later cleanups drop triangles again: the source cleanup those lower than its
+//! 15.3 um grid (`Mesh::clean_degenerate_watertight`), an element's last one those
+//! 100,000 times as long as their shortest edge, unless the mesh is closed by then
+//! (`Mesh::drop_degenerate_triangles_unless_closed`). Whether it will be is not
+//! known here: other parts are merged in first. So neither such a needle nor such a
+//! triangle of the mesh counts as a neighbour that stays.
 //!
 //! Not covered: a needle that never went through a region (`emit_triangle` drops
 //! it: one alone on its plane, which is what removes the #1007 flap, or any on a
-//! plane whose 2D union came back empty), a neighbour that splits one of the long
-//! edges or has a corner a rounding step away, and rim vertices the ring weld
-//! already merged.
+//! plane whose 2D union came back empty), one a later cleanup may drop, a
+//! neighbour that splits one of the long edges or has a corner a rounding step away
+//! (#14824), and rim vertices the ring weld already merged.
 
 use crate::csg::consolidate::supported_cells;
-use crate::exact_topology::strict_closed_mesh;
 use crate::mesh::Mesh;
 use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, Key3, VertexKey};
 use nalgebra::{Point3, Vector3};
@@ -41,75 +47,63 @@ const MAX_LOOKS: usize = 1 << 18;
 
 /// Append the needles of `dropped` whose every edge is then used exactly once each
 /// way, by `output` or by another needle that goes back. Every other needle stays
-/// out, so this closes edges and never puts a third triangle on one.
+/// out. One unit of the mesh is `metres` long.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped: &[Needle]) {
-    // Two consolidations of one input can drop the same needle: take it once.
-    let mut seen = FxHashSet::default();
-    let mut needles: Vec<([Key3; 3], &Needle)> = Vec::new();
-    for needle in dropped {
-        let [a, b, c] = needle.0.map(|p| bits_zero_folded([p.x as f32, p.y as f32, p.z as f32]));
-        let ids = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
-        if a != b && b != c && c != a && seen.insert(ids) {
-            needles.push((ids, needle));
-        }
-    }
-    let Some(closed) = with_needles(output, needles.clone(), false) else { return };
-    // An element's last cleanup takes the longest needles out of a mesh that is not
-    // closed (`Mesh::drop_degenerate_triangles_unless_closed`). Count on none of
-    // them there: a chain that loses one ends up with more open edges than before.
-    let safe = strict_closed_mesh(&closed) || !triangles(&closed).any(|t| closed.is_degenerate_triangle(t));
-    if let Some(closed) = if safe { Some(closed) } else { with_needles(output, needles, true) } {
+pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped: &[Needle], metres: f64) {
+    if let Some(closed) = with_needles(output, dropped, metres) {
         *output = closed;
     }
 }
 
-fn triangles(mesh: &Mesh) -> impl Iterator<Item = [u32; 3]> + '_ {
-    mesh.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]])
-}
-
-/// `mesh` with the needles that fit, or `None` where none does. `cleaned` leaves
-/// out what the last cleanup drops, needles and triangles of the mesh alike.
-fn with_needles(mesh: &Mesh, mut needles: Vec<([Key3; 3], &Needle)>, cleaned: bool) -> Option<Mesh> {
-    if cleaned {
-        needles.retain(|(_, (v, normal))| {
-            let mut alone = Mesh::new();
-            supported_cells::append(&mut alone, v, normal);
-            !alone.is_degenerate_triangle([0, 1, 2])
-        });
+/// `mesh` with the needles that fit, or `None` where none does.
+fn with_needles(mesh: &Mesh, dropped: &[Needle], metres: f64) -> Option<Mesh> {
+    // Two consolidations of one input can drop the same needle: take it once.
+    let mut seen = FxHashSet::default();
+    let mut needles: Vec<([Key3; 3], &Needle)> = Vec::new();
+    for needle in dropped {
+        let mut alone = Mesh::new();
+        supported_cells::append(&mut alone, &needle.0, &needle.1);
+        let [a, b, c] = corners(&alone, [0, 1, 2]);
+        let ids = if a < b && a < c { [a, b, c] } else if b < c { [b, c, a] } else { [c, a, b] };
+        if !alone.a_cleanup_may_drop([0, 1, 2], metres) && a != b && b != c && c != a && seen.insert(ids) {
+            needles.push((ids, needle));
+        }
     }
     if needles.is_empty() {
         return None;
     }
-    let corners: FxHashSet<Key3> = needles.iter().flat_map(|(ids, _)| *ids).collect();
+    let known: FxHashSet<Key3> = needles.iter().flat_map(|(ids, _)| *ids).collect();
     let empty = || EdgeLedger::build_raw(&[], &[], VertexKey::Index, Degenerate::SkipTriangle);
     let mut around = empty();
-    let mut copies = FxHashSet::default();
-    for t in triangles(mesh) {
-        let ids = t.map(|i| {
-            let at = i as usize * 3;
-            bits_zero_folded([mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]])
-        });
-        let known = ids.map(|id| corners.contains(&id));
-        if known.iter().filter(|&&k| k).count() < 2 || cleaned && mesh.is_degenerate_triangle(t) {
+    // Edges and triangles, corners sorted, that no needle may share.
+    let (mut unsure, mut copies) = (FxHashSet::default(), FxHashSet::default());
+    for t in mesh.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]) {
+        let ids = corners(mesh, t);
+        if ids.iter().filter(|id| known.contains(*id)).count() < 2 {
             continue;
         }
+        // A later cleanup may drop this one or keep it. An edge of it is wrong with
+        // a needle in one of the two cases.
+        let stays = !mesh.a_cleanup_may_drop(t, metres);
         for (a, b) in sides(&ids) {
-            if a != b {
+            if !stays {
+                unsure.insert([a.min(b), a.max(b)]);
+            } else if a != b {
                 around.record_edge(a, b);
             }
         }
-        if known == [true; 3] {
-            copies.insert(sorted(ids));
-        }
+        copies.insert(sorted(ids));
     }
     // A needle beside its own copy would only make a sheet without thickness.
-    needles.retain(|&(ids, _)| !copies.contains(&sorted(ids)));
+    needles.retain(|(ids, _)| {
+        !copies.contains(&sorted(*ids)) && !sides(ids).iter().any(|&(a, b)| unsure.contains(&[a.min(b), a.max(b)]))
+    });
 
     let mut looks = 0;
     // First without the needles that would leave an edge open, so none of them
     // stands in the way of a good one; then without any that crowds an edge.
-    // Each round drops all it finds at once: the order of `dropped` is no input.
+    // Each round drops all it finds at once, so which one comes first in `dropped`
+    // does not decide which one stays.
     let rules: [fn((u32, u32)) -> bool; 2] = [|(_, back)| back > 0, |uses| uses == (1, 1)];
     for fits in rules {
         loop {
@@ -158,6 +152,14 @@ fn with_needles(mesh: &Mesh, mut needles: Vec<([Key3; 3], &Needle)>, cleaned: bo
             return closed;
         }
     }
+}
+
+/// Where triangle `t` of `mesh` has its corners, bit for bit.
+fn corners(mesh: &Mesh, t: [u32; 3]) -> [Key3; 3] {
+    t.map(|i| {
+        let at = i as usize * 3;
+        bits_zero_folded([mesh.positions[at], mesh.positions[at + 1], mesh.positions[at + 2]])
+    })
 }
 
 /// The directed edges of a triangle.

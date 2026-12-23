@@ -103,3 +103,21 @@ fn a_same_count_cut_under_the_volume_band_is_kept_4692() {
         hi.x
     );
 }
+
+/// The mitre on the corner the top face's diagonal ends in. The kernel's cut left
+/// 8 edges open there and took 0.0026 m³, a third too much (#14657).
+#[test]
+fn a_mitre_through_the_corner_of_a_diagonal_closes() {
+    let host =
+        GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(8.0, 0.25, 2.0));
+    // From (8, 0) to (8 - 1/128, 0.25), extended past both faces.
+    let wedge = triangular_prism(
+        [(8.007_812_5, -0.25), (8.5, 0.5), (7.984_375, 0.5)],
+        -1.0,
+        3.0,
+    );
+    let cut = ClippingProcessor::new().subtract_mesh(&host, &wedge).into_mesh().expect("the wedge meets the wall");
+    assert!(crate::exact_topology::strict_closed_mesh(&cut), "every edge pairs bit for bit");
+    let removed = mesh_signed_volume(&host).abs() - mesh_signed_volume(&cut).abs();
+    assert!((removed - 1.0 / 512.0).abs() < 1.0e-6, "removed {removed} m³");
+}

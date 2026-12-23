@@ -115,6 +115,7 @@ describe('text under a declared numeric type (#14651)', () => {
     ['2.50e1', 'IFCINTEGER(25)'],
     ['-25E+1', 'IFCINTEGER(-250)'],
     ['0e5', 'IFCINTEGER(0)'],
+    ['-0', 'IFCINTEGER(0)'],
     ['9007199254740993', 'IFCINTEGER(9007199254740993)'],
     ['9007199254740993e0', 'IFCINTEGER(9007199254740993)'],
     ['-90071992547409.930e2', 'IFCINTEGER(-9007199254740993)'],
@@ -122,7 +123,7 @@ describe('text under a declared numeric type (#14651)', () => {
     expect(line(text, 'IfcInteger')).toContain(`'P',$,${written},$)`);
   });
 
-  it.each(['2.5', '-2.5', '25e-1', '1e-400', '9007199254740993.5'])('refuses the fraction %j under an integer type', (text) => {
+  it.each(['2.5', '-2.5', '25e-1', '1e-400', '1e-999999999', '9007199254740993.5'])('refuses the fraction %j under an integer type', (text) => {
     for (const type of ['IfcInteger', 'IfcPositiveInteger']) {
       expect(() => line(text, type)).toThrow(`Property 'P': ${JSON.stringify(text)} is not a whole number, so it cannot be written as ${type}`);
     }
@@ -134,7 +135,7 @@ describe('text under a declared numeric type (#14651)', () => {
   });
 
   it('refuses an exponent that only a long row of zeros could spell out', () => {
-    expect(() => line('1e1000000', 'IfcInteger')).toThrow(/is not a number/);
+    for (const text of ['1e1000000', '1e999999999']) expect(() => line(text, 'IfcInteger')).toThrow(/is not a number/);
     expect(() => line('1e300', 'IfcInteger')).toThrow(/STEP INTEGER/);
   });
 

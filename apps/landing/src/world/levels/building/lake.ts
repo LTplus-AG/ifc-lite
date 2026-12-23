@@ -6,7 +6,7 @@
  * The lake before the quay. `building.py reflection` took the picture it mirrors from below the water, where the
  * visitor's mirror image stands at rest, so house, trees and sky meet the water line exactly. Waves only bend the ray.
  */
-import { Mesh, PlaneGeometry, ShaderMaterial, Vector3 } from 'three';
+import { Mesh, PlaneGeometry, ShaderMaterial, type Texture, Vector3 } from 'three';
 import type { LevelContext } from '../../contract.js';
 import { STOPS } from '../../journey.js';
 import { direction } from '../../route.js';
@@ -19,42 +19,13 @@ const GLINT = { west: -75, east: 30, bottom: 0, top: 36 } as const;
 const LEVEL = -1.45;
 const FRONT = new Vector3(4, 0, 6.6);
 
-export interface Lake {
-  mesh: Mesh<PlaneGeometry, ShaderMaterial>;
-  dispose(): void;
-}
-
-export async function lake(context: LevelContext, scale: number, motion: Motion, time: { value: number }, ring?: Spread): Promise<Lake> {
-  const reflection = await context.texture('building/reflection.avif', 'light');
-  const rest = STOPS.find((stop) => stop.id === 'building');
-  if (!rest) throw new Error('no stop building');
-  const eye = new Vector3(...direction(rest.azimuth, rest.elevation)).multiplyScalar(rest.distance).add(originOf('building'));
-  const below = new Vector3(eye.x, 2 * LEVEL - eye.y, eye.z);
-  const material = new ShaderMaterial({
-    name: 'lake',
-    defines: { TAPS: context.quality === 'low' ? 3 : 7 },
-    uniforms: {
-      reflection: { value: reflection }, scale: { value: scale }, time, below: { value: below }, rest: { value: eye }, reach: { value: rest.distance }, front: { value: FRONT },
-      facing: { value: new Vector3(eye.x - FRONT.x, 0, eye.z - FRONT.z).normalize() }, haze: { value: HAZE }, whole: motion.whole, spread: ring ?? { value: EVERYWHERE },
-      frame: { value: [GLINT.west, GLINT.east, GLINT.bottom, GLINT.top] },
-    },
-    vertexShader: /* glsl */ `
-varying vec3 vPlace;
-varying vec3 vToEye;
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vPlace = position;
-  vToEye = cameraPosition - world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * world;
-}`,
-    fragmentShader: /* glsl */ `
+/** All of the lake but its rim. The city's water ends in it (levels/city/water.ts), so the lake does not change on the way in. */
+export const LAKE_GLSL = /* glsl */ `
 uniform sampler2D reflection;
-uniform float scale, time, whole, spread;
+uniform float scale, time;
 uniform vec3 below, front, facing, haze, rest;
 uniform float reach;
 uniform vec4 frame;
-varying vec3 vPlace;
-varying vec3 vToEye;
 /** 0 at the rest pose, 1 where the mirror image no longer fits. */
 float away;
 float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
@@ -95,14 +66,12 @@ float mirror(float c) {
   float a = (g - c) / (g + c), b = (c * (g + c) - 1.0) / (c * (g - c) + 1.0);
   return 0.5 * a * a * (1.0 + b * b);
 }
-void main() {
-  float far = length(vToEye);
-  vec3 toEye = vToEye / far;
-  // As shown() in materials.ts: until the ring arrives the parent's own lake stays.
-  float shown = spread > 9e5 ? 1.0 : 1.0 - smoothstep(0.45, 1.0, length(vPlace.xz) / spread);
-  if (whole > 0.5) { gl_FragColor = vec4(haze, shown); return; }
-  vec2 p = vPlace.xz;
-  away = smoothstep(0.35, 1.3, distance(vPlace + vToEye, rest) / reach);
+/** The lake at a place on it, in building metres; toCamera runs from there to the camera. */
+vec3 lakeLight(vec3 place, vec3 toCamera) {
+  float far = length(toCamera);
+  vec3 toEye = toCamera / far;
+  vec2 p = place.xz;
+  away = smoothstep(0.35, 1.3, distance(place + toCamera, rest) / reach);
   // Seen at a slant a pixel covers much more water lengthwise than across.
   float pixel = far * 0.0006 / max(0.08, sqrt(toEye.y));
   float rough = 0.002;
@@ -114,20 +83,65 @@ void main() {
   vec3 light = vec3(0.0);
   float share = 0.0;
   // Waves too small to draw smear the mirror image upwards and downwards.
-  for (int i = 0; i < TAPS; i++) {
-    float spread = (float(i) / float(TAPS - 1) - 0.5) * 3.4 * rough;
+  for (int i = 0; i < LAKE_TAPS; i++) {
+    float spread = (float(i) / float(LAKE_TAPS - 1) - 0.5) * 3.4 * rough;
     vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y) + spread * vec3(toEye.x, 0.0, toEye.z));
     vec3 ray = reflect(-toEye, n);
     ray.y = abs(ray.y);
-    light += mirrored(vPlace, ray);
+    light += mirrored(place, ray);
     share += mirror(max(0.0, dot(toEye, n)));
   }
-  light *= scale / float(TAPS);
-  share /= float(TAPS);
+  light *= scale / float(LAKE_TAPS);
+  share /= float(LAKE_TAPS);
   vec3 colour = mix(vec3(0.0052, 0.0235, 0.0265), light, share);
   // Open water lies darker under the haze than the hills do.
-  colour = mix(colour, haze * 0.55, 0.6 * (1.0 - exp(-max(0.0, far - 45.0) / 2500.0)));
-  gl_FragColor = vec4(colour, shown);
+  return mix(colour, haze * 0.55, 0.6 * (1.0 - exp(-max(0.0, far - 45.0) / 2500.0)));
+}`;
+
+/** What LAKE_GLSL needs. */
+export function lakeUniforms(reflection: Texture, scale: number, time: { value: number }): Record<string, { value: unknown }> {
+  const rest = STOPS.find((stop) => stop.id === 'building');
+  if (!rest) throw new Error('no stop building');
+  const eye = new Vector3(...direction(rest.azimuth, rest.elevation)).multiplyScalar(rest.distance).add(originOf('building'));
+  const below = new Vector3(eye.x, 2 * LEVEL - eye.y, eye.z);
+  return {
+    reflection: { value: reflection }, scale: { value: scale }, time, below: { value: below }, rest: { value: eye }, reach: { value: rest.distance }, front: { value: FRONT },
+    facing: { value: new Vector3(eye.x - FRONT.x, 0, eye.z - FRONT.z).normalize() }, haze: { value: HAZE }, frame: { value: [GLINT.west, GLINT.east, GLINT.bottom, GLINT.top] },
+  };
+}
+
+/** Rays for each point of the lake: single waves need more where the picture is large. */
+export const lakeTaps = (quality: LevelContext['quality']): number => (quality === 'low' ? 3 : 7);
+
+export interface Lake {
+  mesh: Mesh<PlaneGeometry, ShaderMaterial>;
+  dispose(): void;
+}
+
+export async function lake(context: LevelContext, scale: number, motion: Motion, time: { value: number }, ring?: Spread): Promise<Lake> {
+  const reflection = await context.texture('building/reflection.avif', 'light');
+  const material = new ShaderMaterial({
+    name: 'lake',
+    defines: { LAKE_TAPS: lakeTaps(context.quality) },
+    uniforms: { ...lakeUniforms(reflection, scale, time), whole: motion.whole, spread: ring ?? { value: EVERYWHERE } },
+    vertexShader: /* glsl */ `
+varying vec3 vPlace;
+varying vec3 vToEye;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vPlace = position;
+  vToEye = cameraPosition - world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`,
+    fragmentShader: /* glsl */ `
+${LAKE_GLSL}
+uniform float whole, spread;
+varying vec3 vPlace;
+varying vec3 vToEye;
+void main() {
+  // As shown() in materials.ts: until the ring arrives the parent's own lake stays.
+  float shown = spread > 9e5 ? 1.0 : 1.0 - smoothstep(0.45, 1.0, length(vPlace.xz) / spread);
+  gl_FragColor = vec4(whole > 0.5 ? haze : lakeLight(vPlace, vToEye), shown);
 }`,
   });
   // From under the garden to far out; its corner in the north-west would lie on land.

@@ -24,14 +24,17 @@ interface Hour {
   lamps: number;
 }
 
-/** Scene-linear. The last row is the light the building level is baked in: anchors.json, compass 205, elevation 30. */
+/**
+ * Scene-linear. The last row is the light the building level is baked in, times its exposure: anchors.json, compass 205,
+ * elevation 30.
+ */
 const HOURS: readonly Hour[] = [
   { clock: -1, elevation: -9, compass: 96, sun: [0, 0, 0], zenith: [0.0012, 0.0022, 0.007], horizon: [0.004, 0.006, 0.014], glow: [0, 0, 0], ambient: [0.0022, 0.0034, 0.0085], mist: 0.35, lamps: 1 },
   { clock: -0.45, elevation: -5, compass: 99, sun: [0, 0, 0], zenith: [0.004, 0.009, 0.03], horizon: [0.022, 0.028, 0.05], glow: [0.10, 0.035, 0.012], ambient: [0.011, 0.016, 0.034], mist: 0.8, lamps: 1 },
   { clock: 0, elevation: 2.4, compass: 104, sun: [3.6, 1.30, 0.42], zenith: [0.030, 0.062, 0.16], horizon: [0.145, 0.165, 0.25], glow: [0.95, 0.36, 0.10], ambient: [0.060, 0.082, 0.145], mist: 0.85, lamps: 0.8 },
   { clock: 0.35, elevation: 7.5, compass: 103, sun: [3.7, 2.25, 1.15], zenith: [0.07, 0.135, 0.30], horizon: [0.40, 0.42, 0.47], glow: [0.85, 0.52, 0.27], ambient: [0.15, 0.19, 0.27], mist: 0.1, lamps: 0 },
   { clock: 1, elevation: 16, compass: 100, sun: [4.0, 3.25, 2.35], zenith: [0.10, 0.20, 0.44], horizon: [0.52, 0.60, 0.69], glow: [0.45, 0.36, 0.26], ambient: [0.27, 0.33, 0.43], mist: 0, lamps: 0 },
-  { clock: 2, elevation: 30, compass: 205, sun: [4.2, 3.9, 3.45], zenith: [0.11, 0.23, 0.50], horizon: [0.56, 0.66, 0.78], glow: [0.3, 0.27, 0.22], ambient: [0.33, 0.39, 0.48], mist: 0, lamps: 0 },
+  { clock: 2, elevation: 30, compass: 205, sun: [2.66, 2.48, 2.2], zenith: [0.11, 0.23, 0.50], horizon: [0.56, 0.66, 0.78], glow: [0.3, 0.27, 0.22], ambient: [0.20, 0.25, 0.31], mist: 0, lamps: 0 },
 ];
 
 export class Daylight {
@@ -90,6 +93,8 @@ export function daylightUniforms(day: Daylight, unit: number): DaylightUniforms 
     mistAmount: { value: 0 },
     lampLight: { value: 0 },
     clockTime: { value: 0 },
+    /** 0 to 1: how far the haze of the building level lies on everything already. */
+    afternoon: { value: 0 },
     /** Kilometres per level unit. */
     toKm: { value: unit / 1000 },
   };
@@ -98,7 +103,9 @@ export function daylightUniforms(day: Daylight, unit: number): DaylightUniforms 
 /** Sky, distance haze and valley mist. Everything in kilometres, Y up, heights above the parcel. */
 export const DAYLIGHT_GLSL = /* glsl */ `
 uniform vec3 toSun, sunLight, zenith, horizon, glow, ambient;
-uniform float sunElevation, mistAmount, lampLight, clockTime, toKm;
+uniform float sunElevation, mistAmount, lampLight, clockTime, toKm, afternoon;
+/** HAZE of levels/building/materials.ts times the exposure of that level. */
+const vec3 AFTERNOON = vec3(0.933, 1.120, 1.381);
 
 vec3 skyColour(vec3 ray) {
   float up = max(ray.y, 0.0);
@@ -146,7 +153,7 @@ vec3 farAir(vec3 ray, float height) {
 }
 
 /** Light lost and gained between the eye and a point: thin blue air above a layer of haze. */
-vec3 aerial(vec3 colour, vec3 eye, vec3 at) {
+vec3 clearAir(vec3 colour, vec3 eye, vec3 at) {
   vec3 path = at - eye;
   float far = length(path);
   vec3 ray = path / max(far, 1e-4);
@@ -157,6 +164,11 @@ vec3 aerial(vec3 colour, vec3 eye, vec3 at) {
   vec3 loss = far * (vec3(0.0042, 0.0098, 0.0225) * air + vec3(0.0215, 0.0225, 0.0235) * haze);
   vec3 keep = exp(-loss);
   return colour * keep + farAir(ray, at.y) * (1.0 - keep);
+}
+
+/** The same with the building's haze over it, as veil() in levels/building/materials.ts has it. */
+vec3 aerial(vec3 colour, vec3 eye, vec3 at) {
+  return mix(clearAir(colour, eye, at), AFTERNOON, afternoon * 0.85 * (1.0 - exp(-max(0.0, distance(eye, at) - 0.045) / 2.5)));
 }
 `;
 

@@ -5,7 +5,6 @@
 
 Everything within FAR is drawn live by the page; what lies beyond is tagged `beyond` and ends up in the hills picture.
 """
-import math
 import os
 import random
 import sys
@@ -17,17 +16,11 @@ sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "
 import building_ground  # noqa: E402
 import windows  # noqa: E402
 from building_light import HAZE  # noqa: E402
+from plot import GARDEN, LAKE, in_the_way, shrubs  # noqa: E402
 from nodes import Graph  # noqa: E402
 
-# x0, x1, y0, y1. The garden in building_site.py takes the place of the survey inside GARDEN.
-GARDEN = (-26.0, 53.0, -40.0, 21.0)
+# x0, x1, y0, y1.
 FAR = (-260.0, 160.0, -100.0, 260.0)
-LAKE = -1.45
-# The court needs these places: x, y, reach.
-CLEAR = [(0.0, 0.0, 19.0)]
-# No surveyed tree may stand between the visitor and the house, at stop 2 or on the way to stop 3: azimuths as in
-# journey.ts, and reach.
-VIEW = (-75.0, 33.0, 110.0)
 # Facades get their relief as far as the visitor at rest can tell: from where, and metres.
 PLASTER = (0.30, 0.275, 0.24)
 RELIEF_EYE, RELIEF = (38.5, -92.5, 4.5), 330.0
@@ -235,10 +228,6 @@ def houses(data, city):
     quick("far houses", verts, np.arange(len(verts)).reshape(-1, 3), toned("far houses"), None, np.repeat(data["far_colour"], 3, 0))
 
 
-def in_view(x, y):
-    return VIEW[0] < math.degrees(math.atan2(x, -y)) < VIEW[1] and math.hypot(x, y) < VIEW[2]
-
-
 def tree_models(folder):
     """The near versions of shared_trees.py, by name."""
     found = {}
@@ -255,7 +244,7 @@ def forest(rows, folder, rng):
     """Every surveyed tree as one of the shared models, at its own height and spread; shrubs are small trees sunk in."""
     meshes, count = tree_models(folder), 0
     for x, y, z, height, radius, red, green, blue in rows:
-        if height > 3.4 and in_view(x, y) or any(math.hypot(x - a, y - b) < r for a, b, r in CLEAR):
+        if in_the_way(x, y, height):
             continue
         slim = height / max(radius, 0.4)
         kind = "spruce" if slim > 3.4 and blue / max(green, 1e-3) > 0.55 or slim > 5 else "linden" if height > 10.5 else "plane"
@@ -280,4 +269,4 @@ def build(work, seed=3):
     box = 8000.0
     quick("lake", np.array([(-box, -box, LAKE), (box, -box, LAKE), (box, box, LAKE), (-box, box, LAKE)]), np.array([[0, 1, 2, 3]]), water(), tag="context-lake")
     rng = random.Random(seed)
-    forest([*data["trees"], *building_ground.shrubs(rng, data["close"], 102.4)], os.path.join(work, "trees"), rng)
+    forest([*data["trees"], *shrubs(rng, data["close"], 102.4)], os.path.join(work, "trees"), rng)

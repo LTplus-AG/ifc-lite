@@ -9,8 +9,10 @@ import numpy as np
 from scipy import ndimage
 
 import frame
-from lawn import inside
+import plot
 
+# What our garden is made of: linear, as the bake of the building level shows it in the sun.
+LAWN, GRAVEL, PAVING, SOIL, GOLD = (0.118, 0.138, 0.062), (0.325, 0.284, 0.216), (0.365, 0.356, 0.344), (0.075, 0.085, 0.035), (0.36, 0.21, 0.035)
 FLIGHT_SUN = (128.0, 48.0)  # compass in building axes, elevation; found by `fit_sun`
 
 
@@ -121,10 +123,10 @@ def repaint(linear, x0, y1, step):
     lawn = _lawn((h, w), step, clean)
     noise = cv2.resize(np.random.default_rng(2).normal(0, 1, (max(2, int(h * step / 5)), max(2, int(w * step / 5)))).astype("f4"), (w, h), interpolation=cv2.INTER_CUBIC)
     lawn *= (1 + 0.05 * noise)[..., None]
-    # Midsummer lawn: a little darker and greyer than the photograph of a wet May.
-    lawn = (0.82 * lawn + 0.18 * lawn.mean(-1, keepdims=True)) * 0.88
+    # Midsummer lawn as the building level has it, greyer than the photograph of a wet May.
+    lawn *= np.array(LAWN, "f4") / np.median(lawn, (0, 1))
     grain = np.random.default_rng(3).normal(0, 1, (h, w)).astype("f4")
-    gravel = np.array([0.40, 0.372, 0.325], "f4") * (1 + 0.025 * noise + 0.05 * grain)[..., None]
+    gravel = np.array(GRAVEL, "f4") * (1 + 0.025 * noise + 0.05 * grain)[..., None]
     mask = np.zeros((h, w), "f4")
     out = linear.copy()
 
@@ -142,24 +144,31 @@ def repaint(linear, x0, y1, step):
     paint((-83.0, -15.0, 27.0, 14.6), lawn, 0.15)
     paint((-112.0, -15.0, -83.0, 2.6), lawn, 0.15)
     paint((-77.6, -15.0, -73.8, 14.8), gravel * 0.86, 0.12)
-    paint((-112.0, -27.5, -15.0, -15.0), gravel, 0.12)
-    paint((-26.0, -40.0, -15.0, -15.0), gravel, 0.12)
+    paint((-112.0, -27.5, -66.0, -15.0), gravel, 0.12)
+    # Towards our garden its lawn goes on, down to the quay path.
+    paint((-66.0, -27.5, -26.0, -15.0), lawn, 0.12)
     # The clay next door bleached by the sun, so it does not outshine the plot.
     here = box(52.0, -30.0, 89.0, 9.0)
     clay = out[here]
     pale = np.clip((clay[..., 0] / np.maximum(clay[..., 1], 1e-3) - 1.25) / 0.25, 0, 1)[..., None] * 0.62
     out[here] = clay * (1 - pale) + np.array([0.46, 0.385, 0.31], "f4") * (clay.mean(-1, keepdims=True) / 0.415) * pale
-    # One gravel from the lawn to the hedge of the courts and to the quay.
-    paint((-16.0, -40.0, 30.5, -17.0), gravel, 0.12)
-    paint((26.0, -29.5, 52.6, 14.0), gravel, 0.12)
+    # One gravel before the courts, from our garden to the quay.
     mask[:] = 0
     quay = np.array([(30.0, -28.8), (124.0, -28.8), (124.0, -42.2), (90.0, -40.6), (30.0, -39.4)])
     cv2.fillPoly(mask, [np.round((quay - [x0, y1]) * [16 / step, -16 / step]).astype(np.int32)], 1.0, shift=4)
     soft = cv2.GaussianBlur(mask, (0, 0), max(0.5, 0.15 / step))[..., None]
     out = out * (1 - soft) + gravel * soft
-    x, y = np.meshgrid(x0 + (np.arange(w) + 0.5) * step, y1 - (np.arange(h) + 0.5) * step)
-    soft = np.clip(inside(x, y) / max(0.18, step) + 0.5, 0, 1)[..., None].astype("f4")
-    return out * (1 - soft) + lawn * soft
+    # The garden, zone by zone. The mower leaves stripes.
+    y = y1 - (np.arange(h) + 0.5) * step
+    mown = lawn * (1 + 0.07 * np.sign(np.sin(y * math.pi / 1.1)))[:, None, None].astype("f4")
+    cover = {"gravel": gravel * (1 + 0.07 * noise)[..., None], "grass": mown, "paving": np.array(PAVING, "f4") * (1 + 0.04 * grain)[..., None]}
+    for kind, ax, bx, ay, by, _ in plot.GROUND:
+        paint((ax, ay, bx, by), cover[kind], 0.06)
+    gold = np.random.default_rng(6).random((h, w, 1)) < 0.5
+    for boxes, colour in ((plot.BEDS, np.array(SOIL, "f4") * (1 + 0.2 * grain)[..., None]), (plot.FLOWERS, np.where(gold, GOLD, SOIL).astype("f4"))):
+        for ax, bx, ay, by in boxes:
+            paint((ax, ay, bx, by), colour, 0.05)
+    return out
 
 
 def shoreline(lake):
@@ -190,7 +199,10 @@ def kerb(linear, x0, y1, step):
         few = max(1, int(4.0 / step))
         deep = cv2.resize(cv2.resize(part, (cols // few + 1, len(part) // few + 1), interpolation=cv2.INTER_AREA), (cols, len(part)), interpolation=cv2.INTER_CUBIC)
         part += (deep - part) * np.clip((-20.0 - away) / 6.0, 0, 1)[..., None]
-        part += (stone * (1 + 0.10 * noise[..., None]) - part) * band
+        # Our garden has a wall and its own path.
+        ax, bx, ay, by = plot.GARDEN
+        ours = (x > ax) & (x < bx) & (y > ay - 1) & (y < by)
+        part += (stone * (1 + 0.10 * noise[..., None]) - part) * band * ~ours[..., None]
     return linear
 
 

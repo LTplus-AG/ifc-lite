@@ -23,6 +23,7 @@ import boats
 import frame
 import outlook_parts
 import photo
+import plot_shapes
 import roofs as dressing
 import survey
 from tin import tin
@@ -116,6 +117,13 @@ def round_walls(walls, length, height):
         yield own, angle / (2 * np.pi) + 0.5, radius
 
 
+def whole(roll):
+    """Dice rolls as whole bytes that still pick the plaster the exact roll picks in the building's level."""
+    plaster = lambda number: np.searchsorted([row[0] for row in outlook_parts.PLASTER], number, side="right")
+    down = np.floor(roll * 255)
+    return np.clip(down + np.sign(plaster(roll) - plaster(down / 255)), 0, 255).astype("u1")
+
+
 def do_houses(work, out):
     data = np.load(f"{work}/quarter.npz")
     walls, info, roofs = data["walls"], data["info"], data["roofs"]
@@ -150,7 +158,7 @@ def do_houses(work, out):
         away = np.hypot(*(walls[..., :2].mean(1) - walls[own][..., :2].mean((0, 1))).T)
         host = np.where(away < size_ + 14, length, 0).argmax()
         each[own], colours[own] = kind[seed[host]], colours[host]
-    tint = (colours * 255).astype("u1")
+    tint = whole(colours)
     corner = lambda a: np.repeat(np.asarray(a)[:, None], 3, 1)
     bay = np.stack([du + corner(np.floor(dice[seed, 2] * 4)), dv + corner(np.floor(dice[seed, 3] * 4))], -1)
     # How far below its eaves and above the ground: the shader darkens the foot of a wall from this.
@@ -170,18 +178,19 @@ def do_houses(work, out):
         return lake[at(-y), at(x)] & (np.maximum(np.abs(x), np.abs(y)) < HALF)
     top, tone = dressing.dressed(roofs, walls, data["centre"], seen, wet, seen_from=lambda x, y: (np.hypot(x - EYE[0], y - EYE[1]) < 470) | (np.hypot(x, y) < 260))
     afloat, varnish = boats.everything(outlook_parts.moored())
-    top, tone = np.concatenate([top, afloat]), np.concatenate([tone, varnish])
-    print("roofs", len(roofs), "dressed", len(top))
+    garden, planted = plot_shapes.everything(plot_shapes.trees(data["trees"]))
+    top, tone = np.concatenate([top, afloat, garden]), np.concatenate([tone, varnish, planted])
+    print("roofs", len(roofs), "dressed", len(top), "of them on the plot", len(garden))
     meshes = {
         "walls": {"POSITION": up(walls).reshape(-1, 3), "TEXCOORD_0": (np.clip(bay / 64, 0, 1) * 8191).round().astype("u2").reshape(-1, 2) * 8, "COLOR_0": house.reshape(-1, 4)},
         "roofs": {"POSITION": up(top).reshape(-1, 3), "COLOR_0": painted(tone)},
     }
     write_glb(f"{work}/houses-raw.glb", meshes)
-    # Phones: plain roofs, and only what the way in passes.
+    # Phones: plain roofs and our plot, and only what the way in passes.
     close = lambda t: np.hypot(*t.mean(1)[:, :2].T) < 760
     few, bare = np.repeat(close(walls), 3), close(roofs)
     plain = {"walls": {k: a[few] for k, a in meshes["walls"].items()},
-             "roofs": {"POSITION": up(roofs[bare]).reshape(-1, 3), "COLOR_0": meshes["roofs"]["COLOR_0"][:3 * len(roofs)][np.repeat(bare, 3)]}}
+             "roofs": {"POSITION": up(np.concatenate([roofs[bare], garden])).reshape(-1, 3), "COLOR_0": painted(np.concatenate([tone[:len(roofs)][bare], planted]))}}
     write_glb(f"{work}/houses-s-raw.glb", plain)
     far_r, far_w = data["far_roof"], data["far_wall"]
     # Beyond the quarter only roofs travel, and only those the camera can see; the page drops walls from their rims.
@@ -211,7 +220,8 @@ def do_land(work, out):
     # The waterline has to run true, and height errors there move it sideways: an even bank instead of a step.
     away = ndimage.gaussian_filter(ndimage.distance_transform_edt(~lake) - ndimage.distance_transform_edt(lake), 1.5)
     h = np.where(away > 0, np.minimum(h, LAKE + 0.45 * away), np.maximum(LAKE - 1.3, LAKE + 0.45 * away))
-    p, f = tin(h, 0.75, 1 + 1.6 * np.exp(-(away / 2.5) ** 2))
+    h, lake, ours = plot_shapes.level(h, lake, HALF)
+    p, f = tin(h, 0.75, np.maximum(1 + 1.6 * np.exp(-(away / 2.5) ** 2), 9.0 * ours))
     x, y = p[:, 0] / (size - 1) * 2 * HALF - HALF, HALF - p[:, 1] / (size - 1) * 2 * HALF
     z = h[p[:, 1], p[:, 0]]
     v = np.stack([x, y, z], -1)
@@ -225,9 +235,10 @@ def do_land(work, out):
 
 def do_trees(work, out):
     """12 bytes a tree: x, z, ground (int16, 1/30 m), height and radius (uint8, 1/6 and 1/12 m), r g b, dice."""
-    t = np.load(f"{work}/quarter.npz")["trees"]
+    t = plot_shapes.trees(np.load(f"{work}/quarter.npz")["trees"])
     rng = np.random.default_rng(5)
-    t = t[np.argsort(-np.hypot(t[:, 0], t[:, 1]))][::-1]
+    # Bushes nearby come after the trees, so the page can draw them with fewer leaves.
+    t = t[np.argsort(np.hypot(t[:, 0], t[:, 1]) + 210.0 * (t[:, 3] < 3.5), kind="stable")]
     row = np.zeros(len(t), dtype=[("p", "<i2", 3), ("s", "u1", 2), ("c", "u1", 3), ("d", "u1")])
     row["p"] = np.round(np.stack([t[:, 0], t[:, 2], -t[:, 1]], 1) * 30)
     row["s"] = np.clip(np.stack([t[:, 3] * 6, t[:, 4] * 12], 1), 1, 255)

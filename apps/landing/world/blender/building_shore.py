@@ -18,12 +18,8 @@ from nodes import Graph
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path += [os.path.join(HERE, "..", "city"), os.path.join(HERE, "..", "site")]
 import harbour  # noqa: E402
+from plot import BOATS, FACE, LAKE, WALLS  # noqa: E402
 
-LAKE, FACE = -1.45, -40.7  # the water, and the front of the wall
-# x and y of the middle, length, beam, heading in degrees, hull, stripe, canvas. Six metres, as on the photograph.
-BOATS = [(5.6, -42.05, 6.2, 2.15, 181.5, (0.62, 0.61, 0.57), (0.045, 0.06, 0.12), (0.040, 0.060, 0.135)),
-         (17.3, -42.0, 5.3, 1.9, 2.5, (0.50, 0.485, 0.43), (0.20, 0.035, 0.03), (0.30, 0.285, 0.25)),
-         (27.4, -43.9, 6.6, 2.2, 64.0, (0.040, 0.055, 0.075), (0.42, 0.40, 0.36), (0.050, 0.095, 0.080))]
 RINGS = (2.0, 9.4, 14.3, 20.4, 25.0, 30.6, 39.0, -8.0, -17.0)
 
 
@@ -195,7 +191,7 @@ def quay(box, add, seed=5):
     """The wall to the lake with its coping, rings and ladder, and the boats."""
     rng = random.Random(seed)
     wall, coping = masonry(), materials.paving(size=(1.35, 0.7), tone=0.5)
-    for size, at in (((79.8, 0.6, 2.4), (13.5, -40.4, -1.36)), ((0.6, 12.6, 2.4), (-26.4, -34.2, -1.36)), ((0.6, 12.6, 2.4), (53.4, -34.2, -1.36))):
+    for size, at in WALLS:
         box("edge quay", size, at, wall)
         box("edge coping", tuple(s + 0.1 if s < 1 else s for s in size[:2]) + (0.22,), (at[0], at[1], -0.08), coping)
     iron = materials.steel("graphite")

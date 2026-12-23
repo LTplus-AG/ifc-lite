@@ -11,10 +11,20 @@
     {"name": "town", "at": 0.68, "window": [0.5, 0.75, 0.2, 0.2], "only": "colour", "note": "the photograph gets houses and trees"}
   ],
   "city-building-wide": [
-    {"name": "house behind", "at": 0.79, "window": [0.69, 0.45, 0.08, 0.08]},
-    {"name": "brick house", "at": 0.79, "window": [0.1, 0.4, 0.12, 0.12]},
-    {"name": "shore", "at": 0.79, "window": [0.8, 0.6, 0.08, 0.08]},
-    {"name": "lake", "at": 0.79, "window": [0.5, 0.9, 0.1, 0.1]}
+    {"name": "house behind", "at": 0.82, "window": [0.706, 0.283, 0.051, 0.028], "only": "colour", "note": "trees stand before its lower part"},
+    {"name": "house in the west", "at": 0.82, "window": [0.151, 0.3, 0.046, 0.097], "limits": {"colour": 8}, "note": "its windows are darker near by"},
+    {"name": "house uphill", "at": 0.82, "window": [0.1405, 0.13, 0.093, 0.045], "only": "colour", "note": "its windows are baked, so softer"},
+    {"name": "lawn and path", "at": 0.82, "window": [0.8, 0.56, 0.2, 0.035], "limits": {"size": 0.03}},
+    {"name": "quay", "at": 0.82, "window": [0.86, 0.62, 0.15, 0.04], "only": "colour", "note": "the wall gets its stones"},
+    {"name": "boats", "at": 0.82, "window": [0.48, 0.63, 0.12, 0.03], "only": "colour", "note": "they get oars, ropes and fenders"},
+    {"name": "mirror image", "at": 0.82, "window": [0.4, 0.75, 0.15, 0.08]},
+    {"name": "lake", "at": 0.82, "window": [0.5, 0.9, 0.1, 0.1]}
+  ],
+  "city-building-phone": [
+    {"name": "house uphill", "at": 0.82, "window": [0.12, 0.055, 0.05, 0.04], "only": "colour", "note": "its windows are baked, so softer"},
+    {"name": "quay and boats", "at": 0.82, "window": [0.6, 0.484, 0.15, 0.015], "only": "colour", "note": "the wall gets its stones, the boats oars and ropes"},
+    {"name": "water at the quay", "at": 0.82, "window": [0.5, 0.54, 0.2, 0.03]},
+    {"name": "lake", "at": 0.82, "window": [0.5, 0.75, 0.2, 0.1]}
   ],
   "building-storey-wide": [
     {"name": "staircase", "at": 0.8, "window": [0.42, 0.42, 0.1, 0.1], "only": "colour", "limits": {"colour": 8}, "note": "the storeys above have gone, so daylight falls in"},

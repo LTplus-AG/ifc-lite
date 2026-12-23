@@ -8,6 +8,7 @@ import type { Level, LevelLook, LoadLevel } from '../../contract.js';
 import { cityLife } from '../../life/city.js';
 import { ramp } from '../../composer.js';
 import { poseIn } from '../../route.js';
+import { json } from '../building/house.js';
 import { spreadAt } from '../building/rise.js';
 import { createCountry } from '../site/country.js';
 import { Daylight, daylightUniforms } from '../site/daylight.js';
@@ -36,7 +37,7 @@ export const load: LoadLevel = async (context) => {
   const farHeights = { value: null as Texture | null };
   const reach = QUARTER / 1000 - 0.004;
   const [mistNoise, mistMap] = await Promise.all([context.texture('site/noise.webp', 'data'), context.texture('site/glow.webp', 'data')]);
-  const [country, land, quarter, suburbs, photoNear, photoFar, photoHome, skyMap, facades] = await Promise.all([
+  const [country, land, quarter, suburbs, photoNear, photoFar, photoHome, skyMap, facades, mirror, scales] = await Promise.all([
     createCountry(context, UNIT, { rings: low ? ['mid', 'near', 'home'] : ['alps', 'mid', 'near', 'home'], uniforms: base, heightMap: farHeights, mistNoise, mistMap, hole: new Vector4(-reach, -reach, reach, reach) }),
     context.gltf('city/land.glb'),
     context.gltf('city/houses.glb'),
@@ -46,6 +47,9 @@ export const load: LoadLevel = async (context) => {
     context.texture('site/home.avif', 'color'),
     context.texture('city/sky.webp', 'data'),
     context.texture('city/facade.webp', 'color'),
+    // The building's own files: the lake ends up the same as there.
+    context.texture('building/reflection.avif', 'light'),
+    json<{ reflection: number }>(context, 'building/scales.json'),
   ]);
   const shadow = new SunShadow(new Scene(), low ? 1024 : 2048, UNIT, renderer.capabilities.reversedDepthBuffer);
   const uniforms = {
@@ -55,8 +59,6 @@ export const load: LoadLevel = async (context) => {
     closeUp: { value: 0 },
     /** 0 to 1 with the first storey of the new house. */
     rising: { value: 0 },
-    /** 1 when the trees beside the plot are gone. */
-    makeRoom: { value: 0 },
     /** Metres around the plot that already show the building's own surroundings. */
     taken: { value: 0 },
   };
@@ -103,7 +105,7 @@ export const load: LoadLevel = async (context) => {
   const nearMap = drawHeights(renderer, near, [...ground, houses.casters[1]], QUARTER / 1000, low ? 512 : 1024);
   near.remove(metres);
 
-  const water = createWater(uniforms, nearMap.texture, farHeights, low ? 12 : 26, UNIT);
+  const water = createWater(uniforms, nearMap.texture, farHeights, { mirror, scale: scales.reflection }, quality, UNIT);
   const sky = createSky(base);
   const root = new Group();
   root.add(sky, country.root, metres, water, ...trees.meshes);
@@ -127,7 +129,8 @@ export const load: LoadLevel = async (context) => {
       uniforms.plotMark.value = 1 - Math.min(1, Math.max(0, (t - 0.7) / 0.1));
       const near = Math.min(1, Math.max(0, (t - 0.08) / 0.3));
       uniforms.closeUp.value = near * near * (3 - 2 * near);
-      uniforms.makeRoom.value = Math.min(1, Math.max(0, (t - 0.16) / 0.16));
+      // Light, haze and colours of the building's level are here before its garden is.
+      base.afternoon.value = ramp(0.3, 0.72, t);
       const distance = poseIn(CITY, CITY + t).distance * UNIT;
       uniforms.taken.value = spreadAt(t - 1);
       const moved = house.update(t);

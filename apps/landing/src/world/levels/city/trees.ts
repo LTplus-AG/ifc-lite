@@ -7,7 +7,7 @@
  * A crown is a lumpy shell wrapped in cards of leaves; far crowns keep the shell only.
  *
  * File: `trees.bin`, 12 bytes a tree: x, y, z (int16, 1/30 m), height and radius (uint8, 1/6 and 1/12 m),
- * colour (3 x uint8, square root) and a dice roll. Sorted by distance from the parcel.
+ * colour (3 x uint8, square root) and a dice roll. Sorted by distance from the parcel; bushes come after the trees nearby.
  */
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, IcosahedronGeometry, InstancedBufferAttribute, InstancedBufferGeometry, LinearMipmapLinearFilter, Mesh, RepeatWrapping, ShaderMaterial, Vector3,
@@ -101,25 +101,31 @@ function crownGeometry(cards: number, detail: number): BufferGeometry {
     .setAttribute('out4', new BufferAttribute(new Float32Array(outs), 4));
 }
 
+/** Trees up to so many metres from the house and at least so high stand on a stem; world/city/plot_shapes.py makes those. */
+const STEMS = { near: 75, tall: 6 } as const;
+
+/** What is lower than this many metres gets a plain crown; the same number stands in world/city/quarter.py. */
+const SMALL = 3.5;
+
 /** World position of a crown vertex in metres. Crowns start at a fifth of the tree, columns lower. */
 const PLACE = /* glsl */ `
 attribute vec4 tree;   // foot x, y, z in metres, dice
 attribute vec4 crown;  // height, radius, unused, unused
 attribute vec4 out4;
-uniform float toKm, makeRoom, taken, closeUp;
+uniform float toKm, taken, closeUp, afternoon;
+const float NEAR = ${STEMS.near.toFixed(1)}, TALL = ${STEMS.tall.toFixed(1)}, SMALL = ${SMALL.toFixed(1)};
 vec3 crownAt(vec3 p) {
-  // Whole trees beside the plot sink away before the building comes.
   float away = length(tree.xyz);
-  float stays = 1.0 - makeRoom * step(away, 42.0);
   // Where the building brings its own trees, ours sink as those come up: two crowns in one place would mix leaf by leaf.
-  stays *= smoothstep(0.64, 0.80, away / max(taken, 0.001));
+  float stays = smoothstep(0.64, 0.80, away / max(taken, 0.001));
   float turn = tree.w * 6.2832;
   mat2 spin = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
   vec3 o = out4.xyz;
   float lump = 1.0 + 0.09 * (sin(o.x * 5.1 + tree.w * 31.0) + sin(o.y * 6.3 + tree.w * 17.0) * sin(o.z * 5.7 + tree.w * 53.0));
   p.xz = spin * (p.xz * lump) * crown.y * 1.06;
-  // There are no trunks: from the side the lowest branches come down to the ground.
-  float foot = crown.x * (crown.x > 6.0 ? mix(0.20, 0.04, closeUp) : 0.06 - 0.10 * closeUp);
+  // Only trees round the plot have a stem (STEMS); from the side the lowest branches of the others come down to the ground.
+  float bare = length(tree.xz) < NEAR ? 0.24 : mix(0.20, 0.04, closeUp);
+  float foot = crown.x * (crown.x > TALL ? bare : 0.06 - 0.10 * closeUp);
   return tree.xyz + vec3(p.x, foot + p.y * lump * (crown.x - foot), p.z) * stays;
 }`;
 
@@ -133,6 +139,8 @@ varying vec3 vTint;
 varying float vCard;
 varying float vHigh;
 varying float vKind;
+varying float vSpecies;
+varying float vOurs;
 void main() {
   vKind = fract(tree.w * 5.7);
   vMetres = crownAt(position);
@@ -142,6 +150,12 @@ void main() {
   vCard = out4.w;
   vHigh = position.y;
   vTint = tint.rgb * tint.rgb;
+  // The building's level knows three kinds of tree, chosen like this (forest() in world/blender/building_context.py).
+  float slim = crown.x / max(crown.y, 0.4);
+  bool spruce = slim > 5.0 || (slim > 3.4 && vTint.b > 0.55 * vTint.g);
+  vOurs = length(tree.xz) < 20.0 ? afternoon : 0.0;
+  vSpecies = afternoon * smoothstep(240.0, 130.0, length(tree.xz)) * step(SMALL, crown.x);
+  vTint = mix(vTint, spruce ? vec3(0.068, 0.098, 0.084) : crown.x > 10.5 ? vec3(0.074, 0.119, 0.028) : vec3(0.097, 0.145, 0.037), vSpecies);
   gl_Position = projectionMatrix * viewMatrix * vec4(vMetres / (toKm * 1000.0), 1.0);
 }`;
 
@@ -155,6 +169,8 @@ varying vec3 vTint;
 varying float vCard;
 varying float vHigh;
 varying float vKind;
+varying float vSpecies;
+varying float vOurs;
 void main() {
   vec4 leaf = vCard > 0.5 ? texture2D(leafMap, vUv) : vec4(0.45, 0.0, 0.0, 1.0);
   // Mipmaps thin a cut-out; hold its coverage.
@@ -173,7 +189,7 @@ void main() {
   float tone = mix(0.42, 1.30, leaf.r) * (0.62 + 0.48 * clump + 0.30 * dapple);
   // Beech, lime, maple, walnut: from blue-green to olive, each tree its own.
   vec3 kind = mix(vec3(0.60, 0.80, 0.66), vec3(0.88, 0.82, 0.44), vKind);
-  vec3 colour = vTint * tone * kind * mix(0.84, 1.14, fract(vKind * 7.3));
+  vec3 colour = vTint * tone * mix(kind * mix(0.84, 1.14, fract(vKind * 7.3)), vec3(0.61, 0.66, 1.0), vSpecies);
   colour *= mix(vec3(1.0), vec3(0.72, 0.68, 0.64) * mix(0.60, 1.40, fine.r * fine.a), detail);
   float deep = mix(0.42, 1.0, smoothstep(0.05, 0.75, vHigh)) * mix(0.60, 1.0, vCard);
   float shade = sunShadow(vMetres, normal, jitter(gl_FragCoord.xy));
@@ -186,6 +202,8 @@ void main() {
   vec3 ray = normalize(vMetres - cameraPosition * toKm * 1000.0);
   light += sunLight * vec3(0.55, 0.75, 0.18) * pow(max(0.0, dot(ray, toSun)), 3.0) * shade * 0.35 * vCard;
   gl_FragColor = finish(colour * light);
+  // In the building's level no haze lies over the trees and beds beside the house.
+  if (vOurs > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, clearAir(colour * light, cameraPosition * toKm, vMetres * 0.001), vOurs);
 }`;
 
 export interface Trees {
@@ -212,7 +230,7 @@ export async function createTrees(context: LevelContext, uniforms: Uniforms, sha
     crown.set([small[b + 6] / 6, small[b + 7] / 12, 0, 0], i * 4);
     tint.set([small[b + 8], small[b + 9], small[b + 10], 255], i * 4);
     const away = Math.hypot(tree[i * 4], tree[i * 4 + 2]);
-    if (away < 210) close = i + 1;
+    if (away < 210 && crown[i * 4] >= SMALL) close = i + 1;
     if (away < 480) quarter = i + 1;
   }
   const leaves = leafPicture();

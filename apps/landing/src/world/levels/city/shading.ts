@@ -80,6 +80,13 @@ void main() {
   if (normal.y < 0.0) normal = -normal;
   float steep = smoothstep(0.75, 0.35, normal.y);
   vec3 colour = photo(vMetres.xz, 0.0);
+  // What the building level makes of the photograph's meadows, outside our garden (GARDEN in world/city/plot.py).
+  float ours = step(-26.0, vMetres.x) * step(vMetres.x, 53.0) * step(-21.0, vMetres.z);
+  float green = smoothstep(1.0, 1.12, colour.g / max(max(colour.r, colour.b), 0.002));
+  // From the air our lawns are as fresh as the park's; mown and seen from the lake they are paler.
+  float lawns = step(-66.0, vMetres.x) * step(vMetres.x, 53.0) * step(-21.0, vMetres.z);
+  colour *= mix(vec3(1.0), vec3(0.64, 0.87, 0.55), green * lawns * (1.0 - afternoon));
+  colour = mix(colour, mix(vec3(0.050, 0.088, 0.024), vec3(0.105, 0.128, 0.044), texture2D(noiseMap, vMetres.xz * 0.021).r), green * (1.0 - ours) * afternoon);
   float far = length(cameraPosition * toKm * 1000.0 - vMetres);
   // Closer than the photograph is sharp: grass and asphalt grain.
   float close = 1.0 - smoothstep(60.0, 260.0, far);

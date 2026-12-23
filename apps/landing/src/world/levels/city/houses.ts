@@ -25,7 +25,6 @@ void main() {
 const WALL = /* glsl */ `
 ${COMMON_GLSL}
 uniform sampler2D facadeMap;
-uniform float closeUp;
 varying vec2 vBay;
 varying vec4 vHouse;
 
@@ -38,7 +37,15 @@ vec3 render(float dice) {
   if (dice < 0.77) return mix(vec3(0.46, 0.31, 0.15), vec3(0.54, 0.41, 0.24), own);
   if (dice < 0.86) return mix(vec3(0.47, 0.30, 0.23), vec3(0.55, 0.42, 0.35), own);
   if (dice < 0.93) return mix(vec3(0.33, 0.36, 0.29), vec3(0.44, 0.46, 0.40), own);
-  return mix(vec3(0.205, 0.110, 0.082), vec3(0.275, 0.170, 0.128), own);
+  // On the way in brick turns grey-beige: red walls next door would draw the eye from our house. As in
+  // houses() in world/blender/building_context.py.
+  return mix(mix(vec3(0.205, 0.110, 0.082), vec3(0.275, 0.170, 0.128), own), vec3(0.30, 0.275, 0.24), afternoon);
+}
+
+/** The same as the building level shows it: a little greyer, and the whitest ones near our house warm with age. */
+vec3 aged(vec3 wall) {
+  float pale = clamp((max(wall.r, max(wall.g, wall.b)) - 0.5) / 0.1, 0.0, 1.0) * clamp((420.0 - length(vMetres.xz)) / 200.0, 0.0, 1.0);
+  return mix(vec3(dot(wall, vec3(1.0 / 3.0))), wall, 0.75) * mix(vec3(1.0), vec3(0.66, 0.60, 0.50), pale);
 }
 
 /** Half texels keep neighbours out; the sheet counts storeys from the bottom, the picture from the top. */
@@ -72,7 +79,8 @@ void main() {
     bay = mix(vec4(0.30, 0.29, 0.27, 0.0), pane, smoothstep(0.55, 0.78, pane.a));
   }
   float glass = smoothstep(0.75, 0.95, bay.a);
-  vec3 colour = bay.rgb * mix(render(vHouse.r) / 0.61, vec3(1.0), smoothstep(0.05, 0.45, bay.a));
+  vec3 wall = render(vHouse.r);
+  vec3 colour = bay.rgb * mix(mix(wall, aged(wall), afternoon) / 0.61, vec3(1.0), smoothstep(0.05, 0.45, bay.a));
   // Where a window is smaller than a pixel its row still reads darker than the wall.
   colour *= 1.0 - 0.38 * smoothstep(0.25, 0.75, bay.a);
   float dirt = texture2D(noiseMap, vec2(vMetres.x + vMetres.z, vMetres.y) * 0.05).r;
@@ -80,8 +88,6 @@ void main() {
   // Far houses share the tone of their roofs and gardens, as a lens sees them.
   float away = smoothstep(420.0, 900.0, length(vMetres.xz));
   colour = mix(colour, photo(vMetres.xz, 2.0) + colour * 0.16, 0.74 * away);
-  // From the lake at eye level the walls fill the picture: less white, so trees and walls belong to one light.
-  colour *= mix(vec3(1.0), vec3(0.76, 0.77, 0.79), closeUp);
   float foot = vHouse.b * 12.0;
   float sky = 0.52 + 0.42 * smoothstep(0.0, 7.0, foot);
   float shade = sunShadow(vMetres, normal, jitter(gl_FragCoord.xy)) * lit;

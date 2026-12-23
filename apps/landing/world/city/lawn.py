@@ -4,7 +4,8 @@
 """Where the lawns of the plot lie, for the painted ground and for the grass that stands on it. Local metres."""
 import numpy as np
 
-LAWNS = ((-13.5, -17.0, 28.4, 9.5), (-19.5, -17.0, -13.5, -8.0), (-12.0, -34.0, 25.0, -22.0))
+# Those of plot.py, the first one round the gravel court: x0, y0, x1, y1.
+LAWNS = ((-26.2, -16.6, -17.0, 14.6), (19.0, -16.6, 30.6, 14.6), (-17.0, 9.5, 19.0, 14.6), (-22.0, -34.0, 30.6, -19.0), (33.6, -34.0, 53.2, 14.6))
 
 
 def inside(x, y):

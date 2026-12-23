@@ -4,6 +4,8 @@
 
 /** The lake at the quay: depth colour from the photograph, small waves, mirrored shore, hills and sky. */
 import { Mesh, PlaneGeometry, ShaderMaterial, type Texture } from 'three';
+import type { LevelContext } from '../../contract.js';
+import { LAKE_GLSL, lakeTaps, lakeUniforms } from '../building/lake.js';
 import { FLASHES_GLSL } from '../site/daylight.js';
 import { COMMON_GLSL, LAKE_LEVEL, PHOTO, QUARTER, VERTEX } from './shading.js';
 
@@ -12,6 +14,7 @@ type Uniforms = Record<string, { value: unknown }>;
 const WATER = /* glsl */ `
 ${COMMON_GLSL}
 ${FLASHES_GLSL}
+${LAKE_GLSL}
 uniform sampler2D nearHeights, farHeights;
 uniform float closeUp;
 
@@ -94,6 +97,10 @@ vec3 mirroredNear(vec3 from, vec3 up, vec3 ray, vec2 wave) {
 
 void main() {
   vec3 eye = cameraPosition * toKm * 1000.0;
+  // The lake of the building's level, here before the rest of that level is: water, waves and mirror image are the same.
+  // AFTERNOON is that level's haze as its exposure shows it.
+  vec3 later = afternoon > 0.0 ? lakeLight(vMetres, eye - vMetres) * AFTERNOON / haze : vec3(0.0);
+  if (afternoon > 0.999) { gl_FragColor = vec4(later, 1.0); return; }
   vec3 ray = normalize(vMetres - eye);
   float far = distance(eye, vMetres);
   vec2 p = vMetres.xz;
@@ -142,16 +149,18 @@ void main() {
     float bright = max(sharp.r, max(sharp.g * 0.72, sharp.b * 0.8));
     colour = mix(colour, sharp * daylightOn(vec3(0.0, 1.0, 0.0), 1.0, shade), raft * smoothstep(0.075, 0.16, bright));
   }
-  gl_FragColor = finish(colour);
+  colour = clearAir(colour, eye * 0.001, vMetres * 0.001);
+  gl_FragColor = vec4(mix(colour, later, afternoon), 1.0);
 }`;
 
-export function createWater(uniforms: Uniforms, nearHeights: Texture, farHeights: { value: Texture | null }, steps: number, unit: number): Mesh<PlaneGeometry, ShaderMaterial> {
+/** `next` is what the building's lake mirrors and how bright that picture is. */
+export function createWater(uniforms: Uniforms, nearHeights: Texture, farHeights: { value: Texture | null }, next: { mirror: Texture; scale: number }, quality: LevelContext['quality'], unit: number): Mesh<PlaneGeometry, ShaderMaterial> {
   const material = new ShaderMaterial({
     name: 'lake at the quay',
-    uniforms: { ...uniforms, nearHeights: { value: nearHeights }, farHeights },
+    uniforms: { ...uniforms, ...lakeUniforms(next.mirror, next.scale, uniforms.clockTime as { value: number }), nearHeights: { value: nearHeights }, farHeights },
     vertexShader: VERTEX,
     fragmentShader: WATER,
-    defines: { TAPS: 3, STEPS: steps },
+    defines: { TAPS: 3, STEPS: quality === 'low' ? 12 : 26, LAKE_TAPS: lakeTaps(quality) },
   });
   const size = (2 * QUARTER) / unit;
   const mesh = new Mesh(new PlaneGeometry(size, size).rotateX(-Math.PI / 2), material);

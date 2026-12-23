@@ -15,8 +15,6 @@ from nodes import Graph
 ROAD = (23.0, 40.5)
 LINES = (26.2, 31.2, 36.4)
 STEEP = 0.95  # rise over run from which on a cell is wall
-# Hedges and shrubs before the terrace walls: x0, x1, y, height. The gap is the drive between the villas.
-ROWS = [(-101, -47, 41.0, 2.4), (-15, 36, 40.2, 2.2), (47, 101, 41.0, 2.3), (-60, -27.5, 21.0, 1.9), (54.5, 70, 20.8, 2.0)]
 
 
 def _cover(path, points, half):
@@ -92,17 +90,3 @@ def even(z, cell=0.5):
         padded = np.pad(z, 2, mode="edge")
         z = pick(np.stack([padded[2 + i:n + 2 + i, 2 + j:n + 2 + j] for i in (-2, 0, 2) for j in (-2, 0, 2)]), axis=0)
     return z
-
-
-def shrubs(rng, z, half):
-    """Rows for `forest`: x, y, z, height, radius and a colour. Clipped by eye, not by machine."""
-    n, rows = z.shape[0], []
-    for x0, x1, y0, tall in ROWS:
-        x = x0
-        while x < x1:
-            height = tall * rng.uniform(0.75, 1.25)
-            y = y0 + rng.uniform(-0.5, 0.5)
-            row, column = (int((half - y) / (2 * half) * n), int((x + half) / (2 * half) * n))
-            rows.append((x, y, float(z[min(n - 1, row), min(n - 1, column)]) - 0.22 * height, height * 1.22, height * 0.62, 0.1, 0.16, 0.05))
-            x += height * rng.uniform(0.55, 0.85)
-    return rows

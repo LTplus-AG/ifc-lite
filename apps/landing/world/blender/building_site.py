@@ -12,25 +12,10 @@ import building_shore
 import materials
 import trees
 from nodes import polyhaven_model
+from plot import BEDS, FLOWERS, GROUND, HEDGE, HEDGES, TREES  # its folder is on the path since building_shore
 
-# Zones as (material, x0, x1, y0, y1, height). Later zones lie on top.
-GROUND = [
-    ("gravel", -26.2, 53.2, -40.2, 21.2, -0.012),
-    ("grass", -26.2, 30.6, -16.6, 14.6, -0.006),
-    ("grass", -22.0, 30.6, -34.0, -19.0, -0.006),
-    ("grass", 33.6, 53.2, -34.0, 14.6, -0.006),
-    ("gravel", -17, 19, -16.8, 9.5, 0.0),
-    ("paving", -15.0, 16.0, -9.6, -6.9, 0.02),
-    ("paving", 13.4, 16.0, -6.9, 9.0, 0.02),
-]
 LAWNS = [(-60, 30.5, -16.5, 14.5), (-21.9, 30.5, -33.9, -19.1), (33.7, 53.0, -33.9, 14.5)]
-BEDS = [(-12.0, -1.5, -13.6, -10.8), (2.2, 9.6, -13.9, -11.2), (16.9, 18.7, -8.5, 7.0), (12.2, 15.4, -16.4, -14.0)]
-# Marigolds along the path, as on the aerial photograph.
-FLOWERS = [(-48.0, -26.5, 12.2, 13.8), (-10.5, 11.5, 12.2, 13.8), (27.0, 28.6, -8.5, 4.5)]
 TABLES = ((4.7, -8.5), (7.0, -8.15), (9.2, -8.6))
-HEDGES = [(-26.0, 20.6, 29.0, 20.6), (34.2, 20.6, 53.0, 20.6), (53.0, 20.2, 53.0, -20.0)]
-# x, y, seed, height, stems. Nothing tall south of the house: the rooms look onto the lake.
-TREES = [(-8.8, -12.0, 5, 7.8, 4), (17.9, 3.2, 14, 8.6, 3), (-18.8, -2.0, 9, 9.6, 3)]
 
 
 def _add(name, mesh, material=None, location=(0, 0, 0), turn=0.0, scale=1.0):
@@ -215,7 +200,7 @@ def bench(x, y, turn=0.0):
         box("prop bench leg", (0.12, 0.44, 0.43), (x + c * e, y + s * e, 0.215), materials.concrete("screed"), turn)
 
 
-def hedge(rng, x0, y0, x1, y1, height=1.7):
+def hedge(rng, x0, y0, x1, y1, height=HEDGE):
     """A clipped hornbeam hedge, already turning."""
     count = max(1, round(math.hypot(x1 - x0, y1 - y0) / 1.5))
     turn = math.atan2(y1 - y0, x1 - x0)

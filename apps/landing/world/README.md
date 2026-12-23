@@ -32,6 +32,7 @@ Zooming in shows more of the same thing, never another thing. While one level fa
 with the same camera, so whatever both of them draw must be the same: place, size, turn, light and what lies around it.
 The inner level is right and the outer one follows it, except where the outer one shows surveyed ground (site and city): there
 the drawn part follows the real one.
+What is invented on our plot, garden, quay, trees and boats, comes from one list of places for city and building: `city/plot.py`.
 
 `tools/handovers.mjs` photographs every crossfade, there and back, with both levels, the outer one alone and the inner one alone.
 `tools/handovers.py` measures the places listed in `tools/handovers.json` (shift in pixels, size, turn, colour distance) and lays

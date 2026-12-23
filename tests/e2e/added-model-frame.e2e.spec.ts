@@ -15,7 +15,8 @@
  * offset is another one: it comes from fewer elements than the final one. No step waits for a fixed time. Positions are read from the scene the
  * renderer draws, not from the store.
  *
- * The last case adds a model from the local cache, stored beside one model and then added to another (#14592).
+ * Another case adds a model from the local cache, stored beside one model and then added to another (#14592).
+ * The last one adds two models at the same time to an open one that has no offset for them (#14647).
  */
 
 import { writeFileSync } from 'node:fs';
@@ -45,7 +46,7 @@ type ViewerWindow = typeof globalThis & {
  * Doors that all map one box, on a 100-wide grid from `at`, with a gap after the first ones. Returns the first and last door's id.
  * `cached` also adds a wall that is drawn flat (a model without any is never stored) and blank lines up to the cached size.
  */
-function doorsAt(at: Point, name: string, cached: boolean): { text: string; first: number; last: number } {
+function doorsAt(at: Point, name: string, cached: boolean, count = DOORS): { text: string; first: number; last: number } {
   const lines = [
     'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
     `FILE_NAME('${name}.ifc','2026-12-22T00:00:00',(''),(''),'','','');`, "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
@@ -62,7 +63,7 @@ function doorsAt(at: Point, name: string, cached: boolean): { text: string; firs
   ];
   const doors: number[] = [];
   let id = 25;
-  for (let i = 0; i < DOORS; i++, id += 7) {
+  for (let i = 0; i < count; i++, id += 7) {
     if (i === PREVIEWED_DOORS) lines.push('\n'.repeat(GAP_BYTES));
     const x = at[0] + (i % 100) * 1.5, y = at[1] + Math.floor(i / 100) * 2.5;
     lines.push(`#${id}=IFCMAPPEDITEM(#16,#17);`, `#${id + 1}=IFCSHAPEREPRESENTATION(#5,'Body','MappedRepresentation',(#${id}));`,
@@ -86,7 +87,7 @@ function doorsAt(at: Point, name: string, cached: boolean): { text: string; firs
     `#${id + 3}=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000008',$,$,$,(${products.map((product) => `#${product}`).join(',')}),#23);`,
     'ENDSEC;', 'END-ISO-10303-21;', '');
   if (cached) lines.splice(-3, 0, '\n'.repeat(Math.max(0, CACHED_BYTES - lines.join('\n').length)));
-  return { text: lines.join('\n'), first: doors[0], last: doors[DOORS - 1] };
+  return { text: lines.join('\n'), first: doors[0], last: doors[count - 1] };
 }
 
 function writeModel(testInfo: TestInfo, name: string, at: Point, cached = false) {
@@ -234,5 +235,29 @@ test('an instanced model from the cache, stored beside another first model, is d
     const apart = b.low.map((value, axis) => value - a.low[axis]);
     for (const [axis, metres] of [1200, 15, 500].entries()) expect(apart[axis], `${which} door, axis ${axis}: ${apart.join(', ')}`).toBeCloseTo(metres, 2);
     expect(b.offset, 'moved onto the first model\'s offset').toEqual(a.offset);
+  }
+});
+
+test('two instanced models added at the same time are drawn at their distance in the world', async ({ page }, testInfo) => {
+  const local = doorsAt([0, 0, 0], 'local', false, 10), localPath = testInfo.outputPath('local.ifc'); // small: drawn flat, without an offset
+  writeFileSync(localPath, local.text);
+  const one = writeModel(testInfo, 'one', SITE), two = writeModel(testInfo, 'two', NEIGHBOUR);
+  await openViewer(page, false);
+  await page.locator('#file-input-open').setInputFiles(localPath);
+  await settled(page, { 'local.ifc': [local.first, local.last] });
+  await page.evaluate(holdFirstFrame); // from here: holds the first added model
+  await page.locator('#file-input-add').setInputFiles(one.path);
+  await page.waitForFunction(() => (globalThis as ViewerWindow).__heldPrimary!.held, null, { timeout: LOAD_TIMEOUT_MS });
+  await page.locator('#file-input-add').setInputFiles(two.path);
+  await page.waitForFunction(() => (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().loadingFileName === 'two.ifc', null, { timeout: LOAD_TIMEOUT_MS });
+  await page.evaluate(() => (globalThis as ViewerWindow).__heldPrimary!.release('all'));
+  await settled(page, { 'local.ifc': [local.first, local.last], 'one.ifc': [one.first, one.last], 'two.ifc': [two.first, two.last] });
+
+  for (const which of ['first', 'last'] as const) {
+    const a = await drawn(page, 'one.ifc', one[which]), b = await drawn(page, 'two.ifc', two[which]);
+    for (const door of [a, b]) expect(door, 'drawn by the instanced pipeline only').toMatchObject({ instanced: true, flat: 0, flatInModel: 0 });
+    const apart = b.low.map((value, axis) => value - a.low[axis]);
+    // East 500, up 10, south 300, in the renderer's Y-up axes.
+    for (const [axis, metres] of [500, 10, 300].entries()) expect(apart[axis], `${which} door, axis ${axis}: ${apart.join(', ')}`).toBeCloseTo(metres, 2);
   }
 });

@@ -209,10 +209,11 @@ function build(store: IfcDataStore, view: ClassificationReadView | undefined): C
         }
         // Without source bytes only the forwarded rows can name a reference.
         for (const info of extractClassificationsOnDemand(store, id, view)) {
-            const [Identification, Name, Location] = [text(info.identification), text(info.name), text(info.location)];
-            const root = info.unresolved ? tree.special('unresolved')
-                : text(info.system) ? tree.system(text(info.system), {}) : tree.special('no-system');
-            tree.associate(Identification || Name || Location ? tree.reference(root, { Identification, Name, Location }) : root, id);
+            const [system, Identification, Name, Location] = [text(info.system), text(info.identification), text(info.name), text(info.location)];
+            const root = info.unresolved ? tree.special('unresolved') : system ? tree.system(system, {}) : tree.special('no-system');
+            // An association with the IfcClassification itself comes with its Name as both system and name.
+            const onSystem = !!system && !Identification && Name === system;
+            tree.associate(!onSystem && (Identification || Name || Location) ? tree.reference(root, { Identification, Name, Location }) : root, id);
         }
     }
     return tree.finish();

@@ -47,8 +47,8 @@ END-ISO-10303-21;
 const TYPED = 'IFCPROPERTYSETDEFINITIONSET((#12,#14))';
 const BARE = '(#12,#14)';
 
-async function open(text: string) {
-  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+async function open(text: string, deferPropertyAtomIndex = false) {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true, deferPropertyAtomIndex });
   const view = new MutablePropertyView(null, 'm');
   view.setOnDemandExtractor((id, live = view, owner = id) => extractPropertiesOnDemand(store, id, live, owner));
   return { store, view };
@@ -152,6 +152,18 @@ ${records}ENDSEC;`);
     expect(written(save(await open(text), 'IFC4')), 'save').toEqual(expected);
     const parsed = parseStep(text);
     expect(written(serializeSubset({ keep: new Set(parsed.instances.keys()), rewritten: new Map() }, parsed)), 'subset').toEqual(expected);
+  });
+
+  it.each([
+    // The parser keeps property values in an index of their own here, so #10 comes up in both.
+    ['the last number of all', 10, ['10 RELDEFINESBYPROPERTIES', '30 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '10 PROPERTYSINGLEVALUE']],
+    // #30 ends one index and starts the other, which drops the relation of that number.
+    ['the relation written right before it', 30, ['10 RELDEFINESBYPROPERTIES', '20 RELDEFINESBYPROPERTIES', '30 PROPERTYSINGLEVALUE']],
+  ] as const)('saves a file that repeats a relation number for a property value, %s', async (_case, id, expected) => {
+    const value = `#${id}=IFCPROPERTYSINGLEVALUE('N',$,IFCLABEL('x'),$);\n`;
+    // Without the property value #2, so that #30 can be the first of its index.
+    const text = file(rel(10) + rel(30) + rel(20) + value).replace(/#2=.*\n/, '').replace('(#2)', `(#${id})`);
+    expect(written(save(await open(text, true), 'IFC4'))).toEqual(expected);
   });
 
   it('goes by the type a record was given in the session', async () => {

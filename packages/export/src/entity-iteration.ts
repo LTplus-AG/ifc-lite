@@ -123,8 +123,10 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
 }
 
 /**
- * `records` (ascending by id), with each `IfcRelDefinesByProperties` in the
- * place of the one the file has at that turn. Everything else stays put.
+ * The records of `index` that `read` yields (ascending by id), with each
+ * `IfcRelDefinesByProperties` in the place of the one the file has at that
+ * turn. Everything else stays put. `read` runs a second time, with a list of
+ * warnings that is thrown away, when the relations are not in order already.
  *
  * A reader takes an element's property sets in the order of their relations,
  * and a relation an earlier save split off stands right beside its original
@@ -132,20 +134,15 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
  * and an edit by name would reach another of two sets with one name (#14588).
  */
 export function propertyRelationsInFileOrder(
-  records: Iterable<[number, ExportEntityRef]>,
-  index: Pick<EffectiveEntityIndex, 'byType' | 'get' | 'isOverlayCreated' | 'effectiveType'>,
+  index: EffectiveEntityIndex,
+  read: (index: EffectiveEntityIndex, warnings: string[]) => Iterable<[number, ExportEntityRef]>,
+  warnings: string[],
 ): Iterable<[number, ExportEntityRef]> {
-  const ids = index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? [];
-  // A number the file repeats stays listed here under the type of each of its
-  // records, but only the last record is written, and that one may be a wall.
-  const sourceRef = (id: number) => {
-    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
-    return ref && index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' ? ref : undefined;
-  };
+  const records = read(index, warnings);
   // Nearly every file has them in order already, which takes no copy to see.
   let lastId = -1, lastOffset = -1;
-  const inOrder = ids.every(id => {
-    const ref = sourceRef(id);
+  const inOrder = (index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []).every(id => {
+    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
     if (!ref) return true;
     const follows = id > lastId && ref.byteOffset > lastOffset;
     lastId = id;
@@ -153,16 +150,17 @@ export function propertyRelationsInFileOrder(
     return follows;
   });
   if (inOrder) return records;
-  const relations = new Map<number, ExportEntityRef>();
-  for (const id of ids) {
-    const ref = sourceRef(id);
-    if (ref) relations.set(id, ref);
-  }
-  const inFile = [...relations].sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
+  // Taken from the records themselves: for a number the file repeats, the list
+  // above can name a record that is not written, or one written as a wall.
+  const isRelation = ([id, ref]: [number, ExportEntityRef]) =>
+    index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' && !index.isOverlayCreated(id);
+  const inFile: [number, ExportEntityRef][] = [];
+  for (const record of read(index, [])) if (isRelation(record)) inFile.push(record);
+  inFile.sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
   return {
     *[Symbol.iterator]() {
       let turn = 0;
-      for (const record of records) yield relations.has(record[0]) ? inFile[turn++] : record;
+      for (const record of records) yield isRelation(record) ? inFile[turn++] : record;
     },
   };
 }

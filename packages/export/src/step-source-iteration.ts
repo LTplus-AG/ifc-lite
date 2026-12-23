@@ -156,7 +156,7 @@ export function writeSourceEntityLines(
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
-    for (const [expressId, entityRef] of propertyRelationsInFileOrder(lastRecordPerId(pass.effective, pass.warnings), pass.effective)) {
+    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, pass.warnings)) {
       // Skip overlay-only entities — emitted by the overlay-created-entities
       // block back in `export()`.
       // A ref this source cannot address is skipped by the same test rather

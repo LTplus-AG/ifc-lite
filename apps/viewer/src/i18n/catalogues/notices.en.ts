@@ -68,6 +68,7 @@ export const noticesEn = {
   'notices.export.models': { one: 'Exported {models} models ({count} change)', other: 'Exported {models} models ({count} changes)' },
   'notices.export.emptySets': { one: '{count} empty property set left out (IFCX cannot represent an empty set)', other: '{count} empty property sets left out (IFCX cannot represent an empty set)' },
   'notices.export.sharedNames': { one: '{count} property shared a name across property sets, and only one value was kept', other: '{count} properties shared a name across property sets, and only one value was kept' },
+  'notices.export.lostLags': { one: '{count} dependency was exported without its lag, because the lag in the source file could not be read', other: '{count} dependencies were exported without their lags, because the lags in the source file could not be read' },
   'notices.export.ifcx': 'Exported IFCX: {nodes} nodes, {meshes} meshes, {properties} properties',
   'notices.export.csv.entities': 'Exported entities CSV',
   'notices.export.csv.properties': 'Exported properties CSV',

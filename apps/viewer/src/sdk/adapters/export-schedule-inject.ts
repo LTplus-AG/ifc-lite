@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
+import { toast } from '@/components/ui/toast-store';
+import { resolve as translate } from '@/i18n/registry';
 import { MAX_EXPRESS_ID } from './export-schedule-step-resync.js';
 import { scheduleSourceIds, stripScheduleEntities } from './export-schedule-strip.js';
 
@@ -107,6 +109,9 @@ function serializeAndSpliceSchedule(
     throw new Error(
       `Cannot export the schedule: emitting ${result.nextId - 1 - maxId} record(s) after #${maxId} would exceed the maximum u32 express ID (${MAX_EXPRESS_ID}).`,
     );
+  }
+  if (result.stats.lagsNotWritten > 0) {
+    toast.info(translate('notices.export.lostLags', { count: result.stats.lagsNotWritten }));
   }
   return spliceBeforeEndSec(stepContent, result.lines);
 }

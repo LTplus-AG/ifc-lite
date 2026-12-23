@@ -42,8 +42,8 @@ import {
   asRefList,
   sequenceTypeFromString,
   extractTaskTime,
-  extractLagTimeSeconds,
 } from './schedule-types.js';
+import { extractSequenceLag } from './schedule-sequence-lag.js';
 import type {
   SequenceTypeEnum,
   TaskDurationType,
@@ -371,19 +371,13 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
     const relating = taskByExpressId.get(relatingId);
     const related = taskByExpressId.get(relatedId);
     if (!relating || !related) continue;
-    const lagId = asRef(a[REL_SEQUENCE_ATTR.TimeLag]);
-    const { seconds: timeLagSeconds, duration: timeLagDuration } =
-      lagId !== undefined
-        ? extractLagTimeSeconds(reader, lagId)
-        : {};
     sequences.push({
       globalId: asString(a[REL_SEQUENCE_ATTR.GlobalId]) ?? '',
       relatingTaskGlobalId: relating.globalId,
       relatedTaskGlobalId: related.globalId,
       sequenceType: sequenceTypeFromString(asEnum(a[REL_SEQUENCE_ATTR.SequenceType])),
       userDefinedSequenceType: asString(a[REL_SEQUENCE_ATTR.UserDefinedSequenceType]),
-      timeLagSeconds,
-      timeLagDuration,
+      ...extractSequenceLag(reader, a[REL_SEQUENCE_ATTR.TimeLag]),
     });
   }
 

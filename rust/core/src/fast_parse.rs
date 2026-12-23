@@ -61,8 +61,9 @@ pub fn parse_indices_direct(bytes: &[u8]) -> Vec<u32> {
 ///
 /// Reads a record over the bounds in [`crate::limits`] too (#14546). They keep
 /// a small file from growing into huge token lists; this builds one flat number
-/// per coordinate written, so a list costs no more than its bytes do. A refusal
-/// here would only take away a shape that can be drawn.
+/// per coordinate written, so its memory grows in proportion to the list's bytes,
+/// by a small fixed factor. A refusal here would only take away a shape that can
+/// be drawn.
 #[inline]
 pub fn extract_coordinate_list_from_entity(bytes: &[u8]) -> Option<Vec<f32>> {
     coordinates::try_parse_coordinates_direct(coordinate_list_span(bytes)?)

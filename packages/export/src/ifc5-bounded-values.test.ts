@@ -97,4 +97,17 @@ describe('IFCX export of a bounded value (#14649)', () => {
     expect(attributes[`bsi::ifc::v5a::${SET}::Words`]).toEqual({ type: 'IfcText', value: 'n/a' });
     expect(attributes[`bsi::ifc::v5a::${SET}::Digits`]).toMatchObject({ value: 12 });
   });
+
+  it.each([PropertyValueType.Real, PropertyValueType.Integer])('writes blank text in a numeric property (type %i) as null, not as 0', async (type) => {
+    const { store, view } = await open();
+    view.setProperty(WALL, SET, 'Empty', '', type);
+    view.setProperty(WALL, SET, 'Blank', '  ', type);
+    view.setProperty(WALL, SET, 'Width', '', type);
+    view.setProperty(WALL, SET, 'Zero', '0', type);
+    const attributes = written(new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false }).content);
+    expect(attributes[`bsi::ifc::v5a::${SET}::Empty`]).toMatchObject({ value: null });
+    expect(attributes[`bsi::ifc::v5a::${SET}::Blank`]).toMatchObject({ value: null });
+    expect(attributes['bsi::ifc::prop::Width']).toBeNull();
+    expect(attributes[`bsi::ifc::v5a::${SET}::Zero`]).toMatchObject({ value: 0 });
+  });
 });

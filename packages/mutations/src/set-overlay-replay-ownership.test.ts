@@ -53,53 +53,75 @@ describe('a row of another set that has the same key', () => {
   });
 });
 
-it('writes only the recorded quantities where a changed row may be one of another set', () => {
-  const session = new MutablePropertyView(null, 'm');
-  const { after } = session.createQuantitySet(1, 'P', [{ name: 'Extra:A', value: 4, quantityType }, { name: 'B', value: 2, quantityType }]).setOverlay!;
-  if (after.kind !== 'quantity') throw new Error('Expected a quantity set');
-  after.entries = after.entries.map(([key, row]) => [key, { ...row, value: 7 }]);
-  after.created!.quantities.forEach(member => { member.value = 7; });
-  session.restoreSetOverlay(after);
-  const journal = session.exportMutations(), alone = open({}), beside = open({ 'P:Extra': { A: 1 } });
-  alone.importMutations(journal);
-  expect(quantities(alone)).toEqual({ P: { 'Extra:A': 7, B: 7 } });
-  beside.importMutations(journal);
-  expect(quantities(beside).P).toEqual({ 'Extra:A': 4, B: 2 });
-  // Passed on, the record still says what the first session did.
-  const next = open({});
-  next.importMutations(beside.exportMutations());
-  expect(quantities(next)).toEqual({ P: { 'Extra:A': 7, B: 7 } });
-});
-
-it.each([['property', 'late'], ['property', 'before'], ['quantity', 'late'], ['quantity', 'before']] as const)(
-  'does not touch the %s of another set that a reader installed %s finds', (kind, when) => {
-    const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
-    const record = kind === 'property' ? session.createPropertySet(1, 'Q', [{ name: 'B', value: 2, type }])
-      : session.createQuantitySet(1, 'Q', [{ name: 'B', value: 2, quantityType }]);
-    const { after } = record.setOverlay!;
-    after.entries = [...after.entries, ['1:Q:X:A', { operation: 'DELETE' }]] as typeof after.entries;
+describe('a recorded change whose row key another set can have', () => {
+  type Kind = 'property' | 'quantity';
+  const read = (view: MutablePropertyView, kind: Kind) => (kind === 'property' ? properties : quantities)(view);
+  /** A copy: write the set, then change its rows; null deletes. */
+  function copied(kind: Kind, set: string, members: Record<string, number>, edits: Record<string, number | null>): string {
+    const session = new MutablePropertyView(null, 'm'), rows = Object.entries(members);
+    const { after } = (kind === 'property' ? session.createPropertySet(1, set, rows.map(([name, value]) => ({ name, value, type })))
+      : session.createQuantitySet(1, set, rows.map(([name, value]) => ({ name, value, quantityType })))).setOverlay!;
+    const next = new Map<string, unknown>(after.entries);
+    for (const [name, value] of Object.entries(edits)) next.set(`1:${set}:${name}`, value === null ? { operation: 'DELETE' } : { operation: 'SET', value, valueType: type, quantityType });
+    after.entries = [...next] as typeof after.entries;
     session.restoreSetOverlay(after);
-    const install = () => {
-      target.setOnDemandExtractor(() => [{ name: 'Q:X', globalId: 'g', properties: [{ name: 'A', value: 9, type }] }]);
-      target.setQuantityExtractor(() => [{ name: 'Q:X', globalId: 'g', quantities: [{ name: 'A', value: 9, type: quantityType }] }]);
-    };
-    const shown = { 'Q:X': { A: 9 }, Q: { B: 2 } };
-    if (when === 'before') install();
-    target.importMutations(session.exportMutations());
-    if (when === 'late') {
-      // An export brings its own reader.
-      const listed = target.getQuantitiesForEntity(1, () => [{ name: 'Q:X', globalId: 'g', quantities: [{ name: 'A', value: 9, type: quantityType }] }]);
-      if (kind === 'quantity') expect(listed.map(set => set.quantities.map(q => q.value))).toEqual([[9], [2]]);
-      install();
-    }
-    expect((kind === 'property' ? properties : quantities)(target)).toEqual(shown);
-    expect(target.getEffectiveChanges(1)).toEqual([{ entityId: 1, kind: kind === 'property' ? 'pset-added' : 'qset-added', setName: 'Q' }]);
-    const { before, after: redo } = target.getMutations().at(-1)!.setOverlay!;
-    target.restoreSetOverlay(before);
-    expect((kind === 'property' ? properties : quantities)(target)).toEqual({ 'Q:X': { A: 9 } });
-    target.restoreSetOverlay(redo);
-    expect((kind === 'property' ? properties : quantities)(target)).toEqual(shown);
+    return session.exportMutations();
+  }
+  const other = { name: 'Q:X', globalId: 'g' };
+  const install = (view: MutablePropertyView) => {
+    view.setOnDemandExtractor(() => [{ ...other, properties: [{ name: 'A', value: 9, type }] }]);
+    view.setQuantityExtractor(() => [{ ...other, quantities: [{ name: 'A', value: 9, type: quantityType }] }]);
+  };
+
+  it.each([['property', 'late'], ['property', 'before'], ['quantity', 'late'], ['quantity', 'before']] as const)(
+    'does not touch the %s of a set that a reader installed %s finds', (kind, when) => {
+      const target = new MutablePropertyView(null, 'm'), shown = { 'Q:X': { A: 9 }, Q: { B: 2 } };
+      if (when === 'before') install(target);
+      target.importMutations(copied(kind, 'Q', { B: 2 }, { 'X:A': null }));
+      install(target);
+      expect(read(target, kind)).toEqual(shown);
+      expect(target.getEffectiveChanges(1)).toEqual([{ entityId: 1, kind: kind === 'property' ? 'pset-added' : 'qset-added', setName: 'Q' }]);
+      const { before, after } = target.getMutations().at(-1)!.setOverlay!;
+      target.restoreSetOverlay(before);
+      expect(read(target, kind)).toEqual({ 'Q:X': { A: 9 } });
+      target.restoreSetOverlay(after);
+      expect(read(target, kind)).toEqual(shown);
+    });
+
+  it.each([['no', false], ['an empty', true]] as const)('does not hide a quantity that only the provider of an export finds, with %s reader', (_what, empty) => {
+    const target = new MutablePropertyView(null, 'm');
+    if (empty) target.setQuantityExtractor(() => []);
+    target.importMutations(copied('quantity', 'Q', { B: 2 }, { 'X:A': null }));
+    const listed = target.getQuantitiesForEntity(1, () => [{ ...other, quantities: [{ name: 'A', value: 9, type: quantityType }] }]);
+    expect(listed.map(set => [set.name, set.quantities.map(q => [q.name, q.value])])).toEqual([['Q:X', [['A', 9]]], ['Q', [['B', 2]]]]);
   });
+
+  it('names no deletion in a property set that has no member left', () => {
+    const target = new MutablePropertyView(null, 'm');
+    target.setOnDemandExtractor(() => [{ ...other, properties: [{ name: 'C', value: 3, type }] }]);
+    target.deleteProperty(1, 'Q:X', 'C');
+    const changes = target.getEffectiveChanges(1);
+    target.importMutations(copied('property', 'Q', { B: 2 }, { 'X:A': null }));
+    expect(target.getEffectiveChanges(1)).toHaveLength(changes.length + 1);
+    expect(target.getEffectiveChanges(1)).toEqual(expect.arrayContaining([...changes, { entityId: 1, kind: 'pset-added', setName: 'Q' }]));
+  });
+
+  it.each([['property', 'Q', 'X:A'], ['quantity', 'Q', 'X:A'], ['property', 'Q:Extra', 'A'], ['quantity', 'Q:Extra', 'A']] as const)(
+    'writes the plain %s values of %s with the member %s, and passes the record on', (kind, set, member) => {
+      const members = { [member]: 4, B: 2 }, journal = copied(kind, set, members, { [member]: 7, B: null });
+      const target = open({ Other: { A: 1 } }), next = open({});
+      target.importMutations(journal);
+      expect(read(target, kind)).toEqual({ Other: { A: 1 }, [set]: members });
+      const { before, after, recorded } = target.getMutations().at(-1)!.setOverlay!;
+      target.restoreSetOverlay(before);
+      expect(read(target, kind)).toEqual({ Other: { A: 1 } });
+      target.restoreSetOverlay(after);
+      expect(read(target, kind)).toEqual({ Other: { A: 1 }, [set]: members });
+      expect(recorded).toEqual(JSON.parse(journal).mutations[0].setOverlay);
+      next.importMutations(target.exportMutations());
+      expect(read(next, kind)).toEqual({ [set]: members });
+    });
+});
 
 describe('a record that cannot be used as it is', () => {
   it('replays from its own rows when its two sides name different elements', () => {

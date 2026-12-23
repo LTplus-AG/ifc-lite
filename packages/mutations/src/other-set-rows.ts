@@ -35,3 +35,8 @@ export function rowsOfOtherSets(
   }
   return others;
 }
+
+/** Whether another set can have the row key of `member` of `setName`: any further colon can be the one that parts them (#14841). */
+export function canShareRow(setName: string, member: string): boolean {
+  return setName.includes(':') || member.includes(':');
+}

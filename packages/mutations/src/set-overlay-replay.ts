@@ -11,6 +11,7 @@
 import { QuantityType } from '@ifc-lite/data';
 import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
+import { canShareRow } from './other-set-rows.js';
 import { overlayProperty } from './property-overlay-ops.js';
 import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
@@ -79,41 +80,15 @@ const quantityOf = (name: string, { quantityType, value, unit }: QuantityMutatio
 export interface SetReplayTarget {
   restoreSetOverlay?(snapshot: SetOverlaySnapshot): void;
   getForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
-  getQuantitiesForEntity?(entityId: number, baseProvider?: undefined, includeEmptyInstances?: boolean): ReadonlyArray<{ name: string }>;
-  getPropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
-  hasPropertyBase?(): boolean;
-  hasQuantityBase?(): boolean;
-}
-
-/** Tells of a recorded row whether it may mean another set of the target: `P` with the member
- * `Extra:A` and `P:Extra` with the member `A` share one key, and quantities and the change list
- * are read by key. Without a reader the target cannot say which sets its file has: one that
- * is installed later may find `P:Extra`. */
-function sharedRows(target: SetReplayTarget, kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): (member: string) => boolean {
-  let names: Set<string> | undefined;
-  const readNames = () => {
-    const sets = kind === 'property' ? target.hasPropertyBase?.() && target.getForEntity?.(entityId)
-      : target.hasQuantityBase?.() && target.getQuantitiesForEntity?.(entityId, undefined, true);
-    return sets ? new Set(sets.map(set => set.name)) : undefined;
-  };
-  return member => {
-    const path = `${setName}:${member}`;
-    for (let at = path.indexOf(':'); at >= 0; at = path.indexOf(':', at + 1)) {
-      if (at === setName.length) continue;
-      const other = path.slice(0, at);
-      if (!(names ??= readNames()) || names.has(other)) return true;
-      // The edits of a set that is deleted, which the list does not show.
-      if (kind === 'property' && target.getPropertyMutation?.(entityId, other, path.slice(at + 1))) return true;
-    }
-    return false;
-  };
+  getQuantitiesForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
 }
 
 /**
  * Write a whole set with `write` and bring it to the recorded state. Only what the
  * recorded edit changed is applied: rows the target already had stay, and so do
  * its detached sets, because undoing a detach leaves it in recorded snapshots.
- * Where a changed row may be one of another set, only the plain write stays, as before #14584.
+ * Where a changed row can mean another set by its name, only the plain write stays, as before
+ * #14584. The target is not asked for that set: a reader of its own may find it later.
  */
 export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, recorded: RecordedSetOverlay | null, write: () => unknown): void {
   // Only a creation that left no set needs to know whether the target shows one.
@@ -133,11 +108,8 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const had: Rows = new Map(start.entries), rows: Rows = new Map(had), edits: Rows = new Map();
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
-  const others = new Set(live.after.otherSets), shared = sharedRows(target, kind, entityId, setName);
-  // Whether an edited row can only be one of this set.
-  const isOwn = (local: string, member: string) => !others.has(local) && !shared(member);
   const stays = new Set<string>(after.entries.map(([key]) => key));
-  let certain = before.entries.every(([key]) => stays.has(key) || !had.has(rekey(key)) || isOwn(rekey(key), key.slice(from.length)));
+  let certain = before.entries.every(([key]) => stays.has(key) || !canShareRow(setName, key.slice(from.length)));
   // The target's own rows first, then the recorded ones in their order.
   for (const [key] of [...before.entries, ...after.entries]) rows.delete(rekey(key));
   for (const [key, row] of after.entries) {
@@ -150,7 +122,7 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     const kept = leftAlone ? had.get(local) : after.entityId !== entityId && namesRecord(row) ? own.get(local) : row;
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
-    certain &&= leftAlone || isOwn(local, member);
+    certain &&= leftAlone || !canShareRow(setName, member);
   }
   const next = !certain ? live.after : structuredClone({
     ...live.after,

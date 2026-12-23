@@ -7,6 +7,6 @@ Replaying an exported journal with `importMutations` now restores what a whole-s
 
 Replaying, undoing or redoing a whole-set edit of a quantity set no longer changes the edits of a set whose name starts with the same text and a colon, such as `Q:Extra` beside `Q`. Where both can mean the same row, as with `Extra:A` of `Q` and `A` of `Q:Extra`, and in sessions saved by earlier versions, undo and redo work as before.
 
-A replay writes only the recorded values, as before, where a changed row can also be one of another set. That applies to a property set too, and to a target without a property or quantity reader if the name of the set or member contains a colon.
+Where a changed member or its set has a colon in its name, another set could mean the same row. A replay then writes only the plain values of the record, as before, for property and quantity sets: a copied element with such a set does not get its adjusted values or deletions back.
 
 An edit that was imported and exported again still replays only what the first session changed: `setOverlay.recorded` keeps its first recorded state. A record whose stored state cannot be used, for example because of a malformed row, is replayed from its own properties or quantities. Undoing the deletion of a whole set still leaves that deletion in the exported journal, as before.

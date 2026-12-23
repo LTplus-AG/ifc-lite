@@ -284,6 +284,34 @@ describe('placements the scanner cannot follow', { skip }, () => {
     });
   });
 
+  describe('when two products have the same number (#14796)', () => {
+    const near = placement(200, '0.,0.,0.'), far = placement(300, '100.,0.,0.');
+    // The first has to wait for its placement, the second has one at once.
+    const files: Record<string, string[]> = {
+      'in one window': [near + far + wall(10, 200) + wall(10, 300) + wall(11, 300)],
+      'in two windows': [near + far + wall(10, 200) + wall(11, 300), wall(10, 300)],
+      'when the first waits for its placement': [far + wall(10, 200) + wall(10, 300) + wall(11, 300), near],
+      'when only the second has a placement': [far + wall(10, 9000) + wall(10, 300) + wall(11, 300)],
+    };
+    for (const [name, windows] of Object.entries(files)) {
+      it(`assigns only the first in the file, ${name}`, async () => {
+        const { at, lost, batches, result } = await scan(fileOf(...windows));
+        assert.deepEqual(batches.flat().sort(), [10, 11]);
+        if (name.includes('only')) assert.deepEqual([...lost], [10]);
+        else assert.deepEqual(at(10), [0, 0, 0]);
+        assert.deepEqual([at(11), result.totalProducts], [[100, 0, 0], 2]);
+      });
+    }
+
+    it('tells numbers apart over their whole range, and assigns all beyond its limit', async () => {
+      const { FirstProducts } = await import('./first-products.js');
+      const ids = [0, 31, 32, 65_535, 65_536, 2 ** 31, 2 ** 32 - 1], twice = Uint32Array.from([...ids, ...ids]);
+      assert.deepEqual(new FirstProducts().rows(twice), ids.map((_, row) => row));
+      const limited = new FirstProducts(1);
+      assert.deepEqual(limited.rows(Uint32Array.of(5, 70_000, 5, 70_000)), [0, 1, 3]);
+    });
+  });
+
   it('hands out the products that stay without a position in the order of the file', async () => {
     // Equally ranked tiles go by their number. Main gives it in the order of the file.
     const ids = Array.from({ length: 97 }, (_, i) => 10 + i), found = (id: number) => id % 10 === 3;

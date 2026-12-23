@@ -304,6 +304,8 @@ pub(super) fn evaluate_bspline_curve(
     // Weights are validated > 0, so any positive sum is a real denominator:
     // a fixed floor collapsed a NURBS whose weights are all uniformly tiny.
     if weights.is_some() && weight_sum > 0.0 {
+        // Dividing by a sum that overflowed gives the origin, not the curve.
+        let weight_sum = if weight_sum.is_finite() { weight_sum } else { f64::NAN };
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;

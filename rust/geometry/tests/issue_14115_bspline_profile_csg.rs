@@ -523,7 +523,7 @@ fn issue_14115_a_smooth_bspline_with_more_bends_than_edge_segments_keeps_its_are
     {
         let bumps = lower_side_profile(2, points, quality, |i| if i % every == 1 { 1.0 } else { 0.0 });
         let what = format!("{points} points at {quality:?}, every {every}th up");
-        bumps.assert_volume(2.0 * (points - 1) as f64 - under, 0.01 * under, &what);
+        bumps.assert_volume(2.0 * (points - 1) as f64 - under, 0.005 * under, &what);
     }
 }
 
@@ -537,11 +537,76 @@ fn issue_14115_a_long_gentle_bspline_reads_with_few_points() {
         let width = (points - 1) as f64;
         let arch = lower_side_profile(2, points, quality, |i| 4.0 * i as f64 * (width - i as f64) / (width * width));
         let what = format!("{points} points at {quality:?}");
-        arch.assert_volume(width * 4.0 / 3.0, 0.02 * width, &what);
-        // At most 16 segments and 3 other sides, not one per knot.
-        let corners = arch.result.expect("asserted above").vertex_count();
-        assert!(corners < 400, "{what}: {corners} vertices");
+        arch.assert_volume(width * 4.0 / 3.0, 0.005 * width, &what);
+        // An edge's segments are enough: no points of its own per knot. Six
+        // vertices each, two for the caps and four for the side.
+        let vertices = arch.result.expect("asserted above").vertex_count();
+        assert!(vertices <= 6 * (128 + 4), "{what}: {vertices} vertices");
     }
+}
+
+/// An extrusion by 1 of the B-spline over `points`, closed by the polyline
+/// `back` from its end to its start. `knots`: the multiplicities and values.
+fn closed_by_polyline(degree: usize, points: &[&str], knots: &str, weights: Option<&str>, back: &str) -> Meshed {
+    let mut data = format!("{HOST}#30=IFCCARTESIANPOINTLIST2D(({back}));\n#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n");
+    let mut refs = Vec::new();
+    for (i, point) in points.iter().enumerate() {
+        data += &format!("#{}=IFCCARTESIANPOINT({point});\n", 100 + i);
+        refs.push(format!("#{}", 100 + i));
+    }
+    let (rational, weights) = weights.map_or(("", String::new()), |list| ("RATIONAL", format!(",{list}")));
+    data += &format!(
+        "#36=IFC{rational}BSPLINECURVEWITHKNOTS({degree},({}),.UNSPECIFIED.,.F.,.F.,{knots},.UNSPECIFIED.{weights});\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n",
+        refs.join(",")
+    );
+    mesh_item(&data, 41)
+}
+
+/// A wide flat arc keeps the chord tolerance, as a trimmed circle of a profile
+/// does. At the angle step alone its chords were over 80 mm off, and the
+/// outline crossed the corner (3, -0.88), 37 mm from the curve.
+#[test]
+fn issue_14115_a_wide_flat_bspline_does_not_cross_its_own_outline() {
+    let back = "(36.,0.),(36.,1.),(3.,-0.88),(0.,1.),(0.,0.)";
+    let wide = closed_by_polyline(2, &["(0.,0.)", "(18.,-6.)", "(36.,0.)"], "(3,3),(0.,1.)", None, back);
+    // 72 below y = 0, and 0.18 + 1.98 between it and the way back.
+    wide.assert_volume(74.16, 0.02, "wide flat arc");
+}
+
+/// Weights at the end of the f64 range: at some parameters only their sum
+/// overflows, and the division put the point at the origin, which is finite.
+#[test]
+fn issue_14115_a_bspline_whose_weight_sum_overflows_refuses_the_profile() {
+    let huge = closed_by_polyline(
+        2, &["(0.25,0.5)", "(0.5,0.5)", "(0.75,0.5)"], "(3,3),(0.,1.)",
+        Some("(1.7976931348623157E308,1.7976931348623157E308,1.7976931348623147E308)"),
+        "(0.75,0.5),(0.75,2.),(0.25,2.),(0.25,0.5)",
+    );
+    let error = huge.result.expect_err("an overflowing weight sum").to_string();
+    assert!(error.contains("does not describe a profile segment"), "{error}");
+}
+
+/// Between knots that are neighbours in f64 there is no parameter to sample.
+#[test]
+fn issue_14115_a_bend_between_neighbouring_floats_refuses_the_profile() {
+    let back = "(2.,0.),(2.,-2.),(0.,-2.),(0.,0.)";
+    let ends = "(3,3),(1.,1.0000000000000002)";
+    let arch = closed_by_polyline(2, &["(0.,0.)", "(1.,2.)", "(2.,0.)"], ends, None, back);
+    let error = arch.result.expect_err("an arch no sample shows").to_string();
+    assert!(error.contains("does not describe a profile segment"), "{error}");
+    // Nothing is lost when that span is straight.
+    let line = closed_by_polyline(2, &["(0.,0.)", "(1.,0.)", "(2.,0.)"], ends, None, back);
+    line.assert_volume(4.0, 1e-6, "a straight curve over the same knots");
+    // Nor at a corner whose double knot was rounded into two: two parabolas,
+    // each 2/3 below y = 0, under a rectangle 4 wide and 2 high.
+    let split = closed_by_polyline(
+        2, &["(0.,0.)", "(1.,-1.)", "(2.,0.)", "(3.,-1.)", "(4.,0.)"],
+        "(3,1,1,3),(0.,0.5,0.5000000000000001,1.)", None, "(4.,0.),(4.,2.),(0.,2.),(0.,0.)",
+    );
+    split.assert_volume(8.0 + 4.0 / 3.0, 0.01, "a rounded double knot");
 }
 
 #[test]

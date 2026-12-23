@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
+import { whenPlacementCommitted } from './placement-commit';
 
 /** Imported files are validated before offering an explicit instance mapping. */
 export function PlacementFiles() {
@@ -58,8 +59,9 @@ export function PlacementFiles() {
       <Button size="sm" variant="outline" onClick={() => {
         try {
           if (manifest.models.some((entry) => !bindings.get(entry.instanceId))) throw new Error('Map every saved instance before importing.');
-          useViewerStore.getState().importModelPlacements(manifest, bindings);
-          setManifest(null); setError(''); setStatus(t('repositionPanel.files.statusImported'));
+          whenPlacementCommitted(useViewerStore.getState().importModelPlacements(manifest, bindings), () => {
+            setManifest(null); setError(''); setStatus(t('repositionPanel.files.statusImported'));
+          }, (message) => { setStatus(''); setError(message); });
         } catch (err) { setStatus(''); setError(err instanceof Error ? err.message : String(err)); }
       }}>{t('repositionPanel.files.importButton')}</Button>
     </fieldset>}

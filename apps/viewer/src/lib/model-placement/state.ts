@@ -14,7 +14,7 @@ export interface ModelPlacement {
   locked: boolean;
 }
 
-function samePlacement(a: ModelPlacement, b: ModelPlacement): boolean {
+export function samePlacement(a: ModelPlacement, b: ModelPlacement): boolean {
   return equalTranslation(a.translation, b.translation) && equalRotation(a.rotation, b.rotation);
 }
 

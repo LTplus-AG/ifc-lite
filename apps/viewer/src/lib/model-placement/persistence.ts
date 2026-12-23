@@ -208,9 +208,11 @@ function legacyGeoreferencedFrameKey(state: ViewerState): string | undefined {
 }
 
 const PREFIX = 'ifc-lite:placements:v1:';
-export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState): void {
+/** `unapplied`: models whose saved placement is not in effect (yet), so what they stand in now must not replace it. */
+export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, unapplied?: ReadonlySet<string>): void {
   const frame = placementFrameKey(state), key = PREFIX + frame;
-  const manifest = makePlacementManifest(state.models, state.modelPlacement.placements, frame);
+  const models = unapplied?.size ? new Map([...state.models].filter(([id]) => !unapplied.has(id))) : state.models;
+  const manifest = makePlacementManifest(models, state.modelPlacement.placements, frame);
   // Keep unloaded sources for later restoration, but replace all records for
   // loaded fingerprints, including explicit zero/reset placements.
   const previous = storage.getItem(key);

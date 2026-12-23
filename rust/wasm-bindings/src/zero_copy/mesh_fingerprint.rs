@@ -177,4 +177,9 @@ impl MeshCollection {
             .map(|m| (m.express_id, m.positions.as_slice(), m.indices.as_slice(), m.color, m.origin, m.geometry_class))
             .collect()
     }
+
+    /// Each mesh's Y-up normals, in [`Self::test_meshes`] order.
+    pub(crate) fn test_normals(&self) -> Vec<&[f32]> {
+        self.meshes.iter().map(|m| m.normals.as_slice()).collect()
+    }
 }

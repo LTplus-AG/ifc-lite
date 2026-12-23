@@ -602,7 +602,11 @@ APIs (`processGeometryBatchPartitioned` and its `FromSource` variant, called fro
 alongside ordinary meshes, covering opaque ordinary occurrences grouped per template. The renderer
 uploads each template once as `instancedTemplates` via `addInstancedShard` (see
 the rendering guide), then draws every occurrence of a template in a single
-instanced draw call. Instancing is enabled for every viewer load, primary and federated
+instanced draw call. An occurrence is its transform applied to the template and
+nothing else, so a template is always wound for its occurrences: plain and
+mirrored copies of one `IfcRepresentationMap` get a template each
+(`rust/geometry/src/instancing/handed.rs`), and code that expands an occurrence
+into a mesh must not reverse triangles itself. Instancing is enabled for every viewer load, primary and federated
 (`enableInstancing: true` in `apps/viewer/src/hooks/useIfcLoader.ts`); a
 federated model's shards are added with that model's `modelIndex`. Occurrences that are not eligible for instancing
 (transparent glass, or non-ordinary geometry classes) fall back to being

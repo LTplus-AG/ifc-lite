@@ -228,12 +228,13 @@ pub struct GeometryRouter {
     /// is split by triangle index, #858). Source hygiene then stays index-only,
     /// because the #5313 T-junction repair reorders and re-counts triangles.
     preserve_triangle_order: std::cell::Cell<bool>,
-    /// #1623 Phase 3 (batch-local mode only): the `IfcRepresentationMap` source ids
-    /// this router has already materialized as a batch-local template. The first
-    /// occurrence of a source inserts its id (materializes); later occurrences see
-    /// the id present and don't-bake. Reset implicitly per batch — a fresh router is
-    /// built per `produce_batch`. Unused (stays empty) in the native global mode.
-    instanced_sources_materialized: RefCell<FxHashSet<u32>>,
+    /// #1623 Phase 3 (batch-local mode only): the `rep_identity`s (an
+    /// `IfcRepresentationMap` and its side, `instancing::handed`) this router has
+    /// already materialized as a batch-local template. The first occurrence of one
+    /// inserts it (materializes); later occurrences see it present and don't-bake.
+    /// Reset implicitly per batch — a fresh router is built per `produce_batch`.
+    /// Unused (stays empty) in the native global mode.
+    instanced_sources_materialized: RefCell<FxHashSet<u128>>,
     unsupported: RefCell<diagnostics::UnsupportedItemState>, // dropped items by `IfcType` + per-source bookkeeping
     /// Instance + configuration generation checked by pending item programs.
     execution_owner: ifc_lite_core::execution_owner::ExecutionOwner,

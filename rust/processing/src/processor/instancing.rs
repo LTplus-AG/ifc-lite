@@ -5,7 +5,9 @@
 //! #1623 Phase 2 "don't-bake" finalize: turn the geometry phase's collected
 //! [`RawInstanceOccurrence`]s into [`InstanceRecord`]s against the retained template
 //! meshes, recovering any (effectively unreachable) orphan from the shared source
-//! registry so geometry is never silently lost.
+//! registry so geometry is never silently lost. Mirrored copies of a source are a
+//! group of their own (#14582): the plan materializes one template per source, so
+//! the side it is not on gets its template here, baked from the other one.
 //!
 //! Also the home of what this finalize shares with the browser batch's
 //! `resolve_batch_occurrences` (`rust/wasm-bindings/src/api/gpu_meshes/instancing.rs`):
@@ -24,7 +26,7 @@ use crate::element::StyleSource;
 
 /// Resolve the collected don't-bake occurrences into [`InstanceRecord`]s against the
 /// retained template meshes. `meshes` is mutated ONLY by APPENDING recovered orphan
-/// flats — templates and every other mesh are left untouched (byte-identical) — so
+/// flats and mirrored templates — every other mesh is left untouched — so
 /// this is a no-op on the flat path (`raw` empty).
 pub(super) fn finalize_instances(
     raw: Vec<(RawInstanceOccurrence, StyleSource)>,
@@ -46,43 +48,25 @@ pub(super) fn finalize_instances(
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by_key(|(rep, _)| *rep);
-    for (rep, occs) in groups {
+    for (rep, mut occs) in groups {
         // Template present (the common, expected case): emit template-relative records.
         if let Some(&t_idx) = template_by_rep.get(&rep) {
-            if let Some(im) = meshes[t_idx].instance.as_ref() {
-                let m_ref = ifc_lite_geometry::compose_instance_world_row_major(im);
-                let template_express_id = meshes[t_idx].express_id;
-                let mut batch = Vec::with_capacity(occs.len());
-                let mut all_ok = true;
-                for (occ, style) in &occs {
-                    match ifc_lite_geometry::instance_rel_row_major_f32(
-                        &occ.world_transform,
-                        &m_ref,
-                        rtc,
-                    ) {
-                        Some(transform) => batch.push((InstanceRecord {
-                            express_id: occ.express_id,
-                            ifc_type: occ.ifc_type.clone(),
-                            global_id: occ.global_id.clone(),
-                            name: occ.name.clone(),
-                            presentation_layer: occ.presentation_layer.clone(),
-                            color: occ.color,
-                            template_express_id,
-                            rep_identity: rep,
-                            transform,
-                            geometry_item_id: occ.geometry_item_id,
-                        }, *style)),
-                        // Singular m_ref (degenerate placement) ⇒ recover flat instead.
-                        None => {
-                            all_ok = false;
-                            break;
-                        }
-                    }
-                }
-                if all_ok {
-                    records.extend(batch);
-                    continue;
-                }
+            if let Some(batch) = records_against(&meshes[t_idx], &occs, rtc) {
+                records.extend(batch);
+                continue;
+            }
+        } else if let Some(&twin) = template_by_rep.get(&ifc_lite_geometry::mirrored_twin(rep)) {
+            // Only the other side materialized: its lowest-id copy becomes this
+            // side's template (the arrival order is not deterministic).
+            occs.sort_by_key(|(occ, _)| occ.express_id);
+            let (first, style) = &occs[0];
+            let template = mirrored_template(&meshes[twin], first, rtc);
+            if let Some((template, batch)) =
+                template.and_then(|t| records_against(&t, &occs[1..], rtc).map(|batch| (t, batch)))
+            {
+                orphan_flats.push((template, *style));
+                records.extend(batch);
+                continue;
             }
         }
         // Orphan / degenerate recovery: reconstruct each occurrence as a flat mesh
@@ -94,7 +78,7 @@ pub(super) fn finalize_instances(
             |mesh, style| orphan_flats.push((mesh, style)),
         ) {
             tracing::warn!(
-                source_id = rep as u32,
+                source_id = ifc_lite_geometry::mapped_rep_source(rep),
                 occurrences = occs.len(),
                 "instancing: orphan mapped source missing from registry; occurrences dropped"
             );
@@ -113,8 +97,63 @@ pub(super) fn finalize_instances(
     (records, styles, recovered_styles)
 }
 
+/// Every occurrence as an [`InstanceRecord`] against `template`, or `None` when the
+/// template's placement is singular (degenerate), so the group recovers flat instead.
+fn records_against(
+    template: &MeshData,
+    occs: &[(RawInstanceOccurrence, StyleSource)],
+    rtc: [f64; 3],
+) -> Option<Vec<(InstanceRecord, StyleSource)>> {
+    let m_ref = ifc_lite_geometry::compose_instance_world_row_major(template.instance.as_ref()?);
+    occs.iter()
+        .map(|(occ, style)| {
+            let transform =
+                ifc_lite_geometry::instance_rel_row_major_f32(&occ.world_transform, &m_ref, rtc)?;
+            Some((InstanceRecord {
+                express_id: occ.express_id,
+                ifc_type: occ.ifc_type.clone(),
+                global_id: occ.global_id.clone(),
+                name: occ.name.clone(),
+                presentation_layer: occ.presentation_layer.clone(),
+                color: occ.color,
+                template_express_id: template.express_id,
+                rep_identity: occ.rep_identity,
+                transform,
+                geometry_item_id: occ.geometry_item_id,
+            }, *style))
+        })
+        .collect()
+}
+
+/// `occ` materialized from `twin`, the template of its source's other side, and
+/// tagged as the template of its own.
+fn mirrored_template(
+    twin: &MeshData,
+    occ: &RawInstanceOccurrence,
+    rtc: [f64; 3],
+) -> Option<MeshData> {
+    let twin = ifc_lite_geometry::InstanceMeshRef {
+        positions: &twin.positions,
+        normals: &twin.normals,
+        indices: &twin.indices,
+        origin: twin.origin,
+        instance_meta: twin.instance.as_ref(),
+        entity_id: twin.express_id,
+        color: twin.color,
+        item_id: twin.geometry_item_id,
+    };
+    let baked = ifc_lite_geometry::bake_mesh_from_twin(&twin, &occ.world_transform, rtc)?;
+    Some(occurrence_mesh(occ, baked).with_instance(Some(ifc_lite_geometry::InstanceMeta {
+        transform: occ.world_transform,
+        local_transform: None,
+        canonical_transform: None,
+        rep_identity: occ.rep_identity,
+        instanceable: true,
+    })))
+}
+
 /// Group don't-bake occurrences by shared-template key (`rep_identity`, the
-/// `IfcRepresentationMap` id). Groups come back in ascending rep order so the
+/// `IfcRepresentationMap` id and its side). Groups come back in ascending rep order so the
 /// output is deterministic; each group keeps its occurrences in arrival order.
 pub fn group_occurrences_by_rep(
     raw: Vec<RawInstanceOccurrence>,
@@ -188,9 +227,8 @@ fn recover_occurrences<'a, T>(
     rtc: [f64; 3],
     mut emit: impl FnMut(MeshData, T),
 ) -> bool {
-    // Mapped rep_identity is the RepresentationMap source id (always < 2^32); a
-    // direct-solid tag never reaches this don't-bake path.
-    let source_id = rep as u32;
+    // A direct-solid tag never reaches this don't-bake path.
+    let source_id = ifc_lite_geometry::mapped_rep_source(rep);
     let source = mapped_item_cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -200,35 +238,33 @@ fn recover_occurrences<'a, T>(
         return false;
     };
     for (occ, context) in occs {
-        let (positions, normals, indices) =
-            ifc_lite_geometry::bake_source_at_world(&source, &occ.world_transform, rtc);
-        if positions.is_empty() || indices.is_empty() {
+        let baked = ifc_lite_geometry::bake_source_at_world(&source, &occ.world_transform, rtc);
+        if baked.0.is_empty() || baked.2.is_empty() {
             continue;
         }
-        emit(
-            MeshData::new(
-                occ.express_id,
-                occ.ifc_type.clone(),
-                positions,
-                normals,
-                indices,
-                occ.color,
-            )
-            .with_element_metadata(
-                occ.global_id.clone(),
-                occ.name.clone(),
-                occ.presentation_layer.clone(),
-            )
-            // #2985: a recovered occurrence renders FLAT, so its item id has to
-            // ride the mesh rather than the shard — without this the one path
-            // that produces no instance record also reports no source item, and
-            // the absence is indistinguishable from "this geometry has none".
-            // `false` = the id is a representation item, never a material (#3199).
-            .with_style_metadata(None, occ.geometry_item_id, false),
-            context,
-        );
+        emit(occurrence_mesh(occ, baked), context);
     }
     true
+}
+
+/// A don't-bake occurrence as a mesh of its own, over its baked
+/// `(positions, normals, indices)`.
+fn occurrence_mesh(
+    occ: &RawInstanceOccurrence,
+    (positions, normals, indices): (Vec<f32>, Vec<f32>, Vec<u32>),
+) -> MeshData {
+    MeshData::new(occ.express_id, occ.ifc_type.clone(), positions, normals, indices, occ.color)
+        .with_element_metadata(
+            occ.global_id.clone(),
+            occ.name.clone(),
+            occ.presentation_layer.clone(),
+        )
+        // #2985: a recovered occurrence renders FLAT, so its item id has to
+        // ride the mesh rather than the shard — without this the one path
+        // that produces no instance record also reports no source item, and
+        // the absence is indistinguishable from "this geometry has none".
+        // `false` = the id is a representation item, never a material (#3199).
+        .with_style_metadata(None, occ.geometry_item_id, false)
 }
 
 #[cfg(test)]

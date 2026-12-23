@@ -23,6 +23,12 @@
 //! floating point; [`verify_recomposition`] bounds the residual and the unit
 //! tests assert it stays within a micrometre.
 //!
+//! Applying `rel_k` is ALL a consumer does: the triangle order is the template's,
+//! and nobody looks at a determinant. A mirrored copy therefore never shares a
+//! template with a plain one (#14582): its triangles run the other way, which
+//! splits it off by content hash for a baked mesh, and by the side in its
+//! `rep_identity` (`handed`) for a don't-bake occurrence.
+//!
 //! A shard carries ONE positions pool, ONE normals pool and ONE index pool per
 //! template, so whatever the template holds is what every occurrence of its
 //! group receives. For a DIRECT solid the key is `compute_mesh_hash_full`, which
@@ -32,7 +38,7 @@
 //! on every pair that differs only there. `normals` were left out, on the premise
 //! that they follow from `positions`; they do not, and the pair that proves it
 //! lost its normals to whichever member became the template (#8287). (A MAPPED
-//! occurrence's `rep_identity` is a RepresentationMap id, not that hash, and is
+//! occurrence's `rep_identity` is a RepresentationMap id and its side, not that hash, and is
 //! safe for a different reason: every occurrence is a clone of one cached source
 //! mesh, so their pre-bake buffers are identical by construction.)
 //!
@@ -146,6 +152,7 @@
 mod collate;
 mod dont_bake;
 mod group;
+mod handed;
 mod verify;
 mod wire;
 mod wire_decode;
@@ -154,11 +161,13 @@ mod wire_decode;
 mod tests;
 
 pub use collate::{
-    bake_source_at_world, collate_instances, compose_instance_world_row_major,
+    bake_mesh_from_twin, bake_source_at_world, collate_instances, compose_instance_world_row_major,
     instance_rel_row_major_f32, recomposes, verify_recomposition, Collated, InstanceMeshRef,
     InstanceOccurrence, InstanceTemplate,
 };
 pub use group::{collate_refs, collate_refs_in_basis, collate_refs_verified_in};
+pub(crate) use handed::mapped_rep_identity;
+pub use handed::{mapped_rep_source, mapped_source_indices, mirrored_twin};
 pub use wire::{
     collate_and_encode, encode_instanced, encode_refs, encode_refs_with_finishes, encode_refs_with_styles, DecodedInstance,
     DecodedInstanced, DecodedTemplate, INSTANCED_MAGIC, INSTANCED_VERSION,

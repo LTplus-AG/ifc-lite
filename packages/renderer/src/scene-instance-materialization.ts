@@ -105,7 +105,12 @@ export function* iterateInstancedPieces(
 }
 
 /** CPU expansion retains the canonical f64 occurrence anchor rather than
- * round-tripping a national-grid translation through the V1 f32 matrix. */
+ * round-tripping a national-grid translation through the V1 f32 matrix.
+ *
+ * Triangle order is the template's, whatever the matrix: the mesher gives a
+ * mirrored copy a template already wound for it (#14582,
+ * `rust/geometry/src/instancing/handed.rs`), and a second reversal here would
+ * turn it inside out. */
 export function materializeInstances(expressId: number, occ: readonly Occurrence[], templates: readonly (Template | undefined)[]): MeshData[] | undefined {
     const out: MeshData[] = [];
     for (const o of occ) {

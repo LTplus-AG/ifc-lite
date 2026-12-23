@@ -126,6 +126,8 @@ fn unreadable_and_missing_records_join_the_one_warning_14600() {
         assert!(extraction.model.entities.iter().all(|entity| entity.entity_id != 12));
     }
     let (_, warnings) = refusals_warned(|| build_export_model(only_broken.as_bytes()));
+    let wall = format!("Entity #12 at byte {} cannot be read", only_broken.find("#12=").unwrap());
+    assert!(warnings[0].contains(&wall), "{warnings:?}");
     check(warnings, prefix);
 
     // Refused records come first, in the same warning.

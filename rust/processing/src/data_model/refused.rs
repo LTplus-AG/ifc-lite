@@ -49,7 +49,7 @@ impl RefusedRecords {
             parts = reasons(content, index, ids.iter().copied().take(NAMED));
         }
         let room = NAMED - parts.len();
-        parts.extend(unreadable.iter().take(room).map(|&(start, end)| syntax_error(&content[start..end])));
+        parts.extend(unreadable.iter().take(room).map(|&(start, end)| syntax_error(content, start, end)));
         if ids.len() + unreadable.len() > NAMED {
             parts.push("...".to_string());
         }
@@ -87,12 +87,15 @@ fn reasons(content: &[u8], index: &Arc<EntityIndex>, ids: impl Iterator<Item = u
         .collect()
 }
 
-/// Why `record` cannot be read. The parser's message quotes a few bytes only.
-fn syntax_error(record: &[u8]) -> String {
+/// Why the record at `start..end` cannot be read. The parser counts its position
+/// from the record's first byte, so the message says where that is in the file.
+/// It quotes a few bytes only.
+fn syntax_error(content: &[u8], start: usize, end: usize) -> String {
+    let record = &content[start..end];
     let digits = record.iter().skip(1).take_while(|byte| byte.is_ascii_digit()).count();
     let id = String::from_utf8_lossy(&record[..(1 + digits).min(record.len())]);
     match parse_entity(record) {
-        Err(error) => format!("Entity {id} cannot be read: {error}"),
-        Ok(_) => format!("Entity {id} cannot be read"),
+        Err(error) => format!("Entity {id} at byte {start} cannot be read: {error}"),
+        Ok(_) => format!("Entity {id} at byte {start} cannot be read"),
     }
 }

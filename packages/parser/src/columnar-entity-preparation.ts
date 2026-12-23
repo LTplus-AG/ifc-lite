@@ -16,6 +16,7 @@ import { getInheritanceChain, isKnownType } from './ifc-schema.js';
 import {
   GEOMETRY_TYPES, SPATIAL_TYPES, getHierarchyRelTypes, PROPERTY_REL_TYPES,
   PROPERTY_ENTITY_TYPES, PROPERTY_CONTAINER_TYPES, ASSOCIATION_REL_TYPES, isIfcTypeLikeEntity,
+  COMPLEX_PROPERTY_TYPES,
   REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
 import { buildDropCensus, type DropCensus, type DropCategory } from './drop-census.js';
@@ -58,11 +59,11 @@ export async function prepareColumnarEntities(
   /** `ParseOptions.lazyIndexes`: back `byType` with a `LazyByTypeMap` over the primary columns. */
   lazyIndexes = false,
   /** The bytes `input` points into. A record too wide to build is refused from
-   * them (#14546): unless it is a spatial container, it enters no bucket, so it
-   * is no row of the entity table and gives no edge. It stays in the id index:
-   * that lists the file's records, and an export writes them back from it. Read
-   * only in the loop below, never in a closure: the returned ones outlive the
-   * load and would keep the file (#2183). */
+   * them (#14546). Unless it is a spatial container or a property or quantity
+   * set, it enters no bucket, so it is no row of the entity table and gives no
+   * edge. It stays in the id index: that lists the file's records, and an
+   * export writes them back from it. Read only in the loop below, never in a
+   * closure: the returned ones outlive the load and would keep the file (#2183). */
   source?: Uint8Array | IfcSourceBytes,
 ) {
   assertRootDerivationIsLive();
@@ -209,6 +210,10 @@ export async function prepareColumnarEntities(
   const censusRootDescendantByType = new Map<string, boolean>();
   const censusRelSeenTypes = new Set<string>();
   const censusRelUnindexedTypes = new Set<string>();
+  const censusRefusedByType = new Map<string, number>();
+  const countRefused = (typeUpper: string) => {
+    censusRefusedByType.set(typeUpper, (censusRefusedByType.get(typeUpper) ?? 0) + 1);
+  };
 
   const refAt = (i: number): EntityRef => refs ? refs[i] : {
     expressId: columns!.expressIds[i], type: columns!.typeStrings[columns!.typeIndices[i]],
@@ -259,6 +264,9 @@ export async function prepareColumnarEntities(
       censusScannedByType.set(censusTypeKey, prevScanned + 1);
     }
 
+    // Only a record this long can hold too many attributes. Asked before anything
+    // else about it, as a file holds millions and nearly all are short.
+    const long = (refs ? refs[i].byteLength : columns!.byteLengths[i]) > MAX_SEPARATORS;
     const atom = cat === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(censusTypeKey);
     if (!deferPropertyAtomIndex || !atom) {
       if (useLazyByType) {
@@ -273,11 +281,8 @@ export async function prepareColumnarEntities(
       }
     }
     if (atom) {
-      // Only reported: a property is no row, and it stays in the id index. The
-      // length comes first, as a file holds millions and nearly all are short.
-      if (source !== undefined && (refs ? refs[i].byteLength : columns!.byteLengths[i]) > MAX_SEPARATORS) {
-        refuseTooWideAtLoad(source, refAt(i));
-      }
+      // Only reported: a property is no row, and it stays in the id index.
+      if (long && source !== undefined && refuseTooWideAtLoad(source, refAt(i))) countRefused(censusTypeKey);
       propertyAtomCount++;
       if (deferPropertyAtomIndex) {
   if (refs) propertyAtomRefs.push(refs[i]);
@@ -287,18 +292,27 @@ export async function prepareColumnarEntities(
     }
     // Helper records still remain in both complete indexes. They do not need
     // a transient EntityRef merely to copy their numeric fields back out.
-    // Nor are they checked for width: a long geometry list is normal here, and
-    // the geometry pass counts what it refuses.
-    if (cat === CAT_SKIP) continue;
+    // Nor are they checked for width, complex properties and quantities aside: a
+    // long geometry list is normal here, and the geometry pass counts what it
+    // refuses.
+    if (cat === CAT_SKIP) {
+      if (long && source !== undefined && COMPLEX_PROPERTY_TYPES.has(censusTypeKey)) refuseTooWideAtLoad(source, refAt(i));
+      continue;
+    }
     const ref = refAt(i);
+    const refused = source !== undefined && refuseTooWideAtLoad(source, ref);
+    if (cat === CAT_PROPERTY_ENTITY) {
+      // Refused or not: a cache rebuilds these links from the relationship and
+      // the id index, and a fresh load must give the same ones.
+      if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
+      else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);
+      continue;
+    }
     // A refused container is reported and keeps its row: without one, the valid
     // records under it would drop out of the spatial hierarchy. The hierarchy
     // says what a container is; CAT_SPATIAL lacks IfcSpatialZone.
-    if (source !== undefined && refuseTooWideAtLoad(source, ref)
-      && !isSpatialStructureType(IfcTypeEnumFromString(type))) continue;
-    if (cat === CAT_PROPERTY_ENTITY) {
-      if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
-      else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);
+    if (refused && !isSpatialStructureType(IfcTypeEnumFromString(type))) {
+      countRefused(censusTypeKey);
       continue;
     }
     if (cat === CAT_SPATIAL) spatialRefs.push(ref);
@@ -316,6 +330,7 @@ export async function prepareColumnarEntities(
   const indexedCount = count - (deferPropertyAtomIndex ? propertyAtomCount : 0);
   const dropCensus: DropCensus = buildDropCensus({
     scannedByType: censusScannedByType,
+    refusedByType: censusRefusedByType,
     categoryByType: censusCategoryByType,
     knownByType: censusKnownByType,
     rootDescendantByType: censusRootDescendantByType,

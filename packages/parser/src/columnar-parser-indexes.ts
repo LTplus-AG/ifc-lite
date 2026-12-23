@@ -250,6 +250,10 @@ export const PROPERTY_CONTAINER_TYPES = new Set([
     'IFCELEMENTQUANTITY',
 ]);
 
+/** Properties and quantities that group others. The load indexes them like any
+ * helper record, but reports the ones too wide to build (#14546). */
+export const COMPLEX_PROPERTY_TYPES = new Set(['IFCCOMPLEXPROPERTY', 'IFCPHYSICALCOMPLEXQUANTITY']);
+
 export function isIfcTypeLikeEntity(typeUpper: string): boolean {
     return typeUpper.endsWith('TYPE') || typeUpper.endsWith('STYLE');
 }

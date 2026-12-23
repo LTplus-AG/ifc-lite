@@ -24,6 +24,12 @@ export function reportedRecords(source: object | undefined): Set<number> {
   return reported;
 }
 
+/** Let `to`, another object over the same bytes, know what is reported for
+ * `from`, now and later: a load reads other objects than the store it returns. */
+export function shareReportedRecords(from: object, to: object): void {
+  reportedIn.set(to, reportedRecords(from));
+}
+
 /** Whether a record holds too many values to build, reported the first time.
  * `open` is the index just past the `(` that opens its attributes in `text`. */
 export function reportTooWide(reported: Set<number>, ref: EntityRef, text: string, open: number): boolean {

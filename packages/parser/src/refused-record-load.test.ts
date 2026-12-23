@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IfcTypeEnumToString, SPATIAL_STRUCTURE_TYPE_ENUMS } from '@ifc-lite/data';
 import { refuseTooWideAtLoad } from './columnar-source-read.js';
 import { EntityExtractor, IfcParser } from './index.js';
+import { fromTransport, toTransport } from './data-store-transport.js';
 import { contiguousSourceBytes } from './source-bytes.js';
 
 const pad = (count: number) => ',$'.repeat(count);
@@ -20,11 +21,14 @@ const step = (extra: number) => `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\
 #14=IFCZONE('0aBcDeFgHiJkLmNoPqRsT5',$,'Wide zone',$,$,$${pad(extra)});
 #20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);
 #24=IFCPROPERTYSINGLEVALUE('Wide',$,IFCLABEL('x'),$${pad(extra)});
+#25=IFCCOMPLEXPROPERTY('Wide',$,'U',(#20)${pad(extra)});
+#26=IFCPHYSICALCOMPLEXQUANTITY('Wide',$,(#27),'D',$,$${pad(extra)});
+#27=IFCQUANTITYLENGTH('L',$,$,1.,$);
 #21=IFCPROPERTYSET('0aBcDeFgHiJkLmNoPqRsT6',$,'Wide set',$,(#20)${pad(extra)});
 #22=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsT7',$,$,$,(#10),#21${pad(extra)});
 #23=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT8',$,$,$,#1,(#10)${pad(extra)});
 ENDSEC;\nEND-ISO-10303-21;\n`;
-const WIDE = [11, 12, 13, 14, 24, 21, 22, 23];
+const WIDE = [11, 12, 13, 14, 24, 25, 26, 21, 22, 23];
 /** The one container among them, which keeps its row. */
 const STOREY = 12;
 
@@ -57,6 +61,20 @@ describe('a record too wide to build, when a file loads (#14546)', () => {
     expect(store.entityIndex.byId.has(11)).toBe(true);
   });
 
+  // The storey keeps its row and the property set its links; the wall, the wall
+  // type, the zone, the property and the two relationships are in nothing.
+  it.each([false, true])('is not counted as retained, unless something still holds it (deferred: %s)', async (deferred) => {
+    spyOnRefusals();
+    const census = async (extra: number) => (await load(step(extra), deferred)).dropCensus!;
+    const [ordinary, wide] = [await census(0), await census(260)];
+    expect(wide.totalScanned).toBe(ordinary.totalScanned);
+    expect(wide.totalSkipped).toBe(ordinary.totalSkipped + 6);
+    expect(wide.totalRetained).toBe(ordinary.totalRetained - 6);
+    const retained = (type: string) => wide.byClass.find((entry) => entry.type === type)?.retained;
+    expect(['IFCWALL', 'IFCZONE', 'IFCPROPERTYSINGLEVALUE', 'IFCBUILDINGSTOREY', 'IFCPROPERTYSET'].map(retained))
+      .toEqual([1, 0, 1, 1, 1]);
+  });
+
   // Without the container's row, the valid records under it left the hierarchy.
   // The list is the hierarchy's own, so a container added there is tested here.
   it.each(SPATIAL_STRUCTURE_TYPE_ENUMS.map((type) => IfcTypeEnumToString(type)))('keeps what is under a refused %s in the hierarchy', async (type) => {
@@ -83,6 +101,37 @@ ENDSEC;\nEND-ISO-10303-21;\n`);
     const units = `#2=IFCUNITASSIGNMENT((#3)${pad(260)});\n#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\nENDSEC;\nEND-`;
     await load(step(0).replace("'P',$,$,$,$,$,$);", "'P',$,$,$,$,$,#2);").replace('ENDSEC;\nEND-', units));
     expect(refusals()).toEqual([2]);
+  });
+
+  // The store reads through its own source object, and a worker hands its store
+  // to a thread with another one. Both know what the load has reported.
+  it('is not reported again by a lookup after the load', async () => {
+    const refusals = spyOnRefusals();
+    const text = step(260);
+    const store = await load(text);
+    const { payload } = toTransport(store);
+    const received = fromTransport(structuredClone(payload), new TextEncoder().encode(text));
+    for (const opened of [store, received]) {
+      for (const id of WIDE) expect(opened.getEntity(id), `#${id}`).toBeNull();
+      expect(opened.getEntity(10)?.expressId).toBe(10);
+    }
+    expect(refusals()).toEqual(WIDE);
+  });
+
+  // A cache rebuilds this list from the relationship and the id index, which
+  // both keep a refused set. Its values are missing either way.
+  it.each([
+    ['IFCPROPERTYSET', "(#20)", 'onDemandPropertyMap'],
+    ['IFCELEMENTQUANTITY', "$,(#20)", 'onDemandQuantityMap'],
+  ] as const)('stays linked to its element as a refused %s', async (type, members, map) => {
+    const refusals = spyOnRefusals();
+    const sets = `#30=${type}('0aBcDeFgHiJkLmNoPqRsT9',$,'Wide',$,${members}${pad(260)});
+#31=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsTA',$,$,$,(#10),#30);\nENDSEC;\nEND-`;
+    const store = await load(step(0).replace('ENDSEC;\nEND-', sets));
+    expect(store[map]?.get(10)).toContain(30);
+    expect(store.getProperties(10).map((set) => set.name)).not.toContain('Wide');
+    expect(store.getQuantities(10)).toEqual([]);
+    expect(refusals()).toEqual([30]);
   });
 
   it('says nothing about a file of ordinary records', async () => {

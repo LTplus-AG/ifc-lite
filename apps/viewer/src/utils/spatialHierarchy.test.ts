@@ -11,6 +11,7 @@ import {
   RelationshipType,
   StringTable,
 } from '@ifc-lite/data';
+import { IfcParser } from '@ifc-lite/parser';
 import { rebuildSpatialHierarchy, rebuildOnDemandMaps, registerAuthoredElement, buildSpatialAncestryIndex, collectSpatialContainerNames } from './spatialHierarchy';
 import { MATERIAL_DEF_TYPES } from './materialDefinitionTypes';
 
@@ -478,6 +479,24 @@ describe('collectSpatialContainerNames', () => {
 });
 
 describe('rebuildOnDemandMaps', () => {
+  it('links a refused property or quantity set as the fresh parse does (#14546)', async () => {
+    const wide = ',$'.repeat(260);
+    const text = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$);
+#10=IFCWALL('0aBcDeFgHiJkLmNoPqRsT1',$,'W',$,$,$,$,$,$);
+#20=IFCPROPERTYSET('0aBcDeFgHiJkLmNoPqRsT2',$,'Wide set',$,()${wide});
+#21=IFCELEMENTQUANTITY('0aBcDeFgHiJkLmNoPqRsT3',$,'Wide quantities',$,$,()${wide});
+#30=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsT4',$,$,$,(#10),#20);
+#31=IFCRELDEFINESBYPROPERTIES('0aBcDeFgHiJkLmNoPqRsT5',$,$,$,(#10),#21);
+ENDSEC;\nEND-ISO-10303-21;\n`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const rebuilt = rebuildOnDemandMaps(store.entities, store.relationships, store.entityIndex);
+    assert.deepEqual([...rebuilt.onDemandPropertyMap], [[10, [20]]]);
+    assert.deepEqual([...rebuilt.onDemandQuantityMap], [[10, [21]]]);
+    assert.deepEqual(store.onDemandPropertyMap, rebuilt.onDemandPropertyMap);
+    assert.deepEqual(store.onDemandQuantityMap, rebuilt.onDemandQuantityMap);
+  });
+
   const makeEntityIndex = (byType: Map<string, number[]>) => ({
     byId: { get: () => undefined, has: () => false, size: 0 },
     byType,

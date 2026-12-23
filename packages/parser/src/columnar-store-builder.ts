@@ -35,6 +35,7 @@ import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
 import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
+import { shareReportedRecords } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
 
@@ -196,6 +197,7 @@ export async function buildColumnarStore(
     const source = isSourceBytes(buffer)
         ? buffer
         : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
+    shareReportedRecords(byteReader, source);
     const earlyStore: IfcDataStore = {
         fileSize: buffer.byteLength,
         schemaVersion,

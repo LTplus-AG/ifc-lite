@@ -7,8 +7,8 @@ use super::{
     prepass_discovery::ColumnsDiscovery, prepass_index::SerialIndex, prepass_mode::PrepassMode,
 };
 use crate::api::IfcAPI;
-use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, EntityScanner};
-use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
+use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, EntityScanner, ProjectUnitMap};
+use ifc_lite_processing::stream_meta::{resolve_full_meta, resolve_site_origin, resolve_stream_meta, MetaMode};
 use js_sys::Function;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -31,19 +31,16 @@ fn emit_meta(
     discovery: &ColumnsDiscovery,
     decoder: &mut EntityDecoder<'_>,
     mode: MetaMode,
+    units: Option<&ProjectUnitMap>,
 ) -> Result<f64, JsValue> {
-    let meta_res = resolve_stream_meta(
-        mode,
-        content,
-        discovery.project_id,
-        discovery.site_position,
-        decoder,
-    );
-    let site_origin = ifc_lite_processing::stream_meta::resolve_site_origin(
-        &meta_res,
-        discovery.site_position,
-        decoder,
-    );
+    let (project, site) = (discovery.project_id, discovery.site_position);
+    let (meta_res, site_origin) = match mode {
+        MetaMode::SmallFileSingle => resolve_full_meta(content, project, site, units, decoder),
+        MetaMode::StreamingPartial { .. } => {
+            let meta = resolve_stream_meta(mode, content, project, site, decoder);
+            (meta, resolve_site_origin(&meta, site, decoder))
+        }
+    };
     api.collect_pipeline_refusals(decoder);
     super::prepass_events::emit_meta(on_event, &meta_res, site_origin)?;
     Ok(meta_res.plane_angle_to_radians)
@@ -74,6 +71,7 @@ pub(super) fn scan(
             }
             let index = Arc::new(index);
             let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
+            let units = discovery.project_units(content, &mut decoder);
             let plane_angle_to_radians = emit_meta(
                 api,
                 content,
@@ -81,6 +79,7 @@ pub(super) fn scan(
                 &discovery,
                 &mut decoder,
                 MetaMode::SmallFileSingle,
+                units.as_ref(),
             )?;
             ifc_lite_core::report_scan_diagnostics(0, false);
             Ok(ScannedPrepass {
@@ -92,8 +91,8 @@ pub(super) fn scan(
                 external_styles: !sparse,
             })
         }
-        PrepassMode::Serial => scan_serial(content, disabled_types, api.emits_sparse_facts(), |discovery, decoder, mode| {
-            emit_meta(api, content, on_event, discovery, decoder, mode)
+        PrepassMode::Serial => scan_serial(content, disabled_types, api.emits_sparse_facts(), |discovery, decoder, mode, units| {
+            emit_meta(api, content, on_event, discovery, decoder, mode, units)
         }),
     }
 }
@@ -102,7 +101,12 @@ pub(super) fn scan_serial<'a>(
     content: &'a [u8],
     disabled_types: &rustc_hash::FxHashSet<String>,
     collect_sparse_facts: bool,
-    mut on_meta: impl FnMut(&ColumnsDiscovery, &mut EntityDecoder<'a>, MetaMode) -> Result<f64, JsValue>,
+    mut on_meta: impl FnMut(
+        &ColumnsDiscovery,
+        &mut EntityDecoder<'a>,
+        MetaMode,
+        Option<&ProjectUnitMap>,
+    ) -> Result<f64, JsValue>,
 ) -> Result<ScannedPrepass, JsValue> {
     let mut index = SerialIndex::new(content.len());
     let mut discovery = ColumnsDiscovery::default();
@@ -131,16 +135,22 @@ pub(super) fn scan_serial<'a>(
                 &discovery,
                 &mut decoder,
                 MetaMode::StreamingPartial { scanned_through },
+                None,
             )?);
         }
     }
     discovery.prepass_spans = shared.prepass_spans;
+    discovery.later_project_ids = shared.later_project_ids;
+    let units = discovery.project_units(content, &mut index.decoder(content));
     let plane_angle_to_radians = match plane_angle {
-        Some(scale) => scale,
-        None => on_meta(
+        Some(scale) if units.is_none() => scale,
+        // No early meta, or one that read every project in the first one's
+        // units (#14634): no job is out yet, so the host still takes a new one.
+        _ => on_meta(
             &discovery,
             &mut index.decoder(content),
             MetaMode::SmallFileSingle,
+            units.as_ref(),
         )?,
     };
     let oversized_id_count = scanner.skipped_oversized_ids();

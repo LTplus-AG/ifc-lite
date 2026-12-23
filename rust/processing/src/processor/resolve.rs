@@ -32,8 +32,10 @@ use std::time::Duration;
 mod door_topology;
 mod frame;
 mod cancellation;
+mod units;
 use door_topology::collect_door_topology;
 use frame::placement_phase;
+use units::unit_phase;
 
 /// Wall-clock windows of the phases before the geometry pass.
 pub(super) struct Times {
@@ -92,6 +94,9 @@ struct Scanned<'c> {
     jobs: Vec<EntityJob>,
     spans: crate::prepass::PrepassSpans,
     project_id: Option<u32>,
+    later_project_ids: Vec<u32>,
+    /// Set by [`unit_phase`] when the file's projects differ in their units (#14634).
+    project_units: Option<ifc_lite_core::ProjectUnitMap>,
     layers: FxHashMap<u32, String>,
     rel_defines_spans: Vec<(usize, usize)>,
     georef_candidates: Vec<(u32, IfcType)>,
@@ -276,6 +281,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         entity_jobs,
         prepass_spans,
         project_id,
+        later_project_ids,
         presentation_layer_by_assigned_id,
         rel_defines_spans,
         georeferencing_candidates,
@@ -310,6 +316,8 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         jobs: entity_jobs,
         spans: prepass_spans,
         project_id,
+        later_project_ids,
+        project_units: None,
         layers: presentation_layer_by_assigned_id,
         rel_defines_spans,
         georef_candidates: georeferencing_candidates,
@@ -377,24 +385,4 @@ fn filter_phase(
         filtered_void_index.clear();
     }
     (skipped_entity_ids, filtered_void_index)
-}
-
-/// Resolve BOTH unit scales once via the shared resolver, before the quick
-/// bootstrap so its storey elevations come out in metres (PROCESSING-18). The
-/// scan recorded IFCPROJECT's id, so this is an O(1) decode. Seed the shared
-/// decoder so every later consumer (opening filter, metadata phase,
-/// deferred-style replay) inherits them.
-fn unit_phase(content: &[u8], s: &mut Scanned<'_>) -> UnitScales {
-    let unit_scales = tracing::debug_span!(target: "ifc_lite_processing::processor", "unit_scale")
-        .in_scope(|| crate::prepass::resolve_unit_scales(content, s.project_id, &mut s.decoder));
-    tracing::debug!(target: "ifc_lite_processing::processor",
-        length_unit_scale = unit_scales.length_unit_scale,
-        plane_angle_to_radians = unit_scales.plane_angle_to_radians,
-        "Resolved unit scales"
-    );
-    s.decoder.seed_unit_scales(
-        unit_scales.geometry_length_scale(),
-        unit_scales.plane_angle_to_radians,
-    );
-    unit_scales
 }

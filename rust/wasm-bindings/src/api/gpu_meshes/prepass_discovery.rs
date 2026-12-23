@@ -18,6 +18,8 @@ pub(super) struct ColumnsDiscovery {
     pub buffered_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     pub total_jobs: u32,
     pub project_id: Option<u32>,
+    /// The projects after the first (#14634).
+    pub later_project_ids: Vec<u32>,
     pub site_position: Option<(u32, usize, usize)>,
     pub prepass_spans: ifc_lite_processing::prepass::PrepassSpans,
     pub mapped_item_spans: Vec<(u32, usize, usize)>,
@@ -28,6 +30,16 @@ pub(super) struct ColumnsDiscovery {
 }
 
 impl ColumnsDiscovery {
+    /// The units of a file whose projects differ in them (#14634); `decoder`
+    /// has to see the complete index.
+    pub(super) fn project_units(
+        &self,
+        content: &[u8],
+        decoder: &mut ifc_lite_core::EntityDecoder<'_>,
+    ) -> Option<ifc_lite_core::ProjectUnitMap> {
+        ifc_lite_processing::project_units::units_per_project(content, self.project_id, &self.later_project_ids, decoder)
+    }
+
     /// The serial path emits meta at the 50th accepted job, before EOF or a
     /// late project. Columns already have a full index and use tail meta.
     pub(super) fn early_meta_end(&self, emitted: bool) -> Option<usize> {
@@ -164,7 +176,9 @@ pub(super) fn discover_from_columns(
         // Named rows need no keyword or native-only TypeScan allocations.
         d.prepass_spans.stash_class(kind, id, start, end);
         match kind {
-            ScanClass::Project => { d.project_id.get_or_insert(id); }
+            ScanClass::Project => {
+                ifc_lite_processing::project_units::note_project(id, &mut d.project_id, &mut d.later_project_ids);
+            }
             ScanClass::Site => { d.site_position.get_or_insert((id, start, end)); }
             ScanClass::MappedItem => d.mapped_item_spans.push((id, start, end)),
             ScanClass::MaterialLayerSet => d.has_layer_set = true,

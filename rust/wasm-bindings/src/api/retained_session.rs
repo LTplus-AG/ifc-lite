@@ -8,7 +8,7 @@ use ifc_lite_core::SourceBundle;
 use ifc_lite_processing::element::retained_runtime::{
     canonical_element_jobs_and_styled_items, run_model_with_worker, ModelOptions, ProductOutcome,
 };
-use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
+use ifc_lite_processing::stream_meta::resolve_full_meta;
 use ifc_lite_processing::prepass::Span;
 use ifc_lite_processing::style::ModelFinishes;
 use js_sys::{Array, Float64Array, Object, Reflect, Uint32Array};
@@ -76,13 +76,11 @@ impl RetainedModelSession {
             .map(|(id, _)| id)
             .filter(|id| options.ids.as_ref().is_none_or(|ids| ids.contains(id)))
             .collect();
-        let meta = resolve_stream_meta(
-            MetaMode::SmallFileSingle,
-            source.bytes(),
-            None,
-            None,
-            &mut source.decoder().with_strict_reals(),
-        );
+        let mut decoder = source.decoder().with_strict_reals();
+        let projects = ifc_lite_core::find_project_ids(source.bytes());
+        let units = ifc_lite_core::ProjectUnitMap::resolve(source.bytes(), &projects, &mut decoder);
+        let (meta, _) = resolve_full_meta(source.bytes(), None, None, units.as_ref(), &mut decoder);
+        drop(decoder);
         let (x, y, z) = meta.frame.rtc_offset();
         let rtc = [x, y, z];
         let frame = Object::new();

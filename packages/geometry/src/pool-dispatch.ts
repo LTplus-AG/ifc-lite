@@ -48,7 +48,9 @@ export function createPoolDispatch(host: DispatchHost) {
     sourceSessionId, options, eventQueue, wake, gateTracker, terminateWorkerQuietly } = host;
   let wasmFrameResolved = false;
   let endSentToWorkers = false;
-  let streamStartSentToWorkers = false;
+  /** The meta the workers were started with, as one comparable string; `null` before the first. */
+  let startedWith: string | null = null;
+  let jobsPosted = false;
   /**
    * Chunks held until BOTH `meta` (workers spawned + initialised) AND
    * `styles` (resolved colours from the pre-pass) have arrived. Workers
@@ -101,9 +103,16 @@ export function createPoolDispatch(host: DispatchHost) {
     for (const w of workers) postStreamEndToWorker(w);
   };
 
+  /**
+   * Start every worker in the pre-pass's frame. A file whose projects use different units sends a second meta once
+   * the whole file is read (#14634), before any job: the workers then start again in the corrected frame.
+   */
   const sendStreamStartIfReady = (prepassMeta: PrepassMeta) => {
-    if (streamStartSentToWorkers) return;
-    streamStartSentToWorkers = true;
+    const meta = [prepassMeta.unitScale, prepassMeta.planeAngleToRadians, ...prepassMeta.rtcOffset, prepassMeta.needsShift,
+      prepassMeta.unitRefused, prepassMeta.buildingRotation, ...(prepassMeta.siteOrigin ?? [])].join();
+    if (jobsPosted || startedWith === meta) return;
+    const first = startedWith === null;
+    startedWith = meta;
 
     // The federation-override rule (shared offset wins, and forces needsShift)
     // is shared with the sync and streaming paths in index.ts — see rtc-frame.ts.
@@ -120,7 +129,7 @@ export function createPoolDispatch(host: DispatchHost) {
     wasmFrameResolved = true;
 
     eventQueue.push({ type: 'rtcOffset', rtcOffset: { x: rtcX, y: rtcY, z: rtcZ }, hasRtc: effectiveNeedsShift });
-    if (prepassMeta.unitRefused) eventQueue.push({ type: 'unitRefused' });
+    if (first && prepassMeta.unitRefused) eventQueue.push({ type: 'unitRefused' });
     wake();
 
     const emptyU32 = new Uint32Array(0);
@@ -203,6 +212,7 @@ export function createPoolDispatch(host: DispatchHost) {
 
   /** Record a slice in the ledger, then transfer it to worker `i` (#4884). */
   function postChunk(i: number, jobs: Uint32Array, maxBatchJobs?: number): void {
+    jobsPosted = true;
     const seq = ledger.recordDispatch(i, jobs, maxBatchJobs);
     workers[i].postMessage(
       { type: 'stream-chunk' as const, jobsFlat: jobs, seq, ...(maxBatchJobs !== undefined ? { maxBatchJobs } : {}) },
@@ -286,7 +296,7 @@ export function createPoolDispatch(host: DispatchHost) {
   }
 
   function ready(): boolean {
-    return streamStartSentToWorkers && stylesReceived && entityIndexReceived && sparse?.ready !== false && !setupLog.holding;
+    return startedWith !== null && stylesReceived && entityIndexReceived && sparse?.ready !== false && !setupLog.holding;
   }
 
   const dispatchJobsChunk = (jobs: Uint32Array, affinity: Uint32Array | null) => {
@@ -342,7 +352,7 @@ export function createPoolDispatch(host: DispatchHost) {
     // never trigger meta → workers never start → no stream-end
     // needed. The dedicated zero-jobs branch in the outer loop
     // handles their teardown.
-    if (streamStartSentToWorkers) {
+    if (startedWith !== null) {
       if (queuedChunks.length > 0 || (shardActive && !stylesReceived) || sparse?.ready === false) {
         streamEndPendingQueueDrain = true;
       } else {
@@ -357,7 +367,7 @@ export function createPoolDispatch(host: DispatchHost) {
     drain: drainQueuedChunksIfReady,
     finish,
     postChunk,
-    get started() { return streamStartSentToWorkers; },
+    get started() { return startedWith !== null; },
     get frameResolved() { return wasmFrameResolved; },
     get ended() { return endSentToWorkers; },
     get queued() { return queuedChunks.length; },

@@ -225,7 +225,13 @@ impl MeshFrame {
     /// head does not represent its tail can therefore differ; closing that
     /// requires handing the emitted frame to the overlay APIs (#4611).
     pub fn for_overlay(router: &GeometryRouter, content: &[u8], decoder: &mut EntityDecoder) -> Self {
-        Self::select(None, router.detect_rtc_offset_for_file(content, decoder))
+        // Projects in different units vote in their own, as in the pre-pass (#14634).
+        let projects = ifc_lite_core::find_project_ids(content);
+        let detected = match ifc_lite_core::ProjectUnitMap::resolve(content, &projects, decoder) {
+            Some(units) => router.detect_rtc_offset_for_projects(content, &units, decoder),
+            None => router.detect_rtc_offset_for_file(content, decoder),
+        };
+        Self::select(None, detected)
     }
 
     /// The translation the router subtracts from every world vertex before

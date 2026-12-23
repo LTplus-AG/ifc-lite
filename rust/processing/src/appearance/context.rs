@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //! Load-time context shared by both canonical appearance passes.
-use crate::stream_meta::{resolve_stream_meta, MetaMode, StreamMeta};
-use ifc_lite_core::{keyword_eq, EntityDecoder, EntityScanner};
+use crate::stream_meta::{resolve_full_meta, StreamMeta};
+use ifc_lite_core::{find_project_ids, keyword_eq, EntityDecoder, EntityScanner, ProjectUnitMap};
 use ifc_lite_geometry::{GeometryRouter, MaterialLayerIndex};
 use std::sync::Arc;
 
@@ -29,7 +29,9 @@ impl Context {
                 break;
             }
         }
-        let meta = resolve_stream_meta(MetaMode::SmallFileSingle, bytes, project, site, decoder);
+        // The origin the load used, also when the projects' units differ (#14634).
+        let units = ProjectUnitMap::resolve(bytes, &find_project_ids(bytes), decoder);
+        let (meta, _) = resolve_full_meta(bytes, project, site, units.as_ref(), decoder);
         let layers = Arc::new(MaterialLayerIndex::from_content(bytes, decoder));
         Self { meta, layers }
     }

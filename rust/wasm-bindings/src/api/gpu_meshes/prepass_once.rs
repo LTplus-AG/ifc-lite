@@ -37,7 +37,6 @@ pub(super) struct PrepassOnceData {
 impl IfcAPI {
     pub(super) fn build_prepass_once_data(&self, data: &[u8]) -> PrepassOnceData {
         use crate::api::styling::combined_pre_pass_with_index;
-        use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
 
         self.begin_content_install();
 
@@ -63,16 +62,17 @@ impl IfcAPI {
         // jobs, a window nothing else in the codebase shared, and the frame
         // came out different from the one the overlays and the native pipeline
         // picked for the same file (#4611).
-        let meta = resolve_stream_meta(
-            MetaMode::SmallFileSingle,
+        let units = ifc_lite_processing::project_units::units_per_project(
+            content,
+            pre_pass.project_id,
+            &pre_pass.later_project_ids,
+            &mut decoder,
+        );
+        let (meta, site_origin) = ifc_lite_processing::stream_meta::resolve_full_meta(
             content,
             pre_pass.project_id,
             pre_pass.site_position,
-            &mut decoder,
-        );
-        let site_origin = ifc_lite_processing::stream_meta::resolve_site_origin(
-            &meta,
-            pre_pass.site_position,
+            units.as_ref(),
             &mut decoder,
         );
 

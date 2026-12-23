@@ -91,6 +91,7 @@ pub(super) struct ScanOutput {
     pub(super) entity_jobs: Vec<EntityJob>,
     pub(super) prepass_spans: crate::prepass::PrepassSpans,
     pub(super) project_id: Option<u32>,
+    pub(super) later_project_ids: Vec<u32>,
     pub(super) presentation_layer_by_assigned_id: FxHashMap<u32, String>,
     pub(super) rel_defines_spans: Vec<(usize, usize)>,
     pub(super) georeferencing_candidates: Vec<(u32, IfcType)>,
@@ -188,6 +189,7 @@ fn finish_scan(
     if scan.req.is_cancelled() {
         scan.out.prepass_spans = discovery.prepass_spans;
         scan.out.project_id = discovery.project_id;
+        scan.out.later_project_ids = discovery.later_project_ids;
         scan.out.site_entity_pos = discovery.site_entity_pos;
         scan.out.building_entity_pos = discovery.building_entity_pos;
         scan.out.mapped_item_plan = discovery.mapped_item_plan;
@@ -209,6 +211,7 @@ fn finish_scan(
     }
     scan.out.prepass_spans = discovery.prepass_spans;
     scan.out.project_id = discovery.project_id;
+    scan.out.later_project_ids = discovery.later_project_ids;
     scan.out.site_entity_pos = discovery.site_entity_pos;
     scan.out.building_entity_pos = discovery.building_entity_pos;
     scan.out.mapped_item_plan = type_plan.mapped_item_plan;
@@ -236,6 +239,7 @@ impl<'a, 'd> Scan<'a, 'd> {
             entity_jobs: Vec::with_capacity((content.len() / 512).clamp(16, 2000)),
             prepass_spans: crate::prepass::PrepassSpans::default(),
             project_id: None,
+            later_project_ids: Vec::new(),
             presentation_layer_by_assigned_id: FxHashMap::default(),
             rel_defines_spans: Vec::new(),
             georeferencing_candidates: Vec::new(),

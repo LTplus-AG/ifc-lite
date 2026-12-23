@@ -10,6 +10,7 @@ import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { quantityHistoryBefore } from './quantity-history-before.js';
+import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
@@ -23,6 +24,8 @@ export interface QuantityOverlayContext {
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
+  /** Whether the view can read the quantities of the file. */
+  readsQuantityBase: boolean;
   quantityMutations: Map<string, QuantityMutation>;
   mutationHistory: Mutation[];
   quantityKeysByEntity: Map<number, Set<string>>;
@@ -183,7 +186,11 @@ export function writeQuantityOverlay(
   const setMasked = ctx.deletedQsets.has(`${entityId}:${qsetName}`) && !hasColonName(ctx, entityId, qsetName, quantName);
   const baseQsets = setMasked ? [] : sourceQsets;
   const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
-  const existing = setMasked && !authored ? undefined : ctx.quantityMutations.get(key);
+  const row = ctx.quantityMutations.get(key);
+  // A replay without a reader for the file keeps a DELETE row. If the file has no such quantity, the write creates it, and its Undo removes it (#14826).
+  const isLeftover = row?.operation === 'DELETE' && ctx.readsQuantityBase && !findQuantityInBaseSets(baseQsets, qsetName, quantName)
+    && !hasColonName(ctx, entityId, qsetName, quantName);
+  const existing = !authored && (setMasked || isLeftover) ? undefined : row;
   const before = quantityHistoryBefore(existing, baseQsets, authored, qsetName, quantName);
 
   const unitRemoved = unit === null || (unit === undefined && existing?.unitRemoved === true);

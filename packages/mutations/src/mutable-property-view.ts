@@ -370,7 +370,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
-      modelId: this.modelId,
+      modelId: this.modelId, readsQuantityBase: this.quantityExtractor !== null,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),

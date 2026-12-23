@@ -8,11 +8,12 @@ import { MutablePropertyView } from './mutable-property-view.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 
 const ID = 1, SET = 'Qto_Own';
+const useFile = (view: MutablePropertyView) => view.setQuantityExtractor(() => [{ name: SET, quantities: [
+  { name: 'Length', type: QuantityType.Length, value: 30, unit: 'mm' }, { name: 'Area', type: QuantityType.Area, value: 5 },
+] }]);
 function open() {
   const view = new MutablePropertyView(null, 'm');
-  view.setQuantityExtractor(() => [{ name: SET, quantities: [
-    { name: 'Length', type: QuantityType.Length, value: 30, unit: 'mm' }, { name: 'Area', type: QuantityType.Area, value: 5 },
-  ] }]);
+  useFile(view);
   return view;
 }
 const read = (view: MutablePropertyView, set = SET) => view.getQuantitiesForEntity(ID).filter(q => q.name === set)
@@ -46,11 +47,14 @@ describe('deleting a quantity the session added (#14826)', () => {
     expect(copy.getEffectiveChanges(ID)).toEqual(view.getEffectiveChanges(ID));
   });
 
-  it.each([SET, 'Qto_New'])('and written again after such a replay can be undone and redone (%s)', set => {
-    const view = open(), copy = open();
+  it.each([
+    [SET, 'already reads the file'], ['Qto_New', 'already reads the file'], [SET, 'reads the file only later'], ['Qto_New', 'reads the file only later'],
+  ])('and written again can be undone and redone in %s, after a replay into a view that %s', (set, reads) => {
+    const view = open(), copy = reads === 'already reads the file' ? open() : new MutablePropertyView(null, 'm');
     view.setQuantity(ID, set, 'Added', 1);
     view.deleteQuantity(ID, set, 'Added');
     copy.applyMutations(view.getMutations());
+    useFile(copy);
     const before = read(copy, set), edit = copy.setQuantity(ID, set, 'Added', 2);
     expect(edit).toMatchObject({ type: 'CREATE_QUANTITY', oldValue: null });
     const after = read(copy, set);
@@ -66,8 +70,8 @@ describe('deleting a quantity the session added (#14826)', () => {
     view.setQuantity(ID, SET, 'Length', 1);
     view.deleteQuantity(ID, SET, 'Length');
     copy.applyMutations(view.getMutations());
-    copy.setQuantityExtractor(() => [{ name: SET, quantities: [{ name: 'Length', type: QuantityType.Length, value: 30 }] }]);
-    expect(read(copy)).toEqual([]);
+    useFile(copy);
+    expect(read(copy)).toEqual([{ Area: 5 }]);
   });
 
   it('to a set of its own: the empty set goes too', () => {

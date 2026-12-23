@@ -44,21 +44,20 @@ export function copiedUnits(store: IfcDataStore, view: MutablePropertyView, owne
     const ids = UNIT_RECORDS.flatMap(type => store.entityIndex.byType.get(type) ?? []).filter(id => !view.isDeleted(id));
     return readFileUnits(store, ids, view);
   });
-  const fileUnit = (name: string, unitType: string | null | undefined, siScale?: number): FileUnit | null => {
-    const found = findFileUnit(fileUnits(), { name, unitType, siScale });
-    return found === 'ambiguous' ? null : found;
-  };
-  /** How a copy names the file's unit `name` of the size `siScale`. */
-  const named = (name: string, siScale: number, measure?: string): string | undefined => {
+  const single = (found: FileUnit | 'ambiguous' | null): FileUnit | null => found === 'ambiguous' ? null : found;
+  /** How a copy names the file's unit `name` of the size `siScale` and, for a temperature, the offset `siOffset`. */
+  const named = (name: string, siScale: number, measure?: string, siOffset = 0): string | undefined => {
     const kind = measure ? measureUnit(measure) : undefined;
     const unitType = kind?.kind === 'typed' ? kind.unitType : kind?.kind === 'monetary' ? null : undefined;
+    // A file can give a unit a name that the export would read as a reference to another record.
+    const isReference = /^#\d+$/.test(name.trim());
     const isStandard = unitType !== null && standardUnit(name, unitType) !== null;
-    if (isStandard && unitNameStatesScale(name, siScale, unitType)) return name;
-    const record = fileUnit(name, unitType, siScale);
+    if (isStandard && siOffset === 0 && unitNameStatesScale(name, siScale, unitType)) return name;
+    const record = single(findFileUnit(fileUnits().filter(unit => (unit.siOffset ?? 0) === siOffset), { name, unitType, siScale }));
     // A file can call another size `FOOT`, or two of its units by one name.
-    if (record) return !isStandard && fileUnit(name, unitType) ? name : `#${record.id}`;
-    // The record is gone or not the only one. The name of a standard unit would now give another size; any other is reported by the export.
-    return isStandard ? undefined : name;
+    if (record) return !isStandard && !isReference && single(findFileUnit(fileUnits(), { name, unitType })) ? name : `#${record.id}`;
+    // The record is gone or not the only one. Such a name would now give another unit; any other is reported by the export.
+    return isStandard || isReference ? undefined : name;
   };
   const unresolved = unresolvedUnits(store, view, owner);
   return {
@@ -70,8 +69,8 @@ export function copiedUnits(store: IfcDataStore, view: MutablePropertyView, owne
       if (quantity.explicitUnitUnresolved) return unresolved(from, quantity.name);
       return explicitUnit === undefined || explicitUnitSiScale === undefined ? unit : named(explicitUnit, explicitUnitSiScale);
     },
-    property({ unit, unitSiScale, dataType }) {
-      return unit === undefined || unitSiScale === undefined ? unit : named(unit, unitSiScale, dataType);
+    property({ unit, unitSiScale, unitSiOffset, dataType }) {
+      return unit === undefined || unitSiScale === undefined ? unit : named(unit, unitSiScale, dataType, unitSiOffset);
     },
   };
 }

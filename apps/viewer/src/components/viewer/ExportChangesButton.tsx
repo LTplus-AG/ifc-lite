@@ -35,7 +35,7 @@ import {
   buildChangedArtifacts,
   type ChangedModelsResult,
 } from '@/lib/export/model-changes';
-import { defaultBuildArtifactsDeps, leftOutNote } from '@/lib/export/changed-model-export';
+import { defaultBuildArtifactsDeps, leftOutNote, skipReason } from '@/lib/export/changed-model-export';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -247,7 +247,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       if (files.length === 0) {
         if (skipped.length > 0) {
           flashStatus('error', 3000);
-          toast.error(t('lists.resultsTable.exportFailed', { message: skipped[0].reason }));
+          toast.error(t('lists.resultsTable.exportFailed', { message: skipReason(skipped) }) + leftOutNote(files, skipped));
         } else {
           toast.info(t('notices.export.noChanges'));
         }
@@ -277,7 +277,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         model_count: files.length,
         change_count: exportedChanges,
       });
-      const leftOut = leftOutNote(files);
+      const leftOut = leftOutNote(files, skipped);
       const exported = files.length === 1
         ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
         : t('notices.export.models', { models: files.length, count: exportedChanges });
@@ -285,7 +285,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         // The note rides along: a skipped model must not hide it (#5201).
         toast.info(
           t('notices.export.someSkipped', {
-            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipped[0].reason,
+            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipReason(skipped),
           }) + leftOut,
         );
       } else {

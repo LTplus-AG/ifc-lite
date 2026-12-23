@@ -16,7 +16,8 @@
  * property sets and a target may take some of them does the target get a rel
  * of its own, for those sets (#14583). Downstream tooling (IDS, Pset
  * dumps, exports) reads each rel's RelatedObjects list, so the
- * targets become first-class members.
+ * targets become first-class members. A target that a builder already made a
+ * part of a whole keeps its own IfcRelAggregates (`metadata-clone-whole.ts`).
  *
  * The relationships we touch:
  *
@@ -24,8 +25,7 @@
  *   IfcRelDefinesByType         — occurrence → type binding
  *   IfcRelAssociatesClassification
  *   IfcRelAssociatesMaterial
- *   IfcRelContainedInSpatialStructure — storey containment
- *   IfcRelAggregates / IfcRelNests    — element assemblies
+ *   IfcRelAggregates / IfcRelNests    — element assemblies, grouped spaces
  *
  * Containment is handled separately by callers that already use
  * `addWallToStore` / `addSlabToStore` etc. (those builders emit a
@@ -44,6 +44,7 @@ import { readAttributes } from './placement-core.js';
 import { asRef, refList } from '../style-entity-reader.js';
 import { sourceAssociationCandidates } from '../source-relationships.js';
 import { cloneEffectiveMetadata } from './metadata-clone-effective.js';
+import { settleOwnWhole } from './metadata-clone-whole.js';
 import { deletedDefinitions } from '../deleted-definitions.js';
 import { refToken } from '../copy-frame.js';
 
@@ -59,7 +60,7 @@ const RELATIONSHIPS_TO_CLONE = [
 ] as const;
 
 export interface CloneMetadataResult {
-  /** Number of relationships that gained at least one target. */
+  /** Number of the source's relationships that at least one target now shares, by joining or by its own relation. */
   relationshipsTouched: number;
 }
 
@@ -130,6 +131,8 @@ export function cloneElementMetadata(
         && !namesFor(target, quantity).has(name)));
 
   let touched = 0;
+  // Targets whose one IfcRelAggregates is settled: a source listed in two gives them only the first.
+  const settled = new Set<number>();
   for (const [type, index] of RELATIONSHIPS_TO_CLONE) {
     for (const { expressId: relId } of sourceAssociationCandidates(dataStore, view, sourceExpressId, [type])) {
       const attrs = readAttributes(dataStore, view, editor, relId);
@@ -139,12 +142,20 @@ export function cloneElementMetadata(
       const definitions = type === 'IFCRELDEFINESBYPROPERTIES'
         ? propertyDefinitionRefsOfValue(attrs[5], asRef).map(definitionNamed) : [];
       const joining: number[] = [];
+      let moved = false;
       // Targets that take only some of the relation's sets, by those sets (#14583).
       const partial = new Map<string, { targets: number[]; setIds: number[] }>();
       for (const target of uniqueTargets) {
         // Skip targets that are already in the list — avoids duplicates
         // when this is called twice for the same operation (idempotent).
         if (currentRelated.includes(target)) continue;
+        if (type === 'IFCRELAGGREGATES') {
+          if (settled.has(target)) continue;
+          settled.add(target);
+          const own = settleOwnWhole(dataStore, view, editor, target, asRef(attrs[4]));
+          if (own === 'moved') moved = true;
+          if (own !== 'none') continue;
+        }
         const shared = definitions.filter(definition => mayShare(definition, target, definitions.length === 1));
         if (shared.length === definitions.length) joining.push(target);
         else if (shared.length > 0) {
@@ -166,7 +177,7 @@ export function cloneElementMetadata(
           targets.map(refToken), sets.length === 1 ? sets[0] : sets,
         ]);
       }
-      if (joining.length > 0 || partial.size > 0) touched++;
+      if (joining.length > 0 || partial.size > 0 || moved) touched++;
     }
   }
   cloneEffectiveMetadata(view, editor, sourceExpressId, uniqueTargets, dataStore);

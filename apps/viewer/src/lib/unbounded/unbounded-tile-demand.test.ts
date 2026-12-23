@@ -175,6 +175,16 @@ describe('streaming demand (#13165)', () => {
     s.controller.abort();
   });
 
+  it('does not try a tile without a position again with each view when it can never be shown', async () => {
+    const s = setup([{ ...meta(1, 0), unplaced: true }], async () => null, 0, () => { throw new Error('IFC tile mesh budget exceeded'); });
+    for (let time = 0; time < 1000; time += 200) {
+      s.demand.update([time, 0, 0], 800, time);
+      for (let i = 0; i < 20; i++) await setImmediate();
+    }
+    assert.deepEqual([s.meshed, s.warnings.length], [[1], 1]);
+    s.controller.abort();
+  });
+
   it('takes a probe tile next without opening a third read slot (#13165)', async () => {
     const target = meta(4, 1_000_000);
     const started: number[] = [];
@@ -430,6 +440,16 @@ describe('streaming demand (#13165)', () => {
       await settle(60);
       assert.deepEqual(shown(), [11, 12, 21]);
       assert.deepEqual([tiles[0]!.min[0], tiles[0]!.max[0], tiles[0]!.unplaced], [40, 91, false]);
+      controller.abort();
+    });
+
+    it('shows the other part of a tile without a position when the first can never be shown', async () => {
+      // The store does not answer for tile 2, so its position stays unknown. The part must not wait for it.
+      const tiles = [{ ...meta(1, 0), productCount: 2, unplaced: true }, { ...meta(2, 0), unplaced: true }];
+      const { controller, demand, settle, shown } = parts(tiles, new Map([[1, [14, 11]]]), mesh, new Map([[11, 40]]));
+      demand.update([0, 0, 0], 800, 0);
+      await settle(60);
+      assert.deepEqual(shown(), [11]);
       controller.abort();
     });
 

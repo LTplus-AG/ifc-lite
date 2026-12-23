@@ -786,6 +786,21 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     layer.destroy();
   });
 
+  it('lets a tile leave when a new version has no room next to the old one', async () => {
+    const { device } = createFakeGpuDevice();
+    const products = (id: number, count: number) => makeTilePayload(id, { productIds: Array.from({ length: count }, (_, i) => id * 1000 + i) });
+    const layer = new UnboundedTileLayer(device, { productBudgetBytes: 100 * 16 });
+    const room = { spare: [2], maxTiles: 9 };
+    assert.equal(layer.uploadTile(products(1, 40), room), true);
+    assert.equal(layer.uploadTile(products(2, 30), room), true);
+    // 30 and 40 of 100 could stay, but until the new version is in place the old one takes 40 more.
+    assert.equal(layer.uploadTile(products(1, 40), room), false);
+    assert.deepEqual([layer.hasTile(1), layer.hasTile(2)], [true, false]);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(products(1, 40), room), true);
+    layer.destroy();
+  });
+
   it('takes a smaller version of a tile next to its old one, and judges only what stays', async () => {
     const { device } = createFakeGpuDevice();
     const products = (id: number, count: number) => makeTilePayload(id, { productIds: Array.from({ length: count }, (_, i) => id * 1000 + i) });

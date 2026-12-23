@@ -134,11 +134,10 @@ export function useCesiumPlacementController({
       { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings },
       { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings },
       { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight },
-      // MapConversion's cos/sin pair is optional in the IFC schema; fall back
-      // to the identity (1, 0) so the diff against an un-rotated source picks
-      // up the new explicit rotation rather than skipping the field entirely.
-      { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa ?? 1 },
-      { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate ?? 0 },
+      // MapConversion's cos/sin pair is optional in the IFC schema. A value the file does not state is recorded as
+      // missing, so that undo removes it: -1 without an ordinate is no rotation, -1 with ordinate 0 turns by 180° (#14814).
+      { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa },
+      { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate },
     ]);
     resetDraft();
     toast.success(t('cesiumGeo.placement.toastApplied'));

@@ -241,13 +241,13 @@ for (const way of ['removed', 'cleared', 'all cleared'] as const) {
   });
 }
 
-/** File: 2600000 / 1200000 without a rotation. `values` are what each edit writes, and what the panel showed before it. */
+/** File: 2600000 / 1200000 without a rotation. `values` are what each edit writes, and what the file or the edit before it stated. */
 const GEOREF = { hasGeoreference: true, source: 'mapConversion',
   projectedCRS: { id: 1, name: 'EPSG:2056' },
   mapConversion: { id: 2, sourceCRS: 3, targetCRS: 1, eastings: 2600000, northings: 1200000, orthogonalHeight: 400 } };
 const move = (value: number, oldValue: number) => state().setGeorefField('A', 'mapConversion', 'eastings', value, oldValue);
 const turn = () => state().setGeorefFields('A', 'mapConversion', [
-  { field: 'xAxisAbscissa', value: 0, oldValue: 1 }, { field: 'xAxisOrdinate', value: 1, oldValue: 0 }]);
+  { field: 'xAxisAbscissa', value: 0, oldValue: undefined }, { field: 'xAxisOrdinate', value: 1, oldValue: undefined }]);
 const EASTINGS = 'georef.mapConversion.eastings', ABSCISSA = 'georef.mapConversion.xAxisAbscissa', ORDINATE = 'georef.mapConversion.xAxisOrdinate';
 /** The last value the JSON delta gives each georeference field. */
 const georefValues = (view: MutablePropertyView) => Object.fromEntries(activeChangesJsonMutations('A', view.getMutations(), useViewerStore)
@@ -309,16 +309,19 @@ test('#14814 a position given to a file without one stays in the JSON delta with
   assert.deepEqual(georefValues(view), values);
 });
 
-/** A file that states one axis value: whether giving the other one turns the model. */
-const HALF_AXES = [
-  [{ xAxisAbscissa: -1 }, 'xAxisOrdinate', 0, true], [{ xAxisOrdinate: 1 }, 'xAxisAbscissa', 1, true], [{ xAxisAbscissa: 1 }, 'xAxisOrdinate', 0, false],
-] as const;
-for (const [axis, field, value, turned] of HALF_AXES) {
-  test(`#14814 ${field} ${value} for a file with only ${JSON.stringify(axis)} is ${turned ? '' : 'no '}change in the JSON delta`, () => {
+// One axis value without the other is no rotation, so giving the missing one can turn the model.
+for (const [axis, field, value] of [
+  [{ xAxisAbscissa: -1 }, 'xAxisOrdinate', 0], [{ xAxisOrdinate: 1 }, 'xAxisAbscissa', 1], [{ xAxisAbscissa: 1 }, 'xAxisOrdinate', 0],
+] as const) {
+  test(`#14814 ${field} ${value} for a file with only ${JSON.stringify(axis)} is in the JSON delta until it is undone`, () => {
     const view = openGeoref({ ...GEOREF, mapConversion: { ...GEOREF.mapConversion, ...axis } });
-    state().setGeorefField('A', 'mapConversion', field, value, undefined);
+    const give = () => state().setGeorefField('A', 'mapConversion', field, value, undefined);
+    give(); undo();
     state().markCostRelationshipMutation('A');
-    assert.deepEqual(georefValues(view), turned ? { [`georef.mapConversion.${field}`]: value } : {});
+    assert.deepEqual(georefValues(view), {});
+    give();
+    state().markCostRelationshipMutation('A');
+    assert.deepEqual(georefValues(view), { [`georef.mapConversion.${field}`]: value });
   });
 }
 
@@ -335,3 +338,57 @@ test('#14814 a georeference edit of a model opened on its own is found under eac
   state().markCostRelationshipMutation('__legacy__');
   assert.deepEqual(values(), expected);
 });
+
+const SCALE = 'georef.mapConversion.scale', FACTOR = 'georef.mapConversion.factorX';
+const SCALED = { ...GEOREF, mapConversion: { ...GEOREF.mapConversion, scale: 1, factorX: 1 } };
+/** Edits of the one model under two of its ids. A cost edit clears the history of `__legacy__` only. */
+const under = (id: string, field: 'scale' | 'factorX', value: number) => state().setGeorefField(id, 'mapConversion', field, value, 1);
+const clearCost = () => state().markCostRelationshipMutation('__legacy__');
+const clearBoth = () => useViewerStore.setState({ undoStacks: new Map(), redoStacks: new Map() });
+const openAloneWithGeoref = () => {
+  openAlone();
+  const view = bound('__legacy__');
+  useViewerStore.setState({ mutationViews: new Map([['__legacy__', view]]) });
+  Object.assign(state().ifcDataStore!, { georeferencing: structuredClone(SCALED) });
+  return view;
+};
+const TWO_IDS: [string, () => void, [string, number][]][] = [
+  ['an edit from before the history was cleared, then a newer one', () => {
+    under('__legacy__', 'scale', 5); under('__legacy__', 'factorX', 7); clearCost(); under('default', 'scale', 6);
+  }, [[SCALE, 6], [FACTOR, 7]]],
+  ['the newer edit undone', () => { under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 6); state().undo('default'); }, [[SCALE, 5]]],
+  ['the newer edit undone and redone', () => {
+    under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 6); state().undo('default'); state().redo('default'); clearBoth();
+  }, [[SCALE, 6]]],
+  ['only the newer edit without a history', () => { under('default', 'scale', 6); under('__legacy__', 'scale', 5); clearCost(); }, [[SCALE, 6], [SCALE, 5]]],
+  ['both edits with their history', () => { under('default', 'scale', 6); under('__legacy__', 'scale', 5); }, [[SCALE, 6], [SCALE, 5]]],
+  ['no history at all', () => {
+    under('__legacy__', 'scale', 5); under('default', 'scale', 6); under('__legacy__', 'factorX', 7); clearBoth();
+  }, [[SCALE, 6], [FACTOR, 7]]],
+  ['a field only the other id has', () => { under('__legacy__', 'scale', 5); under('default', 'factorX', 7); clearBoth(); }, [[SCALE, 5], [FACTOR, 7]]],
+  ['the value of the file given back', () => { under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 1); clearBoth(); }, []],
+];
+for (const [name, act, expected] of TWO_IDS) {
+  test(`#14814 the newest georeference edit of a model opened on its own counts, whichever id it was made under: ${name}`, () => {
+    const view = openAloneWithGeoref();
+    act();
+    for (const id of ['default', '__legacy__', 'legacy']) {
+      assert.deepEqual(activeChangesJsonMutations(id, view.getMutations(), useViewerStore)
+        .filter(({ attributeName }) => attributeName === SCALE || attributeName === FACTOR)
+        .map(({ attributeName, newValue }) => [attributeName, newValue]), expected, id);
+    }
+  });
+}
+
+for (const entity of ['mapConversion', 'projectedCRS'] as const) {
+  test(`#14814 a coordinate completed under one id does not replace one entered under another, on an edit of ${entity}`, () => {
+    const view = openAloneWithGeoref();
+    state().setGeorefField('__legacy__', 'mapConversion', 'northings', 700, 1200000);
+    clearCost();
+    if (entity === 'mapConversion') under('default', 'scale', 6);
+    else state().setGeorefField('default', 'projectedCRS', 'name', 'EPSG:21781', 'EPSG:2056');
+    const last = activeChangesJsonMutations('default', view.getMutations(), useViewerStore)
+      .filter(({ attributeName }) => attributeName === 'georef.mapConversion.northings').at(-1);
+    assert.equal(last?.newValue, 700);
+  });
+}

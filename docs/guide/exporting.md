@@ -1332,6 +1332,10 @@ other key, such as `vendor::serial`, are read as `JSON.parse` reads them.
 keeps the digits of a pset-qualified property, but not those of a flat one
 ([#15106](https://github.com/LTplus-AG/ifc-lite/issues/15106)).
 
+A bounded numeric property with a lower and an upper bound is written as text,
+for example `9 [1 – 9]`, also under an official key. With a single bound it is a
+number.
+
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 It does not write georeferencing.
 

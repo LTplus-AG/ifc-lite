@@ -14,6 +14,7 @@ export {
   type QuantityBaseRevision,
   type AttributeExtractor,
 } from './mutable-property-view.js';
+export type { PredefinedSetLookup, PredefinedSetRef } from './effective-detaches.js';
 export { OVERLAY_BYTE_OFFSET } from './overlay-constants.js';
 export {
   StoreEditor,

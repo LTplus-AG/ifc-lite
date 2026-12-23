@@ -22,3 +22,11 @@ export function changesForEntity(state: EffectiveChangesSnapshot, id: number, at
     newEntities: one(state.newEntities), tombstones: member(state.tombstones), forgottenCreatedEntities: member(state.forgottenCreatedEntities),
   };
 }
+
+/** How many groups of edits an export would write, without the detached sets. */
+export function writeGroupsWithoutDetaches(state: EffectiveChangesSnapshot): number {
+  return state.propertyMutations.size + state.quantityMutations.size + state.attributeMutations.size
+    + state.positionalAttrMutations.size + state.typeMutations.size
+    + state.newPsets.size + state.newQsets.size + state.deletedPsets.size + state.deletedQsets.size
+    + state.newEntities.size + state.tombstones.size;
+}

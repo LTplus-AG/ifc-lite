@@ -625,7 +625,7 @@ fn sample_trimmed(curve: &BSplineCurve, trim: (f64, f64), forward: bool) -> Vec<
     let ends = if forward { trim } else { (trim.1, trim.0) };
     let quality = TessellationQuality::Medium;
     let tolerance = quality.chord_tolerance(1.0);
-    let mut points = sample_between(curve, &curve.at(ends.0), forward, Some(trim), quality, tolerance, &mut Vec::new());
+    let mut points = sample_between(curve, &curve.at(ends.0), forward, Some(trim), quality, &ChordFit::edge(quality, tolerance), &mut Vec::new());
     points.push(curve.at(ends.1));
     points
 }

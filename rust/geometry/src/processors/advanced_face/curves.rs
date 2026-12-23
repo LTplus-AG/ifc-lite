@@ -141,7 +141,7 @@ pub(super) fn resolve_present(
 pub(super) struct BSplineCurve {
     pub(super) degree: usize,
     pub(super) control_points: Vec<Point3<f64>>,
-    weights: Option<Vec<f64>>,
+    pub(super) weights: Option<Vec<f64>>,
     pub(super) knots: Vec<f64>,
     /// Set once [`Self::at`] gave a point that is not finite. The sampler
     /// skips a NaN, so its points alone do not show it.
@@ -231,6 +231,21 @@ pub(super) fn parse_bspline_curve(
     Ok(Some(BSplineCurve { degree, control_points, weights, knots, overflowed: Cell::new(false) }))
 }
 
+/// When a point is off a chord: by more than both the tolerance and the
+/// sagitta an arc of one angle step has over that chord.
+pub(super) struct ChordFit {
+    pub(super) tolerance: f64,
+    /// That sagitta over the chord, 0 for the tolerance alone.
+    pub(super) turn_ratio: f64,
+}
+
+impl ChordFit {
+    pub(super) fn edge(quality: TessellationQuality, tolerance: f64) -> Self {
+        // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
+        Self { tolerance, turn_ratio: (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0 }
+    }
+}
+
 /// Sample points along a B-spline curve edge.
 /// Returns the start vertex plus intermediate sample points.
 /// The end vertex is omitted (provided by the next edge's start in the loop).
@@ -260,8 +275,8 @@ pub(super) fn sample_bspline_edge_curve_range(
 ) -> Result<Vec<Point3<f64>>, Refused> {
     Ok(match parse_bspline_curve(curve, decoder)? {
         Some(parsed) => {
-            let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-            sample_between(&parsed, start, curve_forward, trim_range, quality, tolerance, &mut Vec::new())
+            let fit = ChordFit::edge(quality, quality.chord_tolerance(decoder.length_unit_scale()));
+            sample_between(&parsed, start, curve_forward, trim_range, quality, &fit, &mut Vec::new())
         }
         None => vec![*start],
     })
@@ -279,20 +294,20 @@ pub(super) fn sample_bspline_curve_polyline(
     let Some(parsed) = parse_bspline_curve(curve, decoder)? else {
         return Ok(Vec::new());
     };
-    Ok(sample_whole(&parsed, decoder, quality, &mut Vec::new()))
+    let fit = ChordFit::edge(quality, quality.chord_tolerance(decoder.length_unit_scale()));
+    Ok(sample_whole(&parsed, quality, &fit, &mut Vec::new()))
 }
 
 /// A decoded curve sampled over its whole domain, both endpoints included.
 /// `params` gets the parameter of each point; the last one is the domain's end.
 pub(super) fn sample_whole(
     parsed: &BSplineCurve,
-    decoder: &mut EntityDecoder,
     quality: TessellationQuality,
+    fit: &ChordFit,
     params: &mut Vec<f64>,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
-    let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
-    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, tolerance, params);
+    let mut points = sample_between(parsed, &parsed.at(t_min), true, None, quality, fit, params);
     let end = parsed.at(t_max);
     if points.last().is_none_or(|last| (last - end).norm_squared() >= tol::SAMPLE_END_COINCIDENT_SQ) {
         points.push(end);
@@ -315,7 +330,7 @@ fn sample_between(
     curve_forward: bool,
     trim_range: Option<(f64, f64)>,
     quality: TessellationQuality,
-    tolerance: f64,
+    fit: &ChordFit,
     params: &mut Vec<f64>,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
@@ -340,12 +355,10 @@ fn sample_between(
     grid.push(t_lo);
     grid.extend((1..seeds).map(|i| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64)));
     grid.push(t_hi);
-    let refine = tolerance.is_finite() && tolerance > 0.0;
-    // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
-    let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
+    let refine = fit.tolerance.is_finite() && fit.tolerance > 0.0;
     let off_chord = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
         let sagitta = chord_distance(p, a, b);
-        sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
+        sagitta > fit.tolerance && sagitta > fit.turn_ratio * (b - a).norm()
     };
     let bends = bend_test(|t| parsed.at(t), &off_chord);
     // A knot repeated past the degree lets the curve jump, a corner anyway.

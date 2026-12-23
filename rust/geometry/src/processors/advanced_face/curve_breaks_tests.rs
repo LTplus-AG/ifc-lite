@@ -221,6 +221,24 @@ fn a_corner_on_the_grid_chord_is_tested_again_beside_a_break() {
     assert_eq!(with_knot_breaks(&grid, &knots, 1, 128, bends), [0.0, 0.3, 0.4, 0.5, 1.0]);
 }
 
+// #14341: a restored grid sample that does not fit the cap gives way; it used
+// to take every corner with it, back to the grid alone.
+#[test]
+fn a_restored_sample_past_the_cap_leaves_the_corners() {
+    let (grid, knots) = ([0.0, 0.5, 1.0], [0.0, 0.0, 0.4, 0.45, 1.0, 1.0]);
+    let bends = |t: f64, _: f64, _: f64| [0.4, 0.45, 0.5].contains(&t);
+    assert_eq!(with_knot_breaks(&grid, &knots, 1, 4, bends), [0.0, 0.4, 0.45, 0.5, 1.0]);
+    assert_eq!(with_knot_breaks(&grid, &knots, 1, 3, bends), [0.0, 0.4, 0.45, 1.0]);
+
+    // The edge sampler's own grid and cap, with 127 corners.
+    let grid: Vec<f64> = (0..=16).map(|i| f64::from(i) / 16.0).collect();
+    let corners: Vec<f64> = (1..=127).map(|i| (f64::from(i) + 0.1) / 128.0).collect();
+    let knots: Vec<f64> = [0.0, 0.0].into_iter().chain(corners.iter().copied()).chain([1.0, 1.0]).collect();
+    let bends = |t: f64, _: f64, _: f64| corners.contains(&t) || grid.contains(&t);
+    let kept = with_knot_breaks(&grid, &knots, 1, 128, bends);
+    assert_eq!(kept[1..kept.len() - 1], corners);
+}
+
 #[test]
 fn the_corner_fallback_holds_the_cap_too() {
     // Two corners pushed beside the grid make 4 spans: within a cap of 4,

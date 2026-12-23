@@ -88,7 +88,8 @@ pub(super) fn with_knot_breaks(
 /// on a chord of the grid (`flat`), and the ends and middle of any knot span
 /// that held a grid parameter and lost it (taking a slot robs at most one
 /// span): too short to refine, such a span would chord whatever the lost
-/// sample caught. `None` past `cap` spans.
+/// sample caught. A grid parameter on no knot and a flat corner give way when
+/// they do not fit `cap` with the rest. `None` past `cap` spans.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn settle(
     grid: &[f64],
@@ -104,9 +105,12 @@ fn settle(
     // A displaced grid point may have been the only sample on a bend beside
     // the break that took its place, and a break bends the chord a flat corner
     // lay on. Parameters still sampled have no chord and cost no evaluation.
-    for &t in grid.iter().chain(flat) {
+    let mut restored = Vec::new();
+    for (i, &t) in grid.iter().chain(flat).enumerate() {
         if chord(t, &merged[..original_len]).is_some_and(|(a, b)| bends(t, a, b)) {
-            merged.push(t);
+            let on_knot = distinct.binary_search_by(|&(knot, _)| crate::cmp_f64_nan_last(knot, t)).is_ok();
+            let to = if i < grid.len() && on_knot { &mut merged } else { &mut restored };
+            to.push(t);
         }
     }
     for pair in distinct.windows(2) {
@@ -122,6 +126,13 @@ fn settle(
     }
 
     order(&mut merged);
+    if !restored.is_empty() {
+        restored.extend_from_slice(&merged);
+        order(&mut restored);
+        if restored.len() - 1 <= cap {
+            return Some(restored);
+        }
+    }
     (merged.len() - 1 <= cap).then_some(merged)
 }
 

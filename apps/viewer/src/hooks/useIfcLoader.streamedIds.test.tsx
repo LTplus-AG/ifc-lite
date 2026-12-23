@@ -5,7 +5,7 @@
 /**
  * A streamed first model owns no id range: it is alone in the scene, and its store reads ids from
  * disk instead of listing them. The end of its load must not mistake it for a failed one (#14655),
- * and a model added while the file is not yet known to stream must not join it (#14656).
+ * and a model added while the file is not yet known to stream must not join it (#14656, #14695).
  *
  * The real `loadFile`, streaming session and hierarchy panel. The workers and the GPU are stand-ins.
  */
@@ -31,6 +31,7 @@ import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId.js';
 import { UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '@/store/unboundedStreaming.js';
+import { runLandXmlWorker } from '@/test/landxml-worker.js';
 import { deferred } from '@/test/race.js';
 import { cleanup, click, render, settle } from '@/test/render.js';
 import { scanTestRenderer } from '@/test/scan-federation.js';
@@ -74,20 +75,33 @@ async function savedIndex(file: File) {
   return { manifest, blocksBuf: serializeBlocksToBuffer(blocks()), tilesMetaBuf: serializeTilesMeta(tiles), spatialTreeBuf: serializeSpatialTree({ nodes }) };
 }
 
-/** Every worker of the session: storage, scan and mesher. The scan waits for `scan`. A point cloud's decoder has its two points once `points` is there. */
-function installWorkers(saved: object | null, scan: Promise<'indexed' | 'broken'>, points: Promise<void> = Promise.resolve()) {
+/** Every worker of the session: storage, scan and mesher. The scan waits for `scan`. A point cloud's decoder has its two points once `points` is there. A LandXML parser waits for `beforeMessage` each time. */
+function installWorkers(saved: object | null, scan: Promise<'indexed' | 'broken'>, points: Promise<void> = Promise.resolve(), beforeMessage: (message: object) => Promise<void> = async () => {}) {
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
     onmessage?: (event: MessageEvent) => void;
     onerror?: (event: Event) => void;
     decoded = false;
+    ended = false;
+    answered?: (answer: { federatedStreaming?: boolean }) => void;
     constructor(url: string | URL, options?: WorkerOptions) {
       // Any other worker reports itself unavailable, which its callers handle.
-      if (!/unbounded|opfs/.test(`${url}`) && options?.name !== 'ifclite-pointcloud-decode') this.postMessage = () => queueMicrotask(() => this.onerror?.(Object.assign(new Event('error'), { message: 'unavailable in node' })));
+      if (/landXml\.worker/.test(`${url}`)) this.postMessage = (message) => this.parseLandXml(message);
+      else if (!/unbounded|opfs/.test(`${url}`) && options?.name !== 'ifclite-pointcloud-decode') this.postMessage = () => queueMicrotask(() => this.onerror?.(Object.assign(new Event('error'), { message: 'unavailable in node' })));
     }
     addEventListener(type: string, listener: (event: Event) => void) { if (type === 'message') this.onmessage = listener; else if (type === 'error') this.onerror = listener; }
     removeEventListener() {}
-    terminate() {}
-    postMessage({ id, kind, requestId }: { id?: number; kind?: string; requestId?: number }) {
+    terminate() { this.ended = true; }
+    parseLandXml(message: { file?: File; federatedStreaming?: boolean }) {
+      if (!message.file) return this.answered?.(message);
+      void runLandXmlWorker(message.file, async (part) => {
+        await beforeMessage(part);
+        return new Promise((resolve) => {
+          this.answered = resolve;
+          if (!this.ended) this.onmessage?.(new MessageEvent('message', { data: structuredClone(part) }));
+        });
+      });
+    }
+    postMessage({ id, kind, requestId }: { id?: number; kind?: string; requestId?: number; file?: File; federatedStreaming?: boolean }) {
       const answer = (data: object) => queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
       const bbox = { min: [0, 0, 0], max: [1, 1, 1] };
       if (kind === 'checkWarm') answer({ id, ok: true, hit: !!saved, ...saved });
@@ -169,6 +183,7 @@ afterEach(() => {
     if (descriptor) Object.defineProperty(target, key, descriptor);
     else Reflect.deleteProperty(target, key);
   }
+  mock.timers.reset();
   mock.restoreAll();
 });
 
@@ -313,4 +328,59 @@ it('refuses a LandXML file before it takes ids or draws (#14656)', async () => {
     assertAlone(refused);
     assert.equal(phases.has('Parsing LandXML TIN surfaces'), false);
   } finally { stop(); }
+});
+
+/** A survey of two surfaces, whose parser stops before `held`, and a renderer that shows what is drawn. */
+async function holdSurvey(held: (message: object) => boolean) {
+  const reached = deferred(), go = deferred(), drawn = new Set<number>(), everDrawn: number[] = [];
+  installWorkers(null, Promise.resolve('indexed'), undefined, async (message) => { if (held(message)) { reached.resolve(); await go.promise; } });
+  const scene = { removeMeshesForEntities: (ids: Iterable<number>) => { for (const id of ids) drawn.delete(id); }, drainColdTier: async () => {}, setColdGeometryProvider() {}, getInstancedModelIndices: () => [] };
+  setGlobalRendererRef({ current: Object.assign(rendererStub(), {
+    getScene: () => scene,
+    addMeshes(meshes: { expressId: number }[]) { for (const { expressId } of meshes) { drawn.add(expressId); everDrawn.push(expressId); } return { ok: true }; },
+  }) as unknown as Renderer });
+  const reserve = mock.method(federationRegistry, 'reserveModel');
+  const harbour = await openHeld();
+  const surface = (at: number) => `<Surface name="TIN ${at}"><Definition surfType="TIN"><Pnts><P id="1">${at} ${at} 0</P><P id="2">${at} ${at + 10} 0</P><P id="3">${at + 10} ${at} 2</P></Pnts><Faces><F>1 2 3</F></Faces></Definition></Surface>`;
+  const adding = add(new File([`<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2"><Units><Metric linearUnit="meter" elevationUnit="meter"/></Units><Surfaces>${surface(0)}${surface(20)}</Surfaces></LandXML>`], 'survey.xml'));
+  let over = false;
+  void adding.ended.then(() => { over = true; });
+  await Promise.race([reached.promise, adding.ended.then(() => assert.fail(`the survey ended before it was held: ${adding.refused}`))]);
+  return { harbour, go, drawn, everDrawn, reserved: () => reserve.mock.calls.length, refused: adding.refused, end: () => until('the survey ends', () => over) };
+}
+const isSecondPart = (message: object) => 'component' in message && (message.component as { mesh: { expressId: number } }).mesh.expressId === 2;
+
+it('stops a LandXML file that is still parsing before it takes ids or draws (#14695)', async () => {
+  // The check every 25 ms stays out of it, so that the step itself has to notice.
+  mock.timers.enable({ apis: ['setInterval'] });
+  const survey = await holdSurvey((message) => 'federatedAdmissionComplete' in message);
+  await survey.harbour.release();
+  survey.go.resolve();
+  await survey.end();
+  assert.deepEqual(survey.everDrawn, [], 'nothing was drawn beside the streamed file');
+  assert.equal(survey.reserved(), 0, 'no ids were taken');
+  assertAlone(survey.refused);
+});
+
+it('takes a LandXML file that is partly drawn off the screen at its next part (#14695)', async () => {
+  mock.timers.enable({ apis: ['setInterval'] });
+  const survey = await holdSurvey(isSecondPart);
+  assert.equal(survey.drawn.size, 1, 'the first part is on the screen');
+  await survey.harbour.release();
+  survey.go.resolve();
+  await survey.end();
+  assert.deepEqual([...survey.drawn], []);
+  assert.equal(survey.everDrawn.length, 1, 'the second part was never drawn');
+  assertAlone(survey.refused);
+});
+
+it('takes a partly drawn LandXML file off the screen while its parser is still busy (#14695)', async () => {
+  const survey = await holdSurvey(isSecondPart);
+  assert.equal(survey.drawn.size, 1, 'the first part is on the screen');
+  await survey.harbour.release();
+  try { await survey.end(); } finally { survey.go.resolve(); }
+  assert.deepEqual([...survey.drawn], []);
+  assertAlone(survey.refused);
+  await settle();
+  assert.equal(survey.everDrawn.length, 1);
 });

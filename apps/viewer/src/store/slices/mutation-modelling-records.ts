@@ -149,7 +149,7 @@ export function recordResolvedModellingCommit<T>(
       mirrorStoreOverlayDelta(stagedStore, modelId, draftEditor, dataStore, room, 'modelling', () => publishCreated(result, draft));
     }
     return result;
-  }) : null;
+  }, 'edit') : null;
   const result = prepared ? prepared.result : commit(editor, dataStore);
   prepared?.commit();
   try {

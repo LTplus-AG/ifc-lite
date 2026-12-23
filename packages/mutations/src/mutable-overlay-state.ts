@@ -121,9 +121,7 @@ export class MutableOverlayState extends OverlayRevisions {
    * IFC content; transactions validate the allocator separately from revision. */
   setExpressIdWatermark(maxExistingId: number): void {
     this.sourceWatermark = Math.max(this.sourceWatermark, maxExistingId);
-    if (maxExistingId > this.nextAllocatedId) {
-      this.nextAllocatedId = maxExistingId;
-    }
+    this.nextAllocatedId = Math.max(this.nextAllocatedId, maxExistingId);
   }
   /** Snapshot candidate ids for effective attribute reads. Includes named,
    * positional and type overrides even when written without journal records;

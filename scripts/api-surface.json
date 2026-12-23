@@ -8797,6 +8797,7 @@
     "CsvRow: interface",
     "DataMapping: interface",
     "DerivedIdentityEntry: interface",
+    "DraftPurpose: type",
     "EffectiveChange: interface",
     "EffectiveChangeKind: type",
     "EffectiveEntityId: interface",

@@ -15,7 +15,7 @@ const ROLLBACK = Symbol('storey dry run');
 export function dryRunTransaction<T>(view: MutablePropertyView, edit: (draft: MutablePropertyView) => T): T {
   let result!: T;
   try {
-    view.runAtomic((draft) => { result = edit(draft); throw ROLLBACK; });
+    view.runAtomic((draft) => { result = edit(draft); throw ROLLBACK; }, 'trial');
   } catch (error) {
     if (error !== ROLLBACK) throw error;
   }

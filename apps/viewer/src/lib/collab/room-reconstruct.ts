@@ -350,11 +350,26 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   // guard and leave that update cleared from the mutation overlay.
   const reconstruct = createCoalescingRunner(live, reconstructOnce);
 
+  // What is on screen stays when a change cannot be read. Told once, until one can be again.
+  let unread = false;
+  const reconstructLive = async (): Promise<void> => {
+    try {
+      await reconstruct();
+      unread = false;
+    } catch (error) {
+      console.error('[collab] room rebuild failed:', error);
+      if (!unread && live()) {
+        deps.notify(`The latest changes in this room could not be shown: ${error instanceof Error ? error.message : String(error)}. They are tried again with the next change.`);
+      }
+      unread = true;
+    }
+  };
+
   let debounceHandle: ReturnType<typeof setTimeout> | null = null;
   const onDocUpdate = (): void => {
     if (debounceHandle) clearTimeout(debounceHandle);
     debounceHandle = setTimeout(() => {
-      void reconstruct();
+      void reconstructLive();
     }, LIVE_DEBOUNCE_MS);
   };
 

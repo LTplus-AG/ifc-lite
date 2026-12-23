@@ -39,7 +39,7 @@ import {
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
-import { draftExpressIdLimit, giveExpressId } from './express-id-watermark.js';
+import { draftExpressIdLimit, giveExpressId, type DraftPurpose } from './express-id-watermark.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 
@@ -64,15 +64,15 @@ export class MutablePropertyView extends MutableOverlayState {
       hasGlobalId: id => this.hasGlobalId(id),
       rebuild: snapshot => {
         const draft = this.detachedReadView(snapshot);
-        draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit));
+        draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit, 'trial'));
         for (const id of draft.getAttributeOverrideEntityIds()) draft.indexAttributeOverride(id);
         return draft.overlayState();
       },
       matches: snapshot => this.matchesOverlayState(snapshot),
       publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
-      draft: (snapshot, minNextExpressId = 1) => {
+      draft: (snapshot, purpose, minNextExpressId = 1) => {
         const draft = this.detachedReadView(snapshot);
-        draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()), undefined, draftExpressIdLimit(this.expressIdLimit));
+        draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()), undefined, draftExpressIdLimit(this.expressIdLimit, purpose));
         registerOverlayOrigin(draft, this);
         return draft;
       },
@@ -93,16 +93,16 @@ export class MutablePropertyView extends MutableOverlayState {
     return snapshot;
   }
 
-  /** Stage synchronous overlay edits and publish them together (#4243). */
-  runAtomic<T>(edit: (draft: MutablePropertyView) => T): T {
-    return runSparseAtomic(this, edit, false).result;
+  /** Stage synchronous overlay edits and publish them together (#4243). A `trial` has to end by throwing. */
+  runAtomic<T>(edit: (draft: MutablePropertyView) => T, purpose: DraftPurpose = 'edit'): T {
+    return runSparseAtomic(this, edit, false, purpose).result;
   }
 
-  /** Prepare an overlay publication without changing live IFC state (#4243). */
-  prepareAtomic<T>(edit: (draft: MutablePropertyView) => T): { result: T; validate(): void; commit(): void; rollback(): void } {
+  /** Prepare an overlay publication without changing live IFC state (#4243). For most callers it is a `trial`. */
+  prepareAtomic<T>(edit: (draft: MutablePropertyView) => T, purpose: DraftPurpose = 'trial'): { result: T; validate(): void; commit(): void; rollback(): void } {
     const original = this.copyOverlayState();
     const draft = this.snapshotForInspection();
-    draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit));
+    draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit, purpose));
     const result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
       && 'then' in result && typeof result.then === 'function') {

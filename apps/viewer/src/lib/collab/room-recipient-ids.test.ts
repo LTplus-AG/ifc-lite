@@ -250,6 +250,30 @@ describe('the numbers of a recipient\'s elements (#14699)', () => {
     assert.equal(r.person.notices.length, 1);
     assert.match(r.person.notices[0], /Leave the room and join it again/);
   });
+
+  it('stay as they are, with a message, once, when a change by someone else cannot be read', { timeout: 20_000 }, async (t) => {
+    t.mock.method(console, 'error', () => {});
+    let failing = false, parses = 0;
+    const r = await room({ f: ['wall'] }, { beforeParse: async () => { parses++; if (failing) throw new RangeError('IFCX path resolution work limit exceeded'); } });
+    await r.rebuild();
+    r.person.reconstructor.attachLive();
+    t.after(() => r.person.reconstructor.teardown());
+    const rebuilt = async (name: string) => {
+      const before = parses;
+      r.create(r.pathOf('f', name), 'IfcWall');
+      while (parses === before) await new Promise((done) => setTimeout(done, 50));
+      await new Promise((done) => setTimeout(done, 50));
+    };
+    failing = true;
+    await rebuilt('a');
+    await rebuilt('b');
+    assert.ok(r.idOf('f', 'wall'));
+    assert.equal(r.person.notices.length, 1);
+    assert.match(r.person.notices[0], /latest changes in this room could not be shown.*work limit exceeded/);
+    failing = false;
+    await rebuilt('c');
+    for (const name of ['a', 'b', 'c']) assert.ok(r.idOf('f', name), `${name} is there once it can be read`);
+  });
 });
 
 describe('the shapes of a recipient\'s elements (#14699)', () => {

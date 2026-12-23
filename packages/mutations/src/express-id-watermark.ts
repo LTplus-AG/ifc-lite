@@ -71,7 +71,7 @@ export interface ExpressIdLimit {
   mayGive: (id: number) => boolean;
   /** The text of the error, in the person's language. */
   message?: () => string;
-  /** An edit made in a draft needs an id the model does not have. Tell the person: the error ends the edit. */
+  /** An edit (not a trial) made in a draft needs an id the model does not have. Tell the person: the error ends the edit. */
   onDraftRefused?: () => void;
 }
 
@@ -81,11 +81,14 @@ export function giveExpressId(last: number, limit?: ExpressIdLimit): number {
   return last + 1;
 }
 
-/** The limit for a draft: the same ids, and a refusal is reported once, however deep the drafts are nested. */
-export function draftExpressIdLimit(limit?: ExpressIdLimit): ExpressIdLimit | undefined {
+/** Whether a draft is an edit, or a trial of which only the result is looked at (a preview, a dry run). */
+export type DraftPurpose = 'edit' | 'trial';
+
+/** The limit for a draft: the same ids. An edit reports a refusal once, however deep the drafts are nested; a trial never. */
+export function draftExpressIdLimit(limit: ExpressIdLimit | undefined, purpose: DraftPurpose): ExpressIdLimit | undefined {
   return limit && { message: limit.message, mayGive: (id) => {
     if (limit.mayGive(id)) return true;
-    limit.onDraftRefused?.();
+    if (purpose === 'edit') limit.onDraftRefused?.();
     return false;
   } };
 }

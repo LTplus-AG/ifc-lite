@@ -24,8 +24,9 @@ import { resolveEntityRef } from '@/store/resolveEntityRef.js';
 import { pathForEntity, pathForGuid, registerEntityPath, registerStoreSlot } from '@/lib/collab/entity-paths.js';
 import { ExpressIdsExhaustedError } from '@ifc-lite/mutations';
 import { federationRegistry } from '@ifc-lite/renderer';
-import { dismiss, getToasts } from '@/components/ui/toast-store.js';
+import { dismiss, getToasts, toast } from '@/components/ui/toast-store.js';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view.js';
+import { recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { cleanup, click, render, settle, type as typeInput } from '@/test/render.js';
 import { AddMaterialDialog } from '@/components/viewer/PropertyEditor.js';
@@ -168,6 +169,23 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
       const said = () => getToasts().filter(({ message }) => /not have enough safe entity IDs/.test(message));
       // The classification dialog does not catch the error.
       assert.throws(() => api().addClassificationAssociation('m', 10, { system: 'Uniclass', identification: 'Ss_25' }), ExpressIdsExhaustedError);
+      await settle();
+      assert.deepEqual(said().map(({ count }) => count), [1]);
+      for (const { id } of said()) dismiss(id);
+      // A tool that catches it later, and shows its text then, adds to the message on screen instead of a second one.
+      await (async () => {
+        try { api().addClassificationAssociation('m', 10, { system: 'Uniclass', identification: 'Ss_25' }); }
+        catch (error) { for (let i = 0; i < 5; i++) await settle(); toast.error((error as Error).message); }
+      })();
+      assert.equal(said().length, 1);
+      for (const { id } of said()) dismiss(id);
+      // The same in a shared room, where the edit is prepared before it is published.
+      const { collabRoomId, collabRoomModels } = useViewerStore.getState();
+      registerStoreSlot(store, { slotId: 'm0', pathPrefix: '/m0' });
+      useViewerStore.setState({ collabRoomId: 'room', collabRoomModels: new Map([['m', { slotId: 'm0', pathPrefix: '/m0' }]]) });
+      const addTwo = () => recordModellingEdit(useViewerStore, 'm', (_methods, draft) => { draft.addEntity('IfcMaterial', ['A']); draft.addEntity('IfcMaterial', ['B']); });
+      assert.throws(addTwo, ExpressIdsExhaustedError);
+      useViewerStore.setState({ collabRoomId, collabRoomModels });
       await settle();
       assert.deepEqual(said().map(({ count }) => count), [1]);
       for (const { id } of said()) dismiss(id);

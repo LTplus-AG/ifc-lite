@@ -66,7 +66,7 @@ function treeOf(snapshot: IfcxFile): Tree {
     merge(edges, path, children);
     if (!compose) for (const name in children) if (children[name] === null) { compose = true; break; }
   }
-  resolvePaths(paths, edges, templates);
+  const openNames = resolvePaths(paths, edges, templates);
   // As composition does: a later template over an earlier one and the element's own over both, what each takes away
   // (`null`) included. Each is read once, since templates can inherit many times over from the same one.
   const read = new Map<string, Holdings>();
@@ -119,6 +119,7 @@ function treeOf(snapshot: IfcxFile): Tree {
   // once, rather than those of every heir for each parent.
   let names: Set<string> | undefined;
   const isTaken = (parent: string, name: string): boolean => {
+    if (openNames.has(name)) return true;
     if (!heirsOf.has(parent)) return childrenOf(parent).has(name);
     if (!names) { names = new Set(); for (const held of edges.values()) for (const own in held) names.add(own); }
     return names.has(name);
@@ -126,14 +127,22 @@ function treeOf(snapshot: IfcxFile): Tree {
   return { isThere, isComposed: composed ? (path) => composed.has(path) : isThere, childrenOf, parentsOf, heirsOf, isTaken, isPath: (name) => paths.has(name) };
 }
 
-/** Edges can name an element by the way to it (`project/level`): the same function as in composition finds it. */
-function resolvePaths(paths: ReadonlySet<string>, edges: Map<string, Edges>, templates: Map<string, Edges>): void {
+/**
+ * Edges can name an element by the way to it (`project/level`): the same function as in composition finds it. Returns
+ * the names in ways that lead nowhere: a new edge of such a name could complete one, and give its holder the element.
+ */
+function resolvePaths(paths: ReadonlySet<string>, edges: Map<string, Edges>, templates: Map<string, Edges>): Set<string> {
+  const openNames = new Set<string>();
   const isWay = (target: string | null): boolean => !!target?.includes('/') && !paths.has(target);
-  if (![edges, templates].some((all) => [...all.values()].some((held) => Object.values(held).some(isWay)))) return;
+  if (![edges, templates].some((all) => [...all.values()].some((held) => Object.values(held).some(isWay)))) return openNames;
   const nodes = new Map([...paths].map((path) => [path, { children: { ...edges.get(path) }, inherits: { ...templates.get(path) } }]));
   resolveNodePaths(nodes);
   for (const path of edges.keys()) edges.set(path, nodes.get(path)!.children);
   for (const path of templates.keys()) templates.set(path, nodes.get(path)!.inherits);
+  for (const { children, inherits } of nodes.values()) for (const target of [...Object.values(children), ...Object.values(inherits)]) {
+    if (isWay(target)) for (const name of target!.split('/').slice(1)) openNames.add(name);
+  }
+  return openNames;
 }
 
 /**

@@ -165,9 +165,15 @@ it('gives no id the model may not have, from any editor or draft, and says so (#
   expect(told).toBe(0);
   expect(() => editor.runAtomic((draft) => draft.addEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
   expect(() => view.runAtomic((draft) => draft.createEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
-  expect(() => view.prepareAtomic((draft) => draft.createEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.prepareAtomic((draft) => draft.createEntity('IfcWall', []), 'edit')).toThrow(ExpressIdsExhaustedError);
   expect(told).toBe(3);
   expect(() => view.runAtomic((draft) => draft.runAtomic((inner) => inner.createEntity('IfcWall', [])))).toThrow(ExpressIdsExhaustedError);
+  expect(told).toBe(4);
+  // A trial is refused the same and tells nobody, whatever runs inside it.
+  const inside = (draft: MutablePropertyView) => draft.runAtomic((inner) => inner.createEntity('IfcWall', []));
+  expect(() => view.prepareAtomic(inside)).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.runAtomic(inside, 'trial')).toThrow(ExpressIdsExhaustedError);
+  expect(() => inside(view.prepareAtomic((draft) => draft).result)).toThrow(ExpressIdsExhaustedError);
   expect(told).toBe(4);
   expect(view.getNewEntityCount()).toBe(2);
   expect(view.peekNextExpressId()).toBe(8);

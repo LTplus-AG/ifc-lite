@@ -9,9 +9,10 @@ import { countOverlayRestores, overlayRestoreCount } from './overlay-restores.js
 import { sparseOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { guardMutableEntities } from './mutable-entity-guard.js';
+import type { DraftPurpose } from './express-id-watermark.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 
-export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: MutablePropertyView) => T, record: boolean) {
+export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: MutablePropertyView) => T, record: boolean, purpose: DraftPurpose = 'edit') {
   const access = cooperativeOverlay(view), revision = view.getMutationRevision();
   const nextExpressId = view.peekNextExpressId();
   const original = access.capture(), guard = guardMutableEntities(original);
@@ -20,7 +21,7 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
     const transaction = sparseOverlay(original);
     dispose = transaction.dispose;
     // Undo brings back the records a recorded clear removed, so their ids stay taken (#14449).
-    const draft = access.draft({ ...transaction.state }, record ? nextExpressId : undefined);
+    const draft = access.draft({ ...transaction.state }, purpose, record ? nextExpressId : undefined);
     const shapes = draft.getShapeRevision(), result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
       && 'then' in result && typeof result.then === 'function') {

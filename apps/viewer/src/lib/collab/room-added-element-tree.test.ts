@@ -317,6 +317,18 @@ describe('edges read off relationship records (#14699)', () => {
     assert.equal(children![uuid], uuid);
   });
 
+  it('gives no edge a name that would complete a path of someone else', () => {
+    const counted = '00000000-0000-4000-8000-000000000001';
+    for (const way of ['storeyA/wall', `storeyA/${counted}`]) {
+      const { doc, relate, composed } = room('storeyA', 'deleted', 'wall', 'old');
+      if (way.endsWith(counted)) collab.setChild(doc, 'storeyA', 'wall', 'old');
+      collab.setChild(doc, 'deleted', 'alias', way);
+      collab.setAttribute(doc, 'deleted', 'ifclite::deleted', true);
+      relate(CONTAINED, 'storeyA', 'wall');
+      assert.ok(composed().storeyA.includes('wall'), way);
+    }
+  });
+
   it('does not walk a long chain of inheritance again for each of its storeys', () => {
     const chain = Array.from({ length: 1_000 }, (_, i) => `s${i}`), walls = chain.map((name) => `${name}-wall`);
     const { doc, relate } = room(...chain, ...walls);

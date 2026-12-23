@@ -9,8 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = 'tests/models/ara3d/C20-Institute-Var-2.ifc';
 const WARMUP = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const deadline = 180_000;
-/** How long a cold-page probe waits for its click's pick (a GPU readback) before trying the next point. */
-const PROBE_PICK_MS = 5_000;
+/** Upper limit for one click's pick to be answered. Reaching it fails the test; it never moves on to the next point. */
+const PICK_ANSWER_LIMIT_MS = 60_000;
 type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
 type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number; readSymbolicParseOutcomes?: () => { status: 'complete' | 'refused' } };
 type E2EWindow = typeof globalThis & {
@@ -20,9 +20,29 @@ type E2EWindow = typeof globalThis & {
   __ifc_lite_render_frame__?: () => { timestamp: number } | undefined;
   __ifc_lite_scene_owner__?: (id: number) => { flat: unknown[] | null; instance: boolean; screen: { x: number; y: number } | null };
   __ifc_lite_compact_stats__?: () => { pages: number } | null;
+  __ifc_lite_pick_parity__?: (request: { columns: number; rows: number }) => Promise<unknown>;
 };
 /** Compact pages the renderer draws (0 for f32 meshes, or a compact load that fell back to f32). */
 const compactPages = (page: Page) => page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_compact_stats__?.()?.pages ?? 0);
+
+/**
+ * Wait until the click just made has been answered, however slow the GPU is. The first pick of a page also waits for the
+ * pick pipelines, so on a slow GPU a fixed wait can end before it, and the next click then replaces it (#14740).
+ * A second pick goes through the same steps behind the click's own, so once it returns the click has its result. The
+ * probe calls `renderer.pick` itself and never claims the viewport's selection request, so it cannot replace the click.
+ */
+async function clickAnswered(page: Page, label: string): Promise<void> {
+  const answer = page.evaluate(async () => {
+    const probe = (globalThis as E2EWindow).__ifc_lite_pick_parity__;
+    if (!probe) throw new Error('__ifc_lite_pick_parity__ is missing');
+    await probe({ columns: 1, rows: 1 });
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the click at probe point ${label} got no answer within ${PICK_ANSWER_LIMIT_MS / 1000} s`)), PICK_ANSWER_LIMIT_MS);
+  });
+  try { await Promise.race([answer, limit]); } finally { clearTimeout(timer); answer.catch(() => { /* the page may close first */ }); }
+}
 
 async function waitForLoadedFrame(page: Page): Promise<void> {
   await page.waitForFunction(() => {
@@ -86,20 +106,21 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   if (!box) throw new Error('no render canvas');
   let point: { x: number; y: number } | null = null;
   let expected: number | null = null;
+  const probed: string[] = [];
   for (const [fx, fy] of [[0.6, 0.5], [0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.4, 0.45]] as const) {
-    // A pick resolves after a GPU readback: ~0.3 s from the click here, later under CI's software WebGPU, so a fixed
-    // 300 ms read missed every probe there and the result landed after it. Wait for this click's own pick (cleared first,
-    // so a late one is never credited to the next point); one that selects nothing leaves it null.
+    // Cleared first, so what is selected afterwards is this click's own answer; a click that hits nothing leaves it null.
     await cold.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
     await coldCanvas.click({ position: { x: box.width * fx, y: box.height * fy } });
-    const picked = await expect.poll(() => selectedExpressId(cold), { timeout: PROBE_PICK_MS }).not.toBeNull().then(() => selectedExpressId(cold), () => null);
+    await clickAnswered(cold, `${fx}, ${fy}`);
+    const picked = await selectedExpressId(cold);
+    probed.push(`${fx}, ${fy}: ${picked === null ? 'nothing' : `#${picked}`}`);
     if (picked !== null && await selectedOwnsSceneGeometry(cold)) {
       expected = picked;
       point = { x: box.x + box.width * fx, y: box.y + box.height * fy };
       break;
     }
   }
-  if (!point || expected === null) throw new Error('no probe point selects a 3D mesh element of the cold-loaded model');
+  if (!point || expected === null) throw new Error(`no probe point selects a 3D mesh element of the cold-loaded model (${probed.join('; ')})`);
   await cold.close();
 
   // Reopen in a fresh page (a primary cache hit that adopts the stored scene), with the restore release held long enough to click.

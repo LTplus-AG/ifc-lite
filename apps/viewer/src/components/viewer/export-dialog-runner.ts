@@ -318,12 +318,15 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
           hiddenEntityIds: localHidden,
           isolatedEntityIds: localIsolated,
           onlyKnownProperties,
+          changesOnly, // deletions are written as tombstones (#14757)
           author: 'IFClite',
           stripPathPrefix: roomExportPathPrefix(useViewerStore.getState(), selectedModelId), // room path -> file path, #4444
         },
       });
 
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
+      // A changes-only file with nothing in it is not a successful export (#14757).
+      if (changesOnly && result.stats.nodeCount === 0) return { success: false, message: 'No pending changes to export for this model.' };
       const suffix = changesOnly ? '_changes' : (visibleOnly ? '_visible' : '_export');
       downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 

@@ -11,6 +11,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, it } from 'node:test';
+import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { subscribeModelRotationSync } from '../components/viewer/useModelRotationSync.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { cancelActivity, useActivityJournal } from '../lib/activity/activity-journal.js';
@@ -179,7 +180,9 @@ const EDITS: Record<string, () => void> = {
     const group = { globalId: 3, modelIndex: 0, parts: [replacement], materializedOriginals: [wall(3, 0, [0, 1, 0, 1])], instanced: false };
     const geometryResult = geometryWithAppearance(MODEL, [group], renderer);
     useViewerStore.setState(({ models }) => ({ models: new Map(models).set(MODEL, { ...modelNamed(MODEL), geometryResult }) }));
-    renderer.getScene().retainInstancedOccurrence?.(3, 0).setSuppressed(true);
+    const scene = renderer.getScene();
+    assert.ok(scene instanceof Scene);
+    scene.retainInstancedOccurrence(3, 0).setSuppressed(true);
   },
   hidden: () => state().hideEntity(1),
 };
@@ -223,7 +226,7 @@ it('#14787 an open appearance preview refuses the turn; applied or cancelled, it
   assert.deepEqual(await shapes(), expected);
 });
 
-const ALIGNMENT: TwoPointAlignment = { heading: Math.PI / 2, pivot: [4, 0, 0], delta: [3, 0, 0], movingPlanLength: 10, check: { residual: 0 } as TwoPointAlignment['check'] };
+const ALIGNMENT: TwoPointAlignment = { heading: Math.PI / 2, pivot: [4, 0, 0], delta: [3, 0, 0], movingPlanLength: 10, check: { distance: 0, planRatio: 1, deltaZ: 0 } };
 it('#14787 two-point align and an imported placement turn a reopened model like on a first opening', async () => {
   const align = () => state().alignModels([MODEL], ALIGNMENT);
   let manifest: PlacementManifest | undefined;
@@ -296,7 +299,7 @@ it('#14787 a cancelled analysis stops waiting at once and leaves the turn alone;
   const others = new Set(['other']);
   await soon(Promise.all([buildClashCatalog(undefined, others), shapes(others), collectSources([], new AbortController().signal, ['other'])]));
   const cancel = new AbortController();
-  const running = [buildClashCatalog(cancel.signal), collectSources([], cancel.signal), gatherClashElements(undefined, undefined, cancel.signal)];
+  const running: Array<Promise<unknown>> = [buildClashCatalog(cancel.signal), collectSources([], cancel.signal), gatherClashElements(undefined, undefined, cancel.signal)];
   const ends = Promise.all(running.map((run) => assert.rejects(soon(run), { name: 'AbortError' })));
   cancel.abort();
   await ends;

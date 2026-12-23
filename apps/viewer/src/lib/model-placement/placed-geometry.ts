@@ -27,6 +27,15 @@ export function translatedMesh(mesh: MeshData, delta: Translation): MeshData {
   return carryReleasedMesh(mesh, placed);
 }
 
+/** `meshes` where they will stand once the viewport has applied the moves in `pending` (`pendingMeshTranslations`). */
+export function withPendingMoves(meshes: MeshData[], pending: ReadonlyMap<number, Translation> | null): MeshData[] {
+  if (!pending?.size) return meshes;
+  return meshes.map((mesh) => {
+    const delta = pending.get(mesh.expressId);
+    return delta ? translatedMesh(mesh, delta) : mesh;
+  });
+}
+
 // A source realignment replaces coordinateInfo while rewriting vertex buffers.
 // Scope cached local bounds to that frame as well as the buffer; pointer
 // previews then translate O(meshes) boxes without scanning every vertex.

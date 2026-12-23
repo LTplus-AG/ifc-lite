@@ -45,6 +45,7 @@ export const pack27It = {
   'layersPanel.draft.localRefNote': 'Congela le modifiche in sospeso come layer indirizzato per contenuto sul ref locale «{ref}» e lo impila sulla composizione.',
   'layersPanel.draft.otherModels': 'La pubblicazione ricarica lo stack di layer e chiuderebbe gli altri modelli aperti. Esporta le modifiche da conservare in quei modelli, poi chiudili.',
   'layersPanel.draft.modelLoading': 'Un modello è ancora in caricamento. Attendi che sia caricato prima di pubblicare.',
+  'layersPanel.draft.storedNotLoaded': 'Il layer è stato pubblicato su «{ref}» ma non è stato caricato, perché nel frattempo è stato aperto un altro modello o avviato un workflow. Le modifiche ancora in sospeso sono già incluse; pubblicandole di nuovo si aggiunge un secondo layer.',
   'layersPanel.draft.entityCountPhrase': {
     one: '{count} entità modificata',
     many: '{count} entità modificate',

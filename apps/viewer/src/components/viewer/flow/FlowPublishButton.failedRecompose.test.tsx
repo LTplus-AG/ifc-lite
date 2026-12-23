@@ -174,6 +174,8 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
 }
 
 const CLOSES_MODELS = /would close the other open models\. Export the changes .*, then close them\./;
+/** #14706: refused once the layer is written, so it says that the layer is there. */
+const STORED = /published onto .* but not loaded, because another model was opened .* already in that layer; publishing them again adds a second layer\./;
 const refSize = async () => (await getBrowserLayerStore()).getRef(DEFAULT_LOCAL_REF)?.layers.length ?? 0;
 /** Opens an IFC model beside the composition, with a pending edit of its own unless `edited` is false. */
 function openHouse(edited = true): void {
@@ -214,9 +216,9 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
     onPreflightRead(t, () => openHouse(false));
     if (mode === 'flow') {
       pressPublish();
-      await waitFor(() => getToasts().some((item) => item.type === 'error' && CLOSES_MODELS.test(item.message)), 'Publish says why it stopped');
+      await waitFor(() => getToasts().some((item) => item.type === 'error' && STORED.test(item.message)), 'Publish says why it stopped');
     } else {
-      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), CLOSES_MODELS));
+      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), STORED));
     }
     const state = useViewerStore.getState();
     assert.deepEqual([...state.models.keys()], [modelId, 'house']);
@@ -268,7 +270,7 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
   it(`#14632 a model whose load starts while ${mode} publish reads the new layer is not dropped`, async (t: TestContext) => {
     const modelId = await publishableRun(mode === 'flow');
     if (mode === 'session') await editInSession(t);
-    const { collabDraftBaseline } = useViewerStore.getState();
+    const written = await refSize(), { collabDraftBaseline } = useViewerStore.getState();
     let slow: ReturnType<typeof addSlowly> | undefined;
     const read = Blob.prototype.arrayBuffer;
     t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
@@ -277,10 +279,11 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
     });
     if (mode === 'flow') {
       pressPublish();
-      await waitFor(() => getToasts().some((item) => item.type === 'error' && STILL_LOADING.test(item.message)), 'Publish says why it stopped');
+      await waitFor(() => getToasts().some((item) => item.type === 'error' && STORED.test(item.message)), 'Publish says why it stopped');
     } else {
-      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /Another load in progress/));
+      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), STORED));
     }
+    assert.equal(await refSize(), written + 1, 'the layer is stored');
     assert.ok(slow, 'precondition: the add started during the publish');
     await bothStayOpen(slow, modelId);
     assert.equal(useViewerStore.getState().collabDraftBaseline, collabDraftBaseline, 'the session draft still starts where it did');
@@ -307,4 +310,17 @@ it('#14632 the draft section keeps its text and can publish again once the other
   act(() => useViewerStore.setState({ loading: false }));
   assert.equal(publish().disabled, false);
   assert.equal(intent.value, 'Fire pass');
+});
+
+it('#14706 the draft section says that a layer refused at its load is already stored', async (t: TestContext) => {
+  const modelId = await publishableRun(false);
+  const section = render(<LayerDraftSection />);
+  type(section.querySelector('input')!, 'Fire pass');
+  const written = await refSize();
+  onPreflightRead(t, () => openHouse(false));
+  click([...section.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Publish')!);
+  await waitFor(() => getToasts().some((item) => item.type === 'error'), 'the section says why it stopped');
+  assert.match(getToasts().find((item) => item.type === 'error')!.message, STORED);
+  assert.equal(await refSize(), written + 1);
+  assert.equal(useViewerStore.getState().undoStacks.get(modelId)?.length, 1, 'the draft is still pending');
 });

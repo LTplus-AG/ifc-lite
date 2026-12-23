@@ -86,7 +86,7 @@ it('a session draft refused at loadFile\'s commit keeps its pending edits', asyn
   let started = false;
   onPreflightRead(t, () => { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); });
 
-  await act(async () => assert.rejects(publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /workflow is running/));
+  await act(async () => assert.rejects(publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /published onto .* but not loaded, because .* a workflow was started/));
   assert.ok(started, 'the workflow started during the recomposition\'s preflight read');
   const after = useViewerStore.getState();
   assert.equal(after.undoStacks.get(modelId)?.length, 1, 'the pending edit survives the refusal');

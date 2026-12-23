@@ -44,6 +44,7 @@ export const pack22Fr = {
   'layersPanel.draft.localRefNote': 'Fige les modifications en attente dans une couche adressée par contenu sur la référence locale « {ref} » et l’empile sur la composition.',
   'layersPanel.draft.otherModels': 'Publier recharge la pile de couches et fermerait les autres modèles ouverts. Exportez les modifications à conserver dans ces modèles, puis fermez-les.',
   'layersPanel.draft.modelLoading': 'Un modèle est encore en cours de chargement. Attendez qu’il soit chargé avant de publier.',
+  'layersPanel.draft.storedNotLoaded': 'La couche a été publiée sur « {ref} » mais n’a pas été chargée, car un autre modèle a été ouvert ou un workflow a été lancé entre-temps. Les modifications encore en attente y figurent déjà ; les publier à nouveau ajoute une deuxième couche.',
   'layersPanel.draft.entityCountPhrase': { one: '{count} entité modifiée', many: '{count} d’entités modifiées', other: '{count} entités modifiées' },
   'layersPanel.draft.editCountPhrase': { one: '{count} modification', many: '{count} de modifications', other: '{count} modifications' },
   'layersPanel.draft.publishedPartialUnresolved': 'Publié sur « {ref} », hors {entityPhrase} (aucune identité stable). Les modifications en attente ont été conservées ; la couche n’a pas été empilée.',

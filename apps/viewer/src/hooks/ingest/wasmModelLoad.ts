@@ -100,7 +100,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     if (!b.serverAttempted && await tryServer({ byteLength: b.loadedBufferByteLength })) return;
   }
   if (b.format === 'ifc' && !await localAdmission.admit(b.loadedBufferByteLength)) return;
-  const shared = target.kind === 'federated' ? await sceneOffset() : {};
+  const shared = target.kind === 'federated' ? await sceneOffset() : { rtcOffset: undefined, announceFrame: ctx.announceFrame };
   if (!shared || isStale()) return;
   setProgress({ phase: 'Starting geometry streaming', percent: 10 });
   let opfsCapturedScene: import('../sceneSnapshotWrite.js').CapturedScene | null = null;
@@ -197,7 +197,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     }, outcome);
     await runGeometryStream({
       ...streamCtx, target, isCurrent, describeSession, geometryKernel, loadedBufferByteLength: b.loadedBufferByteLength, parserEntityIndexHandoff, oocSession: b.oocSession, geometryHandle: b.geometryHandle,
-      dataStorePromise, streamWatchdog, facts, setGeometryStreamingActive, triggerOocParserFallback, finalizeStreamed, announceFrame: ctx.announceFrame,
+      dataStorePromise, streamWatchdog, facts, setGeometryStreamingActive, triggerOocParserFallback, finalizeStreamed, announceFrame: shared.announceFrame,
       onStreamOpened: (abort) => { b.abortGeometry = abort; },
       request: () => ({
         processor: geometryProcessor, view: geometryView, fileSizeMB, stallPhaseHandle,

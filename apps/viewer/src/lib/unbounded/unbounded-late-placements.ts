@@ -95,7 +95,8 @@ function follow(open: Iterable<number>, records: Followed, find: Find, keep = (_
   return missing;
 }
 
-function pick(columns: ProductColumns, rows: readonly number[]): ProductColumns {
+/** Only these rows, in this order. */
+export function pick(columns: ProductColumns, rows: readonly number[]): ProductColumns {
   const one = (from: Uint32Array) => Uint32Array.from(rows, row => from[row]!);
   const prodWorldXyz = new Float32Array(3 * rows.length);
   rows.forEach((row, i) => prodWorldXyz.set(columns.prodWorldXyz.subarray(3 * row, 3 * row + 3), 3 * i));

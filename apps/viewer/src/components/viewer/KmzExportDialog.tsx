@@ -186,7 +186,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       icon={<Globe2 className="h-5 w-5" />}
       title={t('geometryExport.kmz.dialogTitle')}
       description={t('geometryExport.kmz.dialogDescription')}
-      contentClassName="sm:max-w-md overflow-hidden"
+      contentClassName="sm:max-w-md"
       cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.kmz.exportButton')}
       exportingLabel={t('geometryExport.kmz.exportingButton')}
@@ -230,7 +230,7 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
           <Label className="w-32 pt-2" htmlFor="kmz-altitude-mode">
             {t('geometryExport.kmz.placementLabel')}
           </Label>
-          <div className="flex flex-1 flex-col gap-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <Select
               value={altitudeMode}
               onValueChange={(v) => setAltitudeMode(v as KmzAltitudeMode)}

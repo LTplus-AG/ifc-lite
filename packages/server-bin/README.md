@@ -110,7 +110,9 @@ npx @ifc-lite/server-bin download
 
 ## When a version has no release binaries
 
-The binary is downloaded from the GitHub release `server-v<package version>`. (Up to 1.22.1, server-bin releases were tagged `v<package version>`; `v*` tags now belong to the root product release only.) If that release is missing, or has no archive for your platform (every URL returns 404), the downloader uses the newest **older** release of the **same major version** that has your platform's archive and a checksum. It never crosses a major version, since the server API differs between majors. It verifies that archive the same way and prints a warning naming both versions. The warning is repeated on every run that uses the fallback binary. To try the exact version again, run `npx @ifc-lite/server-bin download`. A network error, 5xx response or rate limit never triggers the fallback. If `GITHUB_TOKEN` or `GH_TOKEN` is set, the release lookup is authenticated.
+The binary is downloaded from the GitHub release `server-v<package version>`. (Up to 1.22.1, server-bin releases were tagged `v<package version>`; `v*` tags now belong to the root product release only.) If that release is missing, or has no archive for your platform (every URL returns 404), the downloader uses the newest **older** release of the **same major version** that has your platform's archive and a checksum. It never crosses a major version, since the server API differs between majors. It verifies that archive the same way and prints a warning naming both versions. The warning is repeated on every run that uses the fallback binary. A network error, 5xx response or rate limit never triggers the fallback. If `GITHUB_TOKEN` or `GH_TOKEN` is set, the release lookup is authenticated.
+
+A new version reaches npm shortly before its server archives are published, so an install in between gets such a fallback. Later starts replace it on their own: they try the exact release again, at most every 10 minutes at first and then less often, down to once a day. If GitHub does not answer within 5 seconds, or the attempt takes longer than 60 seconds or fails, the server starts with the binary it has and prints the reason. To try again right away, run `npx @ifc-lite/server-bin download`.
 
 ## Falling back
 
@@ -132,7 +134,7 @@ cargo build --release
 | Function | Description |
 |---|---|
 | `runBinary(args?, { env? })` | Run the server with the given environment (default `process.env`) — resolves with exit code. `args` go to the binary verbatim; it reads no configuration flags, so configure it through `env` |
-| `ensureBinary(onProgress?)` | Download if missing — resolves with binary path |
+| `ensureBinary(onProgress?)` | Download if missing, and try to replace an older [fallback binary](#when-a-version-has-no-release-binaries) — resolves with binary path |
 | `downloadBinary(onProgress?)` | Force re-download — resolves with binary path |
 | `getBinaryInfo()` | Returns `{ platform, binaryPath, cacheDir, isCached }` |
 | `getBinaryPath(platformInfo?)` | Path the binary is cached at (inside the package's `.cache` directory) |

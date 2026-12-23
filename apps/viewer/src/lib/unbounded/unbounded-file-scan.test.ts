@@ -5,10 +5,13 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { IfcParser } from '@ifc-lite/parser';
 import { EntityBlockIndex } from './entity-block-index.js';
 import { findStepRecordInBlock, findStepRecordsInBlock, readStepPreamble, scanStepRecordsBytesWithState, splitStepArgs } from './step-record-decode.js';
+import { addPlacementElevations } from './storey-placement-elevation.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
+import { buildSpatialHierarchyFacade, SPATIAL_STOREY } from './unbounded-spatial-tree.js';
 import { verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
 const enc = new TextEncoder();
@@ -241,6 +244,75 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     const blocks = EntityBlockIndex.fromSerialized(result.blocks);
     const wall = enc.encode(header + model.slice(0, model.indexOf('#20=IFCWALL'))).length;
     assert.ok(blocks.findSpansForId(20).some(s => s.start <= wall && wall < s.start + s.byteLength));
+  });
+
+  it('gives a storey without Elevation the height the normal loader gives it (#14578)', async () => {
+    const { scoutFile, scanFile } = await loadScanner();
+    const storey = (id: number, placement: string, elevation = '$') =>
+      `#${id}=IFCBUILDINGSTOREY('${String(id).padStart(22, '0')}',$,'S${id}',$,$,${placement},$,$,.ELEMENT.,${elevation});`;
+    const placed = (id: number, point: string) => [
+      `#${id}=IFCLOCALPLACEMENT(#1000,#${id + 1});`, `#${id + 1}=IFCAXIS2PLACEMENT3D(#${id + 2},$,$);`, `#${id + 2}=IFCCARTESIANPOINT(${point});`];
+    const text = [header,
+      '#1=IFCPROJECT(\'0000000000000000000001\',$,\'P\',$,$,$,$,(),#2);', '#2=IFCUNITASSIGNMENT((#3));',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      '#4=IFCBUILDING(\'0000000000000000000004\',$,\'B\',$,$,#1000,$,$,.ELEMENT.,$,$,$);', '#5=IFCRELAGGREGATES($,$,$,$,#1,(#4));',
+      '#6=IFCRELAGGREGATES($,$,$,$,#4,(#10,#11,#12,#13,#14,#15,#16));',
+      ...placed(1000, '(0.,0.,90000.)'), // the building's own height does not count
+      storey(10, '#100', '1500.'), ...placed(100, '(0.,0.,9000.)'), // Elevation wins
+      storey(11, '#110'), ...placed(110, '(0.,0.,4500.)'),
+      storey(12, '#120'), ...placed(120, '(0.,0.,-3000.)'),
+      storey(13, '#130'), ...placed(130, '(0.,0.)'),
+      storey(14, '$'),
+      storey(15, '#150'), '#150=IFCLOCALPLACEMENT(#1000,#999);', // leads to no record
+      storey(16, '#160'), ...placed(160, '(0.,0.,$)'),
+      end].join('\n');
+    const file = new File([text], 'heights.ifc');
+    const frame = await scoutFile(file);
+    const scan = scanFile(file, frame);
+    let step = await scan.next();
+    while (!step.done) step = await scan.next();
+    await addPlacementElevations(file, step.value, new AbortController().signal);
+    const streamed = buildSpatialHierarchyFacade(step.value.spatialTree, frame.lengthScale);
+    const normal = (await new IfcParser().parseColumnar(enc.encode(text).buffer)).spatialHierarchy;
+    assert.ok(normal);
+    const heights = (hierarchy: { storeyElevations: ReadonlyMap<number, number> }) =>
+      [...hierarchy.storeyElevations].sort(([a], [b]) => a - b);
+    assert.deepEqual(heights(normal), [[10, 1.5], [11, 4.5], [12, -3], [13, 0]]);
+    assert.deepEqual(heights(streamed), heights(normal));
+    for (const z of [-3, 0, 1.5, 4.5, 90]) assert.equal(streamed.getStoreyByElevation(z), normal.getStoreyByElevation(z), `storey at ${z} m`);
+    assert.equal(streamed.getStoreyByElevation(4.5), 11);
+  });
+
+  it('stops reading placements when the model is closed (#14578)', async () => {
+    const storey = (id: number) => `#${id}=IFCBUILDINGSTOREY($,$,$,$,$,#${id + 10},$,$,.ELEMENT.,$);`;
+    const placement = (id: number) => `#${id}=IFCLOCALPLACEMENT($,#${id + 10});`;
+    // Too far apart to be fetched in one read.
+    const text = [storey(10), ' '.repeat(100_000), storey(11), ' '.repeat(100_000), placement(20), placement(21)].join('');
+    const ids = Uint32Array.of(10, 11, 20, 21);
+    const starts = ids.map((id) => text.indexOf(`#${id}=`));
+    const blocks = new EntityBlockIndex();
+    blocks.appendBatch(ids, ids, starts, new Uint32Array(4), ids.map((_, i) => text.indexOf(';', starts[i]) + 1 - starts[i]!));
+    const node = (expressId: number) =>
+      ({ expressId, kind: SPATIAL_STOREY, elevation: Number.NaN, name: '', parentId: 0, containedCount: 0 });
+    /** How many reads start when the model is closed during read `closeAt`. */
+    const readsWhenClosed = async (closeAt: number) => {
+      const closing = new AbortController();
+      let reads = 0;
+      const file = {
+        size: text.length,
+        slice: (start?: number, end?: number) => ({
+          arrayBuffer: async () => {
+            if (++reads === closeAt) closing.abort();
+            return enc.encode(text.slice(start, end)).buffer;
+          },
+        }),
+      };
+      const index = { spatialTree: { nodes: [node(10), node(11)] }, blocks: blocks.finalize() };
+      await assert.rejects(addPlacementElevations(file, index, closing.signal), { name: 'AbortError' });
+      return reads;
+    };
+    assert.equal(await readsWhenClosed(1), 1, 'no second read in the same step');
+    assert.equal(await readsWhenClosed(2), 2, 'no further step');
   });
 
   it('opens a file with an apostrophe that is not doubled in the header and in a record', async () => {

@@ -358,7 +358,6 @@ export const pack44Ru = {
   "siteContext.trust.declaredFrame": "Заявленная система координат",
   "siteContext.trust.contextualAssumed": "Контекстное размещение (предположительно)",
   "siteContext.trust.rmse": "СКО {xy} м XY / {z} м Z",
-  "siteContext.card.drapeSatellite": "Наложить спутниковый снимок",
   "siteContext.world3d.toggle": "3D-мир (Фотореализм / OSM)",
   "siteContext.world3d.source": "3D-тайлы",
   "siteContext.world3d.photorealistic": "Фотореализм",

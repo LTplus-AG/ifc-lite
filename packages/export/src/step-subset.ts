@@ -230,8 +230,9 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   forwardClosure(seedProducts, parsed, keep);
 
   // Openings, fillers, projections, surface features and physical assembly
-  // parts point back to the selected host through inverse relationships. Traverse them before adding spatial
-  // context, so selecting an assembly never pulls in the contents of a storey.
+  // parts point back to the selected host through inverse relationships.
+  // Traverse them before adding spatial context, so selecting an assembly
+  // never pulls in the contents of a storey.
   const inverse = new Map<number, number[]>();
   const narrowedAssemblies = new Set<number>();
   for (const inst of parsed.instances.values()) {
@@ -241,10 +242,13 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
     if (!args || args.length !== STRUCTURE_RELATION_ATTRS) continue;
     const anchor = slotRef(args[4]);
     if (anchor === null) continue;
+    const members = refsOutsideStrings(args[5]);
+    // Nothing it names is in the file, so there is no relation to keep (#14567).
+    if (!members.some((member) => parsed.instances.has(member))) continue;
     if (assembly) {
       if (parsed.instances.get(anchor)?.type !== 'IFCELEMENTASSEMBLY') continue;
       // A selected part narrows all decomposition records on this assembly.
-      if (refsOutsideStrings(args[5]).some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
+      if (members.some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
     }
     const relations = inverse.get(anchor);
     if (relations) relations.push(inst.id);

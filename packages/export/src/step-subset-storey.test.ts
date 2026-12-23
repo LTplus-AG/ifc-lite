@@ -283,3 +283,52 @@ describe('parseStep: GlobalId index', () => {
     expect(parseStep(text).guidToId.get('2O2Fr$t4X7Zf8NOew3FLKr')).toBe(10);
   });
 });
+
+describe('storey members through a long chain of hosts (#14567)', () => {
+  const LINKS = 2000;
+  const id = (link: number) => 100 + link;
+
+  /** A wall that hosts a projection, which hosts the next one, and so on. The relations come last link first. */
+  function chain(wallIn: 'containment' | 'placement' | 'nothing', extra: readonly string[] = []) {
+    const lines = [
+      '#2=IFCAXIS2PLACEMENT3D(#3,$,$);', '#3=IFCCARTESIANPOINT((0.,0.,0.));', '#10=IFCLOCALPLACEMENT($,#2);',
+      "#20=IFCBUILDINGSTOREY('0000000000000000000ST0',$,'L1',$,$,#10,$,$,.ELEMENT.,0.);",
+      `#${id(0)}=IFCWALL('0000000000000000000WA0',$,'W',$,$,${wallIn === 'placement' ? '#10' : '$'},$,$,$);`,
+    ];
+    if (wallIn === 'containment') lines.push(`#40=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000RC0',$,$,$,(#${id(0)}),#20);`);
+    for (let i = LINKS; i > 0; i--) {
+      lines.push(`#${id(i)}=IFCPROJECTIONELEMENT('P${String(i).padStart(21, '0')}',$,'P',$,$,$,$,$,$);`);
+      lines.push(`#${id(LINKS + i)}=IFCRELPROJECTSELEMENT('R${String(i).padStart(21, '0')}',$,$,$,#${id(i - 1)},#${id(i)});`);
+    }
+    return parseStep(`ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n${[...lines, ...extra].join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`);
+  }
+
+  /** `run` and the Map and Set lookups it made: the work, without a clock that a busy machine upsets. */
+  function counted<T>(run: () => T): { result: T; lookups: number } {
+    const { get } = Map.prototype;
+    const { has } = Set.prototype;
+    let lookups = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) { lookups++; return get.call(this, key); };
+    Set.prototype.has = function (this: Set<unknown>, value: unknown) { lookups++; return has.call(this, value); };
+    try {
+      return { result: run(), lookups };
+    } finally {
+      Map.prototype.get = get;
+      Set.prototype.has = has;
+    }
+  }
+
+  it.each(['containment', 'placement'] as const)('takes every link of a wall the storey has by %s, and walks the chain once', (wallIn) => {
+    const parsed = chain(wallIn);
+    const { result, lookups } = counted(() => selectSubsetSeeds(parsed, { storeys: ['#20'] }));
+    expect(result.size).toBe(LINKS + 2);
+    expect(result.has(id(LINKS))).toBe(true);
+    // A walk per link would make at least LINKS * LINKS / 2 = 2 million.
+    expect(lookups).toBeLessThan(200 * LINKS);
+  });
+
+  it('ends on hosts that name each other, which no storey has', () => {
+    const parsed = chain('nothing', [`#9000=IFCRELPROJECTSELEMENT('0000000000000000000RP0',$,$,$,#${id(LINKS)},#${id(0)});`]);
+    expect([...selectSubsetSeeds(parsed, { storeys: ['#20'] })]).toEqual([20]);
+  });
+});

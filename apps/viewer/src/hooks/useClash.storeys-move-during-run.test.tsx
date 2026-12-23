@@ -22,6 +22,7 @@ import { LocalBackend } from '@/sdk/local-backend';
 import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import type { ClashExclusionRule } from '@/lib/clash/exclusions';
+import { sameShapes } from '@/lib/clash/one-storey-height';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { LevelDisplayMode } from '@/store/slices/levelDisplaySlice';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
@@ -581,6 +582,39 @@ describe('storeys that move while a clash run is going (#14707)', () => {
       });
     }
   }
+
+  for (const { what, worker, detect } of RUNS.filter((r) => r.worker)) {
+    it(`#14803 ${what} goes on when a model is hidden, collapsed or renamed while the elements are collected`, async (t) => {
+      if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+      await mount(true, false);
+      restoreWorker = installClashWorker(() => {});
+      const { entities } = useViewerStore.getState().models.get('A')!.ifcDataStore!;
+      const getName = entities.getName.bind(entities);
+      for (const change of [
+        () => useViewerStore.getState().setModelVisibility('A', false),
+        () => useViewerStore.getState().setModelCollapsed('A', true),
+        () => useViewerStore.getState().setModelName('A', 'New name'),
+      ]) {
+        const { models: before, clashRunSeq: seq } = useViewerStore.getState();
+        let changes = 0;
+        const mocked = t.mock.method(entities, 'getName', (id: number) => { if (!changes++) change(); return getName(id); });
+        await act(async () => { await detect(); });
+        mocked.mock.restore();
+        const state = useViewerStore.getState();
+        assert.ok(changes > 0 && state.models !== before, 'setup: the change came while the elements were collected');
+        assert.equal(state.clashError, null);
+        assert.equal(state.clashRunSeq, seq + 1, 'the result is published');
+        assert.equal(state.clashResult!.clashes.length, 1);
+      }
+    });
+  }
+
+  it('#14803 a model without data that gives way to another one counts as changed', () => {
+    const empty = { ifcDataStore: null, geometryResult: null, idOffset: 0 } as FederatedModel;
+    assert.equal(sameShapes(new Map([['A', empty]]), new Map([['A', { ...empty, visible: false }]])), true);
+    assert.equal(sameShapes(new Map([['A', empty]]), new Map([['B', empty]])), false);
+    assert.equal(sameShapes(new Map([['A', { ...empty, ifcDataStore: undefined } as never]]), new Map([['B', empty]])), false);
+  });
 
   it('#14803 a main-thread run says that the models changed when one is moved while a stored one is read', async () => {
     await mount(false, true);

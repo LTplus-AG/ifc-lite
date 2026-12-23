@@ -8,29 +8,41 @@
  * the panel shows, the count of a STEP export with the records that export edits.
  */
 
-import { EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
+import { mapConversionRotation } from './map-conversion-rotation';
 
 /** A cleared text field is an absent one. */
 const stated = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
 
-/** An angle typed back returns its axis with the error of cos and sin: 90 degrees gives 6e-17 for 0. */
-const AXIS_TOLERANCE = 1e-8;
-const AXES: ReadonlySet<string> = new Set(['xAxisAbscissa', 'xAxisOrdinate']);
-
-function sameShown(field: string, edited: unknown, shown: unknown): boolean {
-  if (AXES.has(field) && typeof edited === 'number' && typeof shown === 'number') return Math.abs(edited - shown) <= AXIS_TOLERANCE;
-  return stated(edited) === stated(shown);
-}
-
 function differs(edited: object | undefined, shown: object | undefined): boolean {
   const values = shown as Record<string, unknown> | undefined;
-  return Object.entries(edited ?? {}).some(([field, value]) => !sameShown(field, value, values?.[field]));
+  return Object.entries(edited ?? {}).some(([field, value]) => stated(value) !== stated(values?.[field]));
+}
+
+type Axis = Partial<Pick<MapConversion, 'xAxisAbscissa' | 'xAxisOrdinate'>>;
+
+/** The axis of a conversion that is not rotated. */
+const UNROTATED = { xAxisAbscissa: 1, xAxisOrdinate: 0 };
+/** An angle typed back returns its axis with the error of cos and sin: 90 degrees gives 6e-17 for 0. */
+const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-8;
+
+/**
+ * Whether the edited axis values change what the conversion of the file states. A value the file lacks is unchanged only
+ * while the rotation stays the same: -1 without an ordinate is no rotation, -1 with ordinate 0 is one of 180 degrees.
+ */
+export function changesAxis(file: Axis | undefined, edited: Axis): boolean {
+  const after = { xAxisAbscissa: edited.xAxisAbscissa ?? file?.xAxisAbscissa, xAxisOrdinate: edited.xAxisOrdinate ?? file?.xAxisOrdinate };
+  const sameRotation = file !== undefined && same(mapConversionRotation(after), mapConversionRotation(file));
+  return (['xAxisAbscissa', 'xAxisOrdinate'] as const).some(field => {
+    const value = edited[field], before = file?.[field] ?? (sameRotation ? UNROTATED[field] : undefined);
+    return value !== undefined && (before === undefined || !same(value, before));
+  });
 }
 
 /**
  * Whether the edits change the georeferencing the panel shows for the file. Undo restores a shown value, so a missing
- * coordinate of an existing conversion is 0, and a missing rotation or scale is the default the panel shows for it.
+ * coordinate of an existing conversion is 0, and a missing scale is the default 1 the panel shows for it.
  * Without a data store there is nothing to compare with, and every entry counts.
  */
 export function changesGeoreferencing(
@@ -39,9 +51,10 @@ export function changesGeoreferencing(
   if (!edits) return false;
   const file = dataStore ? extractGeoreferencingOnDemand(dataStore) : null;
   const conversion = mergeMapConversion(file?.mapConversion, undefined);
-  return differs(edits.mapConversion, conversion && {
-    ...conversion, xAxisAbscissa: conversion.xAxisAbscissa ?? 1, xAxisOrdinate: conversion.xAxisOrdinate ?? 0, scale: conversion.scale ?? 1,
-  }) || differs(edits.projectedCRS, mergeProjectedCRS(file?.projectedCRS, undefined, getIfcLengthUnitScale(dataStore)));
+  const { xAxisAbscissa, xAxisOrdinate, ...others } = edits.mapConversion ?? {};
+  return changesAxis(conversion, { xAxisAbscissa, xAxisOrdinate })
+    || differs(others, conversion && { ...conversion, scale: conversion.scale ?? 1 })
+    || differs(edits.projectedCRS, mergeProjectedCRS(file?.projectedCRS, undefined, getIfcLengthUnitScale(dataStore)));
 }
 
 type DeletedEntities = { isDeleted(id: number): boolean } | null | undefined;

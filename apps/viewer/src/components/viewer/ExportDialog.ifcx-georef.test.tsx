@@ -17,7 +17,7 @@ import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, OTHER, parseStep, seed } from '@/test/agent-tools-fixture';
 import { resolve } from '@/i18n/registry.js';
-import { writesGeoreferencing } from '@/lib/geo/georef-changes';
+import { changesAxis, writesGeoreferencing } from '@/lib/geo/georef-changes';
 import { useViewerStore } from '@/store';
 import { ExportDialog } from './ExportDialog.js';
 import { chooseMerged } from './export-dialog-scope.test-support';
@@ -176,6 +176,30 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
       else assert.equal(records(file), records(source), 'the records of the file are unchanged');
     });
   }
+
+  it('an ordinate that completes the rotation of the file is noted for IFCX', async () => {
+    // -1 without an ordinate is no rotation; ordinate 0 makes it one of 180 degrees.
+    await openModel('IFC5', GEOREFERENCED.replace('400.,1.,0.,', '400.,-1.,$,'));
+    editField('mapConversion', 'xAxisOrdinate', 0);
+    open(true);
+    assert.equal(notes(), 1);
+  });
+
+  it('axis values are compared as one direction', () => {
+    const changed = (file: [number?, number?] | null, edited: [number?, number?]) =>
+      changesAxis(file ? { xAxisAbscissa: file[0], xAxisOrdinate: file[1] } : undefined, { xAxisAbscissa: edited[0], xAxisOrdinate: edited[1] });
+    assert.equal(changed([-1], [undefined, 0]), true, 'ordinate 0 completes 180 degrees');
+    assert.equal(changed([undefined, 1], [0]), true, 'abscissa 0 completes 90 degrees');
+    assert.equal(changed([1], [undefined, 0]), false);
+    assert.equal(changed([-1], [-1]), false, 'typed back beside a missing value');
+    assert.equal(changed([-1], [-2]), true);
+    assert.equal(changed([], [1, 0]), false);
+    assert.equal(changed([], [2, 0]), true, 'the panel shows another abscissa');
+    assert.equal(changed([], [Math.cos(1), Math.sin(1)]), true);
+    assert.equal(changed([0, 1], [Math.cos(Math.PI / 2), 1]), false, 'rounding of an angle typed back');
+    assert.equal(changed(null, [1, 0]), true, 'the file has no conversion');
+    assert.equal(changed([1, 0], []), false);
+  });
 
   for (const scope of ['single', 'merged'] as const) {
     it(`property sets only, typed back, exported to IFC4 (${scope}): counted, because new records are written`, async () => {

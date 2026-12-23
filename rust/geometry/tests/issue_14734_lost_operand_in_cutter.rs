@@ -269,6 +269,55 @@ fn issue_14734_a_clip_that_empties_the_item_or_a_hole_is_still_taken_back() {
     assert_eq!(assert_one_loss(&hole, 13.0, "a hole"), BoolFailureReason::DifferenceEmptiedHost);
 }
 
+/// A half-space with a boundary that covers only part of a cutter: the four
+/// columns beside A go, and A stays. That result has a fifth of the triangles
+/// and is refused, and the clip by the whole plane then empties the cutter. It
+/// comes back whole, columns included, as before.
+#[test]
+fn issue_14734_a_cutter_comes_back_where_its_bounded_clip_is_refused() {
+    let mut tail = String::from(
+        "#31=IFCCARTESIANPOINT((0.,0.,-1.002));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
+#34=IFCCARTESIANPOINT((3.,-2.));\n#35=IFCCARTESIANPOINT((11.,-2.));\n#36=IFCCARTESIANPOINT((11.,2.));\n\
+#37=IFCCARTESIANPOINT((3.,2.));\n#38=IFCPOLYLINE((#34,#35,#36,#37,#34));\n\
+#30=IFCPOLYGONALBOUNDEDHALFSPACE(#33,.F.,#4,#38);\n#7=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,24.,4.);\n\
+#8=IFCEXTRUDEDAREASOLID(#7,#4,#2,1.);\n",
+    );
+    let mut cutter = 14;
+    for (i, x) in [4, 6, 8, 10].into_iter().enumerate() {
+        let id = 60 + 4 * i;
+        tail += &format!(
+            "#{id}=IFCCARTESIANPOINT(({x}.,0.,-1.));\n#{}=IFCAXIS2PLACEMENT3D(#{id},#2,#3);\n\
+#{}=IFCEXTRUDEDAREASOLID(#15,#{},#2,3.);\n#{}=IFCBOOLEANRESULT(.UNION.,#{cutter},#{});\n",
+            id + 1, id + 2, id + 1, id + 3, id + 2
+        );
+        cutter = id + 3;
+    }
+    tail += &format!("#40=IFCBOOLEANRESULT(.DIFFERENCE.,#{cutter},#30);\n");
+    // Host #6 reaches A alone; #8, 24 long, reaches the columns too.
+    for (host, expected) in [(6, 12.0), (8, 96.0 - 4.0 - 4.0)] {
+        let (volume, failures) = mesh(&format!("{tail}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#{host},#40);\n"), 50);
+        let volume = volume.expect("meshes");
+        assert!((volume - expected).abs() < 1e-3, "host #{host}: volume {volume}, expected {expected}; {failures:?}");
+        assert!(failures.contains(&BoolFailureReason::DifferenceEmptiedHost), "host #{host}: {failures:?}");
+    }
+}
+
+/// A bounded half-space around all of a hole leaves nothing of it, and A cuts
+/// whole. Only a clip that failed keeps the hole.
+#[test]
+fn issue_14734_a_hole_that_its_own_clip_removes_is_gone() {
+    let tail = "#31=IFCCARTESIANPOINT((0.,0.,-2.));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
+#34=IFCCARTESIANPOINT((-1.,-1.));\n#35=IFCCARTESIANPOINT((1.,-1.));\n#36=IFCCARTESIANPOINT((1.,1.));\n\
+#37=IFCCARTESIANPOINT((-1.,1.));\n#38=IFCPOLYLINE((#34,#35,#36,#37,#34));\n\
+#30=IFCPOLYGONALBOUNDEDHALFSPACE(#33,.F.,#4,#38);\n#39=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#30);\n\
+#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n";
+    let (volume, failures) = mesh(tail, 50);
+    let volume = volume.expect("meshes");
+    assert!((volume - 12.0).abs() < 1e-3, "volume {volume}, expected 12; {failures:?}");
+    // The clip itself is no loss. The empty hole is recorded as any (#14799).
+    assert!(!failures.iter().any(|reason| matches!(reason, BoolFailureReason::UnsupportedOperand(_))), "{failures:?}");
+}
+
 /// A hole that was read and is empty is no loss: the file cuts all of A.
 #[test]
 fn issue_14734_a_hole_that_is_empty_as_authored_drops_nothing() {

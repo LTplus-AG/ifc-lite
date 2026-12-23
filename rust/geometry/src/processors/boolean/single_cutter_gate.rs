@@ -21,6 +21,10 @@ pub(crate) enum SingleCutterSubtract {
     /// An accept-gate rejection inside a multi-cutter SEQUENTIAL chain: keep
     /// this one step's host un-cut rather than risk the unbounded fallback.
     KeepUncut,
+    /// The kernel accepted the cut and nothing is left. As for
+    /// [`Self::FallThrough`], except in the hole of a cutter, where the
+    /// unbounded clip is no way out (#14734).
+    Emptied,
     /// No usable bounded result: fall through to the caller's unbounded
     /// `clip_mesh_with_half_space`.
     FallThrough,
@@ -80,7 +84,9 @@ impl BooleanClippingProcessor {
     ) -> SingleCutterSubtract {
         let clipper = ClippingProcessor::with_unit_scale(length_unit_scale);
         let mark = clipper.failure_count();
-        let checked = Self::subtract_checked(&clipper, mesh, bound_mesh);
+        let outcome = Self::subtract_or_empty(&clipper, mesh, bound_mesh);
+        let emptied = outcome.as_ref().is_some_and(Mesh::is_empty);
+        let checked = outcome.filter(|clipped| !clipped.is_empty());
         // Distinguish an accept-gate rejection from the pre-existing
         // empty/kernel-error/degenerate triggers BEFORE draining them, so
         // only the #3923 gate check takes the `solo_step` carve-out.
@@ -92,6 +98,6 @@ impl BooleanClippingProcessor {
         if gate_rejected && !solo_step {
             return SingleCutterSubtract::KeepUncut;
         }
-        SingleCutterSubtract::FallThrough
+        if emptied { SingleCutterSubtract::Emptied } else { SingleCutterSubtract::FallThrough }
     }
 }

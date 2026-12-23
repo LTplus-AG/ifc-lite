@@ -138,7 +138,9 @@ impl BooleanMachine {
         prism: Option<BoundedPrismPlan>, length_unit_scale: f64, recorder: &BooleanClippingProcessor)
         -> Result<()> {
         let (point, normal, agreement) = plane;
+        let (mut bounded, mut emptied) = (false, false);
         if let Some(Ok(bound)) = prism.map(|prism| prism.build_mesh(&host, plane)) {
+            bounded = true;
             // `single_cutter_gate.rs`: the #3919/#3923 gate and `solo_step`.
             match recorder.resolve_single_cutter_subtract(&host, &bound, steps.solo_step, length_unit_scale) {
                 SingleCutterSubtract::Clipped(clipped) => {
@@ -146,13 +148,24 @@ impl BooleanMachine {
                     return self.applied(steps, (kept, false));
                 }
                 SingleCutterSubtract::KeepUncut => return self.applied(steps, (host, false)),
+                SingleCutterSubtract::Emptied => emptied = true,
                 SingleCutterSubtract::FallThrough => {}
             }
         }
+        let unbounded = HalfSpacePlan::new(point, normal, agreement);
         // The bounded prism subtract (or its build) failed. Taking more off the
         // hole of a cutter cuts more from the item than the file does: that
-        // host stays whole (#14734).
+        // host stays whole (#14734), unless both clips leave nothing of it.
         if self.cuts_a_hole() {
+            if emptied {
+                let mark = recorder.failure_mark();
+                let clipped = unbounded.clip(&host)?;
+                let kept = recorder.guard_against_full_host_removal(host.clone(), clipped, point, normal);
+                if kept.is_empty() {
+                    return self.applied(steps, (kept, false));
+                }
+                recorder.rewind_to(mark);
+            }
             let kind = IfcType::IfcPolygonalBoundedHalfSpace.to_string();
             recorder.record_failure(BoolOp::Difference, BoolFailureReason::UnsupportedOperand(kind));
             return self.applied(steps, (host, false));
@@ -161,8 +174,13 @@ impl BooleanMachine {
         // superset of the bounded cut: the polygonal boundary is silently
         // dropped. Flag the loss.
         recorder.record_failure(BoolOp::Difference, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
-        let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
-        let kept = self.clip_result(host, clipped, point, normal, recorder);
+        let clipped = unbounded.clip(&host)?;
+        // A boundary that was read says the clip may take too much: then a
+        // host it empties comes back in a cutter too, as on the item itself.
+        let kept = match bounded {
+            true => recorder.guard_against_full_host_removal(host, clipped, point, normal),
+            false => self.clip_result(host, clipped, point, normal, recorder),
+        };
         // One that leaves nothing is on record with the fallback.
         self.applied(steps, (kept, true))
     }

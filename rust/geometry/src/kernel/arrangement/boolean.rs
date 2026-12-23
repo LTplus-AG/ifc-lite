@@ -64,8 +64,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     // against it below (an O(N) rescan repeated per-probe, not just per-mesh).
     let aabbs: Vec<_> = meshes.iter().map(|m| tris_aabb(m)).collect();
     let mut f64_cache: Vec<Option<[f64; 3]>> = vec![None; arr.interner.len()];
-    let mut band = NearBand::default();
-    meshes.iter().for_each(|m| band.observe_tris(m));
+    let bands: Vec<_> = meshes.iter().map(|m| NearBand::from_tris(m)).collect();
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
     let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
@@ -84,12 +83,13 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                 (p0[2] + p1[2] + p2[2]) / 3.0,
             ];
             let n = cross3(sub_f64(p1, p0), sub_f64(p2, p0));
-            // outer side just past the face along +n
-            let outer = offset_point(c, n, exts[k], &band);
-            // on the union boundary iff the outer side is outside ALL other meshes
+            // on the union boundary iff the outer side, just past the face along
+            // +n, is outside ALL other meshes. The step is sized for each pair, so
+            // a third mesh far out doesn't widen it.
             let on_boundary = (0..meshes.len())
                 .filter(|&m| m != k)
                 .all(|m| {
+                    let outer = offset_point(c, n, exts[k], &bands[k].with(&bands[m]));
                     !ray_may_hit_aabb(outer, exts[m], aabbs[m])
                         || !point_inside(outer, meshes[m], exts[m], aabbs[m])
                 });

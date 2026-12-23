@@ -69,9 +69,11 @@ export class TileDemand {
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
   private readonly permanentFailed = new Set<number>();
-  /** The second halves of tiles that were too large, under ids of their own, and the products of both halves. */
-  private readonly halves: UnboundedTileMeta[] = [];
+  /** The parts of tiles that were too large, by the id of each part. The first keeps the id of the tile. */
+  private readonly parts = new Map<number, UnboundedTileMeta[]>();
+  /** The products of each part. */
   private readonly split = new Map<number, Uint32Array>();
+  private lastId?: number;
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -113,12 +115,18 @@ export class TileDemand {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
-    return selectDemandTiles({
-      tiles: this.halves.length ? [...this.tiles, ...this.halves] : this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+    const ranked = selectDemandTiles({
+      tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
-      hasTile: id => this.permanentFailed.has(id),
+      hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
     });
+    return ranked.flatMap(tile => this.partsOf(tile)).slice(0, DEFAULT_MAX_RESIDENT_TILES);
+  }
+
+  /** All parts rank as the tile does. With ids of their own they would come last among tiles that are equally near. */
+  private partsOf(tile: UnboundedTileMeta): UnboundedTileMeta[] {
+    return (this.parts.get(tile.tileId) ?? [tile]).filter(part => !this.permanentFailed.has(part.tileId));
   }
 
   /** Keep a requested probe tile first under the same read and residency budgets. */
@@ -164,9 +172,9 @@ export class TileDemand {
   }
 
   private buildTargets(): UnboundedTileMeta[] {
-    const probe = this.probeTile && !this.permanentFailed.has(this.probeTile.tileId) ? this.probeTile : undefined;
-    return probe
-      ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
+    const probe = this.probeTile ? this.partsOf(this.probeTile) : [];
+    return probe.length
+      ? [...probe, ...this.cameraTargets.filter(tile => !probe.includes(tile))].slice(0, DEFAULT_MAX_RESIDENT_TILES)
       : this.cameraTargets;
   }
 
@@ -182,8 +190,11 @@ export class TileDemand {
   private splitTile(tile: UnboundedTileMeta, productIds: Uint32Array): boolean {
     const half = productIds.length >>> 1;
     if (!half) return false;
-    const other = { ...tile, tileId: this.tiles.length + this.halves.length + 1, sampleProductId: productIds[half]!, suppressHlod: true };
-    this.halves.push(other);
+    const parts = this.parts.get(tile.tileId) ?? [tile], first = parts[0]!.tileId;
+    this.lastId = (this.lastId ?? this.tiles.length) + 1;
+    const other = { ...tile, tileId: this.lastId, sampleProductId: productIds[half]!, suppressHlod: true };
+    parts.splice(parts.indexOf(tile) + 1, 0, other);
+    this.parts.set(first, parts).set(other.tileId, parts);
     this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
     this.attempted.delete(tile.tileId);
     if (this.last) this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);

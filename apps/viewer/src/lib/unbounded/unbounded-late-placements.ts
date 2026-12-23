@@ -20,7 +20,7 @@
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
 import type { EntityBlockIndex } from './entity-block-index.js';
-import { findBlocks, GrowingBlockIndex, Part, type BlockRecords, type FindBlocks } from './late-placement-blocks.js';
+import { findBlocks, GrowingBlockIndex, MAX_BLOCK_BYTES, Part, reads, type BlockRecords, type FindBlocks } from './late-placement-blocks.js';
 
 export type ProductColumns = Pick<UnboundedScanChunk, 'prodIds' | 'prodRgba8' | 'prodWorldXyz' | 'prodUnresolvedParent'>;
 type Read = (start: number, end: number) => Promise<Uint8Array>;
@@ -32,8 +32,8 @@ class Records extends Map<number, Uint8Array> {
   /** One did not fit. */
   full = false;
   constructor(private room: number) { super(); }
-  add(id: number, record: Uint8Array): boolean {
-    const bytes = record.length + RECORD_OVERHEAD;
+  add(id: number, record: Uint8Array, refs = 0): boolean {
+    const bytes = record.length + RECORD_OVERHEAD + refs * REFERENCE_OVERHEAD;
     if (bytes > this.room) this.full = true;
     else { this.room -= bytes; this.set(id, record); }
     return this.has(id);
@@ -47,21 +47,18 @@ const MAX_WAITING = 2 ** 20;
 /** Products looked up together at the end of the scan. */
 const BATCH = 16_384;
 const RECORD_OVERHEAD = 200;
+/** An id in the lists of what is named, missing and asked for next. */
+const REFERENCE_OVERHEAD = 100;
 const LIMITS: Limits = {
   /** Read again for one file. A file whose ids say nothing about their place would otherwise be read once per batch. */
   read: 1024 ** 3,
-  /** Records of the products looked up together. An ordinary batch needs about 10 MiB. */
+  /** Records of the products looked up together. An ordinary batch needs about 20 MiB. */
   records: 64 * 1024 * 1024,
   /** Common records kept from one window to the next. */
   shared: 16 * 1024 * 1024,
 };
 /** Reads for the sake of one window. */
 const READS_PER_WINDOW = 64;
-const MAX_READ_BYTES = 2 * 1024 * 1024;
-/** Reading this much for nothing takes less time than another read. */
-const MAX_GAP_BYTES = 64 * 1024;
-/** The scanner closes a block at 256 KiB. A longer one is a single long record, which is no placement. */
-const MAX_BLOCK_BYTES = 1024 * 1024;
 const MAX_ROUNDS = 128;
 /** An axis has a point and two directions. */
 const MAX_REFERENCES = 16;
@@ -91,8 +88,9 @@ function follow(open: Iterable<number>, records: Followed, find: Find, keep = (_
     if (!record) { missing.add(id); continue; }
     const next = references(record);
     if (!next) { records.other.add(id); continue; }
+    if (!records.add(id, record, next.length)) break;
+    records.set(id, keep(id, record));
     for (const ref of next) { records.named.add(ref); stack.push(ref); }
-    if (records.add(id, record)) records.set(id, keep(id, record));
   }
   return missing;
 }
@@ -206,21 +204,17 @@ export class LatePlacements {
   /** The products that had to wait, once `index` is complete. Those without a position still name the record that is missing. */
   async *rest(index: EntityBlockIndex): AsyncGenerator<ProductColumns, void, void> {
     if (!this.waitingCount) return;
-    const parents = new Uint32Array(this.waitingCount), rows: Array<[ProductColumns, number]> = [];
-    for (const columns of this.waiting) {
-      for (let row = 0; row < columns.prodIds.length; row++) {
-        parents[rows.length] = columns.prodUnresolvedParent[row]!;
-        rows.push([columns, row]);
-      }
-    }
+    const all = join(this.waiting.splice(0), this.waitingCount), parents = all.prodUnresolvedParent;
     // Neighbours in the file share the blocks that are read.
-    const order = Array.from(rows.keys()).sort((a, b) => parents[a]! - parents[b]!), blocks = findBlocks(index);
+    const order = Uint32Array.from(parents.keys()).sort((a, b) => parents[a]! - parents[b]! || a - b), blocks = findBlocks(index);
     for (let first = 0; first < order.length; first += BATCH) {
-      const batch = join(order.slice(first, first + BATCH).map(i => rows[i]!));
-      const records = new Followed(this.limits.records);
-      await this.fetch(new Set(batch.prodUnresolvedParent), records, blocks, Infinity);
-      place(batch, waitingRows(batch), records);
-      yield batch;
+      const batch = Array.from(order.subarray(first, first + BATCH)), records = new Followed(this.limits.records);
+      await this.fetch(new Set(batch.map(row => parents[row]!)), records, blocks, Infinity);
+      place(all, batch, records);
+    }
+    // In the order of the file. Tiles get their numbers in this order, and among tiles that rank equally the number decides.
+    for (let first = 0; first < order.length; first += BATCH) {
+      yield pick(all, Array.from({ length: Math.min(BATCH, order.length - first) }, (_, i) => first + i));
     }
   }
 
@@ -244,13 +238,13 @@ export class LatePlacements {
   }
 
   /** Read the blocks of `open` and of what their records refer to. */
-  private async fetch(open: Set<number>, records: Followed, blocks: FindBlocks, reads: number, held?: Held): Promise<void> {
+  private async fetch(open: Set<number>, records: Followed, blocks: FindBlocks, left: number, held?: Held): Promise<void> {
     const tried = new Set<number>();
     for (let round = 0; open.size && round < MAX_ROUNDS; round++) {
       const next = new Set<number>();
-      for (const { start, end, ids } of plan(open, blocks, held)) {
+      for (const { start, end, ids } of reads(open.values(), blocks, held?.part)) {
         this.budget -= end - start;
-        if (reads-- <= 0 || this.budget < 0 || records.full) return;
+        if (left-- <= 0 || this.budget < 0 || records.full) return;
         const bytes = await this.read(start, end), part = new Part(bytes, start), asked = new Set(ids);
         const missing = follow(ids, records, id => this.first(id, blocks, held, part, start, asked), (id, record) => {
           if (record.buffer !== bytes.buffer) return record;
@@ -267,41 +261,18 @@ export class LatePlacements {
   }
 }
 
-/** The reads that cover every block with one of `ids` which is not held, in file order. */
-function plan(ids: Set<number>, blocks: FindBlocks, held?: Held): Array<{ start: number; end: number; ids: number[] }> {
-  const wanted = new Map<number, { start: number; end: number; ids: number[] }>();
-  for (const id of ids) {
-    for (const { start, byteLength } of blocks(id) ?? []) {
-      const block = wanted.get(start), end = start + byteLength;
-      if (block) block.ids.push(id);
-      else if (held?.part.records(start, end)) continue;
-      else if (byteLength <= MAX_BLOCK_BYTES) wanted.set(start, { start, end, ids: [id] });
-      // What this block holds stays unknown, and so does which record is the first behind it.
-      else break;
-    }
-  }
-  const reads: Array<{ start: number; end: number; ids: number[] }> = [];
-  for (const span of [...wanted.values()].sort((a, b) => a.start - b.start)) {
-    const last = reads[reads.length - 1];
-    if (last && span.start <= last.end + MAX_GAP_BYTES && (span.end <= last.end || span.end - last.start <= MAX_READ_BYTES)) {
-      last.end = Math.max(last.end, span.end);
-      for (const id of span.ids) last.ids.push(id);
-    } else reads.push(span);
-  }
-  return reads;
-}
-
-function join(rows: ReadonlyArray<[ProductColumns, number]>): ProductColumns {
-  const n = rows.length;
+function join(parts: readonly ProductColumns[], n: number): ProductColumns {
   const all: ProductColumns = {
     prodIds: new Uint32Array(n), prodRgba8: new Uint32Array(n), prodUnresolvedParent: new Uint32Array(n),
     prodWorldXyz: new Float32Array(3 * n),
   };
-  rows.forEach(([from, row], i) => {
-    all.prodIds[i] = from.prodIds[row]!;
-    all.prodRgba8[i] = from.prodRgba8[row]!;
-    all.prodUnresolvedParent[i] = from.prodUnresolvedParent[row]!;
-    all.prodWorldXyz.set(from.prodWorldXyz.subarray(3 * row, 3 * row + 3), 3 * i);
-  });
+  let at = 0;
+  for (const part of parts) {
+    all.prodIds.set(part.prodIds, at);
+    all.prodRgba8.set(part.prodRgba8, at);
+    all.prodUnresolvedParent.set(part.prodUnresolvedParent, at);
+    all.prodWorldXyz.set(part.prodWorldXyz, 3 * at);
+    at += part.prodIds.length;
+  }
   return all;
 }

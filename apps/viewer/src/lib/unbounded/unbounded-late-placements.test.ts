@@ -284,6 +284,30 @@ describe('placements the scanner cannot follow', { skip }, () => {
     });
   });
 
+  it('hands out the products that stay without a position in the order of the file', async () => {
+    // Equally ranked tiles go by their number. Main gives it in the order of the file.
+    const ids = Array.from({ length: 97 }, (_, i) => 10 + i), found = (id: number) => id % 10 === 3;
+    const { tile, lost } = await scan(fileOf(ids.map(id => wall(id, 9000 - 10 * id)).join(''), ids.filter(found).map(id => placement(9000 - 10 * id, '900.,0.,0.')).join('')));
+    const left = ids.filter(id => !found(id));
+    assert.deepEqual([...lost], left);
+    const numbers = left.map(id => tile(id).tileId);
+    assert.deepEqual(numbers, [...numbers].sort((a, b) => a - b));
+  });
+
+  it('asks for a limited number of records at once, however many blocks can hold them', async () => {
+    const { MAX_ASKED, reads } = await import('./late-placement-blocks.js');
+    const ids = 100_000, blocks = Array.from({ length: 192 }, (_, i) => ({ start: i * 1000, byteLength: 1000 }));
+    let looked = 0, before = 0, most = 0, all = 0;
+    for (const read of reads(Array.from({ length: ids }, (_, i) => i).values(), () => { looked++; return blocks; })) {
+      // What was looked up since the last read is held together.
+      if (looked > before) most = Math.max(most, (looked - before) * blocks.length);
+      before = looked;
+      all += new Set(read.ids).size;
+    }
+    assert.ok(most <= MAX_ASKED + blocks.length, `${most} at once`);
+    assert.ok(all >= ids, 'and yet for all');
+  });
+
   it('limits the memory for one lookup, whatever blanks the records hold', async () => {
     const { LatePlacements } = await import('./unbounded-late-placements.js');
     const n = 40, blanks = ' '.repeat(10_000), some = Array.from({ length: n }, (_, i) => i);
@@ -317,6 +341,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
     const { lost, products, copied } = await run(500_000);
     assert.equal(products, n);
     assert.ok(lost > 0 && copied < 520_000, `${lost} lost, ${copied} bytes copied`);
+    assert.ok((await run(text.length + 3 * n * 200)).lost > 0, 'the ids that a record names count too');
   });
 
   it('draws the object where its tile stands, not where the text says', async () => {

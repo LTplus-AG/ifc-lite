@@ -9,6 +9,13 @@ import { scanStepRecordsBytes } from './step-record-decode.js';
 
 /** Overlapping blocks to look at for one id. */
 const MAX_PROBES = 256;
+/** Ids to look for at once, counted for each block that can hold them: 4 MiB. An ordinary batch has fewer than 100,000. */
+export const MAX_ASKED = 2 ** 19;
+const MAX_READ_BYTES = 2 * 1024 * 1024;
+/** Reading this much for nothing takes less time than another read. */
+const MAX_GAP_BYTES = 64 * 1024;
+/** The scanner closes a block at 256 KiB. A longer one is a single long record, which is no placement. */
+export const MAX_BLOCK_BYTES = 1024 * 1024;
 
 /**
  * The records of a block, which begins at one or behind one, and whose ids ascend. A string or a comment can hold
@@ -117,5 +124,41 @@ export class Part {
     const block = this.slice(from, to);
     if (block) this.blocks.set(from, records = new BlockRecords(block));
     return records;
+  }
+}
+
+export interface BlockRead { start: number; end: number; ids: number[] }
+
+/**
+ * The reads that cover every block with one of `ids` which is not held, in file order. The blocks of a file whose ids
+ * say nothing about their place can all hold every id: then a read is asked for more than once, each time for some ids.
+ */
+export function* reads(ids: Iterator<number>, blocks: FindBlocks, held?: Part): Generator<BlockRead> {
+  for (let next = ids.next(); !next.done;) {
+    const wanted = new Map<number, BlockRead>();
+    for (let asked = 0; !next.done && asked < MAX_ASKED; next = ids.next()) {
+      const id = next.value;
+      for (const { start, byteLength } of blocks(id) ?? []) {
+        const block = wanted.get(start), end = start + byteLength;
+        if (block) block.ids.push(id);
+        else if (held?.records(start, end)) continue;
+        else if (byteLength <= MAX_BLOCK_BYTES) wanted.set(start, { start, end, ids: [id] });
+        // What this block holds stays unknown, and so does which record is the first behind it.
+        else break;
+        asked++;
+      }
+    }
+    let last: BlockRead | undefined;
+    for (const span of [...wanted.values()].sort((a, b) => a.start - b.start)) {
+      wanted.delete(span.start);
+      if (last && span.start <= last.end + MAX_GAP_BYTES && (span.end <= last.end || span.end - last.start <= MAX_READ_BYTES)) {
+        last.end = Math.max(last.end, span.end);
+        for (const id of span.ids) last.ids.push(id);
+      } else {
+        if (last) yield last;
+        last = span;
+      }
+    }
+    if (last) yield last;
   }
 }

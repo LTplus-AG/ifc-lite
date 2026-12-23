@@ -299,42 +299,102 @@ describe('streaming demand (#13165)', () => {
     }
   });
 
-  it('shows a tile that needs more mesh than one may have in parts, without losing an object', async () => {
-    // Mesh of each product, in MiB. A tile may have 32.
-    const mib = new Map([[11, 18], [12, 18], [13, 1], [14, 40], [15, 9], [21, 1]]);
-    const tiles = [{ ...meta(1, 0), productCount: 5 }, meta(2, 5)], products = new Map([[1, [11, 12, 13, 14, 15]], [2, [21]]]);
-    const visible = new Map<number, number[]>([[0, []]]), saved: number[] = [], warnings: Error[] = [], controller = new AbortController();
-    let meshed = new Map<number, number[]>();
-    const demand = new TileDemand(tiles, {
-      signal: controller.signal,
-      cache: {
-        readCachedTile: async () => null, writeCachedTile: async id => { saved.push(id); return true; },
-        readTileProducts: async id => Uint32Array.from(products.get(id) ?? assert.fail(`the store has no tile ${id}`)),
-      },
-      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: ({ tileId }) => { visible.set(tileId, meshed.get(tileId)!); return true; } },
-      meshers: {
-        mesh: async ({ tileId, productIds }) => {
-          if (productIds.reduce((sum, id) => sum + mib.get(id)!, 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
-          meshed = new Map(meshed).set(tileId, [...productIds]);
-          return { buffer: encoded(tileId), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+  describe('a tile that needs more mesh than one may have', () => {
+    /** `mib` is the mesh of each product. A tile may have 32. */
+    function parts(tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>) {
+      const visible = new Map<number, number[]>([[0, []]]), saved: number[] = [], warnings: Error[] = [], controller = new AbortController();
+      let meshed = new Map<number, number[]>(), peak = 0;
+      const demand = new TileDemand(tiles, {
+        signal: controller.signal,
+        cache: {
+          readCachedTile: async () => null, writeCachedTile: async id => { saved.push(id); return true; },
+          readTileProducts: async id => Uint32Array.from(products.get(id) ?? assert.fail(`the store has no tile ${id}`)),
         },
-      },
-      onWarning: err => warnings.push(err),
-      onUpload: () => {},
+        layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: ({ tileId }) => { visible.set(tileId, meshed.get(tileId)!); return true; } },
+        meshers: {
+          mesh: async ({ tileId, productIds }) => {
+            if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
+            meshed = new Map(meshed).set(tileId, [...productIds]);
+            return { buffer: encoded(tileId), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+          },
+        },
+        onWarning: err => warnings.push(err),
+        onUpload: () => { peak = Math.max(peak, visible.size); },
+      });
+      const settle = async () => { for (let i = 0; i < 20; i++) await setImmediate(); };
+      const shown = () => [...visible.values()].flat().sort((a, b) => a - b);
+      return { demand, controller, visible, saved, warnings, settle, shown, peak: () => peak };
+    }
+    const large = [11, 12, 13, 14, 15], mesh = new Map([[11, 18], [12, 18], [13, 1], [14, 40], [15, 9]]);
+
+    it('shows it in parts, without losing an object', async () => {
+      const tiles = [{ ...meta(1, 0), productCount: 5 }, meta(2, 5)];
+      const { controller, demand, visible, saved, warnings, settle, shown } = parts(tiles, new Map([[1, large], [2, [21]]]), mesh);
+      demand.update([0, 0, 0], 800, 0);
+      await settle();
+      assert.deepEqual(shown(), [11, 12, 13, 15, 21], 'all but the one that is too large by itself');
+      assert.ok(visible.has(1), 'the box of the tile makes way for its first part');
+      assert.deepEqual(saved, [2], 'the store would take a part for the whole tile');
+      assert.equal(warnings.length, 1);
+      assert.equal(tiles.length, 2, 'the index stays as it is');
+      controller.abort();
     });
-    const shown = () => [...visible.values()].flat().sort((a, b) => a - b);
-    demand.update([0, 0, 0], 800, 0);
-    for (let i = 0; i < 20; i++) await setImmediate();
-    assert.deepEqual(shown(), [11, 12, 13, 15, 21], 'all but the one that is too large by itself');
-    assert.ok(visible.has(1), 'the box of the tile makes way for its first part');
-    assert.deepEqual(saved, [2], 'the store would take a part for the whole tile');
-    assert.equal(warnings.length, 1);
-    demand.update([100_000, 0, 0], 800, 200);
-    demand.update([0, 0, 0], 800, 400);
-    for (let i = 0; i < 20; i++) await setImmediate();
-    assert.deepEqual(shown(), [11, 12, 13, 15, 21]);
-    assert.equal(tiles.length, 2, 'the index stays as it is');
-    controller.abort();
+
+    // As many tiles as fit, all equally near, and the large one among them.
+    const full = (first: number, x: number) => Array.from({ length: DEFAULT_MAX_RESIDENT_TILES }, (_, i) => meta(first + i, x));
+    const stored = (tiles: UnboundedTileMeta[]) => new Map(tiles.map(({ tileId }) => [tileId, [1000 + tileId]]));
+
+    it('gives its parts the rank of the tile, so that none starves among equal tiles', async () => {
+      const tiles = full(1, 0);
+      tiles[0]!.productCount = 5;
+      const { controller, demand, settle, shown, peak } = parts(tiles, stored(tiles).set(1, large), mesh);
+      demand.update([0, 0, 0], 800, 0);
+      await settle();
+      assert.deepEqual(shown().slice(0, 4), [11, 12, 13, 15]);
+      assert.equal(shown().length, DEFAULT_MAX_RESIDENT_TILES, 'the other places go to other tiles');
+      assert.equal(peak(), DEFAULT_MAX_RESIDENT_TILES);
+      controller.abort();
+    });
+
+    it('puts all its parts first when the tile is asked for', async () => {
+      const tiles = [...full(1, 0), { ...meta(DEFAULT_MAX_RESIDENT_TILES + 1, 1000), productCount: 5 }], last = tiles.at(-1)!;
+      const { controller, demand, settle, shown } = parts(tiles, stored(tiles).set(last.tileId, large), mesh);
+      demand.update([0, 0, 0], 800, 0);
+      await settle();
+      assert.ok(!shown().includes(11));
+      demand.setProbeTile(last);
+      await settle();
+      assert.deepEqual(shown().slice(0, 4), [11, 12, 13, 15]);
+      controller.abort();
+    });
+
+    it('shows all its parts again after they made room for others', async () => {
+      const others = full(2, 100_000), tiles = [{ ...meta(1, 0), productCount: 5 }, ...others];
+      const { controller, demand, settle, shown, warnings } = parts(tiles, stored(tiles).set(1, large), mesh);
+      for (const [time, x, expected] of [[0, 0, [11, 12, 13, 15]], [200, 100_000, others.map(({ tileId }) => 1000 + tileId)], [400, 0, [11, 12, 13, 15]]] as const) {
+        demand.update([x, 0, 0], 800, time);
+        await settle();
+        assert.deepEqual(shown().slice(0, 4), expected.slice(0, 4));
+        if (x) assert.deepEqual(shown(), expected, 'no part is left');
+      }
+      assert.equal(warnings.length, 1, 'the product that is too large by itself');
+      controller.abort();
+    });
+
+    for (const [which, second] of [['no part', 40], ['only the second part', 1]] as const) {
+      it(`takes no place in vain for a tile of which ${which} can be shown`, async () => {
+        const tiles = [...full(1, 0), meta(DEFAULT_MAX_RESIDENT_TILES + 1, 5)];
+        tiles[0]!.productCount = 2;
+        const { controller, demand, settle, shown } = parts(tiles, stored(tiles).set(1, [11, 12]), new Map([[11, 40], [12, second]]));
+        demand.update([0, 0, 0], 800, 0);
+        await settle();
+        demand.update([0, 0, 1], 800, 200);
+        await settle();
+        assert.equal(shown().length, DEFAULT_MAX_RESIDENT_TILES);
+        assert.equal(shown().includes(12), second === 1);
+        controller.abort();
+      });
+    }
   });
 
   it('classifies deterministic 32 MiB mesh-budget rejection as permanent, backfills healthy tiles, and keeps transient errors retryable', async () => {

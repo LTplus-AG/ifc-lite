@@ -107,6 +107,19 @@ export function useCesiumBridge({
   }, [status, mapConversion, cameraMapConversion, projectedCRS, coordinateInfo, lengthUnitScale, heightsAreEllipsoidal, globePlacement]);
   useEffect(() => () => groundReaderRef.current?.stop(), []);
 
+  // The suggestion is dropped as soon as the model has another position: the bridge there takes a
+  // moment to build and may never come (#14679). The model's own height does not move it.
+  const suggestedAtRef = useRef<string>(null);
+  useEffect(() => {
+    const position = JSON.stringify([projectedCRS, { ...(cameraMapConversion ?? mapConversion), orthogonalHeight: 0 }]);
+    if (suggestedAtRef.current !== null && suggestedAtRef.current !== position) {
+      setCesiumTerrainSource(null);
+      setCesiumTerrainHeight(null);
+      setCesiumTerrainSaveHeight(null);
+    }
+    suggestedAtRef.current = position;
+  }, [mapConversion, cameraMapConversion, projectedCRS, setCesiumTerrainSource, setCesiumTerrainHeight, setCesiumTerrainSaveHeight]);
+
   // Tracks bridge readiness as state (not just a ref) so dependants re-run.
   const [bridgeVersion, setBridgeVersion] = useState(0);
 

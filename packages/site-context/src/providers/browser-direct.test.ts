@@ -158,6 +158,45 @@ describe('Mapterhorn browser-direct terrain', () => {
     await expect(at(47.37, 503)).rejects.toThrow(/HTTP 503/);
   });
 
+  it('gives no point height when a pixel it uses is damaged, however little that pixel weighs', async () => {
+    const at = async (damaged: readonly [number, number]) => {
+      const pixels = terrariumPixels(400);
+      // Alone it is no height on land; mixed in at 7.5 % it would give 182.5 m, which looks like one.
+      pixels.set(terrariumPixels(-2500).subarray(0, 4), (damaged[1] * 512 + damaged[0]) * 4);
+      return readTerrainHeight({
+        lat: 47.37501746853, lon: 9, decodeTile: async () => pixels,
+        fetch: async url => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+      });
+    };
+    // Columns 204 and 205, rows 200 and 201 surround the point (see above); 205/201 weighs 0.3 * 0.25.
+    expect(await at([205, 201])).toBeNull();
+    expect((await at([206, 201]))?.height).toBe(400);
+  });
+
+  it('reads points at the date line, from the tiles on both sides of it', async () => {
+    const columns: string[] = [];
+    // The westernmost tile of the world lies at 100 m, the easternmost at 300 m.
+    const at = (lon: number) => {
+      return readTerrainHeight({
+        lat: 66.5, lon, decodeTile: async blob => terrariumPixels((await blob.text()) === 'east' ? 300 : 100),
+        fetch: async url => {
+          const [zoom, x] = url.split('/').slice(3).map(Number);
+          if (zoom !== 12) return new Response(null, { status: 404 });
+          columns.push(`${x}`);
+          return x === 0 || x === 4095 ? new Response(x === 0 ? 'west' : 'east') : new Response(null, { status: 404 });
+        },
+      });
+    };
+    for (const lon of [180, -180]) expect((await at(lon))?.height).toBeCloseTo(200, 6);
+    // One zoom 12 pixel spans 0.0001717 degrees; half of one from the line, a single pixel counts.
+    expect((await at(179.9999999))?.height).toBeCloseTo(200, 0);
+    expect((await at(-179.9999999))?.height).toBeCloseTo(200, 0);
+    expect((await at(179.9998))?.height).toBeCloseTo(300, 6);
+    expect((await at(-179.9998))?.height).toBeCloseTo(100, 6);
+    expect(new Set(columns)).toEqual(new Set(['0', '4095']));
+    expect(await at(180.1)).toBeNull();
+  });
+
   it('rejects when the read is cancelled or times out while a tile is being decoded', async () => {
     const cancelledRead = () => {
       const controller = new AbortController();

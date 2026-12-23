@@ -80,9 +80,11 @@ export interface CesiumSlice {
    * Default false: heights are orthometric per the IFC spec, so the geoid
    * undulation N is added to avoid the model sinking ~N below world terrain
    * (#1355). Only the rare file whose OrthogonalHeight is genuinely ellipsoidal
-   * needs this turned on.
+   * needs this turned on. It is the setting of the model the 3D world shows.
    */
   cesiumHeightsAreEllipsoidal: boolean;
+  /** The models marked that way; a mark never carries over to another model (#14679). */
+  cesiumEllipsoidalModelIds: ReadonlySet<string>;
   /**
    * User-selected federation anchor model.
    *
@@ -231,6 +233,9 @@ export interface CesiumCrossSliceState {
   enterModelWorkspace: () => boolean;
 }
 
+/** The ground height belongs to one position of one model. */
+const NO_GROUND_HEIGHT = { cesiumTerrainHeight: null, cesiumTerrainSource: null, cesiumTerrainSaveHeight: null };
+
 export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState, [], [], CesiumSlice> = (set, get) => ({
   cesiumAvailable: false,
   cesiumEnabled: false,
@@ -246,6 +251,7 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
   cesiumTerrainSaveHeight: null,
   cesiumSourceModelId: null,
   cesiumHeightsAreEllipsoidal: false,
+  cesiumEllipsoidalModelIds: new Set(),
   anchorModelIdOverride: null,
   showModelBasepoints: false,
   cesiumTerrainClipY: null,
@@ -258,11 +264,16 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
     const available = wanted && isFeatureEnabled('privacy.third-party');
     return s.cesiumAvailable === available ? s : { cesiumAvailable: available };
   }),
-  setCesiumEnabled: (enabled) => set({ cesiumEnabled: enabled && isFeatureEnabled('privacy.third-party') }),
+  setCesiumEnabled: (wanted) => set(() => {
+    const enabled = wanted && isFeatureEnabled('privacy.third-party');
+    // The model can move while the world is off, so its ground height is read again (#14679).
+    return { cesiumEnabled: enabled, ...(enabled ? {} : NO_GROUND_HEIGHT) };
+  }),
   toggleCesium: () => set((s) => ({
     cesiumEnabled: !s.cesiumEnabled && isFeatureEnabled('privacy.third-party'),
     ...(s.cesiumEnabled
       ? {
+          ...NO_GROUND_HEIGHT,
           cesiumPlacementEditMode: false,
           cesiumPlacementDraftModelId: null,
           cesiumPlacementDraft: null,
@@ -322,14 +333,18 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
   setCesiumTerrainSaveHeight: (height) => set({ cesiumTerrainSaveHeight: height }),
   setCesiumSourceModelId: (modelId) => set((s) => (s.cesiumSourceModelId === modelId ? {} : {
     cesiumSourceModelId: modelId,
-    // The ground height belongs to the previous model's position.
-    cesiumTerrainHeight: null, cesiumTerrainSource: null, cesiumTerrainSaveHeight: null,
+    cesiumHeightsAreEllipsoidal: modelId !== null && s.cesiumEllipsoidalModelIds.has(modelId),
+    ...NO_GROUND_HEIGHT,
   })),
-  setCesiumHeightsAreEllipsoidal: (ellipsoidal) => set({
-    cesiumHeightsAreEllipsoidal: ellipsoidal,
-    // The snap target is geoid-mode-dependent; drop the stale value so a snap
-    // can't persist the old frame before the overlay recomputes it (#1456).
-    cesiumTerrainSaveHeight: null,
+  setCesiumHeightsAreEllipsoidal: (ellipsoidal) => set((s) => {
+    const marked = new Set(s.cesiumEllipsoidalModelIds);
+    if (s.cesiumSourceModelId !== null) marked[ellipsoidal ? 'add' : 'delete'](s.cesiumSourceModelId);
+    return {
+      cesiumHeightsAreEllipsoidal: ellipsoidal, cesiumEllipsoidalModelIds: marked,
+      // The snap target is geoid-mode-dependent; drop the stale value so a snap
+      // can't persist the old frame before the overlay recomputes it (#1456).
+      cesiumTerrainSaveHeight: null,
+    };
   }),
   setAnchorModelIdOverride: (modelId) => set({ anchorModelIdOverride: modelId }),
   setShowModelBasepoints: (show) => set({ showModelBasepoints: show }),

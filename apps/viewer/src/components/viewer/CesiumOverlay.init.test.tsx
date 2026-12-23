@@ -335,3 +335,41 @@ test('a late ground height leaves the height the user set meanwhile alone (#1467
     tiles.restore();
   }
 });
+
+const suggested = () => {
+  const { cesiumTerrainHeight, cesiumTerrainSource, cesiumTerrainSaveHeight } = useViewerStore.getState();
+  return [cesiumTerrainHeight, cesiumTerrainSource, cesiumTerrainSaveHeight];
+};
+
+test('a ground height is not offered at a place the model has moved to while the 3D world was off (#14679)', async () => {
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  try {
+    render(openWorld({ ...TEST_MAP_CONVERSION, eastings: 2630000 }));
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSaveHeight === 545.5, 'the height at the first place');
+    act(() => useViewerStore.getState().setCesiumEnabled(false));
+    assert.deepEqual(suggested(), [null, null, null], 'the switch forgets it');
+    cleanup();
+  } finally {
+    tiles.restore();
+  }
+  useViewerStore.setState({ cesiumEnabled: true, cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
+  act(() => useViewerStore.getState().toggleCesium());
+  assert.deepEqual(suggested(), [null, null, null], 'so does the shortcut');
+});
+
+test('a ground height is dropped as soon as the model moves, also when it cannot be placed there (#14679)', async () => {
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  const conversion = { ...TEST_MAP_CONVERSION, eastings: 2640000 };
+  try {
+    const { rerender } = renderCommits(openWorld(conversion), () => null);
+    await waitFor(() => useViewerStore.getState().cesiumTerrainSaveHeight === 545.5, 'the height at the first place');
+    rerender(<CesiumOverlay mapConversion={{ ...conversion, orthogonalHeight: 410 }} projectedCRS={TEST_PROJECTED_CRS} />);
+    assert.equal(suggested()[2], 545.5, 'another height of the model is the same place');
+    // No request is answered for this code, so the model cannot be placed.
+    rerender(<CesiumOverlay mapConversion={conversion} projectedCRS={{ ...TEST_PROJECTED_CRS, name: 'EPSG:999999' }} />);
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus === null, 'the model has no place');
+    assert.deepEqual(suggested(), [null, null, null]);
+  } finally {
+    tiles.restore();
+  }
+});

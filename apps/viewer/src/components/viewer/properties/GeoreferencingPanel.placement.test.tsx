@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { resolve } from '@/i18n/registry';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, type GeoreferenceInfo } from '@ifc-lite/parser';
 import { readFile } from 'node:fs/promises';
 import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -176,4 +176,47 @@ it('#14679 a ground height that arrives late does not replace the height the use
   click(submit);
   await settle();
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 7.25);
+});
+
+it('#14679 heights marked as ellipsoidal in one model leave a height picked for another model alone', async () => {
+  markMapWebglUnsupported('probe_no_context');
+  const place = { lat: '47.3969', lon: '8.5617' };
+  tiles = stubTerrainTiles(408.5, { other: () => Response.json([{ ...place, display_name: 'Zurich' }]) });
+  const file = await readFile(new URL('../../../../public/samples/hello-wall.ifc', import.meta.url));
+  const data = await new IfcParser().parseColumnar(Uint8Array.from(file).buffer, { disableWorkerScan: true });
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel('a'), ifcDataStore: data }, { ...fixtureModel('b'), ifcDataStore: data }),
+    editEnabled: false, workspaceMode: 'view', georefMutations: new Map(),
+  });
+  const store = useViewerStore.getState();
+  store.setCesiumSourceModelId('a');
+  store.setCesiumHeightsAreEllipsoidal(true);
+  const georef: GeoreferenceInfo = {
+    hasGeoreference: true, projectedCRS: { id: 3, name: 'EPSG:32632', mapUnitScale: 1 },
+    mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 466000, northings: 5247000, orthogonalHeight: 0 },
+  };
+  const pick = async (modelId: string) => {
+    const ui = render(<GeoreferencingPanel georef={georef} modelId={modelId} schemaVersion="IFC4" enableEditing lengthUnitScale={1} />);
+    const field = `input[placeholder="${resolve('properties.locationMap.searchPlaceholder')}"]`;
+    const opener = [...ui.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === resolve('properties.locationMap.searchTooltip'));
+    if (!ui.querySelector(field) && opener) click(opener);
+    await waitFor(() => !!ui.querySelector(field), 'map search');
+    type(ui.querySelector<HTMLInputElement>(field)!, 'Zurich');
+    await choose('Zurich');
+    const apply = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
+    await waitFor(() => button(apply)?.disabled === false, 'the picked height');
+    await choose(apply);
+    cleanup();
+    return useViewerStore.getState().georefMutations.get(modelId)?.mapConversion?.orthogonalHeight ?? NaN;
+  };
+  assert.equal(await pick('b'), 408.5, 'the other model keeps heights above sea level');
+  const ellipsoidal = await pick('a');
+  assert.ok(ellipsoidal > 454 && ellipsoidal < 458, `the marked model gets the geoid height added: ${ellipsoidal}`);
+
+  // The 3D world and its ground height follow the model it shows.
+  store.setCesiumSourceModelId('b');
+  assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, false);
+  assert.equal(await pick('b'), 408.5);
+  store.setCesiumSourceModelId('a');
+  assert.equal(useViewerStore.getState().cesiumHeightsAreEllipsoidal, true, 'and the mark is still there on return');
 });

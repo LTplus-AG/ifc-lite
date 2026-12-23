@@ -14,6 +14,7 @@ import type { LatLon } from '@/lib/geo/reproject';
 import type { GeocodeResult } from './location-map-geocode';
 import { insideArea, projectSite, type GlobeProject, type GlobeSite } from './globe-site';
 import type { GroundPick, PlacementScene } from './placement-globe-scene';
+import { GROUND_HEIGHT_TIMEOUT_MS } from '@/lib/geo/ground-height';
 import { GroundHeightNote } from './ground-height-note';
 
 type Props = GlobeProject & { onApply: (site: GlobeSite) => void };
@@ -26,6 +27,8 @@ function GlobeContents(props: Props) {
   const scene = useRef<PlacementScene | null>(null);
   const version = useRef(0);
   const searchVersion = useRef(0);
+  /** Stops the terrain requests of the pin being placed. */
+  const reads = useRef<AbortController>(null);
   const [site, setSite] = useState<GlobeSite>();
   const [status, setStatus] = useState<Status>('loading');
   const [results, setResults] = useState<GeocodeResult[]>();
@@ -36,6 +39,7 @@ function GlobeContents(props: Props) {
     const globe = scene.current;
     if (!globe) return;
     const request = ++version.current;
+    reads.current?.abort();
     ++searchVersion.current;
     setSearching(false);
     setResults(undefined);
@@ -47,12 +51,16 @@ function GlobeContents(props: Props) {
     }
     setStatus('locating');
     const fly = forceFlight || !globe.near();
+    const read = new AbortController();
+    reads.current = read;
+    // A pick can read the ground twice, under the click and under the pin; one limit covers both.
+    const signal = AbortSignal.any([read.signal, AbortSignal.timeout(GROUND_HEIGHT_TIMEOUT_MS)]);
     try {
       // Invalidate the old pin before waiting for terrain, so Apply cannot
       // save the previous location while an oblique pick is resolving.
-      const contact = await refine?.();
+      const contact = await refine?.(signal);
       if (request !== version.current) return;
-      const next = await projectSite(contact ?? point, project);
+      const next = await projectSite(contact ?? point, project, signal);
       if (request !== version.current) return;
       if (!next) {
         globe.clear();
@@ -91,6 +99,7 @@ function GlobeContents(props: Props) {
     return () => {
       retired = true;
       ++version.current;
+      reads.current?.abort();
       ++searchVersion.current;
       scene.current?.dispose();
       scene.current = null;

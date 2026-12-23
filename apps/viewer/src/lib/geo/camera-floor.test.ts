@@ -33,4 +33,28 @@ describe('camera floor', () => {
     heights(floor, null, 50);
     assert.deepEqual(new Set(heights(floor, 20, 50, 2000)), new Set([50]));
   });
+
+  it('a ground that turns out higher or lower than the floor in use does not make the camera jump', () => {
+    for (const exact of [1668, 1652]) {
+      const floor = new CameraFloor();
+      const nearby = heights(floor, 1660, 10);
+      const settled = heights(floor, exact, 10, 2000);
+      assert.equal(settled[0], nearby.at(-1), 'the first frame with the exact height is where the last one was');
+      assert.ok(largestStep(settled) < 0.03 * 8, `spread over a second, not ${largestStep(settled)} m in one frame`);
+      assert.equal(settled.at(-1), exact);
+    }
+  });
+
+  it('a new height of the model, which moves floor and camera together, moves nothing on screen', () => {
+    const floor = new CameraFloor();
+    heights(floor, 1660, 10);
+    // OrthogonalHeight up by 1600 m: the viewer frame rises, so both heights in it fall by as much.
+    assert.deepEqual(new Set(heights(floor, 60, -1590, 2000)), new Set([60]));
+  });
+
+  it('flying into a known floor is stopped at once', () => {
+    const floor = new CameraFloor();
+    heights(floor, 1660, 1700);
+    assert.equal(1600 + floor.lift(1660, 1600, 2100), 1660);
+  });
 });

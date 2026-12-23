@@ -18,7 +18,7 @@ import type { CesiumModelPrimitive } from '../cesium/cesium-model-renderable';
 import { PLACEMENT_CITIES } from './PlacementCities';
 import { insideArea, type GlobeProject, type GlobeSite } from './globe-site';
 
-export type GroundPick = () => Promise<LatLon>;
+export type GroundPick = (signal: AbortSignal) => Promise<LatLon>;
 
 export async function openPlacementGlobe(host: HTMLElement, project: GlobeProject, select: (point: LatLon, refine?: GroundPick) => void,
   retired: () => boolean, warn: () => void) {
@@ -92,8 +92,8 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         // Photorealistic tiles have no globe surface. Intersect the camera ray
         // with the local ground plane at ellipsoidal height, not the zero
         // ellipsoid (an oblique pick in Paris otherwise misses by ~100 m).
-        select(point, async () => {
-          const near = await queryGroundHeight(point);
+        select(point, async signal => {
+          const near = await queryGroundHeight(point, signal);
           const ground = position(point, (near.ok ? near.height : 0) + egm96Undulation(point.lat, point.lon));
           const up = C.Ellipsoid.WGS84.geodeticSurfaceNormal(ground);
           const contact = up && C.IntersectionTests.rayPlane(ray, C.Plane.fromPointNormal(ground, up));

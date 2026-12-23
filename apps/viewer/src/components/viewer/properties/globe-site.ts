@@ -28,10 +28,10 @@ export function insideArea({ lat, lon }: LatLon, area?: EpsgAreaOfUse) {
 
 // The globe pin targets the footprint centre. A project's local (0,0) can be
 // several kilometres away. Invert the same centre translation the globe reads.
-export async function projectSite(point: LatLon, project: GlobeProject) {
+export async function projectSite(point: LatLon, project: GlobeProject, signal?: AbortSignal) {
   const { crs, conversion, coordinateInfo, lengthUnitScale } = project;
   if (!insideArea(point, project.area)) return null;
-  const [pin, ground] = await Promise.all([reprojectFromLatLon(point, crs, lengthUnitScale), queryGroundHeight(point)]);
+  const [pin, ground] = await Promise.all([reprojectFromLatLon(point, crs, lengthUnitScale), queryGroundHeight(point, signal)]);
   if (!pin) return null;
   const center = computeModelCenterInIfcMeters(coordinateInfo);
   const offset = viewerDeltaToProjectedDelta(center.ifcX, -center.ifcY, conversion, crs, lengthUnitScale);

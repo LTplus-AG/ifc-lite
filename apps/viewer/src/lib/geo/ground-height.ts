@@ -19,9 +19,8 @@ export type GroundHeight =
   | ({ ok: true } & TerrainHeight)
   | { ok: false; reason: 'no-data' | 'unavailable' | 'disabled' };
 
-const TIMEOUT_MS = 8000;
-// No land lies outside this band; a value beyond it is a damaged tile.
-const MIN_HEIGHT = -1000, MAX_HEIGHT = 9000;
+/** How long a ground height may take before it counts as unavailable. */
+export const GROUND_HEIGHT_TIMEOUT_MS = 8000;
 const found = new Map<string, GroundHeight>();
 
 /** Never rejects. A cancelled read reports `unavailable`; the caller that cancelled drops it. */
@@ -31,8 +30,8 @@ export async function queryGroundHeight({ lat, lon }: LatLon, signal?: AbortSign
   const known = found.get(key);
   if (known) return known;
   try {
-    const terrain = await readTerrainHeight({ lat, lon, decodeTile: decodeTerrainTile, timeoutMs: TIMEOUT_MS, ...(signal ? { signal } : {}) });
-    if (!terrain || !(terrain.height > MIN_HEIGHT && terrain.height < MAX_HEIGHT)) return { ok: false, reason: 'no-data' };
+    const terrain = await readTerrainHeight({ lat, lon, decodeTile: decodeTerrainTile, timeoutMs: GROUND_HEIGHT_TIMEOUT_MS, ...(signal ? { signal } : {}) });
+    if (!terrain) return { ok: false, reason: 'no-data' };
     const ground: GroundHeight = { ok: true, ...terrain };
     found.set(key, ground);
     return ground;

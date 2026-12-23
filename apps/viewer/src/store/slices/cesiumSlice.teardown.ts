@@ -37,6 +37,7 @@ export const cesiumTeardown = defineSliceTeardown(
     'cesiumTerrainSaveHeight',
     'cesiumSourceModelId',
     'cesiumHeightsAreEllipsoidal',
+    'cesiumEllipsoidalModelIds',
     'cesiumTerrainClipY',
     'cesiumGlbLoaded',
     'cesiumPlacementEditMode',
@@ -59,6 +60,7 @@ export const cesiumTeardown = defineSliceTeardown(
       // so a previous file's "heights are ellipsoidal" opt-out doesn't carry
       // over (#1355).
       cesiumHeightsAreEllipsoidal: false,
+      cesiumEllipsoidalModelIds: new Set(),
       cesiumTerrainClipY: null,
       cesiumGlbLoaded: false,
       cesiumPlacementEditMode: false,

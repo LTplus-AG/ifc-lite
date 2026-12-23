@@ -82,7 +82,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const setGeorefFields = useViewerStore(s => s.setGeorefFields);
   const cesiumEnabled = useViewerStore(s => s.cesiumEnabled);
   const cesiumSourceModelId = useViewerStore(s => s.cesiumSourceModelId);
-  const heightsAreEllipsoidal = useViewerStore(s => s.cesiumHeightsAreEllipsoidal);
+  const heightsAreEllipsoidal = useViewerStore(s => !!modelId && s.cesiumEllipsoidalModelIds.has(modelId));
   const models = useViewerStore(s => s.models);
   const siteContextModels = useViewerStore(s => s.siteContextModels);
   const loading = useViewerStore(s => s.loading);

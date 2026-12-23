@@ -21,6 +21,7 @@ import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { withPendingMoves } from '@/lib/model-placement/placed-geometry';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
@@ -29,6 +30,7 @@ import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportCon
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
+import { ClashRunInterruptedError } from './one-storey-height';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import {
   absorbF32WorldBounds,
@@ -166,7 +168,7 @@ async function buildClashCatalogInner(
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     const cur = useViewerStore.getState();
     if (cur.modelPlacement.revision !== startPlacementRev || cur.models !== startModels) {
-      throw new DOMException('Clash catalog invalidated by concurrent placement or model change', 'AbortError');
+      throw new ClashRunInterruptedError('modelsChanged');
     }
   };
   const maybeYield = async () => {
@@ -199,10 +201,11 @@ async function buildClashCatalogInner(
       : null;
 
     const stored = storedModels.get(geometryResult);
-    if (!stored && getOpfsAnalysisBacking(store)) throw new Error('Model geometry changed while preparing clash detection.');
-    const flatMeshes = stored ? mergeStoredFlatMeshes(state, modelId, stored, geometryResult.meshes) : geometryResult.meshes;
+    if (!stored && getOpfsAnalysisBacking(store)) throw new ClashRunInterruptedError('modelsChanged');
+    const resident = withPendingMoves(geometryResult.meshes, state.pendingMeshTranslations);
+    const flatMeshes = stored ? mergeStoredFlatMeshes(state, modelId, stored, resident) : resident;
     const sourceMeshes = useFallback
-      ? withInstancedMeshes(stored ? { ...geometryResult, meshes: flatMeshes } : geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
+      ? withInstancedMeshes(flatMeshes === geometryResult.meshes ? geometryResult : { ...geometryResult, meshes: flatMeshes }, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
       : flatMeshes;
     assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
     // Fixed with the check above: an appearance preview that starts while this run yields must not take shapes out of it (#14770).

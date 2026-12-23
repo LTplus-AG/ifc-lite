@@ -147,6 +147,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
     presets: ClashRunHostContext['presets'] = [],
+    /** The state the rules were made from: a run on other models could miss clashes. */
+    since = useViewerStore.getState(),
   ): Promise<void> => {
     const {
       runEpoch: myEpoch,
@@ -175,7 +177,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
               onProgress: (p) => { if (owns()) useViewerStore.getState().setClashProgress(p); },
             });
             return { workerOut, precomputed: workerOut ? await prepareReport(workerOut.result, { signal }) : undefined };
-          });
+          }, undefined, since);
           if (!owns()) return;
           if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
           guard.track(workerOut.federationIdentity);
@@ -207,7 +209,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           },
         });
         return { ...gathered, rules, res };
-      });
+      }, undefined, since);
       if (!out || !owns()) return;
       if (out === 'empty') {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -274,7 +276,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       return;
     }
     if (!stillWanted(myEpoch)) return;
-    return run(resolved, tagInputs, request, prepared, presetSnapshot);
+    return run(resolved, tagInputs, request, prepared, presetSnapshot, state);
   };
   const runMatrix = (): Promise<void> => {
     const enabled = useViewerStore.getState().clashPresets.filter((p) => p.enabled);

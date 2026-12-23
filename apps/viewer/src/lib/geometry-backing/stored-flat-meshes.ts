@@ -33,9 +33,11 @@ type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'mod
 
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
-  constructor(model: Pick<Model, 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
+  readonly modelId: string;
+  constructor(model: Pick<Model, 'id' | 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
     super(t(reason, { model: model.name }), { cause });
     this.name = 'ModelShapesUnreadableError';
+    this.modelId = model.id;
   }
 }
 

@@ -9,9 +9,10 @@ import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
-import { translatedMesh } from '@/lib/model-placement/placed-geometry';
+import { withPendingMoves } from '@/lib/model-placement/placed-geometry';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
+import { ClashRunInterruptedError } from './one-storey-height';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
 export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
@@ -33,13 +34,9 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       const live = current.models.get(modelId);
       if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store
         || current.modelPlacement.revision !== state.modelPlacement.revision || current.mutationVersion !== state.mutationVersion) {
-        throw new Error('Model geometry or placement changed while preparing clash detection.');
+        throw new ClashRunInterruptedError('modelsChanged');
       }
-      const pending = current.pendingMeshTranslations;
-      const resident = pending?.size ? geometryResult.meshes.map(mesh => {
-        const delta = pending.get(mesh.expressId);
-        return delta ? translatedMesh(mesh, delta) : mesh;
-      }) : geometryResult.meshes;
+      const resident = withPendingMoves(geometryResult.meshes, current.pendingMeshTranslations);
       const flatMeshes = flat ? mergeStoredFlatMeshes(state, modelId, flat, resident) : resident;
       // Every entity whose geometry went fully GPU-instanced (8+ repeats,
       // `INSTANCE_MIN_OCCURRENCES` in the wasm mesher) is ABSENT from

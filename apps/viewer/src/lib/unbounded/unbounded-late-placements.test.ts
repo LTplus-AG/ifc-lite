@@ -172,16 +172,159 @@ describe('placements the scanner cannot follow', { skip }, () => {
     }
   });
 
-  it('finds every record of a block and none that only looks like one', async () => {
-    const { findInBlock } = await import('./unbounded-late-placements.js');
-    const lines = Array.from({ length: 5000 }, (_, i) => `#${3 * i + 1} = IFCLABEL('${'x'.repeat(i % 97)};');`);
-    lines[1234] = "#3703=IFCLABEL('\n#3704=IFCLABEL();');";
-    const block = new TextEncoder().encode(lines.join('\n'));
-    const text = new TextDecoder();
-    for (let i = 0; i < lines.length; i++) {
-      const found = findInBlock(block, 3 * i + 1);
-      assert.equal(found && text.decode(found), lines[i]);
-      assert.equal(findInBlock(block, 3 * i + 3), undefined);
+  // Text that looks like a record, in a string or in a comment. `it's` holds a quote that opens nothing.
+  const inText: Record<string, (text: string) => string> = {
+    'a string, at the start of a line': text => `IFCLABEL('see\n${text}\n');\n`,
+    'a string, behind a semicolon': text => `IFCLABEL('see;${text}');\n`,
+    'a string with doubled apostrophes and /*': text => `IFCLABEL('it''s /* ''\n${text}''');\n`,
+    'a comment, at the start of a line': text => `IFCLABEL('a');\n/* it's\n${text}\n*/\n`,
+    'a comment, behind a semicolon': text => `IFCLABEL('a');\n/* see;${text} */\n`,
+    'a comment inside a record': text => `IFCLABEL(/* it's\n${text}\n*/'a');\n`,
+  };
+  const point = (id: number, xyz: string) => `#${id}=IFCCARTESIANPOINT((${xyz}));`;
+  const labels = (first: number, n: number) => Array.from({ length: n }, (_, i) => `#${first + i}=IFCLABEL('${'x'.repeat(80)}');\n`).join('');
+
+  for (const [name, hide] of Object.entries(inText)) {
+    it(`takes no position from ${name}`, async () => {
+      const walls: string[] = [], blocks: string[] = [], known: number[] = [], unknown: number[] = [];
+      let id = 900_000;
+      // Ids that go down put each of these into a block of its own. Text and block of many lengths, since a search can pass the text by chance.
+      const add = (length: number, text: (first: number) => string, real: boolean, around = 0) => {
+        id -= 5000;
+        const wallId = id / 5000;
+        walls.push(wall(wallId, id + 1001));
+        (real ? known : unknown).push(wallId);
+        blocks.push(`#${id}=IFCLABEL('${'p'.repeat(length)}');\n` + labels(id + 1, around) +
+          `#${id + 1001}=IFCLOCALPLACEMENT($,#${id + 1002});\n#${id + 1002}=IFCAXIS2PLACEMENT3D(#${id + 1009},$,$);\n#${id + 1003}=` + hide(text(id)) +
+          (real ? point(id + 1009, '500.,600.,7.') + '\n' : '') + `#${id + 1010}=IFCLABEL('z');\n` + labels(id + 1011, around));
+      };
+      const wanted = (first: number) => point(first + 1009, '1.,2.,3.'), higher = (first: number) => point(first + 4000, '1.,2.,3.');
+      for (let length = 0; length < 320; length += 8) add(length, wanted, true);
+      for (let length = 0; length < 320; length += 40) {
+        add(length, higher, true);
+        add(length, wanted, true, 900);
+        add(length, higher, true, 900);
+        add(length, wanted, false);
+        add(length, wanted, false, 900);
+      }
+      const { at, tile } = await scan(fileOf(walls.join(''), blocks.join('')));
+      const placeOf = (wallId: number) => tile(wallId).unplaced ? 'unknown' : at(wallId).join();
+      assert.deepEqual(known.map(placeOf), known.map(() => '500,600,7'));
+      assert.deepEqual(unknown.map(placeOf), unknown.map(() => 'unknown'), 'a record that only the text holds is missing');
+    });
+
+    it(`takes no position from ${name} when a read window ends in it`, async () => {
+      const text = `#200=IFCLOCALPLACEMENT($,#201);\n#201=IFCAXIS2PLACEMENT3D(#209,$,$);\n#202=` + hide('CUT' + point(209, '1.,2.,3.'));
+      const cut = text.indexOf('CUT'), before = text.slice(0, cut), behind = text.slice(cut + 3);
+      const first = header + wall(10, 200) + wall(11, 300);
+      const start = first + `#100=IFCLABEL('${'x'.repeat(WINDOW - first.length - before.length - 19)}');\n` + before;
+      assert.equal(start.length, WINDOW);
+      const real = point(209, '500.,600.,7.') + '\n', far = placement(300, '5.,6.,7.');
+      // The block goes on in the second window, and is closed there or not.
+      for (const more of ['', labels(400, 5000)]) {
+        const { at } = await scan(new File([start, behind, real, far, more, wall(20_000, 200), end], 'cut.ifc'));
+        for (const id of [10, 20_000]) assert.deepEqual(at(id), [500, 600, 7]);
+        assert.deepEqual(at(11), [5, 6, 7]);
+      }
+    });
+  }
+
+  it('gives a product whose record is missing no position of another product', async () => {
+    const near = placement(200, '40.,50.,60.', '#300') + wall(100, 200) + placement(210, '7.,8.,9.', '#400') + wall(110, 210);
+    // Both go on in a later window. Wall 110 misses a record there, of any id that the lookup could use for lines of its own.
+    for (let missing = 1; missing < 12; missing++) {
+      for (const broken of [placement(400, '2.,2.,2.', `#${missing}`), `#400=IFCLOCALPLACEMENT($,#401);\n#401=IFCAXIS2PLACEMENT3D(#${missing},$,$);\n`]) {
+        const { at, tile } = await scan(fileOf(near, placement(300, '1.,1.,1.') + broken));
+        assert.deepEqual(at(100), [41, 51, 61]);
+        assert.equal(tile(110).unplaced, true, `#${missing} is missing`);
+      }
     }
+  });
+
+  it('draws the object where its tile stands, not where the text says', async () => {
+    const shape = '#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,2.);\n#21=IFCEXTRUDEDAREASOLID(#20,$,#22,2.);\n#22=IFCDIRECTION((0.,0.,1.));\n' +
+      "#23=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));\n#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));\n";
+    const axis = '#200=IFCLOCALPLACEMENT($,#201);\n#201=IFCAXIS2PLACEMENT3D(#209,$,$);\n#202=';
+    for (const hide of Object.values(inText)) {
+      const file = fileOf(shape + "#10=IFCWALL($,$,'Wall',$,$,#200,#24,$);\n", axis + hide(point(209, '1.,2.,3.')) + point(209, '500.,600.,7.') + '\n');
+      const { tile, result } = await scan(file);
+      const { EntityBlockIndex } = await import('./entity-block-index.js');
+      const { meshSparseTile } = await import('./unbounded-sparse-tile.js');
+      const { scoutLookup } = await import('./sparse-tile-closure.js');
+      const none = new Uint32Array(), { min, max, tileId } = tile(10);
+      const sides = { voidKeys: none, voidVals: none, styleKeys: none, styleVals: none, matKeys: none, matVals: none, typeKeys: none, typeVals: none };
+      const originYup = [0, 1, 2].map(axis => (min[axis]! + max[axis]!) / 2) as [number, number, number];
+      const mesh = await meshSparseTile(
+        { file, index: EntityBlockIndex.fromSerialized(result.blocks), lookup: scoutLookup(sides) },
+        { ...frame, preamble: new TextEncoder().encode(header), planeAngleToRadians: 1, repMapIds: none },
+        { tileId, productIds: Uint32Array.of(10), originYup },
+      );
+      assert.deepEqual([mesh.missingProducts.length, mesh.failedProducts.length], [0, 0]);
+      const drawn = [0, 1, 2].map(axis => (mesh.tile.boundsMin[axis]! + mesh.tile.boundsMax[axis]!) / 2);
+      assert.deepEqual(drawn, [500, 8, -600], 'the middle of the wall, 2 m high');
+      assert.deepEqual(originYup, [500, 7, -600]);
+    }
+  });
+
+  it('gets blocks from the scanner that begin and end at a record, never inside a text', async () => {
+    const { UnboundedStreamScanner } = await import('@ifc-lite/wasm');
+    await load();
+    const blocksOf = (text: string, size: number) => {
+      const scanner = new UnboundedStreamScanner(true), bytes = new TextEncoder().encode(text), blocks: string[] = [];
+      const push = (out: { blockStartLo: Uint32Array; blockLens: Uint32Array }) =>
+        out.blockStartLo.forEach((start, i) => blocks.push(text.slice(start, start + out.blockLens[i]!)));
+      for (let at = 0; at < bytes.length; at += size) push(scanner.pushChunk(bytes.subarray(at, at + size), at, 0));
+      push(scanner.finish());
+      scanner.free();
+      return blocks;
+    };
+    const BLOCK = 256 * 1024;
+    for (const hide of Object.values(inText)) {
+      const holder = '#5000=' + hide(point(4999, '1.,2.,3.')), record = holder.startsWith("#5000=IFCLABEL('a');") ? "#5000=IFCLABEL('a');" : holder.trimEnd();
+      const later = "#6000=IFCLABEL('z');";
+      // An id that goes down closes a block, here with any cut through the text.
+      for (let size = 1; size < holder.length; size++) assert.deepEqual(blocksOf(later + holder + point(8, '0.,0.,0.'), size), [later, record, point(8, '0.,0.,0.')]);
+      // A block that is full closes too. The text begins before its 256 KiB are full and ends behind.
+      for (let left = 1; left < record.length; left += 5) {
+        const first = `#1=IFCLABEL('${'x'.repeat(BLOCK - left - 16)}');`;
+        const blocks = blocksOf(first + holder + later, 100_000);
+        assert.deepEqual([blocks.length, blocks[0]!.length, blocks[1]], [2, BLOCK - left + record.length, later]);
+        assert.ok(blocks[0]!.endsWith(record));
+      }
+    }
+  });
+
+  it('finds the records of a block that the scanner finds, whatever the text', async () => {
+    const { recordsOf } = await import('./unbounded-late-placements.js');
+    const { UnboundedStreamScanner } = await import('@ifc-lite/wasm');
+    await load();
+    const inside = ['x', ' ', ';', '\n', ',', '(', ')', '=', '/*', '*/', '\\', '#ID=IFCDIRECTION((1.,0.));', '\n#ID=IFCDIRECTION((1.,0.));', '\n#ID /* c */ =IFCX('];
+    let seed = 14689, found = 0;
+    const next = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    for (let round = 0; round < 20_000; round++) {
+      // Ids that go down: the scanner reports each record as a block of its own.
+      let id = 1000, text = '#1000=IFCLABEL($);';
+      const some = (extra: string[]) => Array.from({ length: next(5) }, () => { const all = [...inside, ...extra]; return all[next(all.length)]!; }).join('');
+      // Every other round has apostrophes that are not doubled. There the scanner still sees where a section ends and passes over a lone `/`, the reader does not.
+      const string = () => `'${some(["''", "\\S\\'", ...(round % 2 ? ["'"] : ['/', 'ENDSEC;', 'DATA;'])])}'`, comment = () => `/*${some(["'", "''"]).replaceAll('*/', '')}*/`;
+      const gap = () => ['', '', ' ', '\n', '\r\n', comment()][next(6)]!;
+      for (let n = next(8); n >= 0; n--) {
+        text += [
+          () => `#ID${gap()}=${gap()}IFCLABEL${gap()}(${gap()}${string()}${gap()},$,${string()}${gap()})${gap()};`,
+          () => '#ID=IFCDIRECTION((1.,0.));', () => '#0=IFCX();', () => '#4294967297=IFCX();', () => '\n#99999999999=IFCX();',
+          () => round % 2 ? '' : `ENDSEC;${gap()}DATA;`, () => round % 2 ? '' : `ENDSEC;${gap()}DATA('x',(''));`, comment, gap, () => '#ID=IFCDIRECTION((1.,0.));' + (round % 2 ? "'" : ''),
+        ][next(10)]!();
+      }
+      text = text.replace(/#ID/g, () => '#' + --id);
+      const bytes = new TextEncoder().encode(text), scanner = new UnboundedStreamScanner(true);
+      const out = [scanner.pushChunk(bytes, 0, 0), scanner.finish()];
+      scanner.free();
+      const wanted = out.flatMap(({ blockMinIds, blockStartLo, blockLens }) => Array.from(blockMinIds, (blockId, i) =>
+        [blockId, text.slice(blockStartLo[i], blockStartLo[i]! + blockLens[i]!)] as const));
+      const mine = [...recordsOf(bytes)].map(([recordId, record]) => [recordId, new TextDecoder().decode(record)] as const);
+      assert.deepEqual(mine, wanted, JSON.stringify(text));
+      found += mine.length;
+    }
+    assert.ok(found > 20_000);
   });
 });

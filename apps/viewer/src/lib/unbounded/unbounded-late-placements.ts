@@ -18,11 +18,13 @@
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
 import { EntityBlockIndex, type EntityBlockSpan } from './entity-block-index.js';
-import { findRecordEnd, nextDeclaration } from './step-record-lexing.js';
+import { scanStepRecordsBytes } from './step-record-decode.js';
 
 export type ProductColumns = Pick<UnboundedScanChunk, 'prodIds' | 'prodRgba8' | 'prodWorldXyz' | 'prodUnresolvedParent'>;
 type Read = (start: number, end: number) => Promise<Uint8Array>;
 type Records = Map<number, Uint8Array>;
+/** The records of some placements, and the ids they refer to. */
+class Followed extends Map<number, Uint8Array> { readonly named = new Set<number>(); }
 
 /** Products that wait for the end of the scan, about 24 bytes each. Any more share tiles without a position. */
 const MAX_WAITING = 2 ** 20;
@@ -48,30 +50,19 @@ const REFERRING = /^#\d+\s*=\s*IFC(?:LOCALPLACEMENT|AXIS2PLACEMENT[23]D)\s*\(/i;
 const LEAF = /^#\d+\s*=\s*IFC(?:CARTESIANPOINT|DIRECTION)\s*\(/i;
 const latin = new TextDecoder('latin1');
 
-function idAt(bytes: Uint8Array, at: number): number {
-  let id = 0;
-  for (let i = at + 1; bytes[i]! >= 48 && bytes[i]! <= 57; i++) id = id * 10 + bytes[i]! - 48;
-  return id;
-}
-
-/** The record `#id=...;` of a block, whose ids ascend. */
-export function findInBlock(block: Uint8Array, id: number): Uint8Array | undefined {
-  let lo = 0, hi = block.length;
-  while (hi - lo > 128) {
-    const mid = (lo + hi) >>> 1;
-    const at = nextDeclaration(block, mid);
-    if (at < hi && idAt(block, at) <= id) lo = at;
-    else hi = mid;
-  }
-  // A declaration can begin before `hi` and end behind it.
-  for (let at = block[lo] === 35 ? lo : nextDeclaration(block, lo); at < block.length; at = nextDeclaration(block, at + 1)) {
-    const found = idAt(block, at);
-    if (found > id) return undefined;
-    if (found !== id) continue;
-    const end = findRecordEnd(block, at);
-    return end.kind === 'end' ? block.subarray(at, end.at + 1) : undefined;
-  }
-  return undefined;
+/**
+ * All records of a block, which begins at one or behind one. A string or a comment can hold text that looks
+ * like a record, so the block is read from its start, as the scanner reads the file.
+ */
+export function recordsOf(block: Uint8Array): Records {
+  const records: Records = new Map();
+  scanStepRecordsBytes(block, {
+    initialInData: true,
+    onSpan(id, start, end) {
+      if (id < 2 ** 32 && !records.has(id)) records.set(id, block.subarray(start, end));
+    },
+  });
+  return records;
 }
 
 function spansOf(index: EntityBlockIndex, id: number): EntityBlockSpan[] {
@@ -83,14 +74,41 @@ function spansOf(index: EntityBlockIndex, id: number): EntityBlockSpan[] {
   }
 }
 
-/** The record of `id` in `bytes`, which begin at `start` in the file. */
-function findIn(index: EntityBlockIndex, bytes: Uint8Array, start: number, id: number): Uint8Array | undefined {
-  for (const span of spansOf(index, id)) {
-    const at = Math.max(0, span.start - start), end = Math.max(0, span.start + span.byteLength - start);
-    const record = at < bytes.length && findInBlock(bytes.subarray(at, end), id);
-    if (record) return record;
+/** A part of the file in memory, from `start` on, and the records of those of its blocks that were looked at. */
+class Part {
+  private readonly blocks = new Map<number, Records>();
+
+  /** `before` ends where `bytes` begin. */
+  constructor(private readonly bytes: Uint8Array, private readonly start: number, private readonly before?: Part) {}
+
+  /** The bytes of the file from `from` to `to`, or `undefined` when the part does not hold them all. */
+  slice(from: number, to: number): Uint8Array | undefined {
+    if (to > this.start + this.bytes.length) return undefined;
+    if (from >= this.start) return this.bytes.subarray(from - this.start, to - this.start);
+    const head = this.before?.slice(from, Math.min(to, this.start));
+    if (!head || to <= this.start) return head;
+    const joined = new Uint8Array(to - from);
+    joined.set(head);
+    joined.set(this.bytes.subarray(0, to - this.start), head.length);
+    return joined;
   }
-  return undefined;
+
+  /** The records from `from` to `to`. A record begins at `from`: what stands there is never the inside of a string. */
+  records(from: number, to: number): Records | undefined {
+    let records = this.blocks.get(from);
+    if (records) return records;
+    const block = this.slice(from, to);
+    if (block) this.blocks.set(from, records = recordsOf(block));
+    return records;
+  }
+
+  find(index: EntityBlockIndex, id: number): Uint8Array | undefined {
+    for (const { start, byteLength } of spansOf(index, id)) {
+      const record = this.records(start, start + byteLength)?.get(id);
+      if (record) return record;
+    }
+    return undefined;
+  }
 }
 
 /** The records a placement needs next, or `undefined` for a record that is no part of one. */
@@ -102,7 +120,7 @@ function references(record: Uint8Array): number[] | undefined {
 }
 
 /** Take what `find` knows of `open` and of everything it refers to. Returns the ids it does not know. */
-function follow(open: Iterable<number>, records: Records, find: (id: number) => Uint8Array | undefined, onRecord?: (id: number, record: Uint8Array) => void): Set<number> {
+function follow(open: Iterable<number>, records: Followed, find: (id: number) => Uint8Array | undefined, onRecord?: (id: number, record: Uint8Array) => void): Set<number> {
   const missing = new Set<number>(), stack = [...open], done = new Set<number>();
   for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
     if (records.has(id) || done.has(id)) continue;
@@ -113,7 +131,7 @@ function follow(open: Iterable<number>, records: Records, find: (id: number) => 
     if (!next) continue;
     records.set(id, record);
     onRecord?.(id, record);
-    stack.push(...next);
+    for (const ref of next) { records.named.add(ref); stack.push(ref); }
   }
   return missing;
 }
@@ -132,12 +150,13 @@ const waitingRows = ({ prodUnresolvedParent }: ProductColumns): number[] =>
   Array.from(prodUnresolvedParent.keys()).filter(row => prodUnresolvedParent[row]);
 
 /** Have a scanner follow the placements over `records`. Writes what it finds into `columns`. */
-function place(columns: ProductColumns, rows: readonly number[], records: Records): void {
+function place(columns: ProductColumns, rows: readonly number[], records: Followed): void {
   const { prodWorldXyz: xyz, prodUnresolvedParent: parents } = columns;
   const known = rows.filter(row => records.has(parents[row]!));
   if (!known.length) return;
   let id = 0;
-  const free = () => { do id++; while (records.has(id)); return '#' + id; };
+  // An id that a record names stays free even if its record is missing: ours would take its place.
+  const free = () => { do id++; while (records.has(id) || records.named.has(id)); return '#' + id; };
   const shape = free(), rowOf = new Map<number, number>();
   let lines = '';
   for (const row of known) {
@@ -184,6 +203,8 @@ export class LatePlacements {
   private indexed?: EntityBlockIndex;
   /** End of the last closed block. The bytes behind it belong to a block that is still open. */
   private closed = 0;
+  /** Those bytes. The next window goes on in the middle of a record, and perhaps of a string. */
+  private open?: Part;
 
   /** At most `budget` bytes are read again. */
   constructor(private readonly read: Read, private budget = MAX_TOTAL_BYTES) {}
@@ -193,18 +214,21 @@ export class LatePlacements {
    * Returns the products to assign now. The others come from `rest()`.
    */
   async take(out: UnboundedScanChunk, window: Uint8Array, start: number, index: EntityBlockIndex): Promise<ProductColumns> {
-    const from = this.closed;
+    const part = new Part(window, start, this.open), end = start + window.length;
     for (let i = 0; i < out.blockLens.length; i++) {
       this.closed = Math.max(this.closed, out.blockStartHi[i]! * 2 ** 32 + out.blockStartLo[i]! + out.blockLens[i]!);
     }
+    const open = end - this.closed <= MAX_BLOCK_BYTES ? part.slice(this.closed, end) : undefined;
+    this.open = open && new Part(open.slice(), this.closed);
     const rows = waitingRows(out);
     if (!rows.length) return out;
     const blocks = new EntityBlockIndex(64);
     blocks.appendBatch(out.blockMinIds, out.blockMaxIds, out.blockStartLo, out.blockStartHi, out.blockLens);
     blocks.finalize();
-    const tail = Math.max(0, Math.max(from, this.closed) - start), open = window.subarray(tail, tail + MAX_BLOCK_BYTES);
-    const find = (id: number) => this.shared.get(id) ?? findIn(blocks, window, start, id) ?? findInBlock(open, id);
-    const records: Records = new Map();
+    // Behind the last closed block a record begins or a comment. Before the first one stands the HEADER.
+    const behind = (id: number) => this.closed ? part.records(this.closed, Math.min(end, this.closed + MAX_BLOCK_BYTES))?.get(id) : undefined;
+    const find = (id: number) => this.shared.get(id) ?? part.find(blocks, id) ?? behind(id);
+    const records = new Followed();
     let missing = follow(rows.map(row => out.prodUnresolvedParent[row]!), records, find);
     if (missing.size) {
       if (!this.indexed || index.blockCount >= 2 * this.indexed.blockCount) {
@@ -235,7 +259,7 @@ export class LatePlacements {
     const order = Array.from(rows.keys()).sort((a, b) => parents[a]! - parents[b]!);
     for (let first = 0; first < order.length; first += BATCH) {
       const batch = join(order.slice(first, first + BATCH).map(i => rows[i]!));
-      const records: Records = new Map();
+      const records = new Followed();
       await this.fetch(new Set(batch.prodUnresolvedParent), records, index, id => this.shared.get(id), Infinity);
       place(batch, waitingRows(batch), records);
       yield batch;
@@ -244,7 +268,7 @@ export class LatePlacements {
 
   /** Read the blocks of `open` and of what their records refer to. */
   private async fetch(
-    open: Set<number>, records: Records, index: EntityBlockIndex, find: (id: number) => Uint8Array | undefined, reads: number,
+    open: Set<number>, records: Followed, index: EntityBlockIndex, find: (id: number) => Uint8Array | undefined, reads: number,
   ): Promise<Set<number>> {
     const tried = new Set<number>();
     for (let round = 0; open.size && round < MAX_ROUNDS; round++) {
@@ -252,8 +276,8 @@ export class LatePlacements {
       for (const { start, end, ids } of plan(open, index)) {
         this.budget -= end - start;
         if (reads-- <= 0 || this.budget < 0) return open;
-        const bytes = await this.read(start, end);
-        const missing = follow(ids, records, id => find(id) ?? findIn(index, bytes, start, id), (id, record) => {
+        const bytes = await this.read(start, end), part = new Part(bytes, start);
+        const missing = follow(ids, records, id => find(id) ?? part.find(index, id), (id, record) => {
           if (record.buffer !== bytes.buffer) return;
           // A copy, so that the bytes read do not stay in memory for one record of them.
           const own = record.slice();

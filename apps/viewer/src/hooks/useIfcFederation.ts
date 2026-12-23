@@ -10,6 +10,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, CompositionReplacement, IfcxOverlayAddOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
@@ -220,12 +221,12 @@ export function useIfcFederation(
   const realignFederation = useCallback(async (): Promise<void> => {
     const realignSession = ++realignSessionRef.current;
     const state = useViewerStore.getState();
-    if (state.models.size === 0) { toast.info('No models loaded — nothing to re-align.'); return; }
+    if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return; }
 
     const referenceSelection = findReferenceSpatialModel();
     if (!referenceSelection) {
       realignFederatedPointClouds(null);
-      toast.error('Cannot re-align: no model with valid georeferencing.');
+      toast.error(translate('notices.federation.noGeoreference'));
       return;
     }
     // Snapshot edits: an awaited cross-CRS pass must never mix old and new frames.
@@ -287,15 +288,17 @@ export function useIfcFederation(
 
     if (!frameCommitted) return; // Surviving geometry still needed the invalidation above.
     const messageParts: string[] = [];
-    if (counts.aligned > 0) messageParts.push(`${counts.aligned} aligned`);
-    if (counts.reprojected > 0) messageParts.push(`${counts.reprojected} reprojected`);
-    if (counts.skipped > 0) messageParts.push(`${counts.skipped} skipped`);
-    if (counts.failed > 0) messageParts.push(`${counts.failed} failed`);
-    const summary = messageParts.length > 0 ? messageParts.join(', ') : 'no changes needed';
+    if (counts.aligned > 0) messageParts.push(translate('notices.federation.count.aligned', { number: counts.aligned }));
+    if (counts.reprojected > 0) messageParts.push(translate('notices.federation.count.reprojected', { number: counts.reprojected }));
+    if (counts.skipped > 0) messageParts.push(translate('notices.federation.count.skipped', { number: counts.skipped }));
+    if (counts.failed > 0) messageParts.push(translate('notices.federation.count.failed', { number: counts.failed }));
+    const summary = messageParts.length > 0 ? messageParts.join(', ') : translate('notices.federation.count.none');
+    const crs = anchorGeoref.spatialReference.horizontal?.id ?? translate('notices.federation.unknownCrs');
+    const message = translate('notices.federation.realigned', { crs, summary });
     if (counts.failed > 0) {
-      toast.error(`Federation re-aligned against "${anchorGeoref.spatialReference.horizontal?.id ?? 'unknown CRS'}": ${summary}.`);
+      toast.error(message);
     } else {
-      toast.success(`Federation re-aligned against "${anchorGeoref.spatialReference.horizontal?.id ?? 'unknown CRS'}": ${summary}.`);
+      toast.success(message);
     }
   }, []);
 

@@ -176,14 +176,14 @@ export function useManualClashGroups({
     if (selected.length < 2) return;
     const claimed = new Set(resolved.flatMap((group) => group.members.map((member) => member.id)));
     if (selected.some((clash) => claimed.has(clash.id))) {
-      toast.error('Remove already-grouped clashes from their current group before regrouping them.');
+      toast.error(t('notices.clash.alreadyGrouped'));
       return;
     }
     setDialog({
       mode: 'create',
       initialName: defaultManualClashGroupName(selected, definitions.length + 1),
     });
-  }, [selected, definitions, resolved]);
+  }, [selected, definitions, resolved, t]);
 
   const openAddToGroup = useCallback((groupId: string): void => {
     if (selected.length === 0) return;
@@ -237,7 +237,7 @@ export function useManualClashGroups({
     await runTopic(async({isCurrent})=>{try{
       const created=await createNativeClashTopic({clashes:group.members,total:group.members.length,groupName:group.definition.name,mode:focusMode,focusClashes,isCurrent});
       if(created)toast.success(t('clashTools.bcfTopic.created'),{label:t('clashTools.bcfTopic.open'),onClick:()=>setBcfPanelVisible(true)});
-    }catch(error){if(!(error instanceof StaleCaptureError))console.error('[clash] Manual-group BCF topic creation failed:',error);if(isCurrent())toast.error(error instanceof Error?error.message:'Could not create a BCF topic for this clash group.');}});
+    }catch(error){if(!(error instanceof StaleCaptureError))console.error('[clash] Manual-group BCF topic creation failed:',error);if(isCurrent())toast.error(error instanceof Error?error.message:t('notices.bcf.clashGroupTopicFailed'));}});
   },[resolved,runTopic,focusMode,focusClashes,t,setBcfPanelVisible]);
 
   const dialogProps = useMemo(

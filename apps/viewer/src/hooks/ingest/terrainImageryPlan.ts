@@ -10,7 +10,7 @@
  * is testable end to end against the real LandXML mesh builder.
  */
 
-import { resolve as translate } from '@/i18n/registry';
+import { getLocale, resolve as translate } from '@/i18n/registry';
 import { localViewerToProjected, type CoordinateInfo, type MeshData, type ModelSpatialReference } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame.js';
 import { drapeUv, uvCovered, type DrapeProjection } from '@/lib/terrain-imagery/drape-projection.js';
@@ -57,16 +57,16 @@ export function terrainCrsOf(document: Pick<LandXmlTinDocument, 'coordinateSyste
   // A declared `name` (#7604) is a CRS label, not a code: it is quoted so the
   // refusal never claims the terrain declares no coordinate system.
   const { epsgCode, horizontalDatum, name } = document.coordinateSystem ?? {};
-  const declared = [
+  const declared = new Intl.ListFormat(getLocale()).format([
     epsgCode && `epsgCode '${epsgCode.trim()}'`,
     horizontalDatum && `horizontalDatum '${horizontalDatum.trim()}'`,
     name?.trim() && `name '${name.trim()}'`,
-  ].filter(Boolean).join(' and ');
+  ].filter((part) => typeof part === 'string'));
   return {
     ok: false,
     reason: declared
-      ? `The terrain's coordinate system (${declared}) does not name one explicit EPSG code, so there is nothing to place imagery against.`
-      : 'The terrain declares no coordinate system, so there is nothing to place imagery against. A raster is never placed by its pixel bounds.',
+      ? translate('terrainImagery.failure.crsNotEpsg', { declared })
+      : translate('terrainImagery.failure.crsMissing'),
   };
 }
 
@@ -77,7 +77,7 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
   if (crs.value !== projection.crs) {
     return { ok: false, reason: translate('terrainImagery.failure.crsMismatch', { imageCrs: projection.crs, terrainCrs: crs.value }) };
   }
-  if (!document.units) return { ok: false, reason: 'The terrain has no resolved units, so it has no rendered surface.' };
+  if (!document.units) return { ok: false, reason: translate('terrainImagery.failure.noUnits') };
   const surfaces = new Map<string, LandXmlTinSurface>(document.surfaces.map((surface) => [surface.sourceId, surface]));
   const provenance = new Map(document.rendering.meshProvenance.map((entry) => [entry.meshExpressId, entry]));
   const snappers = new Map<string, SurfaceSnapper>();
@@ -112,7 +112,7 @@ export function planTerrainDrape(source: TerrainDrapeSource, projection: DrapePr
     }
     meshes.push({ index, uvs });
   }
-  if (meshes.length === 0) return { ok: false, reason: 'The model has no rendered TIN surface to drape.' };
+  if (meshes.length === 0) return { ok: false, reason: translate('terrainImagery.failure.noTinSurface') };
   if (covered === 0) {
     return { ok: false, reason: translate('terrainImagery.failure.elsewhere') };
   }

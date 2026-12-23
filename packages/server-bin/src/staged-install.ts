@@ -117,7 +117,7 @@ export async function downloadFile(
  * Extract zip archive (Windows).
  * Uses PowerShell on Windows, unzip on Unix (fallback).
  */
-function extractZip(archivePath: string, destDir: string): void {
+function extractZip(archivePath: string, destDir: string, timeout?: number): void {
   if (process.platform === 'win32') {
     // Use PowerShell on Windows. Pass paths via environment variables and
     // reference them with $env: + -LiteralPath so quoting/wildcard handling in
@@ -127,12 +127,13 @@ function extractZip(archivePath: string, destDir: string): void {
       `Expand-Archive -LiteralPath $env:IL_ARCHIVE -DestinationPath $env:IL_DEST -Force`;
     execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
       stdio: 'pipe',
+      timeout,
       env: { ...process.env, IL_ARCHIVE: archivePath, IL_DEST: destDir },
     });
   } else {
     // Use unzip on Unix (fallback, shouldn't normally be needed). execFileSync
     // passes argv directly with no shell, so path metacharacters are inert.
-    execFileSync('unzip', ['-o', archivePath, '-d', destDir], { stdio: 'pipe' });
+    execFileSync('unzip', ['-o', archivePath, '-d', destDir], { stdio: 'pipe', timeout });
   }
 }
 
@@ -148,11 +149,17 @@ export interface StagedInstall {
   /** Content of the version file that describes this server. */
   sidecar: string;
   signal?: AbortSignal;
+  /** When to give up, in epoch milliseconds: unpacking a zip blocks the timers behind `signal`. */
+  deadline?: number;
 }
 
 /** Verify and unpack a downloaded archive, then move the server into place. */
 export async function installArchive(install: StagedInstall): Promise<void> {
-  const { stagingDir, archivePath, platformInfo, binaryPath, signal } = install;
+  const { stagingDir, archivePath, platformInfo, binaryPath, signal, deadline = Infinity } = install;
+  const checkInTime = () => {
+    signal?.throwIfAborted();
+    if (Date.now() >= deadline) throw new Error('the time for this install is up');
+  };
 
   // Verify archive integrity before we extract / chmod / execute it. Fails
   // closed on a mismatch AND on a missing checksum: every release this
@@ -160,12 +167,13 @@ export async function installArchive(install: StagedInstall): Promise<void> {
   // (see checksum.ts for why that mapping holds).
   await verifyArchiveChecksum(archivePath, install.assetUrl, platformInfo.archiveName, signal);
 
+  checkInTime();
   console.log('Extracting archive...');
 
   const unpackedDir = join(stagingDir, 'unpacked');
   mkdirSync(unpackedDir, { recursive: true });
   if (platformInfo.archiveType === 'zip') {
-    extractZip(archivePath, unpackedDir);
+    extractZip(archivePath, unpackedDir, deadline === Infinity ? undefined : Math.max(1, deadline - Date.now()));
   } else {
     await extract({ file: archivePath, cwd: unpackedDir });
   }
@@ -186,6 +194,8 @@ export async function installArchive(install: StagedInstall): Promise<void> {
 
   const stagedSidecar = join(stagingDir, 'version.txt');
   await writeFile(stagedSidecar, install.sidecar);
+
+  checkInTime();
 
   // Server first, version file second. A crash in between leaves a file that
   // still names the old server, which only causes another attempt; the other

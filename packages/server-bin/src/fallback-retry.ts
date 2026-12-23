@@ -66,12 +66,13 @@ function nextAttemptTime(state: RetryState): number {
 
 /**
  * Run `install` if an attempt is due. `install` must stop when the signal
- * aborts, and call `onResponse` once the server has answered.
+ * aborts or the deadline (epoch milliseconds) passes, and call `onResponse`
+ * once the server has answered.
  */
 export async function retryExactRelease(
   cacheDir: string,
   version: string,
-  install: (signal: AbortSignal, onResponse: () => void) => Promise<void>
+  install: (limits: { signal: AbortSignal; deadline: number }, onResponse: () => void) => Promise<void>
 ): Promise<RetryOutcome> {
   const file = join(cacheDir, 'fallback-retry.json');
   const now = Date.now();
@@ -95,14 +96,17 @@ export async function retryExactRelease(
     return { installed: false, reason: `the package's cache folder is not writable (${errorText(error)})`, nextAttemptAt: null };
   }
 
+  const deadline = now + ATTEMPT_TIMEOUT_MS;
+  const tooSlow = `the attempt took longer than ${ATTEMPT_TIMEOUT_MS / 1000} seconds`;
   const controller = new AbortController();
   const abortAfter = (ms: number, reason: string) => setTimeout(() => controller.abort(new Error(reason)), ms);
   const answerTimer = abortAfter(ANSWER_TIMEOUT_MS, `GitHub did not answer within ${ANSWER_TIMEOUT_MS / 1000} seconds`);
-  const attemptTimer = abortAfter(ATTEMPT_TIMEOUT_MS, `the download took longer than ${ATTEMPT_TIMEOUT_MS / 1000} seconds`);
+  const attemptTimer = abortAfter(ATTEMPT_TIMEOUT_MS, tooSlow);
   try {
-    await install(controller.signal, () => clearTimeout(answerTimer));
+    await install({ signal: controller.signal, deadline }, () => clearTimeout(answerTimer));
   } catch (error) {
     if (controller.signal.aborted) state.reason = errorText(controller.signal.reason);
+    else if (Date.now() >= deadline) state.reason = tooSlow;
     else if (error instanceof HttpStatusError && error.status === 404) {
       state.reason = `release ${serverReleaseTag(version)} has no binary for this platform yet`;
     } else state.reason = errorText(error);

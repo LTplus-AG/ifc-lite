@@ -174,7 +174,7 @@ async function replaceFallback(version: string, fallback: string, onProgress?: P
   const platformInfo = getPlatformInfo();
   const assetUrl = exactAssetUrl(version, platformInfo);
   let responded = false;
-  const outcome = await retryExactRelease(CACHE_DIR, version, async (signal, onResponse) => {
+  const outcome = await retryExactRelease(CACHE_DIR, version, async ({ signal, deadline }, onResponse) => {
     const stagingDir = createStagingDir(CACHE_DIR);
     try {
       const archivePath = join(stagingDir, platformInfo.archiveName);
@@ -184,7 +184,7 @@ async function replaceFallback(version: string, fallback: string, onProgress?: P
         console.log(`Release ${serverReleaseTag(version)} is available now, replacing the older server...`);
       });
       await installArchive({
-        stagingDir, archivePath, assetUrl, platformInfo, signal, binaryPath: getBinaryPath(platformInfo),
+        stagingDir, archivePath, assetUrl, platformInfo, signal, deadline, binaryPath: getBinaryPath(platformInfo),
         versionFile: VERSION_FILE, sidecar: versionSidecar(version),
       });
     } finally {

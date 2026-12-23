@@ -222,19 +222,17 @@ describe.skipIf(process.platform === 'win32')('starting with an older fallback s
   });
 
   it('archive never comes: attempts thin out to one a day', async () => {
-    let attempts = 0;
-    // One start every ten minutes for ten days.
-    const minutes: number[] = [];
-    for (let minute = 0; minute < 10 * 24 * 60; minute += 10) {
+    const waits = [10, 20, 40, 80, 160, 320, 640, 1280, 1440, 1440, 1440].map((minutes) => minutes * MINUTE);
+    await binary.ensureBinary();
+    for (const [i, wait] of waits.entries()) {
+      expect(exactRequests()).toBe(i + 1);
+      advance(wait - 1);
       await binary.ensureBinary();
-      if (exactRequests() > attempts) minutes.push(minute);
-      attempts = exactRequests();
-      advance(10 * MINUTE);
+      expect(exactRequests()).toBe(i + 1);
+      advance(1);
+      await binary.ensureBinary();
     }
-    expect(minutes.slice(0, 9)).toEqual([0, 10, 30, 70, 150, 310, 630, 1270, 2550]);
-    const gaps = minutes.slice(9).map((minute, i) => minute - minutes[8 + i]);
-    expect(gaps.length).toBeGreaterThan(5);
-    expect(new Set(gaps)).toEqual(new Set([24 * 60]));
+    expect(exactRequests()).toBe(waits.length + 1);
     expect(runningVersion(binary.getBinaryPath())).toBe(OLDER);
     // Every start in between still names the reason.
     expect(warnings.at(-1)).toMatch(/has no binary for this platform yet/);
@@ -295,6 +293,17 @@ describe.skipIf(process.platform === 'win32')('starting with an older fallback s
     expect(runningVersion(await ensured)).toBe(OLDER);
     expect(warnings.join('\n')).toMatch(/took longer than 60 seconds/);
     await closed;
+  });
+
+  it('unpacking counts towards the 60 seconds, even while it blocks the timers', async () => {
+    publish(VERSION);
+    const checksum = `${assetPath(VERSION)}.sha256`;
+    const serve = routes.get(checksum)!;
+    // The clock passes the deadline, but no timer gets to fire.
+    routes.set(checksum, (req, res) => { advance(MINUTE); serve(req, res); });
+    expect(await start()).toBe(OLDER);
+    expect(warnings.join('\n')).toMatch(/took longer than 60 seconds/);
+    expect(versionFile()).toBe(`${VERSION}\nfallback ${OLDER}\n`);
   });
 
   it('a first install has no such limit', async () => {

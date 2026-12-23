@@ -1,0 +1,121 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Blocks of the file: which of them can hold an id, and the records of those in memory. */
+
+import { EntityBlockIndex, type EntityBlockSpan } from './entity-block-index.js';
+import { scanStepRecordsBytes } from './step-record-decode.js';
+
+/** Overlapping blocks to look at for one id. */
+const MAX_PROBES = 256;
+
+/**
+ * The records of a block, which begins at one or behind one, and whose ids ascend. A string or a comment can hold
+ * text that looks like a record, so the block is read from its start, as the scanner reads the file, but only as far
+ * as the records that are asked for.
+ */
+export class BlockRecords {
+  private readonly ids: number[] = [];
+  /** Start and end of each record in `ids`. */
+  private readonly spans: number[] = [];
+  /** The block is read up to here, the end of a record. */
+  private read = 0;
+
+  constructor(private readonly block: Uint8Array) {}
+
+  get(id: number): Uint8Array | undefined {
+    if (this.read < this.block.length && !(this.ids.at(-1)! >= id)) this.readTo(id);
+    let lo = 0, hi = this.ids.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.ids[mid]! < id) lo = mid + 1;
+      else hi = mid;
+    }
+    return this.ids[lo] === id ? this.block.subarray(this.spans[2 * lo], this.spans[2 * lo + 1]) : undefined;
+  }
+
+  private readTo(id: number): void {
+    const from = this.read;
+    this.read = this.block.length;
+    scanStepRecordsBytes(from ? this.block.subarray(from) : this.block, {
+      initialInData: true,
+      onSpan: (found, start, end) => {
+        if (found >= 2 ** 32) return false;
+        this.ids.push(found);
+        this.spans.push(from + start, from + end);
+        if (found < id) return false;
+        this.read = from + end;
+        return true;
+      },
+    });
+  }
+}
+
+/** Every block that can hold an id, in file order. `undefined` when there are too many to look at. */
+export type FindBlocks = (id: number) => EntityBlockSpan[] | undefined;
+
+export function findBlocks(...indexes: readonly EntityBlockIndex[]): FindBlocks {
+  return id => {
+    const probes = { remaining: MAX_PROBES };
+    try {
+      return indexes.flatMap(index => index.findSpansForId(id, probes)).sort((a, b) => a.start - b.start);
+    } catch (error) {
+      if (error instanceof RangeError) return undefined;
+      throw error;
+    }
+  };
+}
+
+/** A sorted index of all blocks so far while the scan still adds some. Parts of similar size are joined, so there are few. */
+export class GrowingBlockIndex {
+  private readonly parts: EntityBlockIndex[] = [];
+  private count = 0;
+
+  /** `index` is not sorted yet: its new blocks stand at its end. */
+  update(index: EntityBlockIndex): FindBlocks {
+    if (index.blockCount > this.count) {
+      const { minIds, maxIds, startLo, startHi, byteLens } = index.serialize();
+      const added = new EntityBlockIndex(64);
+      added.appendBatch(minIds.subarray(this.count), maxIds.subarray(this.count), startLo.subarray(this.count), startHi.subarray(this.count), byteLens.subarray(this.count));
+      this.count = index.blockCount;
+      for (let last = this.parts.at(-1); last && last.blockCount <= 2 * added.blockCount; last = this.parts.at(-1)) {
+        const all = last.serialize();
+        added.appendBatch(all.minIds, all.maxIds, all.startLo, all.startHi, all.byteLens);
+        this.parts.pop();
+      }
+      added.finalize();
+      this.parts.push(added);
+    }
+    return findBlocks(...this.parts);
+  }
+}
+
+/** A part of the file in memory, from `start` on, and the records of those of its blocks that were looked at. */
+export class Part {
+  private readonly blocks = new Map<number, BlockRecords>();
+
+  /** `before` ends where `bytes` begin. */
+  constructor(private readonly bytes: Uint8Array, private readonly start: number, private readonly before?: Part) {}
+
+  /** The bytes of the file from `from` to `to`, or `undefined` when the part does not hold them all. */
+  slice(from: number, to: number): Uint8Array | undefined {
+    if (to > this.start + this.bytes.length) return undefined;
+    if (from >= this.start) return this.bytes.subarray(from - this.start, to - this.start);
+    const head = this.before?.slice(from, Math.min(to, this.start));
+    if (!head || to <= this.start) return head;
+    const joined = new Uint8Array(to - from);
+    joined.set(head);
+    joined.set(this.bytes.subarray(0, to - this.start), head.length);
+    return joined;
+  }
+
+  /** The records from `from` to `to`. A record begins at `from`: what stands there is never the inside of a string. */
+  records(from: number, to: number): BlockRecords | undefined {
+    let records = this.blocks.get(from);
+    if (records) return records;
+    const block = this.slice(from, to);
+    if (block) this.blocks.set(from, records = new BlockRecords(block));
+    return records;
+  }
+}

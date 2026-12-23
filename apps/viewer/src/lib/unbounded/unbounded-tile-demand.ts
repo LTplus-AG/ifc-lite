@@ -10,9 +10,6 @@ import {
 } from './unbounded-demand-scheduler.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 
-/** Places in the working set for tiles without a known position. Loading one tells where it is. */
-const MAX_UNPLACED_TARGETS = 24;
-
 type Point = readonly [number, number, number];
 interface ProductBounds { min: Point; max: Point }
 interface ProbeJob {
@@ -72,6 +69,9 @@ export class TileDemand {
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
   private readonly permanentFailed = new Set<number>();
+  /** The second halves of tiles that were too large, under ids of their own, and the products of both halves. */
+  private readonly halves: UnboundedTileMeta[] = [];
+  private readonly split = new Map<number, Uint32Array>();
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -113,14 +113,12 @@ export class TileDemand {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
-    const unplaced = this.tiles.filter(tile => tile.unplaced && !this.permanentFailed.has(tile.tileId)).slice(0, MAX_UNPLACED_TARGETS);
-    const placed = selectDemandTiles({
-      tiles: unplaced.length ? this.tiles.filter(tile => !tile.unplaced) : this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
-      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES - unplaced.length,
+    return selectDemandTiles({
+      tiles: this.halves.length ? [...this.tiles, ...this.halves] : this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
       hasTile: id => this.permanentFailed.has(id),
       isInFlight: () => false,
     });
-    return [...placed, ...unplaced];
   }
 
   /** Keep a requested probe tile first under the same read and residency budgets. */
@@ -180,6 +178,19 @@ export class TileDemand {
     this.targets = this.buildTargets();
   }
 
+  /** Objects that share a tile by their position can need more mesh than a tile may have. Show them in two tiles then. */
+  private splitTile(tile: UnboundedTileMeta, productIds: Uint32Array): boolean {
+    const half = productIds.length >>> 1;
+    if (!half) return false;
+    const other = { ...tile, tileId: this.tiles.length + this.halves.length + 1, sampleProductId: productIds[half]!, suppressHlod: true };
+    this.halves.push(other);
+    this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
+    this.attempted.delete(tile.tileId);
+    if (this.last) this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
+    this.targets = this.buildTargets();
+    return true;
+  }
+
   private refreshTargets(): void {
     this.targets = this.buildTargets();
     this.attempted.clear();
@@ -224,23 +235,28 @@ export class TileDemand {
   private async load(tile: UnboundedTileMeta): Promise<void> {
     const { cache, meshers, layer, signal, onUpload, onWarning } = this.options;
     const id = tile.tileId;
-    const cached = await cache.readCachedTile(id);
+    const part = this.split.get(id), cached = part ? null : await cache.readCachedTile(id);
     if (!this.wanted(id)) return;
     let payload = cached && decodeTilePayload(cached);
     let save: ArrayBuffer | undefined;
     if (!payload || payload.tileId !== id) {
-      const productIds = await cache.readTileProducts(id);
+      const productIds = part ?? await cache.readTileProducts(id);
       if (!this.wanted(id)) return;
-      if (!productIds.length || productIds.length !== tile.productCount) {
+      if (!part && (!productIds.length || productIds.length !== tile.productCount)) {
         throw new Error('Invalid IFC tile product index for tile ' + id);
       }
-      const result = await meshers.mesh({
-        tileId: id, productIds, originYup: center(tile.min, tile.max),
-      }, signal);
+      let result: EncodedTile;
+      try {
+        result = await meshers.mesh({ tileId: id, productIds, originYup: center(tile.min, tile.max) }, signal);
+      } catch (error) {
+        if (!signal.aborted && isPermanentTileBudgetError(error) && this.splitTile(tile, productIds)) return;
+        throw error;
+      }
       if (!this.wanted(id)) return;
       payload = decodeTilePayload(result.buffer);
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
-      if (completeTile(result)) save = result.buffer;
+      // The store knows a tile by its id and all its products.
+      if (completeTile(result)) save = part ? undefined : result.buffer;
       else {
         const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
           ' missing references, ' + result.missingProducts.length + ' missing products, ' +
@@ -253,11 +269,6 @@ export class TileDemand {
         }
         onWarning(new Error(message));
       }
-    }
-    if (tile.unplaced) {
-      tile.min = [...payload.boundsMin];
-      tile.max = [...payload.boundsMax];
-      tile.unplaced = false;
     }
     if (!this.wanted(id)) return;
     for (const existing of this.resident) {

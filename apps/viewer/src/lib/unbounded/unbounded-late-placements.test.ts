@@ -4,8 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
-import { deserializeTilesMeta, serializeTilesMeta, type UnboundedTileMeta } from './tile-codec.js';
+import { describe, it, mock } from 'node:test';
+import type { UnboundedTileMeta } from './tile-codec.js';
 
 const wasmPath = new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
 const skip = !existsSync(wasmPath) && 'Run pnpm build:wasm to exercise the scanner boundary';
@@ -45,9 +45,15 @@ describe('placements the scanner cannot follow', { skip }, () => {
     return import('./unbounded-file-scan.js');
   }
 
-  /** `batches` holds the products of each batch, `at` the middle of the tile of a product, IFC axes. */
+  /** `batches` holds the products of each batch, `at` the middle of the tile of a product, IFC axes, `lost` those without a position. */
   async function scan(file: Pick<File, 'size' | 'slice'>) {
     const { scanFile } = await load();
+    const { SpatialTileBinner } = await import('./unbounded-tile-binning.js');
+    const original = SpatialTileBinner.prototype.assignBatch;
+    const lost = new Set<number>(), spy = mock.method(SpatialTileBinner.prototype, 'assignBatch', function (this: InstanceType<typeof SpatialTileBinner>, args: Parameters<typeof SpatialTileBinner.prototype.assignBatch>[0]) {
+      args.prodIds.forEach((id, i) => { if (args.prodUnresolvedParent[i]) lost.add(id); });
+      return original.call(this, args);
+    });
     const batches: number[][] = [], tileOf = new Map<number, number>();
     const steps = scanFile(file, frame);
     let step = await steps.next();
@@ -60,6 +66,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
         tileOf.set(id, tileKeys[i]!);
       });
     }
+    spy.mock.restore();
     const { tiles } = step.value;
     const tile = (id: number): UnboundedTileMeta => tiles[tileOf.get(id)! - 1]!;
     const at = (id: number) => {
@@ -67,7 +74,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
       const [x, y, z] = [0, 1, 2].map(axis => (min[axis]! + max[axis]!) / 2);
       return [x, 0 - z!, y];
     };
-    return { batches, tiles, tile, at, result: step.value };
+    return { batches, tiles, tile, at, lost, result: step.value };
   }
 
   it('finds placements that come long after their products as Archicad writes them', async () => {
@@ -125,26 +132,13 @@ describe('placements the scanner cannot follow', { skip }, () => {
   };
   for (const [name, text] of Object.entries(broken)) {
     it(`keeps a product whose placement is ${name}`, async () => {
-      const { tile, at, result } = await scan(fileOf(wall(10, 100) + placement(100, '50.,0.,0.') + text, wall(11, 100)));
+      const { tile, at, lost, result } = await scan(fileOf(wall(10, 100) + placement(100, '50.,0.,0.') + text, wall(11, 100)));
       assert.equal(result.totalProducts, 3);
       assert.deepEqual(at(10), [50, 0, 0]);
-      assert.equal(tile(10).unplaced, undefined);
-      assert.equal(tile(500).unplaced, true);
-      assert.deepEqual([tile(500).min, tile(500).max], [result.boundsMinYup, result.boundsMaxYup]);
-      assert.deepEqual(result.boundsMaxYup, [51.5, 1.5, 1.5], 'an unknown position does not move the model box');
+      assert.deepEqual([...lost], [500]);
+      assert.equal(tile(500).productCount, 1, 'it has a tile of its own');
     });
   }
-
-  it('puts products without a position into common tiles', async () => {
-    const walls = Array.from({ length: 1500 }, (_, i) => wall(10_000 + i, 50_000 + i)).join('');
-    const { tiles, tile } = await scan(fileOf(walls, wall(10, 100) + placement(100, '50.,0.,0.')));
-    const unplaced = tiles.filter(t => t.unplaced);
-    assert.deepEqual(unplaced.map(t => t.productCount), [1024, 476]);
-    assert.ok(unplaced.every(t => t.suppressHlod), 'no box is drawn for them');
-    assert.equal(tiles.length, 3);
-    assert.equal(tile(10).unplaced, undefined);
-    assert.deepEqual(deserializeTilesMeta(serializeTilesMeta(tiles)), tiles);
-  });
 
   it('reads nothing twice in a file that needs no lookup', async () => {
     const file = fileOf(placement(100, '50.,0.,0.') + wall(10, 100), wall(11, 100));
@@ -159,7 +153,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
     const { UnboundedStreamScanner } = await import('@ifc-lite/wasm');
     const text = new TextEncoder().encode(placement(100, '50.,0.,0.'));
     for (const [limit, unresolved] of [[text.length, 0], [text.length - 1, 100]] as const) {
-      const late = new LatePlacements(async (from, to) => text.subarray(from, to), limit), index = new EntityBlockIndex(64);
+      const late = new LatePlacements(async (from, to) => text.subarray(from, to), { read: limit, records: 2 ** 20, shared: 2 ** 20 }), index = new EntityBlockIndex(64);
       const scanner = new UnboundedStreamScanner(true);
       const out = scanner.pushChunk(new TextEncoder().encode(wall(10, 100)), 0, 0);
       scanner.free();
@@ -207,8 +201,8 @@ describe('placements the scanner cannot follow', { skip }, () => {
         add(length, wanted, false);
         add(length, wanted, false, 900);
       }
-      const { at, tile } = await scan(fileOf(walls.join(''), blocks.join('')));
-      const placeOf = (wallId: number) => tile(wallId).unplaced ? 'unknown' : at(wallId).join();
+      const { at, lost } = await scan(fileOf(walls.join(''), blocks.join('')));
+      const placeOf = (wallId: number) => lost.has(wallId) ? 'unknown' : at(wallId).join();
       assert.deepEqual(known.map(placeOf), known.map(() => '500,600,7'));
       assert.deepEqual(unknown.map(placeOf), unknown.map(() => 'unknown'), 'a record that only the text holds is missing');
     });
@@ -234,9 +228,9 @@ describe('placements the scanner cannot follow', { skip }, () => {
     // Both go on in a later window. Wall 110 misses a record there, of any id that the lookup could use for lines of its own.
     for (let missing = 1; missing < 12; missing++) {
       for (const broken of [placement(400, '2.,2.,2.', `#${missing}`), `#400=IFCLOCALPLACEMENT($,#401);\n#401=IFCAXIS2PLACEMENT3D(#${missing},$,$);\n`]) {
-        const { at, tile } = await scan(fileOf(near, placement(300, '1.,1.,1.') + broken));
+        const { at, lost } = await scan(fileOf(near, placement(300, '1.,1.,1.') + broken));
         assert.deepEqual(at(100), [41, 51, 61]);
-        assert.equal(tile(110).unplaced, true, `#${missing} is missing`);
+        assert.deepEqual([...lost], [110], `#${missing} is missing`);
       }
     }
   });
@@ -248,6 +242,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
     const blocks = (a: string, b: string) => `#150=IFCLABEL('a');\n${a}#151=IFCLABEL('b');\n${b}#152=IFCLABEL('c');\n`;
     // So many points that the scanner drops those from before.
     const many = Array.from({ length: 80_000 }, (_, i) => `#${2_000_000 + i}=IFCCARTESIANPOINT((1.,2.,3.));\n`).join('');
+    const axes = Array.from({ length: 20_000 }, (_, i) => `#${3_000_000 + i}=IFCAXIS2PLACEMENT3D(#1,$,$);\n`).join('');
     const files: Record<string, (a: string, b: string) => File> = {
       'read again for one window': (a, b) => fileOf(blocks(a, b), many, axis + wall(10, 200)),
       'read at the end': (a, b) => fileOf(wall(10, 200), axis, blocks(a, b)),
@@ -256,9 +251,70 @@ describe('placements the scanner cannot follow', { skip }, () => {
     for (const [name, file] of Object.entries(files)) {
       it(`takes the first in the file, ${name}`, async () => {
         for (const b of [last, other]) assert.deepEqual((await scan(file(first, b))).at(10), [500, 600, 7]);
-        assert.equal((await scan(file(other, last))).tile(10).unplaced, true, 'the first is no point');
+        assert.deepEqual([...(await scan(file(other, last))).lost], [10], 'the first is no point');
       });
     }
+
+    // Records that a later one follows, so that their block is closed.
+    const low = (text: string) => `#150=IFCLABEL('a');\n${text}#151=IFCLABEL('b');\n`;
+    const empty = (n: number) => Array.from({ length: n }, () => '');
+    const spread: Record<string, (a: string, b: string) => string[]> = {
+      'in an earlier window than the axis, the second next to it': (a, b) => [wall(10, 200) + low(a), axis + b],
+      'in an earlier window than the axis, the second behind it in the open block': (a, b) => [wall(10, 200) + low(a), axis, wall(11, 200) + '#152=IFCLABEL(\'c\');\n' + b],
+      // The scanner has dropped the axis when it comes to the wall, and says that the wall misses #200.
+      'long before the axis, the second in the window of the wall': (a, b) => [low(a) + many, axis + axes, b + wall(10, 200)],
+      'long before the axis and behind an earlier lookup': (a, b) => [placement(300, '1.,1.,1.') + axes, wall(12, 300), ...empty(4), low(a) + many, axis + axes, b + wall(10, 200)],
+      'in a block that is read for another record of the axis': (a, b) => [wall(10, 200), low(a), '#150=IFCLABEL(\'d\');\n' + axis + b + '#152=IFCLABEL(\'e\');\n'],
+    };
+    for (const [name, windows] of Object.entries(spread)) {
+      it(`takes the first in the file, ${name}`, async () => {
+        for (const b of [last, other]) {
+          const { at, lost } = await scan(fileOf(...windows(first, b)));
+          assert.deepEqual([at(10), [...lost]], [[500, 600, 7], []]);
+        }
+        assert.ok((await scan(fileOf(...windows(other, last)))).lost.has(10), 'the first is no point');
+      });
+    }
+
+    it('takes none behind a block that is too long to read', async () => {
+      const long = `#150=IFCLABEL('a');\n#209=IFCLABEL('${'x'.repeat(2 * 1024 * 1024)}');\n#151=IFCLABEL('b');\n`;
+      assert.deepEqual([...(await scan(fileOf(wall(10, 200) + long, axis + last))).lost], [10]);
+    });
+  });
+
+  it('limits the memory for one lookup, whatever blanks the records hold', async () => {
+    const { LatePlacements } = await import('./unbounded-late-placements.js');
+    const n = 40, blanks = ' '.repeat(10_000), some = Array.from({ length: n }, (_, i) => i);
+    const text = some.map(i => placement(100 + 3 * i, `${i}.,0.,0.`).replaceAll('=', '=' + blanks)).join('');
+    const { EntityBlockIndex } = await import('./entity-block-index.js');
+    const { UnboundedStreamScanner } = await import('@ifc-lite/wasm');
+    await load();
+    const run = async (records: number) => {
+      const source = new TextEncoder().encode(some.map(i => wall(10_000 + i, 100 + 3 * i)).join('')), bytes = new TextEncoder().encode(text);
+      const scanner = new UnboundedStreamScanner(true), index = new EntityBlockIndex(64);
+      const out = scanner.pushChunk(source, 0, 0), found = scanner.pushChunk(bytes, source.length, 0), closed = scanner.finish();
+      scanner.free();
+      const whole = new Uint8Array(source.length + bytes.length);
+      whole.set(source);
+      whole.set(bytes, source.length);
+      const late = new LatePlacements(async (from, to) => whole.subarray(from, to), { read: 2 ** 30, records, shared: 2 ** 20 });
+      const none = new Uint32Array(), sizes: number[] = [], push = UnboundedStreamScanner.prototype.pushChunk;
+      await late.take({ ...out, blockMinIds: none, blockMaxIds: none, blockStartLo: none, blockStartHi: none, blockLens: none }, source, 0, index);
+      for (const { blockMinIds, blockMaxIds, blockStartLo, blockStartHi, blockLens } of [found, closed]) index.appendBatch(blockMinIds, blockMaxIds, blockStartLo, blockStartHi, blockLens);
+      index.finalize();
+      const spy = mock.method(UnboundedStreamScanner.prototype, 'pushChunk', function (this: InstanceType<typeof UnboundedStreamScanner>, input: Uint8Array, lo: number, hi: number) {
+        sizes.push(input.length);
+        return push.call(this, input, lo, hi);
+      });
+      let lost = 0, products = 0;
+      for await (const batch of late.rest(index)) { products += batch.prodIds.length; lost += batch.prodUnresolvedParent.filter(Boolean).length; }
+      spy.mock.restore();
+      return { lost, products, copied: Math.max(0, ...sizes) };
+    };
+    assert.deepEqual((({ lost, products }) => [lost, products])(await run(2 * text.length)), [0, n]);
+    const { lost, products, copied } = await run(500_000);
+    assert.equal(products, n);
+    assert.ok(lost > 0 && copied < 520_000, `${lost} lost, ${copied} bytes copied`);
   });
 
   it('draws the object where its tile stands, not where the text says', async () => {
@@ -356,7 +412,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
   });
 
   it('finds the same records whatever the order they are asked for in', async () => {
-    const { BlockRecords } = await import('./unbounded-late-placements.js');
+    const { BlockRecords } = await import('./late-placement-blocks.js');
     const { scanStepRecordsBytes } = await import('./step-record-decode.js');
     let seed = 7, found = 0;
     const next = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };

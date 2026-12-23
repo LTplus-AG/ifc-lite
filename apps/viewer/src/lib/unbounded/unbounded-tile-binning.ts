@@ -14,8 +14,6 @@
  * demand scoring always detects nearby overflow geometry, while setting
  * `suppressHlod: true` so distant HLOD box synthesis skips painting redundant
  * solid cubes over meshed sibling geometry.
- *
- * Products without a known position share tiles in file order, marked `unplaced`.
  */
 
 import type { UnboundedTileMeta } from './tile-codec.js';
@@ -24,7 +22,7 @@ const MAX_ACTIVE_CELLS = 40_000;
 const PRODUCT_HALF_EXTENT_M = 1.5;
 
 export class SpatialTileBinner {
-  private readonly all: UnboundedTileMeta[] = [];
+  readonly tiles: UnboundedTileMeta[] = [];
   private activeCellToTile = new Map<string, UnboundedTileMeta | null>();
   private tileCellMetres: number;
   private readonly maxProductsPerTile: number;
@@ -46,18 +44,6 @@ export class SpatialTileBinner {
   }
 
   get totalProducts(): number { return this.totalProductsCount; }
-
-  get tileCount(): number { return this.all.length; }
-
-  /** The tiles so far. One without a position can be anywhere in the model as far as it is known. */
-  get tiles(): UnboundedTileMeta[] {
-    for (const tile of this.all) {
-      if (!tile.unplaced) continue;
-      tile.min = this.getBoundsMinYup();
-      tile.max = this.getBoundsMaxYup();
-    }
-    return this.all;
-  }
 
   getBoundsMinYup(): [number, number, number] {
     return Number.isFinite(this.gMinX) ? [this.gMinX, this.gMinY, this.gMinZ] : [-50, -50, -50];
@@ -112,7 +98,7 @@ export class SpatialTileBinner {
       const yz = Number.isFinite(wy) ? -wy : 0;
       const unres = prodUnresolvedParent[i]! >>> 0;
       let cellKey = unres !== 0
-        ? 'unplaced'
+        ? `u:${unres}`
         : `${Math.floor(yx / this.tileCellMetres)},${Math.floor(yy / this.tileCellMetres)},${Math.floor(yz / this.tileCellMetres)}`;
 
       const prevTile = this.activeCellToTile.get(cellKey);
@@ -127,22 +113,18 @@ export class SpatialTileBinner {
         const hasPriorTileInCell = this.activeCellToTile.has(cellKey);
         const suppressHlod = this.suppressPostCapHlod || hasPriorTileInCell;
         tile = {
-          tileId: this.all.length + 1,
+          tileId: this.tiles.length + 1,
           min: [yx - PRODUCT_HALF_EXTENT_M, yy - PRODUCT_HALF_EXTENT_M, yz - PRODUCT_HALF_EXTENT_M],
           max: [yx + PRODUCT_HALF_EXTENT_M, yy + PRODUCT_HALF_EXTENT_M, yz + PRODUCT_HALF_EXTENT_M],
           productCount: 0,
           rgba8,
           sampleProductId: pid,
-          ...(suppressHlod || unres !== 0 ? { suppressHlod: true } : {}),
-          ...(unres !== 0 ? { unplaced: true } : {}),
+          ...(suppressHlod ? { suppressHlod: true } : {}),
         };
-        this.all.push(tile);
+        this.tiles.push(tile);
         this.activeCellToTile.set(cellKey, tile);
       }
       tile.productCount++;
-      tileKeys[i] = tile.tileId;
-      tileProductIds[i] = pid;
-      if (unres !== 0) continue;
       if (yx - PRODUCT_HALF_EXTENT_M < tile.min[0]) tile.min[0] = yx - PRODUCT_HALF_EXTENT_M;
       if (yy - PRODUCT_HALF_EXTENT_M < tile.min[1]) tile.min[1] = yy - PRODUCT_HALF_EXTENT_M;
       if (yz - PRODUCT_HALF_EXTENT_M < tile.min[2]) tile.min[2] = yz - PRODUCT_HALF_EXTENT_M;
@@ -155,6 +137,8 @@ export class SpatialTileBinner {
       if (yx + PRODUCT_HALF_EXTENT_M > this.gMaxX) this.gMaxX = yx + PRODUCT_HALF_EXTENT_M;
       if (yy + PRODUCT_HALF_EXTENT_M > this.gMaxY) this.gMaxY = yy + PRODUCT_HALF_EXTENT_M;
       if (yz + PRODUCT_HALF_EXTENT_M > this.gMaxZ) this.gMaxZ = yz + PRODUCT_HALF_EXTENT_M;
+      tileKeys[i] = tile.tileId;
+      tileProductIds[i] = pid;
     }
 
     this.totalProductsCount += prodN;
@@ -174,7 +158,7 @@ export class SpatialTileBinner {
       this.tileCellMetres = Math.min(512, this.tileCellMetres * 2);
       const next = new Map<string, UnboundedTileMeta | null>();
       for (const key of current.keys()) {
-        if (key === 'unplaced') {
+        if (key.startsWith('u:')) {
           next.set(key, null);
         } else {
           const [gxStr, gyStr, gzStr] = key.split(',');

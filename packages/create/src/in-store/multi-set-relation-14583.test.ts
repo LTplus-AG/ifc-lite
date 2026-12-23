@@ -18,6 +18,7 @@ import { configureAuthoredQuantityReader } from './configure-authored-quantities
 import { copyBatchInStore } from './copy-batch.js';
 import { mirrorElementsInStore } from './element-mirror.js';
 import { splitElementInStore } from './element-split.js';
+import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { addOrdinaryElementInStore } from './ordinary-element.js';
 import { refId } from './host-geometry-frame.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
@@ -144,6 +145,19 @@ describe.each(['typed', 'bare'] as const)('#14583 one relation naming several se
     await expectSaved(s, [[wall, EDITS['an edited property'].expected], [neighbour, BASE]]);
     undoRecordedMutationOperations(s.view, 2, () => { throw new Error('Each step must undo as one'); });
     expect(data(s.save())).toBe(before);
+  });
+
+  it.each(['a deleted set', 'a detached set', 'an edited quantity'])('%s: carrying the sets over again adds nothing (#14648)', async name => {
+    const s = await open(files[spelling]), { edit, expected } = EDITS[name];
+    edit(s.view, wall);
+    const added = OPERATIONS.copy(s), created = () => s.view.getNewEntities().map(entity => entity.expressId);
+    const before = created(), saved = await expectSaved(s, [[wall, expected], [added, expected], [neighbour, BASE]]);
+    for (const editor of [new StoreEditor(s.store, s.view), new StoreEditor(s.store, s.view)]) {
+      expect(cloneElementMetadata(s.store, s.view, editor, wall, [added]).relationshipsTouched).toBe(0);
+    }
+    expect(created()).toEqual(before);
+    const again = await expectSaved(s, [[wall, expected], [added, expected], [neighbour, BASE]]);
+    expect(again.match(/IFCRELDEFINESBYPROPERTIES/g)).toEqual(saved.match(/IFCRELDEFINESBYPROPERTIES/g));
   });
 
   it('a deleted copy leaves the source and the neighbour whole', async () => {

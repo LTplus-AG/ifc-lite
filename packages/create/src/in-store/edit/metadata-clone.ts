@@ -42,7 +42,7 @@ import { propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/pars
 import { type IfcAttributeValue, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { readAttributes } from './placement-core.js';
 import { asRef, refList } from '../style-entity-reader.js';
-import { sourceAssociationCandidates } from '../source-relationships.js';
+import { sessionAssociationCandidates, sourceAssociationCandidates } from '../source-relationships.js';
 import { cloneEffectiveMetadata } from './metadata-clone-effective.js';
 import { settleOwnWhole } from './metadata-clone-whole.js';
 import { deletedDefinitions } from '../deleted-definitions.js';
@@ -130,6 +130,23 @@ export function cloneElementMetadata(
         // and share only distinct imported sets. The source itself is untouched.
         && !namesFor(target, quantity).has(name)));
 
+  // The sets a target already has through a relation of this session. The view
+  // derives a new piece's quantities from its geometry, so `namesFor` does not
+  // show a quantity set the piece got from an earlier call (#14648).
+  const heldSets = new Map<number, Set<number>>();
+  const heldBy = (target: number): Set<number> => {
+    let held = heldSets.get(target);
+    if (!held) {
+      heldSets.set(target, held = new Set());
+      for (const { expressId } of sessionAssociationCandidates(dataStore, view, target, ['IFCRELDEFINESBYPROPERTIES'])) {
+        const attributes = readAttributes(dataStore, view, editor, expressId);
+        if (!attributes || !refList(attributes[4]).includes(target)) continue;
+        for (const setId of propertyDefinitionRefsOfValue(attributes[5], asRef)) held.add(setId);
+      }
+    }
+    return held;
+  };
+
   let touched = 0;
   // Targets whose one IfcRelAggregates is settled: a source listed in two gives them only the first.
   const settled = new Set<number>();
@@ -156,7 +173,7 @@ export function cloneElementMetadata(
           if (own === 'moved') moved = true;
           if (own !== 'none') continue;
         }
-        const shared = definitions.filter(definition => mayShare(definition, target, definitions.length === 1));
+        const shared = definitions.filter(definition => mayShare(definition, target, definitions.length === 1) && !heldBy(target).has(definition.id));
         if (shared.length === definitions.length) joining.push(target);
         else if (shared.length > 0) {
           const setIds = shared.map(({ id }) => id), key = setIds.join();
@@ -164,7 +181,10 @@ export function cloneElementMetadata(
           if (group) group.targets.push(target);
           else partial.set(key, { targets: [target], setIds });
         }
-        for (const { name, quantity } of shared) if (name !== null) namesFor(target, quantity).add(name);
+        for (const { id, name, quantity } of shared) {
+          heldBy(target).add(id);
+          if (name !== null) namesFor(target, quantity).add(name);
+        }
       }
       if (joining.length > 0) editor.setPositionalAttribute(relId, index, appendTargetsToList(attrs[index], joining));
       // Joining the relation would hand these targets the sets they must not get.

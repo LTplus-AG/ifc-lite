@@ -131,11 +131,19 @@ fn equal_weights_at_the_end_of_the_f64_range_change_nothing() {
     }
 }
 
-/// The scale is a power of two, so it changes no bit of an ordinary curve.
+/// A weight far lighter than the others still holds the curve's end: scaled
+/// down to 0, it put that end at the origin.
 #[test]
-fn weights_are_scaled_by_a_power_of_two() {
-    assert_eq!(super::scaled_to_one(vec![1.0, 0.707, 3.0]), [0.25, 0.707 / 4.0, 0.75]);
-    assert_eq!(super::scaled_to_one(vec![0.5, f64::MIN_POSITIVE]), [0.5, f64::MIN_POSITIVE]);
+fn a_light_weight_beside_a_huge_one_keeps_its_end() {
+    for weights in ["(1.E308,1.,1.E-20)", "(1.E308,1.,1.E-10)", "(1.7976931348623157E308,1.,5.E-324)"] {
+        let points = sample_knot_curve(&format!(
+            "#1=IFCCARTESIANPOINT((1.,1.,0.));\n#2=IFCCARTESIANPOINT((2.,2.,0.));\n#3=IFCCARTESIANPOINT((3.1,1.3,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.,{weights});\n"
+        ));
+        let end = points.last().expect("the curve has points");
+        assert!((end - Point3::new(3.1, 1.3, 0.0)).norm() < 1e-12, "{weights}: {points:?}");
+        assert!(points.iter().all(|p| p.x > 1.0 - 1e-9 && p.y > 1.0 - 1e-9), "{weights}: {points:?}");
+    }
 }
 
 /// #4901 review: a `ControlPointsList` naming ONE MILLION points must be

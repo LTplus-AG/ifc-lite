@@ -609,6 +609,22 @@ fn issue_14115_a_bspline_whose_weight_sum_overflows_reads_as_written() {
     huge.assert_volume(0.75, 1e-6, "a rectangle whose lower side is the curve");
 }
 
+/// Close to its start the heavy last control point has a tiny basis value, for
+/// which it was left out: a sample at 1/16 lay on y = 0, and the outline
+/// crossed the notch in its way back.
+#[test]
+fn issue_14115_a_heavy_last_control_point_does_not_cross_the_outline() {
+    let mut points: Vec<String> = (0..9).map(|i| format!("({:?},0.)", f64::from(i) / 9.0)).collect();
+    points.push("(1.,1.)".into());
+    let points: Vec<&str> = points.iter().map(String::as_str).collect();
+    let heavy = closed_by_polyline(
+        9, &points, "(10,10),(0.,1.)", Some("(1.,1.,1.,1.,1.,1.,1.,1.,1.,1.E10)"),
+        "(1.,1.),(1.,-1.),(0.09,-1.),(0.09,0.005),(0.055,0.005),(0.055,-1.),(0.,-1.),(0.,0.)",
+    );
+    // By fine sampling of the exact curve.
+    heavy.assert_volume(1.4297, 0.001, "the outline as written");
+}
+
 /// Between knots that are neighbours in f64 there is no parameter to sample.
 #[test]
 fn issue_14115_a_bend_between_neighbouring_floats_is_kept() {
@@ -621,6 +637,14 @@ fn issue_14115_a_bend_between_neighbouring_floats_is_kept() {
         let line = closed_by_polyline(2, &["(0.,0.)", "(1.,0.)", "(2.,0.)"], ends, None, back);
         line.assert_volume(4.0, 1e-6, ends);
     }
+    // A closed curve over such a span: no sample leaves its start.
+    let data = format!(
+        "{HOST}#30=IFCCARTESIANPOINT((0.,0.));\n#31=IFCCARTESIANPOINT((1.,0.));\n#32=IFCCARTESIANPOINT((0.,1.));\n\
+#36=IFCBSPLINECURVEWITHKNOTS(3,(#30,#31,#32,#30),.UNSPECIFIED.,.T.,.F.,(4,4),(1.,1.0000000000000002),.UNSPECIFIED.);\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n#39=IFCCOMPOSITECURVE((#37),.F.);\n\
+#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
+    );
+    mesh_item(&data, 41).assert_volume(0.15, 0.001, "a loop");
     // A corner whose double knot was rounded into two: two parabolas, each
     // 2/3 below y = 0, under a rectangle 4 wide and 2 high.
     let split = closed_by_polyline(

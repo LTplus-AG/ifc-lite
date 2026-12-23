@@ -29,7 +29,7 @@ export function FloatingPanelHost() {
   const setFloatingPanelRect = useViewerStore((s) => s.setFloatingPanelRect);
   const snapFloatingPanel = useViewerStore((s) => s.snapFloatingPanel);
   const bringFloatingPanelToFront = useViewerStore((s) => s.bringFloatingPanelToFront);
-  const { closePanel, dockPanel } = usePanelControls();
+  const { closePanel, dockPanel, popOutPanel } = usePanelControls();
 
   // The region edge-snapped panels dock into: the 3D viewport, in window
   // coordinates. Tracked only while a panel is actually snapped so free-float /
@@ -110,6 +110,7 @@ export function FloatingPanelHost() {
             onSnap={(snap) => snapFloatingPanel(panel.id, snap)}
             onFocus={() => bringFloatingPanelToFront(panel.id)}
             onDock={() => dockPanel(panel.id)}
+            onPopOut={() => popOutPanel(panel.id)}
             onClose={() => closePanel(panel.id)}
           >
             {renderPanelBody(panel.id, () => closePanel(panel.id))}

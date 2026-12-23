@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { buildGeometrySectionV13, FORMAT_VERSION, openGeometryChunksV13 } from '@ifc-lite/cache';
+import { yieldToTask } from '@ifc-lite/data';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import type { StoredReadOptions } from './opfs-analysis-backing.js';
 import { OPFS_SNAPSHOT_FORMAT_VERSION, packFramedSection, PayloadPacker, unpackFramedSection } from './opfs-format.js';
 
 const CPU_MESH_MAGIC = 0x4d434649; // IFCM
@@ -19,8 +21,12 @@ export async function encodeOpfsCpuGeometry(meshes: readonly MeshData[], coordin
   return packFramedSection(CPU_MESH_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, { geometryVersion: FORMAT_VERSION }, packer);
 }
 
+/** How long decoding may hold the main thread before the page, and a cancel, get a turn. */
+const DECODE_SLICE_MS = 40;
+
 /** The worker verifies the payload checksum before transferring the buffer. */
-export async function decodeOpfsCpuGeometry(buffer: ArrayBuffer, meshCount: number): Promise<MeshData[]> {
+export async function decodeOpfsCpuGeometry(buffer: ArrayBuffer, meshCount: number, { signal, onProgress }: StoredReadOptions = {}): Promise<MeshData[]> {
+  signal?.throwIfAborted();
   const decoded = unpackFramedSection<{ payloadBytes: number; geometryVersion: number }>(
     buffer, CPU_MESH_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, false,
   );
@@ -28,8 +34,15 @@ export async function decodeOpfsCpuGeometry(buffer: ArrayBuffer, meshCount: numb
   const section = openGeometryChunksV13(buffer, decoded.payloadStart, FORMAT_VERSION, { sharedArena: true });
   if (section.meshCount !== meshCount) throw new Error('Incomplete OPFS CPU geometry section');
   const meshes: MeshData[] = [];
+  let sliceStart = performance.now();
   for (let i = 0; i < section.chunks.length; i++) {
     for (const mesh of await section.readChunk(i)) meshes.push(mesh);
+    onProgress?.((i + 1) / section.chunks.length);
+    if (performance.now() - sliceStart > DECODE_SLICE_MS) {
+      await yieldToTask();
+      sliceStart = performance.now();
+    }
+    signal?.throwIfAborted();
   }
   if (meshes.length !== meshCount) throw new Error('Incomplete OPFS CPU mesh list');
   return meshes;

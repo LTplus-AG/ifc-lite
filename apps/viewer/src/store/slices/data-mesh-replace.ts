@@ -29,6 +29,7 @@
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../types.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
+import { noteStoredMeshesReplaced } from '../../services/opfs-cache/opfs-analysis-backing.js';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { correctPreAlignmentTail, type PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
 
@@ -60,8 +61,11 @@ export function replaceEntityMeshesPatch(
   replacements: ReadonlyMap<number, readonly MeshData[]>,
   preAligned?: ReadonlyMap<number, readonly PreAlignmentMeshBaseline[]>,
 ): Partial<ReplaceMeshesState> {
-  if (replacements.size === 0 || !state.models.has(modelId)) return {};
+  const target = state.models.get(modelId);
+  if (replacements.size === 0 || !target) return {};
   const ids = new Set(replacements.keys());
+  // A reopened model still has the element's former shape in its stored copy, also when it now has none at all (#14787).
+  if (target.ifcDataStore) noteStoredMeshesReplaced(target.ifcDataStore, ids);
   const pruned = pruneMeshesFromGeometry(state, ids);
   const afterPrune: ReplaceMeshesState = { ...state, ...pruned };
 

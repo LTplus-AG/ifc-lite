@@ -14,11 +14,12 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking, storedMeshesReplaced, type StoredReadOptions } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 
@@ -26,9 +27,11 @@ type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResu
 
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
+  readonly modelName: string;
   constructor(model: Pick<Model, 'name'>, cause?: unknown) {
     super(t('modelLoad.shapesUnreadable', { model: model.name }), { cause });
     this.name = 'ModelShapesUnreadableError';
+    this.modelName = model.name;
   }
 }
 
@@ -38,7 +41,7 @@ export function keepsFlatMeshesStored({ ifcDataStore: store, geometryResult }: M
 }
 
 /** The model's stored flat meshes, in its local ids; null when it keeps its meshes in memory. Throws rather than return a part of them. */
-export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | null> {
+export async function readStoredFlatMeshes(model: Model, options?: StoredReadOptions): Promise<MeshData[] | null> {
   const { ifcDataStore: store, geometryResult } = model;
   const backing = store ? getOpfsAnalysisBacking(store) : undefined;
   if (!backing) {
@@ -47,8 +50,9 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   }
   let meshes: MeshData[];
   try {
-    meshes = await backing.readMeshes();
+    meshes = await backing.readMeshes(options);
   } catch (error) {
+    if (options?.signal?.aborted) throw error;
     throw new ModelShapesUnreadableError(model, error);
   }
   const read = new Set(meshes.map((mesh) => mesh.expressId));
@@ -58,22 +62,40 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   return meshes;
 }
 
+type MergeState = Pick<ViewerState, 'toGlobalId' | 'getMutationView'> & { models: ReadonlyMap<string, Pick<Model, 'ifcDataStore'>> };
+
 /**
- * `stored` and the meshes in memory as one list in global ids. A re-mesh publishes all pieces
- * of an entity at once, so resident meshes replace that entity's stored ones as a group.
+ * What became of each stored mesh since the reopening. A re-mesh publishes all pieces of an entity
+ * at once, so resident meshes replace that entity's stored ones as a group.
  */
-export function mergeStoredFlatMeshes(
-  state: Pick<ViewerState, 'toGlobalId' | 'getMutationView'>, modelId: string,
-  stored: readonly MeshData[], resident: readonly MeshData[],
-): MeshData[] {
-  const edited = new Set(resident.map((mesh) => mesh.expressId));
+export function sortStoredFlatMeshes(
+  state: MergeState, modelId: string, stored: readonly MeshData[], resident: readonly MeshData[],
+): { current: MeshData[]; deleted: MeshData[]; replaced: MeshData[] } {
+  const inMemory = new Set(resident.map((mesh) => mesh.expressId));
+  const store = state.models.get(modelId)?.ifcDataStore;
+  const outdated = store ? storedMeshesReplaced(store) : undefined;
   const edits = state.getMutationView(modelId);
-  const merged: MeshData[] = [];
+  const sorted = { current: [] as MeshData[], deleted: [] as MeshData[], replaced: [] as MeshData[] };
   for (const mesh of stored) {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
-    if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    merged.push(mesh.expressId === globalId ? mesh : { ...mesh, expressId: globalId });
+    if (inMemory.has(globalId) || outdated?.has(globalId)) sorted.replaced.push(mesh);
+    else if (edits?.isDeleted(mesh.expressId)) sorted.deleted.push(mesh);
+    else sorted.current.push(mesh);
   }
+  return sorted;
+}
+
+/** `stored` and the meshes in memory as one list in global ids, without what was replaced or deleted since. */
+export function mergeStoredFlatMeshes(
+  state: MergeState, modelId: string, stored: readonly MeshData[], resident: readonly MeshData[],
+): MeshData[] {
+  const merged = sortStoredFlatMeshes(state, modelId, stored, resident).current.map((mesh) => {
+    const globalId = state.toGlobalId(modelId, mesh.expressId);
+    if (mesh.expressId === globalId) return mesh;
+    const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
+    shell.expressId = globalId;
+    return shell;
+  });
   for (const mesh of resident) merged.push(mesh);
   return merged;
 }
@@ -99,7 +121,8 @@ function sceneInstancesOf(state: Pick<ViewerState, 'models'>, modelId: string): 
  *
  * A lost instanced part is known for any load. A reopened model is checked against its stored copy, flat and
  * instanced shapes each on their own: an element can have both, and one kind must not stand in for the other.
- * (Its stored flat elements are checked where they are read.) An element meshed again since is whole in memory.
+ * (Its stored flat elements are checked where they are read.) An element meshed again since is whole in memory,
+ * also when that left it without a shape.
  */
 export function assertModelShapesComplete(
   state: Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId'>, model: Model,
@@ -112,9 +135,9 @@ export function assertModelShapesComplete(
   const flat = new Set(meshes.slice(0, flatCount).map(idOf)), materialized = new Set(meshes.slice(flatCount).map(idOf));
   const inScene = sceneInstancesOf(state, model.id), remeshed = new Set(geometryResult.meshes.map(idOf));
   const instanced = (id: number) => materialized.has(id) || inScene(id);
-  const edits = state.getMutationView(model.id);
+  const edits = state.getMutationView(model.id), outdated = storedMeshesReplaced(store);
   const missing = (id: number, what: string) => {
-    if (edits?.isDeleted(state.resolveGlobalIdInModel(model.id, id)?.expressId ?? id)) return;
+    if (outdated?.has(id) || edits?.isDeleted(state.resolveGlobalIdInModel(model.id, id)?.expressId ?? id)) return;
     throw new ModelShapesUnreadableError(model, new Error(`Element ${id} is drawn but has no readable ${what}`));
   };
   for (const id of sharedMeshedIds(geometryResult)) if (!flat.has(id) && !instanced(id)) missing(id, 'shape');

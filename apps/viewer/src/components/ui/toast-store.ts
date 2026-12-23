@@ -137,6 +137,11 @@ export const toast = {
   success: (message: string, action?: Toast['action'], key?: string): void => { addToast('success', message, action ? null : 3000, action, key); },
   error: (message: string, key?: string): void => { addToast('error', message, null, undefined, key); },
   info: (message: string, action?: Toast['action']): void => { addToast('info', message, action ? null : 3000, action); },
+  /** Work under way, with the action that ends it. Stays until the returned function takes it away. */
+  progress: (message: string, action: ToastAction): (() => void) => {
+    const id = addToast('info', message, null, action);
+    return () => dismiss(id);
+  },
   /**
    * An error about an in-progress tool gesture, which means nothing once the
    * tool is gone (#6233): it dismisses itself after `durationMs`, and the

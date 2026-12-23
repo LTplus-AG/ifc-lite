@@ -39,6 +39,7 @@ describe('create --pset with text under a numeric type (#14651)', () => {
     ['abc', 'IfcLabel', "IFCLABEL('abc')"],
   ])('writes %j as %s in the form %s', async (text, type, written) => {
     await create(text, type);
+    // @source-text-assertion-ok the read file is the command's IFC output, the subject, not a source file
     expect(await readFile(out, 'utf-8')).toContain(`IFCPROPERTYSINGLEVALUE('P',$,${written},$)`);
   });
 
@@ -57,6 +58,7 @@ describe('create --pset with text under a numeric type (#14651)', () => {
       cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, TSX_TSCONFIG_PATH: config },
     });
     expect(result.status, result.stderr).toBe(1);
+    // @source-text-assertion-ok the text is the program's own error output, the subject, not a source file
     expect(result.stderr).toMatch(/Property 'P': "abc" is not a number/);
     expect(existsSync(out)).toBe(false);
   }, 90_000);

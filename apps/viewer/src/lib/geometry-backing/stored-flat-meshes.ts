@@ -13,7 +13,7 @@
  * the outcome with {@link assertModelShapesComplete} before trusting it.
  */
 
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
@@ -147,7 +147,7 @@ export function assertModelShapesComplete(
 /** Whether the model draws, and keeps flat meshes in a stored copy. */
 export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visible !== false && keepsFlatMeshesStored(model);
 
-interface BoundModel { model: FederatedModel; meshes: readonly MeshData[]; count: number }
+interface BoundModel { model: FederatedModel; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot> }
 /** The reopened models of one export or analysis as they were when it was asked for, by model id. */
 export type StoredBinding = ReadonlyMap<string, BoundModel>;
 /** The flat meshes read for a {@link StoredBinding}, in local ids. */
@@ -156,11 +156,11 @@ export interface StoredMeshes { readonly bound: StoredBinding; readonly flat: Re
 /** Fix which reopened models (of `modelIds`) an operation reads, before it waits for anything; undefined when there is none. */
 export function bindStoredModels(modelIds?: Iterable<string>): StoredBinding | undefined {
   const scope = modelIds && new Set(modelIds);
-  const bound = new Map<string, BoundModel>();
-  for (const model of getViewerState().models.values()) {
+  const bound = new Map<string, BoundModel>(), state = getViewerState();
+  for (const model of state.models.values()) {
     if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
     const meshes = model.geometryResult?.meshes ?? [];
-    bound.set(model.id, { model, meshes, count: meshes.length });
+    bound.set(model.id, { model, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false) });
   }
   return bound.size ? bound : undefined;
 }
@@ -172,17 +172,29 @@ function assertStillBound({ model, meshes, count }: BoundModel): void {
 }
 
 /**
- * The outcome of `work`, unless a bound model changed, or was turned or moved until it was done. A turn rewrites the
+ * Refuse when a bound model changed, or is not where it was when it was bound. Ask whenever shapes get their position:
+ * a drag that is cancelled ends where it began, and shapes placed in between would lie elsewhere than the rest.
+ * A turn that is undone does too, but it replaces the model's `coordinateInfo`. `only`: ask for that model alone.
+ */
+export function assertBoundInPlace(bound: StoredBinding | undefined, only?: string): void {
+  const state = getViewerState();
+  for (const entry of bound?.values() ?? []) {
+    if (only !== undefined && entry.model.id !== only) continue;
+    assertStillBound(entry);
+    if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
+    if (state.models.get(entry.model.id)?.geometryResult?.coordinateInfo !== entry.frame
+      || !placementSnapshotIsCurrent(entry.place, state)) throw new ModelShapesChangedError(entry.model);
+  }
+}
+
+/**
+ * The outcome of `work`, unless a bound model changed, or was turned or moved since it was bound. A turn rewrites the
  * meshes in memory in place, so a file written after it would hold them at the new heading and the stored ones at the old.
  */
 export async function whileBound<T>(bound: StoredBinding | undefined, work: () => T | Promise<T>): Promise<T> {
-  const places = placementSnapshot(getViewerState(), bound?.keys() ?? [], false);
-  const result = await work(), state = getViewerState();
-  for (const entry of bound?.values() ?? []) {
-    assertStillBound(entry);
-    if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
-    if (!placementSnapshotIsCurrent(places, state)) throw new ModelShapesChangedError(entry.model);
-  }
+  assertBoundInPlace(bound);
+  const result = await work();
+  assertBoundInPlace(bound);
   return result;
 }
 

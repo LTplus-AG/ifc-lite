@@ -56,7 +56,7 @@ import {
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
-import { bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { assertBoundInPlace, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
 import type { MeshData } from '@ifc-lite/geometry';
 import { localIdInParseRange } from '@/store/globalId';
@@ -390,7 +390,7 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     if (!geometryReleased(residentGeometry, scope)) return await whileBound(bound, () => run({ prepared: null, scope, gpuMeshes, stored }));
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-    const prepared = await prepareReleasedExport(getViewerState(), scene, scope);
+    const prepared = await prepareReleasedExport(getViewerState(), scene, scope, undefined, (id) => assertBoundInPlace(bound, id));
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     if (gpuSnap) assertGpuSnapshotCurrent(gpuSnap);
     return await whileBound(bound, () => run({ prepared, scope, gpuMeshes, stored }));

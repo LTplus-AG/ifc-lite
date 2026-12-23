@@ -8,17 +8,21 @@
  */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, it, mock } from 'node:test';
 import type { BCFProject } from '@ifc-lite/bcf';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { decodeInstancedShard, encodeInstancedShard, GeometryProcessor } from '@ifc-lite/geometry';
 import type { ValidationReport } from '@ifc-lite/ids';
 import type { Renderer } from '@ifc-lite/renderer';
 import { initSync } from '@ifc-lite/wasm';
+import type { StoreApi } from 'zustand';
 import { produceNativeGlb } from '../lib/export/native-glb.js';
 import { createSnapshotCapture } from '../lib/export/report/snapshots.js';
 import { buildKmzForResolvedGeoref } from '../lib/geo/kmz-export.js';
+import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
+import type { TapState } from '../lib/geometry-backing/store-backing-tap.js';
 import { noteLiveFrame } from '../lib/live-frame-count.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { buildPlacedSpatialIndex, createPlacementIndexSync } from '../lib/model-placement/spatial-index.js';
@@ -27,7 +31,7 @@ import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { registerViewportCapture } from '../lib/viewport-capture.js';
 import { createSpatialAdapter } from '../sdk/adapters/spatial-adapter.js';
 import { useViewerStore } from '../store/index.js';
-import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardGeneration } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
 import { withReleasedExportGeometry } from '../utils/instancedExport.js';
@@ -47,10 +51,16 @@ const model = () => { const found = state().models.get(MODEL); assert.ok(found?.
 const DISPLACED = /“house” was turned, or moved to line up with another model/;
 /** Move and turn the model, as the store, the scene and `useModelRotationSync` do together. */
 const place = (x: number, angle = 0) => {
-  (getGlobalRenderer()?.getScene() as unknown as Awaited<ReturnType<typeof reopen>>).setModelTranslation(0, [x, 0, 0]);
+  const scene = getGlobalRenderer()?.getScene();
+  assert.ok(scene);
+  (scene as unknown as Awaited<ReturnType<typeof reopen>>).setModelTranslation(0, [x, 0, 0]);
   useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
   modelRotationBaker.reconcile(new Map([[MODEL, { geometry: model().geometryResult, rotation: { angle, pivot: [0, 0, 0] } }]]));
 };
+/** One instanced box per [element, x], `width` wide, from an origin on x. */
+const shard = (occurrences: [number, number][], width = 1, originX = 0) => encodeInstancedShard(
+  [{ positions: new Float32Array([0, 0, 0, width, 0, 0, width, 1, 1, 0, 1, 1]), normals: new Float32Array(12).fill(Math.SQRT1_2), indices: new Uint32Array([0, 1, 2, 0, 2, 3]), origin: [originX, 0, 0] }],
+  occurrences.map(([entityId, x]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, 1] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })));
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A renderer that takes pictures; `framed` is what the camera was aimed at, as [min x, max x]. */
@@ -164,15 +174,14 @@ it('#14770 an index that waited for an export answers where the model is now', a
   assert.deepEqual([at(0), at(50)], [[], [1, 3, 5]]);
 });
 
-const turnSoon = () => queueMicrotask(() => place(0, Math.PI / 2));
-/** Each turns the model once it holds the shapes: while the engine starts. */
-const FILES: Record<string, () => Promise<unknown>> = {
-  GLB: () => produceNativeGlb(MODEL, model(), { visibleOnly: true, includeMetadata: true, lit: true, colorSource: 'shading' }, undefined, turnSoon),
-  KMZ: () => {
+/** Each calls `during` once it holds the shapes: while the engine starts. */
+const FILES: Record<string, (during?: () => void) => Promise<unknown>> = {
+  GLB: (during = () => {}) => produceNativeGlb(MODEL, model(), { visibleOnly: true, includeMetadata: true, lit: true, colorSource: 'shading' }, undefined, () => queueMicrotask(during)),
+  KMZ: (during = () => {}) => {
     const { geometryResult, idOffset, maxExpressId } = model();
     return buildKmzForResolvedGeoref({ geometryResult, instancedModelRange: { modelId: MODEL, idOffset, maxExpressId }, name: MODEL, lengthUnitScale: 1, coordinateInfo: geometryResult.coordinateInfo,
       conversion: { id: 1, sourceCRS: 0, targetCRS: 0, eastings: 500_000, northings: 5_500_000, orthogonalHeight: 0 }, crs: { id: 2, name: 'EPSG:32632' } },
-    () => ({ async init() { place(0, Math.PI / 2); }, dispose() {}, exportKmzFromMeshes: () => new Uint8Array(1) }));
+    () => ({ async init() { during(); }, dispose() {}, exportKmzFromMeshes: () => new Uint8Array(1) }));
   },
 };
 for (const [name, write] of Object.entries(FILES)) {
@@ -181,9 +190,46 @@ for (const [name, write] of Object.entries(FILES)) {
     await reopen();
     state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); // the one a turn rewrites in place
     place(0);
-    await assert.rejects(write(), DISPLACED);
+    await assert.rejects(write(() => place(0, Math.PI / 2)), DISPLACED);
+  });
+
+  it(`#14770 a ${name} is refused when the model is moved while the export waits for an earlier one`, async () => {
+    await firstOpening();
+    await reopen();
+    assert.ok(await write(), 'in place, it is written');
+    let finish = () => {};
+    const running = withReleasedExportGeometry(() => new Promise<void>((resolve) => { finish = resolve; }), []);
+    const refused = assert.rejects(write(), /The model changed while/);
+    await pause(20);
+    place(50);
+    finish();
+    await running;
+    await refused;
   });
 }
+
+it('#14770 a file is refused when its instanced shapes were read back during a drag that was cancelled', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const store = useViewerStore as unknown as StoreApi<TapState>;
+  await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `moved-${process.pid}`, locks: null } } as never });
+  try {
+    enqueueInstancedShards(MODEL, [shard([[3, 0], [4, 6], [5, -0.5]])], instancedShardGeneration());
+    drainInstancedShards((shards, settle) => { for (const part of shards) settle(part, 'uploaded'); }); // the scene has them already
+    const [status] = await geometryBackingCommand(store, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
+    assert.equal(status.complete, true);
+    let dragged = false, placed = 0;
+    const placeSource = scene.placeAppearanceSource.bind(scene);
+    Object.assign(scene, { isGeometryDataReleased: () => true, placeAppearanceSource: (mesh: Parameters<typeof placeSource>[0]) => {
+      if (dragged && placed++ === 0) { place(50); queueMicrotask(() => place(0)); } // Escape puts the model back exactly
+      return placeSource(mesh);
+    } });
+    assert.ok(await FILES.GLB(), 'left alone, it is written');
+    dragged = true;
+    await assert.rejects(FILES.GLB(), /The model changed while/);
+    assert.equal(placed, 3, 'the shapes were placed during the drag');
+  } finally { await geometryBackingCommand(store, undefined, { action: 'stop' }); }
+});
 
 /** What can happen to the model while its source file loads. */
 const CHANGES: Record<string, () => void> = {
@@ -222,4 +268,19 @@ it('#14770 an index built during an appearance preview has the element the previ
   preview.setSuppressed(false);
   preview.release();
   assert.deepEqual(found(), [4]);
+});
+
+it('#14770 an index built during an appearance preview has a thin element far from the origin where it is', async () => {
+  await firstOpening([[3, 0]]);
+  const scene = await reopen(), device = getGlobalRenderer()?.getGPUDevice();
+  assert.ok(device);
+  scene.addInstancedShard(device, decodeInstancedShard(shard([[4, 0]], 0.05, 5_000_000.5)), 0); // an f32 has no value between its two sides
+  const found = () => [...model().ifcDataStore.spatialIndex?.queryAABB({ min: [5_000_000.52, 0.1, -0.9], max: [5_000_000.53, 0.9, 0.9] }) ?? []];
+  assert.equal(await buildPlacedSpatialIndex(state(), MODEL), true);
+  assert.deepEqual(found(), [4], 'without a preview');
+  const preview = scene.retainInstancedOccurrence(4, 0);
+  preview.setSuppressed(true);
+  assert.equal(await buildPlacedSpatialIndex(state(), MODEL), true);
+  assert.deepEqual(found(), [4], 'during one');
+  preview.release();
 });

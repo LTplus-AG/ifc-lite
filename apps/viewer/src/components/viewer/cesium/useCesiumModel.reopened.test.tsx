@@ -58,8 +58,10 @@ let installed = 0;
 /** The viewport's part of it: one list of every mesh in memory, and what the class toggles hide. */
 function WorldView() {
   const models = useViewerStore((s) => s.models), version = useViewerStore((s) => s.geometryContentVersion), typeVisibility = useViewerStore((s) => s.typeVisibility);
-  const shown = [...models.values()].filter((model) => model.visible);
-  const merged = React.useMemo(() => shown[0]?.geometryResult ? { ...shown[0].geometryResult, meshes: shown.flatMap((model) => model.geometryResult?.meshes ?? []) } : null, [models]);
+  const merged = React.useMemo(() => {
+    const shown = [...models.values()].filter((model) => model.visible);
+    return shown[0]?.geometryResult ? { ...shown[0].geometryResult, meshes: shown.flatMap((model) => model.geometryResult?.meshes ?? []) } : null;
+  }, [models]);
   const { sceneGeometry, typeHidden } = useFilteredGeometry(merged, version, typeVisibility, 'model');
   const geometryResult = React.useMemo(() => merged && sceneGeometry && { ...merged, meshes: sceneGeometry }, [merged, sceneGeometry]);
   const { modelEpoch } = useCesiumModel({ status: 'ready', bridgeVersion: 1, geometryResult, typeHidden, ...refs });

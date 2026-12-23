@@ -16,6 +16,7 @@ import { emptyPlacementState, importPlacements } from '@/lib/model-placement/sta
 import { getGlobalRenderer, setGlobalCanvasRef, setGlobalRendererRef } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
+import { fixtureModel } from '@/test/store-fixture';
 import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { PdfViewExportDialog } from './PdfViewExportDialog';
 
@@ -100,6 +101,36 @@ for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () 
     }
   });
 }
+
+it('#14770 a view PDF is saved when only a model it does not show was turned meanwhile', async () => {
+  await firstOpening();
+  const { geometryResult } = state().models.get(MODEL)!;
+  assert.ok(geometryResult);
+  const hidden = { ...fixtureModel('annex', { idOffset: 100 }), visible: false, geometryResult: { ...geometryResult, meshes: [wall(101, 0, [1, 0, 0, 1])] } };
+  useViewerStore.setState(({ models }) => ({ models: new Map(models).set('annex', hidden) }));
+  await dialog();
+  const corner = () => hidden.geometryResult.meshes[0].positions[6], unturned = corner();
+  during = () => { // as `useModelRotationSync` does it
+    const rotation = { angle: Math.PI / 2, pivot: [0, 0, 0] as [number, number, number] };
+    useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: importPlacements(modelPlacement, new Map([['annex', { translation: [0, 0, 0], rotation, locked: false }]])) }));
+    modelRotationBaker.reconcile(new Map([['annex', { geometry: hidden.geometryResult, rotation }]]));
+    state().bumpGeometryContentVersion();
+  };
+  await act(async () => { exportButton()!.click(); });
+  await until('an outcome', () => getToasts().length > 0);
+  assert.notEqual(corner(), unturned, 'the hidden model was turned');
+  assert.equal(saved, 1, getToasts()[0].message);
+});
+
+it('#14770 a view PDF is not saved when its model was turned and turned back meanwhile', async () => {
+  await firstOpening();
+  await dialog();
+  during = () => { place(0, Math.PI / 2); place(0); };
+  await act(async () => { exportButton()!.click(); });
+  await until('a message', () => getToasts().length > 0);
+  assert.match(getToasts()[0].message, /The model changed while/);
+  assert.equal(saved, 0);
+});
 
 it('#14770 the dialog reads a reopened model again when it is turned while the dialog is open', async () => {
   await firstOpening();

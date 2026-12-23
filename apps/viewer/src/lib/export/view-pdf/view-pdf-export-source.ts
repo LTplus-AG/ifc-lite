@@ -31,7 +31,7 @@
  */
 
 import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/structural-view';
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
 import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
@@ -59,7 +59,7 @@ export interface ViewPdfSource {
   /** True when the user HAS a cut enabled, even if `section` could not resolve. */
   sectionEnabled: boolean;
   /** The drawn models as they were read, for {@link assertViewPdfSourceCurrent}. */
-  drawn: DrawnState;
+  drawn: readonly DrawnModel[];
   /** Viewport height in CSS pixels, for the "as displayed" scale. `null` when unknown. */
   canvasCssHeightPx: number | null;
 }
@@ -70,32 +70,30 @@ export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | 
   return [...state.models.values()].filter((model) => model.visible && model.geometryResult).map((model) => model.id);
 }
 
-interface DrawnState {
-  models: readonly { id: string; name: string; meshes: readonly MeshData[] | undefined; count: number }[];
-  places: ReturnType<typeof placementSnapshot>;
-  content: number;
+/** `frame` is a new object after every rewrite of the meshes in place (a turn, a move to a shared frame, a re-alignment). */
+interface DrawnModel {
+  id: string; name: string; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo;
+  place: ReturnType<typeof placementSnapshot>;
 }
 
-function drawnState(state: ViewerState): DrawnState {
-  const ids = viewPdfModelIds(state) ?? [];
-  return {
-    models: ids.flatMap((id) => {
-      const model = state.models.get(id), meshes = model?.geometryResult?.meshes;
-      return model ? [{ id, name: model.name, meshes, count: meshes?.length ?? 0 }] : [];
-    }),
-    places: placementSnapshot(state, ids, false), content: state.geometryContentVersion,
-  };
+function drawnModels(state: ViewerState): DrawnModel[] {
+  return (viewPdfModelIds(state) ?? []).flatMap((id) => {
+    const model = state.models.get(id), geometry = model?.geometryResult;
+    return geometry ? [{ id, name: model.name, meshes: geometry.meshes, count: geometry.meshes.length, frame: geometry.coordinateInfo,
+      place: placementSnapshot(state, [id], false) }] : [];
+  });
 }
 
 /**
  * Refuse a sheet whose models were closed, loaded again, edited, turned or moved since the source was read (#14770):
  * it would show them as they were, or half of each, because a turn rewrites the meshes the sheet is drawn from.
+ * Each drawn model by its own state: `geometryContentVersion` also counts the changes of models the sheet does not show.
  */
 export function assertViewPdfSourceCurrent({ drawn }: ViewPdfSource, state: ViewerState): void {
-  const sound = placementSnapshotIsCurrent(drawn.places, state) && drawn.content === state.geometryContentVersion;
-  for (const { id, name, meshes, count } of drawn.models) {
-    const now = state.models.get(id)?.geometryResult?.meshes;
-    if (!sound || now !== meshes || (now?.length ?? 0) !== count) throw new ModelShapesChangedError({ name });
+  for (const { id, name, meshes, count, frame, place } of drawn) {
+    const now = state.models.get(id)?.geometryResult;
+    if (now?.meshes !== meshes || now.meshes.length !== count || now.coordinateInfo !== frame
+      || !placementSnapshotIsCurrent(place, state)) throw new ModelShapesChangedError({ name });
   }
 }
 
@@ -124,7 +122,7 @@ export function readViewPdfSource(state: ViewerState, context?: ReleasedExportCo
       modelVisibility: null,
     },
     camera,
-    drawn: drawnState(state),
+    drawn: drawnModels(state),
     section: resolveSectionInput(state),
     // The box clips the sheet like a plane does, by its six faces (#7545).
     extraSections: [...resolveExtraSectionInputs(state), ...resolveBoxSectionInputs(state)],

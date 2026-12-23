@@ -3,17 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { isZeroRotation } from '@/lib/model-placement/rotation';
 import { placementFor } from '@/lib/model-placement/state';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 
 /**
- * What a move to a shared frame (`wasmRtcOffset`) or an alignment to another model (`originalBounds`) rewrites.
+ * What a move to a shared frame (the total offset) or an alignment to another model (the original bounds) rewrites.
  * Not `shiftedBounds`: an edit while the model is turned measures them again from the meshes in memory alone.
  */
-const frameOf = ({ originShift, wasmRtcOffset, originalBounds }: CoordinateInfo) =>
-  JSON.stringify([originShift, wasmRtcOffset ?? null, originalBounds]);
+const frameOf = (info: CoordinateInfo) => JSON.stringify([totalYupOffset(info), info.originalBounds]);
 
 /**
  * Whether a reopened model was turned, or moved to a shared frame, after its copy was stored. Both rewrite

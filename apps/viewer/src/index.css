@@ -410,6 +410,13 @@
   --z-chrome: 50;
   --z-modal: 60;
   --z-command-palette: 80;
+
+  /* How far the data credits reach up from the viewport's and the window's bottom edge. Set while they show. */
+  --viewport-credits-height: 0px;
+  --window-credits-height: 0px;
+  /* Where messages start, above the credits: from the viewport's bottom edge, and from the window's. */
+  --viewport-message-bottom: calc(var(--viewport-credits-height) + 1rem);
+  --window-message-bottom: max(3rem, calc(var(--window-credits-height) + 1rem));
 }
 
 :root.dark,

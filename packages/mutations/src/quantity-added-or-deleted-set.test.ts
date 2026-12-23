@@ -143,6 +143,47 @@ describe('set names with a colon keep what may belong to the other set', () => {
     expect(read(view, 'Q')).toEqual([]);
   });
 
+  // Q is deleted and started again; then Q gets `Part:Net` and Q:Part gets `Net`.
+  function startedAgain() {
+    const view = openTwo();
+    view.deleteQuantitySet(ID, 'Q');
+    view.setQuantity(ID, 'Q', 'Own', 5);
+    view.setQuantity(ID, 'Q', 'Part:Net', 2);
+    view.setQuantity(ID, PART, 'Net', 7);
+    return view;
+  }
+
+  it('deleting the Q that was started again leaves the Net of Q:Part, also after Undo and Redo', () => {
+    const view = startedAgain();
+    const deletion = view.deleteQuantitySet(ID, 'Q');
+    const expectDeleted = () => {
+      expect(read(view, 'Q')).toEqual([]);
+      expect(view.getQuantityMutation(ID, 'Q', 'Own')).toBeUndefined();
+      expect(read(view, PART)).toEqual([{ Gross: 9, Net: 7 }]);
+    };
+    expectDeleted();
+    view.restoreSetOverlay(deletion.setOverlay!.before);
+    expect(read(view, 'Q')).toMatchObject([{ Own: 5 }]);
+    view.restoreSetOverlay(deletion.setOverlay!.after);
+    expectDeleted();
+  });
+
+  it('deleting only "Part:Net" of the Q that was started again leaves the Net of Q:Part', () => {
+    const view = startedAgain();
+    expect(view.deleteQuantity(ID, 'Q', 'Part:Net')?.type).toBe('DELETE_QUANTITY');
+    expect(read(view, 'Q')).toEqual([{ Own: 5 }]);
+    expect(read(view, PART)).toEqual([{ Gross: 9, Net: 7 }]);
+  });
+
+  it.each(['deleteQuantity', 'deleteQuantitySet'] as const)('%s on a set of the session removes what was written into it', how => {
+    const view = openTwo([PART]);
+    view.setQuantity(ID, 'Q', 'Part:Net', 2);
+    if (how === 'deleteQuantity') view.deleteQuantity(ID, 'Q', 'Part:Net');
+    else view.deleteQuantitySet(ID, 'Q');
+    expect(read(view, 'Q')).toEqual([]);
+    expect(read(view, PART)).toEqual([{ Gross: 9 }]);
+  });
+
   it('a set whose name has a colon works like any other', () => {
     const view = openTwo();
     view.setQuantity(ID, PART, 'Gross', 8);

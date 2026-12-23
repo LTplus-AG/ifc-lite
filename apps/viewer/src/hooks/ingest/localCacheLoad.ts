@@ -14,7 +14,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { TessellationQuality } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
-import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
+import { instancedShardModelRemoved, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { decideCacheHit, decideCacheLoadOutcome } from '../cacheTier.js';
 import { getCached, deleteCached, type useIfcCache } from '../useIfcCache.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
@@ -62,11 +62,11 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
     finalize: finalizeModel, loadFromCache, loadFederatedFromCache, revalidateServedCacheHit,
   } = opts;
   setProgress({ phase: 'Checking cache', percent: 5 });
-  const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookups' awaits: a removal during them supersedes the load
+  const lookupSupply = instancedShardSupplyToken(modelId); // before the lookups' awaits: a removal during them supersedes the load
   // Checked after the lookup and again before a miss leaves the loop: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
-  // checks its own epoch too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check
+  // checks its own token too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check
   // passed sends the lookup on to the f32 one behind it; a failed source check does not (the file changed: a legacy f32 entry would serve stale geometry).
-  const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
+  const removedSinceLookup = () => instancedShardModelRemoved(modelId, lookupSupply);
   const endedByRemoval = () => {
     if (!removedSinceLookup()) return false;
     if (!isStale()) { activity.cancelled = true; settleLoadUi(); }

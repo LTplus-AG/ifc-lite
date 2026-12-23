@@ -8,6 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { isStorageLost } from './opfs-storage-error.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -145,6 +146,29 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal((await reopen(third.client)).hit, true);
     assert.deepEqual(await third.client.readCachedTile(1), tile(1));
     assert.deepEqual(await third.client.readCachedTile(2), tile(2));
+  });
+
+  for (const dropped of ['normal', 'private'] as const) {
+    it(`says that the storage is lost, and does not hang, when the browser drops it while a file is indexed in a ${dropped} window (#14704)`, async () => {
+      const opfs = new MemoryOpfs();
+      const { client } = tab(opfs);
+      opfs.onOpen = name => { if (name === 'blocks.bin') opfs.dropped = dropped; };
+      const result = await Promise.race([indexStreamed(client, 3).catch((error: unknown) => error), settled().then(() => 'no answer')]);
+      assert.ok(isStorageLost(result), String(result));
+      client.dispose();
+    });
+  }
+
+  it('closes the files of an index that failed for want of space (#14704)', async () => {
+    const opfs = new MemoryOpfs();
+    const { client } = tab(opfs);
+    opfs.onOpen = name => { if (name === 'blocks.bin') throw new DOMException('full', 'QuotaExceededError'); };
+    const error = await indexStreamed(client, 3).catch((reason: unknown) => reason);
+    assert.equal((error as Error).name, 'QuotaExceededError');
+    assert.equal(isStorageLost(error), false);
+    opfs.onOpen = undefined;
+    // Only files that are closed can be opened again.
+    await indexStreamed(tab(opfs).client, 3);
   });
 
   it('answers a request it cannot read with an error, and only that one', async () => {

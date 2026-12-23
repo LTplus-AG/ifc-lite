@@ -4,6 +4,7 @@
 
 import { serializeBlocksToBuffer } from './entity-block-index.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
+import { isStorageLost } from './opfs-storage-error.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
 import { serializeTilesMeta } from './tile-codec.js';
 import {
@@ -197,7 +198,8 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     signal.throwIfAborted();
     return result;
   } catch (error) {
-    if (opened) {
+    // Nothing is left to invalidate once the browser has dropped the files, and closing them would hang.
+    if (opened && !isStorageLost(error)) {
       try {
         await opfs.invalidate(fingerprint, options.rollbackTimeoutMs ?? 10_000);
       } catch (cleanupError) {

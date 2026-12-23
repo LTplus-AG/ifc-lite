@@ -13,6 +13,7 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
+import { isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
@@ -76,9 +77,9 @@ export class OpfsStorageController {
     return this.host.probeSyncAccessHandle();
   }
 
-  close(): void {
-    if (!this.session) return;
-    for (const h of this.session.handles) {
+  /** `filesLost`: leave the files open. Chrome never returns from closing files it has dropped, so no reply would go out (#14704). */
+  close(filesLost = false): void {
+    for (const h of filesLost ? [] : this.session?.handles ?? []) {
       try { h.close(); } catch { /* swallow-ok: handle cleanup */ }
     }
     this.session = null;
@@ -247,7 +248,7 @@ export class OpfsStorageController {
       }
     } catch (err) {
       // Discard the corrupted cold session on mid-append I/O failure so a later finalize cannot publish a partial batch.
-      this.close();
+      this.close(isLostStorageError(err));
       throw err;
     }
   }
@@ -297,7 +298,7 @@ export class OpfsStorageController {
       s.phase = 'ready';
       return { ok: true };
     } catch (err) {
-      this.close();
+      this.close(isLostStorageError(err));
       throw err;
     }
   }

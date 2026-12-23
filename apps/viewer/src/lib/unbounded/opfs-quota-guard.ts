@@ -11,12 +11,14 @@
  * Because `navigator.storage.estimate()` reports an origin quota estimate
  * rather than guaranteed free disk space, callers must still handle write
  * errors (`QuotaExceededError`) during streaming.
+ *
+ * Persistent storage is asked for, never required (#14704): Chrome refuses it to every site the user has not visited
+ * often, with the same quota in a normal and a private window, so a refusal says nothing about either.
  */
 
 import { WASM_SOURCE_BYTE_LIMIT } from '@ifc-lite/parser';
 
 export type UnboundedStorageFailureReason =
-  | 'persistence-unavailable'
   | 'opfs-unsupported'
   | 'sync-access-unsupported'
   | 'quota-unavailable'
@@ -36,7 +38,6 @@ export interface UnboundedStorageCheckResult {
 export interface StorageProbeEnv {
   hasOpfsDirectory: () => boolean;
   estimateStorage: () => Promise<{ quota?: number; usage?: number } | null>;
-  ensurePersistent?: () => Promise<boolean>;
   probeSyncAccessHandle?: () => Promise<boolean>;
 }
 
@@ -62,7 +63,7 @@ export function estimateRequiredOpfsBytes(fileBytes: number): number {
   return Math.max(MIN_REQUIRED_OPFS_BYTES, Math.min(MAX_REQUIRED_OPFS_BYTES, scaled));
 }
 
-function formatSize(bytes: number): string {
+export function formatSize(bytes: number): string {
   if (bytes >= GIB) return `${(bytes / GIB).toFixed(2)} GiB`;
   return `${Math.round(bytes / MIB)} MiB`;
 }
@@ -152,13 +153,18 @@ export function browserStorageProbeEnv(probeSyncAccessHandle = defaultProbeSyncA
         return null;
       }
     },
-    ensurePersistent: async () => {
-      const storage = navigator.storage;
-      if (await storage.persisted?.()) return true;
-      return typeof storage.persist === 'function' && storage.persist();
-    },
     probeSyncAccessHandle,
   };
+}
+
+/**
+ * Ask the browser to keep the stored index of a file that can only be streamed. Do not wait for it: Firefox asks the
+ * user, and answers when they do. Without it the browser may drop the index when the disk fills, and the file is
+ * indexed again.
+ */
+export function requestPersistentStorage(fileBytes: number): void {
+  if (fileBytes < WASM_SOURCE_BYTE_LIMIT || typeof navigator.storage?.persist !== 'function') return;
+  navigator.storage.persist().catch((error: unknown) => console.debug('[opfs-storage] persistence request failed:', error));
 }
 
 /**
@@ -247,25 +253,6 @@ export async function checkUnboundedStorageSupport(
       quotaBytes,
       usageBytes,
     };
-  }
-
-  // A large quota alone cannot distinguish a temporary, RAM-backed origin.
-  // Only request persistence for automatic streaming, after the cheaper checks.
-  if (fileBytes >= WASM_SOURCE_BYTE_LIMIT) {
-    let persistent = false;
-    try {
-      persistent = await env.ensurePersistent?.() === true;
-    } catch {
-      // swallow-ok: blocked or unavailable persistence is a refusal below
-    }
-    if (!persistent) {
-      return {
-        supported: false,
-        reason: 'persistence-unavailable',
-        message: 'This IFC file needs persistent browser storage. Open it outside Private or Incognito mode, allow storage for this site, and retry. If the browser still denies persistence, use the native CLI.',
-        requiredBytes, availableBytes, quotaBytes, usageBytes,
-      };
-    }
   }
 
   return {

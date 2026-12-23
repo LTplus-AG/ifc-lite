@@ -1,0 +1,55 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Storage failures of a streamed model that the user can act on (#14704).
+ *
+ * Without persistent storage the browser may drop the site's files at any time: when the disk is nearly full, or when
+ * the user clears the site data. Chrome then lets the files that are open be read and written, but new ones fail with
+ * `NotFoundError`; in a private window the open ones fail with `InvalidStateError`.
+ */
+
+import type { UnboundedStorageFailureReason } from './opfs-quota-guard.js';
+
+const LOST = new Set(['NotFoundError', 'InvalidStateError', 'NotReadableError', 'UnknownError']);
+
+/** The browser no longer has the file. */
+export function isLostStorageError(error: unknown): boolean {
+  return LOST.has((error as { name?: string } | null)?.name ?? '');
+}
+
+/** A failed request to the storage worker, with the name of the browser's error. */
+export class OpfsRequestError extends Error {
+  constructor(message: string, readonly request: string, name = 'Error') {
+    super(message);
+    this.name = name;
+  }
+
+  /** The stored files are gone. A failed write alone does not count: what it would have saved is on screen. */
+  get storageLost(): boolean { return this.request !== 'writeCachedTile' && isLostStorageError(this); }
+}
+
+function requestError(error: unknown): OpfsRequestError | undefined {
+  // The scan driver adds a failed rollback to the error that caused it.
+  const cause: unknown = error instanceof AggregateError ? error.errors[0] : error;
+  return cause instanceof OpfsRequestError ? cause : undefined;
+}
+
+export function isStorageLost(error: unknown): boolean {
+  return requestError(error)?.storageLost ?? false;
+}
+
+/** Which message and code a failure of a running session gets, or none when it is not about storage. */
+export function storageFailure(error: unknown) {
+  if (isStorageLost(error)) return { key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost' } as const;
+  if (requestError(error)?.name === 'QuotaExceededError') return { key: 'unboundedStreaming.error.storageFull', code: 'unbounded_storage_full' } as const;
+  return undefined;
+}
+
+/** The same for a load refused before it starts. Only more room is worth a retry. */
+export function storageRefusal(reason: UnboundedStorageFailureReason) {
+  return reason === 'insufficient-disk-quota' || reason === 'private-browsing-or-tiny-quota'
+    ? { key: 'unboundedStreaming.error.storageTooSmall', code: 'unbounded_storage_too_small', retry: true } as const
+    : { key: 'unboundedStreaming.error.storageUnsupported', code: 'unbounded_storage_unsupported', retry: false } as const;
+}

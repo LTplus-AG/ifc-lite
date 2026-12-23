@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-index.js';
 import type { FinalizeColdPayload } from './opfs-storage-host.js';
+import { OpfsRequestError } from './opfs-storage-error.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { SCAN_CREDITS, type ScanCompletePayload, type ScanReply } from './unbounded-scan-protocol.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
@@ -167,6 +168,15 @@ describe('cold scan publication (#13165)', () => {
     h.writes[0]!.reject(new Error('quota exhausted'));
     await assert.rejects(h.promise, /quota exhausted/);
     assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
+  });
+
+  it('does not try to invalidate an index the browser has already dropped (#14704)', async () => {
+    const h = await startScan();
+    h.batch();
+    const lost = new OpfsRequestError('not found', 'finalizeCold', 'NotFoundError');
+    h.writes[0]!.reject(lost);
+    await assert.rejects(h.promise, error => error === lost);
+    assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate']);
   });
 
   it('refuses excess batches without sending a credit after failure', async () => {

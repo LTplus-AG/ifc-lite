@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { OpfsRequestError } from './opfs-storage-error.js';
 import type { AppendScanPayload, FinalizeColdPayload, WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
@@ -46,13 +47,13 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       new URL('./opfs-storage.worker.ts', import.meta.url), { type: 'module' },
     ),
   ) {
-    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string }>) => {
-      const { id, ok, error, ...payload } = data;
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; ok: boolean; error?: string; name?: string }>) => {
+      const { id, ok, error, name, ...payload } = data;
       const request = this.pending.get(id);
       if (!request) return;
       this.pending.delete(id);
       if (ok) request.resolve(payload);
-      else request.reject(new Error(error ?? 'OPFS worker request failed'));
+      else request.reject(new OpfsRequestError(error ?? 'OPFS worker request failed', request.kind, name));
     };
     worker.onerror = event => this.stop(new Error(event.message || 'OPFS worker failed'));
     worker.onmessageerror = () => this.stop(new Error('Could not deserialize OPFS worker reply'));

@@ -22,6 +22,13 @@ export class MemoryOpfs {
   onOpen?: (name: string) => Promise<void> | void;
   /** Size at which a tile segment is out of space. */
   segmentQuota = Infinity;
+  /**
+   * The browser dropped the site's files, as measured in Chrome 159 (#14704). `normal`: open files go on being read
+   * and written, but `close()` never returns. `private`: open files fail. New files fail in both.
+   */
+  dropped?: 'normal' | 'private';
+  /** Called when `close()` does not return: that worker is stuck. */
+  onStuck?: (owner: object) => void;
   /** Called after each step that changed a file. */
   onChange?: (name: string) => void;
 
@@ -29,12 +36,20 @@ export class MemoryOpfs {
     for (const [name, holder] of this.locks) if (holder === owner) this.locks.delete(name);
   }
 
+  private requireFolder(): void {
+    if (this.dropped) throw named('NotFoundError', 'A requested file or directory could not be found at the time an operation was processed.');
+  }
+
   private async open(owner: object, name: string): Promise<SyncAccessHandleLike> {
     await this.onOpen?.(name);
+    this.requireFolder();
     if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);
     this.locks.set(name, owner);
     if (!this.files.has(name)) this.files.set(name, new Uint8Array());
-    const read = () => this.files.get(name) ?? new Uint8Array();
+    const read = () => {
+      if (this.dropped === 'private') throw named('InvalidStateError', 'getSize failed');
+      return this.files.get(name) ?? new Uint8Array();
+    };
     const store = (next: Uint8Array) => { this.files.set(name, next); this.onChange?.(name); };
     return {
       getSize: () => read().byteLength,
@@ -61,7 +76,7 @@ export class MemoryOpfs {
         store(next);
       },
       flush: () => {},
-      close: () => { if (this.locks.get(name) === owner) this.locks.delete(name); },
+      close: () => { if (this.dropped === 'normal') this.onStuck?.(owner); if (this.locks.get(name) === owner) this.locks.delete(name); },
     };
   }
 
@@ -74,6 +89,7 @@ export class MemoryOpfs {
         try { h.truncate(0); h.write(data, { at: 0 }); h.flush(); } finally { h.close(); }
       },
       removeEntry: async (name) => {
+        this.requireFolder();
         if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);
         this.files.delete(name);
       },
@@ -101,12 +117,15 @@ export class MemoryStorageWorker implements StorageWorker {
   unreadable?: (request: OpfsWorkerRequest) => boolean;
   private readonly kinds = new Map<unknown, OpfsWorkerRequest['kind']>();
   private readonly dispatch;
+  private stuck = false;
 
   constructor(readonly opfs: MemoryOpfs) {
+    const outer = opfs.onStuck;
+    opfs.onStuck = owner => { if (owner === this) this.stuck = true; else outer?.(owner); };
     this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this)), (reply, transfer) => {
       const data = structuredClone(reply, { transfer });
       const kind = this.kinds.get(reply.id);
-      if (this.terminated || (kind && this.dropReply?.(kind))) return;
+      if (this.terminated || this.stuck || (kind && this.dropReply?.(kind))) return;
       this.onmessage?.(new MessageEvent('message', { data }));
     });
   }

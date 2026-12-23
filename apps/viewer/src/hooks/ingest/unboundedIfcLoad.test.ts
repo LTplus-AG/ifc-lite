@@ -4,7 +4,8 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { afterEach, it } from 'node:test';
+import { afterEach, it, mock } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { createElement } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
@@ -1425,6 +1426,7 @@ const GIB = 1024 ** 3;
 for (const [why, storageApi, handles, code, retry, says] of [
   ['has no file storage', undefined, true, 'unbounded_storage_unsupported', null, /cannot store the working files/],
   ['has no direct file access', { quota: 80 * GIB, usage: 0 }, false, 'unbounded_storage_unsupported', null, /cannot store the working files/],
+  ['does not say how much room there is', {}, true, 'unbounded_storage_unsupported', undefined, /cannot store the working files/],
   ['gives the site too little room', { quota: 0.9 * GIB, usage: 0.7 * GIB }, true, 'unbounded_storage_too_small', undefined, /needs 512 MiB .* only use 205 MiB/],
 ] as const) {
   it(`names the reason under its own code when the browser ${why} (#14704)`, async () => {
@@ -1444,6 +1446,29 @@ for (const [why, storageApi, handles, code, retry, says] of [
     assert.equal(run.begun(), 0);
   });
 }
+
+it('offers a Retry when the first test of the storage never ends (#14704)', async () => {
+  withWebGPU();
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 80 * GIB, usage: 0 }) } });
+  let asked = 0, stopped = 0;
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    onmessage?: (event: MessageEvent) => void;
+    postMessage() { asked++; this.onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } })); }
+    terminate() { stopped++; }
+  } });
+  setGlobalRendererRef({ current: readyRenderer });
+  mock.timers.enable({ apis: ['setInterval'] });
+  try {
+    const run = harness();
+    let ended = false;
+    void run.load.finally(() => { ended = true; });
+    for (let seconds = 0; !ended && seconds < 60; await setImmediate()) if (asked) { mock.timers.tick(5000); seconds += 5; }
+    assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [['unbounded_storage_lost', undefined]]);
+    assert.deepEqual([asked, stopped, run.settled(), run.begun()], [1, 1, 1, 0]);
+  } finally {
+    mock.timers.reset();
+  }
+});
 
 for (const [answer, persist] of [['refuses', async () => false], ['has not answered yet', () => new Promise<boolean>(() => {})]] as const) {
   it(`opens a 2 GiB file when the browser ${answer} to keep its storage (#14704)`, async () => {

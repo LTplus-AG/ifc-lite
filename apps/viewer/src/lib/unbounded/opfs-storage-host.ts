@@ -126,28 +126,27 @@ export function replaceContent(h: SyncAccessHandleLike, name: string, data: Arra
  * the next sign of life, is due within `limitMs`.
  */
 export type SignOfLife = (limitMs?: number) => void;
-export const SILENCE_LIMIT_MS = 60_000;
-/** Closing writes nothing. */
-const CLOSE_LIMIT_MS = 15_000;
-/** Gigabytes that the disk has yet to take. */
-const FLUSH_LIMIT_MS = 600_000;
+/** Silence does not tell a slow step from one that never ends, so this is more than any step takes on a slow disk. */
+export const STEP_LIMIT_MS = 600_000;
+/** For closing a file, which writes nothing, and for the first test of the storage, which can be repeated. */
+const SHORT_LIMIT_MS = 30_000;
 
-/** `h`, with a sign of life at each step. Work on a large index does these all the time. */
+/** `h`, with a sign of life at each step. */
 export function reportSteps(h: SyncAccessHandleLike, alive: SignOfLife): SyncAccessHandleLike {
   return {
-    getSize: () => h.getSize(),
+    getSize: () => { alive(); return h.getSize(); },
     read: (target, options) => { alive(); return h.read(target, options); },
     write: (source, options) => { alive(); return h.write(source, options); },
     truncate: size => { alive(); h.truncate(size); },
-    flush: () => { alive(FLUSH_LIMIT_MS); h.flush(); alive(); },
-    close: () => { alive(CLOSE_LIMIT_MS); h.close(); alive(); },
+    flush: () => { alive(); h.flush(); alive(); },
+    close: () => { alive(SHORT_LIMIT_MS); try { h.close(); } finally { alive(); } },
   };
 }
 
 /** Send a sign of life at most once a second, unless its limit is a new one. */
 export function signsOfLife(send: (limitMs: number) => void, now = () => performance.now()): SignOfLife {
   let sent = -Infinity, last = 0;
-  return (limitMs = SILENCE_LIMIT_MS) => {
+  return (limitMs = STEP_LIMIT_MS) => {
     if (limitMs === last && now() - sent < 1000) return;
     sent = now();
     send(last = limitMs);
@@ -155,20 +154,20 @@ export function signsOfLife(send: (limitMs: number) => void, now = () => perform
 }
 
 export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife = () => {}): OpfsDirLike {
+  const step = async <T>(result: Promise<T>): Promise<T> => { alive(); try { return await result; } finally { alive(); } };
   const openSync = async (name: string): Promise<SyncAccessHandleLike> => {
-    alive();
-    const fh = await dir.getFileHandle(name, { create: true }) as OpfsFileHandleWithSync;
+    const fh = await step(dir.getFileHandle(name, { create: true })) as OpfsFileHandleWithSync;
     if (typeof fh.createSyncAccessHandle !== 'function') {
       throw new Error('OPFS FileSystemSyncAccessHandle unavailable in this browser context');
     }
-    return reportSteps(await fh.createSyncAccessHandle(), alive);
+    return reportSteps(await step(fh.createSyncAccessHandle()), alive);
   };
   return {
     openSync,
     async readSmallFile(name: string): Promise<ArrayBuffer | null> {
       try {
-        const fh = await dir.getFileHandle(name);
-        return (await fh.getFile()).arrayBuffer();
+        const file = await step((await step(dir.getFileHandle(name))).getFile());
+        return await step(file.arrayBuffer());
       } catch (err) {
         if (isOpfsNotFoundError(err)) return null;
         throw err;
@@ -184,7 +183,7 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
     },
     async removeEntry(name: string): Promise<void> {
       try {
-        await dir.removeEntry(name);
+        await step(dir.removeEntry(name));
       } catch (err) {
         if (isOpfsNotFoundError(err)) return;
         throw err;
@@ -193,15 +192,17 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
   };
 }
 
-export function createBrowserOpfsHost(alive?: SignOfLife): OpfsStorageHost {
+export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorageHost {
   return {
     async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
+      alive();
       const root = await navigator.storage.getDirectory();
       const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create });
       const dir = await base.getDirectoryHandle(`m_${key}`, { create });
       return wrapBrowserDir(dir, alive);
     },
     async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
+      alive(SHORT_LIMIT_MS);
       try {
         const root = await navigator.storage.getDirectory();
         const probeName = '_ifc_lite_sync_probe.tmp';
@@ -221,6 +222,8 @@ export function createBrowserOpfsHost(alive?: SignOfLife): OpfsStorageHost {
         return { supported: true };
       } catch (err) {
         return { supported: false, reason: err instanceof Error ? err.message : String(err) };
+      } finally {
+        alive();
       }
     },
     async estimateQuota(): Promise<{ quotaBytes: number; usageBytes: number }> {

@@ -60,6 +60,7 @@ export function storageFailure(error: unknown) {
 
 /** The same for a load refused before it starts. What the browser cannot do at all is not worth a retry. */
 export function storageRefusal(reason: UnboundedStorageFailureReason) {
+  if (reason === 'storage-unanswered') return { key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost', retry: true } as const;
   return reason === 'insufficient-disk-quota' || reason === 'private-browsing-or-tiny-quota'
     ? { key: 'unboundedStreaming.error.storageTooSmall', code: 'unbounded_storage_too_small', retry: true } as const
     : { key: 'unboundedStreaming.error.storageUnsupported', code: 'unbounded_storage_unsupported', retry: reason === 'quota-unavailable' } as const;

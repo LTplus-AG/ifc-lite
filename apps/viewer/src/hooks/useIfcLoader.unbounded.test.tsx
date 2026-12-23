@@ -16,10 +16,9 @@ import { streamingCoordinates, streamingFrame } from './ingest/unboundedIfcLoad.
 import { useIfcLoader } from './useIfcLoader.js';
 
 for (const [gate, size, message] of [
-  ['WebGPU', 0, /WebGPU/], ['OPFS', 0, /OPFS/],
-  ['WebGPU', 2 ** 31, /WebGPU/], ['quota', 2 ** 31, /Clear cached models/],
-  ['estimate', 2 ** 31, /storage estimate/], ['sync', 2 ** 31, /FileSystemSyncAccessHandle/],
-  ['persistence', 2 ** 31 + 1, /persistent browser storage/],
+  ['WebGPU', 0, /WebGPU/], ['OPFS', 0, /cannot store the working files/],
+  ['WebGPU', 2 ** 31, /WebGPU/], ['quota', 2 ** 31, /Free up disk space/],
+  ['estimate', 2 ** 31, /cannot store the working files/], ['sync', 2 ** 31, /cannot store the working files/],
 ] as const) {
   it(`keeps the displayed model when ${gate} preflight fails at ${size || 'opt-in'} (#13165)`, async () => {
     const location = Object.getOwnPropertyDescriptor(globalThis, 'location');
@@ -55,7 +54,6 @@ for (const [gate, size, message] of [
             if (gate === 'estimate') throw new Error('blocked');
             return { quota: 2 ** 32, usage: gate === 'quota' ? 2 ** 32 : 0 };
           },
-          persisted: async () => false,
           persist: async () => { requests.push('persist'); return false; },
         } });
         Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
@@ -77,8 +75,7 @@ for (const [gate, size, message] of [
       assert.equal(resets, 0);
       assert.equal(errors.length, 1);
       assert.match(errors[0]!, message);
-      assert.deepEqual(requests, gate === 'persistence' ? ['probeSyncAccessHandle', 'persist']
-        : gate === 'sync' ? ['probeSyncAccessHandle'] : []);
+      assert.deepEqual(requests, gate === 'sync' ? ['probeSyncAccessHandle'] : []);
       assert.equal(terminations, gate === 'WebGPU' ? 0 : 1);
       assert.deepEqual([...useViewerStore.getState().models.keys()], ['existing']);
       assert.equal(useViewerStore.getState().loading, false);

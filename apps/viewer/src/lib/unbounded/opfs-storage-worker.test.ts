@@ -182,7 +182,7 @@ describe('storage worker while tiles load (#14653)', () => {
   }
 
   describe('when the browser never answers (#14704)', () => {
-    beforeEach(() => { mock.timers.enable({ apis: ['setInterval'] }); });
+    beforeEach(() => { mock.timers.enable({ apis: ['setInterval', 'Date'] }); });
     afterEach(() => { mock.timers.reset(); });
     /** What became of `request` after so many seconds, and when it got there. */
     async function outcome(request: Promise<unknown>, seconds: number) {
@@ -200,7 +200,8 @@ describe('storage worker while tiles load (#14653)', () => {
         opfs.onChange = name => { if (name === 'blocks.bin' && ++seen === changes) opfs.dropped = 'normal'; };
         const result = await outcome(indexStreamed(client, 3), 100);
         assert.ok(isStorageLost(result?.error), String(result?.error));
-        assert.ok(storage.terminated && result!.after <= 20, `${result?.after} s`);
+        assert.ok(storage.terminated);
+        assert.equal(result?.after, 35, 'closing a file has 30 seconds, and never less');
         await assert.rejects(client.readCachedTile(1), isStorageLost);
       });
     }
@@ -210,44 +211,65 @@ describe('storage worker while tiles load (#14653)', () => {
       await indexStreamed(first.client, 3);
       first.client.dispose();
       opfs.onRead = name => (name === 'tiles_meta.bin' ? new Promise(() => {}) : undefined);
-      const result = await outcome(reopen(tab(opfs).client), 200);
+      const result = await outcome(reopen(tab(opfs).client), 1000);
       assert.ok(isStorageLost(result?.error), String(result?.error));
     });
 
     it('reports the loss when the worker is gone, whatever waits for it', async () => {
       const { storage, client } = tab(new MemoryOpfs());
       await indexStreamed(client, 3);
-      // Nothing waits: silence says nothing.
-      mock.timers.tick(3_600_000);
-      assert.equal((await client.readTileProducts(1)).length, 1);
       storage.stuck = true;
-      const results = await Promise.all([client.writeCachedTile(1, tile(1), true), client.readTileProducts(2)].map(request => outcome(request, 200)));
+      const results = await Promise.all([client.writeCachedTile(1, tile(1), true), client.readTileProducts(2)].map(request => outcome(request, 1000)));
       for (const result of results) assert.ok(isStorageLost(result?.error));
     });
 
-    it('waits for a worker that is at work, however long it takes', async () => {
-      const opfs = new MemoryOpfs(), { client } = tab(opfs);
-      let wait = 0, done: () => void = () => {};
-      opfs.onOpen = () => { wait++; return new Promise<void>(resolve => { done = resolve; }); };
-      const indexing = indexStreamed(client, 3);
-      let ended = false;
-      void indexing.finally(() => { ended = true; });
-      // Every step takes 55 s, so all of them take many minutes.
-      for (await settled(); !ended; await settled()) { mock.timers.tick(55_000); done(); }
-      await indexing;
-      assert.ok(wait > 15, `${wait} steps`);
+    it('takes silence for nothing while no request waits, also after one that could not be sent', async () => {
+      const { storage, client } = tab(new MemoryOpfs());
+      await indexStreamed(client, 3);
+      mock.timers.tick(3_600_000);
+      assert.equal((await client.readTileProducts(1)).length, 1);
+      const sent = mock.method(storage, 'postMessage', () => { throw new DOMException('could not be cloned', 'DataCloneError'); });
+      await assert.rejects(client.readTileProducts(2), { name: 'DataCloneError' });
+      sent.mock.restore();
+      mock.timers.tick(3_600_000);
+      assert.equal((await client.readTileProducts(2)).length, 1);
+      assert.equal(storage.terminated, false);
     });
 
-    it('gives the disk longer to take what was written than to close a file', () => {
+    // Any one step can be slow, and says nothing until it ends.
+    for (const restore of [false, true]) {
+      it(`waits for a worker whose steps are slow, ${restore ? 'restoring' : 'writing'} an index`, async () => {
+        const opfs = new MemoryOpfs(), first = tab(opfs);
+        if (restore) await indexStreamed(first.client, 3);
+        first.client.dispose();
+        const { storage, client } = tab(opfs), waiting: Array<() => void> = [];
+        const slow = () => new Promise<void>(resolve => { waiting.push(resolve); });
+        opfs.onOpen = slow;
+        opfs.onRead = slow;
+        let ended = false, steps = 0;
+        const work = (restore ? reopen(client) : indexStreamed(client, 3)).finally(() => { ended = true; });
+        work.catch(() => {});
+        for (await settled(); !ended; await settled()) {
+          assert.ok(waiting.length, 'a step is open');
+          for (let seconds = 0; seconds < 540; seconds += 5) mock.timers.tick(5000);
+          steps++;
+          waiting.shift()!();
+        }
+        await work;
+        assert.equal(storage.terminated, false);
+        assert.ok(steps > 10, `${steps} steps of nine minutes`);
+      });
+    }
+
+    it('reports each step once a second at most, and the short limit for closing at once', () => {
       const limits: number[] = [];
-      let now = 0;
-      const alive = signsOfLife(limitMs => { limits.push(limitMs); }, () => now);
+      const alive = signsOfLife(limitMs => { limits.push(limitMs); }, () => Date.now());
       const done = () => {}, h = reportSteps({ getSize: () => 0, read: () => 0, write: () => 0, truncate: done, flush: done, close: done }, alive);
-      for (; now < 3000; now += 10) h.write(new Uint8Array(1), { at: 0 });
-      assert.deepEqual(limits, [60_000, 60_000, 60_000], 'once a second');
+      for (let i = 0; i < 300; i++) { h.write(new Uint8Array(1), { at: 0 }); mock.timers.tick(10); }
+      assert.deepEqual(limits, [600_000, 600_000, 600_000]);
       h.flush();
       h.close();
-      assert.deepEqual(limits.slice(3), [600_000, 60_000, 15_000, 60_000]);
+      assert.deepEqual(limits.slice(3), [600_000, 30_000, 600_000]);
     });
   });
 

@@ -15,7 +15,7 @@ import { act, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcParser } from '@ifc-lite/parser';
-import type { ClashResult, ClashRule } from '@ifc-lite/clash';
+import { clashMemberKey, type ClashResult, type ClashRule } from '@ifc-lite/clash';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { ClashNamespace, createBimContext } from '@ifc-lite/sdk';
 import { LocalBackend } from '@/sdk/local-backend';
@@ -129,6 +129,15 @@ const RUNS = [
   { what: 'a main-thread duplicate scan', worker: null, cachedModel: true, detect: () => api.runDuplicates() },
 ] as const;
 
+/** Call `midRun` at the point named in `RUNS`; a cached model calls it itself. Returns what takes it down. */
+function atMidRun(worker: string | null, cachedModel: boolean): () => void {
+  if (worker) return installClashWorker((type) => { if (type === worker) midRun(); });
+  if (cachedModel) return () => {};
+  return useViewerStore.subscribe((s, prev) => {
+    if (s.clashProgress?.phase === 'narrow' && prev.clashProgress?.phase !== 'narrow') midRun();
+  });
+}
+
 describe('storeys that move while a clash run is going (#14707)', () => {
   for (const { what, worker, cachedModel, detect } of RUNS) {
     for (const [from, moves] of [['exploded', ['stacked']], ['stacked', ['exploded']], ['stacked', ['exploded', 'stacked']]] as const) {
@@ -136,12 +145,7 @@ describe('storeys that move while a clash run is going (#14707)', () => {
       it(`${what} finds what is shown: ${[from, ...moves].join(', then ')}`, async (t) => {
         if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
         await mount(worker !== null, cachedModel);
-        if (worker) restoreWorker = installClashWorker((type) => { if (type === worker) midRun(); });
-        else if (!cachedModel) {
-          restoreWorker = useViewerStore.subscribe((s, prev) => {
-            if (s.clashProgress !== prev.clashProgress && s.clashProgress?.phase === 'narrow' && s.clashProgress.done === 0) midRun();
-          });
-        }
+        restoreWorker = atMidRun(worker, cachedModel);
         reached = 0;
         midRun = () => { reached++; };
         await act(async () => { show(shown); });
@@ -154,10 +158,13 @@ describe('storeys that move while a clash run is going (#14707)', () => {
         const seq = useViewerStore.getState().clashRunSeq;
         const left: LevelDisplayMode[] = [...moves];
         // Both moves of "there and back" happen at one point: the storeys look the same to a later check.
-        midRun = () => { for (const mode of left.splice(0)) show(mode); };
+        const calm = reached;
+        reached = 0;
+        midRun = () => { reached++; for (const mode of left.splice(0)) show(mode); };
         await act(async () => { await detect(); });
         const state = useViewerStore.getState();
         assert.equal(left.length, 0, 'setup: the storeys moved during the run');
+        assert.equal(reached, calm + 1, 'the read was cut short at that point and done once more');
         assert.equal(state.clashError, null);
         assert.equal(state.clashRunSeq, seq + 1, 'one result is published');
         assert.equal(state.clashRunning, false);
@@ -187,12 +194,116 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     });
   }
 
+  for (const [change, apply] of [
+    ['a model is replaced under its id', (other: FederatedModel) => {
+      const models = new Map(useViewerStore.getState().models);
+      models.set('A', { ...models.get('A')!, ifcDataStore: other.ifcDataStore });
+      return models;
+    }],
+    ['a model is added', (other: FederatedModel) => new Map(useViewerStore.getState().models).set('C', other)],
+  ] as const) {
+    for (const { what, worker, cachedModel, detect } of RUNS) {
+      it(`${what} is not repeated on other models than its rules were made for: ${change}`, async (t) => {
+        if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+        await mount(worker !== null, cachedModel);
+        const store = await parse(BODY);
+        const other = { ...useViewerStore.getState().models.get('A')!, id: 'C', name: 'C.ifc', ifcDataStore: store,
+          idOffset: useViewerStore.getState().registerModelOffset('C', 99) } as FederatedModel;
+        other.geometryResult = { ...other.geometryResult!, meshes: [box(other.idOffset! + 1), box(other.idOffset! + 2)] };
+        restoreWorker = atMidRun(worker, cachedModel);
+        const seq = useViewerStore.getState().clashRunSeq;
+        let changes = 0;
+        midRun = () => {
+          if (changes++) return;
+          flushSync(() => useViewerStore.setState({ models: apply(other) }));
+          show('exploded');
+        };
+        await act(async () => { await detect(); });
+        const state = useViewerStore.getState();
+        assert.equal(changes, 1, 'the changed models are not read');
+        assert.equal(state.clashError, null);
+        assert.equal(state.clashRunSeq, seq, 'nothing is published');
+        assert.equal(state.clashRunning, false);
+      });
+    }
+  }
+
+  /** A rule that names its elements by number, as set filters resolve it for the model that is loaded then. */
+  const wallRule = (a: number, b: number): ClashRule =>
+    ({ id: `${a}-${b}`, name: 'Two walls', a: '*', b: '*', mode: 'hard', membersA: [clashMemberKey('A', a)], membersB: [clashMemberKey('A', b)] });
+  const WALLS = ['0aaaTW4LLX4xv5uCqZZG05', '0bbbTW4LLX4xv5uCqZZG05'] as const;
+  const NEW_WALLS = ['1aaaTW4LLX4xv5uCqZZG05', '1bbbTW4LLX4xv5uCqZZG05'] as const;
+  const replaceModel = async () => {
+    const store = await parse(BODY.map((line) => line.replace(WALLS[0], NEW_WALLS[0]).replace(WALLS[1], NEW_WALLS[1])));
+    return () => flushSync(() => useViewerStore.setState((s) => ({ models: new Map(s.models).set('A', { ...s.models.get('A')!, ifcDataStore: store }) })));
+  };
+
+  it('rules for the old model never meet the new one, and a new run with new rules works', async (t) => {
+    if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+    await mount(true, false);
+    const replace = await replaceModel();
+    restoreWorker = atMidRun('broadSetCatalog', false);
+    const seq = useViewerStore.getState().clashRunSeq;
+    let reads = 0;
+    midRun = () => { if (++reads === 1) { replace(); show('exploded'); show('stacked'); } };
+    await act(async () => { await api.run([wallRule(1, 2)]); });
+    assert.equal(reads, 1, 'the new model is not read');
+    assert.equal(useViewerStore.getState().clashError, null);
+    assert.equal(useViewerStore.getState().clashRunSeq, seq, 'nothing is published');
+    await act(async () => { await api.run([wallRule(2, 1)]); });
+    assert.equal(useViewerStore.getState().clashRunSeq, seq + 1);
+    const { clashes } = useViewerStore.getState().clashResult!;
+    assert.deepEqual(clashes.map(({ rule, a, b }) => [rule, a.key, b.key]), [['2-1', NEW_WALLS[1], NEW_WALLS[0]]]);
+  });
+
+  it('a model replaced while a worker run waits for a stored one ends the run, also when no storey moved', async (t) => {
+    if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+    await mount(true, true);
+    const replace = await replaceModel();
+    restoreWorker = installClashWorker(() => {});
+    const seq = useViewerStore.getState().clashRunSeq;
+    midRun = replace;
+    await act(async () => { await api.run([wallRule(1, 2)]); });
+    assert.equal(useViewerStore.getState().clashError, null);
+    assert.equal(useViewerStore.getState().clashRunSeq, seq, 'nothing is published');
+    assert.equal(useViewerStore.getState().clashRunning, false);
+  });
+
+  for (const { what, worker, cachedModel, detect } of RUNS) {
+    it(`${what} gives up with a message when the storeys never stand still`, async (t) => {
+      if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+      await mount(worker !== null, cachedModel);
+      restoreWorker = atMidRun(worker, cachedModel);
+      const seq = useViewerStore.getState().clashRunSeq;
+      let moves = 0;
+      midRun = () => { if (moves < 12) show(++moves % 2 ? 'exploded' : 'stacked'); };
+      await act(async () => { await detect(); });
+      const state = useViewerStore.getState();
+      assert.equal(moves, 5, 'the number of reads is limited');
+      assert.equal(state.clashRunSeq, seq, 'nothing is published');
+      assert.match(state.clashError ?? '', /storeys kept moving/);
+      assert.equal(state.clashErrorKind, 'unavailable');
+      assert.equal(state.clashRunning, false);
+
+      midRun = () => {};
+      await act(async () => { show('stacked'); });
+      await act(async () => { await detect(); });
+      assert.equal(useViewerStore.getState().clashError, null, 'a new run works once they stand still');
+      assert.equal(useViewerStore.getState().clashRunSeq, seq + 1);
+      assert.equal(useViewerStore.getState().clashResult!.clashes.length, 1);
+    });
+  }
+
   /** Runs clash.analyze on the walls; `midRun` is called once the boxes are compared. */
   async function analyze(t: TestContext) {
     await mount(false, false);
     const run = ClashNamespace.prototype.run;
     t.mock.method(ClashNamespace.prototype, 'run', function (this: ClashNamespace, ...[elements, rules, options]: Parameters<typeof run>) {
-      return run.call(this, elements, rules, { ...options, onProgress: (p) => { options?.onProgress?.(p); if (p.phase === 'narrow' && p.done === 0) midRun(); } });
+      let compared = false;
+      return run.call(this, elements, rules, { ...options, onProgress: (p) => {
+        options?.onProgress?.(p);
+        if (p.phase === 'narrow' && !compared) { compared = true; midRun(); }
+      } });
     });
     const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
     const input = { rules: [{ id: 'walls', name: 'Walls', a: 'IfcWall', b: 'IfcWall', mode: 'hard', tolerance: 0, clearance: 0 }] };
@@ -220,6 +331,29 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     assert.equal(out!.isError, true);
     assert.match(out!.text, /Geometry or placement changed during clash analysis/);
     assert.doesNotMatch(out!.text, /cancel/i);
+  });
+
+  it('clash.analyze answers that the storeys kept moving when they never stand still', async (t) => {
+    const dispatch = await analyze(t);
+    let moves = 0;
+    midRun = () => { if (moves < 12) show(++moves % 2 ? 'stacked' : 'exploded'); };
+    const out = await dispatch();
+    assert.equal(moves, 5, 'the number of reads is limited');
+    assert.equal(out!.isError, true);
+    assert.match(out!.text, /storeys kept moving/);
+  });
+
+  it('clash.analyze repeats its read when another model was replaced along with the move', async (t) => {
+    const dispatch = await analyze(t);
+    const store = await parse(BODY);
+    await act(async () => { useViewerStore.setState((s) => ({ models: new Map(s.models).set('C', { ...s.models.get('A')!, id: 'C', idOffset: 500 }) })); });
+    midRun = () => {
+      midRun = () => {};
+      flushSync(() => useViewerStore.setState((s) => ({ models: new Map(s.models).set('C', { ...s.models.get('C')!, ifcDataStore: store }) })));
+      show('stacked');
+    };
+    const out = await dispatch();
+    assert.equal(out!.isError, false, out!.text);
   });
 
   it('an edit made while a restarted run waits for the meshes ends it', async () => {

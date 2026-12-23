@@ -26,7 +26,7 @@ export const clashOperations = [operation<ClashInput>({
   id: 'clash.analyze', owner: 'clash', description: 'Run parameterized clash rules against live native geometry of the selected model. Uses the panel geometry collector (including instanced occurrences and exclusions) and SDK engine. Selectors are IFC type globs. Returns an analysis result without replacing the panel report or its visibility. Background execution supports cancellation.',
   effects: ['read'], capability: 'read', implementation: 'sdk',
 }, schema, async (input, c) => {
-  const [{ gatherClashElements }, { federationIsCurrent }, { jobPlacementIsCurrent }, { useViewerStore }, { atOneStoreyHeight }] = await Promise.all([
+  const [{ gatherClashElements }, { federationIsCurrent }, { jobPlacementIsCurrent }, { useViewerStore }, { atOneStoreyHeight, StoreysKeptMovingError }] = await Promise.all([
     import('@/lib/clash/gather-elements'), import('@/lib/federation/federation-identity'),
     import('@/lib/model-placement/placement-snapshot'), import('@/store'),
     import('@/lib/clash/one-storey-height'),
@@ -41,7 +41,8 @@ export const clashOperations = [operation<ClashInput>({
     if (!gathered.elements.length) throw unavailable('No native mesh geometry is loaded for this model.');
     const result = await c.model.bim.clash.run(gathered.elements, rules, { signal, exclusions: gathered.exclusions, onProgress: progress => c.progress?.({ phase: progress.phase, done: progress.done, total: progress.total }) });
     return { gathered, result };
-  }).catch((error: unknown) => {
+  }, c.model.id).catch((error: unknown) => {
+    if (error instanceof StoreysKeptMovingError) throw unavailable('The storeys kept moving during clash analysis, so there is no result. Run it again when they stand still.');
     // Storeys that moved along with an edit abort the read; only the caller's own signal is a cancel.
     throw isAbortError(error) && !c.signal?.aborted ? changedDuringRun() : error;
   });

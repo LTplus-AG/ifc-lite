@@ -4,7 +4,7 @@
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
 import { carryDetectedLift } from '@/lib/clash/level-shift';
-import { atOneStoreyHeight } from '@/lib/clash/one-storey-height';
+import { atOneStoreyHeight, StoreysKeptMovingError } from '@/lib/clash/one-storey-height';
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
@@ -220,6 +220,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       if (!stillWanted(myEpoch)) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (err instanceof ModelShapesUnreadableError) return refuseUnreadable(err);
+      if (err instanceof StoreysKeptMovingError) return state.setClashError(err.message, 'unavailable');
       if (err instanceof HostClashRuleRefusal) {
         state.setClashError(err.message, err.kind);
         return;
@@ -368,6 +369,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       if (!stillWanted(myEpoch)) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (err instanceof ModelShapesUnreadableError) return refuseUnreadable(err);
+      if (err instanceof StoreysKeptMovingError) return state.setClashError(err.message, 'unavailable');
       console.error('[clash] duplicate scan failed', err);
       state.setClashError(err instanceof Error ? err.message : String(err), 'internal');
       posthog.captureException(err, { context: 'clash_duplicates', ...errorCaptureProps(err) });

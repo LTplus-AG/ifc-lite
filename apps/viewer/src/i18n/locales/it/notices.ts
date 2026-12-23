@@ -69,6 +69,7 @@ export const noticesIt = {
   'notices.export.models': { one: '{models} modelli esportati ({count} modifica)', many: '{models} modelli esportati ({count} modifiche)', other: '{models} modelli esportati ({count} modifiche)' },
   'notices.export.emptySets': { one: '{count} set di proprietà vuoto omesso (IFCX non può rappresentare un set vuoto)', many: '{count} set di proprietà vuoti omessi (IFCX non può rappresentare un set vuoto)', other: '{count} set di proprietà vuoti omessi (IFCX non può rappresentare un set vuoto)' },
   'notices.export.sharedNames': { one: '{count} proprietà ha lo stesso nome in più set di proprietà ed è stato conservato un solo valore', many: '{count} proprietà hanno lo stesso nome in più set di proprietà ed è stato conservato un solo valore per ciascuna', other: '{count} proprietà hanno lo stesso nome in più set di proprietà ed è stato conservato un solo valore per ciascuna' },
+  'notices.export.roundedIntegers': { one: '{count} numero intero oltre 2^53 è stato scritto arrotondato', many: '{count} numeri interi oltre 2^53 sono stati scritti arrotondati', other: '{count} numeri interi oltre 2^53 sono stati scritti arrotondati' },
   'notices.export.ifcx': 'IFCX esportato. Nodi: {nodes}, mesh: {meshes}, proprietà: {properties}',
   'notices.export.csv.entities': 'Entità esportate in CSV',
   'notices.export.csv.properties': 'Proprietà esportate in CSV',

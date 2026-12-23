@@ -124,7 +124,7 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
 export function roundedIntegersNote(rounded: readonly { valueLost: boolean }[]): string {
   const lost = rounded.filter((r) => r.valueLost).length;
   if (lost === 0) return '';
-  return ` — ${lost} integer${lost === 1 ? '' : 's'} beyond 2^53 ${lost === 1 ? 'was' : 'were'} written rounded`;
+  return ` — ${translate('notices.export.roundedIntegers', { count: lost })}`;
 }
 
 /** Production dependency set for `buildChangedArtifacts`. */

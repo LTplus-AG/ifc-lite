@@ -95,7 +95,8 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                     ray_may_hit_aabb(p, exts[m], aabbs[m]) && point_inside(p, meshes[m], exts[m], aabbs[m])
                 };
                 !holds(outer) || {
-                    // A face without area has no way out.
+                    // A face without area has no way out. Only a safeguard: its band
+                    // would be infinite or not a number, so never below the step.
                     let nn = dot3(n, n);
                     nn > 0.0 && {
                         let band = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();

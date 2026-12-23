@@ -441,18 +441,21 @@ fn a_segment_that_only_touches_a_triangle_meets_it() {
 #[test]
 fn a_segment_meets_a_triangle_without_area_only_where_it_lies() {
     let line: Tri = [[0., 0., 0.], [4., 4., 4.], [2., 2., 2.]];
+    let long: Tri = [[0., 0., 0.], [40., 40., 40.], [20., 20., 20.]];
     let point: Tri = [[2., 2., 2.]; 3];
     for (what, t, q1, q2, meets) in [
         ("across the line", line, [1., 0., 0.], [1., 2., 2.], true),
         ("along the line", line, [1., 1., 1.], [3., 3., 3.], true),
         ("past the line, in one plane with it", line, [1., 0., 0.], [3., 2., 2.], false),
         ("past the line, not in one plane with it", line, [1., 2., 0.], [2., 3., 4.], false),
+        // It crosses the line in all three axis views, each time at another place.
+        ("past the line, crossing it in every view", long, [38., 41., 20.], [18., 11., 20.], false),
         ("stops before the line", line, [3., 1., 1.], [2., 1., 1.], false),
         ("through the point", point, [1., 1., 1.], [3., 3., 3.], true),
         ("past the point", point, [1., 1., 2.], [3., 2., 2.], false),
     ] {
         for (a, b) in [(q1, q2), (q2, q1)] {
-            for tri in [t, [t[1], t[2], t[0]], [t[1], t[0], t[2]]] {
+            for tri in [[0, 1, 2], [1, 2, 0], [2, 0, 1], [1, 0, 2], [0, 2, 1], [2, 1, 0]].map(|o| o.map(|i| t[i])) {
                 assert_eq!(super::ray_parity::exact_seg_touches_tri(a, b, &tri), meets, "{what}: {tri:?}");
             }
         }

@@ -25,8 +25,8 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
 
 /// Whether the segment `q1→q2` meets triangle `t` at all: unlike
 /// [`exact_seg_hits_tri`] it also counts an end on `t` and a line through one of
-/// its edges or corners, and a segment in the plane of `t`. Exact, also for a `t`
-/// without area.
+/// its edges or corners, and a segment in the plane of `t`. As exact as the
+/// predicates (their products must not underflow), also for a `t` without area.
 pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     let apart = |k: usize| {
         q1[k].max(q2[k]) < t[0][k].min(t[1][k]).min(t[2][k])
@@ -35,6 +35,8 @@ pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool
     if (0..3).any(apart) {
         return false;
     }
+    // Of a `t` without area the three sides lie on one line. A segment that is not in
+    // one plane with that line has a side of each sign, so it counts as beside too.
     let beside = |s: [Sign; 3]| s.contains(&Sign::Positive) && s.contains(&Sign::Negative);
     let ends = [q1, q2].map(|q| orient3d_explicit(t[0], t[1], t[2], q));
     if ends[0] != Sign::Zero && ends[0] == ends[1] {

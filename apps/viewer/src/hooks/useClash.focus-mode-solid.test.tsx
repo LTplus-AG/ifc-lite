@@ -46,6 +46,7 @@ import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoo
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { clashElementCache } from '@/lib/clash/element-cache';
+import { lastPublishedClashRun } from '@/lib/clash/host-run-publish';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
@@ -583,6 +584,21 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         useViewerStore.setState({ mutationViews: new Map() });
         await act(async () => lift.unmount());
       }
+    });
+  }
+
+  // The published run stays in memory until the next one, next to the copies kept for focus.
+  for (const [what, run] of [['a clash run', null], ['a duplicate scan', () => api!.runDuplicates()]] as const) {
+    it(`${what} publishes the element types without the geometry they were gathered with`, async () => {
+      await seed();
+      if (run) {
+        const before = lastPublishedClashRun();
+        await act(async () => { await run(); });
+        assert.notEqual(lastPublishedClashRun(), before, 'setup: the scan published');
+      }
+      const types = lastPublishedClashRun()!.context.elementTypes;
+      assert.equal(types.length, 3);
+      for (const type of types) assert.deepEqual(Object.keys(type).sort(), ['key', 'model', 'tag']);
     });
   }
 

@@ -18,6 +18,7 @@ export type {
 import { composeIfcx } from './composition.js';
 import { finalizeIfcx, finalizeFederatedResult } from './finalize.js';
 import { safeUtf8Decode } from '@ifc-lite/data';
+import { parseIfcxJson } from './integer-json.js';
 
 // Federated composition imports
 import { LayerStack, createLayerStack } from './layer-stack.js';

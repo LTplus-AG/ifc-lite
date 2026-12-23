@@ -159,7 +159,8 @@ export function buildStepSeedSource(
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
           const values = psets[pset.name] ?? (psets[pset.name] = Object.create(null));
-          const value = Array.isArray(prop.value) ? JSON.stringify(prop.value) : unroundedPropertyValue(store, null, expressId, pset.name, prop);
+          const exact = unroundedPropertyValue(store, null, expressId, pset.name, prop);
+          const value = Array.isArray(exact) ? JSON.stringify(exact) : exact;
           values[prop.name] = {
             type: prop.dataType ?? PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel',
             value,

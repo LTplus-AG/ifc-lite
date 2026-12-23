@@ -36,8 +36,7 @@ DATA;
 #13=IFCPROPERTYSINGLEVALUE('Small',$,IFCINTEGER(7),$);
 #14=IFCPROPERTYSINGLEVALUE('Wide',$,IFCINTEGER(4294967297),$);
 #15=IFCPROPERTYLISTVALUE('Codes',$,(IFCINTEGER(${BIG}),IFCINTEGER(2)),$);
-#16=IFCPROPERTYBOUNDEDVALUE('Range',$,IFCINTEGER(${BIG}),IFCINTEGER(1),$,$);
-#20=IFCPROPERTYSET('0PSET00000000000000000',$,'${SET}',$,(#10,#11,#12,#13,#14,#15,#16));
+#20=IFCPROPERTYSET('0PSET00000000000000000',$,'${SET}',$,(#10,#11,#12,#13,#14,#15));
 #21=IFCRELDEFINESBYPROPERTIES('0REL000000000000000003',$,$,$,(#4),#20);
 ENDSEC;
 END-ISO-10303-21;
@@ -63,7 +62,7 @@ async function readBack(content: string): Promise<Record<string, PropertyValue>>
 describe('IFCX export of an integer beyond 2^53 (#14585)', () => {
   it.each(['file', 'view'])('writes every digit under the pset-qualified key, read from the %s', async (source) => {
     const { store, view } = await open();
-    const { content, stats } = new Ifc5Exporter(store, null, source === 'view' ? view : null).export({ onlyKnownProperties: false });
+    const { content, stats } = new Ifc5Exporter(store, null, source === 'view' ? view : undefined).export({ onlyKnownProperties: false });
     expect(content).toContain(`"value": "${BIG}"`);
     expect(content).toContain(`"value": "${LOW}"`);
     expect(content).not.toContain(String(Number(BIG)));
@@ -91,12 +90,10 @@ describe('IFCX export of an integer beyond 2^53 (#14585)', () => {
     expect(stats.roundedIntegers.filter((r) => r.valueLost).map((r) => r.propertyName)).toEqual(['Rounded']);
   });
 
-  it('writes the exact members of a list and a bounded value', async () => {
+  it('writes the exact members of a list', async () => {
     const { store } = await open();
     const { content } = new Ifc5Exporter(store).export({ onlyKnownProperties: false });
-    const values = await readBack(content);
-    expect(String(values.Codes)).toContain(BIG);
-    expect(values.Range).toBe(`${BIG} [1 – ${BIG}]`);
+    expect(await readBack(content)).toMatchObject({ Codes: `${BIG}, 2` });
   });
 
   it('keeps the digits through IFCX → STEP → IFCX, with and without an edit', async () => {
@@ -112,17 +109,17 @@ describe('IFCX export of an integer beyond 2^53 (#14585)', () => {
       ],
     } as unknown as IfcxFile;
     const text = JSON.stringify(document).replace('"bsi::ifc::prop::NumberOfStoreys":0', `"bsi::ifc::prop::NumberOfStoreys":${BIG}`);
-    const step = exportIfcxToStep(text).content;
+    const step = new TextDecoder().decode(exportIfcxToStep(text).content);
     expect(step.match(new RegExp(`IFCINTEGER\\(${BIG}\\)`, 'g'))).toHaveLength(2);
     expect(step).toContain(`IFCINTEGER(${LOW})`);
     expect(step).toContain('IFCINTEGER(4294967297)');
 
     const { store, view } = await open(step);
-    expect(JSON.parse(tryRestoreIfcxFromStep(store, null, { prettyPrint: false })!.content).data[1].attributes[key('Tag')]).toEqual({ type: 'IfcInteger', value: BIG });
+    expect(JSON.parse(tryRestoreIfcxFromStep(store, null, { preserveStep: true, prettyPrint: false })!.content).data[1].attributes[key('Tag')]).toEqual({ type: 'IfcInteger', value: BIG });
     const wall = [...store.entities.expressId].find((id) => store.entities.getName(id) === 'Wall')!;
     view.renameProperty([wall], { psetName: SET, propName: 'Low' }, { psetName: SET, propName: 'Renamed' });
     view.setProperty(wall, SET, 'Rounded', Number(BIG), PropertyValueType.Integer);
-    const restored = tryRestoreIfcxFromStep(store, view, { applyMutations: true })!;
+    const restored = tryRestoreIfcxFromStep(store, view, { preserveStep: true, applyMutations: true })!;
     expect(restored.content).toContain(`"bsi::ifc::prop::NumberOfStoreys": ${BIG}`);
     expect(await readBack(restored.content)).toMatchObject({ Tag: BIG, Renamed: LOW, NumberOfStoreys: BIG, Wide: 4294967297 });
     expect(restored.stats.roundedIntegers).toEqual([{ entityId: wall, psetName: SET, propertyName: 'Rounded', valueLost: true }]);

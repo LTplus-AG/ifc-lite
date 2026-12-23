@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { cleanup, render, waitFor } from '@/test/render';
+import { cleanup, render, renderCommits, waitFor } from '@/test/render';
 import { stubTerrainTiles } from '@/test/terrain-tiles';
 import {
   pendingCustomTilesets,
@@ -281,6 +281,57 @@ test('the suggested ground height comes from the open terrain and stays the same
     assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
   } finally {
     Reflect.deleteProperty(stubViewers, 'push');
+    tiles.restore();
+  }
+});
+
+/** The 3D world on a base map that needs no token, with nothing known about the ground. */
+function openWorld(conversion: MapConversion) {
+  useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: '', cesiumTerrainEnabled: false,
+    cesiumTerrainHeight: null, cesiumTerrainSource: null, cesiumTerrainSaveHeight: null, cesiumTerrainClipY: null, cesiumGlobePlacementStatus: null });
+  return <CesiumOverlay mapConversion={conversion} projectedCRS={TEST_PROJECTED_CRS} />;
+}
+
+test('a silent terrain host does not hold back the 3D world, and its height is filled in when it comes (#14679)', async () => {
+  let answer!: () => void;
+  const tiles = stubTerrainTiles(545.5, { zoom: 16, answer: new Promise<void>((done) => { answer = done; }) });
+  try {
+    render(openWorld({ ...TEST_MAP_CONVERSION, eastings: 2610000 }));
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus !== null, 'the model is placed without the height');
+    assert.ok(tiles.zooms.length > 0, 'the height has been asked for');
+    assert.equal(useViewerStore.getState().cesiumTerrainSource, null, 'and is still outstanding');
+    const placed = useViewerStore.getState().cesiumGlobePlacementStatus;
+    await act(async () => { answer(); });
+    await waitFor(() => useViewerStore.getState().cesiumTerrainHeight !== null, 'the height is filled in');
+    const { cesiumTerrainHeight, cesiumTerrainSaveHeight, cesiumTerrainClipY, cesiumGlobePlacementStatus } = useViewerStore.getState();
+    assert.deepEqual([cesiumTerrainHeight, cesiumTerrainSaveHeight], [545.5, 545.5]);
+    assert.ok(cesiumTerrainClipY !== null && Math.abs(cesiumTerrainClipY - 145.5) < 0.01, `ground 145.5 m above the model, not ${cesiumTerrainClipY}`);
+    assert.equal(cesiumGlobePlacementStatus, placed, 'the model is not placed a second time');
+  } finally {
+    tiles.restore();
+  }
+});
+
+test('a late ground height leaves the height the user set meanwhile alone (#14679)', async () => {
+  let answer!: () => void;
+  const tiles = stubTerrainTiles(545.5, { zoom: 16, answer: new Promise<void>((done) => { answer = done; }) });
+  const before = useViewerStore.getState().georefMutations;
+  try {
+    const conversion = { ...TEST_MAP_CONVERSION, eastings: 2620000 };
+    useViewerStore.setState({ georefMutations: new Map([['m', { mapConversion: { orthogonalHeight: 500 } }]]) });
+    const typed = useViewerStore.getState().georefMutations;
+    const { rerender } = renderCommits(openWorld(conversion), () => null);
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus !== null, 'the model is placed');
+    const first = useViewerStore.getState().cesiumGlobePlacementStatus;
+    rerender(<CesiumOverlay mapConversion={{ ...conversion, orthogonalHeight: 500 }} projectedCRS={TEST_PROJECTED_CRS} />);
+    await waitFor(() => useViewerStore.getState().cesiumGlobePlacementStatus !== first, 'the model is placed at the typed height');
+    await act(async () => { answer(); });
+    await waitFor(() => useViewerStore.getState().cesiumTerrainHeight !== null, 'the height is filled in');
+    const state = useViewerStore.getState();
+    assert.equal(state.georefMutations, typed, 'nothing is written to the georeference');
+    assert.ok(state.cesiumTerrainClipY !== null && Math.abs(state.cesiumTerrainClipY - 45.5) < 0.01, `measured from the typed height, not ${state.cesiumTerrainClipY}`);
+  } finally {
+    useViewerStore.setState({ georefMutations: before });
     tiles.restore();
   }
 });

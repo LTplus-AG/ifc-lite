@@ -18,8 +18,10 @@ export interface TerrainTiles {
 }
 
 /** `height` null publishes no tile. `other` answers every request that is not a terrain tile. */
-export function stubTerrainTiles(height: number | null, { zoom = 12, status = 404, other }: {
+export function stubTerrainTiles(height: number | null, { zoom = 12, status = 404, answer, other }: {
   zoom?: number;
+  /** Holds every tile back until it settles, or for good: a slow or silent host. */
+  answer?: Promise<void>;
   /** Status of the tiles that are not served. */
   status?: number;
   other?: (url: string, init?: RequestInit) => Response | Promise<Response>;
@@ -32,6 +34,11 @@ export function stubTerrainTiles(height: number | null, { zoom = 12, status = 40
     init?.signal?.throwIfAborted();
     const asked = Number(url.slice(TILES.length).split('/')[0]);
     zooms.push(asked);
+    if (answer) {
+      await Promise.race([answer, new Promise((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      })]);
+    }
     return height !== null && asked === zoom ? new Response(new Uint8Array([1])) : new Response(null, { status });
   }) as typeof fetch;
   globalThis.createImageBitmap = (async () => ({ width: SIZE, height: SIZE, close() {} })) as unknown as typeof createImageBitmap;

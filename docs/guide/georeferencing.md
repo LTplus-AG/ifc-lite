@@ -36,6 +36,8 @@ Every ground height the viewer suggests is read from the open terrain tiles of [
 
 IFClite does not convert the height to the model's vertical datum; national systems can differ from EGM2008 by a metre or more. If you marked the model's heights as ellipsoidal, the EGM96 geoid height is added when you apply the value. The suggestion is not survey data.
 
+The 3D world does not wait for this height. The model is placed first, and the suggestion appears in the panel when the terrain service has answered. A height you entered in the meantime stays as it is.
+
 ## Show
 
 ```bash

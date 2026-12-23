@@ -13,6 +13,8 @@
 
 import { useEffect, type RefObject } from 'react';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
+import { CameraFloor } from '@/lib/geo/camera-floor';
+import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { getCesiumModule } from './cesium-module';
 
@@ -23,8 +25,6 @@ export interface UseCesiumCameraSyncParams {
   /** The camera-side bridge, which may differ from the model's while a
    *  placement draft is previewing; falls back to `bridgeRef`. */
   cameraBridgeRef: RefObject<CesiumBridge | null>;
-  /** Terrain clip height, re-read each frame. */
-  terrainClipY: number | null;
   /**
    * Owned by the CALLER, not this hook. The viewer effect cancels the loop from
    * its own cleanup, and every cleanup in a commit runs before any effect
@@ -39,7 +39,6 @@ export function useCesiumCameraSync({
   viewerRef,
   bridgeRef,
   cameraBridgeRef,
-  terrainClipY,
   rafRef,
 }: UseCesiumCameraSyncParams): void {
 
@@ -51,6 +50,7 @@ export function useCesiumCameraSync({
     if (!viewer) return;
 
     let cancelled = false;
+    const floor = new CameraFloor();
 
     function syncCamera() {
       if (cancelled) return;
@@ -70,13 +70,12 @@ export function useCesiumCameraSync({
       const camUp = camera.getUp();
       const fov = camera.getFOV();
 
-      if (terrainClipY !== null) {
-        const minCameraY = terrainClipY + 0.05;
-        if (camPos.y < minCameraY) {
-          const dy = minCameraY - camPos.y;
-          camPos = { ...camPos, y: minCameraY };
-          camTarget = { ...camTarget, y: camTarget.y + dy };
-        }
+      // Read per frame: the ground height can arrive long after the view is up.
+      const ground = useViewerStore.getState().cesiumTerrainClipY;
+      const lift = floor.lift(ground === null ? null : ground + 0.05, camPos.y, performance.now());
+      if (lift > 0) {
+        camPos = { ...camPos, y: camPos.y + lift };
+        camTarget = { ...camTarget, y: camTarget.y + lift };
       }
 
       // bridge.modelOrigin.height already has the placement baked in, so the
@@ -95,5 +94,5 @@ export function useCesiumCameraSync({
         rafRef.current = null;
       }
     };
-  }, [status, terrainClipY, viewerRef, bridgeRef, cameraBridgeRef, rafRef]);
+  }, [status, viewerRef, bridgeRef, cameraBridgeRef, rafRef]);
 }

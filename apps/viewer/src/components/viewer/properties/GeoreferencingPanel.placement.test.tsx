@@ -157,3 +157,23 @@ it('#14151 applies a searched terrain height at the ground storey above a baseme
   await choose(apply);
   assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 100);
 });
+
+it('#14679 a ground height that arrives late does not replace the height the user typed', async () => {
+  const ui = await open();
+  let answer!: () => void;
+  tiles = stubTerrainTiles(15.5, { answer: new Promise<void>(done => { answer = done; }) });
+  await choose('Vienna');
+  const height = () => ui.querySelector<HTMLInputElement>('form input[name="height"]');
+  await waitFor(() => !!height(), 'exact placement');
+  const input = height();
+  assert.ok(input);
+  type(input, '7.25');
+  await act(async () => { answer(); });
+  await waitFor(() => ui.textContent?.includes('15.5 METRE') === true, 'the estimate has arrived');
+  assert.equal(input.value, '7.25');
+  const submit = ui.querySelector<HTMLButtonElement>('form button[type="submit"]');
+  assert.ok(submit);
+  click(submit);
+  await settle();
+  assert.equal(useViewerStore.getState().georefMutations.get('m')?.mapConversion?.orthogonalHeight, 7.25);
+});

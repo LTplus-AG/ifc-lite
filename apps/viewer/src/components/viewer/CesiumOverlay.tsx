@@ -104,7 +104,6 @@ export function CesiumOverlay({
   const customTilesetUrl = dataSource === 'custom-3dtiles' ? storedCustomTilesetUrl : null;
   const ionToken = useViewerStore((s) => s.cesiumIonToken);
   const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled);
-  const terrainClipY = useViewerStore((s) => s.cesiumTerrainClipY);
 
   // Active 3D context tileset (Google Photorealistic / OSM buildings) — kept so
   // solar mode can toggle its shadow casting/receiving.
@@ -271,7 +270,7 @@ export function CesiumOverlay({
   invalidateSolarRef.current = invalidateSolar;
 
   // ─── Camera sync: mirror the viewport's pose onto the globe, per frame ──
-  useCesiumCameraSync({ status, viewerRef, bridgeRef, cameraBridgeRef, terrainClipY, rafRef });
+  useCesiumCameraSync({ status, viewerRef, bridgeRef, cameraBridgeRef, rafRef });
 
   if (!cesiumEnabled || !mapConversion || !projectedCRS) {
     return null;

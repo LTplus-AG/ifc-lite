@@ -43,6 +43,7 @@ export type {
 export type { Matrix } from './param/matrix.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';
+export { resolveNodePaths } from './composition-paths.js';
 export { applyTombstones, isTombstoned } from './tombstones.js';
 export { bakeLayers, type BakeOptions } from './bake.js';
 export {

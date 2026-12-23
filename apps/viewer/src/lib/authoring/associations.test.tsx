@@ -22,6 +22,10 @@ import { StepExporter } from '@ifc-lite/export';
 import { useViewerStore } from '@/store/index.js';
 import { resolveEntityRef } from '@/store/resolveEntityRef.js';
 import { pathForEntity, pathForGuid, registerEntityPath, registerStoreSlot } from '@/lib/collab/entity-paths.js';
+import { ExpressIdsExhaustedError } from '@ifc-lite/mutations';
+import { federationRegistry } from '@ifc-lite/renderer';
+import { dismiss, getToasts } from '@/components/ui/toast-store.js';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { cleanup, click, render, settle, type as typeInput } from '@/test/render.js';
 import { AddMaterialDialog } from '@/components/viewer/PropertyEditor.js';
@@ -152,6 +156,31 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
     cleanup();
     assert.doesNotMatch(text, /Material \[Steel\]/, 'no look-alike property set');
     assert.deepEqual(extractAllMaterialsOnDemand(reparsed, 10).map((m) => m.name), ['Steel']);
+  });
+
+  it('says so once when the model has too few ids left for what is added (#14699)', async () => {
+    federationRegistry.clear();
+    try {
+      federationRegistry.registerModel('m', 42);
+      store = await seed(IFC4);
+      const view = getOrCreateMutationView({ getState: useViewerStore.getState } as never, 'm')!;
+      view.setExpressIdWatermark(1_000_041); // One left: the first record fits, the next does not.
+      const said = () => getToasts().filter(({ message }) => /not have enough safe entity IDs/.test(message));
+      // The classification dialog does not catch the error.
+      assert.throws(() => api().addClassificationAssociation('m', 10, { system: 'Uniclass', identification: 'Ss_25' }), ExpressIdsExhaustedError);
+      await settle();
+      assert.deepEqual(said().map(({ count }) => count), [1]);
+      for (const { id } of said()) dismiss(id);
+      // The material dialog shows the text of the error itself.
+      const container = render(<AddMaterialDialog modelId="m" entityId={10} entityType="IfcWall" />);
+      click([...container.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Add material')!);
+      typeInput([...document.body.querySelectorAll('input')].find((i) => i.placeholder === 'e.g., Concrete C30/37') as HTMLInputElement, 'Steel');
+      click([...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Add Material')!);
+      await settle();
+      cleanup();
+      assert.deepEqual(said().map(({ count }) => count), [1]);
+      assert.equal(view.getNewEntityCount(), 0);
+    } finally { federationRegistry.clear(); }
   });
 
   describe('IFC4', () => {

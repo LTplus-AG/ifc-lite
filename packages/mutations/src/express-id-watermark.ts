@@ -59,16 +59,35 @@ export function highestExistingExpressId(store: MutationStoreShape): number {
 
 /** The model has no express id left for a new entity. Nothing was created. */
 export class ExpressIdsExhaustedError extends RangeError {
-  constructor(readonly expressId: number) {
-    super(`This model can take no more new elements: #${expressId} is not one of its express ids.`);
+  readonly reason = 'id-space-exhausted';
+  constructor(readonly expressId: number, message = 'This model does not have enough safe entity IDs for edits in this session') {
+    super(message);
     this.name = 'ExpressIdsExhaustedError';
   }
 }
 
-/** The id after `last`, for a new entity. Every id is given out here, and none that `mayGive` refuses. */
-export function giveExpressId(last: number, mayGive?: (id: number) => boolean): number {
-  if (mayGive?.(last + 1) === false) throw new ExpressIdsExhaustedError(last + 1);
+/** Which ids are a model's to give, where several models share one range of numbers. */
+export interface ExpressIdLimit {
+  mayGive: (id: number) => boolean;
+  /** The text of the error, in the person's language. */
+  message?: () => string;
+  /** An edit made in a draft needs an id the model does not have. Tell the person: the error ends the edit. */
+  onDraftRefused?: () => void;
+}
+
+/** The id after `last`, for a new entity. Every id is given out here, and none beyond the limit. */
+export function giveExpressId(last: number, limit?: ExpressIdLimit): number {
+  if (limit && !limit.mayGive(last + 1)) throw new ExpressIdsExhaustedError(last + 1, limit.message?.());
   return last + 1;
+}
+
+/** The limit for a draft: the same ids, and a refusal is reported once, however deep the drafts are nested. */
+export function draftExpressIdLimit(limit?: ExpressIdLimit): ExpressIdLimit | undefined {
+  return limit && { message: limit.message, mayGive: (id) => {
+    if (limit.mayGive(id)) return true;
+    limit.onDraftRefused?.();
+    return false;
+  } };
 }
 
 /** Scan every source index and replace the per-store cached maximum. */

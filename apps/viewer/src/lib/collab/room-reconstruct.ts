@@ -21,6 +21,7 @@ import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { ownsExpressId } from '@/store/overlay-capacity';
+import { roomMutationViewFor } from './room-model-target';
 import { applyRoomModelData } from './room-model-apply';
 import { registerEntityMaps, registerStoreSlot } from './entity-paths';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
@@ -43,9 +44,9 @@ export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
 export type RoomReconstructState = Pick<
   ViewerState,
-  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'clearMutationView' | 'mutationViews'
+  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'clearMutationView'
 > &
-  Parameters<typeof applyRoomModelData>[0];
+  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0];
 export interface RoomReconstructDeps {
   roomId: string;
   session: CollabSession;
@@ -165,7 +166,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     let state = slots.get(modelId);
     if (!state) slots.set(modelId, state = { modelId, created: false, ids: new RoomEntityIds(), meshCount: 0 });
     let payload: ViewerModelPayload | null;
-    const lastGiven = () => (deps.get().mutationViews.get(modelId)?.peekNextExpressId() ?? 1) - 1;
+    const lastGiven = () => (roomMutationViewFor(deps.get(), modelId)?.peekNextExpressId() ?? 1) - 1;
     do {
       state.ids.adopt(lastGiven());
       payload = await parseSlot(slot, modelId, state.ids);

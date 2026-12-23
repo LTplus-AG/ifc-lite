@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import { parsePath } from './path-resolver.js';
 
-interface ChildSource {
+/** What a node holds and inherits, by edge name; `null` removes an edge. */
+export interface ChildSource {
   children: Record<string, string | null>;
   inherits: Record<string, string | null>;
 }
@@ -67,6 +68,15 @@ export function reconcileInheritance<T>(nodes: ReadonlyMap<string, ChildSource>,
     if (pass < 15) federation?.restore();
   }
   throw new RangeError('IFCX inheritance alias reconciliation limit exceeded');
+}
+
+/**
+ * Replace every edge that names its target by a path (`project/level`) with the node that path leads to, in place, as
+ * composition does before it reads the tree. A path that leads nowhere stays as it is.
+ */
+export function resolveNodePaths(nodes: ReadonlyMap<string, ChildSource>): void {
+  reconcileInheritance(nodes);
+  resolveChildPaths(nodes, Infinity);
 }
 
 function compositionTarget(nodes: ReadonlyMap<string, ChildSource>, target: string, cache: Map<string, string | null>, maxDepth: number) {

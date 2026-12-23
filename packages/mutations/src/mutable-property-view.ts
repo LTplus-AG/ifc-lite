@@ -39,7 +39,7 @@ import {
   type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
-import { giveExpressId } from './express-id-watermark.js';
+import { draftExpressIdLimit, giveExpressId } from './express-id-watermark.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 
@@ -64,7 +64,7 @@ export class MutablePropertyView extends MutableOverlayState {
       hasGlobalId: id => this.hasGlobalId(id),
       rebuild: snapshot => {
         const draft = this.detachedReadView(snapshot);
-        draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, this.mayGiveExpressId);
+        draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit));
         for (const id of draft.getAttributeOverrideEntityIds()) draft.indexAttributeOverride(id);
         return draft.overlayState();
       },
@@ -72,7 +72,7 @@ export class MutablePropertyView extends MutableOverlayState {
       publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
       draft: (snapshot, minNextExpressId = 1) => {
         const draft = this.detachedReadView(snapshot);
-        draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()), undefined, this.mayGiveExpressId);
+        draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()), undefined, draftExpressIdLimit(this.expressIdLimit));
         registerOverlayOrigin(draft, this);
         return draft;
       },
@@ -102,7 +102,7 @@ export class MutablePropertyView extends MutableOverlayState {
   prepareAtomic<T>(edit: (draft: MutablePropertyView) => T): { result: T; validate(): void; commit(): void; rollback(): void } {
     const original = this.copyOverlayState();
     const draft = this.snapshotForInspection();
-    draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, this.mayGiveExpressId);
+    draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit));
     const result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
       && 'then' in result && typeof result.then === 'function') {
@@ -247,7 +247,7 @@ export class MutablePropertyView extends MutableOverlayState {
       throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
     }
     return this.withDeferredAllocatorNotification(() => {
-      const expressId = this.nextAllocatedId = giveExpressId(this.nextAllocatedId, this.mayGiveExpressId);
+      const expressId = this.nextAllocatedId = giveExpressId(this.nextAllocatedId, this.expressIdLimit);
       const creationId = generateMutationId();
       const entity: NewEntity = { expressId, type: type.trim(), attributes: snapshotAttributeValue(attributes), creationId };
       this.newEntities.set(expressId, entity, expressId);

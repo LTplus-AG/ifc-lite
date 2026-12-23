@@ -11,6 +11,7 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
+import type { ExpressIdLimit } from './express-id-watermark.js';
 import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -94,7 +95,7 @@ export class MutableOverlayState extends OverlayRevisions {
   protected sourceWatermark = 0;
   protected minNextExpressId: () => number = () => 1;
   private onNextExpressIdChange?: () => void;
-  protected mayGiveExpressId?: (id: number) => boolean; // those after the model's own can be another model's (#14699)
+  protected expressIdLimit?: ExpressIdLimit; // ids after the model's own can be another model's (#14699)
   private allocatorNotificationDepth = 0;
   protected get nextAllocatedId(): number { return this.allocatedId; }
   protected set nextAllocatedId(id: number) {
@@ -104,10 +105,9 @@ export class MutableOverlayState extends OverlayRevisions {
   }
 
   /** Supply external ownership without coupling mutations to a registry. The floor is read again on clear, because
-   * published ownership is permanent. Where `mayGive` refuses the next id, creating throws `ExpressIdsExhaustedError`. */
-  configureExpressIdAllocator(minNextExpressId: () => number, onChange?: () => void, mayGive?: (id: number) => boolean): void {
-    this.minNextExpressId = minNextExpressId;
-    this.mayGiveExpressId = mayGive;
+   * published ownership is permanent. Where `limit` refuses the next id, creating throws `ExpressIdsExhaustedError`. */
+  configureExpressIdAllocator(minNextExpressId: () => number, onChange?: () => void, limit?: ExpressIdLimit): void {
+    [this.minNextExpressId, this.expressIdLimit] = [minNextExpressId, limit];
     this.onNextExpressIdChange = onChange;
     this.nextAllocatedId = Math.max(this.nextAllocatedId, this.sourceWatermark, minNextExpressId() - 1);
   }

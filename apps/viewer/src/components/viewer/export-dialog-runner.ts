@@ -32,7 +32,7 @@ import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONL
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import type { ExportProgress, SectionExportOptions } from '@ifc-lite/export';
-import { activeChangesJsonMutations, exportChangesJson } from './export-changes-json.js';
+import { activeChangesJsonMutations, changedEntityIds, exportChangesJson } from './export-changes-json.js';
 import { buildMergeInputs, emptyMergeRefusal, mergedModels, mergeSkipNotice } from './export-merge-inputs';
 import type { resolveExportModel } from './export-model-selection';
 import type { ExportOutputInfo } from './export-output-format.js';
@@ -289,15 +289,14 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       let effectiveVisibleOnly = visibleOnly;
       let effectiveApplyMutations = applyMutations;
 
-      if (changesOnly && mutationView) {
-        // Compute the set of entity IDs that have mutations
-        const mutations = mutationView.getMutations();
-        const mutatedEntityIds = new Set<number>();
-        for (const m of mutations) {
-          mutatedEntityIds.add(m.entityId);
+      if (changesOnly) {
+        // isolatedEntityIds is the allowlist: only the elements with an edit still in effect. Without any there is nothing to write.
+        localIsolated = changedEntityIds(selectedModelId, mutationView, useViewerStore);
+        if (localIsolated.size === 0) {
+          const message = t('exportChangesReviewDialog.noPendingChanges');
+          toast.error(message);
+          return { success: false, message };
         }
-        // Use isolatedEntityIds as an allowlist to export only mutated entities
-        localIsolated = mutatedEntityIds;
         effectiveVisibleOnly = true;
         effectiveApplyMutations = true;
       } else if (visibleOnly) {

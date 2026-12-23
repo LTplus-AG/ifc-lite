@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { refuseTooWideAtLoad } from './columnar-source-read.js';
-import { IfcParser } from './index.js';
+import { EntityExtractor, IfcParser } from './index.js';
 import { contiguousSourceBytes } from './source-bytes.js';
 
 const pad = (count: number) => ',$'.repeat(count);
@@ -84,5 +84,10 @@ describe('a record too wide to build, when a file loads (#14546)', () => {
     }
     expect(refused(`(${list(5000, '#1')}),#2`)).toBe(false);
     expect(refusals()).toEqual(Array(10).fill(7));
+  });
+
+  // A model without its file has no source, and its readers are still made.
+  it('leaves a reader without a source alone', () => {
+    expect(() => new EntityExtractor(undefined as never)).not.toThrow();
   });
 });

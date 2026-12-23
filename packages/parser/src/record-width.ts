@@ -14,10 +14,13 @@ const log = createLogger('EntityExtractor');
 const reportedIn = new WeakMap<object, Set<number>>();
 
 /** The reported records of one source. The readers of a load share the source
- * and so report a record once. A reader keeps this set, not the source. */
-export function reportedRecords(source: object): Set<number> {
-  let reported = reportedIn.get(source);
-  if (!reported) reportedIn.set(source, reported = new Set());
+ * and so report a record once. A reader keeps this set, not the source. A model
+ * without its file has no source, and its reader gets a set of its own. */
+export function reportedRecords(source: object | undefined): Set<number> {
+  const known = source && reportedIn.get(source);
+  if (known) return known;
+  const reported = new Set<number>();
+  if (source) reportedIn.set(source, reported);
   return reported;
 }
 

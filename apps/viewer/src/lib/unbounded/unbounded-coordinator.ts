@@ -115,7 +115,7 @@ export class UnboundedSessionCoordinator {
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
-      if (index) await addPlacementElevations(file, index.result);
+      if (index) await addPlacementElevations(file, index.result, signal);
       await this.ensureLiveRenderer();
       signal.throwIfAborted();
       if (this.renderer.getExternalTileLayer()) throw new Error('A free WebGPU tile layer is required');
@@ -207,7 +207,7 @@ export class UnboundedSessionCoordinator {
         },
       });
       this.track(scan.then(async result => {
-        await addPlacementElevations(file, result);
+        await addPlacementElevations(file, result, signal);
         signal.throwIfAborted();
         this.installIndex(frame, result, store, opfs, callbacks, started);
       }), callbacks);

@@ -11,7 +11,7 @@ import { findStepRecordInBlock, findStepRecordsInBlock, readStepPreamble, scanSt
 import { addPlacementElevations } from './storey-placement-elevation.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { scanTransfers } from './unbounded-scan-protocol.js';
-import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
+import { buildSpatialHierarchyFacade, SPATIAL_STOREY } from './unbounded-spatial-tree.js';
 import { verifyFileStripeHashes } from './unbounded-stripe-hash.js';
 
 const enc = new TextEncoder();
@@ -271,7 +271,7 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     const scan = scanFile(file, frame);
     let step = await scan.next();
     while (!step.done) step = await scan.next();
-    await addPlacementElevations(file, step.value);
+    await addPlacementElevations(file, step.value, new AbortController().signal);
     const streamed = buildSpatialHierarchyFacade(step.value.spatialTree, frame.lengthScale);
     const normal = (await new IfcParser().parseColumnar(enc.encode(text).buffer)).spatialHierarchy;
     assert.ok(normal);
@@ -281,6 +281,38 @@ describe('File to OPFS scan batches (#13165)', { skip }, () => {
     assert.deepEqual(heights(streamed), heights(normal));
     for (const z of [-3, 0, 1.5, 4.5, 90]) assert.equal(streamed.getStoreyByElevation(z), normal.getStoreyByElevation(z), `storey at ${z} m`);
     assert.equal(streamed.getStoreyByElevation(4.5), 11);
+  });
+
+  it('stops reading placements when the model is closed (#14578)', async () => {
+    const storey = (id: number) => `#${id}=IFCBUILDINGSTOREY($,$,$,$,$,#${id + 10},$,$,.ELEMENT.,$);`;
+    const placement = (id: number) => `#${id}=IFCLOCALPLACEMENT($,#${id + 10});`;
+    // Too far apart to be fetched in one read.
+    const text = [storey(10), ' '.repeat(100_000), storey(11), ' '.repeat(100_000), placement(20), placement(21)].join('');
+    const ids = Uint32Array.of(10, 11, 20, 21);
+    const starts = ids.map((id) => text.indexOf(`#${id}=`));
+    const blocks = new EntityBlockIndex();
+    blocks.appendBatch(ids, ids, starts, new Uint32Array(4), ids.map((_, i) => text.indexOf(';', starts[i]) + 1 - starts[i]!));
+    const node = (expressId: number) =>
+      ({ expressId, kind: SPATIAL_STOREY, elevation: Number.NaN, name: '', parentId: 0, containedCount: 0 });
+    /** How many reads start when the model is closed during read `closeAt`. */
+    const readsWhenClosed = async (closeAt: number) => {
+      const closing = new AbortController();
+      let reads = 0;
+      const file = {
+        size: text.length,
+        slice: (start?: number, end?: number) => ({
+          arrayBuffer: async () => {
+            if (++reads === closeAt) closing.abort();
+            return enc.encode(text.slice(start, end)).buffer;
+          },
+        }),
+      };
+      const index = { spatialTree: { nodes: [node(10), node(11)] }, blocks: blocks.finalize() };
+      await assert.rejects(addPlacementElevations(file, index, closing.signal), { name: 'AbortError' });
+      return reads;
+    };
+    assert.equal(await readsWhenClosed(1), 1, 'no second read in the same step');
+    assert.equal(await readsWhenClosed(2), 2, 'no further step');
   });
 
   it('opens a file with an apostrophe that is not doubled in the header and in a record', async () => {

@@ -13,12 +13,13 @@ export interface UnboundedFileReader {
 
 export const MAX_BLOCK_READ_BYTES = 2 * 1024 * 1024;
 
-/** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. */
+/** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. An aborted `signal` stops it before the next read. */
 export async function fetchStepRecords(
   file: UnboundedFileReader,
   blocks: EntityBlockIndex,
   ids: readonly number[],
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<BudgetedRecordBatchResult> {
   const records = new Map<number, DecodedStepRecord>();
   if (ids.length === 0) return { records, usedBytes: 0, truncated: false };
@@ -30,6 +31,7 @@ export async function fetchStepRecords(
   let usedBytes = 0;
   let truncated = false;
   for (const sp of spans) {
+    signal?.throwIfAborted();
     if (remaining.size === 0 || truncated) break;
     if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) { truncated = true; continue; }
     if (usedBytes >= maxBytes) { truncated = true; break; }

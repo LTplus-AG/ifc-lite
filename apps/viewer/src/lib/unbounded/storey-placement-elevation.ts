@@ -24,11 +24,13 @@ function pointHeight(coordinates: string | undefined): number {
  * units, by the same rule as `extractPlacementElevation` in the normal loader
  * (#14578). Reads only the records on the way, and nothing at all when every
  * storey has an elevation. The saved index keeps the file's own values, so an
- * index saved before this rule needs no new scan.
+ * index saved before this rule needs no new scan. Closing the model aborts
+ * `signal`, which stops the reading.
  */
 export async function addPlacementElevations(
   file: UnboundedFileReader,
   index: Pick<ScanCompletePayload, 'spatialTree' | 'blocks'>,
+  signal: AbortSignal,
 ): Promise<void> {
   const { nodes } = index.spatialTree;
   /** Storey id to the record it has reached. */
@@ -38,7 +40,7 @@ export async function addPlacementElevations(
   if (at.size === 0) return;
   const blocks = EntityBlockIndex.fromSerialized(index.blocks);
   const readArgs = async () => {
-    const { records } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES);
+    const { records } = await fetchStepRecords(file, blocks, [...at.values()], MAX_HYDRATION_BATCH_BYTES, signal);
     return [...at].flatMap(([storey, id]) => {
       const record = records.get(id);
       return record ? [[storey, splitStepArgs(record.body)] as const] : [];

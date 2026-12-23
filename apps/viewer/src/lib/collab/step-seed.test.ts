@@ -273,6 +273,6 @@ END-ISO-10303-21;
 `);
     const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
     const wall = Array.from(buildStepSeedSource(store).entities).find((e) => e.guid === '0WALL00000000000000000')!;
-    assert.deepEqual({ ...wall.psets!.Pset_Tracking.Tag as object }, { type: 'IFCINTEGER', value: '1234567890123456789' });
+    assert.deepStrictEqual({ ...wall.psets!.Pset_Tracking.Tag as object }, { type: 'IFCINTEGER', value: '1234567890123456789' });
   });
 });

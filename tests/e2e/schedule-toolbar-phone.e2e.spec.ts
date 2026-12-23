@@ -13,7 +13,7 @@ import type { ViewerState } from '../../apps/viewer/src/store';
 
 declare global { var __ifc_lite_viewer_store__: { getState(): ViewerState }; }
 
-test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, locale: 'en-US' });
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, locale: 'en-US', timezoneId: 'UTC' });
 
 /** Opens the panel and returns the row that holds the toolbar's controls. */
 async function openSchedule(page: Page): Promise<Locator> {
@@ -28,6 +28,18 @@ async function openSchedule(page: Page): Promise<Locator> {
   const start = page.getByRole('button', { name: 'Jump to start', exact: true });
   await expect(start).toBeVisible();
   return start.locator('xpath=../..');
+}
+
+/** One task, so playback, the time slider and the task controls work. */
+async function loadSchedule(page: Page): Promise<void> {
+  await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setScheduleData({
+    hasSchedule: true, workSchedules: [], sequences: [],
+    tasks: [{
+      expressId: 0, globalId: 'task', name: 'Walls', isMilestone: false, childGlobalIds: [],
+      productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [],
+      taskTime: { scheduleStart: '2027-01-04T08:00:00', scheduleFinish: '2027-01-24T08:00:00' },
+    }],
+  }));
 }
 
 /** Both ends of the control are on screen with nothing on top. */
@@ -53,6 +65,10 @@ test('a tap on the edge button brings the last toolbar control into reach', asyn
 
 test('from the keyboard every toolbar control comes fully into view', async ({ page }) => {
   const bar = await openSchedule(page);
+  await loadSchedule(page);
+  await expect(bar.getByRole('slider', { name: 'Playback position' })).toBeEnabled();
+  await expect(bar.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(bar.getByRole('button', { name: 'Add task', exact: true })).toBeEnabled();
   const controls = bar.locator('button:enabled, input:enabled');
   const count = await controls.count();
   expect(count).toBeGreaterThan(5);
@@ -78,14 +94,7 @@ async function swipe(page: Page, from: { x: number; y: number }, dx: number): Pr
 
 test('a finger moves the date on the time slider and scrolls the bar beside it', async ({ page }) => {
   const bar = await openSchedule(page);
-  await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setScheduleData({
-    hasSchedule: true, workSchedules: [], sequences: [],
-    tasks: [{
-      expressId: 0, globalId: 'task', name: 'Walls', isMilestone: false, childGlobalIds: [],
-      productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [],
-      taskTime: { scheduleStart: '2027-01-04T08:00:00', scheduleFinish: '2027-01-24T08:00:00' },
-    }],
-  }));
+  await loadSchedule(page);
   const slider = bar.getByRole('slider', { name: 'Playback position' });
   await expect(slider).toBeEnabled();
   const date = slider.locator('xpath=following-sibling::span');
@@ -104,4 +113,20 @@ test('a finger moves the date on the time slider and scrolls the bar beside it',
   await swipe(page, { x: label.x + label.width / 2, y: label.y + label.height / 2 }, -80);
   await expect.poll(sliderX).toBeLessThan(track.x - 30);
   expect(await slider.inputValue()).toBe(moved);
+});
+
+test.describe('on the narrowest phone', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  test('the animation settings open inside the screen', async ({ page }) => {
+    const bar = await openSchedule(page);
+    await bar.getByRole('button', { name: 'Animation settings', exact: true }).click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    // Measured once the opening animation, which scales the menu, is over.
+    await expect.poll(() => menu.evaluate((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      return el.getAnimations().length === 0 && left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+    })).toBe(true);
+  });
 });

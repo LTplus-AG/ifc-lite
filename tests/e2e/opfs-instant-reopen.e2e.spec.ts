@@ -47,6 +47,8 @@ interface E2EWindow {
   __ifc_lite_compact_stats__?: () => { pages: number; decoded: { meshes: number } } | null;
   __ifc_lite_render_stats__?: () => { gpu: { meshes: number } };
   __e2e_finalize_hold__?: { held(): number; release(): number };
+  /** The ids the uploaded batches highlight, and when the renderer wrote them. */
+  __e2e_batch_highlight__?: { ids: number[]; writtenAt: number };
   __e2e_finalize_after_click__?: () => string;
 }
 
@@ -101,7 +103,9 @@ async function waitForOpfsWrite(page: Page): Promise<Record<string, unknown> | u
 
 /**
  * Hold the scene's finalize once its last upload is done, until `finalizeAfterClick` releases it. The app starts it from
- * a zero-delay timer; only that timer is kept back, and one the app cancels meanwhile never runs. Call before `goto`.
+ * a zero-delay timer; only that timer is kept back, and one the app cancels meanwhile never runs. Also notes what the
+ * renderer writes to its `entity-highlight` buffer. Call before `goto`: with `perfTrace` the renderer wraps its queue's
+ * own `writeBuffer` when it starts, so a later change to the prototype would see nothing.
  */
 async function holdFinalize(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -120,18 +124,28 @@ async function holdFinalize(page: Page): Promise<void> {
       held: () => held.size,
       release: () => { released = true; const runs = [...held.values()]; held.clear(); for (const run of runs) run(); return runs.length; },
     };
+    const nativeWriteBuffer = GPUQueue.prototype.writeBuffer;
+    GPUQueue.prototype.writeBuffer = function (this: GPUQueue, ...args: Parameters<GPUQueue['writeBuffer']>) {
+      nativeWriteBuffer.apply(this, args);
+      const [buffer, , image] = args; // [count, ids...]
+      if (buffer.label === 'entity-highlight' && image instanceof Uint32Array) {
+        (globalThis as unknown as E2EWindow).__e2e_batch_highlight__ = { ids: [...image.subarray(1, 1 + image[0])], writtenAt: performance.now() };
+      }
+    };
   });
 }
 
 /**
- * Click after the last upload and let the finalize run while the mesh copies the click left are in the scene: they must
- * not cost the load its saved scene (#14580). They come from one of two places, and the finalize is released once at the
- * first that has any:
+ * Click after the last upload and let the finalize start while the mesh copies the click left are in the scene: they must
+ * not cost the load its saved scene (#14580). The finalize is released once, at the first of these:
  * - A pick on a small model copies the meshes before it reads its result back with `mapAsync`, and most copies are freed
  *   once it is done. The poll below can see them while the pick still waits for its pipelines. If it comes too late, the
  *   page has looked in that `mapAsync` call, armed before the click, and released before the pick could go on.
- * - A pick on a larger model copies nothing. The highlight of the element it selected does, in a later frame, and keeps
- *   its copies while the element stays selected, so the poll cannot miss them.
+ * - A pick on a larger model copies nothing. The highlight of the element it selected may, in a later frame, and then
+ *   keeps its copies while the element stays selected, so the poll finds them.
+ * - The highlight needs no copies if the uploaded batches can draw the element, which depends on how much was uploaded
+ *   before the click. The renderer then writes the element's id to its `entity-highlight` buffer, and the poll waits for
+ *   the frame that did so. With no copies this test cannot catch #14580: scene-snapshot-compact.test.ts does in every run.
  */
 async function finalizeAfterClick(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.held()),
@@ -144,17 +158,24 @@ async function finalizeAfterClick(page: Page): Promise<void> {
     const selected = () => g.__ifc_lite_viewer_store__!.getState().selectedEntityId;
     const nativeMapAsync = GPUBuffer.prototype.mapAsync;
     let readBacks = 0;
-    let found = 0;
+    let reason: string | null = null;
     let released = false;
-    const releaseOnCopies = (seen: string): void => {
-      const bytes = found > 0 ? 0 : copyBytes();
-      if (bytes === 0) return;
-      found = bytes;
+    const release = (why: string): void => {
+      reason = why;
       GPUBuffer.prototype.mapAsync = nativeMapAsync;
-      queueMicrotask(() => { // after the step that found them, before a read-back's result can arrive
-        console.log(`[e2e] finalize released with ${bytes} bytes of mesh copies, seen ${seen}, selected ${selected()}`);
+      queueMicrotask(() => { // after the step that found the reason, before a read-back's result can arrive
         released = g.__e2e_finalize_hold__!.release() === 1;
       });
+    };
+    const releaseOnCopies = (seen: string): void => {
+      const bytes = reason === null ? copyBytes() : 0;
+      if (bytes > 0) release(`${bytes} bytes of mesh copies, seen ${seen}`);
+    };
+    const releaseOnBatchHighlight = (): void => {
+      const id = selected(), highlight = g.__e2e_batch_highlight__;
+      if (reason !== null || id === null || !highlight?.ids.includes(id)) return;
+      const frame = g.__ifc_lite_render_frame__!();
+      if (frame && frame.timestamp >= highlight.writtenAt) release('no mesh copies, the batches drew the highlight');
     };
     GPUBuffer.prototype.mapAsync = function (this: GPUBuffer, ...args: Parameters<GPUBuffer['mapAsync']>) {
       const result = nativeMapAsync.apply(this, args);
@@ -164,16 +185,19 @@ async function finalizeAfterClick(page: Page): Promise<void> {
     };
     g.__e2e_finalize_after_click__ = () => {
       releaseOnCopies('by the poll');
-      return released ? 'finalize released'
-        : found > 0 ? `finalize never released, although the click left ${found} bytes of mesh copies`
-          : `the click left no mesh copies (${readBacks} GPU read-backs, selected ${selected()})`;
+      releaseOnBatchHighlight();
+      return released ? `finalize released: ${reason}`
+        : reason !== null ? `finalize never released, although the click left ${reason}`
+          : `the click left no mesh copies and no highlight drawn from the batches (${readBacks} GPU read-backs, selected ${selected()}, `
+            + `batches highlight ${g.__e2e_batch_highlight__?.ids.join(', ') || 'nothing'})`;
     };
     return copyBytes();
   });
   expect(bytesBefore, '#14580 no mesh copies before the click').toBe(0);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_after_click__!()),
-    { timeout: 30_000, message: '#14580 the click lets the finalize run' }).toBe('finalize released');
+  const outcome = () => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_after_click__!());
+  await expect.poll(outcome, { timeout: 30_000, message: '#14580 the click lets the finalize run' }).toMatch(/^finalize released: /);
+  console.log(`#14580 ${await outcome()}`); // which of the three it was: that depends on how fast the machine uploads
 }
 
 /**

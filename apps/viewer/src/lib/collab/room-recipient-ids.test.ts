@@ -14,7 +14,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { geomApi, joiner, type RoomDoc } from '@/test/collab-room-harness.js';
-import { pathForEntity, registerEntityPath } from './entity-paths.js';
+import { pathForEntity, registerEntityPath, unregisterEntityPath } from './entity-paths.js';
 import { encodeMesh } from './mesh-codec.js';
 
 const mesh = (x: number, expressId = 0): MeshData => ({
@@ -152,6 +152,65 @@ describe('the numbers of a recipient\'s elements (#14699)', () => {
     assert.notEqual(restored, before);
     await r.rebuild();
     assert.equal(r.idOf('f', 'x'), restored);
+  });
+
+  it('end a rebuild during which an element was deleted and made again', { timeout: 20_000 }, async () => {
+    let during = () => {}, parses = 0;
+    const r = await room({ f: ['wall', 'x'] }, { beforeParse: async () => {
+      if (++parses > 12) throw new Error('rebuilds without end');
+      during(); during = () => {};
+    } });
+    await r.rebuild();
+    const first = r.idOf('f', 'x')!;
+    let again = 0;
+    during = () => {
+      collab.deleteEntity(r.doc, r.pathOf('f', 'x'));
+      unregisterEntityPath(r.model('f').ifcDataStore!, first);
+      again = r.add('f', 'x');
+    };
+    await r.rebuild();
+    assert.notEqual(again, first);
+    assert.equal(r.idOf('f', 'x'), again);
+    r.create(r.pathOf('f', 'next'), 'IfcWall');
+    await r.rebuild();
+    assert.ok(![first, again].includes(r.idOf('f', 'next')!));
+  });
+
+  it('go back to an earlier one with the element, and the later one stays taken', { timeout: 20_000 }, async () => {
+    let parses = 0;
+    const r = await room({ f: ['wall', 'x'] }, { beforeParse: async () => { if (++parses > 12) throw new Error('rebuilds without end'); } });
+    await r.rebuild();
+    const first = r.idOf('f', 'x')!, path = r.pathOf('f', 'x');
+    const show = (id: number, before: number) => { const store = r.model('f').ifcDataStore!; unregisterEntityPath(store, before); registerEntityPath(store, id, path); };
+    show(first + 5, first);
+    await r.rebuild();
+    assert.equal(r.idOf('f', 'x'), first + 5);
+    // An undo puts the element back on screen with the number it had at first.
+    show(first, first + 5);
+    r.create(r.pathOf('f', 'next'), 'IfcWall');
+    await r.rebuild();
+    assert.equal(r.idOf('f', 'x'), first);
+    assert.equal(r.idOf('f', 'next'), first + 6);
+  });
+
+  it('never reach those of the next model: the rebuild is refused, with a message, once', async () => {
+    const r = await room({ a: ['wall'], b: ['other'] });
+    await r.rebuild();
+    const [a, b] = [r.model('a'), r.model('b')], room1 = b.idOffset! - a.idOffset!;
+    const last = r.pathOf('a', 'last'), beyond = r.pathOf('a', 'beyond');
+    r.create(last, 'IfcWall');
+    registerEntityPath(a.ifcDataStore!, room1 - 1, last);
+    await r.rebuild();
+    assert.equal(r.idOf('a', 'last'), room1 - 1, 'the last number of its own is still given');
+    assert.deepEqual(r.person.notices, []);
+    r.create(beyond, 'IfcWall'); r.create(r.pathOf('b', 'late'), 'IfcWall');
+    await r.rebuild();
+    await r.rebuild();
+    assert.equal(r.idOf('a', 'beyond'), undefined);
+    assert.ok(r.idOf('a', 'last'), 'what was on screen stays');
+    assert.ok(r.idOf('b', 'late'), 'the other model goes on');
+    assert.equal(r.person.notices.length, 1);
+    assert.match(r.person.notices[0], /Leave the room and join it again/);
   });
 });
 

@@ -235,6 +235,49 @@ describe('edges read off relationship records (#14699)', () => {
     assert.deepEqual(composed().storeyA, ['old', 'new']);
   });
 
+  it('reads a long chain of templates that each inherit twice from the next', { timeout: 10_000 }, () => {
+    const names = Array.from({ length: 40 }, (_, i) => `template${i}`);
+    const { doc, relate, composed } = room('storeyA', ...names, 'old', 'new');
+    collab.setInherit(doc, 'storeyA', 'template', names[0]);
+    for (const [i, next] of names.slice(1).entries()) { collab.setInherit(doc, names[i], 'left', next); collab.setInherit(doc, names[i], 'right', next); }
+    collab.setChild(doc, names.at(-1)!, 'new', 'old');
+    relate(CONTAINED, 'storeyA', 'new');
+    assert.deepEqual(composed().storeyA, ['old', 'new']);
+  });
+
+  it('does not hang an element under one that inherits its deletion', () => {
+    for (const depth of [1, 2]) {
+      const { doc, relate, composed } = room('storeyA', 'template', 'middle', 'assembly', 'free');
+      collab.setAttribute(doc, 'template', 'ifclite::deleted', true);
+      collab.setInherit(doc, 'middle', 'template', 'template');
+      collab.setInherit(doc, 'assembly', 'template', depth === 1 ? 'template' : 'middle');
+      relate(CONTAINED, 'storeyA', 'assembly');
+      relate(AGGREGATES, 'assembly', 'free');
+      assert.deepEqual(composed(), { storeyA: [], free: [] });
+    }
+  });
+
+  it('builds on an element that takes its inherited deletion back', () => {
+    const { doc, relate, composed } = room('storeyA', 'template', 'assembly', 'free');
+    collab.setAttribute(doc, 'template', 'ifclite::deleted', true);
+    collab.setInherit(doc, 'assembly', 'template', 'template');
+    collab.setAttribute(doc, 'assembly', 'ifclite::deleted', false);
+    relate(CONTAINED, 'storeyA', 'assembly');
+    relate(AGGREGATES, 'assembly', 'free');
+    assert.deepEqual(composed(), { storeyA: ['assembly'], assembly: ['free'], free: [] });
+  });
+
+  it('leaves out an inherited child that a later template takes away', () => {
+    const { doc, relate, composed } = room('storeyA', 'giving', 'taking', 'old', 'new');
+    collab.setChild(doc, 'giving', 'new', 'old');
+    collab.setChild(doc, 'taking', 'new', 'old');
+    collab.removeChild(doc, 'taking', 'new');
+    collab.setInherit(doc, 'storeyA', 'a', 'giving');
+    collab.setInherit(doc, 'storeyA', 'b', 'taking');
+    relate(CONTAINED, 'storeyA', 'new');
+    assert.deepEqual(composed().storeyA, ['new']);
+  });
+
   it('does not place an element by a relationship that was taken out of its holder', () => {
     const { doc, relate, composed } = room('storeyA', 'holder', 'wall');
     relate(CONTAINED, 'storeyA', 'wall');

@@ -41,7 +41,7 @@ async function fixture(t) {
   };
   // Whatever exists of the scripts this checkout ships: the file list is not the behaviour under test.
   for (const file of [
-    'scripts/ci-wasm-prebuilt-eligible.sh', 'scripts/context-wasm-prebuilt-eligible.sh', 'scripts/fetch-prebuilt-wasm.mjs',
+    'scripts/ci-wasm-prebuilt-eligible.sh', 'scripts/context-wasm-prebuilt-eligible.sh', 'scripts/fetch-prebuilt-wasm.mjs', 'scripts/vercel-install.sh',
     'scripts/lib/npm-pack-output.mjs', 'scripts/lib/prebuilt-context-wasm.mjs', 'scripts/lib/wasm-export-parity.mjs',
     'scripts/lib/wasm-runtime-assets.mjs', 'scripts/lib/license-header.mjs',
     'packages/tiles3d/scripts/build-metadata-wasm.mjs', 'packages/tiles3d/scripts/copy-metadata-wasm.mjs',
@@ -82,11 +82,12 @@ async function fixture(t) {
     const server = createServer((request, response) => {
       const name = request.url.includes('tiles3d') ? 'tiles3d' : 'wasm';
       if (request.url.endsWith('.tgz')) return createReadStream(archives[name]).pipe(response);
+      const { version } = manifests[name];
       const tarball = `http://127.0.0.1:${server.address().port}/${name}.tgz`;
       response.setHeader('content-type', 'application/json');
       return response.end(JSON.stringify({
-        name: manifests[name].name, 'dist-tags': { latest: VERSION },
-        versions: { [VERSION]: { ...manifests[name], dist: { tarball } } },
+        name: manifests[name].name, 'dist-tags': { latest: version },
+        versions: { [version]: { ...manifests[name], dist: { tarball } } },
       }));
     });
     const listening = once(server, 'listening');
@@ -104,18 +105,19 @@ async function fixture(t) {
   const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, CI: '1' };
   delete env.IFC_LITE_REQUIRE_FRESH_WASM;
   const eligible = () => spawnSync('bash', ['scripts/ci-wasm-prebuilt-eligible.sh'], { cwd: root, encoding: 'utf8', env });
-  const fetch = async () => run(process.execPath, ['scripts/fetch-prebuilt-wasm.mjs'], {
+  const online = async (command, args, extra = {}) => run(command, args, {
     cwd: root, timeout: 30_000,
     env: {
       ...env, npm_config_registry: await serve(), npm_config_cache: mkdtempSync(join(aside, 'cache-')),
-      npm_config_fetch_retries: '0', npm_config_offline: 'false',
+      npm_config_fetch_retries: '0', npm_config_offline: 'false', ...extra,
     },
   });
+  const fetch = (extra) => online(process.execPath, ['scripts/fetch-prebuilt-wasm.mjs'], extra);
   /** tiles3d's own build steps around tsc; the last one's result. */
   const build = (extra = {}) => ['build-metadata-wasm', 'copy-metadata-wasm']
     .map((script) => spawnSync(process.execPath, [`packages/tiles3d/scripts/${script}.mjs`], { cwd: root, encoding: 'utf8', env: { ...env, ...extra } }))
     .at(-1);
-  return { root, published, write, eligible, fetch, build };
+  return { root, bin, manifests, published, write, eligible, online, fetch, build };
 }
 
 test('sources equal to the release tags and no wasm-pack: the build output has the context WASM', async (t) => {
@@ -163,6 +165,62 @@ test('a fetch that cannot supply the context WASM fails and installs none', asyn
       assert.equal(existsSync(join(root, SRC, BINARY)), false);
     });
   }
+});
+
+test('a context WASM already on disk is kept only when it is the one this release installed', async (t) => {
+  const { root, manifests, published, write, fetch } = await fixture(t);
+  const onDisk = () => readFileSync(join(root, SRC, BINARY));
+  await fetch();
+  // Offline, so keeping it needs no download.
+  await fetch({ npm_config_offline: 'true' });
+  assert.deepEqual(onDisk(), CONTEXT);
+
+  for (const [name, bytes] of [['one byte', Buffer.from([0])], ['another build', ENGINE]]) {
+    write(root, `${SRC}/${BINARY}`, bytes);
+    await fetch();
+    assert.deepEqual(onDisk(), CONTEXT, name);
+  }
+
+  const next = Buffer.concat([CONTEXT, Buffer.from([0, 1, 0])]);
+  manifests.tiles3d.version = '0.0.1-test';
+  write(root, 'packages/tiles3d/package.json', JSON.stringify(manifests.tiles3d));
+  published.tiles3d[`dist/metadata-wasm/${BINARY}`] = next;
+  await fetch();
+  assert.deepEqual(onDisk(), next, 'the binary of an older release stayed');
+  assert.deepEqual(readdirSync(join(root, SRC)).filter((file) => file.endsWith('.incoming')), []);
+});
+
+test('a refused fetch leaves an unverified context WASM as it was', async (t) => {
+  const { root, published, write, fetch } = await fixture(t);
+  write(root, `${SRC}/${BINARY}`, ENGINE);
+  published.tiles3d['dist/metadata-wasm/ifc_lite_context.js'] = 'other glue\n';
+  await assert.rejects(fetch(), { code: 1, stderr: /built from other sources/ });
+  assert.deepEqual(readFileSync(join(root, SRC, BINARY)), ENGINE);
+});
+
+test('a build whose context WASM is gone does not keep the copy of an earlier build', async (t) => {
+  const { root, write, build } = await fixture(t);
+  write(root, 'packages/wasm/pkg/ifc-lite_bg.wasm', ENGINE);
+  write(root, `${SRC}/${BINARY}`, CONTEXT);
+  assert.equal(build().status, 0);
+  assert.deepEqual(readFileSync(join(root, DIST_BINARY)), CONTEXT);
+  rmSync(join(root, SRC, BINARY));
+  const failed = build();
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /dist has no context metadata WASM/);
+  assert.equal(existsSync(join(root, DIST_BINARY)), false);
+});
+
+test('a clean Vercel checkout takes the prebuilt path', async (t) => {
+  const { root, bin, online } = await fixture(t);
+  rmSync(join(root, 'node_modules'));
+  const stub = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub('pnpm', `ln -sfn '${join(REPO_ROOT, 'node_modules')}' node_modules`);
+  // The source path must not reach the network or a real toolchain from here.
+  for (const name of ['curl', 'rustup']) stub(name, 'echo "source build started" >&2; exit 1');
+  const { stdout } = await online('bash', ['scripts/vercel-install.sh'], { HOME: root });
+  assert.doesNotMatch(stdout, /falling back/);
+  assert.deepEqual(readFileSync(join(root, SRC, BINARY)), CONTEXT);
 });
 
 test('in CI a build with the engine but no context WASM fails; other builds without it still pass', async (t) => {

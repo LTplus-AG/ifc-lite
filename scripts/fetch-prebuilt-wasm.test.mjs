@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -47,7 +48,11 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   write('packages/wasm/package.json', JSON.stringify(manifest));
   // The context engine is already there; its own install is covered in prebuilt-context-wasm.test.mjs.
+  write('packages/tiles3d/package.json', JSON.stringify({ name: '@ifc-lite/tiles3d', version }));
   write('packages/tiles3d/src/metadata-wasm/ifc_lite_context_bg.wasm', wasm);
+  write('packages/tiles3d/src/metadata-wasm/.prebuilt.json', JSON.stringify({
+    spec: `@ifc-lite/tiles3d@${version}`, sha256: createHash('sha256').update(wasm).digest('hex'),
+  }));
   write('packages/wasm/' + core + '.d.ts', 'export function initExtras(): Promise<void>;\n');
   write('packages/wasm/' + extras + '.d.ts', 'export function example(): boolean;\n');
   write('packages/wasm/' + core + '.js', coreJs);
@@ -66,7 +71,8 @@ test('#12992 a normal prebuilt fetch repairs missing extras glue', async (t) => 
   mkdirSync(join(root, 'scripts/lib'), { recursive: true });
   cpSync(join(scripts, 'fetch-prebuilt-wasm.mjs'), join(root, 'scripts/fetch-prebuilt-wasm.mjs'));
   for (const file of ['npm-pack-output.mjs', 'prebuilt-context-wasm.mjs', 'wasm-export-parity.mjs', 'wasm-runtime-assets.mjs']) {
-    cpSync(join(scripts, 'lib', file), join(root, 'scripts/lib', file));
+    // A base without the context install lacks its helper; it must fail on behaviour, not here.
+    if (existsSync(join(scripts, 'lib', file))) cpSync(join(scripts, 'lib', file), join(root, 'scripts/lib', file));
   }
 
   let downloads = 0;

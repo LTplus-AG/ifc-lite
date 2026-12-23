@@ -753,6 +753,17 @@ test('every job that takes the engine from na-wasm also takes the tiles3d contex
   }
 });
 
+test('na-wasm fails when the committed context glue is not the one it generated', (context) => {
+  const reported = (root) => audit(root).some((f) => f.includes('na-wasm must compare the committed context glue'));
+  const step = '        run: git diff --exit-code -- packages/tiles3d/src/metadata-wasm\n';
+  const missing = copyTree(context);
+  inJob(missing, 'na-wasm', step, '        run: true\n');
+  assert.ok(reported(missing));
+  const tolerated = copyTree(context);
+  inJob(tolerated, 'na-wasm', step, `        continue-on-error: true\n${step}`);
+  assert.ok(reported(tolerated));
+});
+
 test('browser-corpus still receives the engine and the CLI dist it downloads', (context) => {
   const root = copyTree(context);
   inJob(root, 'na-viewer', '          name: cli-dist\n', '          name: na-split-cli-dist\n');

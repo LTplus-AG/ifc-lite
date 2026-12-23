@@ -3,13 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 const source = new URL('../src/metadata-wasm/', import.meta.url);
 const target = new URL('../dist/metadata-wasm/', import.meta.url);
 await mkdir(target, { recursive: true });
 for (const name of ['ifc_lite_context.js', 'ifc_lite_context.d.ts', 'ifc_lite_context_bg.wasm']) {
   try { await copyFile(new URL(name, source), new URL(name, target)); }
-  catch (error) { if (error.code !== 'ENOENT' || !name.endsWith('.wasm')) throw error; }
+  catch (error) {
+    if (error.code !== 'ENOENT' || !name.endsWith('.wasm')) throw error;
+    // An earlier build's copy would hide the missing source from every check on dist.
+    await rm(new URL(name, target), { force: true });
+  }
 }
 
 // CI and Vercel (which sets CI) also run lanes without any engine, and those may

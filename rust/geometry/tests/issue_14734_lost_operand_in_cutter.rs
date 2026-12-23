@@ -1,0 +1,181 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #14734: an operand INSIDE a cutter that gives no solid without an error (a
+//! reference that does not resolve, a type nothing meshes, an empty profile, a
+//! half-space without a readable plane) was left out alone. As the hole of a
+//! cutter that cut more from the host than the file does, and as the first
+//! operand of one it deleted the host.
+//!
+//! The host is a 4 x 4 x 1 box, volume 16. The cutter A is a 2 x 2 column
+//! through its middle (removes 4), B a 1 x 1 column through the middle of A
+//! (its hole), and C a 0.5 x 0.5 column near a corner, clear of both.
+//! 13 is the host cut as authored, 12 the over-cut, 16 the host kept whole.
+
+use ifc_lite_core::EntityDecoder;
+use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
+use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh};
+
+/// Host `#6`, A `#14`, B `#16`, C `#19`, and a 5 x 5 column `#22` around the
+/// host. The columns run from z = -1 to z = 2.
+const SOLIDS: &str = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#2=IFCDIRECTION((0.,0.,1.));\n\
+#3=IFCDIRECTION((1.,0.,0.));\n\
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n\
+#5=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,4.);\n\
+#6=IFCEXTRUDEDAREASOLID(#5,#4,#2,1.);\n\
+#11=IFCCARTESIANPOINT((0.,0.,-1.));\n\
+#12=IFCAXIS2PLACEMENT3D(#11,#2,#3);\n\
+#13=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,2.);\n\
+#14=IFCEXTRUDEDAREASOLID(#13,#12,#2,3.);\n\
+#15=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);\n\
+#16=IFCEXTRUDEDAREASOLID(#15,#12,#2,3.);\n\
+#17=IFCCARTESIANPOINT((-1.4,-1.4,-1.));\n\
+#18=IFCAXIS2PLACEMENT3D(#17,#2,#3);\n\
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.5,0.5);\n\
+#19=IFCEXTRUDEDAREASOLID(#20,#18,#2,3.);\n\
+#21=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,5.,5.);\n\
+#22=IFCEXTRUDEDAREASOLID(#21,#12,#2,3.);\n";
+
+/// What C removes from the host.
+const C: f64 = 0.25;
+
+/// Mesh `#id` of `SOLIDS` plus `tail`: its volume (an error stays one) and
+/// the recorded losses.
+fn mesh(tail: &str, id: u32) -> (Result<f64, String>, Vec<BoolFailureReason>) {
+    let data = format!("{SOLIDS}{tail}");
+    let mut decoder = EntityDecoder::new(&data);
+    let entity = decoder.decode_by_id(id).expect("the item decodes");
+    let mut router = GeometryRouter::new();
+    let result: ifc_lite_geometry::Result<Mesh> = router.process_representation_item(&entity, &mut decoder);
+    let failures = router.take_csg_failures().into_values().flatten().map(|failure| failure.reason).collect();
+    (result.map(|mesh| mesh_volume(&mesh)).map_err(|error| error.to_string()), failures)
+}
+
+/// Item `#50` of `tail` encloses `expected`, with exactly one recorded loss.
+fn assert_one_loss(tail: &str, expected: f64, what: &str) -> BoolFailureReason {
+    let (volume, mut failures) = mesh(tail, 50);
+    let volume = volume.unwrap_or_else(|error| panic!("{what}: no mesh: {error}; {failures:?}"));
+    assert!((volume - expected).abs() < 1e-3, "{what}: volume {volume}, expected {expected}; {failures:?}");
+    assert_eq!(failures.len(), 1, "{what}: one loss, one record: {failures:?}");
+    failures.remove(0)
+}
+
+/// Every way an operand `#30` can give no solid without an error: what it is
+/// written as in the boolean, and the records it needs.
+fn lost_operands() -> Vec<(&'static str, &'static str, String)> {
+    // A circle of 300 points: over the 256 vertices a boundary may have.
+    let ring: Vec<String> = (0..300)
+        .map(|i| {
+            let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / 300.0).sin_cos();
+            format!("#{}=IFCCARTESIANPOINT(({:.6},{:.6}));\n", 1000 + i, 0.5 * cos, 0.5 * sin)
+        })
+        .collect();
+    let refs: Vec<String> = (0..300).chain([0]).map(|i| format!("#{}", 1000 + i)).collect();
+    let plane = "#31=IFCCARTESIANPOINT((0.,0.,0.5));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n";
+    vec![
+        ("a reference that is not in the file", "#99", String::new()),
+        ("no reference", "$", String::new()),
+        (
+            "an empty profile",
+            "#30",
+            "#31=IFCPOLYLINE(());\n#32=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#31);\n\
+#30=IFCEXTRUDEDAREASOLID(#32,#12,#2,3.);\n"
+                .into(),
+        ),
+        (
+            "an open surface",
+            "#30",
+            "#30=IFCSURFACEOFLINEAREXTRUSION(#15,#12,#2,1.);\n".into(),
+        ),
+        ("a half-space without a plane", "#30", "#30=IFCHALFSPACESOLID(#99,.F.);\n".into()),
+        (
+            "a half-space with too long a boundary",
+            "#30",
+            format!(
+                "{plane}{}#34=IFCPOLYLINE(({}));\n#30=IFCPOLYGONALBOUNDEDHALFSPACE(#33,.F.,#4,#34);\n",
+                ring.concat(),
+                refs.join(",")
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn issue_14734_the_fixtures_cut_as_authored() {
+    let (volume, failures) =
+        mesh("#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#16);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n", 50);
+    assert!((volume.expect("meshes") - 13.0).abs() < 1e-3, "a cutter with its hole");
+    assert!(failures.is_empty(), "{failures:?}");
+    let (volume, _) = mesh("#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#19);\n", 50);
+    assert!((volume.expect("meshes") - (16.0 - C)).abs() < 1e-3, "the second cutter");
+}
+
+#[test]
+fn issue_14734_a_cutter_whose_hole_is_lost_is_dropped_whole() {
+    for (what, operand, records) in lost_operands() {
+        let hole = format!("{records}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,{operand});\n#41=IFCCSGSOLID(#40);\n");
+        assert_one_loss(&format!("{hole}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"), 16.0, what);
+        assert_one_loss(&format!("{hole}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#41);\n"), 16.0, what);
+    }
+}
+
+#[test]
+fn issue_14734_a_dropped_cutter_leaves_the_other_cuts() {
+    let tail = "#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#99);\n#45=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n\
+#50=IFCBOOLEANRESULT(.DIFFERENCE.,#45,#19);\n";
+    let reason = assert_one_loss(tail, 16.0 - C, "the next cutter still cuts");
+    assert_eq!(reason, BoolFailureReason::EmptyOperand);
+}
+
+#[test]
+fn issue_14734_a_union_loses_only_the_lost_operand_in_either_order() {
+    for union in ["#19,#99", "#99,#19"] {
+        let union = format!("#39=IFCBOOLEANRESULT(.UNION.,{union});\n");
+        // As the cutter it still cuts C.
+        let cutter = format!("{union}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#39);\n");
+        assert_one_loss(&cutter, 16.0 - C, &union);
+        // As the hole of a cutter it would be too small a hole.
+        let hole = format!(
+            "{union}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
+        );
+        assert_one_loss(&hole, 16.0, &union);
+    }
+}
+
+#[test]
+fn issue_14734_a_cutter_without_its_first_operand_keeps_the_host() {
+    for base in ["#99", "$"] {
+        let tail = format!(
+            "#40=IFCBOOLEANRESULT(.DIFFERENCE.,{base},#19);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
+        );
+        assert_one_loss(&tail, 16.0, base);
+        // The item's own base is no cutter: there is no host to keep.
+        let (volume, _) = mesh(&format!("#50=IFCBOOLEANRESULT(.DIFFERENCE.,{base},#19);\n"), 50);
+        assert!(volume.is_err(), "{base}: {volume:?}");
+    }
+}
+
+#[test]
+fn issue_14734_a_lost_hole_goes_alone_where_nothing_is_over_cut() {
+    // An added solid is added without its hole: 16 + 12 less their overlap 4.
+    let hole = "#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#99);\n";
+    assert_one_loss(&format!("{hole}#50=IFCBOOLEANRESULT(.UNION.,#6,#40);\n"), 24.0, "an added solid");
+    // The cutter is the 5 x 5 column less (A less its hole). Without the hole
+    // it is smaller, and the host keeps its whole overlap with A.
+    let twice = format!(
+        "{hole}#41=IFCBOOLEANRESULT(.DIFFERENCE.,#22,#40);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#41);\n"
+    );
+    assert_one_loss(&twice, 4.0, "a hole in a hole");
+}
+
+/// A hole that was read and is empty is no loss: the file cuts all of A.
+#[test]
+fn issue_14734_a_hole_that_is_empty_as_authored_drops_nothing() {
+    let tail = "#39=IFCBOOLEANRESULT(.INTERSECTION.,#16,#19);\n#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n\
+#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n";
+    let (volume, failures) = mesh(tail, 50);
+    let volume = volume.expect("meshes");
+    assert!((volume - 12.0).abs() < 1e-3, "volume {volume}, expected 12; {failures:?}");
+}

@@ -279,7 +279,7 @@ fn issue_14115_a_cutter_with_an_unmeshable_hole_is_dropped_whole() {
     // unsupported surface its inner step dropped. One cutter, one record.
     let data = format!(
         "{HOST}{CUTTER}{BROKEN_CUTTER}#78=IFCSURFACEOFLINEAREXTRUSION(#42,#44,#2,1.);\n\
-#79=IFCBOOLEANRESULT(.DIFFERENCE.,#45,#78);\n#57=IFCBOOLEANRESULT(.DIFFERENCE.,#79,#56);\n\
+#79=IFCBOOLEANRESULT(.UNION.,#45,#78);\n#57=IFCBOOLEANRESULT(.DIFFERENCE.,#79,#56);\n\
 #46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#57);\n"
     );
     let meshed = mesh_item(&data, 46);

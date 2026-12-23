@@ -14,6 +14,7 @@
 //! is one of several nodes from a longer authored chain that could not be
 //! batched and is applied one cutter at a time. It gates the
 //! accept-gate-rejection fallback (see `single_cutter_gate.rs`).
+use super::lost::Loss;
 use super::state::{Cut, CutPlane, Frame, Steps};
 use super::BooleanMachine;
 use crate::processors::boolean::{
@@ -68,6 +69,9 @@ impl BooleanMachine {
         // arise. Grouped batching of provably safe PBHS chains is the batched
         // chain (#960).
         let Some(second) = recorder.second_operand_or_record(operator, &node, decoder) else {
+            if matches!(self.lose(Some(operator), true, recorder), Loss::Outer) {
+                return Ok(());
+            }
             // INTERSECTION with nothing is nothing; the loss is on record.
             let dropped = operator == BoolOp::Intersection;
             return self.applied(steps, if dropped { (Mesh::new(), true) } else { (host, false) });
@@ -78,6 +82,9 @@ impl BooleanMachine {
             // Enclosure is only a computation hint (#7688 PROC-S19).
             if polygonal || second.ifc_type.is_subtype_of(IfcType::IfcHalfSpaceSolid) {
                 let Some(plane) = recorder.half_space_plane_or_record(&second, decoder) else {
+                    if matches!(self.lose(Some(operator), true, recorder), Loss::Outer) {
+                        return Ok(());
+                    }
                     return self.applied(steps, (host, false));
                 };
                 let cut = Cut { steps, host };
@@ -122,7 +129,12 @@ impl BooleanMachine {
         recorder: &BooleanClippingProcessor, decoder: &mut EntityDecoder) -> Result<()> {
         let prism = match BoundedPrismPlan::lower(recorder, &cutter, decoder, self.quality) {
             // Boundary over the vertex cap, refused on record (#7786).
-            Ok(None) => return self.applied(cut.steps, (cut.host, false)),
+            Ok(None) => {
+                return match self.lose(Some(BoolOp::Difference), true, recorder) {
+                    Loss::Outer => Ok(()),
+                    Loss::Item | Loss::Operand => self.applied(cut.steps, (cut.host, false)),
+                };
+            }
             Ok(Some(prism)) => Some(prism),
             Err(_) => None,
         };

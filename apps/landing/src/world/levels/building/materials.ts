@@ -6,7 +6,8 @@
  * Shaders for surfaces whose finished light is baked: they look it up and add what depends on the eye (reflections
  * in glass, haze). Everything that leaves the ground when the storeys part shares one displacement, `raise()`.
  */
-import { Color, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, type Texture, Vector3 } from 'three';
+import anchors from '../../../../world/anchors.json';
+import { Color, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, type Texture, Vector2, Vector3 } from 'three';
 
 /** Shared by all materials of one level; the level changes the values, never the objects. */
 export interface Motion {
@@ -22,6 +23,10 @@ export interface Motion {
   base: { value: number };
   /** Height of the section whose red cut faces lie down on `base`, once what they cut has gone. */
   sink: { value: number };
+  /** Rooms the section opens. x, 0..1: how far daylight falls in from above, which the bake of the whole house has not. y: a plain factor. */
+  indoors: { value: Vector2 };
+  /** 0: leaves as seen from the lake. 1: from above, tinted by `glow`. */
+  above: { value: number };
   /** Where the level's origin lies in building coordinates. */
   origin: { value: Vector3 };
 }
@@ -31,9 +36,11 @@ export interface Spread {
   value: number;
 }
 export const EVERYWHERE = 1e6;
+/** `indoors.y` of the storey level while it takes over from the building level: a little dim still. */
+export const DIM = 0.42;
 
 export const HAZE = new Color(0.5, 0.6, 0.74);
-export const makeMotion = (): Motion => ({ lift: { value: 0 }, whole: { value: 0 }, hazeColor: { value: HAZE.clone() }, cut: { value: EVERYWHERE }, there: { value: 1 }, base: { value: EVERYWHERE }, sink: { value: EVERYWHERE }, origin: { value: new Vector3() } });
+export const makeMotion = (): Motion => ({ lift: { value: 0 }, whole: { value: 0 }, hazeColor: { value: HAZE.clone() }, cut: { value: EVERYWHERE }, there: { value: 1 }, base: { value: EVERYWHERE }, sink: { value: EVERYWHERE }, indoors: { value: new Vector2(0, 1) }, above: { value: 1 }, origin: { value: new Vector3() } });
 
 const VERTEX = /* glsl */ `
 uniform float lift, sink, base;
@@ -76,6 +83,8 @@ float shown() { return spread > 9e5 ? 1.0 : 1.0 - smoothstep(0.45, 1.0, distance
 float shown() { return 1.0; }
 #endif
 uniform float cut, there, base;
+uniform vec2 indoors;
+uniform vec3 origin;
 bool sunk() { return vSunk > 0.999; }
 float held() { return vWorld.y > base && !sunk() ? there : 1.0; }
 /** Only the red cut faces lie down on the floor, not the hems of curtains. */
@@ -101,6 +110,15 @@ vec3 veil(vec3 light) {
   return light;
 #endif
 }
+/** Light in the rooms of the storey that is cut open: inside its glass, from its floor to just under the red cut faces. */
+vec3 inRooms(vec3 light) {
+  vec3 at = vWorld + origin;
+  vec2 deep = vec2(ROOMS_X, ROOMS_Z) - abs(at.xz);
+  if (indoors == vec2(0.0, 1.0) || at.y < ROOMS_FLOOR || at.y > ROOMS_TOP) return light;
+  // Fitted to the storey's own bake: dark rooms gain most, the stairs under their skylight nothing.
+  vec3 gain = mix(vec3(1.0), vec3(0.45, 0.47, 0.54) / (dot(light, vec3(0.3, 0.6, 0.1)) + 0.05), indoors.x) * indoors.y;
+  return light * mix(vec3(1.0), gain, smoothstep(0.0, 0.25, min(deep.x, deep.y)));
+}
 /** Baked bytes hold the square root of the light, so shadows keep their steps. */
 vec3 unpack(vec3 stored, float scale) { return stored * stored * scale; }`;
 
@@ -119,12 +137,17 @@ export function make(name: string, motion: Motion, uniforms: Record<string, { va
   const defines: Record<string, string> = {};
   if (options.parted) defines.PARTED = '';
   if (options.far) defines.FAR = '';
+  const { building, room } = anchors;
+  Object.assign(defines, {
+    ROOMS_X: (building.footprint.x[1] - building.facadeInset.eastWest).toFixed(3), ROOMS_Z: (building.footprint.y[1] - building.facadeInset.southNorth).toFixed(3),
+    ROOMS_FLOOR: (room.floor - 0.03).toFixed(3), ROOMS_TOP: (building.section - 0.01).toFixed(3),
+  });
   const { spread } = options;
   if (spread) defines.SPREADS = '';
   if (spread?.stands) defines.STANDS = '';
   return new ShaderMaterial({
     name, defines, side: DoubleSide,
-    uniforms: { lift: motion.lift, cut: motion.cut, there: motion.there, base: motion.base, sink: motion.sink, hazeColor: motion.hazeColor, ...(spread ? { spread: spread.ring, middle: { value: spread.middle } } : {}), ...uniforms },
+    uniforms: { lift: motion.lift, cut: motion.cut, there: motion.there, base: motion.base, sink: motion.sink, indoors: motion.indoors, origin: motion.origin, hazeColor: motion.hazeColor, ...(spread ? { spread: spread.ring, middle: { value: spread.middle } } : {}), ...uniforms },
     vertexShader: VERTEX + vertex, fragmentShader: FRAGMENT + fragment,
   });
 }
@@ -133,12 +156,11 @@ const part = (options: Options): string => (options.parted ? '_part' : '0.0');
 
 /** Light and colour from an atlas. */
 export function atlasMaterial(motion: Motion, atlas: Texture, scale: number, options: Options = {}): ShaderMaterial {
-  return make('baked atlas', motion, { atlas: { value: atlas }, scale: { value: scale }, origin: motion.origin }, /* glsl */ `
+  return make('baked atlas', motion, { atlas: { value: atlas }, scale: { value: scale } }, /* glsl */ `
 varying vec2 vUv;
 void main() { vUv = uv; place(position, ${part(options)}); }`, /* glsl */ `
 uniform sampler2D atlas;
 uniform float scale;
-uniform vec3 origin;
 varying vec2 vUv;
 float chance(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 /** What a floor shows where the bake found hardly any light: the boards of materials.oak, or plain grey for the rest. */
@@ -164,7 +186,7 @@ void main() {
     light = sqrt(light * light + low * low);
   }
   plan(light);
-  gl_FragColor = vec4(veil(light), shown() * share);
+  gl_FragColor = vec4(veil(inRooms(light)), shown() * share);
 }`, options);
 }
 
@@ -183,7 +205,7 @@ void main() {
   if (share <= 0.0) discard;
   vec3 light = unpack(vLight, scale);
   plan(light);
-  gl_FragColor = vec4(veil(light), share);
+  gl_FragColor = vec4(veil(inRooms(light)), share);
 }`, options);
 }
 
@@ -192,13 +214,13 @@ void main() {
  * from this level; `dense` how much a crown closes while its cut-outs shrink into their smaller mip levels.
  */
 export function leafMaterial(motion: Motion, cutout: Texture, scale: number, glow: Tint = [1, 1, 1], dense = 0.28, options: Options = {}): ShaderMaterial {
-  const material = make('leaves', motion, { cutout: { value: cutout }, scale: { value: scale }, glow: { value: new Vector3(...glow) }, dense: { value: dense } }, /* glsl */ `
+  const material = make('leaves', motion, { cutout: { value: cutout }, scale: { value: scale }, glow: { value: new Vector3(...glow) }, above: motion.above, dense: { value: dense } }, /* glsl */ `
 attribute vec3 _light;
 varying vec3 vLight;
 varying vec2 vUv;
 void main() { vLight = _light; vUv = uv; place(position, ${part(options)}); }`, /* glsl */ `
 uniform sampler2D cutout;
-uniform float scale, dense;
+uniform float scale, dense, above;
 uniform vec3 glow;
 varying vec3 vLight;
 varying vec2 vUv;
@@ -208,7 +230,7 @@ void main() {
   float level = max(0.0, log2(max(fwidth(vUv.x), fwidth(vUv.y)) * float(textureSize(cutout, 0).x)));
   float cover = clamp((leaf.a * (1.0 + level * dense) - 0.45) / max(fwidth(leaf.a), 0.08) + 0.5, 0.0, 1.0);
   if (cover < 0.06) discard;
-  gl_FragColor = vec4(veil(unpack(vLight, scale) * glow * leaf.rgb * 2.0), cover);
+  gl_FragColor = vec4(veil(unpack(vLight, scale) * mix(vec3(1.0), glow, above) * leaf.rgb * 2.0), cover);
 }`, options);
   material.alphaToCoverage = true;
   return material;

@@ -208,7 +208,8 @@ export async function load(context: LevelContext): Promise<Level> {
     raise.y = ramp(-0.3, -0.05, t) * risen(0.4, 1);
     raise.x = ramp(-0.42, -0.1, t) * risen(0.3, 1.1);
     uniforms.uAwake.value = 0.12 + 0.88 * ramp(-0.7, -0.1, t);
-    uniforms.uPaper.value = 1 - ramp(-0.62, -0.25, t);
+    // The mesh level's white ball until that one has gone (its `fade.out`), then steel.
+    uniforms.uPaper.value = 1 - ramp(-0.26, -0.04, t);
     threadAmount = ramp(-0.32, 0, t) * (since < 0 ? 1 : ramp(0.7, RISE, since));
     threadStrength = (1 - ramp(0.04, 0.22, t)) * (since < 0 ? risen(0, 0) : 1);
     threads?.show(threadAmount, threadStrength, uniforms.uMode.value as number);

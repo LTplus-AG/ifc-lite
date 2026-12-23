@@ -22,10 +22,11 @@ export const load: LoadLevel = async (context) => {
   const day = new Daylight();
   const uniforms = daylightUniforms(day, UNIT);
   const heightMap = { value: null as Texture | null };
+  const builtUp = { value: 0 };
   const [mistNoise, mistMap] = await Promise.all([context.texture('site/noise.webp', 'data'), context.texture('site/glow.webp', 'data')]);
   const maps = { mistNoise: { value: mistNoise }, mistMap: { value: mistMap } };
   const [country, wide, near] = await Promise.all([
-    createCountry(context, UNIT, { rings: ['wide', 'alps', 'mid', 'near', 'home'], uniforms, heightMap, mistNoise, mistMap }),
+    createCountry(context, UNIT, { rings: ['wide', 'alps', 'mid', 'near', 'home'], uniforms, heightMap, mistNoise, mistMap, builtUp }),
     createLamps(context, 'site/lamps-wide.bin', 250, 0.9, uniforms, maps),
     createLamps(context, 'site/lamps-near.bin', 27, 1, uniforms, maps),
   ]);
@@ -49,6 +50,7 @@ export const load: LoadLevel = async (context) => {
       uniforms.mistAmount.value = mode === 'render' ? day.mist : 0;
       uniforms.lampLight.value = day.lamps;
       uniforms.clockTime.value = time;
+      builtUp.value = ramp(0.22, 0.55, t);
       const draws = mode === 'render' ? 1 : 0;
       const space = 1 - ramp(-0.3, 0, t);
       wide.update({ fade: draws * (1 - 0.35 * ramp(-0.3, 0.1, t)), space });

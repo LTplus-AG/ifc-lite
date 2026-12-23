@@ -40,6 +40,12 @@ export async function json<T>(context: LevelContext, path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** From above one sees the sunny side of the leaves; their light was measured from the lake. Both after the stills. */
+export const sunlit = (name: string): Tint => {
+  if (name.startsWith('leaves-leaves')) return [1.3, 1.25, 1.1];
+  return name.startsWith('leaves-plants') ? [1.05, 1, 1.1] : [2.45, 2.15, 1.6];
+};
+
 /** Birches let the light through; see `dense` in materials.ts. */
 const THIN = 0.1;
 

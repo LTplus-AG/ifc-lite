@@ -76,7 +76,7 @@ ${DAYLIGHT_GLSL}
 ${MIST_GLSL}
 ${RELIEF_GLSL}
 uniform sampler2D colourMap, lightMap;
-uniform float reach, grain;
+uniform float reach, grain, builtUp;
 uniform vec4 hole;
 varying vec3 vKm;
 void main() {
@@ -93,6 +93,10 @@ void main() {
   colour *= 1.0 + grain * near * rough;
   light += vec3(1.0, 0.56, 0.24) * townLight(vKm.xz) * lampLight * 0.55 * smoothstep(120.0, 40.0, eye.y);
   vec3 outColour = colour * light;
+  // From the air a street lies in the shade of its houses and trees, which the photograph is too flat to give: measured
+  // against the city level, whose houses thin out over a kilometre.
+  vec2 off = abs(vKm.xz);
+  outColour *= mix(vec3(1.0), vec3(0.55, 0.60, 0.62), builtUp * smoothstep(1.3, 0.5, max(off.x, off.y)));
   outColour = mist(outColour, eye, vKm, lit);
   outColour = aerial(outColour, eye, vKm);
   // The model ends 250 km out; it must end in air, not at an edge.
@@ -180,6 +184,8 @@ export interface CountryOptions {
   mistNoise: Texture;
   /** Red: town light, green: hollows where mist lies. */
   mistMap: Texture;
+  /** 0..1, how far the quarter of the city level is as dark as with its houses. */
+  builtUp?: { value: number };
   /** Part of the country another model replaces, in kilometres: x0, z0, x1, z1. */
   hole?: Vector4;
 }
@@ -194,7 +200,7 @@ const firstMesh = (root: Object3D): Mesh => {
 };
 
 export async function createCountry(context: LevelContext, unit: number, options: CountryOptions): Promise<Country> {
-  const { rings, uniforms, heightMap, mistNoise, mistMap, hole = new Vector4() } = options;
+  const { rings, uniforms, heightMap, mistNoise, mistMap, builtUp = { value: 0 }, hole = new Vector4() } = options;
   const root = new Group();
   root.scale.setScalar(1 / unit);
   const materials: ShaderMaterial[] = [];
@@ -210,7 +216,7 @@ export async function createCountry(context: LevelContext, unit: number, options
       return { ring, model, colour, light };
     }),
   ]);
-  const shared = { ...uniforms, mistNoise: { value: mistNoise }, mistMap: { value: mistMap }, hole: { value: hole } };
+  const shared = { ...uniforms, mistNoise: { value: mistNoise }, mistMap: { value: mistMap }, builtUp, hole: { value: hole } };
   for (const { ring, model, colour, light } of parts) {
     const mesh = firstMesh(model.scene);
     const material = new ShaderMaterial({

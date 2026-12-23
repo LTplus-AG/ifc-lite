@@ -13,12 +13,21 @@ export const DIE_GLSL = /* glsl */ `
 uniform sampler2D uDie;
 /** Middle of the full stop on the table, its side, and how far its lights are up. */
 uniform vec4 uDot;
+vec2 onFace(vec2 at) { return vec2(at.x - uDot.x, uDot.y - at.y) / uDot.z + 0.5; }
+/** How far a place on the full stop, its rim and sides included, has turned into the die. */
+float onDie(vec2 at) {
+  vec2 off = abs(onFace(at) - 0.5);
+  return max(off.x, off.y) < 0.56 ? uDot.w : 0.0;
+}
 vec3 dieOnType(vec3 sheen, vec2 face, float pixel) {
-  vec2 uv = vec2(face.x - uDot.x, uDot.y - face.y) / uDot.z + 0.5;
-  if (uDot.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return sheen;
-  vec4 map = textureLod(uDie, uv, max(0.0, log2(pixel / uDot.z * 1024.0)));
-  vec3 lights = vec3(1.0, 0.60, 0.29) * (map.r * 0.62 + map.g * 0.10 + map.b * 0.05) + vec3(0.0050, 0.0055, 0.0068);
-  return mix(sheen, lights, uDot.w);
+  vec2 uv = onFace(face);
+  float inside = step(max(abs(uv.x - 0.5), abs(uv.y - 0.5)), 0.5);
+  float wide = uDot.z / pixel;
+  vec4 map = textureLod(uDie, uv, max(0.0, log2(1024.0 / wide))) * inside;
+  // The blocks shade one another, the more so the smaller the die is on the screen: measured against stop 9, at 210 and 900 pixels.
+  vec3 share = mix(vec3(0.31, 0.34, 0.40), vec3(0.66, 0.73, 0.88), smoothstep(150.0, 950.0, wide));
+  vec3 lights = vec3(1.0, 0.60, 0.29) * share * (map.r * 0.62 + map.g * 0.10 + map.b * 0.05) + vec3(0.0050, 0.0055, 0.0068);
+  return mix(sheen, lights, onDie(face));
 }
 `;
 

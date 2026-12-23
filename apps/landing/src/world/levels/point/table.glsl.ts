@@ -164,6 +164,9 @@ void main() {
     float depth = clamp(h / (top * max(raiseOf(hit.x), 0.05)), 0.0, 1.0);
     vec3 metal = mix(vec3(0.12, 0.115, 0.11), vec3(0.40, 0.38, 0.35), step(0.5, hit.x));
     colour = metal * (WARM * own * open * light * 0.9 + room(reflect(ray, n), 0.5) * 0.22 * depth * light + COOL * 0.010 * depth);
+    #ifdef DIE
+    if (hit.x > 1.5) colour = mix(colour, vec3(0.0047, 0.0045, 0.0044), onDie(q));
+    #endif
   } else {
     float open = mix(1.0, shadowOf(q, 0.0, top, to, rise, r), fade);
     float near = hit.z * raiseOf(hit.x);
@@ -263,9 +266,9 @@ void main() {
     vec3 metal = mirrored(vPoint, r) * steel * (0.90 + 0.16 * ring) * (0.55 + 0.45 * smoothstep(-0.95, -0.2, n.y));
     float key = max(dot(n, normalize(LAMP - vPoint)), 0.0);
     metal += steel * WARM * 0.05 * key * uAwake;
-    // As stop mesh leaves it: matte paper, soft light from the upper left of the camera.
-    float soft = 0.5 + 0.5 * dot(n, normalize(vec3(-0.55, 0.75, 0.55)));
-    vec3 paper = vec3(0.85, 0.84, 0.82) * (0.03 + 0.62 * soft * soft);
+    // As stop mesh leaves it: the same numbers as BALL_FRAGMENT there.
+    float soft = max(dot(mat3(viewMatrix) * n, normalize(vec3(-0.55, 0.7, 0.55))) * 0.8 + 0.2, 0.0);
+    vec3 paper = vec3(3.0, 3.0, 2.95) * (0.10 + 0.95 * soft * soft);
     gl_FragColor = vec4(mix(metal, paper, uPaper), 1.0);
   }
   #include <tonemapping_fragment>

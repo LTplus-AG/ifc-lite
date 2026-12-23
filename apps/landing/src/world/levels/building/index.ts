@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Stop 2: the building on its lawn by the lake, a summer afternoon. Towards stop 3 everything above the section plane lifts away. */
+import { ramp } from '../../composer.js';
 import type { LoadLevel } from '../../contract.js';
 import { houseLife } from '../../life/house.js';
 import { backdrop } from './backdrop.js';
 import { lake } from './lake.js';
-import { disposeHouse, dress, Facts, json, originOf, type Scales } from './house.js';
+import { disposeHouse, dress, Facts, json, originOf, sunlit, type Scales } from './house.js';
 import { EVERYWHERE, makeMotion } from './materials.js';
 import { heightAt, redSlab, spreadAt } from './rise.js';
 
@@ -22,9 +23,10 @@ export const load: LoadLevel = async (context) => {
   const ring = { value: EVERYWHERE };
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const origin = originOf('building');
+  motion.origin.value.copy(origin);
   const [house, garden, sky, water] = await Promise.all([
     dress(context, 'house.glb', 'building', scales, motion),
-    dress(context, 'garden.glb', 'building', scales, motion, {}, ring),
+    dress(context, 'garden.glb', 'building', scales, motion, {}, ring, sunlit),
     backdrop(context, 'building', scales.sky ?? 1),
     lake(context, scales.reflection ?? 1, motion, time, ring),
   ]);
@@ -60,6 +62,9 @@ export const load: LoadLevel = async (context) => {
       ring.value = spreadAt(t);
       garden.group.visible = water.mesh.visible = ring.value > 0;
       motion.lift.value = Math.min(1, Math.max(0, (t - LIFT.from) / (LIFT.to - LIFT.from)));
+      const open = ramp(0.3, 0.72, t);
+      motion.indoors.value.x = open;
+      motion.above.value = open;
     },
     dispose() {
       disposeHouse(house);

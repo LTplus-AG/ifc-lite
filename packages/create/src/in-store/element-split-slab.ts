@@ -46,7 +46,7 @@ export function emitClippedProfile(editor: StoreEditor, outline: readonly Point2
 }
 
 function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnvironment, type: string, outline: Point2D[], thickness: number, originZ: number, hanging: boolean): { expressId: number; element: OrdinaryInStoreElement } {
-  const base = { Profile: 'polygon' as const, Position: [0, 0, originZ] as [number, number, number], OuterCurve: outline, Name: env.name, GlobalId: env.newGlobalId };
+  const base = { Profile: 'polygon' as const, Position: [0, 0, originZ] as [number, number, number], OuterCurve: outline, ...env.identity, GlobalId: env.newGlobalId };
   const params = { ...base, Thickness: thickness };
   switch (type) {
     case 'IfcSlab': {

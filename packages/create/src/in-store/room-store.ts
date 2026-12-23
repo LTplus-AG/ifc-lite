@@ -15,7 +15,7 @@ import { resolveSplitTarget, type SlabSplitChain } from './edit/split-target.js'
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
-import { readAttributes } from './edit/placement-core.js';
+import { readSplitSource } from './split-identity.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
@@ -135,9 +135,9 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       const { room: link } = parent, chain = chainOf(store, draft, link.expressId);
       const keepFirst = keepsFirstPiece(polyArea(outlineOf(kept, link)), polyArea(outlineOf(face, link)));
       const [keptFace, cutFace] = keepFirst ? [kept, face] : [face, kept];
-      const attrs = readAttributes(store, view, draft, link.expressId);
-      if (!attrs) throw new Error('Room layout refuses unreadable source attributes');
-      const classification = attrs[9];
+      const source = readSplitSource(store, draft, link.expressId);
+      if (!source) throw new Error('Room layout refuses unreadable source attributes');
+      const attrs = source.attributes, classification = attrs[9];
       if (classification != null && typeof classification !== 'string') throw new Error('Room layout refuses invalid classification');
       const schema = store.schemaVersion;
       const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
@@ -146,9 +146,8 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       if (!target.ok) throw new Error('Room layout requires a storey');
       const added = addSpaceToStore(draft, { ...resolveSpatialAnchor(store, target.storeyId, view), guidRandom: options.guidRandom }, {
         Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(cutFace, link), Height: chain.thickness,
-        ...(typeof attrs[2] === 'string' ? { Name: attrs[2] } : {}),
+        ...source.identity,
         ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
-        ...(typeof attrs[4] === 'string' ? { ObjectType: attrs[4] } : {}),
         GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
       }).spaceId;
       if (classification == null) draft.setPositionalAttribute(added, 9, null);

@@ -14,6 +14,8 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore, type FederatedModel } from '@/store';
+import { pathForGuid, registerEntityPath } from '@/lib/collab/entity-paths';
+import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { installScriptedMesher, settleRemesh, triangleFor } from '@/test/scripted-mesher';
 
@@ -39,6 +41,7 @@ END-ISO-10303-21;
 
 let mesher: ReturnType<typeof installScriptedMesher>;
 let mirrored: Array<[string, number, readonly MeshData[]]>;
+const initial = useViewerStore.getState();
 
 async function seed(): Promise<void> {
   const bytes = new TextEncoder().encode(FIXTURE);
@@ -72,7 +75,7 @@ const meshedIds = () => (useViewerStore.getState().models.get(MODEL)?.geometryRe
 
 describe('authored elements get re-meshed geometry (#6232)', () => {
   beforeEach(async () => { mesher = installScriptedMesher(); await seed(); });
-  afterEach(() => mesher.restore());
+  afterEach(() => { mesher.restore(); useViewerStore.setState(initial, true); });
 
   it('an add asks the mesher for the new element, swaps its mesh in, and mirrors it to the room', async () => {
     const wall = useViewerStore.getState().addWall(MODEL, STOREY, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 3 });
@@ -111,6 +114,12 @@ describe('authored elements get re-meshed geometry (#6232)', () => {
 
   it('redo of an add hands the room every mesh of the element, not just the first', async () => {
     mesher.restore();
+    const store = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+    useViewerStore.setState({
+      collabRoomId: 'room', collabRoomModels: new Map([[MODEL, roomSlotRef(0)]]), canCollabEdit: () => true,
+      mirrorEntityCreate: (_model, id, _type, key) => registerEntityPath(store, id, pathForGuid(store, key!)),
+      mirrorAttributeEdit: () => {}, mirrorEntityRemove: () => {},
+    });
     const layered = installScriptedMesher((request) => [...request.targets].flatMap((id) => [triangleFor(id), triangleFor(id)]));
     const wall = useViewerStore.getState().addWall(MODEL, STOREY, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 3 });
     assert.ok('expressId' in wall);

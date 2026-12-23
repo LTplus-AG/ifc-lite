@@ -258,21 +258,32 @@ describe('the numbers of a recipient\'s elements (#14699)', () => {
     await r.rebuild();
     r.person.reconstructor.attachLive();
     t.after(() => r.person.reconstructor.teardown());
-    const rebuilt = async (name: string) => {
-      const before = parses;
+    /** Add an element for someone else, and wait. It gives up in the end, or a failure would keep the process alive. */
+    const add = async (name: string, done: () => boolean) => {
       r.create(r.pathOf('f', name), 'IfcWall');
-      while (parses === before) await new Promise((done) => setTimeout(done, 50));
-      await new Promise((done) => setTimeout(done, 50));
+      for (const end = Date.now() + 20_000; !done();) {
+        assert.ok(Date.now() < end, `the change with ${name} was not followed`);
+        await new Promise((next) => setTimeout(next, 20));
+      }
+    };
+    /** Its rebuild fails: another parse has begun, and what follows the refused parse has run. */
+    const fails = async (name: string) => {
+      const before = parses;
+      await add(name, () => parses > before);
+      await new Promise((next) => setTimeout(next, 50));
     };
     failing = true;
-    await rebuilt('a');
-    await rebuilt('b');
+    await fails('a');
+    await fails('b');
     assert.ok(r.idOf('f', 'wall'));
     assert.equal(r.person.notices.length, 1);
     assert.match(r.person.notices[0], /latest changes in this room could not be shown.*work limit exceeded/);
     failing = false;
-    await rebuilt('c');
-    for (const name of ['a', 'b', 'c']) assert.ok(r.idOf('f', name), `${name} is there once it can be read`);
+    await add('c', () => r.idOf('f', 'c') !== undefined);
+    for (const name of ['a', 'b']) assert.ok(r.idOf('f', name), `${name} is there once it can be read`);
+    failing = true;
+    await add('d', () => r.person.notices.length > 1);
+    assert.equal(r.person.notices.length, 2, 'told again after a rebuild that worked');
   });
 });
 

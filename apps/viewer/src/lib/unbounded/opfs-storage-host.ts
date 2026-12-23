@@ -18,8 +18,9 @@ export const UNBOUNDED_OPFS_ROOT_DIR = 'ifc-lite-unbounded-v1';
  * Later geometry revisions need no raise here, because this build compares the field.
  * 4: products are assigned to tiles by placements that the scanner alone cannot follow. A version-3 index has a tile
  * for each such product, at the origin.
+ * 5: a product number that appears twice in the file is in one tile. A version-4 index can have it in two.
  */
-export const UNBOUNDED_MANIFEST_VERSION = 4;
+export const UNBOUNDED_MANIFEST_VERSION = 5;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

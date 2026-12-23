@@ -231,8 +231,27 @@ function valuePrimitive(typeName: string): string {
 }
 
 /**
+ * The whole number that numeric text states, with every digit, or null when it states
+ * a fraction. Read from the text: a double rounds from 2^53 on and hides a fraction there.
+ */
+function wholeNumberText(text: string): string | null {
+  const [mantissa, exponent = '0'] = text.toLowerCase().split('e');
+  const [whole, fraction = ''] = mantissa.replace(/^[+-]/, '').split('.');
+  const digits = whole + fraction;
+  let start = 0;
+  while (digits[start] === '0') start++;
+  if (start === digits.length) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  const zeros = digits.length - end + Number(exponent) - fraction.length;
+  if (zeros < 0) return null;
+  return `${mantissa.startsWith('-') ? '-' : ''}${digits.slice(start, end)}${'0'.repeat(zeros)}`;
+}
+
+/**
  * Text declared as a numeric type (a JSON payload often quotes its numbers): the
- * number it states, `$` when it is blank, an error when it is anything else (#14651).
+ * number it states, `$` when it is blank, an error when it is anything else, a
+ * fraction under an integer type included (#14651).
  */
 function serializeNumericText(prop: PropertyDef, text: string, typeName: string, primitive: string): string {
   const digits = text.trim();
@@ -241,10 +260,14 @@ function serializeNumericText(prop: PropertyDef, text: string, typeName: string,
   if (!Number.isFinite(value)) {
     throw new Error(`Property '${prop.Name}': ${JSON.stringify(text)} is not a number, so it cannot be written as ${typeName}`);
   }
-  // A whole number beyond 2^53 is written as it stands: a double would change its digits.
-  const whole = /^([+-]?\d+)(?:\.0*)?$/.exec(digits)?.[1];
-  if (primitive !== 'REAL' && whole && !Number.isSafeInteger(value)) {
-    return `${typeName.toUpperCase()}(${whole})`;
+  // From 1e21 an exponent is left to `int`, which refuses it: it would be spelled out in zeros.
+  if (primitive !== 'REAL' && !(/e/i.test(digits) && Math.abs(value) >= 1e21)) {
+    const whole = wholeNumberText(digits);
+    if (whole === null && primitive === 'INTEGER') {
+      throw new Error(`Property '${prop.Name}': ${JSON.stringify(text)} is not a whole number, so it cannot be written as ${typeName}`);
+    }
+    // A whole number beyond 2^53 is written from its text: a double would change its digits.
+    if (whole !== null && !Number.isSafeInteger(value)) return `${typeName.toUpperCase()}(${whole})`;
   }
   return serializePropertyValue({ ...prop, NominalValue: value });
 }

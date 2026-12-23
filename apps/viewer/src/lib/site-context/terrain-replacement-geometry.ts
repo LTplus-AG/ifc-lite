@@ -43,14 +43,16 @@ function clipPart(mesh: MeshData, bounds: readonly number[], translation: readon
   const indices: number[] = [];
   const sent = new Map<number, number>();
   for (let t = 0; t < mesh.indices.length; t += 3) {
-    const corners = [mesh.indices[t], mesh.indices[t + 1], mesh.indices[t + 2]];
-    const xs = corners.map(i => positions[i * 3] + offset[0]);
-    const zs = corners.map(i => positions[i * 3 + 2] + offset[2]);
-    if (Math.max(...xs) <= minX || Math.min(...xs) >= maxX || Math.max(...zs) <= minZ || Math.min(...zs) >= maxZ) {
-      kept.push(...corners);
+    const a = mesh.indices[t], b = mesh.indices[t + 1], c = mesh.indices[t + 2];
+    const ax = positions[a * 3] + offset[0], az = positions[a * 3 + 2] + offset[2];
+    const bx = positions[b * 3] + offset[0], bz = positions[b * 3 + 2] + offset[2];
+    const cx = positions[c * 3] + offset[0], cz = positions[c * 3 + 2] + offset[2];
+    if ((ax <= minX && bx <= minX && cx <= minX) || (ax >= maxX && bx >= maxX && cx >= maxX)
+      || (az <= minZ && bz <= minZ && cz <= minZ) || (az >= maxZ && bz >= maxZ && cz >= maxZ)) {
+      kept.push(a, b, c);
       continue;
     }
-    for (const i of corners) {
+    for (const i of [a, b, c]) {
       let at = sent.get(i);
       if (at === undefined) {
         at = vertices.length;

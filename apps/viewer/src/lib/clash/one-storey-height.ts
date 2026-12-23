@@ -13,12 +13,33 @@ const DRAIN_FRAME_WAIT_MS = 250;
 /** How often one run reads the geometry before it gives up on storeys that keep moving; each read is a full one. */
 const MAX_READS = 5;
 
-/** The storeys moved during every read of a run, so it has no result. The message is for the user. */
-export class StoreysKeptMovingError extends Error {
-  constructor() {
-    super(t('modelLoad.storeysKeptMoving'));
-    this.name = 'StoreysKeptMovingError';
+/** A run that ended without a result although nobody cancelled it. The message is for the user. */
+export class ClashRunInterruptedError extends Error {
+  constructor(readonly why: 'storeysKeptMoving' | 'modelsChanged') {
+    super(why === 'storeysKeptMoving' ? t('modelLoad.storeysKeptMoving') : t('modelLoad.modelsChanged'));
+    this.name = 'ClashRunInterruptedError';
   }
+}
+
+type AppliedOffsets = ViewerState['appliedEntityLevelOffsets'];
+
+/** Whether the storeys stand as before; of `only` that model, whose entry is written anew when another one moves. */
+function sameOffsets(a: AppliedOffsets, b: AppliedOffsets, only?: string): boolean {
+  if (a === b) return true;
+  if (only === undefined) return false;
+  const before = a.get(only)?.offsets, now = b.get(only)?.offsets;
+  if (before === now) return true;
+  if ((before?.size ?? 0) !== (now?.size ?? 0)) return false;
+  for (const [id, y] of before ?? []) if (now?.get(id) !== y) return false;
+  return true;
+}
+
+/** Whether a recorded move has yet to reach the meshes; with `only`, one of that model. */
+function movesPending(state: ViewerState, only?: string): boolean {
+  const pending = state.pendingMeshTranslations;
+  if (!pending?.size || only === undefined) return Boolean(pending?.size);
+  for (const id of pending.keys()) if (state.resolveGlobalIdInModel(only, id)) return true;
+  return false;
 }
 
 /** The models a run can take elements from, by what tells a replaced one apart. */
@@ -34,47 +55,49 @@ const readableModels = (models: ViewerState['models'], only?: string) =>
  * counts too. So does a move that was still pending when `read` started and reaches the meshes during it:
  * the offsets were recorded before. `read` must not publish: only its last, undisturbed attempt returns.
  *
- * Placement, an edit or the models that changed as well end the run with an AbortError: its rules were
- * resolved before that, and may name the elements of a model that is gone. Such a run must not start over
- * on the new state. `modelId` names the only model `read` takes elements from; without it, it reads them all.
- * Storeys that move during every one of `MAX_READS` reads end it with a StoreysKeptMovingError.
+ * The rules were resolved for the models as they are on entry, and may name the elements of one that is
+ * gone. So a model that is replaced or removed ends the run at once, and no read starts after an edit, a
+ * placement change or a model that was added: a ClashRunInterruptedError says so. It also ends a run whose
+ * storeys moved during every one of `MAX_READS` reads. A model that is only added does not end a read that
+ * is under way. `modelId` names the only model `read` takes elements from; without it, it reads them all.
  */
 export async function atOneStoreyHeight<T>(signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>, modelId?: string): Promise<T> {
   const { mutationVersion, modelPlacement: { revision }, models } = useViewerStore.getState();
   const readable = readableModels(models, modelId);
-  const replaced = () => !federationIsCurrent(readable, useViewerStore.getState().models);
-  const edited = () => {
-    const now = useViewerStore.getState();
-    return now.mutationVersion !== mutationVersion || now.modelPlacement.revision !== revision
-      || replaced() || readableModels(now.models, modelId).size !== readable.size;
-  };
+  const replaced = (now: ViewerState) => now.models !== models && !federationIsCurrent(readable, now.models);
+  const changed = (now: ViewerState) => now.mutationVersion !== mutationVersion || now.modelPlacement.revision !== revision
+    || replaced(now) || (now.models !== models && readableModels(now.models, modelId).size !== readable.size);
   for (let reads = 1; ; reads += 1) {
     // A mounted viewport moves the meshes a render after the offsets are recorded. Without one they stay pending.
-    for (let i = 0; i < DRAIN_FRAMES && !signal.aborted && useViewerStore.getState().pendingMeshTranslations?.size; i += 1) {
+    for (let i = 0; i < DRAIN_FRAMES && !signal.aborted && movesPending(useViewerStore.getState(), modelId); i += 1) {
       await nextFrameOrTimeout(DRAIN_FRAME_WAIT_MS);
     }
+    signal.throwIfAborted();
     const start = useViewerStore.getState();
+    if (changed(start)) throw new ClashRunInterruptedError('modelsChanged');
     const attempt = new AbortController();
     const abort = () => attempt.abort();
-    if (signal.aborted || edited()) abort();
     signal.addEventListener('abort', abort, { once: true });
+    const waiting = movesPending(start, modelId);
     let moved = false;
     const unsubscribe = useViewerStore.subscribe((now) => {
-      const drained = start.pendingMeshTranslations?.size && !now.pendingMeshTranslations?.size;
-      if (now.appliedEntityLevelOffsets === start.appliedEntityLevelOffsets && !drained) return;
+      if (replaced(now)) return abort();
+      const drained = waiting && !movesPending(now, modelId);
+      if (sameOffsets(start.appliedEntityLevelOffsets, now.appliedEntityLevelOffsets, modelId) && !drained) return;
       moved = true;
       abort();
     });
     try {
       const out = await read(attempt.signal);
-      // A read can wait before it takes the models, and then holds the new one.
-      if (replaced()) abort();
       attempt.signal.throwIfAborted();
       return out;
     } catch (err) {
+      if (signal.aborted) throw err;
+      const now = useViewerStore.getState();
+      if (replaced(now) || (moved && changed(now))) throw new ClashRunInterruptedError('modelsChanged');
       // Whatever a disturbed attempt failed with, it is not this run's answer.
-      if (!moved || signal.aborted || edited()) throw err;
-      if (reads === MAX_READS) throw new StoreysKeptMovingError();
+      if (!moved) throw err;
+      if (reads === MAX_READS) throw new ClashRunInterruptedError('storeysKeptMoving');
     } finally {
       unsubscribe();
       signal.removeEventListener('abort', abort);

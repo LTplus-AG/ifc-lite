@@ -78,6 +78,7 @@ export const pack27Fr = {
   "modelLoad.partUnreadable": "Une partie de « {model} » n’a pas pu être lue et manque dans la vue 3D. Essayez de rouvrir le fichier.",
   "modelLoad.shapesUnreadable": "Certaines formes de « {model} » n’ont pas pu être lues, il n’y a donc pas de résultat complet. Si un aperçu d’apparence est ouvert, appliquez-le ou annulez-le d’abord. Sinon, rouvrez le fichier et relancez la vérification.",
   "modelLoad.storeysKeptMoving": "Les étages n’ont pas cessé de bouger pendant l’analyse, il n’y a donc pas de résultat. Relancez-la lorsqu’ils ne bougent plus.",
+  "modelLoad.modelsChanged": "Les modèles ont changé pendant l’analyse, il n’y a donc pas de résultat. Relancez-la.",
   "newIfc.title": "Réviser le nouveau fichier IFC",
   "newIfc.scope": "Créer uniquement un nouveau projet, un site et un bâtiment natifs ainsi que les étages fournis. Les unités et altitudes doivent être fournies ; aucune géométrie d’élément ni exigence de conception n’est déduite.",
   "newIfc.noUndo": "Cette action crée un fichier distinct. Le téléchargement et le remplacement d’une session de la visionneuse ne sont pas des modifications de création et ne disposent pas de l’annulation du modèle.",

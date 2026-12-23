@@ -78,6 +78,7 @@ export const pack29De = {
   "modelLoad.partUnreadable": "Ein Teil von „{model}“ konnte nicht gelesen werden und fehlt in der 3D-Ansicht. Erneutes Öffnen der Datei kann helfen.",
   "modelLoad.shapesUnreadable": "Einige Formen von „{model}“ konnten nicht gelesen werden, deshalb gibt es kein vollständiges Ergebnis. Falls eine Darstellungsvorschau offen ist, zuerst anwenden oder abbrechen. Sonst Datei erneut öffnen und die Prüfung wiederholen.",
   "modelLoad.storeysKeptMoving": "Die Geschosse haben sich während der Prüfung immer wieder bewegt, deshalb gibt es kein Ergebnis. Erneut starten, sobald sie stillstehen.",
+  "modelLoad.modelsChanged": "Die Modelle haben sich während der Prüfung geändert, deshalb gibt es kein Ergebnis. Erneut starten.",
   "newIfc.title": "Neue IFC-Datei prüfen",
   "newIfc.scope": "Erstellt nur ein neues Projekt, natives Grundstück/Gebäude und die angegebenen Geschosse. Einheiten und Höhen müssen angegeben werden; Bauteilgeometrie und Entwurfsanforderungen werden nicht abgeleitet.",
   "newIfc.noUndo": "Dies erstellt eine separate Datei. Dateidownload und Ersetzen einer Viewer-Sitzung sind keine Modellbearbeitungen und können nicht über die Modellbearbeitung rückgängig gemacht werden.",

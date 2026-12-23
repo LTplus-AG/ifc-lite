@@ -7,4 +7,5 @@ export const modelLoadEn = {
   'modelLoad.partUnreadable': 'Part of “{model}” could not be read and is missing from the 3D view. Try opening the file again.',
   'modelLoad.shapesUnreadable': 'Some shapes of “{model}” could not be read, so there is no complete result. If an appearance preview is open, apply or cancel it first. Otherwise open the file again and repeat the check.',
   'modelLoad.storeysKeptMoving': 'The storeys kept moving during the run, so there is no result. Run it again when they stand still.',
+  'modelLoad.modelsChanged': 'The models changed during the run, so there is no result. Run it again.',
 } as const;

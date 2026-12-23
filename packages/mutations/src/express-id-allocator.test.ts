@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it } from 'vitest';
-import { highestExistingExpressId, reserveExpressIds } from './express-id-watermark.js';
+import { ExpressIdsExhaustedError, highestExistingExpressId, reserveExpressIds } from './express-id-watermark.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { StoreEditor } from './store-editor.js';
 
@@ -151,4 +151,19 @@ it('gives no id up to a reserved one, whichever index the store has (#14699)', (
     reserveExpressIds({ entityIndex: { byId } }, 100);
     expect(highestExistingExpressId(store)).toBe(9);
   }
+});
+
+it('gives no id the model may not have, from any editor or draft, and says so (#14699)', () => {
+  const store = { entityIndex: { byId: new Map([[1, {}]]) } } as never as ConstructorParameters<typeof StoreEditor>[0];
+  reserveExpressIds(store, 5);
+  const view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(store, view);
+  view.configureExpressIdAllocator(() => 1, undefined, (id) => id <= 7);
+  expect([editor.addEntity('IfcWall', []).expressId, editor.addEntity('IfcWall', []).expressId]).toEqual([6, 7]);
+  expect(() => editor.addEntity('IfcWall', [])).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.createEntity('IfcWall', [])).toThrow(ExpressIdsExhaustedError);
+  expect(() => editor.runAtomic((draft) => draft.addEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.runAtomic((draft) => draft.createEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.prepareAtomic((draft) => draft.createEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+  expect(view.getNewEntityCount()).toBe(2);
+  expect(view.peekNextExpressId()).toBe(8);
 });

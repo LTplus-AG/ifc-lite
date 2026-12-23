@@ -43,7 +43,7 @@ export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
 export type RoomReconstructState = Pick<
   ViewerState,
-  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'clearMutationView'
+  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'clearMutationView' | 'mutationViews'
 > &
   Parameters<typeof applyRoomModelData>[0];
 export interface RoomReconstructDeps {
@@ -165,12 +165,13 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     let state = slots.get(modelId);
     if (!state) slots.set(modelId, state = { modelId, created: false, ids: new RoomEntityIds(), meshCount: 0 });
     let payload: ViewerModelPayload | null;
+    const lastGiven = () => (deps.get().mutationViews.get(modelId)?.peekNextExpressId() ?? 1) - 1;
     do {
-      state.ids.adopt();
+      state.ids.adopt(lastGiven());
       payload = await parseSlot(slot, modelId, state.ids);
       if (!payload) return false;
       // Elements added while that ran keep the numbers they have on screen; one that needs the same number is given another.
-      state.ids.adopt();
+      state.ids.adopt(lastGiven());
     } while (!state.ids.fits(payload.pathToId));
     if (state.created && !ownsExpressId(modelId, highestExpressId(payload.idToPath))) {
       // More elements were added and deleted than there are numbers for: past the last one they would be the next

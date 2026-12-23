@@ -8789,6 +8789,7 @@
     "EntityPreparationOptions: interface",
     "EntityTypeMutation: interface",
     "EntityTypeNormalizer: type",
+    "ExpressIdsExhaustedError: class",
     "IfcAttributeValue: type",
     "ImportProgress: interface",
     "ImportStats: interface",

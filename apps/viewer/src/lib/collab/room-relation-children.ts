@@ -30,6 +30,8 @@ interface Tree {
   /** The edges of an element by name, own and inherited, also of one that is not in the model as it stands. */
   childrenOf: (path: string) => ReadonlyMap<string, string>;
   parentsOf: Map<string, string[]>;
+  /** The elements that inherit directly from each. */
+  heirsOf: ReadonlyMap<string, readonly string[]>;
 }
 
 /** What an element holds and whether it is deleted, inherited opinions included; `null` takes an inherited one away. */
@@ -102,17 +104,39 @@ function treeOf(snapshot: IfcxFile): Tree {
   };
   if (composed) for (const [holder, { children }] of composed) for (const child of children.values()) hold(holder, child.path);
   else for (const [holder, held] of edges) if (!gone.has(holder)) for (const name in held) if (held[name]) hold(holder, held[name]);
-  return { isThere, isComposed: composed ? (path) => composed.has(path) : isThere, childrenOf, parentsOf };
+  const heirsOf = new Map<string, string[]>();
+  for (const [heir, inherited] of templates) for (const from of new Set(Object.values(inherited))) {
+    if (!from || from === heir) continue;
+    const heirs = heirsOf.get(from);
+    if (heirs) heirs.push(heir);
+    else heirsOf.set(from, [heir]);
+  }
+  return { isThere, isComposed: composed ? (path) => composed.has(path) : isThere, childrenOf, parentsOf, heirsOf };
 }
 
 /**
- * The name for a new edge: the child's path, as the seed writes it. Where the parent already has an edge of that name,
- * a counted one in the shape of a UUID, which is never read as the name of the element.
+ * Names for new edges: the child's path, as the seed writes it. Where the parent, or one that inherits from it, already
+ * has an edge of that name, a counted one in the shape of a UUID, which is never read as the name of the element. An
+ * element is placed once and the count goes on over all parents, so no two new edges share a name.
  */
-function freeName(child: string, taken: (name: string) => boolean): string {
-  let name = child;
-  for (let i = 1; taken(name); i++) name = `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`;
-  return name;
+function edgeNames({ childrenOf, heirsOf }: Tree): (parent: string, child: string) => string {
+  const known = new Map<string, ReadonlySet<string>>();
+  const takenAt = (parent: string): ReadonlySet<string> => {
+    const family = new Set([parent]), names = new Set<string>();
+    for (const at of family) {
+      for (const name of childrenOf(at).keys()) names.add(name);
+      for (const heir of heirsOf.get(at) ?? []) family.add(heir);
+    }
+    known.set(parent, names);
+    return names;
+  };
+  let count = 0;
+  return (parent, child) => {
+    const taken = known.get(parent) ?? takenAt(parent);
+    let name = child;
+    while (taken.has(name)) name = `00000000-0000-4000-8000-${(++count).toString(16).padStart(12, '0')}`;
+    return name;
+  };
 }
 
 /** The containment and aggregation records of the snapshot, containment first, and its projects. */
@@ -141,7 +165,8 @@ function treeRelations(snapshot: IfcxFile): { relations: Relation[]; projects: S
 export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
   const { relations: listed, projects } = treeRelations(snapshot);
   if (listed.length === 0) return snapshot;
-  const { isThere, isComposed, childrenOf, parentsOf } = treeOf(snapshot);
+  const tree = treeOf(snapshot), nameFor = edgeNames(tree);
+  const { isThere, isComposed, childrenOf, parentsOf, heirsOf } = tree;
   const relations = listed.filter(({ path, parent }) => isComposed(path) && isThere(parent));
   const byParent = new Map<string, Relation[]>(), contained = new Set<string>();
   for (const relation of relations) {
@@ -151,6 +176,11 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
     if (relation.contains) for (const child of relation.children) if (child !== relation.parent) contained.add(child);
   }
   const added = new Map<string, Edges>();
+  const addEdge = (holder: string, name: string, child: string | null): void => {
+    const own = added.get(holder);
+    if (own) own[name] = child;
+    else added.set(holder, { [name]: child });
+  };
   /** The element, and what comes back into the model with it: all it holds, if it is not in it now. */
   const comingBack = (path: string): Set<string> => {
     const back = new Set([path]);
@@ -177,10 +207,11 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
         const held = childrenOf(child), back = held.size > 0 ? comingBack(child) : new Set([child]);
         if ((held.size > 0 || added.has(child)) && isWithin(parent, back)) continue;
         parentsOf.set(child, [parent]);
-        let list = added.get(parent);
-        if (!list) added.set(parent, list = {});
-        const names = list, taken = childrenOf(parent);
-        list[freeName(child, (name) => taken.has(name) || Object.hasOwn(names, name))] = child;
+        const name = nameFor(parent, child);
+        addEdge(parent, name, child);
+        // The relationship names this parent only. One that inherits from it would hold the element too, and take it
+        // out of the model everywhere if it is deleted.
+        for (const heir of heirsOf.get(parent) ?? []) addEdge(heir, name, null);
         for (const at of back) {
           if (!isComposed(at)) for (const below of childrenOf(at).values()) if (isThere(below) && !parentsOf.has(below)) parentsOf.set(below, [at]);
           for (const below of byParent.get(at) ?? []) pending.push(below);

@@ -57,6 +57,20 @@ export function highestExistingExpressId(store: MutationStoreShape): number {
   return rescanHighestExpressId(store);
 }
 
+/** The model has no express id left for a new entity. Nothing was created. */
+export class ExpressIdsExhaustedError extends RangeError {
+  constructor(readonly expressId: number) {
+    super(`This model can take no more new elements: #${expressId} is not one of its express ids.`);
+    this.name = 'ExpressIdsExhaustedError';
+  }
+}
+
+/** The id after `last`, for a new entity. Every id is given out here, and none that `mayGive` refuses. */
+export function giveExpressId(last: number, mayGive?: (id: number) => boolean): number {
+  if (mayGive?.(last + 1) === false) throw new ExpressIdsExhaustedError(last + 1);
+  return last + 1;
+}
+
 /** Scan every source index and replace the per-store cached maximum. */
 export function rescanHighestExpressId(store: MutationStoreShape): number {
   const max = scanHighestExpressId(store);

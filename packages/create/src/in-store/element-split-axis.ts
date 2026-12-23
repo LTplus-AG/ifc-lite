@@ -39,7 +39,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
     if (ownership) throw new Error(ownership);
     const kept = keepLeft ? geo.geometry.left : geo.geometry.right;
     const cut = keepLeft ? geo.geometry.right : geo.geometry.left;
-    element = { kind: 'wall', params: { ...cut, Name: env.name, GlobalId: env.newGlobalId } };
+    element = { kind: 'wall', params: { ...cut, ...env.identity, GlobalId: env.newGlobalId } };
     addedId = emitOrdinaryElement(editor, splitAnchor(env), element);
     const k = chain.lengthUnitScale;
     const length = Math.hypot(kept.End[0] - kept.Start[0], kept.End[1] - kept.Start[1]);
@@ -65,7 +65,7 @@ export function splitLinearDraft(env: SplitEnvironment, id: number, chain: Linea
   const keptLength = keepFirst ? distance : chain.depth - distance;
   const newStart = keepFirst ? geo.geometry.cutPoint : chain.startCoordinates;
   const newLength = keepFirst ? chain.depth - distance : distance;
-  const common = { Name: env.name, GlobalId: env.newGlobalId };
+  const common = { ...env.identity, GlobalId: env.newGlobalId };
   const section = chain.profile ? { Profile: chain.profile } : { Width: geo.geometry.width, Height: geo.geometry.height };
   const element: OrdinaryInStoreElement = chain.elementType === 'IfcColumn'
     ? { kind: 'column', params: { ...common, Position: newStart, Height: newLength,

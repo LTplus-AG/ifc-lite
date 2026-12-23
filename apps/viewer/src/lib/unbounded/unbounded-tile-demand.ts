@@ -235,7 +235,7 @@ export class TileDemand {
   private async load(tile: UnboundedTileMeta): Promise<void> {
     const { cache, meshers, layer, signal, onUpload, onWarning } = this.options;
     const id = tile.tileId;
-    const part = this.split.get(id), cached = part ? null : await cache.readCachedTile(id);
+    const part = this.split.get(id), cached = await cache.readCachedTile(id);
     if (!this.wanted(id)) return;
     let payload = cached && decodeTilePayload(cached);
     let save: ArrayBuffer | undefined;

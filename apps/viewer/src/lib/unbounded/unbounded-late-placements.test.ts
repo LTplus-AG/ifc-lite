@@ -263,7 +263,9 @@ describe('placements the scanner cannot follow', { skip }, () => {
       'in an earlier window than the axis, the second behind it in the open block': (a, b) => [wall(10, 200) + low(a), axis, wall(11, 200) + '#152=IFCLABEL(\'c\');\n' + b],
       // The scanner has dropped the axis when it comes to the wall, and says that the wall misses #200.
       'long before the axis, the second in the window of the wall': (a, b) => [low(a) + many, axis + axes, b + wall(10, 200)],
-      'long before the axis and behind an earlier lookup': (a, b) => [placement(300, '1.,1.,1.') + axes, wall(12, 300), ...empty(4), low(a) + many, axis + axes, b + wall(10, 200)],
+      'behind the axis and an earlier lookup, the second in the open block': (a, b) => [
+        point(309, '1.,1.,1.') + many, axis + '#300=IFCLOCALPLACEMENT($,#301);\n#301=IFCAXIS2PLACEMENT3D(#309,$,$);\n' + axes, ...empty(4), wall(12, 300), low(a) + many, wall(10, 200) + b,
+      ],
       'in a block that is read for another record of the axis': (a, b) => [wall(10, 200), low(a), '#150=IFCLABEL(\'d\');\n' + axis + b + '#152=IFCLABEL(\'e\');\n'],
     };
     for (const [name, windows] of Object.entries(spread)) {

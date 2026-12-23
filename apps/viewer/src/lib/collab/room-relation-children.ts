@@ -11,7 +11,7 @@
  * The same edges are read off those records here, before a recipient's model is built from the snapshot.
  */
 
-import { composeIfcx, IFCLITE_ATTR, type IfcxFile } from '@ifc-lite/ifcx';
+import { composeIfcx, IFCLITE_ATTR, resolveNodePaths, type IfcxFile } from '@ifc-lite/ifcx';
 import { roomReferencePaths } from './entity-reference-wire.js';
 
 /** The attributes naming the parent and its children, by upper-case class: the room spells a class as it was sent. */
@@ -32,6 +32,9 @@ interface Tree {
   parentsOf: Map<string, string[]>;
   /** The elements that inherit directly from each. */
   heirsOf: ReadonlyMap<string, readonly string[]>;
+  /** Whether a name for an edge of `parent` is already in use there or, if others inherit from it, anywhere. */
+  isTaken: (parent: string, name: string) => boolean;
+  isPath: (name: string) => boolean;
 }
 
 /** What an element holds and whether it is deleted, inherited opinions included; `null` takes an inherited one away. */
@@ -63,6 +66,7 @@ function treeOf(snapshot: IfcxFile): Tree {
     merge(edges, path, children);
     if (!compose) for (const name in children) if (children[name] === null) { compose = true; break; }
   }
+  resolvePaths(paths, edges, templates);
   // As composition does: a later template over an earlier one and the element's own over both, what each takes away
   // (`null`) included. Each is read once, since templates can inherit many times over from the same one.
   const read = new Map<string, Holdings>();
@@ -111,30 +115,37 @@ function treeOf(snapshot: IfcxFile): Tree {
     if (heirs) heirs.push(heir);
     else heirsOf.set(from, [heir]);
   }
-  return { isThere, isComposed: composed ? (path) => composed.has(path) : isThere, childrenOf, parentsOf, heirsOf };
+  // What inherits from the parent can hold a name of its own or of another template. All names of the snapshot are read
+  // once, rather than those of every heir for each parent.
+  let names: Set<string> | undefined;
+  const isTaken = (parent: string, name: string): boolean => {
+    if (!heirsOf.has(parent)) return childrenOf(parent).has(name);
+    if (!names) { names = new Set(); for (const held of edges.values()) for (const own in held) names.add(own); }
+    return names.has(name);
+  };
+  return { isThere, isComposed: composed ? (path) => composed.has(path) : isThere, childrenOf, parentsOf, heirsOf, isTaken, isPath: (name) => paths.has(name) };
+}
+
+/** Edges can name an element by the way to it (`project/level`): the same function as in composition finds it. */
+function resolvePaths(paths: ReadonlySet<string>, edges: Map<string, Edges>, templates: Map<string, Edges>): void {
+  const isWay = (target: string | null): boolean => !!target?.includes('/') && !paths.has(target);
+  if (![edges, templates].some((all) => [...all.values()].some((held) => Object.values(held).some(isWay)))) return;
+  const nodes = new Map([...paths].map((path) => [path, { children: { ...edges.get(path) }, inherits: { ...templates.get(path) } }]));
+  resolveNodePaths(nodes);
+  for (const path of edges.keys()) edges.set(path, nodes.get(path)!.children);
+  for (const path of templates.keys()) templates.set(path, nodes.get(path)!.inherits);
 }
 
 /**
- * Names for new edges: the child's path, as the seed writes it. Where the parent, or one that inherits from it, already
- * has an edge of that name, a counted one in the shape of a UUID, which is never read as the name of the element. An
- * element is placed once and the count goes on over all parents, so no two new edges share a name.
+ * Names for new edges: the child's path, as the seed writes it. Where that is taken, a counted one in the shape of a UUID,
+ * which is never read as the name of the element. An element is placed once and the count goes on over all parents, so
+ * no two new edges share a name.
  */
-function edgeNames({ childrenOf, heirsOf }: Tree): (parent: string, child: string) => string {
-  const known = new Map<string, ReadonlySet<string>>();
-  const takenAt = (parent: string): ReadonlySet<string> => {
-    const family = new Set([parent]), names = new Set<string>();
-    for (const at of family) {
-      for (const name of childrenOf(at).keys()) names.add(name);
-      for (const heir of heirsOf.get(at) ?? []) family.add(heir);
-    }
-    known.set(parent, names);
-    return names;
-  };
+function edgeNames({ isTaken, isPath }: Tree): (parent: string, child: string) => string {
   let count = 0;
   return (parent, child) => {
-    const taken = known.get(parent) ?? takenAt(parent);
     let name = child;
-    while (taken.has(name)) name = `00000000-0000-4000-8000-${(++count).toString(16).padStart(12, '0')}`;
+    while (isTaken(parent, name) || (name !== child && isPath(name))) name = `00000000-0000-4000-8000-${(++count).toString(16).padStart(12, '0')}`;
     return name;
   };
 }

@@ -297,6 +297,38 @@ describe('edges read off relationship records (#14699)', () => {
     });
   }
 
+  it('keeps an element it places in a storey that a deleted element inherits from by a path', () => {
+    const { doc, relate, composed } = room('project', 'storeyA', 'heir', 'wall');
+    collab.setChild(doc, 'project', 'level', 'storeyA');
+    collab.setInherit(doc, 'heir', 'template', 'project/level');
+    collab.setAttribute(doc, 'heir', 'ifclite::deleted', true);
+    relate(CONTAINED, 'storeyA', 'wall');
+    const { storeyA, wall } = composed();
+    assert.deepEqual([storeyA, wall], [['wall'], []]);
+  });
+
+  it('gives no edge the name of another element', () => {
+    const uuid = '00000000-0000-4000-8000-000000000001';
+    const { doc, relate } = room('storeyA', 'old', 'wall', uuid);
+    collab.setChild(doc, 'storeyA', 'wall', 'old');
+    relate(CONTAINED, 'storeyA', 'wall', uuid);
+    const { children } = addRelationChildren(collab.snapshotToIfcx(doc)).data.at(-1)!;
+    assert.deepEqual(Object.values(children!).sort(), [uuid, 'wall'].sort());
+    assert.equal(children![uuid], uuid);
+  });
+
+  it('does not walk a long chain of inheritance again for each of its storeys', () => {
+    const chain = Array.from({ length: 1_000 }, (_, i) => `s${i}`), walls = chain.map((name) => `${name}-wall`);
+    const { doc, relate } = room(...chain, ...walls);
+    for (let i = 1; i < chain.length; i++) collab.setInherit(doc, chain[i], 'template', chain[i - 1]);
+    chain.forEach((storey, i) => relate(CONTAINED, storey, walls[i]));
+    const snapshot = collab.snapshotToIfcx(doc), get = Map.prototype.get;
+    let lookups = 0;
+    Map.prototype.get = function (key) { lookups++; return get.call(this, key); };
+    try { addRelationChildren(snapshot); } finally { Map.prototype.get = get; }
+    assert.ok(lookups < 300 * chain.length, `${lookups} lookups`);
+  });
+
   it('gives many children of one name their edges without searching all names for each', () => {
     const news = Array.from({ length: 3_000 }, (_, i) => `new${i}`);
     const { doc, relate } = room('storeyA', 'old', ...news);

@@ -10,6 +10,8 @@ import type { ViewerState } from './index.js';
 import type { FederatedModel } from './types.js';
 import { discardOverlappingRetainedEdits, modelExpressIdFloor } from '@/utils/mutation-view-bookkeeping';
 import { sourceWatermark } from '@/utils/source-watermark';
+import { resolve } from '@/i18n/registry';
+import { getToasts, toast } from '@/components/ui/toast-store';
 
 let deferred = 0;
 const refreshers = new Set<() => void>();
@@ -32,6 +34,12 @@ export function minNextOverlayExpressId(modelId: string, source: IfcDataStore | 
 export function overlayCapacity(modelId: string, nextId: number): boolean {
   return !federationRegistry.hasModel(modelId) || federationRegistry.hasOverlayCapacity(modelId, nextId);
 }
+
+const outOfIds = (): string => resolve('mutationPermission.idSpaceExhausted');
+/** For whoever started the edit without catching its error: most tools and dialogs show the text of it themselves. */
+const sayOutOfIds = (): void => queueMicrotask(() => {
+  if (!getToasts().some(({ message }) => message === outOfIds())) toast.error(outOfIds());
+});
 
 /** Whether a number is this model's own, given out already or still to come, and not one of the next model's. */
 export function ownsExpressId(modelId: string, id: number): boolean {
@@ -80,7 +88,11 @@ export function registerOverlayCapacity(store: Pick<StoreApi<ViewerState>, 'getS
             bound.set(modelId, { view, source: model.ifcDataStore, maxExpressId: model.maxExpressId,
               floor: modelExpressIdFloor(modelId, model.ifcDataStore, watermark) });
           }
-          if (view) view.configureExpressIdAllocator(bound.get(modelId)!.floor, () => mark(modelId), (id) => ownsExpressId(modelId, id));
+          if (view) view.configureExpressIdAllocator(bound.get(modelId)!.floor, () => mark(modelId), {
+            mayGive: (id) => ownsExpressId(modelId, id),
+            message: outOfIds,
+            onDraftRefused: sayOutOfIds,
+          });
           const updated = refreshModelOverlayCapacity(model, view);
           if (updated !== model) {
             const models = new Map(store.getState().models);

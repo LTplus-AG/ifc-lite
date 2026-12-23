@@ -548,7 +548,11 @@ editor.addEntity('IfcWall', []).expressId; // above highestIdEverUsed
 Where several models share one range of numbers, tell the view which ids its model owns. Creating an entity past the last of them throws `ExpressIdsExhaustedError` and changes nothing:
 
 ```typescript
-view.configureExpressIdAllocator(() => 1, undefined, id => id <= lastIdOfThisModel);
+view.configureExpressIdAllocator(() => 1, undefined, {
+  mayGive: id => id <= lastIdOfThisModel,
+  message: () => 'No ids left in this model', // the text of the error
+  onDraftRefused: () => log('refused'),       // an edit in runAtomic needed one more
+});
 ```
 
 ### Atomic overlay edits

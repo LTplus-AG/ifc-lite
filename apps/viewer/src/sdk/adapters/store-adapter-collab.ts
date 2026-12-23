@@ -20,7 +20,7 @@ const MAX_SOURCE_REFERENCE_WORK = 10_000;
 export function initialRoomAttributes(
   dataStore: IfcDataStore,
   type: string,
-  names: string[],
+  names: readonly string[],
   values: unknown[],
   resolvePath?: (expressId: number) => string | null,
   budget?: ReferenceTraversalBudget,
@@ -41,7 +41,7 @@ export function initialRoomAttributes(
 interface MaterializedEntry {
   expressId: number;
   type: string;
-  names: string[];
+  names: readonly string[];
   values: unknown[];
   roomKey: string;
   /** Present only for a source-store record, never an overlay entity. */

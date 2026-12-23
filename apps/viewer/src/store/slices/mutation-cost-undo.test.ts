@@ -93,7 +93,7 @@ describe('cost entity collaboration redo identity', () => {
     rememberCostEntityRoomKey(entity, 'ifc-lite-cost-stable-key');
     const creates: unknown[][] = [];
     mirrorCreateEntityRedo({
-      models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]),
+      models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]), mutationViews: new Map(),
       mirrorEntityCreate: (...args: unknown[]) => { creates.push(args); },
       mirrorAttributeEdit: () => {},
     } as unknown as import('../index.js').ViewerState, 'm1', entity);
@@ -107,7 +107,7 @@ describe('cost entity collaboration redo identity', () => {
     const creates: unknown[][] = [];
     const geometry: unknown[][] = [];
     mirrorCreateEntityRedo({
-      models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]),
+      models: new Map([['m1', { ifcDataStore: { schemaVersion: 'IFC4' } }]]), mutationViews: new Map(),
       mirrorEntityCreate: (...args: unknown[]) => { creates.push(args); },
       mirrorEntityGeometry: (...args: unknown[]) => { geometry.push(args); },
       mirrorAttributeEdit: () => {},

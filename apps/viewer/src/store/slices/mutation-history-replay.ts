@@ -28,7 +28,10 @@ import { moveChangeSetEntries, recordHistory } from './mutation-history-record.j
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
+import { toast } from '@/components/ui/toast';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { isPartInUse } from './mutation-parts-in-use.js';
+import { mirrorSlotStep } from './mutation-room-slots.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -91,6 +94,48 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
   else replay();
 }
 
+/** Apply one step of the view's own history, or of the command a synthetic step reverses. False without its view.
+ * `created` holds the records the step's batch added, null for a mutation that is no batch. */
+function replayStep(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, mutation: Mutation, direction: Direction, created: ReadonlySet<number> | null): boolean {
+  const inverseTarget = inverseMutationTargets(api).get(mutation.id);
+  // A synthetic step replays the original command in the opposite direction.
+  const target = inverseTarget ?? mutation;
+  const view = viewForHistory(get(), modelId, target);
+  if (!view) return false;
+  if ((direction === 'undo') !== (inverseTarget !== undefined)) {
+    if (created && target.type === 'CREATE_ENTITY' && isPartInUse(get(), modelId, view, target.entityId)) return true;
+    applyUndoToView(get, set, modelId, view, target);
+    // What the batch added is on its way out; only the records it edited go back to a value of their own.
+    if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
+  } else {
+    applyRedoToView(get, set, modelId, view, target);
+    if (created) mirrorSlotStep(get(), modelId, view, target, created);
+  }
+  return true;
+}
+
+/** The records the batch on top of the stack added or, for a synthetic one, its original did. */
+function createdByTop(api: StoreApi<ViewerState>, stack: readonly Mutation[], tags: ReadonlyMap<string, string>): ReadonlySet<number> | null {
+  const top = stack[stack.length - 1], tag = top && tags.get(top.id);
+  if (tag === undefined) return null;
+  const created = new Set<number>();
+  for (let i = stack.length - 1; i >= 0 && tags.get(stack[i].id) === tag; i--) {
+    const target = inverseMutationTargets(api).get(stack[i].id) ?? stack[i];
+    if (target.type === 'CREATE_ENTITY') created.add(target.entityId);
+  }
+  return created;
+}
+
+/** A step that failed part-way: put back what the run had applied, so it is still there to try again, and say so. */
+function takeBack(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, applied: readonly Mutation[], direction: Direction, created: ReadonlySet<number> | null, error: unknown): void {
+  console.error(`${direction} failed and was taken back`, error);
+  for (const mutation of applied) {
+    try { replayStep(get, set, api, modelId, mutation, direction === 'undo' ? 'redo' : 'undo', created); }
+    catch (restoreError) { console.error(`could not take back ${mutation.type} on #${mutation.entityId}`, restoreError); }
+  }
+  toast.error(`Could not ${direction} this change: ${error instanceof Error ? error.message : String(error)}. Nothing was changed.`);
+}
+
 /** Keep body, properties and restored identities in the same room transaction. */
 function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   pruneInverseMutationTargets(api);
@@ -106,7 +151,8 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
     markReverted(api, modelId, run.flatMap((mutation) => targets.get(mutation.id) ?? []), direction === 'redo');
   };
 
-  let batchId: string | undefined;
+  const created = createdByTop(api, get()[source].get(modelId) ?? [], get().mutationBatchTags);
+  let batchId: string | undefined, failed = false;
   for (let first = true; ; first = false) {
     const stack = get()[source].get(modelId) ?? [];
     const mutation = stack[stack.length - 1 - moved.length];
@@ -123,14 +169,9 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
       if (isGeorefMutation(inverseTarget)) {
         flush();
         set((s) => georefPatch(s, modelId, inverseTarget, direction === 'undo' ? 'redo' : 'undo'));
-      } else {
-        const view = viewForHistory(get(), modelId, inverseTarget);
-        if (!view) break;
-        if (direction === 'undo') applyRedoToView(get, set, modelId, view, inverseTarget);
-        else applyUndoToView(get, set, modelId, view, inverseTarget);
+        moved.push(mutation);
+        continue;
       }
-      moved.push(mutation);
-      continue;
     }
 
     if (hasAppearanceHistoryEntry(api, mutation.id)) {
@@ -142,16 +183,19 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
       replayGeorefStep(set, modelId, mutation, direction);
       continue;
     }
-    const view = viewForHistory(get(), modelId, mutation);
-    if (!view) break;
-    if (direction === 'undo') applyUndoToView(get, set, modelId, view, mutation);
-    else applyRedoToView(get, set, modelId, view, mutation);
+    try {
+      if (!replayStep(get, set, api, modelId, mutation, direction, created)) break;
+    } catch (error) {
+      takeBack(get, set, api, modelId, [mutation, ...moved.splice(0).reverse()], direction, created, error);
+      failed = true;
+      break;
+    }
     moved.push(mutation);
   }
   flush();
   pruneInverseMutationTargets(api);
   // A batch that re-shaped elements re-meshes them from the restored view.
-  remeshForBatch(get, modelId, batchId);
+  if (!failed) remeshForBatch(get, modelId, batchId);
 }
 
 /**

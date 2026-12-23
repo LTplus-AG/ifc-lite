@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { registerEntityMaps } from './entity-paths.js';
-import { decodeRoomAttributeValue, encodeRoomAttributeEdit, encodeRoomAttributeValue } from './entity-reference-wire.js';
+import { decodeRoomAttributeValue, encodeRoomAttributeEdit, encodeRoomAttributeValue, withStepReferences } from './entity-reference-wire.js';
 
 test('structured room references resolve in the recipient ID space (#5008)', () => {
   const sender = {} as IfcDataStore, recipient = {} as IfcDataStore;
@@ -65,4 +65,12 @@ test('structured room transforms enforce a bounded work budget (#5008)', () => {
   assert.deepEqual(decodeRoomAttributeValue(sender, wide), {
     ok: false, reason: 'collaboration attribute value exceeds 10000 nodes',
   });
+});
+
+test('a file record\'s references, read as bare numbers, become references again (#14700)', () => {
+  assert.equal(withStepReferences(20, true), '#20');
+  assert.deepEqual(withStepReferences([30, [31, null]], true), ['#30', ['#31', null]]);
+  assert.deepEqual(withStepReferences(['IFCMONETARYMEASURE', 5], true), ['IFCMONETARYMEASURE', 5]);
+  assert.deepEqual(withStepReferences([1.5, 2], false), [1.5, 2]);
+  assert.equal(withStepReferences(null, true), null);
 });

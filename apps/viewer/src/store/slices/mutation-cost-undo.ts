@@ -21,6 +21,8 @@ import type { Mutation, NewEntity } from '@ifc-lite/mutations';
 import type { MeshData } from '@ifc-lite/geometry';
 import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
+import { attributeNamesForStore } from '../../lib/collab/schema-attribute-names.js';
+import { initialRoomAttributes } from '../../sdk/adapters/store-adapter-collab.js';
 import { normalizeMutationModelId } from '../../sdk/adapters/mutation-view.js';
 import { clearModelHistory, recordHistory } from './mutation-history-record.js';
 
@@ -32,22 +34,24 @@ export function rememberCostEntityRoomKey(entity: NewEntity, roomKey: string): v
   costEntityRoomKeys.set(entity, roomKey);
 }
 
+/** Publish a re-created record as its add did: room attribute names, and room paths for what it refers to (#14700). */
 export function mirrorCreateEntityRedo(
   state: ViewerState,
   modelId: string,
   entity: NewEntity,
   meshes: readonly MeshData[] = [],
 ): void {
-  const names = getAttributeNamesAcrossSchemas(entity.type);
+  const store = state.models.get(modelId)?.ifcDataStore ?? state.ifcDataStore;
+  if (!store) return;
+  const names = attributeNamesForStore(store, entity.type);
   const guid = names[0] === 'GlobalId' && typeof entity.attributes[0] === 'string'
     ? entity.attributes[0]
     : costEntityRoomKeys.get(entity) ?? null;
   state.mirrorEntityCreate(modelId, entity.expressId, entity.type, guid, null);
   mirrorRestoredMeshes(state, modelId, entity.expressId, meshes);
-  entity.attributes.forEach((value, index) => {
-    const name = names[index];
-    if (name) state.mirrorAttributeEdit(modelId, entity.expressId, name, value);
-  });
+  for (const [name, value] of Object.entries(initialRoomAttributes(store, entity.type, names, entity.attributes))) {
+    state.mirrorAttributeEdit(modelId, entity.expressId, name, value);
+  }
 }
 
 /**

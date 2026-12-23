@@ -48,7 +48,10 @@ describe('drawing on a blank model with no registered mutation view (#9848)', ()
     assert.deepEqual(view.getNewEntities().map(e => e.expressId).filter(id => [wall, slab, beam].includes(id)).sort(),
       [wall, slab, beam].sort((a, b) => a - b));
     assert.ok(s().dirtyModels.has(MODEL_ID), 'the model shows unsaved changes');
-    assert.equal(s().undoStacks.get(MODEL_ID)?.length, 3, 'one undo step per element');
+    let steps = 0;
+    while (s().canUndo(MODEL_ID)) { s().undo(MODEL_ID); steps++; }
+    assert.equal(steps, 3, 'one undo step per element');
+    assert.deepEqual(view.getNewEntities(), [], 'which takes back every record it wrote');
   });
 
   it('a roof commits on a blank model', () => {

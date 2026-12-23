@@ -10,6 +10,7 @@
 
 import { computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
+import { resolveMapAxisDirection } from './map-axis-direction';
 
 /** A cleared text field is an absent one. */
 const stated = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
@@ -26,8 +27,13 @@ const UNROTATED = { xAxisAbscissa: 1, xAxisOrdinate: 0 };
 /** An angle typed back returns its axis with the error of cos and sin: 90 degrees gives 6e-17 for 0. */
 const TOLERANCE = 1e-8;
 
-/** Whether both state the same rotation; one axis value without the other states none. -180 and 180 degrees are the same. */
+/**
+ * Whether both state the same rotation; one axis value without the other states none. -180 and 180 degrees are the same.
+ * An axis the viewer refuses because it has no direction, such as (0, 0), is only the same as another refused one.
+ */
 function sameRotation(a: Axis, b: Axis): boolean {
+  const refused = ({ xAxisAbscissa, xAxisOrdinate }: Axis): boolean => resolveMapAxisDirection(xAxisAbscissa, xAxisOrdinate) === null;
+  if (refused(a) !== refused(b)) return false;
   const degrees = ({ xAxisAbscissa, xAxisOrdinate }: Axis): number => computeAngleToGridNorth(xAxisAbscissa, xAxisOrdinate) ?? 0;
   return Math.abs(Math.sin((degrees(a) - degrees(b)) * Math.PI / 360)) <= TOLERANCE;
 }

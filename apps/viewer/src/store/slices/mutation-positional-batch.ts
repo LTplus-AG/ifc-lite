@@ -12,8 +12,8 @@ import type { IfcAttributeValue, Mutation, PropertyValue, StoreEditor } from '@i
  * wall resize is four slots), each re-running every subscriber's selector.
  * The overlay writes happen here in order and the undo entries, redo reset,
  * dirty flag and batch tags land together through the caller's
- * `recordMutationBatch`. The entries are the same shape
- * `setPositionalAttribute` records, so undo and redo replay them unchanged.
+ * `recordMutationBatch`. `setPositionalAttribute` writes its one slot here too,
+ * so undo and redo replay both the same.
  */
 export function positionalMutations(
   editor: StoreEditor,
@@ -22,7 +22,7 @@ export function positionalMutations(
 ): Mutation[] {
   const view = editor.getMutationView();
   return updates.map(({ entityId, index, value }) => {
-    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
+    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index); // undefined: never edited; null: cleared
     editor.setPositionalAttribute(entityId, index, value);
     return {
       id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
@@ -33,6 +33,7 @@ export function positionalMutations(
       attributeName: `@${index}`,
       oldValue: (prior ?? null) as PropertyValue,
       newValue: value as PropertyValue,
+      ...(prior === null ? { oldValueCleared: true as const } : {}),
     };
   });
 }

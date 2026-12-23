@@ -71,3 +71,12 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
     onEntityCreate: handlers.onEntityCreate?.bind(handlers),
   };
 }
+
+/** Apply one new element of a change by someone else. One that fails is reported and leaves the others whole (#14700). */
+export function attemptNewElement(handlers: Pick<TombstoneGuardHandlers, 'onRejectedWrite'>, entityPath: string, step: () => void): void {
+  try { step(); }
+  catch (error) {
+    console.error('[collab] a new element could not be applied:', error);
+    handlers.onRejectedWrite(`new element ${entityPath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}

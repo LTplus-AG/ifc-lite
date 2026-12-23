@@ -28,7 +28,7 @@ const plain = (row: unknown): unknown => JSON.parse(JSON.stringify(row ?? null, 
 export function recordedSetOverlay(mutation: Mutation, kind: SetOverlaySnapshot['kind']): RecordedSetOverlay | null {
   const { setOverlay, psetName } = mutation;
   // A record that was replayed before still says what the first session did.
-  return (setOverlay?.recorded && readSides(setOverlay.recorded, kind, psetName)) ?? readSides(setOverlay, kind, psetName);
+  return readSides(setOverlay?.recorded, kind, psetName) ?? readSides(setOverlay, kind, psetName);
 }
 
 function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind'], psetName: string | undefined): RecordedSetOverlay | null {
@@ -42,6 +42,10 @@ function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind']
     .filter(key => earlier.has(key) && sameOverlayValue(plain(earlier.get(key)), plain(later.get(key)))));
   return { before, after, unchanged, recorded };
 }
+
+/** What a replay reads of a side, whatever number its element has. */
+const content = ({ entityId, setName, masked, created, entries }: SetOverlaySnapshot): unknown => plain([masked, created,
+  entries.map((entry: unknown) => Array.isArray(entry) ? [String(entry[0]).slice(`${entityId}:${setName}:`.length), entry[1]] : entry)]);
 
 /** A row that names a record of the file the journal was written for. */
 function namesRecord(row: PropertyMutation | QuantityMutation): boolean {
@@ -90,6 +94,9 @@ export function replaySetOverlay(
   }) as SetOverlaySnapshot;
   live.after = next; // Undo, redo and a further export read the same state.
   const { before: earlier, after: later } = recorded.recorded;
-  if (!sameOverlayValue(plain(live.before), plain(earlier))) live.recorded = structuredClone({ before: earlier, after: later });
+  // A large journal replayed onto new elements must not store every set twice.
+  if (!sameOverlayValue(content(live.before), content(earlier)) || !sameOverlayValue(content(next), content(after))) {
+    live.recorded = structuredClone({ before: earlier, after: later });
+  }
   restore(next);
 }

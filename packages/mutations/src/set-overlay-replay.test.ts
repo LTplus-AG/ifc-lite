@@ -194,7 +194,28 @@ describe('replaying a whole-set record (#14584)', () => {
     });
   });
 
-  it('replays a passed-on record from its own sides when the first ones cannot be read', () => {
+  it.each(['property', 'quantity'] as const)('stores a %s set once when only the element number differs', kind => {
+    const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+    if (kind === 'property') {
+      session.createPropertySet(1, 'P', [{ name: 'A', value: 1 }]);
+      session.createPropertySet(1, 'P', [{ name: 'B', value: 2 }]);
+      session.deletePropertySet(1, 'P');
+    } else {
+      session.createQuantitySet(1, 'P', [{ name: 'A', value: 1, quantityType: QuantityType.Count }]);
+      session.createQuantitySet(1, 'P', [{ name: 'B', value: 2, quantityType: QuantityType.Count }]);
+    }
+    target.applyMutations(journalOf(session).map(row => ({ ...row, entityId: 70 })));
+    const rows = target.getMutations();
+    expect(rows).toHaveLength(session.getMutationCount());
+    for (const row of rows) expect(Object.keys(row.setOverlay!).sort()).toEqual(['after', 'before']);
+    // A saved snapshot has a limit on the number of its values, so a large replay may not add any.
+    const values = (value: unknown): number => value && typeof value === 'object' ? Object.values(value).reduce<number>((sum, item) => sum + values(item), 1) : 1;
+    const saved = (view: MutablePropertyView) => values(JSON.parse(snapshotOverlay(view, { sourceContentHash: 'sha256:' + 'a'.repeat(64) })));
+    expect(saved(target)).toBe(saved(session));
+  });
+
+  it.each([{ before: {}, after: 'x' }, 'x', '', 0, false, null, []])(
+    'replays a passed-on record from its own sides when the first ones cannot be read (%j)', recorded => {
     const session = open(false), second = open(false), third = open(false);
     carry(session, 1, { Note: 'edited' });
     second.setProperty(1, SET, 'Keep', 'mine', PropertyValueType.Label);
@@ -202,7 +223,7 @@ describe('replaying a whole-set record (#14584)', () => {
     second.importMutations(session.exportMutations());
     const rows = journalOf(second).slice(cursor);
     expect(rows[0].setOverlay!.recorded).toBeDefined();
-    third.applyMutations(rows.map(row => ({ ...row, setOverlay: { ...row.setOverlay!, recorded: { before: {}, after: 'x' } as never } })));
+    third.applyMutations(rows.map(row => ({ ...row, setOverlay: { ...row.setOverlay!, recorded: recorded as never } })));
     expect(ordinary(third)).toEqual([{ Note: 'edited', Keep: 'base' }]);
   });
 

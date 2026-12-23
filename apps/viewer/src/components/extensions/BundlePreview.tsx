@@ -15,6 +15,7 @@
 import { useMemo, useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { Bundle, BundleFile } from '@ifc-lite/extensions';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { toast } from '@/components/ui/toast';
@@ -47,7 +48,7 @@ export function BundlePreview({ bundle }: BundlePreviewProps) {
   };
 
   return (
-    <div className="flex h-[420px] gap-3">
+    <div className="flex h-105 gap-3">
       {/* File list */}
       <ul
         className="w-48 shrink-0 overflow-y-auto rounded border bg-muted/30 text-xs"
@@ -55,18 +56,17 @@ export function BundlePreview({ bundle }: BundlePreviewProps) {
       >
         {paths.map((path) => (
           <li key={path}>
-            <button
-              type="button"
+            <PlainButton row
               aria-pressed={selected === path}
               onClick={() => setSelected(path)}
               aria-label={t('extensionsFlavors.bundlePreview.viewFileAriaLabel', { path })}
               className={cn(
-                'w-full text-left px-2 py-1 font-mono break-all transition-colors',
+                'px-2 py-1 font-mono break-all transition-colors',
                 selected === path ? 'bg-primary/15 text-primary' : 'hover:bg-muted',
               )}
             >
               {path}
-            </button>
+            </PlainButton>
           </li>
         ))}
       </ul>

@@ -124,6 +124,7 @@ export function collectTransferables(payload: DataStoreTransport): Transferable[
   for (const half of [payload.relationships.forward, payload.relationships.inverse]) {
     for (const arr of [half.edgeTargets, half.edgeTypes, half.edgeRelIds, half.shadowedEdgeIndex, half.shadowedGroupOffsets, half.shadowedRelIds]) if (arr) push(arr.buffer);
   }
+  list.push(...packedLookupBuffers(payload));
 
   // De-duplicate: a typed array sliced from another aliases the same
   // buffer, and listing the same Transferable twice throws.
@@ -136,6 +137,16 @@ export function collectTransferables(payload: DataStoreTransport): Transferable[
     }
   }
   return unique;
+}
+
+/** Buffers `toTransport` creates for the message alone, so even a partial publication may transfer them. */
+export function packedLookupBuffers(payload: DataStoreTransport): ArrayBuffer[] {
+  const { relationships: { forward, inverse }, spatialHierarchy } = payload;
+  return [
+    forward.rows?.ids, forward.rows?.starts, inverse.rows?.ids, inverse.rows?.starts,
+    spatialHierarchy?.packedElementToStorey?.keys, spatialHierarchy?.packedElementToStorey?.values,
+    spatialHierarchy?.packedElementToContainer?.keys, spatialHierarchy?.packedElementToContainer?.values,
+  ].flatMap((column) => (column ? [column.buffer as ArrayBuffer] : []));
 }
 
 function sumBytes(payload: DataStoreTransport): number {
@@ -158,6 +169,7 @@ export function toTransport(
   store: IfcDataStore,
   indexOverride?: DataStoreTransport['entityIndex'],
   omitOnDemandMaps?: boolean,
+  packLookups?: boolean,
 ): DataStoreTransportEnvelope {
   const byTypeEntries: Array<[string, number[]]> = [];
   if (!indexOverride) {
@@ -198,13 +210,13 @@ export function toTransport(
     entities: entityTableToColumns(store.entities),
     properties: propertyTableToColumns(store.properties),
     quantities: quantityTableToColumns(store.quantities),
-    relationships: relationshipGraphToColumns(store.relationships),
+    relationships: relationshipGraphToColumns(store.relationships, packLookups),
     selectionRelationshipIndex: store.selectionRelationshipIndex,
     // The spatial-ready store crosses the worker boundary still marked as such (#9192).
     ...(store.relationshipsPending ? { relationshipsPending: true as const } : {}),
 
     spatialHierarchy: store.spatialHierarchy
-      ? spatialHierarchyToColumns(store.spatialHierarchy)
+      ? spatialHierarchyToColumns(store.spatialHierarchy, packLookups)
       : undefined,
 
     onDemandPropertyMap: !omitOnDemandMaps && store.onDemandPropertyMap

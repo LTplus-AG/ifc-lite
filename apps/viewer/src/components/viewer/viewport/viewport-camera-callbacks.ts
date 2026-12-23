@@ -25,6 +25,7 @@ import {
   createRenderableBoundsLookup,
   isValidFrameSpan,
   resolveRenderableIds,
+  wholeModelBounds,
   type ViewportBoundsContext,
 } from './viewport-bounds-resolution.js';
 
@@ -59,7 +60,6 @@ export function createViewportCameraCallbacks(
     renderer,
     rendererRef,
     geometryRef,
-    geometryBoundsRef,
     coordinateInfoRef,
     selectedEntityIdRef,
     selectedEntityIdsRef,
@@ -134,7 +134,7 @@ export function createViewportCameraCallbacks(
         coordinateInfoRef.current?.buildingRotation,
         cesiumEnabled && cesiumAvailable,
       );
-      camera.setPresetView(view, geometryBoundsRef.current, rotation);
+      camera.setPresetView(view, wholeModelBounds(ctx), rotation);
       renderCurrent();
       calculateScale();
     },
@@ -142,7 +142,7 @@ export function createViewportCameraCallbacks(
       // Diagonals are never north-up: the Cesium top remap only concerns the pole views.
       camera.setPresetDirection(
         direction,
-        geometryBoundsRef.current,
+        wholeModelBounds(ctx),
         coordinateInfoRef.current?.buildingRotation,
       );
       renderCurrent();
@@ -179,7 +179,7 @@ export function createViewportCameraCallbacks(
         ? null
         : models.size > 1
           ? computeSceneFitBounds(ctx, renderer, false)
-          : geometryBoundsRef.current;
+          : wholeModelBounds(ctx);
       if (!box) return; // all hidden: stay
       const currentCanvas = rendererRef.current?.getCanvas();
       const canvasShort = Math.min(currentCanvas?.clientHeight ?? 0, currentCanvas?.clientWidth ?? 0); // CSS px (#5383)
@@ -212,12 +212,13 @@ export function createViewportCameraCallbacks(
       const single = selectedEntityIdRef.current;
       // A focused clash glows its pair via the clash-highlight channel WITHOUT
       // selecting it, so frame those ids too when there's no selection (#1277).
+      // The glow outlives the click on another element, so that click wins (#13864).
       const hl = clashHighlightColorsRef.current;
       const ids = set && set.size > 0
         ? Array.from(set)
-        : hl && hl.size > 0
-          ? Array.from(hl.keys())
-          : single !== null ? [single] : [];
+        : single !== null
+          ? [single]
+          : hl && hl.size > 0 ? Array.from(hl.keys()) : [];
       if (!geom || ids.length === 0) {
         console.warn('[Viewport] frameSelection: No selection or geometry');
         return null;

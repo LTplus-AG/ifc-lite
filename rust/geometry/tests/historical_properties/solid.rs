@@ -189,4 +189,51 @@ proptest! {
         prop_assert!((mesh_volume(&merged) - expected).abs() < 1e-6);
     }
 
+    // #11971: a swept disk solid along a 90° L-path keeps full cross-section
+    // through the half-angle mitre instead of tapering toward the bend, so its
+    // volume matches a straight tube of equal centerline length.
+    #[test]
+    fn swept_disk_solid_bent_path_preserves_volume(
+        l1 in 2u16..8,
+        l2 in 2u16..8,
+        radius_cm in 5u16..25,
+        bend_in_xz in any::<bool>(),
+    ) {
+        use ifc_lite_core::EntityDecoder;
+        use ifc_lite_geometry::GeometryRouter;
+
+        let (a, b, r) = (f64::from(l1), f64::from(l2), f64::from(radius_cm) * 0.01);
+        let (ex, ey, ez) = if bend_in_xz { (a, 0.0, b) } else { (a, b, 0.0) };
+        let build = |pts: &str| {
+            super::step_file(
+                "IFC4",
+                &format!(
+                    "{pts}\n\
+                     #5=IFCSWEPTDISKSOLID(#4,{r:?},$,$,$);\n\
+                     #6=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#5));\n\
+                     #7=IFCPRODUCTDEFINITIONSHAPE($,$,(#6));\n\
+                     #8=IFCBUILDINGELEMENTPROXY('0000000000000000000026',$,'Bar',$,$,$,#7,$,$);"
+                ),
+            )
+        };
+        let straight = build(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT(({len:?},0.,0.));#4=IFCPOLYLINE((#1,#2));",
+            len = a + b,
+        ));
+        let bent = build(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT(({a:?},0.,0.));\n\
+             #3=IFCCARTESIANPOINT(({ex:?},{ey:?},{ez:?}));#4=IFCPOLYLINE((#1,#2,#3));"
+        ));
+        let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
+        let mut d1 = EntityDecoder::new(&straight);
+        let m1 = router.process_element(&d1.decode_by_id(8).unwrap(), &mut d1)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let mut d2 = EntityDecoder::new(&bent);
+        let m2 = router.process_element(&d2.decode_by_id(8).unwrap(), &mut d2)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let (v1, v2) = (mesh_volume(&m1), mesh_volume(&m2));
+        prop_assert!(v1 > 0.0 && v2 > 0.0);
+        prop_assert!((v2 - v1).abs() <= 0.03 * v1, "bent volume {v2} diverged from straight {v1}");
+    }
+
 }

@@ -1,5 +1,82 @@
 # @ifc-lite/renderer
 
+## 9.4.1
+
+### Patch Changes
+
+- [#14530](https://github.com/LTplus-AG/ifc-lite/pull/14530) [`e90c825`](https://github.com/LTplus-AG/ifc-lite/commit/e90c825c70b5ba753bdbbd4444a6d5b0f624b911) Thanks [@louistrue](https://github.com/louistrue)! - Move the frame, picking and overlay members of `Renderer` into base classes. No behaviour change.
+
+- [#14530](https://github.com/LTplus-AG/ifc-lite/pull/14530) [`e90c825`](https://github.com/LTplus-AG/ifc-lite/commit/e90c825c70b5ba753bdbbd4444a6d5b0f624b911) Thanks [@louistrue](https://github.com/louistrue)! - Move the lifecycle and the mesh and point-cloud content of `Renderer` into base classes. No behaviour change.
+
+- [#14530](https://github.com/LTplus-AG/ifc-lite/pull/14530) [`e90c825`](https://github.com/LTplus-AG/ifc-lite/commit/e90c825c70b5ba753bdbbd4444a6d5b0f624b911) Thanks [@louistrue](https://github.com/louistrue)! - Move the state and the host objects of `Renderer` into base classes. No behaviour change. The published types no longer list most of the class's internal members, so bracket access such as `renderer['device']` no longer type-checks.
+
+- [#14481](https://github.com/LTplus-AG/ifc-lite/pull/14481) [`ca79153`](https://github.com/LTplus-AG/ifc-lite/commit/ca7915312b3a61ffe552b33e01e0773242272c2a) Thanks [@louistrue](https://github.com/louistrue)! - Split the renderer's frame body into modules for the drawing buffer, the main pass and the post passes. No behaviour change.
+
+- [#14595](https://github.com/LTplus-AG/ifc-lite/pull/14595) [`75ae605`](https://github.com/LTplus-AG/ifc-lite/commit/75ae6055285edd2ba971b0c0e69479cd2a9185d9) Thanks [@louistrue](https://github.com/louistrue)! - Sun shadows appear for every loaded scene. The shadow map was fitted to tracked model bounds, which a host that uploads geometry to the scene directly leaves unset or behind, so shadows were missing or covered only one of several models. It is now fitted to what the scene draws.
+- Updated dependencies [[`30a5bb3`](https://github.com/LTplus-AG/ifc-lite/commit/30a5bb3effa8b11024363a1d7ffb86426b96a63b), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`00bfd86`](https://github.com/LTplus-AG/ifc-lite/commit/00bfd8660a360b623e5da06932f630ae67ddba0f), [`c441728`](https://github.com/LTplus-AG/ifc-lite/commit/c4417286daacb29af8d5ca99a921c3eba3b05c57), [`0772298`](https://github.com/LTplus-AG/ifc-lite/commit/0772298a11b22e149c79d24c4549d46507f1f1c5)]:
+  - @ifc-lite/spatial@1.16.4
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/geometry@12.0.0
+
+## 9.4.0
+
+### Minor Changes
+
+- [#14395](https://github.com/LTplus-AG/ifc-lite/pull/14395) [`63559ab`](https://github.com/LTplus-AG/ifc-lite/commit/63559abdc963bff346ec9a18fcc0542196c9c9f7) Thanks [@louistrue](https://github.com/louistrue)! - Add bounded source-neutral context resource accounting (`ContextBudgetLedger`) and model placement getters in `@ifc-lite/renderer`, and wire canonical city-model / worldwide context ingestion, terrain clipping & restoration, rights-gated offline freeze export, `WorldwideContextSection`, progressive `ViewerContextStreamSession`, architectural look-dev presets, and the live `GeodeticTrustBadge` in `@ifc-lite/viewer`.
+
+- [#14159](https://github.com/LTplus-AG/ifc-lite/pull/14159) [`311e00d`](https://github.com/LTplus-AG/ifc-lite/commit/311e00d77a137027be45688e00f26c377d6b67e1) Thanks [@louistrue](https://github.com/louistrue)! - `SceneContents.appendToBatches` accepts the optional `sourceCounted` argument that `Scene` already takes. Pass `true` for meshes that are not model geometry, such as an authoring preview: they are drawn but neither change `getTriangleCounts()` nor mark the count as incomplete.
+
+- [#14353](https://github.com/LTplus-AG/ifc-lite/pull/14353) [`b95ec32`](https://github.com/LTplus-AG/ifc-lite/commit/b95ec32767be85860fc32c37c2fa08e8c22da816) Thanks [@louistrue](https://github.com/louistrue)! - Add optional `onTilesChanged` notification callback to `UnboundedTileLayer` so hosts can schedule a redraw when async `popErrorScope()` product-buffer verification or queued page upload drains complete.
+
+### Patch Changes
+
+- [#14371](https://github.com/LTplus-AG/ifc-lite/pull/14371) [`d8bf017`](https://github.com/LTplus-AG/ifc-lite/commit/d8bf017973395dbd9ee7e0dbc272afeb70cec328) Thanks [@louistrue](https://github.com/louistrue)! - Replace the O(n) `Array.filter` scan in `DrawGroups.leave` with an indexed O(1) swap-remove so draw-group membership removal under `GpuInstancePool` scales linearly with group size instead of quadratically, releasing each group's index map when it empties.
+
+- [#14389](https://github.com/LTplus-AG/ifc-lite/pull/14389) [`9c30c78`](https://github.com/LTplus-AG/ifc-lite/commit/9c30c7863173c658910331e53b9741742740035c) Thanks [@louistrue](https://github.com/louistrue)! - Correct the fillet angle for vertical tangents in the optional WebGPU extrusion shader. This prevents I-shaped beams from gaining volume on Metal.
+
+- [#14390](https://github.com/LTplus-AG/ifc-lite/pull/14390) [`c3dd3f0`](https://github.com/LTplus-AG/ifc-lite/commit/c3dd3f0a44627f8628cba771523aaae4e47b0226) Thanks [@louistrue](https://github.com/louistrue)! - Reduce WebGPU upload traffic for repeated vertex data in flat geometry and instanced templates. The renderer decodes packed staging buffers on the GPU before expanding vertices into the existing draw layout.
+
+- [#13943](https://github.com/LTplus-AG/ifc-lite/pull/13943) [`080a508`](https://github.com/LTplus-AG/ifc-lite/commit/080a5085ae8c3b71b161b222bfcce5bd82947365) Thanks [@louistrue](https://github.com/louistrue)! - Separate textured and individual mesh shadow draws while preserving visibility filters and camera-relative placement.
+
+- [#14355](https://github.com/LTplus-AG/ifc-lite/pull/14355) [`b4ba0fe`](https://github.com/LTplus-AG/ifc-lite/commit/b4ba0fe113ed629f55646795e7c7360ad3de5356) Thanks [@louistrue](https://github.com/louistrue)! - Optimize File-backed out-of-core sparse streaming with 16 KiB LZ4 blocks, bounded single-pass mapped-item affinity routing, uniform per-worker backpressure, and deferred blocked-source handoff; add automatic per-template recovery when `GpuInstancePool` compute-pipeline validation fails.
+
+- [#14004](https://github.com/LTplus-AG/ifc-lite/pull/14004) [`8524058`](https://github.com/LTplus-AG/ifc-lite/commit/8524058901180c6ad704526fc63b071fecbc2e84) Thanks [@louistrue](https://github.com/louistrue)! - Extract entity removal, translation, rotation, and model placement helpers from `Scene` into `scene-entity-removal.ts` and `scene-entity-transforms.ts`.
+
+- [#14013](https://github.com/LTplus-AG/ifc-lite/pull/14013) [`1c6b1c8`](https://github.com/LTplus-AG/ifc-lite/commit/1c6b1c8c5a2b584e0b0ee9e317357fc8caac853d) Thanks [@louistrue](https://github.com/louistrue)! - Extract `Scene` instanced template lifecycle and flat geometry clear helpers into dedicated internal modules (`scene-instanced-lifecycle.ts`, `scene-clear-flat.ts`) with zero public API changes.
+
+- [#14012](https://github.com/LTplus-AG/ifc-lite/pull/14012) [`8cad6eb`](https://github.com/LTplus-AG/ifc-lite/commit/8cad6eb453fc4e4554b42aaf5359502b2ed4e4bd) Thanks [@louistrue](https://github.com/louistrue)! - Extract GPU/host residency, eviction, and cold-tier restore helpers from `Scene` into `scene-residency.ts`.
+
+- [#13931](https://github.com/LTplus-AG/ifc-lite/pull/13931) [`871caf7`](https://github.com/LTplus-AG/ifc-lite/commit/871caf7b05ef77839efb3dbb2a4fe81bb2044dd9) Thanks [@louistrue](https://github.com/louistrue)! - Isolate frame failure diagnostics, retry limits and persistent degradation reporting in each renderer.
+
+- [#14223](https://github.com/LTplus-AG/ifc-lite/pull/14223) [`1d2c7cb`](https://github.com/LTplus-AG/ifc-lite/commit/1d2c7cb14836377708bb501d727b7bd9e3e22398) Thanks [@louistrue](https://github.com/louistrue)! - Build the renderer's two frame-setup host objects once instead of on every frame.
+
+- [#14030](https://github.com/LTplus-AG/ifc-lite/pull/14030) [`573bbb0`](https://github.com/LTplus-AG/ifc-lite/commit/573bbb058833a60e02ce251d8fc21f6890a5d2d4) Thanks [@louistrue](https://github.com/louistrue)! - Extract per-frame visibility, selection/X-Ray bookkeeping, and pre-main-pass setup helpers from `renderer.ts` into `renderer-frame-visibility.ts` and `renderer-frame-setup.ts`.
+
+- [#14018](https://github.com/LTplus-AG/ifc-lite/pull/14018) [`545948f`](https://github.com/LTplus-AG/ifc-lite/commit/545948f3f3525cb68886c94c5464f659871db9e1) Thanks [@louistrue](https://github.com/louistrue)! - Extract `init()`, `initOnce()`, `whenReady()`, `markReady()`, `rejectReadyWaiters()`, and `onDeviceLost()` helpers from `renderer.ts` into `renderer-init-lifecycle.ts`.
+
+- [#14021](https://github.com/LTplus-AG/ifc-lite/pull/14021) [`193e1e6`](https://github.com/LTplus-AG/ifc-lite/commit/193e1e6d6934210b90d1809fddd3d7d5bdfe71ef) Thanks [@louistrue](https://github.com/louistrue)! - Extract live HDR raster-resolve (`setRasterResolveOptions`, `setLiveRendering`, `activateRasterPipeline`) and GPU picking / surface-probe / clip helpers from `renderer.ts` into `renderer-live-hdr-and-picking.ts`.
+
+- [#14416](https://github.com/LTplus-AG/ifc-lite/pull/14416) [`dab115f`](https://github.com/LTplus-AG/ifc-lite/commit/dab115feaab33bcc5e6f7422eb49abef572438b4) Thanks [@louistrue](https://github.com/louistrue)! - Migrate Gaussian splat rendering dependencies from `@luma.gl/core`, `@luma.gl/webgpu`, and `@luma.gl/splats` 9.4.2 to the consolidated luma.gl 10.0.6 packages (`@luma.gl/core` and `@luma.gl/engine`), dropping the now-upstreamed `depthConvention` and `depthInterval` local patch hunks while retaining the `sortMetric` and GPU-only/packed-SH extensions.
+
+- [#14033](https://github.com/LTplus-AG/ifc-lite/pull/14033) [`6f88347`](https://github.com/LTplus-AG/ifc-lite/commit/6f88347fb00bcd29fe58dd35021ecc53b41e3089) Thanks [@louistrue](https://github.com/louistrue)! - Extract overlay forwarding, GPU-instancing toggle, readiness/device gating, color-frame capture gating, and destroy lifecycle helpers from `renderer.ts` into `renderer-overlays-and-readiness.ts`.
+
+- [#14028](https://github.com/LTplus-AG/ifc-lite/pull/14028) [`6a458b2`](https://github.com/LTplus-AG/ifc-lite/commit/6a458b26a62e38c290baa9cb32f5ccb20ac6ba79) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: extract `Scene` flat `MeshData` registry and hydrated mesh disposal helpers into `scene-meshdata-registry.ts`. Rendering and the public API are unchanged.
+
+- [#14031](https://github.com/LTplus-AG/ifc-lite/pull/14031) [`a6ed717`](https://github.com/LTplus-AG/ifc-lite/commit/a6ed7170efe5fffab4fd1101d07ed0018679b0e6) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: extract Scene partial batch partitioning, color overrides, and GPU stats helpers into scene-partial-and-overrides.ts. Rendering and the public API are unchanged.
+
+- [#14032](https://github.com/LTplus-AG/ifc-lite/pull/14032) [`09af248`](https://github.com/LTplus-AG/ifc-lite/commit/09af2484b56b679bd7c8a104a285b21b823f2fe8) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: extract Scene streaming queue, fragment creation, and bounds helpers into scene-queue-and-bounds.ts. Rendering and the public API are unchanged.
+
+- [#14029](https://github.com/LTplus-AG/ifc-lite/pull/14029) [`47376f3`](https://github.com/LTplus-AG/ifc-lite/commit/47376f3824b3729237ae83f18b81411d11bbaa99) Thanks [@louistrue](https://github.com/louistrue)! - Internal refactor: extract Scene ephemeral finish, CPU release, and color/batch mutation helpers into scene-release-and-colors.ts. Rendering and the public API are unchanged.
+
+- [#14285](https://github.com/LTplus-AG/ifc-lite/pull/14285) [`e1a1a5d`](https://github.com/LTplus-AG/ifc-lite/commit/e1a1a5de17a88267805d04ce8dd90a9078c61855) Thanks [@louistrue](https://github.com/louistrue)! - Refund the full vertex stride, including the entity ID, when removing a mesh so replacement geometry that fits in the same bucket no longer triggers an unnecessary split.
+
+- [#14456](https://github.com/LTplus-AG/ifc-lite/pull/14456) [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf) Thanks [@louistrue](https://github.com/louistrue)! - Split large compact mesh uploads across frames using the time spent placing geometry. Count compact uploads and batch preparation against streaming time budgets so the viewer can handle input between batches.
+
+- [#14456](https://github.com/LTplus-AG/ifc-lite/pull/14456) [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf) Thanks [@louistrue](https://github.com/louistrue)! - Spread the end-of-stream move of compact meshes to merged batches over several turns, so the viewer keeps drawing and handling input while a large model settles. A load whose compact meshes all move to merged batches can now be stored as a finished scene.
+- Updated dependencies [[`5bafd86`](https://github.com/LTplus-AG/ifc-lite/commit/5bafd861c669af1582ccc421a694cadb7678756c), [`4b0e220`](https://github.com/LTplus-AG/ifc-lite/commit/4b0e2204bb47299d49e4cdff5e4c158ed28bba7f), [`4ddc911`](https://github.com/LTplus-AG/ifc-lite/commit/4ddc9118ffdebbce924002dd89466b3c20e1836a), [`b1a6c05`](https://github.com/LTplus-AG/ifc-lite/commit/b1a6c05c1c7a48311bf8fd9a3c75d9a283e9c669), [`38a75ea`](https://github.com/LTplus-AG/ifc-lite/commit/38a75ea47106df8a532815b4e49ed6bd15831f6d), [`f09906a`](https://github.com/LTplus-AG/ifc-lite/commit/f09906a093a610b154fdef157c17bb5ad8a42b59), [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab), [`344cbe0`](https://github.com/LTplus-AG/ifc-lite/commit/344cbe0b1d8367af4de8cab7562d20d3ed952933), [`b4ba0fe`](https://github.com/LTplus-AG/ifc-lite/commit/b4ba0fe113ed629f55646795e7c7360ad3de5356), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`2ef7bf9`](https://github.com/LTplus-AG/ifc-lite/commit/2ef7bf911fe350d6500d1c633910534d35bd4a1d), [`7061662`](https://github.com/LTplus-AG/ifc-lite/commit/70616625f8e6fe2a3a824f8b0ba1e9eb7d469c3c), [`9bc3a06`](https://github.com/LTplus-AG/ifc-lite/commit/9bc3a06314ab20360515881d8a86748af77ad70c), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82), [`f48af71`](https://github.com/LTplus-AG/ifc-lite/commit/f48af71d9eb80019c59c0724640e219dbef67af4)]:
+  - @ifc-lite/geometry@11.3.0
+  - @ifc-lite/data@7.4.0
+
 ## 9.3.0
 
 ### Minor Changes

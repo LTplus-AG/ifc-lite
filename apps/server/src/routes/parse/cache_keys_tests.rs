@@ -40,8 +40,8 @@ fn parquet_cache_key_matches_writer_format() {
                 mode.cache_key_suffix(),
                 quality_cache_suffix(quality)
             );
-            let writer_parquet_key = format!("{}-parquet-v8", writer_cache_key);
-            let writer_metadata_key = format!("{}-parquet-metadata-v6", writer_cache_key);
+            let writer_parquet_key = format!("{}-parquet-v12", writer_cache_key);
+            let writer_metadata_key = format!("{}-parquet-metadata-v8", writer_cache_key);
 
             assert_eq!(
                 parquet_cache_key(hash, mode, quality, ParquetLayout::Flat, false),
@@ -66,10 +66,10 @@ fn parquet_cache_key_matches_writer_format() {
 /// not the cached-geometry fetch. They all build their key here.
 ///
 /// Asserted three ways because each catches a different mistake: the default
-/// key must still be the PRE-#3888 string (so entries already on disk still
-/// hit, and so a future edit cannot quietly move the default onto the new
-/// layout), the opt-in key must differ from it, and neither may be a prefix of
-/// the other (a `starts_with` lookup would otherwise cross the namespaces).
+/// key must be the flat layout's own string (so a future edit cannot quietly
+/// move the default onto the shared layout), the opt-in key must differ from
+/// it, and neither may be a prefix of the other (a `starts_with` lookup would
+/// otherwise cross the namespaces).
 #[test]
 fn the_two_layouts_never_share_a_cache_entry() {
     for mode in [
@@ -81,11 +81,11 @@ fn the_two_layouts_never_share_a_cache_entry() {
             let flat = parquet_cache_key("deadbeef", mode, quality, ParquetLayout::Flat, false);
             let shared = parquet_cache_key("deadbeef", mode, quality, ParquetLayout::SharedShapes, false);
             assert!(
-                flat.ends_with("-parquet-v8"),
-                "the default layout must keep the pre-#3888 key: {flat}"
+                flat.ends_with("-parquet-v12"),
+                "the default layout needs its own namespace: {flat}"
             );
             assert!(
-                shared.ends_with("-parquet-v9"),
+                shared.ends_with("-parquet-v13"),
                 "the opt-in layout needs its own namespace: {shared}"
             );
             assert_ne!(flat, shared);
@@ -101,17 +101,17 @@ fn the_two_layouts_never_share_a_cache_entry() {
 /// (content-hash) sharing stage, so the schema this namespace holds changed
 /// even though `rot0..rot8` did not -- a warm cache would otherwise keep
 /// serving the pre-fix, uncollated bytes under the old `-parquet-v6` key
-/// forever. `Flat` is untouched by this issue and must keep `-parquet-v8`.
+/// forever. `Flat` has a number of its own, `-parquet-v12`.
 #[test]
-fn shared_shapes_geometry_key_ends_with_parquet_v7() {
+fn issue_5130_shared_shapes_geometry_key_is_not_the_pre_collation_one() {
     let shared = parquet_cache_key(
         "deadbeef",
         OpeningFilterMode::Default,
         TessellationQuality::Medium,
         ParquetLayout::SharedShapes, false);
     assert!(
-        shared.ends_with("-parquet-v9"),
-        "the #5130 content-hash stage must bump the shared-shapes namespace: {shared}"
+        shared.ends_with("-parquet-v13"),
+        "shared shapes must use their current key, not one from before #5130: {shared}"
     );
     let flat = parquet_cache_key(
         "deadbeef",
@@ -119,8 +119,8 @@ fn shared_shapes_geometry_key_ends_with_parquet_v7() {
         TessellationQuality::Medium,
         ParquetLayout::Flat, false);
     assert!(
-        flat.ends_with("-parquet-v8"),
-        "the flat layout is untouched by #5130: {flat}"
+        flat.ends_with("-parquet-v12"),
+        "the flat layout has a number of its own: {flat}"
     );
 }
 
@@ -148,13 +148,13 @@ fn parquet_cache_key_default_filter_uses_default_suffix() {
         OpeningFilterMode::Default,
         TessellationQuality::Medium,
         ParquetLayout::Flat, false);
-    assert_eq!(key, "abc-default-parquet-v8");
+    assert_eq!(key, "abc-default-parquet-v12");
     let key = parquet_cache_key(
         "abc",
         OpeningFilterMode::Default,
         TessellationQuality::High,
         ParquetLayout::Flat, false);
-    assert_eq!(key, "abc-default-qhigh-parquet-v8");
+    assert_eq!(key, "abc-default-qhigh-parquet-v12");
 }
 
 /// The JSON `ParseResponse` cache must NOT be keyed by the bare request key
@@ -166,7 +166,7 @@ fn parquet_cache_key_default_filter_uses_default_suffix() {
 fn json_response_cache_key_is_versioned_and_distinct() {
     let request_key = "0ab20f4e4014-default";
     let json_key = json_response_cache_key(request_key);
-    assert_eq!(json_key, format!("{request_key}-json-v9"));
+    assert_eq!(json_key, format!("{request_key}-json-v11"));
     assert_ne!(json_key, request_key, "must retire the unversioned entries");
     assert_ne!(json_key, symbolic_cache_key(request_key));
 }
@@ -185,7 +185,7 @@ fn symbolic_cache_key_matches_writer_format() {
         let writer_cache_key = format!("{}-{}", hash, mode.cache_key_suffix());
         assert_eq!(
             symbolic_cache_key(&writer_cache_key),
-            format!("{}-symbolic-v5", writer_cache_key)
+            format!("{}-symbolic-v7", writer_cache_key)
         );
     }
 }
@@ -193,7 +193,7 @@ fn symbolic_cache_key_matches_writer_format() {
 #[test]
 fn symbolic_cache_key_default_filter() {
     let key = symbolic_cache_key("abc-default");
-    assert_eq!(key, "abc-default-symbolic-v5");
+    assert_eq!(key, "abc-default-symbolic-v7");
 }
 
 /// Round-trips a non-empty `SymbolicData` through `cache_symbolic_data` /
@@ -324,13 +324,13 @@ fn request_cache_key_separates_content_filter_and_quality() {
     assert_ne!(other, request_cache_key(data, &default_query, TessellationQuality::default()));
 }
 
-/// A v8 sidecar can omit storey assignments for elements contained in spaces.
+/// A v10 sidecar holds association, property and quantity tables from before #14106.
 #[test]
 fn data_model_cache_key_is_versioned_and_retires_the_previous_payload() {
     let request_key = "0ab20f4e4014-default";
     let key = data_model_cache_key(request_key, crate::services::DataModelEntities::All);
-    assert_eq!(key, format!("{request_key}-datamodel-v10"));
-    assert_ne!(key, format!("{request_key}-datamodel-v9"));
+    assert_eq!(key, format!("{request_key}-datamodel-v12"));
+    assert_ne!(key, format!("{request_key}-datamodel-v11"));
     assert_ne!(
         key,
         format!("{request_key}-datamodel-v5"),
@@ -348,8 +348,8 @@ fn issue_6034_data_model_variants_are_separate_entries_under_one_version() {
     let request_key = "0ab20f4e4014-default";
     let all = data_model_cache_key(request_key, DataModelEntities::All);
     let rooted = data_model_cache_key(request_key, DataModelEntities::Rooted);
-    assert_eq!(all, format!("{request_key}-datamodel-v10"));
-    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v10"));
+    assert_eq!(all, format!("{request_key}-datamodel-v12"));
+    assert_eq!(rooted, format!("{request_key}-datamodel-rooted-v12"));
     assert_ne!(all, rooted);
 }
 
@@ -378,6 +378,36 @@ fn derived_keys_never_collide_with_each_other() {
     assert_eq!(unique.len(), derived.len(), "derived keys collide: {derived:?}");
 }
 
+/// #14048: a change to the meshes raises every key that stores or describes
+/// them. This pairs each key with its number at one common point, so raising
+/// one alone fails. The two layouts share one number line and never a number,
+/// so each moves by two. Raising a key for a reason of its own (a new column or
+/// header field) is fine: move its number here in the same change.
+#[test]
+fn issue_14048_the_mesh_keys_are_raised_together() {
+    let seed = "0ab20f4e4014-default";
+    let raised: Vec<(String, i64)> = [
+        (json_response_cache_key(seed), 11, 1),
+        (parquet_geometry_key(seed, ParquetLayout::Flat), 12, 2),
+        (parquet_geometry_key(seed, ParquetLayout::SharedShapes), 13, 2),
+        (parquet_metadata_key(seed), 8, 1),
+        (super::stream_progress::stream_progress_cache_key(seed), 3, 1),
+        (parquet_optimized_cache_key(seed), 5, 1),
+        (parquet_optimized_metadata_cache_key(seed), 6, 1),
+    ]
+    .into_iter()
+    .map(|(key, common, step)| {
+        let version: i64 = key.rsplit("-v").next().unwrap().parse().unwrap();
+        assert_eq!((version - common) % step, 0, "{key} uses a number of the other layout");
+        (key, (version - common) / step)
+    })
+    .collect();
+    assert!(
+        raised.iter().all(|(_, times)| *times == raised[0].1),
+        "raised a different number of times: {raised:?}"
+    );
+}
+
 /// The quality suffix uses the level LABEL, so two adjacent levels can
 /// never share an entry, and the default level alone stays unsuffixed.
 #[test]
@@ -403,7 +433,7 @@ fn quality_suffix_is_empty_only_for_the_default_level() {
 /// The optimized-Parquet route got a key of its own with #3889. Its whole
 /// point is that it is a DIFFERENT namespace from the flat route's: the two
 /// emit different payloads, so a hit on one must never satisfy the other.
-/// Deriving the optimized key from the flat one (or reusing `-parquet-v9`)
+/// Deriving the optimized key from the flat one (or reusing `-parquet-v13`)
 /// would put a quantized, deduplicated payload where a client expecting flat
 /// meshes reads it.
 #[test]
@@ -413,11 +443,11 @@ fn optimized_parquet_keys_are_a_distinct_namespace_from_the_flat_route() {
 
     assert_eq!(
         parquet_optimized_cache_key(&seed),
-        format!("{seed}-parquet-optimized-v3")
+        format!("{seed}-parquet-optimized-v5")
     );
     assert_eq!(
         parquet_optimized_metadata_cache_key(&seed),
-        format!("{seed}-parquet-optimized-metadata-v4")
+        format!("{seed}-parquet-optimized-metadata-v6")
     );
 
     // Neither optimized key may equal, or be a prefix-shadow of, the flat pair.

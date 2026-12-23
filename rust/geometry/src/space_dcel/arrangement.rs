@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+mod junctions;
+
 use rustc_hash::FxHashMap;
 
 use super::geom2d::line_intersection;
@@ -31,16 +33,7 @@ impl Arrangement {
         // plain endpoint snap closes them at a skewed position → trapezoids.
         // Pull each wall-end onto the true intersection of its line with the
         // nearest crossing wall so orthogonal walls form clean rectangles.
-        //
-        // A segment with a non-finite endpoint is dropped first (#7674): it
-        // has no position to snap to and its cut parameters cannot be
-        // ordered. A build never fails, so dropping it is the fail-closed
-        // choice.
-        let mut owned: Vec<InputSegment> = segments
-            .iter()
-            .filter(|s| s.a.iter().chain(&s.b).all(|c| c.is_finite()))
-            .copied()
-            .collect();
+        let (mut owned, snap) = admit(segments, snap);
         snap_corners(&mut owned, snap);
         let segments: &[InputSegment] = &owned;
         let cell = snap.max(EPS);
@@ -82,56 +75,12 @@ impl Arrangement {
             }
         }
 
-        // 2. T-junction snap: a dangling endpoint that lands inside another
-        // segment splits that host at the projection.
-        let mut guard = 0usize;
-        let limit = (segments.len() * 5).max(50);
-        loop {
-            let mut applied = false;
-            let endpoints: Vec<usize> = {
-                let mut s: Vec<usize> = segs.iter().flat_map(|s| [s.a, s.b]).collect();
-                s.sort_unstable();
-                s.dedup();
-                s
-            };
-            for vid in endpoints {
-                let p = vertices[vid];
-                for si in 0..segs.len() {
-                    let Seg { a, b, source, half_thickness } = segs[si];
-                    if a == vid || b == vid {
-                        continue;
-                    }
-                    if let Some((proj, t)) = closest_point_on_segment(p, vertices[a], vertices[b]) {
-                        let ddx = proj[0] - p[0];
-                        let ddy = proj[1] - p[1];
-                        if ddx * ddx + ddy * ddy > snap_sq {
-                            continue;
-                        }
-                        if !(1e-6..=1.0 - 1e-6).contains(&t) {
-                            continue; // endpoint, not interior
-                        }
-                        segs[si] = Seg { a, b: vid, source, half_thickness };
-                        segs.push(Seg { a: vid, b, source, half_thickness });
-                        applied = true;
-                        // Apply ALL splits found this sweep (one per endpoint), not
-                        // one per full O(n^2) pass: the T-junction fixpoint is
-                        // order-independent (each split only subdivides an existing
-                        // segment at an existing vertex), so this converges in a few
-                        // sweeps instead of O(n) -> drops the pass from O(n^3) to
-                        // ~O(n^2). Break only the inner scan for this endpoint.
-                        break;
-                    }
-                }
-            }
-            guard += 1;
-            if !applied || guard >= limit {
-                break;
-            }
-        }
+        // 2. Resolve T junctions before collecting interior crossings.
+        junctions::split_at_endpoints(&mut segs, &vertices, snap_sq, segments.len());
 
         // 3. Interior crossings: collect every split position per seed segment
         // in one O(N²) pass (bbox-pruned), then cut each segment once.
-        let seeds: Vec<Seg> = segs.clone();
+        let seeds = segs;
         let mut splits: Vec<Vec<(f64, usize)>> =
             seeds.iter().map(|s| vec![(0.0, s.a), (1.0, s.b)]).collect();
         let bboxes: Vec<[f64; 4]> = seeds
@@ -175,7 +124,7 @@ impl Arrangement {
                 push_edge(&mut edges, &mut seen, cuts[0].1, cuts[1].1, source, ht);
                 continue;
             }
-            // Finite input (filtered above) gives finite params; NaN-last keeps it total.
+            reproject_cuts(&mut cuts[2..], &vertices, vertices[seeds[i].a], vertices[seeds[i].b]);
             cuts.sort_by(|p, q| cmp_f64_nan_last(p.0, q.0));
             for w in cuts.windows(2) {
                 push_edge(&mut edges, &mut seen, w[0].1, w[1].1, source, ht);
@@ -183,6 +132,51 @@ impl Arrangement {
         }
 
         Arrangement { vertices, edges }
+    }
+}
+
+/// The segments and snap tolerance `resolve` works with.
+///
+/// A segment with a non-finite endpoint is dropped (#7674): it has no
+/// position to snap to and its cut parameters cannot be ordered. A build
+/// never fails, so dropping it is the fail-closed choice.
+///
+/// A NaN or negative tolerance means no snapping (#14048): left as is, NaN
+/// fails every distance test (so even coincident corners stay apart) and a
+/// negative one inverts the corner-snap bboxes. Likewise a half-thickness
+/// that is not a finite, non-negative number is centreline-only: the wasm
+/// boundary clamps NaN and negatives the same way, and an infinite one has
+/// no face to offset to.
+fn admit(segments: &[InputSegment], snap: f64) -> (Vec<InputSegment>, f64) {
+    let admitted = segments
+        .iter()
+        .filter(|s| s.a.iter().chain(&s.b).all(|c| c.is_finite()))
+        .map(|s| {
+            let ht = s.half_thickness;
+            let half_thickness = if ht.is_finite() && ht >= 0.0 { ht } else { 0.0 };
+            InputSegment { half_thickness, ..*s }
+        })
+        .collect();
+    (admitted, if snap >= 0.0 { snap } else { 0.0 })
+}
+
+/// Re-key each interior cut of the seed `pa`→`pb` by where its vertex IS
+/// (#14048). A crossing that snapped onto an existing vertex still carries
+/// its raw parameter, and sorting by that can chain the pieces out of order
+/// so they fold back over themselves.
+fn reproject_cuts(cuts: &mut [(f64, usize)], vertices: &[[f64; 2]], pa: [f64; 2], pb: [f64; 2]) {
+    let d = [pb[0] - pa[0], pb[1] - pa[1]];
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    // Keep the finite intersection parameters if the projection overflows.
+    // An infinite divisor can also collapse distinct cuts to the same zero.
+    if len2 > 0.0 && len2.is_finite() {
+        for cut in cuts {
+            let p = vertices[cut.1];
+            let t = ((p[0] - pa[0]) * d[0] + (p[1] - pa[1]) * d[1]) / len2;
+            if t.is_finite() {
+                cut.0 = t;
+            }
+        }
     }
 }
 
@@ -283,6 +277,9 @@ fn closest_point_on_segment(q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option<([f
     Some(([a[0] + t * dx, a[1] + t * dy], t))
 }
 
+/// Fraction of a segment treated as an endpoint in intersection tests.
+pub(super) const ENDPOINT_TOLERANCE: f64 = 1e-7;
+
 /// Proper-crossing test. Returns the point + both parametric positions when
 /// the segments cross strictly inside at least one of them (a shared endpoint
 /// alone produces no new vertex). Naive f64 — see the robustness TODO.
@@ -295,7 +292,7 @@ pub(super) fn segment_intersection_param(
     }
     let t = ((p1[0] - p3[0]) * (p3[1] - p4[1]) - (p1[1] - p3[1]) * (p3[0] - p4[0])) / denom;
     let u = -((p1[0] - p2[0]) * (p1[1] - p3[1]) - (p1[1] - p2[1]) * (p1[0] - p3[0])) / denom;
-    let tol = 1e-7;
+    let tol = ENDPOINT_TOLERANCE;
     if !(-tol..=1.0 + tol).contains(&t) || !(-tol..=1.0 + tol).contains(&u) {
         return None;
     }

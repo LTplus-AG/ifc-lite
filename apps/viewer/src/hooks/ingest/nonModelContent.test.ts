@@ -141,3 +141,11 @@ it('#9523 textStartsLikeStep: the shared STEP rule, past whitespace and comments
   for (const text of ['ISO-10303-21;', '  /* x */ ISO-10303-21;', 'iso 10303-21;', 'ISO10303-21;', 'ISO-10303-21 /* comment */ ;']) assert.equal(textStartsLikeStep(text), true, text);
   for (const text of ['/* unterminated ISO-10303-21;', 'Isolation failure', '', 'Error: expected ISO-10303-21', 'ISO-10303-21: denied', 'ISO-10303-21']) assert.equal(textStartsLikeStep(text), false, text);
 });
+
+
+it('CityJSON model JSON reaches its authoritative parser instead of being refused as an API reply (#13091)', async () => {
+  const source = JSON.stringify({ type: 'CityJSON', version: '2.0', CityObjects: {}, vertices: [], transform: { scale: [1,1,1], translate: [0,0,0] } });
+  assert.equal(await reason(source, 'city.city.json'), null);
+  assert.equal(await reason(source, 'city.json'), null);
+  assert.notEqual(await reason(JSON.stringify({ type: 'CityJSON', error: 'API failure' }), 'city.json'), null);
+});

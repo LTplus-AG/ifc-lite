@@ -177,8 +177,10 @@ test('#6947 two saved clash reports and the current result chart side by side, a
     state.showWorkspacePanel('charts');
   });
   const chartA = page.locator('[data-chart-id]', { hasText: 'Chart of run A' }).first();
-  await expect(chartA).toBeVisible();
-  await expect.poll(() => population(page, 'Chart of run A')).toBe(a);
+  // Not a speed check: right after the reload the Charts panel's code still has to load, and without a
+  // graphics card the page can stand still for seconds. On a slow CI machine the charts came just after 5 s.
+  await expect(chartA).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => population(page, 'Chart of run A'), { timeout: 60_000 }).toBe(a);
   expect(await population(page, 'Chart of run B')).toBe(b);
   expect(await population(page, 'Current result')).toBe(0);
   // The same file is loaded again, unedited: the report is on its recorded revision and carries no warning.

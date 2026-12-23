@@ -81,3 +81,26 @@ async fn a_corrupt_sidecar_reads_as_absent() {
     assert_eq!(read_back.total_jobs, 7);
     assert_eq!(read_back.after_batch, vec![3, 7]);
 }
+
+/// #14048: `POST /parse/parquet` writes geometry but no checkpoints, so ones
+/// recorded before the geometry fixes would sit beside new meshes. The old keys
+/// are written out: they must not follow the constant.
+#[tokio::test]
+async fn issue_14048_checkpoints_from_before_the_geometry_fixes_are_not_read() {
+    let dir = std::env::temp_dir().join(format!(
+        "ifc-lite-server-test-stream-progress-14048-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = DiskCache::new(dir.to_str().unwrap()).await;
+    let old = serde_json::to_vec(&StreamProgress { total_jobs: 7, after_batch: vec![7] }).unwrap();
+
+    for retired in ["-parquet-progress-v1", "-parquet-progress-v2"] {
+        cache.set_bytes(&format!("key{retired}"), &old).await.unwrap();
+    }
+    assert!(load_stream_progress(&cache, "key").await.unwrap().is_none());
+
+    // Control: the same bytes under the current key are read.
+    cache.set_bytes(&stream_progress_cache_key("key"), &old).await.unwrap();
+    assert!(load_stream_progress(&cache, "key").await.unwrap().is_some());
+}

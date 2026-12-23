@@ -5,10 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   CATCH_ALL,
   OWN_JOB,
@@ -80,7 +81,7 @@ test('the CLI prints one filter per line and exits non-zero on a bad shard', () 
  * against the base parent contains exactly `prFiles`, then run
  * `ci-node-test-shards.mjs` against it.
  */
-function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff'] } = {}) {
+function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff', 'wasm'], baseFiles = {}, dependencies = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ci-node-shadow-'));
   try {
     const git = (args) => execFileSync('git', args, {
@@ -101,8 +102,13 @@ function withShadowRepo(prFiles, fn, { packages = ['collab', 'diff'] } = {}) {
       mkdirSync(dir, { recursive: true });
       writeFileSync(
         join(dir, 'package.json'),
-        JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' } }, null, 2) + '\n',
+        JSON.stringify({ name: `@ifc-lite/${pkg}`, version: '0.0.0', scripts: { test: 'echo ok' }, dependencies: Object.fromEntries(dependencies.filter((d) => d !== pkg).map((d) => [`@ifc-lite/${d}`, '0.0.0'])) }, null, 2) + '\n',
       );
+    }
+    writeFileSync(join(root, 'turbo.json'), JSON.stringify({ globalDependencies: ['rust/**', 'scripts/build-wasm.sh', 'pnpm-lock.yaml'] }));
+    for (const [relPath, content] of Object.entries(baseFiles)) {
+      mkdirSync(dirname(join(root, relPath)), { recursive: true });
+      writeFileSync(join(root, relPath), content);
     }
     git(['add', '.']);
     git(['commit', '-q', '-m', 'base']);
@@ -160,7 +166,7 @@ function runPreflight(prFiles, expectedEligible, opts) {
   }, opts);
 }
 
-function runShadowWithStubPnpm(prFiles, { allPackages, affectedPackages }) {
+function runShadowWithStubPnpm(prFiles, { allPackages, affectedPackages }, opts) {
   return withShadowRepo(prFiles, ({ root, env }) => {
     const binDir = join(root, '.stub-bin');
     mkdirSync(binDir, { recursive: true });
@@ -174,9 +180,12 @@ const all = ${JSON.stringify(allPackages)};
 const affected = ${JSON.stringify(affectedPackages)};
 if (args.includes('--dry=json')) {
   let pkgs;
+  if (args.some((a) => a.startsWith('--filter=...'))) {
+    process.stderr.write('__STUB_PLAN__=' + JSON.stringify(args.filter((a) => a.startsWith('--filter='))) + '\\n');
+  }
   if (args.includes('--filter=!@ifc-lite/viewer')) {
     pkgs = all;
-  } else if (args.some((a) => a.startsWith('--filter=...['))) {
+  } else if (args.some((a) => a.startsWith('--filter=...'))) {
     pkgs = affected;
   } else {
     pkgs = args.filter((a) => a.startsWith('--filter=')).map((a) => a.slice('--filter='.length));
@@ -187,6 +196,7 @@ if (args.includes('--dry=json')) {
   process.stdout.write(JSON.stringify({ packages: pkgs, tasks }));
 } else if (args.includes('--summarize')) {
   process.stdout.write('__STUB_EXEC__=' + JSON.stringify(args) + '\\n');
+  process.stderr.write('__STUB_RECORD__=' + JSON.stringify(require(process.cwd() + '/.turbo/runs/node-selection.json')) + '\\n');
 }
 `,
     );
@@ -199,8 +209,12 @@ if (args.includes('--dry=json')) {
     });
     const execLine = res.stdout.split('\n').find((line) => line.startsWith('__STUB_EXEC__='));
     const execArgs = execLine ? JSON.parse(execLine.slice('__STUB_EXEC__='.length)) : null;
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr, execArgs };
-  });
+    const planLine = res.stderr.split('\n').find((line) => line.startsWith('__STUB_PLAN__='));
+    const planFilters = planLine ? JSON.parse(planLine.slice('__STUB_PLAN__='.length)) : null;
+    const recordLine = res.stderr.split('\n').find((line) => line.startsWith('__STUB_RECORD__='));
+    const record = recordLine ? JSON.parse(recordLine.slice('__STUB_RECORD__='.length)) : null;
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, execArgs, planFilters, record };
+  }, opts);
 }
 
 test('shadow preflight & run: packages/<pkg>/src/** + .changeset/<name>.md is eligible and selects <pkg>', () => {
@@ -256,7 +270,7 @@ test('shadow run verifies every mapped package dir against turbo affected packag
     affectedPackages: ['//', '@ifc-lite/collab'],
   });
   assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /Turbo did not resolve a changed workspace package: diff/);
+  assert.match(missing.stderr, /Turbo did not resolve a changed workspace package: packages\/diff/);
 
   // When both are affected, both are selected.
   const ok = runShadowWithStubPnpm(files, {
@@ -298,17 +312,19 @@ test('shadow preflight declines non-changeset files under .changeset/ as unmappe
   }
 });
 
-test('shadow preflight still declines package manifests, tsconfigs, apps, rust, scripts, docs, workflows, and root files', () => {
+test('shadow preflight still declines package manifests, configs, workflows, global build inputs, and unknown files', () => {
   const unmappedCases = [
     'packages/collab/package.json',
     'packages/collab/tsconfig.json',
     'packages/collab/tsconfig.build.json',
     'packages/collab/tsconfig.test.json',
     'packages/collab/vitest.config.ts',
-    'apps/viewer/src/shadow-fixture.tsx',
-    'rust/core/src/shadow-fixture.rs',
-    'scripts/shadow-fixture.mjs',
-    'docs/guide/shadow-fixture.md',
+    'apps/viewer/package.json',
+    'apps/server/src/shadow-fixture.rs',
+    'rust/core/Cargo.toml',
+    'scripts/build-wasm.sh',
+    'tests/shadow-fixture.json',
+    'mkdocs.yml',
     '.github/workflows/shadow-fixture.yml',
     'package.json',
     'pnpm-lock.yaml',
@@ -321,4 +337,64 @@ test('shadow preflight still declines package manifests, tsconfigs, apps, rust, 
     assert.match(pre.stdout, /unmapped paths:/, `${relPath} must report unmapped paths`);
     assert.ok(pre.stdout.includes(relPath), `${relPath} must be named in decline output`);
   }
+});
+
+test('shadow run: docs, viewer source, scripts and Rust do not stop the selection; a package that names one runs (#14587)', () => {
+  const all = ['@ifc-lite/collab', '@ifc-lite/diff', '@ifc-lite/wasm'];
+  const run = runShadowWithStubPnpm({
+    'packages/collab/src/foo.ts': 'export const foo = 2;\n',
+    'docs/guide/x.md': 'changed\n',
+    'apps/viewer/src/helper.ts': 'export const h = 2;\n',
+    'rust/export/src/test_support.rs': '// changed\n',
+  }, { allPackages: all, affectedPackages: all }, {
+    baseFiles: { 'packages/diff/src/a.test.ts': "import { h } from '../../../apps/viewer/src/helper.js';\n", 'apps/server/src/a.rs': '#[path = "../../../rust/export/src/test_support.rs"]\n' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.planFilters, ['--filter=...@ifc-lite/collab', '--filter=...@ifc-lite/wasm', '--filter=@ifc-lite/diff']);
+  assert.match(run.stdout, /`docs\/guide\/x\.md`: none/);
+  assert.match(run.stdout, /`apps\/viewer\/src\/helper\.ts`: packages\/diff/);
+  assert.match(run.stdout, /`rust\/export\/src\/test_support\.rs`: packages\/wasm$/m, 'apps/server is a Rust crate, not a package to test');
+});
+
+test('shadow run: a dependent that does not fit the budget is left out and named (#14587)', () => {
+  const affected = ['export', 'cli', 'mcp', 'create', 'lists'].map((name) => `@ifc-lite/${name}`);
+  const run = runShadowWithStubPnpm({ 'packages/create/src/foo.ts': 'export const foo = 2;\n' }, { allPackages: affected, affectedPackages: affected }, { packages: ['create', 'cli', 'export', 'lists', 'mcp'], dependencies: ['create'] });
+  assert.equal(run.status, 0, run.stderr);
+  const [ran, leftOut] = [true, false].map((ok) => affected.filter((name) => run.execArgs.includes('--filter=' + name) === ok));
+  // The changed package always runs; together the five exceed the budget.
+  assert.ok(leftOut.length > 0 && ran.includes('@ifc-lite/create'), `ran ${ran}`);
+  assert.ok(run.stdout.includes('left out by the budget: ' + run.record.leftOut.join(', ')), run.stdout);
+  assert.deepEqual([...run.record.leftOut].sort(), leftOut.sort(), 'the uploaded record names them');
+});
+
+test('shadow preflight declines a PR without package code, even when a package reads the file', () => {
+  const pre = runPreflight({ 'rust/core/src/lib.rs': '// changed\n', 'docs/guide/x.md': 'changed\n' }, false);
+  assert.match(pre.stdout, /declined: no mapped package paths/);
+});
+
+test('only the advisory job may skip tests for a missing context WASM; the merge batch must run them (#14364)', () => {
+  const variable = 'IFC_LITE_ALLOW_MISSING_CONTEXT_WASM';
+  const dir = join(ROOT, '.github/workflows');
+  const setters = [];
+  for (const file of readdirSync(dir).filter((entry) => ['.yml', '.yaml'].some((ext) => entry.endsWith(ext)))) {
+    const workflow = parse(readFileSync(join(dir, file), 'utf8'));
+    if (workflow.env?.[variable] !== undefined) setters.push(file);
+    for (const [id, job] of Object.entries(workflow.jobs ?? {})) {
+      for (const holder of [job, ...(job.steps ?? [])]) {
+        if (holder.env?.[variable] !== undefined || holder.run?.includes(variable)) {
+          setters.push(`${file}:${id}=${holder.env?.[variable]}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(setters, ['test.yml:node-tests-selected=1']);
+
+  // Turbo drops undeclared variables, so without this the advisory job would still fail.
+  const turbo = JSON.parse(readFileSync(join(ROOT, 'turbo.json'), 'utf8'));
+  assert.equal(turbo.tasks.test.passThroughEnv.filter((declared) => declared === variable).length, 1);
+
+  // The CLI suite runs in `node-tests`, which the required aggregate waits for.
+  const { jobs } = parse(readFileSync(join(dir, 'test.yml'), 'utf8'));
+  assert.equal(jobs.test.needs.filter((needed) => needed === 'node-tests').length, 1);
+  assert.equal(assignment(['@ifc-lite/cli']).get('@ifc-lite/cli').length, 1);
 });

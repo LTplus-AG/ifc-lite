@@ -284,7 +284,7 @@ export function stagePoolFallbackTemplates(host: InstanceUploadHost, device: GPU
   // Pop both scopes immediately before awaiting so no other caller's scope is consumed.
   const scopes = Promise.all([device.popErrorScope(), device.popErrorScope()]);
   if (syncError !== null) {
-    void scopes.catch(() => undefined); // swallow-ok: balance scopes after synchronous allocation throw
+    void scopes.catch(() => { /* swallow-ok: balance scopes after synchronous allocation throw */ });
     throw syncError;
   }
   const confirmed = scopes.then(

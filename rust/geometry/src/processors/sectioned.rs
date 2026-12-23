@@ -26,9 +26,10 @@
 //!    frame from the alignment, apply the offsets, then place the
 //!    profile vertices in 3D.
 //! 5. Stitch the rings into a closed shell: side walls (one quad per
-//!    profile edge per consecutive ring pair, with flat-shaded face
-//!    normals) plus earcut start- and end-caps. Every ring of every region
-//!    is stitched and capped, holes included (`sectioned_mesh.rs`).
+//!    profile edge per consecutive ring pair, split around its centre where
+//!    it is twisted, with flat-shaded face normals) plus earcut start- and
+//!    end-caps. Every ring of every region is stitched and capped, holes
+//!    included (`sectioned_mesh.rs`).
 //!
 //! ## `FixedAxisVertical`
 //!

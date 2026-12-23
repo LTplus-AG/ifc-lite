@@ -23,7 +23,7 @@ pub(super) use operator::resolve_mapping_target;
 
 /// Whether a decode failed because input admission refused the record (#7678).
 pub(super) fn is_refused(error: &ifc_lite_core::Error) -> bool {
-    matches!(error, ifc_lite_core::Error::UnrepresentableReal(_))
+    error.refused_record().is_some()
 }
 
 /// Push a plan-space `(x, y)` pair onto a point buffer, but only if BOTH
@@ -321,7 +321,9 @@ pub(super) fn resolve_context_transform(
                                 frame
                             }
                         }
-                        Err(_) => Transform2D::unresolved(),
+                        // A refused WCS drops the symbol (#7678 D15); a
+                        // dangling one keeps it unresolved (#2256).
+                        Err(e) => Transform2D::undecodable(&e),
                     },
                     None => Transform2D::unresolved(),
                 }
@@ -331,9 +333,10 @@ pub(super) fn resolve_context_transform(
             Ok(context) if context.ifc_type == IfcType::IfcGeometricRepresentationSubContext => {
                 Transform2D::identity()
             }
-            // Dangling context_ref, or a ref resolving to neither
-            // Context nor SubContext: malformed data.
-            _ => Transform2D::unresolved(),
+            // A ref resolving to neither Context nor SubContext: malformed data.
+            Ok(_) => Transform2D::unresolved(),
+            // Refused by input admission (D15), or dangling (#2256).
+            Err(e) => Transform2D::undecodable(&e),
         },
         None => Transform2D::unresolved(),
     }

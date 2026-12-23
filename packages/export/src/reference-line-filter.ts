@@ -4,6 +4,7 @@
 
 import { STEP_TRIVIA } from '@ifc-lite/parser';
 import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
+import { unwrapReferenceListSlot } from './step-reference-list-slot.js';
 import { opensStepRecord } from './step-record-frame.js';
 import { readRelationshipSlotLowerBound } from './relationship-slot-bounds.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -105,7 +106,7 @@ export function filterHiddenRefsFromRelationshipLine(
   const nextAttrs: string[] = [];
   for (let index = 0; index < attrs.length; index++) {
     const rawAttr = attrs[index];
-    const list = unwrapStepListSlot(rawAttr);
+    const list = unwrapReferenceListSlot(rawAttr);
     if (list !== null) {
       const items = splitStepListBody(list.body);
       const survivors = items.filter((item) => {
@@ -273,7 +274,7 @@ export function relationshipRefsSurviveExclusion(
  * comments (#2637) call out as a defect source.
  */
 export function refGroupFromArg(attr: string): number | number[] | undefined {
-  const list = unwrapStepListSlot(attr);
+  const list = unwrapReferenceListSlot(attr);
   if (list !== null) {
     const ids: number[] = [];
     let hasNonRefItem = false;
@@ -291,6 +292,19 @@ export function refGroupFromArg(attr: string): number | number[] | undefined {
 export function extractRelationshipRefGroupsIndexed(line: string): Array<number | number[] | undefined> {
   const record = readStepSlots(line);
   return record === null ? [] : record.slots.map(refGroupFromArg);
+}
+
+/** Every reference inside each list slot of `line`, nested lists included;
+ * empty for a slot that holds no list. */
+export function extractRelationshipListRefsIndexed(line: string): number[][] {
+  const listRefs = (attr: string): number[] => {
+    const list = unwrapStepListSlot(attr);
+    return list === null ? [] : splitStepListBody(list.body).flatMap((item) => {
+      const ref = item.match(BARE_REF_RE);
+      return ref ? [Number(ref[1])] : listRefs(item);
+    });
+  };
+  return (readStepSlots(line)?.slots ?? []).map(listRefs);
 }
 
 /**

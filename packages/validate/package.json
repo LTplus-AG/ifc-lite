@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/validate",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "IFC schema validation generated from the EXPRESS schemas: WHERE, UNIQUE, INVERSE and global rules plus zod schemas",
   "type": "module",
   "main": "./dist/index.js",

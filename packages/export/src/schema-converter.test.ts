@@ -81,10 +81,10 @@ describe('schema-converter', () => {
       expect(convertStepLine(line, 'IFC4', 'IFC4')).toBe(line);
     });
 
-    it('converts entity type name in STEP line', () => {
-      const line = "#10=IFCBRIDGE('guid',$,'Bridge 1',$,$,$,$,$);";
+    it('converts IFC4X3 facility to IFC4 IfcBuilding layout in STEP line', () => {
+      const line = "#10=IFCBRIDGE('guid',$,'Bridge 1',$,$,$,$,$,.ELEMENT.,.GIRDER.);";
       const result = convertStepLine(line, 'IFC4X3', 'IFC4');
-      expect(result).toBe("#10=IFCBUILDING('guid',$,'Bridge 1',$,$,$,$,$);");
+      expect(result).toBe("#10=IFCBUILDING('guid',$,'Bridge 1',$,$,$,$,$,.ELEMENT.,$,$,$);");
     });
 
     it('trims trailing attributes when converting to IFC2X3', () => {

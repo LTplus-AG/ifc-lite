@@ -1,5 +1,56 @@
 # @ifc-lite/ifcx
 
+## 6.1.0
+
+### Minor Changes
+
+- [#14551](https://github.com/LTplus-AG/ifc-lite/pull/14551) [`b7fa513`](https://github.com/LTplus-AG/ifc-lite/commit/b7fa5135d63a83cf61e92de8297e7ee8b57143a2) Thanks [@louistrue](https://github.com/louistrue)! - Export IFCX files with ifcx-param data as IFC4 and IFC4.3.
+  
+  `exportParametricIfcx` in `@ifc-lite/create` writes product types, occurrences, stored geometry, placements and the spatial structure, with the same GlobalIds in every export, and reports everything it leaves out. Properties, catalogue entries, ports, materials and classifications are not written yet, and are reported. `readExportScene` in `@ifc-lite/ifcx` reads the content for it. The IFCX reader now also recognises a type node of a `StandardCase` class, such as `IfcWallStandardCase`, and no longer draws it as an element. That is a node which another one inherits as its type, or which has `ifcxparam::row` or `ifcxparam::catalog` and no type of its own.
+
+### Patch Changes
+
+- Updated dependencies [[`9680385`](https://github.com/LTplus-AG/ifc-lite/commit/96803856f2cec6334b03d58940fbbcd227c5d40e), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`937944f`](https://github.com/LTplus-AG/ifc-lite/commit/937944f4ee0945d28587a3f9c68a8735d69f5c1c), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`abb035d`](https://github.com/LTplus-AG/ifc-lite/commit/abb035d6c943f971b45c005c3d38a39de9963ca0), [`c51fccd`](https://github.com/LTplus-AG/ifc-lite/commit/c51fccdf2b60421e3733751f24f6f499434f2d29), [`90d0b37`](https://github.com/LTplus-AG/ifc-lite/commit/90d0b379b5dedb62433dbbf73eb48c8750bd1af6), [`1a8894e`](https://github.com/LTplus-AG/ifc-lite/commit/1a8894e89962f17e7cb0e0801db3bfd713a0a631)]:
+  - @ifc-lite/mutations@5.3.0
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/encoding@2.6.0
+  - @ifc-lite/pointcloud@0.16.3
+
+## 6.0.0
+
+### Major Changes
+
+- [#14357](https://github.com/LTplus-AG/ifc-lite/pull/14357) [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab) Thanks [@louistrue](https://github.com/louistrue)! - Report stored IFCX bake digest failures while retaining the layer. Keep mismatched meshes visible for inspection and separate from geometry available to analysis and export.
+  
+  Breaking change for IFCX readers. The `meshes` array no longer includes stored geometry that fails its output digest check. To display all geometry, render `displayOnlyMeshes ?? []` alongside `meshes` and use `paramDiagnostics` to warn about affected objects. Keep analysis and export on `meshes` alone.
+
+### Minor Changes
+
+- [#14254](https://github.com/LTplus-AG/ifc-lite/pull/14254) [`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2) Thanks [@louistrue](https://github.com/louistrue)! - IFCX type nodes of every class the IFC schema gives a type class, MEP included, are read as types (`IfcValveType`, `IfcPipeFittingType`), related to their occurrences by `IfcRelDefinesByType` and kept out of the spatial tree. The stored input values of a parametric object show as one `IfcxParam_Values` property set on the type and on each occurrence, with the IFC measure type where the file embeds the pinned definition; other `ifcxparam::` keys no longer show as properties. The set is read-only: `MutablePropertyView` refuses to change it, and `draftApplyOps` now rejects `set_property`/`set_attribute` on `IfcxParam_Values`. An IFCX export writes it as an ordinary `User IfcxParam_Values` set. `PropertyTable` rows can carry an IFC measure type. The `IfcxParam_Values` set is new, so existing callers that never wrote that name are not broken.
+
+- [#14261](https://github.com/LTplus-AG/ifc-lite/pull/14261) [`b4492f3`](https://github.com/LTplus-AG/ifc-lite/commit/b4492f381a94978b819f58e82362807f8fb9788a) Thanks [@louistrue](https://github.com/louistrue)! - Read parametric IFCX as the ifcx-param 1.0 draft defines it.
+  
+  - Geometry on a type node is no longer drawn as a placed object. Occurrences still draw what they inherit. A classless `*Type` target under a classed ancestor is a type as well, so its mesh is not drawn twice.
+  - `ParamDiagnostic` has the status `unverified`: the stored bake was not evaluated by this reader. It has no code when every stamp and digest matches. Checks that could not finish used to report `pending` with code `unverified`; they now report `unverified` with that code, or `limitMesh` for a baked mesh over the point limit.
+  - Each occurrence reports at most one status. One that the evaluator refreshed reports none.
+  - A bake whose digests do not match is reported as `invalid` also when the file does not hold its definition.
+  - A digest mismatch is reported before any check that could not finish. Baked geometry without a derived record is checked too.
+  - An evaluation that has the stored source hash but other geometry is reported as `unverified` with code `outputDigest`.
+  - An inherited input that cannot be evaluated now reports `stale` with code `unverified`.
+  - A missing definition is still `unresolved`, now with a code when the stored bake could not be checked either.
+
+### Patch Changes
+
+- [#14482](https://github.com/LTplus-AG/ifc-lite/pull/14482) [`afb9c14`](https://github.com/LTplus-AG/ifc-lite/commit/afb9c146532c42aa0b8be830def74f3623642773) Thanks [@louistrue](https://github.com/louistrue)! - A child removed with a `null` edge now leaves the composed model with its subtree. `composeIfcx` and `composeFederated`, and with them `parseIfcx`, `parseFederatedIfcx`, `addIfcxOverlay` and `bakeLayers`, used to turn it into a root, so it was still listed and drawn. The final result decides: a node goes when nothing holds it any more and every edge it lost was lost to an explicit `null`. It stays when any edge still holds it, when its edge is set again or when it moved to another parent, and a node that never had a parent stays a root. A child displaced by another target on one of its edges always stays, so separate files that use one edge name for different children keep both. A child whose former parents all hang below it now is the new root, not a removed node. A type or material definition stays while a remaining node inherits it.
+
+- [#14358](https://github.com/LTplus-AG/ifc-lite/pull/14358) [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125) Thanks [@louistrue](https://github.com/louistrue)! - Share embedded definition validation between IFCX properties and evaluation. Keep derived parameter values read-only while allowing ordinary property sets of the same name.
+
+- [#14378](https://github.com/LTplus-AG/ifc-lite/pull/14378) [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498) Thanks [@louistrue](https://github.com/louistrue)! - Use IFCX's SI unit context for typed measures without reading a STEP project unit assignment. Preserve authored unit symbols on typed properties and quantities.
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`ccb7fdb`](https://github.com/LTplus-AG/ifc-lite/commit/ccb7fdb514d0de9e0110e45325feba1841fe4faf), [`999d6ed`](https://github.com/LTplus-AG/ifc-lite/commit/999d6ed9a16497b2c085141693b2a91b35b99d0d), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`2ef7bf9`](https://github.com/LTplus-AG/ifc-lite/commit/2ef7bf911fe350d6500d1c633910534d35bd4a1d), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+  - @ifc-lite/mutations@5.2.0
+  - @ifc-lite/pointcloud@0.16.2
+
 ## 5.0.0
 
 ### Major Changes

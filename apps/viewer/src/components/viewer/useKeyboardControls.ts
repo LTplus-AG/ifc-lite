@@ -7,7 +7,7 @@
  * Handles keyboard shortcuts, walk mode, continuous movement
  */
 
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useEffectEvent, type MutableRefObject } from 'react';
 import { isEntityVisible, type Renderer } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import { useViewerStore, type SectionPlane } from '@/store';
@@ -19,6 +19,7 @@ import { isChunkLoadError } from '@/lib/chunk-load-error';
 import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { flySpeedStore } from './flySpeedStore.js';
+import { wholeModelBounds } from './viewport/viewport-bounds-resolution.js';
 import type { WalkController } from './walk/walkController.js';
 import { takeWalkStart } from './walk/walkStart.js';
 
@@ -60,15 +61,17 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
     hiddenEntitiesRef,
     isolatedEntitiesRef,
     activeToolRef,
-    updateCameraRotationRealtime,
-    calculateScale,
   } = params;
+  // Viewport recreates calculateScale on render; the key bindings and the walker must outlive that.
+  const updateCameraRotationRealtime = useEffectEvent(params.updateCameraRotationRealtime);
+  const calculateScale = useEffectEvent(params.calculateScale);
 
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
 
     const camera = renderer.getCamera();
+    const keyboardHandlers = keyboardHandlersRef.current;
     let aborted = false;
 
     const keyState: { [key: string]: boolean } = {};
@@ -161,7 +164,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       // Match the viewcube, including Cesium north-up when its basemap is live.
       const { cesiumEnabled, cesiumAvailable } = useViewerStore.getState();
       const rotation = presetViewRotation(view, coordinateInfoRef.current?.buildingRotation, cesiumEnabled && cesiumAvailable);
-      camera.setPresetView(view, geometryBoundsRef.current, rotation);
+      camera.setPresetView(view, wholeModelBounds({ rendererRef, geometryBoundsRef }), rotation);
       renderScene();
       updateCameraRotationRealtime(camera.getRotation());
       calculateScale();
@@ -268,8 +271,8 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       registerKeyboardCommand('camera.fitAll', () => { useViewerStore.getState().cameraCallbacks.fitAll?.(); }),
       registerKeyboardKeyUp(handleKeyUp),
     ];
-    keyboardHandlersRef.current.handleKeyDown = dispatchKeyboardDown;
-    keyboardHandlersRef.current.handleKeyUp = handleKeyUp;
+    keyboardHandlers.handleKeyDown = dispatchKeyboardDown;
+    keyboardHandlers.handleKeyUp = handleKeyUp;
 
     return () => {
       aborted = true;
@@ -287,8 +290,9 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       pendingTogglePhysics = false;
       walk?.dispose();
       walk = null;
-      keyboardHandlersRef.current.handleKeyDown = null;
-      keyboardHandlersRef.current.handleKeyUp = null;
+      keyboardHandlers.handleKeyDown = null;
+      keyboardHandlers.handleKeyUp = null;
     };
-  }, [isInitialized]);
+  }, [isInitialized, rendererRef, keyboardHandlersRef, geometryBoundsRef, coordinateInfoRef, geometryRef,
+    selectedEntityIdRef, hiddenEntitiesRef, isolatedEntitiesRef, activeToolRef]);
 }

@@ -274,6 +274,7 @@ async function decodeGrid(grid: ElevationWindowGrid, bounds: [number, number, nu
     ...(tileComplete ? { terrainReplacement: { compatibilityKey, sourceId: grid.source.id } } : {}),
     receivedTerrainCoverage: { frame: 'EPSG:4326', complete: tileComplete,
       patches: received.patches.map(patch => ({ bounds: [...patch.bounds], sourceId: patch.sourceId })) } };
+  snapshot.layers[0].issues.push({ code: 'context-heights-approximate', severity: 'warning', message: 'Heights are EGM2008 and can differ from the project datum by a metre or more.' });
   snapshot.layers[0].issues.push({ code: 'elevation-context-not-survey', severity: 'warning', message: 'Provider-average DSM overview; includes canopy and structures. Original EGM2008 heights are unchanged. Horizontal conversion accuracy is unestablished.' });
   return {
     snapshot,

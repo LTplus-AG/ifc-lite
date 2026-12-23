@@ -11,6 +11,7 @@
  * opened sync handles cleanly if any handle open or warm restore throws.
  */
 
+import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
@@ -259,6 +260,7 @@ export class OpfsStorageController {
       const manifest: UnboundedManifest = {
         ...msg.manifestBase,
         version: UNBOUNDED_MANIFEST_VERSION,
+        geometryRevision: GEOMETRY_OUTPUT_REVISION,
         tableFences: {
           props: { count: propsRes.totalRecords, fences: Array.from(propsRes.fences) },
           types: { count: typesRes.totalRecords, fences: Array.from(typesRes.fences) },

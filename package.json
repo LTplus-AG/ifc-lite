@@ -1,6 +1,6 @@
 {
   "name": "ifc-lite",
-  "version": "17.1.0",
+  "version": "19.0.0",
   "description": "High-performance browser IFC parser & renderer",
   "private": true,
   "type": "module",
@@ -101,7 +101,7 @@
     "typecheck:ci": "turbo typecheck --only && pnpm run typecheck:tail",
     "typecheck:tail": "node scripts/typecheck-tests.mjs --audit && node scripts/tsc7.mjs --project scripts/perf/tsconfig.frames.json && node scripts/tsc7.mjs --project tests/e2e/projection-depth.tsconfig.json",
     "check:test-typecheck": "node scripts/typecheck-tests.mjs --audit",
-    "lint": "node scripts/check-changesets.mjs && node scripts/check-test-glob-coverage.mjs && node scripts/check-main-entry-guards.mjs && node scripts/check-unused-locals.mjs && node scripts/check-i18n-literals.mjs && node scripts/check-lint-ratchets.mjs && node scripts/check-type-scale.mjs && node scripts/check-lint-ran.mjs",
+    "lint": "node scripts/check-changesets.mjs && node --test scripts/examples-current.test.mjs && node scripts/check-test-glob-coverage.mjs && node scripts/check-main-entry-guards.mjs && node scripts/check-unused-locals.mjs && node scripts/check-i18n-literals.mjs && node scripts/check-lint-ratchets.mjs && node scripts/check-type-scale.mjs && node scripts/check-lint-ran.mjs",
     "lint:baseline": "node scripts/check-unused-locals.mjs --update",
     "knip": "knip",
     "docs:serve": "pnpm docs:api && python3 -m mkdocs serve",
@@ -141,9 +141,9 @@
     "@changesets/parse": "1.1.0",
     "@mergifyio/playwright": "^2026.11.8",
     "@playwright/test": "^1.65.1",
-    "@posthog/cli": "0.20.1",
+    "@posthog/cli": "0.20.3",
     "@types/node": "^26.6.6",
-    "@vercel/functions": "4.0.0",
+    "@vercel/functions": "4.0.5",
     "gltf-validator": "2.0.0-dev.3.10",
     "knip": "^6.45.1",
     "oxlint": "^1.93.0",
@@ -156,7 +156,7 @@
     "yaml": "^2.9.1"
   },
   "engines": {
-    "node": ">=22.13 <23 || 24.x",
+    "node": ">=22.22.3 <23 || >=24.11.1 <25",
     "pnpm": ">=10.0.0"
   },
   "dependencies": {

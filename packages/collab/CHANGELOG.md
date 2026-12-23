@@ -1,5 +1,39 @@
 # @ifc-lite/collab
 
+## 0.12.0
+
+### Minor Changes
+
+- [#14514](https://github.com/LTplus-AG/ifc-lite/pull/14514) [`fd9c8d7`](https://github.com/LTplus-AG/ifc-lite/commit/fd9c8d7238e0923365a5b460bd7def6b1abdbfe0) Thanks [@louistrue](https://github.com/louistrue)! - A child removed with a `null` edge now stays removed in a collaboration document. `seedFromIfcx` ignored the `null` and kept the child under its parent; `applyIfcxOverlay` and the MCP draft layers dropped the edge without a trace, so the next snapshot listed the child as a root. A snapshot now has the same children removed as the layers and edits it came from, also after it is written and read again. `removeChild` counts as such a removal, and undoing it undoes that too. The child's data stays in the document: if another user edits it meanwhile, the edit is kept and comes back with the child when a new edge holds it.
+  
+  What changes for callers:
+  
+  - **Snapshots:** `snapshotToIfcx` and `extractMinimalLayer` can write more than one node for a path, when it lost a child edge. The first node carries everything else; the ones after it change only its `children`. An entity that removed a child and was then deleted can appear as a node marked `ifclite::deleted`. Read all nodes of a path in order, as composition does. `seedFromIfcx` now also reads all of them, where it used only the first.
+  - **Branches:** `mergeBranch` with the `layer` strategy now carries over child edges that the branch removed. They used to stay in the parent. Removals from before the fork are not repeated.
+  - **History:** `diff` of the history sidecars compares everything a snapshot says about a path, not only its last node.
+  - **Document:** a new root map `children.history` notes what became of an edge. Changing a child edge adds to it, so documents grow a little with such edits. Older clients keep working with it: they ignore it and show a child removed by others as a root in their own snapshots. They write no notes, so a child they remove is a root for everyone, unless a newer client had removed it from another parent before.
+  
+  Not covered: a child named by an alias (`template/part`) that led through a template the entity no longer inherits. After such an edge is removed, the child can be missing from the model, although its data stays in the document.
+
+### Patch Changes
+
+- Updated dependencies [[`9680385`](https://github.com/LTplus-AG/ifc-lite/commit/96803856f2cec6334b03d58940fbbcd227c5d40e), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`937944f`](https://github.com/LTplus-AG/ifc-lite/commit/937944f4ee0945d28587a3f9c68a8735d69f5c1c), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`b7fa513`](https://github.com/LTplus-AG/ifc-lite/commit/b7fa5135d63a83cf61e92de8297e7ee8b57143a2), [`c51fccd`](https://github.com/LTplus-AG/ifc-lite/commit/c51fccdf2b60421e3733751f24f6f499434f2d29), [`90d0b37`](https://github.com/LTplus-AG/ifc-lite/commit/90d0b379b5dedb62433dbbf73eb48c8750bd1af6), [`1a8894e`](https://github.com/LTplus-AG/ifc-lite/commit/1a8894e89962f17e7cb0e0801db3bfd713a0a631)]:
+  - @ifc-lite/mutations@5.3.0
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/ifcx@6.1.0
+
+## 0.11.3
+
+### Patch Changes
+
+- [#14357](https://github.com/LTplus-AG/ifc-lite/pull/14357) [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab) Thanks [@louistrue](https://github.com/louistrue)! - Report stored IFCX bake digest failures while retaining the layer. Keep mismatched meshes visible for inspection and separate from geometry available to analysis and export.
+  
+  Breaking change for IFCX readers. The `meshes` array no longer includes stored geometry that fails its output digest check. To display all geometry, render `displayOnlyMeshes ?? []` alongside `meshes` and use `paramDiagnostics` to warn about affected objects. Keep analysis and export on `meshes` alone.
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`b4492f3`](https://github.com/LTplus-AG/ifc-lite/commit/b4492f381a94978b819f58e82362807f8fb9788a), [`afb9c14`](https://github.com/LTplus-AG/ifc-lite/commit/afb9c146532c42aa0b8be830def74f3623642773), [`9c7ec9b`](https://github.com/LTplus-AG/ifc-lite/commit/9c7ec9b01590e506c84a940ef5853bfecb8a6125), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`18bded3`](https://github.com/LTplus-AG/ifc-lite/commit/18bded39c271d6d39ed986be95ba06a098b9c4ab), [`ccb7fdb`](https://github.com/LTplus-AG/ifc-lite/commit/ccb7fdb514d0de9e0110e45325feba1841fe4faf), [`999d6ed`](https://github.com/LTplus-AG/ifc-lite/commit/999d6ed9a16497b2c085141693b2a91b35b99d0d), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+  - @ifc-lite/ifcx@6.0.0
+  - @ifc-lite/mutations@5.2.0
+
 ## 0.11.2
 
 ### Patch Changes

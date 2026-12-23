@@ -27,6 +27,7 @@
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
+import { diffSnapshots } from './diff-snapshots.js';
 
 export interface HistoryEntry {
   /** Stable id (UUIDv4-like or timestamp-based). */
@@ -195,30 +196,7 @@ export class MemoryHistorySidecar implements HistorySidecar {
     if (!from || !to) {
       return { from: fromEntryId, to: toEntryId, added: [], removed: [], changed: [] };
     }
-    const fromPaths = new Map<string, unknown>();
-    const toPaths = new Map<string, unknown>();
-    for (const n of from.snapshot.data ?? []) fromPaths.set(n.path, n);
-    for (const n of to.snapshot.data ?? []) toPaths.set(n.path, n);
-
-    const added: string[] = [];
-    const removed: string[] = [];
-    const changed: string[] = [];
-    for (const path of toPaths.keys()) {
-      if (!fromPaths.has(path)) added.push(path);
-      else if (JSON.stringify(toPaths.get(path)) !== JSON.stringify(fromPaths.get(path))) {
-        changed.push(path);
-      }
-    }
-    for (const path of fromPaths.keys()) {
-      if (!toPaths.has(path)) removed.push(path);
-    }
-    return {
-      from: fromEntryId,
-      to: toEntryId,
-      added: added.sort(),
-      removed: removed.sort(),
-      changed: changed.sort(),
-    };
+    return { from: fromEntryId, to: toEntryId, ...diffSnapshots(from.snapshot, to.snapshot) };
   }
 
   async branches(): Promise<BranchInfo[]> {

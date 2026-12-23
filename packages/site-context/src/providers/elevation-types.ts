@@ -37,6 +37,8 @@ export interface ElevationBudget {
   /** Whole TIFF blocks are decoded even for a tiny window. */
   maxDecodedBytes: number;
 }
+/** 'signed' adds a short-lived public read token; it never becomes part of provenance. */
+export type ElevationTransport = { kind: 'service'; endpoint: string } | { kind: 'signed'; token: string };
 export interface ElevationWindowOptions {
   bounds: readonly [number, number, number, number];
   /** 0 is the full-resolution image; positive indices select provider overviews. */
@@ -47,13 +49,14 @@ export interface ElevationWindowOptions {
   /** Total read deadline, including source metadata and ranges. Default 15000 ms. */
   timeoutMs?: number;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-  /** Explicit relay route prefix (same origin or an operator-configured service).
+  /** Explicit relay route prefix (same origin or an operator-configured service) or signed public token.
    * Source provenance continues to identify the pinned upstream object.
    */
-  transport?: { kind: 'service'; endpoint: string };
-  /** Discover only the bounded AOI subset of an operator-prepared catalog.
-   * Requires explicit service transport; never downloads a planet catalog. */
-  catalog?: 'service';
+  transport?: ElevationTransport;
+  /** Discover only the bounded AOI subset of a catalog, never a planet catalog.
+   * 'service' asks an operator relay and requires its transport. 'planetary-computer'
+   * needs no operator: one-degree tiles are named by position and pinned by a HEAD request. */
+  catalog?: 'service' | 'planetary-computer';
   /** Split antimeridian-crossing bounds (west > east) into ordered partitions under one budget. */
   splitDateline?: boolean;
 }

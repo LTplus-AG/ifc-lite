@@ -214,37 +214,57 @@ export async function publishCandidate({ batches, priorLatest }, {
     assert.equal(latest, observed ? row.version : priorLatest[row.name], 'npm latest changed for ' + row.name);
     return observed;
   }
+  async function confirm({ row, result }) {
+    // A successful client exit does not prove the upload is visible or usable.
+    for (let i = 0; i < attempts; i++) {
+      const observed = await versionOf(row);
+      if (observed) {
+        checkVersion(row, observed);
+        if (observed.dist?.attestations?.provenance && await verify(row, observed)) {
+          const latest = (await tagsOf(row))?.latest ?? null;
+          if (latest === row.version) {
+            result.status = 'published and verified';
+            return;
+          }
+          assert.equal(latest, priorLatest[row.name], 'npm latest changed for ' + row.name);
+        }
+      }
+      if (i + 1 < attempts) await wait();
+    }
+    assert.fail('npm did not confirm ' + row.name);
+  }
   try {
     // A mismatch anywhere stops the resume before it can mutate another package.
     for (const row of batches.flat()) await observe(row);
     for (const batch of batches) {
+      // Packages in one batch do not depend on each other. Upload them all, then
+      // wait once: npm takes minutes to show each upload, and waiting per package
+      // outran the job's time limit on a 41-package release.
+      const uploaded = [];
+      const failures = [];
       for (const row of batch) {
         const result = { name: row.name, version: row.version, status: 'pending' };
         inventory.push(result);
-        if (await observe(row)) {
-          result.status = 'already verified';
-          continue;
-        }
-        result.status = 'write attempted';
-        await publish(row);
-        // A successful client exit does not prove the upload is visible or usable.
-        for (let i = 0; i < attempts; i++) {
-          const observed = await versionOf(row);
-          if (observed) {
-            checkVersion(row, observed);
-            if (observed.dist?.attestations?.provenance && await verify(row, observed)) {
-              const latest = (await tagsOf(row))?.latest ?? null;
-              if (latest === row.version) {
-                result.status = 'published and verified';
-                break;
-              }
-              assert.equal(latest, priorLatest[row.name], 'npm latest changed for ' + row.name);
-            }
+        try {
+          if (await observe(row)) {
+            result.status = 'already verified';
+            continue;
           }
-          if (i + 1 < attempts) await wait();
+          result.status = 'write attempted';
+          await publish(row);
+          uploaded.push({ row, result });
+        } catch (error) {
+          failures.push(error);
+          break;
         }
-        assert.equal(result.status, 'published and verified', 'npm did not confirm ' + row.name);
       }
+      // Confirm what did upload even after a failure, so the inventory is true
+      // and a resume finds those packages complete.
+      for (const outcome of await Promise.allSettled(uploaded.map(confirm))) {
+        if (outcome.status === 'rejected') failures.push(outcome.reason);
+      }
+      if (failures.length === 1) throw failures[0];
+      if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join('\n'));
     }
   } finally {
     report(inventory);

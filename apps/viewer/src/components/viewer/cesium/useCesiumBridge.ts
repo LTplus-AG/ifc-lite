@@ -310,6 +310,11 @@ export function useCesiumBridge({
     setCesiumTerrainClipY,
     globePlacement,
     setGlobePlacementStatus,
+    // Caller-owned refs: stable, so they never cause a rebuild.
+    viewerRef,
+    viewerLifetimeRef,
+    bridgeRef,
+    cameraBridgeRef,
   ]);
 
   return { bridgeVersion };

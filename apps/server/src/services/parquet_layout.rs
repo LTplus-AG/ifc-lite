@@ -20,19 +20,21 @@
 /// Serving a smaller payload is not worth silently drawing the wrong building.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 pub enum ParquetLayout {
-    /// `-parquet-v8`: one block of vertices per mesh row, no rotation columns.
-    /// Byte-identical to what the route emitted before issue #3888.
+    /// `-parquet-v12`: one block of vertices per mesh row, no rotation columns.
+    /// `v10` = `v8`'s schema with the meshes corrected by #14116, #14195, #14198 and the geometry
+    /// fixes released with them; `v12` = the same schema with the next round of geometry fixes.
     #[default]
     #[serde(rename = "flat")]
     Flat,
-    /// `-parquet-v9`: occurrences of one shape share a block of vertices,
+    /// `-parquet-v13`: occurrences of one shape share a block of vertices,
     /// placed by `world = origin + R * p` via the `rot0..rot8` columns. `v7` =
     /// `v6`'s schema plus a second, content-hash sharing stage
     /// (`ShapePlan::shared_shapes`, issue #5130): `v6` only ran the
     /// rotation-aware collator, so a model whose repeats are bit-identical but
     /// not `IfcMappedItem`/`IfcRepresentationMap` occurrences (the common case
     /// on models with no instancing metadata at all) shared nothing and paid
-    /// for nine all-identity `rot*` columns on every row for nothing.
+    /// for nine all-identity `rot*` columns on every row for nothing. `v11` = `v9`'s schema with the
+    /// same corrected meshes as flat `v10`, `v13` with those of `v12`.
     #[serde(rename = "shared-shapes")]
     SharedShapes,
 }
@@ -43,7 +45,7 @@ impl ParquetLayout {
     /// Follows the LAYOUT, not the plan: the streaming route shares nothing
     /// unless the client also sent [`StreamShapes::CrossBatch`], yet still
     /// emits the columns as identity when the client asked for this layout,
-    /// so that everything stored under the v7 key is a v7 payload.
+    /// so that everything stored under this key has this schema.
     pub(crate) fn has_rotation(self) -> bool {
         self == Self::SharedShapes
     }
@@ -51,8 +53,8 @@ impl ParquetLayout {
     /// The cache-key suffix naming this layout.
     pub(crate) fn cache_suffix(self) -> &'static str {
         match self {
-            Self::Flat => "parquet-v8",
-            Self::SharedShapes => "parquet-v9",
+            Self::Flat => "parquet-v12",
+            Self::SharedShapes => "parquet-v13",
         }
     }
 }
@@ -70,8 +72,8 @@ impl ParquetLayout {
 /// batch it sends that way states its `vertex_base` / `index_base` in the
 /// event, which is how the client knows the server honoured the request.
 ///
-/// Not part of the cache identity: a cross-batch stream fills the SAME v7
-/// entry a batch-local one does, because both are valid whole-model v7 blobs
+/// Not part of the cache identity: a cross-batch stream fills the SAME
+/// entry a batch-local one does, because both are valid whole-model blobs
 /// (whole-stream offsets, one row group per batch). What differs is how a
 /// cached replay may split one back into batches; see `split_into_batches`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]

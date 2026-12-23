@@ -36,6 +36,7 @@ export function useCompareImpact() {
       listDefinitions, activeListId, bcfProject, mutationVersion, geometryContentVersion, modelPlacement }, PANEL_IMPACT_ROWS);
     return impact ? { impact, navigation: captureImpactNavigation(useViewerStore.getState(), impact) } : null;
   },
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- captureImpactNavigation pins validationSource from getState, and row names come from the edited mutationViews
   [compareResult, models, clashResult, clashRawResult, validationSource, idsValidationReport, listResult, listDefinitions, activeListId, bcfProject,
     mutationViews, mutationVersion, geometryContentVersion, modelPlacement]);
 }

@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { detachKey, type DetachedSet } from './detached-sets.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
@@ -25,6 +26,7 @@ function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlayS
     positional: [...(rows.positionalAttrs ?? [])], retype: rows.typeMutation,
     createdSets: { property: [...(rows.newPsets?.values() ?? [])], quantity: [...(rows.newQsets?.values() ?? [])] },
     deletedSets: { property: rows.deletedPsetKeys.map(setName), quantity: rows.deletedQsetKeys.map(setName) },
+    ...(rows.detachedSets && { detachedSets: [...rows.detachedSets.values()] }),
     journal: rows.historyEntries,
   };
 }
@@ -40,6 +42,8 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
       property: [...state.newPsets].flatMap(([id, rows]) => [...rows.values()].map((row): [number, typeof row] => [id, row])),
       quantity: [...state.newQsets].flatMap(([id, rows]) => [...rows.values()].map((row): [number, typeof row] => [id, row])),
     },
+    ...(state.detachedSets.size && { detachedSets: [...state.detachedSets].flatMap(([id, rows]) =>
+      [...rows.values()].map((row): [number, DetachedSet] => [id, row])) }),
     deletedSets: {
       property: [...state.deletedPsets].map(key => [entityId(key), setName(key)]),
       quantity: [...state.deletedQsets].map(key => [entityId(key), setName(key)]),
@@ -81,6 +85,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const [id, row] of dto.state.createdSets.quantity) bucket(state.newQsets, id, row.name, row);
   for (const [id, name] of dto.state.deletedSets.property) { const key = id + ':' + name; if (state.deletedPsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedPsets.add(key); }
   for (const [id, name] of dto.state.deletedSets.quantity) { const key = id + ':' + name; if (state.deletedQsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedQsets.add(key); }
+  for (const [id, row] of dto.state.detachedSets ?? []) bucket(state.detachedSets, id, detachKey(row), row);
   for (const row of dto.state.createdEntities) {
     unique(state.newEntities, row.expressId, row);
     state.nextAllocatedId = Math.max(state.nextAllocatedId, row.expressId);
@@ -97,6 +102,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
       newPsets: rows.createdSets.property.length ? new Map(rows.createdSets.property.map(row => [row.name, row])) : null,
       newQsets: rows.createdSets.quantity.length ? new Map(rows.createdSets.quantity.map(row => [row.name, row])) : null,
       deletedPsetKeys: rows.deletedSets.property.map(name => id + ':' + name), deletedQsetKeys: rows.deletedSets.quantity.map(name => id + ':' + name),
+      ...(rows.detachedSets && { detachedSets: new Map(rows.detachedSets.map(row => [detachKey(row), row])) }),
       historyEntries: rows.journal,
     });
     state.nextAllocatedId = Math.max(state.nextAllocatedId, id);

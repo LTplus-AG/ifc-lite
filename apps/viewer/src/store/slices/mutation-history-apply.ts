@@ -68,7 +68,7 @@ export function clearViewAndTypeOverrides(get: Get, modelId: string): void {
  */
 function reportUnreplayable(
   direction: 'undo' | 'redo',
-  type: 'CREATE_PROPERTY_SET' | 'DELETE_PROPERTY_SET' | 'DELETE_QUANTITY' | 'DELETE_QUANTITY_SET',
+  type: 'DETACH_PROPERTY_SET' | 'DETACH_QUANTITY_SET' | 'CREATE_PROPERTY_SET' | 'DELETE_PROPERTY_SET' | 'DELETE_QUANTITY' | 'DELETE_QUANTITY_SET',
   entityId: number,
 ): void {
   console.warn(`${direction}: ${type} on #${entityId} carries no set snapshot; the view was left unchanged`);
@@ -188,14 +188,8 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     // Re-insert the mesh removeEntity stashed when it pruned geometryResult (#4925).
     restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
     // Also un-hide — covers the (no-mesh) fallback path in removeEntity.
-    const cross = get() as unknown as {
-      toGlobalId?: (modelId: string, expressId: number) => number;
-      showEntity?: (id: number) => void;
-    };
-    if (cross.toGlobalId && cross.showEntity) {
-      const globalId = cross.toGlobalId(modelId, mutation.entityId);
-      cross.showEntity(globalId);
-    }
+    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
+    if (cross.toGlobalId && cross.showEntity) cross.showEntity(cross.toGlobalId(modelId, mutation.entityId));
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {
     // `oldValue` is the class right before this retype: restore it when an
     // earlier retype is still on the stack, otherwise drop the intent to
@@ -297,14 +291,8 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
     // Re-hide the mesh — symmetric with the menu's delete handler
     // and with the undo path above.
-    const cross = get() as unknown as {
-      toGlobalId?: (modelId: string, expressId: number) => number;
-      hideEntity?: (id: number) => void;
-    };
-    if (cross.toGlobalId && cross.hideEntity) {
-      const globalId = cross.toGlobalId(modelId, mutation.entityId);
-      cross.hideEntity(globalId);
-    }
+    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
+    if (cross.toGlobalId && cross.hideEntity) cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {
     const newType = mutation.entityType ?? (typeof mutation.newValue === 'string' ? mutation.newValue : undefined);
     if (newType) {

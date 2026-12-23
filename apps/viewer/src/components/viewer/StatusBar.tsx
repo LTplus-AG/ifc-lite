@@ -23,22 +23,23 @@ import { AgentBridgeStatusSlot } from '@/components/agent-bridge/AgentBridgeStat
 import { ActivityTrayButton } from './activity/ActivityTray';
 import { FpsMemoryStats, TriangleCount } from './PerformanceStats';
 import { sharedEffectivePhysicalEntityIds } from '@/lib/physical-objects';
-import { collectMeshedIds, countShapedObjects, createShapePredicate } from '@/lib/object-count';
+import { collectMeshedIds, countShapedObjects, sharedMeshedIds, createShapePredicate } from '@/lib/object-count';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { ownedAggregationRelationships } from '@/utils/entity-ownership';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import type { EntityRef } from '@/store/types';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import { effectiveContextType } from './EntityContextMenu.effective-selection';
-import { effectiveStoreyMemberIds } from './EntityContextMenu.effective-storey';
+import { storeyContents } from '@/store/basketVisibleSet.refs';
 
 /** One loaded model's store paired with the geometry produced from it. */
 interface CountedModel {
   modelId: string;
   store: IfcDataStore;
-  meshedIds: Set<number>;
+  meshedIds: ReadonlySet<number>;
   geometryReady: boolean;
 }
 
@@ -74,6 +75,8 @@ export function StatusBar() {
   // its walk ran inside the drain and finalize that end the load. A model that
   // had settled before keeps its count while another model loads.
   const loadHold = useLoadWindowHold();
+  // A streamed model keeps no entity lists or meshes to count, so it never settles into a number.
+  const streaming = hasUnboundedStreamingModel(models);
   const { countedModels, heldModels } = useMemo<{ countedModels: CountedModel[]; heldModels: number }>(() => {
     const { models, ifcDataStore, geometryResult } = countSource;
     if (models.size > 0) {
@@ -83,7 +86,7 @@ export function StatusBar() {
       for (const model of models.values()) {
         // Held first: a model that is loading has no store yet, and must still show the dash, not a 0.
         if (loadHold.isHeld(model.id)) { held++; continue; }
-        if (!model.ifcDataStore) continue;
+        if (!model.ifcDataStore || model.isUnboundedStreaming) continue;
         const toLocalId = (id: number): number => {
           const ref = resolveInModel(model.id, id);
           return ref?.expressId ?? id;
@@ -91,7 +94,9 @@ export function StatusBar() {
         out.push({
           modelId: model.id,
           store: model.ifcDataStore,
-          meshedIds: collectMeshedIds(model.geometryResult, toLocalId),
+          // Without an id offset the drawn ids are the model's own: share the hierarchy's scan of them.
+          meshedIds: model.geometryResult && model.idOffset === 0
+            ? sharedMeshedIds(model.geometryResult) : collectMeshedIds(model.geometryResult, toLocalId),
           geometryReady: model.geometryResult != null,
         });
       }
@@ -102,7 +107,7 @@ export function StatusBar() {
     return { countedModels: [{
       modelId: 'legacy',
       store: ifcDataStore,
-      meshedIds: collectMeshedIds(geometryResult),
+      meshedIds: geometryResult ? sharedMeshedIds(geometryResult) : new Set<number>(),
       geometryReady: geometryResult != null,
     }], heldModels: 0 };
   }, [countSource, loadHold]);
@@ -139,7 +144,7 @@ export function StatusBar() {
       });
     }
     return total;
-  }, [countedModels, physicalIdsByModel]);
+  }, [countedModels, models.size, mutationViews, physicalIdsByModel]);
 
   // `selectedStoreys` can contain legacy/local ids from HierarchyPanel or
   // renderer/global ids from other store clients. Resolve global ids through
@@ -196,7 +201,7 @@ export function StatusBar() {
       if (!owner) continue;
       const view = models.size > 0 ? mutationViews.get(modelId) ?? null
         : getLegacyMutationView(mutationViews) ?? null;
-      const storeyElements = effectiveStoreyMemberIds(owner.store, view, storeyId);
+      const storeyElements = storeyContents(owner.store, view, storeyId);
       let hasShape = predicates.get(modelId);
       if (!hasShape) {
         hasShape = createShapePredicate({
@@ -215,7 +220,8 @@ export function StatusBar() {
     // the model — fall back to the whole-model total. A storey that resolves
     // and genuinely holds no objects reports 0, which is the answer.
     return selectedRefs.size > 0 ? count : totalObjects;
-  }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, mutationVersion, physicalIdsByModel, totalObjects]);
+    // An edit in place reaches this through `physicalIdsByModel`, which is rebuilt on every mutation version.
+  }, [selectedStoreys, activeStorey, selectedEntities, countedModels, models, mutationViews, physicalIdsByModel, totalObjects]);
 
   return (
     <footer className="h-7 px-3 border-t border-divider bg-panel flex items-center justify-between text-xs text-muted-foreground">
@@ -284,8 +290,9 @@ export function StatusBar() {
               minimum width wide enough for the dash and a typical count, so the
               dash-to-number swap does not shift the bar; a long count (for example
               "1 / 1,000,000") still widens it. */}
-          <span className="inline-block min-w-24 tabular-nums" data-testid="status-element-count" aria-busy={countPending || undefined}>
-            {countPending ? '—' : formatNumber(visibleElements)}
+          <span className="inline-block min-w-24 tabular-nums" data-testid="status-element-count" aria-busy={countPending || undefined}
+            title={streaming ? t('properties.modelMetadata.trianglesStreaming') : undefined}>
+            {countPending || streaming ? '—' : formatNumber(visibleElements)}
             {selectedStoreys.size > 0 && totalObjects !== visibleElements && (
               <span className="opacity-60"> / {formatNumber(totalObjects)}</span>
             )}

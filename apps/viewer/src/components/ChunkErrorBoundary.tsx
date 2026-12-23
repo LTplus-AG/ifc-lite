@@ -25,6 +25,7 @@ import { offerErrorReport } from '@/lib/error-reports/context';
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { PlainButton } from '@/components/ui/plain-button';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { posthog } from '@/lib/analytics';
@@ -38,15 +39,12 @@ import { isChunkLoadError } from '@/lib/chunk-load-error';
  *
  * `panel` (default) sits inside the viewer chrome and uses its theme tokens.
  * `night` is for the `/mcp` routes, which render OUTSIDE `ViewerLayout` on their
- * own near-black stage (`NIGHT` = #0a0a0c in McpLanding) while the document root
+ * own near-black stage (`--stage-night` in `mcp/stage.css`) while the document root
  * may still be on the light theme. There, `text-muted-foreground`
  * resolves to a dark grey and the message is effectively invisible, so those
  * routes borrow the MCP palette instead.
  */
 type ChunkErrorTone = 'panel' | 'night';
-
-/** McpLanding's `PAPER` / `PAPER_DIM`, kept in sync by eye: this is one message. */
-const NIGHT_TONE = { fg: '#ede4d3', dim: '#9c9486' } as const;
 
 const CHUNK_LABEL_KEYS = {
   'BCF panel': 'bcf.panel.title',
@@ -71,6 +69,7 @@ const CHUNK_LABEL_KEYS = {
   'Charts panel': 'viewerShell.chunkLabel.chartsPanel',
   'Solar analysis': 'solarAnalysis.title',
   'Environment panel': 'viewportLighting.sunSkyPanel.header.title',
+  'Site panel': 'ribbon.view.siteGroup',
   'Assistant panel': 'assistant.title',
   'Point cloud panel': 'pointCloudPanel.title',
   'Load report panel': 'loadReportPanel.title',
@@ -234,39 +233,37 @@ function ChunkErrorFallback({
       // The fallback swaps in asynchronously, so without this a screen reader
       // user gets no notification that the view they asked for is not coming.
       role="alert"
-      className="flex h-full min-h-[160px] w-full flex-col items-center justify-center gap-2 px-4 text-center"
-      style={night ? { background: '#0a0a0c' } : undefined}
+      // The Stage root scopes the `--stage-*` values the night tone reads.
+      className={`flex h-full min-h-40 w-full flex-col items-center justify-center gap-2 px-4 text-center${night ? ' mcp-stage bg-stage-night' : ''}`}
     >
       <span
         // Weight and a rule in both tones; the night tone draws them in its own ink.
-        className={`border-b-2 pb-1 font-mono text-xs font-medium${night ? '' : ' border-foreground text-foreground'}`}
-        style={night ? { color: NIGHT_TONE.fg, borderColor: NIGHT_TONE.fg } : undefined}
+        className={`border-b-2 pb-1 font-mono text-xs font-medium ${night ? 'border-stage-paper text-stage-paper' : 'border-foreground text-foreground'}`}
       >
         {chunk ? t('viewerShell.chunkError.loadFailed', { label: translatedLabel }) : t('viewerShell.chunkError.crashed', { label: translatedLabel })}
       </span>
       <span
-        className={night ? 'max-w-[280px] text-2xs' : 'max-w-[280px] text-2xs text-muted-foreground'}
-        style={night ? { color: NIGHT_TONE.dim } : undefined}
+        className={night ? 'max-w-70 text-2xs' : 'max-w-70 text-2xs text-muted-foreground'}
+        style={night ? { color: 'var(--stage-paper-dim)' } : undefined}
       >
         {chunk
           ? t('viewerShell.chunkError.loadFailedDetail')
           : t('viewerShell.chunkError.crashedDetail')}
       </span>
-      <button
-        type="button"
+      <PlainButton
         // A stale chunk keeps the open models across the reload; a crash does
         // not, so reopening cannot replay whatever crashed.
         onClick={() => (chunk ? reloadKeepingOpenModels('user') : window.location.reload())}
         className={
           night
-            ? 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-opacity hover:opacity-80'
+            ? 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs text-stage-paper transition-opacity hover:opacity-80'
             : 'mt-1 inline-flex items-center gap-1.5 border border-input px-2.5 py-1 font-mono text-2xs transition-colors hover:bg-accent'
         }
-        style={night ? { borderColor: NIGHT_TONE.dim, color: NIGHT_TONE.fg } : undefined}
+        style={night ? { borderColor: 'var(--stage-paper-dim)' } : undefined}
       >
         <RefreshCw className="h-3 w-3" aria-hidden />
         {t('viewerShell.chunkError.reload')}
-      </button>
+      </PlainButton>
     </div>
   );
 }

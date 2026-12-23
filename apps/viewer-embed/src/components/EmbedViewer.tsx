@@ -164,6 +164,7 @@ export function EmbedViewer() {
     // (EmbedViewer.cameraIntent.test.ts pins that case). A real unmount needs
     // no reset: the embed mounts once and the state dies with the page.
     return () => unmountBridgeLifecycle(bridgeInitialized, destroyBridge);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `setOverlays` is rebuilt every render but only calls stable state setters; listing it would tear the bridge down and restart it on every render
   }, [loadFile, addModel, urlParams.allowOrigins, urlParams.parentOrigin]);
 
   // Auto-load model from URL param

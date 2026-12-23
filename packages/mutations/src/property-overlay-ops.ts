@@ -2,22 +2,20 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Property-set read and write overlay operations for `MutablePropertyView`.
- */
-
+/** Property-set reads and writes for MutablePropertyView. */
+import { attached, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
-import {
-  generateMutationId, propertyKey,
-  type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
-} from './types.js';
+import { historyRows, type PropertyRow } from './set-history-rows.js';
+import { generateMutationId, propertyKey, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
 
 export type OverlayPropertySet = PropertySet & { renamedFrom?: string };
 
 export interface PropertyOverlayContext {
+  detachedSets: DetachedSets;
+  originalPropertySets(id: number): PropertySet[];
   modelId: string;
   propertyMutations: Map<string, PropertyMutation>;
   propertyTargets: Map<string, readonly [string, string]>;
@@ -58,7 +56,7 @@ export function readPropertiesForEntity(
   const result: OverlayPropertySet[] = [];
   const seenPsets = new Set<string>();
   const basePsets = baseProvider
-    ? baseProvider(ctx.resolveBaseEntityId(entityId))
+    ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.originalPropertySets(entityId))
     : ctx.getBasePropertiesForEntity(entityId);
 
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
@@ -297,15 +295,16 @@ export function removePropertyOverlay(
   return mutation;
 }
 
-/** Create a new property set in the overlay and stamp before/after snapshots for undo. */
+/** Create a new property set in the overlay and stamp before/after snapshots for undo. `besidePredefined` lets
+ * a name pass that a predefined set also has: only for a copy, which puts the set's own rows back right after. */
 export function createPropertySetOverlay(
   ctx: PropertyOverlayContext,
   entityId: number,
   psetName: string,
-  properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
-  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> },
+  properties: PropertyRow[],
+  rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> }, besidePredefined = false,
 ): Mutation {
-  ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  if (!besidePredefined) ctx.refusePredefinedSet(entityId, psetName, 'replace');
   const preserved = properties.map(prop => {
     guardRenameKey(ctx, entityId, psetName, prop.name, 'create property set', psetName);
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, prop.name);
@@ -352,7 +351,7 @@ export function createPropertySetOverlay(
     modelId: ctx.modelId,
     entityId,
     psetName,
-    newValue: properties as unknown as PropertyValue,
+    newValue: historyRows(properties),
   };
   ctx.stampSetOverlay(mutation, before);
   ctx.pushHistory(mutation);

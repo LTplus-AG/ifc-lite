@@ -142,6 +142,7 @@ export const pack14En = {
   'roomLayout.refused.shape': "A room here isn't an outline extruded straight up, so its shape can't be edited: use Update rooms or redraw it",
   'roomLayout.refused.storey': "A room here isn't on a storey, so its shape can't be edited",
   'roomLayout.refused.merge': "One of the merged rooms couldn't be removed",
+  'roomLayout.refused.corners': 'The room outline would have too many corners',
   'roomLayout.more.label': 'More',
   'roomLayout.more.title': 'Footprint, Auto on every storey, corner weld and leak diagnostics',
   'roomLayout.footprint.label': 'Footprint',

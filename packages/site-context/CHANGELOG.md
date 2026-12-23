@@ -1,5 +1,95 @@
 # @ifc-lite/site-context
 
+## 0.4.0
+
+### Minor Changes
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Add bounded 3DBAG building-area queries with page-local transforms, stable BAG identities, source attribution, and explicit partial coverage. The single-building lookup remains available. Decoder notes on geometry that is in the model become one issue per kind.
+  
+  Expose the 3DBAG-specific display parser through the lazy WASM extras bundle.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Add official Berlin LoD2 buildings and DGM1 terrain adapters with bounded area loading, native DHHN2016 heights, and explicit source coverage.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Add `readBerlinStreetscape`, a bounded reader of the city's roads, water, bridge traces and street trees.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Match a projected project envelope to a unique context building for reversible subject exclusion.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Admit whole 3DBAG parent groups that fit the remaining snapshot budget.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Add two Dutch readers for data of the Kadaster: `readBgtContext` for streets, water, bridges and trees, and `readDutchBagFootprints` for the outlines of standing buildings.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Add `loadEnglandContext`, which reads the measured 1 m terrain of the Environment Agency in bounded ranges, in British National Grid and Ordnance Datum Newlyn. The worldwide context catalogue lists this terrain.
+
+- [#14497](https://github.com/LTplus-AG/ifc-lite/pull/14497) [`f3dfb98`](https://github.com/LTplus-AG/ifc-lite/commit/f3dfb98411b1ec59ab88d03e9c3115e0fd46f10f) Thanks [@louistrue](https://github.com/louistrue)! - Compute cut and fill volumes for grading pads on a terrain mesh through the context WASM runtime, site-context API and CLI. Optionally return a graded mesh and export a LandXML 1.2 surface. The volumes cover the pads; the slopes around them are reported separately. When the context core refuses a request, the promise now rejects with an `Error` that carries the reason instead of a plain string.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Add a bounded Helsinki elevation loader with catalogue discovery, N2000 height provenance and explicit partial coverage.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Add `loadHelsinkiVectors`, a bounded reader of Helsinki's building outlines and street areas.
+
+- [#14515](https://github.com/LTplus-AG/ifc-lite/pull/14515) [`09ab1d1`](https://github.com/LTplus-AG/ifc-lite/commit/09ab1d13d9ce1530cdd62d1692fd1c4ea8d7b9ab) Thanks [@louistrue](https://github.com/louistrue)! - `matchContextSubject` accepts any project outline instead of only a rectangle, and matches a context building together with its parts. Each match lists the features of the building in `indices`.
+  
+  The parcel at a footprint is now looked up at the exact centre of the footprint, also when it has many corners. Before, rounding could move that point by several metres.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Add bounded mainland France site-context loading from IGN BD TOPO and RGE ALTI, preserving Lambert-93 and IGN69, courtyard openings, source attribution, and partial coverage.
+  
+  Improve dense-area coverage and cold loading with compact concurrent IGN queries and reusable viewport tiles. Add visual streetscape inputs from IGN roads and water surfaces, plus inventoried municipal tree locations for sites in and right beside Paris.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Add `readOsmStreetscape`, a bounded reader of OpenFreeMap streets, water, bridges and vegetation for what municipal and national sources leave out.
+  
+  Add `streetscapeCredits`, which names the services a street-plan query contacts with the links their licences ask for, and `nearCountry`, a coarse outline check that keeps sites in neighbouring countries away from Dutch and French national services.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - Add `readViennaTrees`, a bounded reader of Vienna's municipal tree inventory.
+
+### Patch Changes
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - The Berlin building layer no longer says it is complete when the CityGML decoder read no building in a page and marked that page as incomplete. The page is named in the coverage reasons and in the issues.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - The metadata limit of the Berlin building layer grows with the number of buildings, by the same rule as the snapshot validation, because more of their attributes are kept. The message for a page above the limit says that its metadata is too large.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Bound individual 3DBAG pages and spread dense area queries across deterministic quadrants. Keep admitted building geometry with explicit coverage gaps when later requests fail or exhaust the query budget.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - City model import keeps more of a valid source file and says what it leaves out:
+  
+  - `parseCityGmlBytes` no longer refuses a CityGML file because it has more than 1,000 unsupported objects, such as trees, or more than 1,000 other problems. Unsupported objects are now one `unsupported_city_object` diagnostic per type, with their number. Unsupported objects in `gml:featureMember` and `gml:featureMembers` are reported too; `complete` used to stay `true`. A member that links to a building of the same file is no longer reported as unresolved. At most 1,000 problems are listed, and a last `diagnostics_not_listed` diagnostic gives the number of any others as `count`.
+  - `parseCityGmlBytes` keeps every value of a repeated property. The attribute still holds the last value; the earlier ones are in a new `earlierValues` list. It also keeps `genericAttributeSet`, with its members in `attributes` and no `value`, and the unit (`uom`) of a `measureAttribute`. A generic attribute without a name or a value is reported as `attribute_refused`, with the members of a set without a name, and `complete` is then `false`.
+  - `parseCityJsonBytes` reports a geometry without a `lod` that it leaves out, beside one that has a `lod`, as `missing_lod`, and `complete` is then `false`. It used to skip the geometry without a message. There is one diagnostic per object, with the number of geometries. A `GeometryInstance` is always reported as `unsupported_geometry`. `parseThreeDBagCityJsonBytes` follows the same rules.
+  - `contextSnapshotFromCityModel` passes the `count` of a diagnostic on to the layer issue.
+  - `encodeContextSnapshotGlb` allows more metadata for a snapshot with more features: what the snapshot validation allows, and 16,000,000 on top for names, IDs and issues. A large city that was valid could fail at a fixed limit of 16,000,000. `freezeContextSnapshot` no longer has that fixed limit either; its limits of 16 MiB of JSON, 100,000 objects and lists in it, and a manifest of 1 MiB are unchanged. The error for a limit on metadata or geometry says which of them is too large.
+
+- [#14515](https://github.com/LTplus-AG/ifc-lite/pull/14515) [`09ab1d1`](https://github.com/LTplus-AG/ifc-lite/commit/09ab1d13d9ce1530cdd62d1692fd1c4ea8d7b9ab) Thanks [@louistrue](https://github.com/louistrue)! - The site context controls now show which regions have detailed terrain and buildings and which height reference they need, before you place a model. Swiss layers can be shown and hidden one by one, like the worldwide ones, and each layer shows its status, notes and credits.
+  
+  A large file that is only streamed, or a model that is still loading, is no longer described as not georeferenced.
+  
+  When map footprints have no usable heights, the panel says how many were left out and offers "estimated 3D" or "flat 2D" instead of failing the load. If a city's own source had failed first, that is shown too.
+
+- [#14501](https://github.com/LTplus-AG/ifc-lite/pull/14501) [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72) Thanks [@louistrue](https://github.com/louistrue)! - The Berlin building layer says how many remarks are not listed, including those that the CityGML decoder itself left out.
+
+- [#14487](https://github.com/LTplus-AG/ifc-lite/pull/14487) [`11a5b11`](https://github.com/LTplus-AG/ifc-lite/commit/11a5b11fa0e9945f934d3589ab30c53c82ce21f9) Thanks [@louistrue](https://github.com/louistrue)! - Register the bounded Dutch, French, Berlin, Helsinki, Vienna and England datasets in the worldwide context catalogue.
+- Updated dependencies [[`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c), [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20), [`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c), [`f3dfb98`](https://github.com/LTplus-AG/ifc-lite/commit/f3dfb98411b1ec59ab88d03e9c3115e0fd46f10f)]:
+  - @ifc-lite/tiles3d@0.4.0
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/geo@0.4.0
+  - @ifc-lite/geodata-ch@0.4.1
+
+## 0.3.0
+
+### Minor Changes
+
+- [#14486](https://github.com/LTplus-AG/ifc-lite/pull/14486) [`9c6427d`](https://github.com/LTplus-AG/ifc-lite/commit/9c6427dd344c02a4e045efe956a78f80b7e4ed33) Thanks [@louistrue](https://github.com/louistrue)! - Worldwide building footprints now stand in the right place for models in a national grid that needs a datum grid, such as RD New (EPSG:28992) or the British National Grid (EPSG:27700). Before, they were drawn with an approximate shift: about 170 m off in Amsterdam and 2 m in London. The viewer loads the datum grid, and refuses the layer with a reason when the grid is not available.
+  
+  `contextSnapshotFromFootprintIntermediate`, `createElevationGridSampler` and `readTerrainGround` take an optional CRS engine that can load the grid. Without one they refuse such a target instead of approximating it. `ifc-lite site-context --import-footprints` runs offline and refuses it too; use a UTM zone there.
+
+- [#14364](https://github.com/LTplus-AG/ifc-lite/pull/14364) [`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc) Thanks [@louistrue](https://github.com/louistrue)! - Share the bounded COG transport from `@ifc-lite/geodata-ch` and add schema-2 provider-neutral context snapshots, declarative worldwide provider planning (Swiss, 3DBAG, PLATEAU Japan, Copernicus DEM, footprints), dateline elevation mosaics, rights-gated frozen offline packages, corridor planning, solar shadow analysis, and geodetic control certification in `@ifc-lite/site-context`.
+
+- [#14395](https://github.com/LTplus-AG/ifc-lite/pull/14395) [`63559ab`](https://github.com/LTplus-AG/ifc-lite/commit/63559abdc963bff346ec9a18fcc0542196c9c9f7) Thanks [@louistrue](https://github.com/louistrue)! - Add browser-direct worldwide terrain (`prepareTerrainTileSnapshot`, `readTerrainGround`, Planetary Computer Copernicus GLO-30 catalog fallback) and public Overture GeoParquet footprint (`readOvertureFootprints`) providers with bounded transfers, strict URL/redirect guards, and Esri World Imagery default-off attribution gating in the viewer.
+
+### Patch Changes
+
+- Updated dependencies [[`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc), [`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc), [`d122ee2`](https://github.com/LTplus-AG/ifc-lite/commit/d122ee2e960a87d9b0f2d5dd0e0af1444e64be3a)]:
+  - @ifc-lite/tiles3d@0.3.0
+  - @ifc-lite/geodata-ch@0.4.0
+  - @ifc-lite/geo@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -7,7 +7,8 @@
  */
 
 import { createLogger, isCompleteStepNumericLiteral } from '@ifc-lite/data';
-import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeIfcString, stepRecordWidthRefusal, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodedStepArray } from './decoded-step-kind.js';
 import { isIndexableExpressId } from './express-id.js';
 import { entityParameters } from './step-entity-parameters.js';
 import { StepTextScan } from './step-lexing.js';
@@ -110,6 +111,7 @@ export class EntityExtractor {
       // canonical, but this legacy eager adapter re-reads the record and must
       // not reintroduce the file's spelling into EntityIndexBuilder.byType.
       const type = match[2].toUpperCase();
+      if (this.isTooWide(ref, entityText, match[0].length)) return null;
       const paramsText = entityParameters(entityText, match[0].length);
       if (paramsText === undefined) return null;
 
@@ -144,12 +146,27 @@ export class EntityExtractor {
     const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
     const match = text.match(ENTITY_RECORD_RE);
     if (!match || !isIndexableExpressId(Number(match[1]))) return undefined;
+    if (this.isTooWide(ref, text, match[0].length)) return undefined;
     const params = entityParameters(text, match[0].length);
     if (params === undefined) return undefined;
     const tokens = splitTopLevelItems(params, index + 1);
     const token = tokens[index];
     if (token === undefined || (!token && index === tokens.length - 1)) return undefined;
     return this.parseAttributeValue(token);
+  }
+
+  /** Whether a record holds too many values to build (#13610). Reported like
+   * every other record this class cannot extract, and refused by the Rust
+   * decoder at the same width, so geometry and properties agree. */
+  private isTooWide(ref: EntityRef, text: string, open: number): boolean {
+    const refusal = stepRecordWidthRefusal(text, open);
+    if (refusal === undefined) return false;
+    log.error('Failed to extract entity', new Error(`#${ref.expressId}: ${refusal}`), {
+      operation: 'extractEntity',
+      entityId: ref.expressId,
+      entityType: ref.type,
+    });
+    return true;
   }
 
   private parseAttributes(paramsText: string): {
@@ -207,8 +224,13 @@ export class EntityExtractor {
     if (typedValueMatch) {
       const typeName = typedValueMatch[1];
       const innerValue = typedValueMatch[2].trim();
-      // Return as array [typeName, parsedValue] to match Rust structure
-      return [typeName, this.parseAttributeValue(innerValue, depth + 1)];
+      // Like Rust, unwrap one argument and keep multiple arguments as a list.
+      // Only top-level commas separate arguments (#14169).
+      const args = innerValue.includes(',') ? splitTopLevelItems(innerValue) : undefined;
+      const parsed = args && args.length > 1
+        ? decodedStepArray(args.map((arg) => this.parseAttributeValue(arg, depth + 1)), false)
+        : this.parseAttributeValue(innerValue, depth + 1);
+      return decodedStepArray([typeName, parsed], true);
     }
 
     // List/Array: (#123) or (#123, #456) or ()
@@ -219,9 +241,10 @@ export class EntityExtractor {
       }
 
       // Parse list items (comma-separated); an empty item is skipped.
-      return splitTopLevelItems(listContent)
+      const items = splitTopLevelItems(listContent)
         .filter((item) => item)
         .map((item) => this.parseAttributeValue(item, depth + 1));
+      return decodedStepArray(items, false);
     }
 
     // Reference: #123

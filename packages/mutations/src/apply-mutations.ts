@@ -11,6 +11,7 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
+import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
 
@@ -47,7 +48,7 @@ export interface MutationApplyTarget {
   createQuantitySet(
     entityId: number,
     qsetName: string,
-    quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+    quantities: QuantityRow[],
   ): unknown;
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue): unknown;
   setEntityType(
@@ -60,7 +61,7 @@ export interface MutationApplyTarget {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+    properties: PropertyRow[],
   ): unknown;
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
@@ -84,7 +85,20 @@ export function applyMutationsBatch(
     quantName: string,
     retainHistory: boolean,
   ) => void,
+  detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
 ): void {
+  // A legacy two-argument delete method silently ignores extra arguments.
+  // Validate the whole batch before dispatching any destructive operations.
+  for (const row of mutations) {
+    if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
+      if (row.setExpressId !== undefined && (!Number.isSafeInteger(row.setExpressId) || row.setExpressId <= 0)) {
+        throw new TypeError('Invalid detached set EXPRESS ID.');
+      }
+      if (!detach || typeof row.psetName !== 'string' || typeof row.setGlobalId !== 'string' || !row.setGlobalId.trim()) {
+        throw new Error('Selective set replay requires a detach handler, set name and GlobalId.');
+      }
+    } else if (row.setGlobalId !== undefined || row.setExpressId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
+  }
   // CREATE_ENTITY records are skipped (callers must restore the
   // payload via restoreNewEntity). Track the ids we've skipped so a
   // matching DELETE_ENTITY in the same batch doesn't tombstone an
@@ -190,6 +204,12 @@ export function applyMutationsBatch(
         }
         break;
 
+      case 'DETACH_PROPERTY_SET':
+      case 'DETACH_QUANTITY_SET':
+        detach!(mutation.entityId, mutation.type === 'DETACH_PROPERTY_SET' ? 'property' : 'quantity',
+          mutation.psetName!, mutation.setGlobalId!, mutation.setExpressId);
+        break;
+
       case 'DELETE_PROPERTY_SET':
         if (mutation.psetName) {
           target.deletePropertySet(mutation.entityId, mutation.psetName);
@@ -251,7 +271,7 @@ export function applyMutationsBatch(
           target.createQuantitySet(
             mutation.entityId,
             mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+            quantityRows(mutation.newValue, mutation.psetName),
           );
         }
         break;
@@ -301,7 +321,7 @@ export function applyMutationsBatch(
           target.createPropertySet(
             mutation.entityId,
             mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+            propertyRows(mutation.newValue, mutation.psetName),
           );
         }
         break;

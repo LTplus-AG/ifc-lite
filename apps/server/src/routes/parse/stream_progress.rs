@@ -23,8 +23,12 @@ use serde::{Deserialize, Serialize};
 /// `v1` is `{ total_jobs, after_batch }`. Bump on any change to what those
 /// numbers mean; an entry that fails to deserialize is treated as absent, so
 /// a bump degrades to the mesh-unit fallback rather than to garbage.
+/// `v2` with the geometry fixes behind `-parquet-v10` / `-parquet-v11` (#14116,
+/// #14195, #14198, ...): `POST /parse/parquet` writes geometry but no
+/// checkpoints, so `v1` ones could otherwise replay beside new meshes.
+/// `v3` with `-parquet-v12` / `-parquet-v13`, for the same reason.
 pub(super) fn stream_progress_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-progress-v1")
+    format!("{cache_key}-parquet-progress-v3")
 }
 
 /// What a live parse reported, in job units.

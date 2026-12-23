@@ -9,6 +9,7 @@
  * never leaves partial meshes, transfers, or byte counts in a retryable session.
  */
 
+import { freeWasmInstanceQuietly } from './wasm-instance-free.js';
 import { attachCanonicalMeshMetadata } from './canonical-mesh-metadata.js';
 import type { EntityGeometryFingerprint } from './geometry-fingerprints.js';
 import { readSpecularMaterial } from './mesh-specular.js';
@@ -172,6 +173,7 @@ export function stageMeshCollection(
   for (let i = 0; i < collection.length; i++) {
     const mesh = collection.takeMesh(i);
     if (!mesh) continue;
+    let read = false;
     try {
       const fingerprint = fingerprints.get(mesh.expressId);
       const { meshData, meshBytes: addedBytes } = readWasmMeshData(mesh, {
@@ -182,8 +184,10 @@ export function stageMeshCollection(
       flatMeshedIds.add(meshData.expressId);
       meshes.push(meshData);
       meshBytes += addedBytes;
+      read = true;
     } finally {
-      mesh.free();
+      if (read) mesh.free();
+      else freeWasmInstanceQuietly(mesh);
     }
   }
 

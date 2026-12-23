@@ -38,6 +38,7 @@ import { importFootprints } from './site-context-footprints-import.js';
 import { planCorridorCommand } from './site-context-corridor.js';
 import {
   runCertifyControlsCommand,
+  runEarthworksCommand,
   runSolarShadowCommand,
 } from './site-context-analysis.js';
 import { SITE_CONTEXT_HELP } from './site-context-help.js';
@@ -50,7 +51,7 @@ import { modelFootprint, type ModelFootprint } from './site-context-footprint.js
 import { SiteContextModelError, siteCentreFromModel, type ModelCentre } from './site-context-model.js';
 
 const DEFAULT_RADIUS = 150;
-const VALUE_FLAGS = new Set(['--radius', '--layers', '--resolution', '--out', '--centre', '--egrid', '--cache-dir', '--rate', '--subject-egid', '--tile-requests', '--format', '--inspect', '--import-city-model', '--import-footprints', '--massing', '--plan-corridor', '--solar-shadow', '--certify-controls', '--target-crs', '--freeze', '--verify-frozen', '--camera-trace', '--tileset-origin', '--materialize-elevation', '--elevation-service']);
+const VALUE_FLAGS = new Set(['--radius', '--layers', '--resolution', '--out', '--centre', '--egrid', '--cache-dir', '--rate', '--subject-egid', '--tile-requests', '--format', '--inspect', '--import-city-model', '--import-footprints', '--massing', '--plan-corridor', '--earthworks', '--out-landxml', '--solar-shadow', '--certify-controls', '--target-crs', '--freeze', '--verify-frozen', '--camera-trace', '--tileset-origin', '--materialize-elevation', '--elevation-service']);
 const BOOL_FLAGS = new Set(['--json', '--offline']);
 
 export class SiteContextUsageError extends Error {}
@@ -188,6 +189,13 @@ async function run(args: string[], deps: SiteContextDeps): Promise<void> {
     await planCorridorCommand(corridor, p.values.get('--out')!, p.booleans.has('--json'));
     return;
   }
+  const earthworks = p.values.get('--earthworks');
+  if (earthworks !== undefined) {
+    assertExclusiveFlags(p, ['--earthworks', '--out', '--out-landxml'], '--earthworks requires --out report.json; only --out-landxml and --json may accompany it', ['--out']);
+    await runEarthworksCommand(earthworks, p.values.get('--out')!, p.values.get('--out-landxml'), p.booleans.has('--json'));
+    return;
+  }
+  if (p.values.has('--out-landxml')) throw new SiteContextUsageError('--out-landxml requires --earthworks');
   const solarShadow = p.values.get('--solar-shadow');
   if (solarShadow !== undefined) {
     assertExclusiveFlags(p, ['--solar-shadow', '--out'], '--solar-shadow requires --out report.json; only --json may accompany it', ['--out']);

@@ -164,10 +164,44 @@ test('rotating a rectangular subject at an unchanged centre refuses the captured
   assert.equal(dispatched, false);
 });
 
+/** `rectangle()`, 8 × 2 m, with its walls drawn at `degrees` to the model's axes. */
+function turnedRectangle(degrees: number): FederatedModel {
+  const model = rectangle();
+  const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180);
+  const positions = model.geometryResult!.meshes[0].positions;
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], z = positions[i + 2];
+    positions[i] = x * c - z * s;
+    positions[i + 2] = x * s + z * c;
+  }
+  return model;
+}
+
+test('a building along the model axes is looked for by the same four corners as before (#14151)', async () => {
+  seed(rectangle());
+  const anchor = await resolveSiteContextAnchor('m');
+  assert.ok(anchor.ok && anchor.subject?.footprint, 'the anchor carries a footprint');
+  const corners = anchor.subject.footprint[0].map(({ x, y }) => [Math.round(x - 2_600_000), Math.round(y - 1_200_000)].join());
+  assert.deepEqual(new Set(corners), new Set(['-4,-1', '4,-1', '4,1', '-4,1']));
+  assert.equal(corners.length, 4);
+});
+
+test('a building turned against the model axes is looked for by its own outline, not by the box around it (#14151)', async () => {
+  seed(turnedRectangle(30));
+  const anchor = await resolveSiteContextAnchor('m');
+  assert.ok(anchor.ok && anchor.subject?.footprint, 'the anchor carries a footprint');
+  const [ring] = anchor.subject.footprint;
+  const area = Math.abs(ring.reduce((sum, p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    return sum + (p.x - ring[0].x) * (q.y - ring[0].y) - (q.x - ring[0].x) * (p.y - ring[0].y);
+  }, 0)) / 2;
+  assert.ok(Math.abs(area - 16) < 0.05, `the building covers 16 m², its box 45 m²; got ${area}`);
+});
+
 test('changes during the footprint projection await refuse the entire result (#10481)', async () => {
   const model = rectangle(); seed(model);
   const pending = resolveSiteContextAnchor('m');
-  // The centre continuation runs first, then waits for the four footprint projections.
+  // The centre continuation runs first, then waits for the footprint projections.
   queueMicrotask(() => seed({ ...model, spatialReference: { ...model.spatialReference!, confidence: 'assumed' } }));
   assert.deepEqual(await pending, { ok: false, reason: 'stale' });
 });
@@ -192,3 +226,64 @@ for (const change of ['selected', 'reference-mutation'] as const) {
     } finally { configureCrsLoaders(previous); }
   });
 }
+
+// #13091: the shared Swiss adapter reports coverage without throwing through UI.
+test('context anchor outside Swiss coverage returns the existing refusal', async()=>{
+  const model=swissModel('outside',1,'LN02');
+  model.spatialReference=spatialReferenceFromIfc({
+    mapConversion:{...conversion,eastings:1_000_000,northings:1_000_000},
+    projectedCRS:{id:3,name:'EPSG:2056',mapUnitScale:1,verticalDatum:'LN02'},
+    lengthUnitScale:1,coordinateInfo:FRAME,
+  });
+  seed(model);
+  assert.deepEqual(await resolveSiteContextAnchor('outside'),{ok:false,reason:'outside-switzerland'});
+});
+
+test('non-Swiss IFC with a non-LN02 vertical datum resolves to outside-switzerland so worldwide context is reachable', async () => {
+  const previous = configureCrsLoaders({
+    epsgDefinition: async (code) => code === '25832'
+      ? '+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs +type=crs'
+      : null,
+  });
+  try {
+    const karlsruheRef = spatialReferenceFromIfc({
+      mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 456_000, northings: 5_428_000, orthogonalHeight: 115 },
+      projectedCRS: { id: 3, name: 'EPSG:25832', mapUnitScale: 1, verticalDatum: 'EPSG:3855' },
+      lengthUnitScale: 1,
+      coordinateInfo: FRAME,
+    });
+    const karlsruhe = {
+      ...fixtureModel('karlsruhe'),
+      ifcDataStore: undefined,
+      loadedAt: 1,
+      spatialReference: karlsruheRef,
+      geometryResult: { meshes: [], coordinateInfo: FRAME },
+    } as unknown as FederatedModel;
+    seed(karlsruhe);
+    assert.deepEqual(await resolveSiteContextAnchor('karlsruhe'), { ok: false, reason: 'outside-switzerland' });
+
+    const nonIfcOutside = {
+      ...karlsruhe,
+      id: 'karlsruhe-city',
+      spatialReference: { ...karlsruheRef, vertical: undefined, sourceMetadata: { format: 'context-snapshot' } },
+    } as unknown as FederatedModel;
+    seed(nonIfcOutside);
+    assert.deepEqual(await resolveSiteContextAnchor('karlsruhe-city'), { ok: false, reason: 'outside-switzerland' });
+  } finally {
+    configureCrsLoaders(previous);
+  }
+});
+
+test('a model without a placement is only called not georeferenced once it has been read in full', async () => {
+  const { ifcDataStore, ...unread } = fixtureModel('unplaced');
+  const reasonFor = async (model: object) => {
+    seed({ ...unread, ...model } as FederatedModel);
+    const anchor = await resolveSiteContextAnchor('unplaced');
+    return anchor.ok ? 'ok' : anchor.reason;
+  };
+  assert.equal(await reasonFor({ isUnboundedStreaming: true, loadState: 'complete', ifcDataStore }), 'streaming');
+  assert.equal(await reasonFor({ isUnboundedStreaming: true, loadState: 'streaming-geometry' }), 'streaming');
+  for (const loadState of ['pending', 'streaming-geometry', 'hydrating-metadata']) assert.equal(await reasonFor({ loadState }), 'loading');
+  assert.equal(await reasonFor({ loadState: 'complete', ifcDataStore }), 'not-georeferenced');
+  assert.equal(await reasonFor({ loadState: 'complete' }), 'not-georeferenced', 'a finished mesh or point cloud has no data store');
+});

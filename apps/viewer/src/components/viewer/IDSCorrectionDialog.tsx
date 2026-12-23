@@ -40,6 +40,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -59,12 +60,14 @@ import {
   type CorrectionApplyResult,
 } from '@/hooks/ids/idsCorrection';
 import { scaleCorrectionForWrite } from '@/hooks/ids/idsCorrectionScale';
-import type { IDSSpecificationResult } from '@ifc-lite/ids';
+import type { IDSEntityResult, IDSSpecificationResult } from '@ifc-lite/ids';
 import { getCorrectableRequirements } from '@/hooks/ids/idsCorrectableRequirements';
 import type { ChangeConversion } from '@/lib/actions/change-conversion';
 import { idsCorrectionToModelChanges } from '@/lib/actions/ids-changes';
 import { ChangeReviewDialog } from './actions/ChangeReviewDialog';
 export { getCorrectableRequirements, type CorrectableRequirement } from '@/hooks/ids/idsCorrectableRequirements';
+
+const NO_FAILED_ENTITIES: IDSEntityResult[] = [];
 
 interface IDSCorrectionDialogProps {
   open: boolean;
@@ -96,6 +99,7 @@ export function IDSCorrectionDialog({
       specResult,
       mutationView ? (expressId) => mutationView.isDeleted(expressId) : undefined,
     );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- deletions are written into the same mutation view, so only mutationVersion says isDeleted may answer differently
   }, [specResult, modelId, getMutationView, mutationVersion]);
 
   const [requirementId, setRequirementId] = useState<string | null>(correctable[0]?.requirementId ?? null);
@@ -107,11 +111,11 @@ export function IDSCorrectionDialog({
   const [results, setResults] = useState<CorrectionApplyResult[] | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
 
-  const failedEntities = activeRequirement?.failedEntities ?? [];
-  const liveIds = new Set(failedEntities.map((e) => e.expressId));
-  const effectiveSelection = selectedIds
-    ? new Set([...selectedIds].filter((id) => liveIds.has(id)))
-    : liveIds;
+  const failedEntities = activeRequirement?.failedEntities ?? NO_FAILED_ENTITIES;
+  const effectiveSelection = useMemo(() => {
+    const liveIds = new Set(failedEntities.map((e) => e.expressId));
+    return selectedIds ? new Set([...selectedIds].filter((id) => liveIds.has(id))) : liveIds;
+  }, [failedEntities, selectedIds]);
 
   const toggleEntity = useCallback((expressId: number) => {
     setSelectedIds((prev) => {
@@ -241,7 +245,7 @@ export function IDSCorrectionDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="sm:max-w-lg max-h-[80vh] flex flex-col">
+      <DialogContent scrollBody className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Wrench className="h-5 w-5" />
@@ -263,7 +267,7 @@ export function IDSCorrectionDialog({
             </AlertDescription>
           </Alert>
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col gap-4 overflow-hidden">
+          <DialogBody className="space-y-4 p-1">
             {correctable.length > 1 && (
               <div className="space-y-1">
                 <Label className="text-xs text-muted-foreground">{t('idsPanel.correction.requirement')}</Label>
@@ -298,11 +302,11 @@ export function IDSCorrectionDialog({
               />
             </div>
 
-            <div className="space-y-1 flex-1 min-h-0 flex flex-col">
+            <div className="space-y-1">
               <Label className="text-xs text-muted-foreground">
                 {t('idsPanel.correction.failedEntitiesLabel', { selected: effectiveSelection.size, total: failedEntities.length })}
               </Label>
-              <ScrollArea className="border rounded-md flex-1 min-h-0 max-h-48">
+              <ScrollArea className="border rounded-md max-h-48">
                 <div className="divide-y">
                   {failedEntities.map((entity) => {
                     const result = results?.find((r) => r.expressId === entity.expressId);
@@ -353,7 +357,7 @@ export function IDSCorrectionDialog({
                 </AlertDescription>
               </Alert>
             )}
-          </div>
+          </DialogBody>
         )}
 
         <DialogFooter>

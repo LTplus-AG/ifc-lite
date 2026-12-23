@@ -6,7 +6,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
 import {
-    effectiveMetadataRecord, entityTypeMutation, retypedSourceType, viewNewEntity,
+    effectiveMetadataRecord, isEditedRecord, retypedSourceType,
     type MetadataReadView,
 } from './effective-metadata-record.js';
 import { CurrentQuantityRefusal, refIds } from './current-type-relationships.js';
@@ -22,11 +22,7 @@ export function isQuantityOrUnreadable(
     retypes?: ViewTypeMutationMap,
 ): boolean {
     if (view.isDeleted(id)) return false;
-    const edited = entityTypeMutation(view, id, retypes) !== undefined
-        || Boolean(viewNewEntity(view, id))
-        || view.getPositionalMutationsForEntity(id) !== null
-        || view.getAttributeMutationsForEntity(id).length > 0;
-    if (!edited) {
+    if (!isEditedRecord(view, id, retypes)) {
         const type = getEntityRefFromStore(store, id)?.type;
         if (type) return type.toUpperCase() === 'IFCELEMENTQUANTITY';
     }

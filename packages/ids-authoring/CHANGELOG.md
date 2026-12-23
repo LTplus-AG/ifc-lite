@@ -1,5 +1,23 @@
 # @ifc-lite/ids-authoring
 
+## 0.4.4
+
+### Patch Changes
+
+- [#14510](https://github.com/LTplus-AG/ifc-lite/pull/14510) [`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c) Thanks [@louistrue](https://github.com/louistrue)! - Remove double type casts, most of them in favour of the checks that already run. No behaviour change.
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20)]:
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/ids@5.0.2
+
+## 0.4.3
+
+### Patch Changes
+
+- [#14435](https://github.com/LTplus-AG/ifc-lite/pull/14435) [`8118776`](https://github.com/LTplus-AG/ifc-lite/commit/81187764515bca89ab16a60282dc583a6fe0754b) Thanks [@louistrue](https://github.com/louistrue)! - `parseStudioDocument` and `fromPersisted` now refuse malformed node indexes, unknown facet types and invalid undo entries with an error that names the problem. Some of these used to throw a raw `TypeError`, and `fromPersisted` accepted others. `attachSidecar` now logs the error when a sidecar snapshot cannot be matched and the document gets fresh node ids.
+- Updated dependencies [[`52c36b6`](https://github.com/LTplus-AG/ifc-lite/commit/52c36b6ed3864244d463837f57652c86958041d2), [`93ef908`](https://github.com/LTplus-AG/ifc-lite/commit/93ef908ca5484e8f7788f1c33b6e84a0d4475498), [`82000b1`](https://github.com/LTplus-AG/ifc-lite/commit/82000b159d84657af4af53111fc3c773b01803bf), [`4091ebb`](https://github.com/LTplus-AG/ifc-lite/commit/4091ebb49cbb6709fb9a4d082747cff54d974c82)]:
+  - @ifc-lite/data@7.4.0
+  - @ifc-lite/ids@5.0.1
+
 ## 0.4.2
 
 ### Patch Changes

@@ -45,10 +45,26 @@ export function epsg(value: unknown, name: string): void {
 }
 
 /** Shared validation budget bounds DAG expansion as well as individual JSON trees. */
-export interface ValidationBudget { remaining: number }
+export const SNAPSHOT_METADATA_WORK_LIMIT = 2_000_000;
+/** What each feature adds to that limit. */
+export const FEATURE_METADATA_WORK_LIMIT = 4_000;
+
+export interface ValidationBudget { remaining: number; /** What is measured, for the message. */ readonly of?: string }
 export function spend(budget: ValidationBudget, amount: number): void {
   budget.remaining -= amount;
-  requireCondition(budget.remaining >= 0, 'snapshot exceeds validation work budget');
+  requireCondition(budget.remaining >= 0, `${budget.of ?? 'snapshot'} exceeds validation work budget`);
+}
+
+/** Every feature brings its own outline and source records, so a dense city earns a larger allowance. */
+export function metadataBudget(layers: unknown): ValidationBudget {
+  const features = (Array.isArray(layers) ? layers : [])
+    .reduce((count: number, layer: { features?: unknown } | null) => count + (Array.isArray(layer?.features) ? layer.features.length : 0), 0);
+  return { remaining: Math.min(64_000_000, SNAPSHOT_METADATA_WORK_LIMIT + FEATURE_METADATA_WORK_LIMIT * features), of: 'snapshot metadata (attributes and provenance)' };
+}
+
+/** The JSON of a GLB also holds names, ids and issues, which the snapshot validation does not charge: 16,000,000 on top. */
+export function glbMetadataBudget(layers: unknown): ValidationBudget {
+  return { remaining: metadataBudget(layers).remaining + 16_000_000, of: 'snapshot metadata (attributes, provenance, names and issues)' };
 }
 
 /** Iterative path-scoped cycle detection accepts shared JSON objects without recursion. */

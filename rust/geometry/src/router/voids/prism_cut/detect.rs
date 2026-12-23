@@ -8,6 +8,7 @@
 
 use super::super::geom::opening_frame::cluster_prism_directions;
 use super::super::CutterKind;
+use super::slabs::{depth_planes, snap_profiles};
 use super::frame::{PrismFrame, MAX_PROFILE_VERTS};
 use super::kit::{cross, dot, normalize, sub, V2, V3};
 use super::profile::{
@@ -41,47 +42,9 @@ pub(super) fn detect_prism(verts: &[V3], tris: &[[usize; 3]], mesh_vol: f64) -> 
     // (a side) to it.
     'cand: for dc in &clusters {
         let d = *dc;
-        let mut wlo = f64::INFINITY;
-        let mut whi = f64::NEG_INFINITY;
-        for v in verts {
-            let w = dot(*v, d);
-            wlo = wlo.min(w);
-            whi = whi.max(w);
-        }
-        if whi - wlo < 1.0e-4 {
+        let Some(plane_ws) = depth_planes(verts, tris, &normals, d, plane_tol) else {
             continue;
-        }
-        // Collect the depth planes carried by parallel facets.
-        let mut plane_ws: Vec<f64> = vec![wlo, whi];
-        for (t, n) in tris.iter().zip(&normals) {
-            let Some(n) = n else { continue };
-            let a = dot(*n, d).abs();
-            if a > 0.9999 {
-                let w = dot(verts[t[0]], d);
-                // The whole facet must be planar in depth (a NaN depth counts as off-plane).
-                if t
-                    .iter()
-                    .any(|&i| !((dot(verts[i], d) - w).abs() <= plane_tol))
-                {
-                    continue 'cand;
-                }
-                if !plane_ws.iter().any(|p| (p - w).abs() <= plane_tol) {
-                    plane_ws.push(w);
-                }
-            } else if a > 0.002 {
-                // Neither exactly parallel nor exactly perpendicular ⇒ the
-                // cross-section varies along the depth ⇒ not a stepped
-                // extrusion about this axis. The tight band matters: a ~1°
-                // slanted side would make the mid-slab section drift ~0.5 mm
-                // across the slab, poisoning the analytic cut at the weld
-                // grid.
-                continue 'cand;
-            }
-        }
-        plane_ws.sort_by(f64::total_cmp);
-        if plane_ws.len() > MAX_SLABS + 1 {
-            continue;
-        }
+        };
         let (u, v) = basis_from_depth(d)?;
         // One cross-section ring per slab, sliced at the slab midpoint.
         let n_slabs = plane_ws.len() - 1;
@@ -103,42 +66,7 @@ pub(super) fn detect_prism(verts: &[V3], tris: &[[usize; 3]], mesh_vol: f64) -> 
         if raw_rings.is_empty() {
             continue;
         }
-        // SNAP profile coordinates across slabs: the per-slab cross-sections
-        // carry independent f32 storage jitter, so a jamb side SHARED by two
-        // slabs (no rebate step there) comes back as two near-coincident but
-        // unequal edges — µm-wide XOR slivers that wreck the cap CDT and the
-        // classification. Cluster all u values (and all v values) across the
-        // rings within the f32-jitter bound and remap every ring onto the
-        // canonical (first-seen) cluster value. Distinct REAL features (≥ mm)
-        // stay distinct; only jitter twins collapse.
-        let snap_tol = 3.0e-5_f64.max(mag * 6.0e-7);
-        for axis in 0..2 {
-            let mut vals: Vec<f64> = raw_rings
-                .iter()
-                .flat_map(|r| r.iter().map(|p| p[axis]))
-                .collect();
-            vals.sort_by(f64::total_cmp);
-            let mut canon: Vec<f64> = Vec::new();
-            for x in vals {
-                match canon.last() {
-                    Some(&last) if (x - last).abs() <= snap_tol => {}
-                    _ => canon.push(x),
-                }
-            }
-            for ring in raw_rings.iter_mut() {
-                for pnt in ring.iter_mut() {
-                    // Nearest canonical value (canon sorted; linear scan is
-                    // fine at these sizes, deterministic).
-                    let mut best = canon[0];
-                    for &cv in &canon {
-                        if (pnt[axis] - cv).abs() < (pnt[axis] - best).abs() {
-                            best = cv;
-                        }
-                    }
-                    pnt[axis] = best;
-                }
-            }
-        }
+        snap_profiles(&mut raw_rings, mag);
         let mut profiles: Vec<Vec<V2>> = Vec::with_capacity(n_slabs);
         let mut slab_area: Vec<f64> = Vec::with_capacity(n_slabs);
         let mut slab_interior: Vec<V2> = Vec::with_capacity(n_slabs);

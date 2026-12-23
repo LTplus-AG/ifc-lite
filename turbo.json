@@ -19,6 +19,8 @@
     "scripts/lib/wasm-export-parity.mjs",
     "scripts/lib/wasm-runtime-assets.mjs",
     "scripts/test-diff-decode-leaks.sh",
+    "packages/tiles3d/scripts/build-metadata-wasm.mjs",
+    "scripts/lib/license-header.mjs",
     "scripts/ci-wasm-build.sh",
     ".github/actions/setup-wasm-build/**",
     "scripts/ci-wasm-cache.mjs",
@@ -131,7 +133,7 @@
     },
     "test": {
       "dependsOn": ["build"],
-      "passThroughEnv": ["IFC_PROPERTIES_DEEP", "IFCOPENSHELL_PYTHON", "IFC_LITE_CURRENT_MAIN_DIFF_ORACLE", "IFC_LITE_REQUIRE_FIXTURES", "IFCLITE_TEST_CHROME_EXECUTABLE", "GITHUB_*", "RUNNER_*", "MERGIFY_*", "OCI_REGISTRY_BINARY", "ORAS_BINARY"],
+      "passThroughEnv": ["IFC_PROPERTIES_DEEP", "IFCOPENSHELL_PYTHON", "IFC_LITE_CURRENT_MAIN_DIFF_ORACLE", "IFC_LITE_REQUIRE_FIXTURES", "IFC_LITE_ALLOW_MISSING_CONTEXT_WASM", "IFCLITE_TEST_CHROME_EXECUTABLE", "GITHUB_*", "RUNNER_*", "MERGIFY_*", "OCI_REGISTRY_BINARY", "ORAS_BINARY"],
       "cache": false,
       "env": [
         "TEST_PATTERN",

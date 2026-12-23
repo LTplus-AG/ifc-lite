@@ -9,86 +9,68 @@
 //! a [`QuickMetadataBootstrap`] once the unit scale is known. The tree-building
 //! rules themselves live in `quick_metadata.rs`.
 
+use super::entity_index::ProcessingIndex;
 use super::quick_metadata::{
     build_quick_spatial_tree_node, is_quick_spatial_type_ci, rel_links, spatial_node_entry,
-    QuickSpatialNodeEntry,
 };
-use crate::types::response::{QuickMetadataBootstrap, QuickMetadataEntitySummary};
-use ifc_lite_core::keyword_eq;
+use crate::types::response::QuickMetadataBootstrap;
+use ifc_lite_core::{keyword_eq, parser::StepRecord};
 use std::collections::{HashMap, HashSet};
 
-/// Collects the bootstrap's inputs during the entity scan.
+/// Keep only the relevant (id, start) pairs, in file order. An id can be
+/// reused across record kinds, even by a leaf the collector never sees.
+/// Resolve against the completed index before assigning any role (#14203).
+#[derive(Default)]
 pub(super) struct QuickCollector {
-    nodes: HashMap<u32, QuickSpatialNodeEntry>,
-    /// `IfcRelAggregates`: `(parent, children)`.
-    aggregate_links: Vec<(u32, Vec<u32>)>,
-    /// `IfcRelContainedInSpatialStructure`: `(structure, contained)`.
-    containment_links: Vec<(u32, Vec<u32>)>,
-    // IfcRelReferencedInSpatialStructure is a *secondary* (non-owning) link — a
-    // space referenced from another storey for context. It must NOT establish
-    // primary tree ownership, so it is kept separate from containment links and
-    // only ever contributes elements, never parent/child node ownership (#1075).
-    referenced_links: Vec<(u32, Vec<u32>)>,
-    element_summaries: HashMap<u32, QuickMetadataEntitySummary>,
+    nodes: Vec<(u32, usize)>,
+    aggregates: Vec<(u32, usize)>,
+    containment: Vec<(u32, usize)>,
+    references: Vec<(u32, usize)>,
+    elements: Vec<(u32, usize)>,
 }
 
 impl QuickCollector {
-    pub(super) fn new() -> Self {
-        Self {
-            nodes: HashMap::new(),
-            aggregate_links: Vec::new(),
-            containment_links: Vec::new(),
-            referenced_links: Vec::new(),
-            element_summaries: HashMap::new(),
-        }
-    }
-
-    /// One scanned record: a spatial container becomes a node, a spatial
-    /// relationship becomes a link; anything else is ignored.
-    pub(super) fn observe(&mut self, content: &[u8], id: u32, type_name: &str, start: usize, end: usize) {
-        // Case-insensitive check without allocating a new uppercase string.
-        // A reused express id keeps its last record, as the entity index
-        // and `element_summaries` do (#14048).
+    pub(super) fn observe(&mut self, id: u32, type_name: &str, start: usize) {
         if is_quick_spatial_type_ci(type_name) {
-            self.nodes
-                .insert(id, spatial_node_entry(&content[start..end], type_name, id));
+            self.nodes.push((id, start));
         } else if keyword_eq(type_name, "IFCRELAGGREGATES") {
-            if let Some(link) = rel_links(&content[start..end], 4, 5) {
-                self.aggregate_links.push(link);
-            }
+            self.aggregates.push((id, start));
         } else if keyword_eq(type_name, "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-            if let Some(link) = rel_links(&content[start..end], 5, 4) {
-                self.containment_links.push(link);
-            }
+            self.containment.push((id, start));
         } else if keyword_eq(type_name, "IFCRELREFERENCEDINSPATIALSTRUCTURE") {
-            if let Some(link) = rel_links(&content[start..end], 5, 4) {
-                self.referenced_links.push(link);
-            }
+            self.references.push((id, start));
         }
     }
 
-    /// A geometry-bearing product was scheduled: it is an element row in the tree.
-    pub(super) fn note_element(&mut self, id: u32, type_name: &str) {
-        self.element_summaries.insert(
-            id,
-            super::quick_metadata::element_placeholder(id, type_name),
-        );
+    pub(super) fn note_element(&mut self, id: u32, start: usize) {
+        self.elements.push((id, start));
     }
 
-    /// Resolve the links against the nodes and build the bootstrap.
     pub(super) fn finish(
         self,
+        content: &[u8],
+        index: &ProcessingIndex,
         length_unit_scale: f64,
         schema_version: &str,
         entity_count: usize,
     ) -> QuickMetadataBootstrap {
-        let Self {
-            nodes: mut spatial_nodes,
-            aggregate_links: quick_aggregate_links,
-            containment_links: quick_containment_links,
-            referenced_links: quick_referenced_links,
-            element_summaries: quick_element_summaries,
-        } = self;
+        let current = |(id, start)| {
+            let (selected, end) = index.lookup(id)?;
+            if selected != start { return None; }
+            content.get(start..end)
+        };
+        let mut spatial_nodes: HashMap<_, _> = self.nodes.into_iter().filter_map(|key| {
+            let record = StepRecord::parse(current(key)?)?;
+            Some((key.0, spatial_node_entry(record, record.keyword()?, key.0)))
+        }).collect();
+        let quick_element_summaries = self.elements.into_iter().filter_map(|key| {
+            let name = StepRecord::parse(current(key)?)?.keyword()?;
+            Some((key.0, super::quick_metadata::element_placeholder(key.0, name)))
+        }).collect();
+        let links = |key| rel_links(current(key)?, 5, 4);
+        let quick_aggregate_links = self.aggregates.into_iter().filter_map(|key| rel_links(current(key)?, 4, 5));
+        let quick_containment_links = self.containment.into_iter().filter_map(links);
+        let quick_referenced_links = self.references.into_iter().filter_map(links);
         // A refused unit has no metre scale; its elevation stays in file units.
         spatial_nodes.values_mut().for_each(|n| n.finish_elevation(length_unit_scale));
         // `(parent, element)` rows already written: an element named twice

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { clashElementCache } from '@/lib/clash/element-cache';
 import { useViewerStore } from '@/store';
+import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
 import { type Clash, type ClashElement, type ClashElementRef } from '@ifc-lite/clash';
 import { contactClusters } from '@ifc-lite/clash/contact';
@@ -10,11 +11,11 @@ import { buildClashPairColors, CLASH_COLOR_A } from '@/lib/clash/clash-colors';
 import { clashFramingBounds } from '@/lib/clash/clash-framing';
 import { contactLineList } from '@/lib/clash/contact-lines';
 import { computeClashIntersectionSolid } from '@/lib/clash/intersection-solid';
-import { restoreOverridesForGhosting } from '@/lib/clash/ghost-color-overrides';
+import { paintClashOverLens } from '@/lib/clash/clash-overlay-paint';
 import { focusClashGroup } from '@/lib/clash/group-focus';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
 import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
-import { resolveClashElementOnDemand } from '@/lib/clash/clash-focus-resolve';
+import { resolveClashElementOnDemand, type ResolvedFocusGeometry } from '@/lib/clash/clash-focus-resolve';
 interface SelectionRef {
   modelId: string;
   expressId: number;
@@ -52,9 +53,18 @@ export function createClashFocus(options: {
     return resolved;
   };
   const applyFocusMode = (globalIds: number[], mode: ClashFocusMode): void => {
+    // A storey or class filter hides elements on its own channel, so in every
+    // mode it could leave out the pair the camera frames (#13864). Exploded hides
+    // nothing and stays on: the solid and lines are cut from the lifted geometry.
+    const shown = useViewerStore.getState();
+    if (shown.levelDisplayMode === 'solo') applyLevelDisplayMode('stacked');
+    else if (shown.selectedStoreys.size > 0) shown.clearStoreySelection();
+    if (shown.classFilter !== null) shown.clearClassFilter();
     if (mode === 'isolate') installClashIsolation(new Set(globalIds));
     else if (mode === 'ghost') installClashGhost(new Set(globalIds));
     else {
+      // The clashing elements must always be visible, so Highlight clears every
+      // isolation and X-ray, whoever installed it (#13864).
       const state = useViewerStore.getState();
       state.clearIsolation();
       state.clearGhost();
@@ -78,10 +88,17 @@ export function createClashFocus(options: {
     state.addEntitiesToSelection([...refs].reverse());
     const colors = buildClashPairColors(a ? clash.a.ref : null, b ? clash.b.ref : null);
     state.setClashHighlightColors(colors);
-    state.setPendingColorUpdates(colors);
     let contactDrawn = false;
-    const elA = a && (elementsByIdentity.current.get(elementIdentity(clash.a)) ?? resolveClashElementOnDemand(clash.a));
-    const elB = b && (elementsByIdentity.current.get(elementIdentity(clash.b)) ?? resolveClashElementOnDemand(clash.b));
+    // The pair as shown now comes first: the copies a main-thread run keeps stay
+    // where detection found them when the storeys are exploded or stacked since.
+    // Both shapes come from one source, or they could sit at different heights;
+    // a mesh whose CPU buffers were released reads as empty and does not count.
+    const pairFrom = (read: (ref: ClashElementRef) => ResolvedFocusGeometry | null | undefined) => {
+      const pair = [a && read(clash.a), b && read(clash.b)] as const;
+      return pair.every((shape) => shape?.positions.length && shape.indices.length) ? pair : null;
+    };
+    const [elA, elB] = pairFrom(resolveClashElementOnDemand)
+      ?? pairFrom((ref) => elementsByIdentity.current.get(elementIdentity(ref))) ?? [];
     if (elA && elB) {
       try {
         const clusters = contactClusters(
@@ -104,6 +121,7 @@ export function createClashFocus(options: {
       state.setClashOverlapBox(clash.bounds ? { min: clash.bounds.min, max: clash.bounds.max } : null);
     }
     applyFocusMode(globalIds, mode);
+    paintClashOverLens(colors);
     state.setClashSelectedId(clash.id);
     const framing = clash.bounds ? clashFramingBounds(clash.bounds) : null;
     requestAnimationFrame(() => {
@@ -125,11 +143,20 @@ export function createClashFocus(options: {
           if (useViewerStore.getState().clashSolidRequestSeq !== mySolidRequestSeq) return;
           const s = useViewerStore.getState();
           if (result.isSolid) {
-            s.setClashSolid({ positions: result.positions, indices: result.indices }, result.volumeM3);
-            const ghostExceptEntities = new Set<number>();
-            installClashGhost(ghostExceptEntities);
-            s.setClashHighlightColors(null);
-            s.setPendingColorUpdates(restoreOverridesForGhosting(s.lensAppliedColors, ghostExceptEntities));
+            // The solid sits inside the pair, so the pair must be see-through
+            // for it to read. Keep the chosen mode for everything else (#13864):
+            // Ghost ghosts the rest of the scene, as before; Isolate and
+            // Highlight leave their visibility alone. In every mode the pair is
+            // recorded so the frame draws it tinted and see-through.
+            s.setClashSolid(
+              { positions: result.positions, indices: result.indices }, result.volumeM3,
+              new Set(globalIds),
+            );
+            if (mode === 'ghost') installClashGhost(new Set<number>());
+            // Keep the pair's two clash colours: drawn see-through, they still
+            // tell which two elements clash, with the solid inside them.
+            s.setClashHighlightColors(colors);
+            paintClashOverLens(colors);
             s.setClashContactLines(null);
             s.setClashOverlapBox(null);
           } else {

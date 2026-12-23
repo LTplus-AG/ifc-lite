@@ -1,5 +1,21 @@
 # @ifc-lite/tiles3d
 
+## 0.4.0
+
+### Minor Changes
+
+- [#14497](https://github.com/LTplus-AG/ifc-lite/pull/14497) [`f3dfb98`](https://github.com/LTplus-AG/ifc-lite/commit/f3dfb98411b1ec59ab88d03e9c3115e0fd46f10f) Thanks [@louistrue](https://github.com/louistrue)! - Compute cut and fill volumes for grading pads on a terrain mesh through the context WASM runtime, site-context API and CLI. Optionally return a graded mesh and export a LandXML 1.2 surface. The volumes cover the pads; the slopes around them are reported separately. When the context core refuses a request, the promise now rejects with an `Error` that carries the reason instead of a plain string.
+
+### Patch Changes
+
+- [#14510](https://github.com/LTplus-AG/ifc-lite/pull/14510) [`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c) Thanks [@louistrue](https://github.com/louistrue)! - Read tiles with a browser's own `fetch`, whether it is the default or passed as an option. The browser rejected the call with "Illegal invocation" before.
+
+## 0.3.0
+
+### Minor Changes
+
+- [#14364](https://github.com/LTplus-AG/ifc-lite/pull/14364) [`31aa0c0`](https://github.com/LTplus-AG/ifc-lite/commit/31aa0c03fa890c2442b9e38c00899a01813b7dbc) Thanks [@louistrue](https://github.com/louistrue)! - Add 3D Tiles 1.1 implicit tiling (`QUADTREE`/`OCTREE` binary and JSON subtrees), isolated Rust/WASM structural metadata decoding and context runtime bridges (coverage, terrain clipping, corridor planning, massing, solar shadows, geoid/control certification), and bounded `TilesetCameraSession` traversal with persistent source identities.
+
 ## 0.2.1
 
 ### Patch Changes

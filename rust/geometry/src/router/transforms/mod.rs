@@ -16,7 +16,7 @@ use super::GeometryRouter;
 use crate::math::mat4;
 use crate::placement;
 use crate::{Mesh, Result};
-use ifc_lite_core::{DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 
 /// A product's resolved, scaled `ObjectPlacement`: what placement reads from
@@ -209,7 +209,10 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
     ) -> Result<[f64; 16]> {
         self.admit_placement_scale()?;
-        if let Some(attr) = element.get(5).filter(|attr| !attr.is_null()) {
+        if let Some(attr) = element
+            .attr(slot::IfcProduct::OBJECT_PLACEMENT.index())
+            .filter(|attr| !attr.is_null())
+        {
             if decoder.resolve_ref(attr)?.is_none() {
                 return Err(crate::Error::geometry(format!(
                     "ObjectPlacement for #{} cannot be resolved",

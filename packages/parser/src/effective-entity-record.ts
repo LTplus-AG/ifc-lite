@@ -77,6 +77,10 @@ export function resolveEffectiveEntityRecord(
   return { type, attributes: literalReadValues(attributes, checkArray), names };
 }
 
+/** Where a read list holds a value that was authored as `{ literal }` or `{ typed }`.
+ * Once read, such a value looks like a plain string or a list. */
+export const convertedValues = new WeakMap<readonly unknown[], Set<number>>();
+
 /** Read literal markers at every aggregate level without changing authored
  * values, recursing on the JS stack, or revisiting shared/cyclic arrays. */
 function literalReadValues(values: unknown[], checkArray?: ReturnType<MaterializationGuard>): unknown[] {
@@ -92,12 +96,15 @@ function literalReadValues(values: unknown[], checkArray?: ReturnType<Materializ
           if (checkArray && !checkArray(value)) { target[index] = []; return; }
           copy = new Array(value.length);
           copies.set(value, copy);
+          const converted = source === values ? convertedValues.get(value) : undefined;
+          if (converted) convertedValues.set(copy, converted);
           pending.push({ source: value, target: copy });
         }
         target[index] = copy;
       } else {
-        target[index] = value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
-          ? value.literal : value;
+        const isLiteral = value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string';
+        target[index] = isLiteral ? value.literal : value;
+        if (isLiteral && target !== result) convertedValues.set(target, (convertedValues.get(target) ?? new Set()).add(index));
       }
     });
   }

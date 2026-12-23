@@ -67,6 +67,7 @@ export function useSelectionQuantitySummary() {
   const releasedRevision = useReleasedGeometryRevision();
   const meshAreasByModel = useMemo(() => new Map([...residentAreasByModel].map(([id, source]) => [id,
     withReleasedMeshAreas(new Map(source.areas), id, source.meshes),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- withReleasedMeshAreas reads the released-geometry backing, which is superseded in place; releasedRevision is its only change signal.
   ])), [residentAreasByModel, releasedRevision]);
 
   const summary = useMemo(() => {
@@ -265,6 +266,7 @@ export function useSelectionQuantitySummary() {
       withoutStore,
       rescaled,
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a mutation view is edited in place, so only mutationVersion shows that a quantity changed.
   }, [refs, models, ifcDataStore, geometryResult, meshAreasByModel, mutationViews, mutationVersion]);
 
   return { summary, refs, models, activeModelId };

@@ -17,6 +17,8 @@ pub(crate) struct PrePassData {
     pub geometry_finishes: rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>,
     /// IfcProject entity ID (for unit extraction)
     pub project_id: Option<u32>,
+    /// The projects after the first (#14634).
+    pub later_project_ids: Vec<u32>,
     /// IfcSite entity position (id, start, end) — for building rotation extraction
     pub site_position: Option<(u32, usize, usize)>,
     /// Simple geometry jobs (walls, slabs …) — processed first for fast first frame
@@ -37,6 +39,7 @@ pub(crate) struct PrePassData {
 
 struct PrePassScan {
     project_id: Option<u32>,
+    later_project_ids: Vec<u32>,
     site_position: Option<(u32, usize, usize)>,
     simple_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
     complex_jobs: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
@@ -115,6 +118,7 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
     };
     PrePassScan {
         project_id: discovery.project_id,
+        later_project_ids: discovery.later_project_ids,
         site_position,
         simple_jobs,
         complex_jobs,
@@ -142,6 +146,7 @@ fn finish_pre_pass(scan: PrePassScan, decoder: &mut ifc_lite_core::EntityDecoder
         resolved,
         geometry_finishes,
         project_id: scan.project_id,
+        later_project_ids: scan.later_project_ids,
         site_position: scan.site_position,
         simple_jobs: scan.simple_jobs,
         complex_jobs: scan.complex_jobs,

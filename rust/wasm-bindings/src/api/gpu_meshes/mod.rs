@@ -72,6 +72,9 @@ mod c4_11a_tests;
 mod c4_7b_tests;
 
 #[cfg(test)]
+mod prepass_project_units_tests;
+
+#[cfg(test)]
 #[path = "global_instancing_parity_tests.rs"]
 mod global_instancing_parity_tests;
 

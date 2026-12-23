@@ -32,7 +32,7 @@
 
 use crate::mesh_frame::MeshFrame;
 use ifc_lite_core::limits::coord_is_large;
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{EntityDecoder, ProjectUnitMap};
 use ifc_lite_geometry::GeometryRouter;
 
 /// Which RTC-detection ladder [`resolve_stream_meta`] should run.
@@ -133,6 +133,66 @@ pub fn resolve_stream_meta(
         frame,
         building_rotation,
         length_unit_refused: unit_scales.length_unit_refused,
+    }
+}
+
+/// The meta and the `IfcSite` origin ([`resolve_site_origin`]) of a file whose
+/// complete index `decoder` sees. `units` is the file's
+/// [`units_per_project`](crate::project_units::units_per_project): with `None` this
+/// is [`resolve_stream_meta`] as for any file. With a map (#14634), the origin
+/// is voted on, and the site read, in the units each element is written in; the
+/// scales stay the first project's, and the batches look up the others.
+pub fn resolve_full_meta(
+    content: &[u8],
+    project_id: Option<u32>,
+    site_position: Option<(u32, usize, usize)>,
+    units: Option<&ProjectUnitMap>,
+    decoder: &mut EntityDecoder,
+) -> (StreamMeta, Option<[f64; 3]>) {
+    let Some(units) = units else {
+        let meta = resolve_stream_meta(MetaMode::SmallFileSingle, content, project_id, site_position, decoder);
+        let site_origin = resolve_site_origin(&meta, site_position, decoder);
+        return (meta, site_origin);
+    };
+    let mut meta = StreamMeta::unplaced(&crate::prepass::resolve_unit_scales(content, project_id, decoder));
+    meta.seed(decoder);
+    meta.frame = MeshFrame::select(None, meta.router().detect_rtc_offset_for_projects(content, units, decoder));
+
+    // The site is the first in the file, whichever project it belongs to.
+    let site_units = site_position
+        .and_then(|(id, ..)| units.scales_for(id))
+        .map_or(meta, StreamMeta::unplaced);
+    site_units.seed(decoder);
+    meta.building_rotation =
+        site_position.and_then(|pos| resolve_building_rotation(pos, &site_units.router(), decoder));
+    let site_origin = resolve_site_origin(&site_units, site_position, decoder);
+    meta.seed(decoder);
+    (meta, site_origin)
+}
+
+impl StreamMeta {
+    /// These scales with no origin and no rotation yet.
+    fn unplaced(scales: &ifc_lite_core::UnitScales) -> Self {
+        Self {
+            length_unit_scale: scales.geometry_length_scale(),
+            plane_angle_to_radians: scales.plane_angle_to_radians,
+            frame: MeshFrame::RawIfc,
+            building_rotation: None,
+            length_unit_refused: scales.length_unit_refused,
+        }
+    }
+
+    fn seed(&self, decoder: &mut EntityDecoder) {
+        decoder.seed_unit_scales(self.length_unit_scale, self.plane_angle_to_radians);
+    }
+
+    /// A router that reads lengths as this meta does. Not drained: it meshes nothing.
+    fn router(&self) -> GeometryRouter {
+        let mut router = GeometryRouter::with_scale(self.length_unit_scale);
+        if self.length_unit_refused.is_some() {
+            router.refuse_length_unit();
+        }
+        router
     }
 }
 

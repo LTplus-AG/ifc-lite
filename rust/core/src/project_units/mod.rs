@@ -17,6 +17,7 @@
 //! in `rust/core/tests/fixtures/unit_symbol_vectors.json`.
 
 pub mod measure;
+pub mod per_project;
 pub mod scales;
 pub mod symbols;
 
@@ -25,6 +26,7 @@ use std::collections::BTreeMap;
 use crate::decoder::EntityDecoder;
 use crate::slot;
 pub use measure::{measure_unit, MeasureUnit};
+pub use per_project::ProjectUnitMap;
 pub use scales::UnitScales;
 use symbols::{compose_derived, conversion_unit_symbol, si_unit_symbol_and_scale};
 
@@ -122,6 +124,11 @@ impl ProjectUnits {
     /// A declared unit whose scale could not be resolved is `None` here too.
     pub fn resolved_for_unit_type(&self, unit_type: &str) -> Option<&ResolvedUnit> {
         self.by_type.get(unit_type)?.as_ref()
+    }
+
+    /// Whether the assignment declares a unit of this type, readable or not.
+    pub(crate) fn declares(&self, unit_type: &str) -> bool {
+        self.by_type.contains_key(unit_type)
     }
 
     /// The resolved monetary (currency) unit, if the file declares one.

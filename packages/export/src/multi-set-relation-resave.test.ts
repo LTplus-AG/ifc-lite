@@ -124,7 +124,7 @@ it('#14588 a repeated record number keeps the place of its last record', async (
 const written = (text: string): string[] =>
   [...text.matchAll(/^#(\d+)=IFC(\w+)/gm)].filter(([, id]) => Number(id) >= 10).map(([, id, type]) => `${id} ${type}`);
 
-describe('#14588 only records that are written as property relations take part in the order', () => {
+describe('#14588 a repeated or retyped number does not mislead the order of the file (#14624)', () => {
   const rel = (id: number) => `#${id}=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE${id}',$,$,$,(#1),#3);\n`;
   const wall = (id: number) => `#${id}=IFCWALL('1AAAAAAAAAAAAAAAAAAA${id}',$,$,$,$,$,$,$,$);\n`;
   const file = (records: string) => source('IFC4', '#14').replace(/DATA;\n[^]*?ENDSEC;/, `DATA;
@@ -136,19 +136,19 @@ ${records}ENDSEC;`);
     return written(serializeSubset(buildSubset(new Set([1, 10, 20, 30]), parsed), parsed));
   };
 
-  it('leaves a repeated number alone whose last record is a wall', async () => {
+  it('writes a repeated number whose last record is a wall once, as that wall', async () => {
     const text = file(rel(10) + rel(30) + wall(20) + wall(10));
     const { store, view } = await open(text);
     // The parser still lists #10 as a relation, which is what misled the save.
     expect(store.entityIndex.byType.get('IFCRELDEFINESBYPROPERTIES')).toContain(10);
-    const expected = ['10 WALL', '20 WALL', '30 RELDEFINESBYPROPERTIES'];
+    const expected = ['30 RELDEFINESBYPROPERTIES', '20 WALL', '10 WALL'];
     expect(written(save({ store, view }, 'IFC4')), 'save').toEqual(expected);
     expect(cut(text), 'subset').toEqual(expected);
   });
 
-  it('leaves such a number alone among relations that do change places', async () => {
+  it('does so among relations that are not in number order', async () => {
     const text = file(rel(10) + rel(40) + rel(30) + wall(20) + wall(10));
-    const expected = ['10 WALL', '20 WALL', '40 RELDEFINESBYPROPERTIES', '30 RELDEFINESBYPROPERTIES'];
+    const expected = ['40 RELDEFINESBYPROPERTIES', '30 RELDEFINESBYPROPERTIES', '20 WALL', '10 WALL'];
     expect(written(save(await open(text), 'IFC4')), 'save').toEqual(expected);
     const parsed = parseStep(text);
     expect(written(serializeSubset({ keep: new Set(parsed.instances.keys()), rewritten: new Map() }, parsed)), 'subset').toEqual(expected);
@@ -167,7 +167,7 @@ ${records}ENDSEC;`);
   });
 
   it('goes by the type a record was given in the session', async () => {
-    // File order 40, 30, 20. #30 is no property relation any more, so only 40 and 20 change places.
+    // File order 40, 30, 20. #30 is no property relation any more, and stays in its place too.
     const s = await open(file(rel(40) + rel(30) + rel(20)));
     s.view.setEntityType(30, 'IfcRelAssociates');
     expect(written(save(s, 'IFC4'))).toEqual(['40 RELDEFINESBYPROPERTIES', '30 RELASSOCIATES', '20 RELDEFINESBYPROPERTIES']);

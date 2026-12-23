@@ -27,7 +27,6 @@ import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
 import { isLegacyMutationRef } from '@/sdk/adapters/model-compat';
-import { orderReplayedGeorefEdit } from '@/lib/geo/georef-edit-order';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 
@@ -75,7 +74,6 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
   const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;
   if (value !== undefined && value !== null) entityMuts[field] = value;
   else delete entityMuts[field];
-  orderReplayedGeorefEdit(modelMuts[entity], entityMuts, mutation, direction);
   if (Object.keys(entityMuts).length === 0) delete modelMuts[entity];
   else modelMuts[entity] = entityMuts as typeof modelMuts[typeof entity];
   if (Object.keys(modelMuts).length === 0) georefMutations.delete(modelId);

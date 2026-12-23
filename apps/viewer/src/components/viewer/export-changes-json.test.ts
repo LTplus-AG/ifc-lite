@@ -324,81 +324,15 @@ for (const [axis, field, value] of [
   });
 }
 
-test('#14814 a georeference edit of a model opened on its own is found under each of its ids', () => {
+test('#14814 a georeference edit of a model without a row in the model list stays in the JSON delta', () => {
   openAlone();
   const view = bound('__legacy__');
   useViewerStore.setState({ mutationViews: new Map([['__legacy__', view]]) });
   Object.assign(state().ifcDataStore!, { georeferencing: structuredClone(GEOREF) });
   state().setGeorefField('__legacy__', 'mapConversion', 'eastings', 500, 2600000);
-  const values = () => ['default', '__legacy__', 'legacy'].map(id => activeChangesJsonMutations(id, view.getMutations(), useViewerStore)
-    .filter(({ attributeName }) => attributeName === EASTINGS).map(({ newValue }) => newValue));
-  const expected = Array(3).fill([500]);
-  assert.deepEqual(values(), expected);
+  const eastings = () => activeChangesJsonMutations('__legacy__', view.getMutations(), useViewerStore)
+    .filter(({ attributeName }) => attributeName === EASTINGS).map(({ newValue }) => newValue);
+  assert.deepEqual(eastings(), [500]);
   state().markCostRelationshipMutation('__legacy__');
-  assert.deepEqual(values(), expected);
+  assert.deepEqual(eastings(), [500]);
 });
-
-const SCALE = 'georef.mapConversion.scale', FACTOR = 'georef.mapConversion.factorX';
-const SCALED = { ...GEOREF, mapConversion: { ...GEOREF.mapConversion, scale: 1, factorX: 1 } };
-/** Edits of the one model under two of its ids. A cost edit clears the history of `__legacy__` only. */
-const under = (id: string, field: 'scale' | 'factorX', value: number) => state().setGeorefField(id, 'mapConversion', field, value, 1);
-const clearCost = () => state().markCostRelationshipMutation('__legacy__');
-const clearBoth = () => useViewerStore.setState({ undoStacks: new Map(), redoStacks: new Map() });
-const openAloneWithGeoref = () => {
-  openAlone();
-  const view = bound('__legacy__');
-  useViewerStore.setState({ mutationViews: new Map([['__legacy__', view]]) });
-  Object.assign(state().ifcDataStore!, { georeferencing: structuredClone(SCALED) });
-  return view;
-};
-const TWO_IDS: [string, () => void, [string, number][]][] = [
-  ['an edit from before the history was cleared, then a newer one', () => {
-    under('__legacy__', 'scale', 5); under('__legacy__', 'factorX', 7); clearCost(); under('default', 'scale', 6);
-  }, [[SCALE, 6], [FACTOR, 7]]],
-  ['the newer edit undone', () => { under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 6); state().undo('default'); }, [[SCALE, 5]]],
-  ['the newer edit undone and redone', () => {
-    under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 6); state().undo('default'); state().redo('default'); clearBoth();
-  }, [[SCALE, 6]]],
-  ['an older edit undone, then redone after a newer one', () => {
-    under('__legacy__', 'scale', 5); state().undo('__legacy__'); under('default', 'scale', 6); state().redo('__legacy__');
-  }, [[SCALE, 6], [SCALE, 5]]],
-  ['the same without a history', () => {
-    under('__legacy__', 'scale', 5); state().undo('__legacy__'); under('default', 'scale', 6); state().redo('__legacy__'); clearBoth();
-  }, [[SCALE, 5]]],
-  ['two edits redone after a newer one, the second undone again', () => {
-    under('__legacy__', 'scale', 4); state().setGeorefField('__legacy__', 'mapConversion', 'scale', 5, 4);
-    state().undo('__legacy__'); state().undo('__legacy__'); under('default', 'scale', 6);
-    state().redo('__legacy__'); state().redo('__legacy__'); state().undo('__legacy__'); clearBoth();
-  }, [[SCALE, 4]]],
-  ['only the newer edit without a history', () => { under('default', 'scale', 6); under('__legacy__', 'scale', 5); clearCost(); }, [[SCALE, 6], [SCALE, 5]]],
-  ['both edits with their history', () => { under('default', 'scale', 6); under('__legacy__', 'scale', 5); }, [[SCALE, 6], [SCALE, 5]]],
-  ['no history at all', () => {
-    under('__legacy__', 'scale', 5); under('default', 'scale', 6); under('__legacy__', 'factorX', 7); clearBoth();
-  }, [[SCALE, 6], [FACTOR, 7]]],
-  ['a field only the other id has', () => { under('__legacy__', 'scale', 5); under('default', 'factorX', 7); clearBoth(); }, [[SCALE, 5], [FACTOR, 7]]],
-  ['the value of the file given back', () => { under('__legacy__', 'scale', 5); clearCost(); under('default', 'scale', 1); clearBoth(); }, []],
-];
-for (const [name, act, expected] of TWO_IDS) {
-  test(`#14814 the newest georeference edit of a model opened on its own counts, whichever id it was made under: ${name}`, () => {
-    const view = openAloneWithGeoref();
-    act();
-    for (const id of ['default', '__legacy__', 'legacy']) {
-      assert.deepEqual(activeChangesJsonMutations(id, view.getMutations(), useViewerStore)
-        .filter(({ attributeName }) => attributeName === SCALE || attributeName === FACTOR)
-        .map(({ attributeName, newValue }) => [attributeName, newValue]), expected, id);
-    }
-  });
-}
-
-for (const entity of ['mapConversion', 'projectedCRS'] as const) {
-  test(`#14814 a coordinate completed under one id does not replace one entered under another, on an edit of ${entity}`, () => {
-    const view = openAloneWithGeoref();
-    state().setGeorefField('__legacy__', 'mapConversion', 'northings', 700, 1200000);
-    clearCost();
-    if (entity === 'mapConversion') under('default', 'scale', 6);
-    else state().setGeorefField('default', 'projectedCRS', 'name', 'EPSG:21781', 'EPSG:2056');
-    const last = activeChangesJsonMutations('default', view.getMutations(), useViewerStore)
-      .filter(({ attributeName }) => attributeName === 'georef.mapConversion.northings').at(-1);
-    assert.equal(last?.newValue, 700);
-  });
-}

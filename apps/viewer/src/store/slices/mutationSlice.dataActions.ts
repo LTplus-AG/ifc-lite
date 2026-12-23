@@ -27,7 +27,6 @@ import { recordMutationBatch } from './mutation-history-replay.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
 import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
-import { orderGeorefEdits } from '@/lib/geo/georef-edit-order';
 import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
 
 type DataActions = Pick<MutationSlice,
@@ -62,8 +61,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         conversionMuts[done.field] = done.value;
         written.push({ entity: 'mapConversion', field: done.field, value: done.value });
       }
-      const next: GeorefMutationData = { ...modelMuts, [entity]: entityMuts, ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}) };
-      newGeorefMuts.set(modelId, next);
+      newGeorefMuts.set(modelId, { ...modelMuts, [entity]: entityMuts, ...(completion.length ? { mapConversion: conversionMuts as Partial<MapConversion> } : {}) });
 
       // Track undo
       const nextMutations: Mutation[] = written.map(entry => ({
@@ -78,9 +76,6 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         propName: entry.field,
         psetName: entry.entity,
       }));
-      // A completed coordinate only fills a gap, so it is no newer than one that was entered.
-      orderGeorefEdits(modelMuts[entity], next[entity]!, nextMutations.slice(0, fields.length));
-      if (completion.length && entity !== 'mapConversion') orderGeorefEdits(modelMuts.mapConversion, next.mapConversion!, []);
       // An edit and its completion are one undo step (and one row in the Changes panel).
       const batchId = batch ?? (nextMutations.length > 1 ? newMutationBatchId() : null);
       return {

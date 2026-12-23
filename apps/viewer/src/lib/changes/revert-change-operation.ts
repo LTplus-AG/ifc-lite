@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
+import { effectiveReferencers } from '@ifc-lite/export';
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
 import { hasAppearanceHistoryEntry } from '@/lib/appearance/history';
@@ -59,7 +61,20 @@ function replayable(mutation: Mutation): boolean {
   }
 }
 
-class PartialPositionError extends Error {}
+/** A reversal that would break what newer edits left: it is rolled back and refused. */
+class NewerDependencyError extends Error {}
+
+/** Whether a placement, shape or other part these reversals removed is still named by a live record (#14700): a newer
+ * copy shares its source's shape, and a newer element stands on the placement an older add gave its storey. */
+function leavesPartInUse(state: ViewerState, reverted: readonly Mutation[]): boolean {
+  return reverted.some(({ type, modelId, entityId }) => {
+    if (type !== 'CREATE_ENTITY') return false;
+    const record = state.removedNewEntities.get(`${modelId}:${entityId}`);
+    const store = state.models.get(modelId)?.ifcDataStore, view = state.mutationViews.get(modelId);
+    if (!record || !store || !view || getAttributeNamesAcrossSchemas(record.type)[0] === 'GlobalId') return false;
+    return effectiveReferencers(store, view)(entityId).length > 0;
+  });
+}
 
 function applyTarget(store: StoreApi<ViewerState>, mutation: Mutation, direction: 'undo' | 'redo'): void {
   if (georef(mutation)) {
@@ -142,9 +157,10 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
       applied.push(mutation);
     }
     // A position taken out from under a later edit would leave a conversion the export refuses: keep it as it was.
-    if (live.modelIds.some(modelId => leavesPartialPosition(store.getState(), modelId))) throw new PartialPositionError();
+    if (live.modelIds.some(modelId => leavesPartialPosition(store.getState(), modelId))) throw new NewerDependencyError();
+    if (leavesPartInUse(store.getState(), applied)) throw new NewerDependencyError();
   } catch (error) {
-    if (error instanceof PartialPositionError) {
+    if (error instanceof NewerDependencyError) {
       for (const mutation of applied.reverse()) applyTarget(store, mutation, 'redo');
       return { ok: false, reason: 'newer-conflict' };
     }

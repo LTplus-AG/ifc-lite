@@ -85,8 +85,8 @@ describe('undo of a delete keeps the order of added records (#14449)', () => {
     let steps = 0;
     while (store().canUndo(MODEL_ID)) { store().undo(MODEL_ID); steps++; }
     assert.equal(steps, walls.length);
-    // Undoing a creation removes the wall itself; its placement and shape records stay.
-    assert.deepEqual(records(), before.records.filter(id => !walls.includes(id)));
+    // Undoing a creation removes everything it wrote, the placement and shape records too (#14700).
+    assert.deepEqual(records(), []);
     for (let i = 0; i < steps; i++) store().redo(MODEL_ID);
     assert.deepEqual(snapshot(), before);
   });

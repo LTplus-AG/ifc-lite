@@ -12,6 +12,8 @@ export interface QuantityMemberDeleteState {
   quantName: string;
   baseQsets: QuantitySet[];
   entityQsets?: Map<string, QuantitySet>;
+  /** Whether the session wrote this quantity as an edit: how a quantity added to a set of the file is held. */
+  addedInSession(): boolean;
   setMutation(key: string, mutation: QuantityMutation): void;
   deleteMutation(key: string): void;
   deleteEntityQsets(): void;
@@ -28,7 +30,7 @@ export function deleteQuantityMember(state: QuantityMemberDeleteState): Mutation
   );
   const newQset = entityQsets?.get(qsetName);
   const existsInNew = newQset?.quantities.some(quantity => quantity.name === quantName) ?? false;
-  if (!existsInBase && !existsInNew) return null;
+  if (!existsInBase && !existsInNew && !state.addedInSession()) return null;
 
   if (existsInBase) state.setMutation(state.key(), { operation: 'DELETE' });
   else state.deleteMutation(state.key());

@@ -275,6 +275,7 @@ export function deleteQuantityOverlay(
     quantName,
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
+    addedInSession: () => ctx.quantityMutations.get(quantityKey(entityId, qsetName, quantName))?.operation === 'SET',
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => { ctx.deleteQuantityMutation(entityId, key); },
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },

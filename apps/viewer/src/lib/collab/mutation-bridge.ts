@@ -239,8 +239,9 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   onPlacement?(modelId: string, entityId: number, placement: LocalPlacement): void;
   /** A peer tombstoned an entity — hide/remove its rendered mesh locally. */
   onEntityDelete?(modelId: string, entityId: number): void;
+  /** Returns what writes the attributes, run once every new entity is there: they refer to each other in any order. */
   onEntityCreate?(target: RoomEntityTarget, entityPath: string, ifcClass: string,
-    attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): void;
+    attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): (() => void) | null;
   /** The whole Pset vanished. Property names are unavailable by design: Yjs
    *  detaches the map before the event is observed, so `forEach` yields 0
    *  entries. The consumer drops the entire set for (entityId, pset). */
@@ -296,19 +297,22 @@ export function attachRemoteApply(
       // We only act on deletes here; additions are picked up by the recipient's
       // full reconstruct. `entityForPath` resolves the removed path's expressId.
       if (path.length === 0) {
+        const fill: Array<() => void> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
           if (change.action === 'add' && handlers.onEntityCreate) {
             const definition = remoteEntityDefinition(entities.get(entityPath));
-            if (definition) handlers.onEntityCreate(hit, entityPath, definition.ifcClass,
+            const write = definition && handlers.onEntityCreate(hit, entityPath, definition.ifcClass,
               definition.attributes, definition.sourceExpressId);
+            if (write) fill.push(write);
             continue;
           }
           if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
           const id = entityForPath(hit.store, entityPath);
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
+        for (const write of fill) write();
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;

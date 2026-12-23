@@ -350,10 +350,13 @@ function recordingHandlers(): RemoteApplyHandlers & {
     onAttribute: (...args) => calls.push({ fn: 'onAttribute', args }),
     onPlacement: (...args) => calls.push({ fn: 'onPlacement', args }),
     onEntityDelete: (...args) => calls.push({ fn: 'onEntityDelete', args }),
-    onEntityCreate: (target, path, ifcClass, attributes, sourceExpressId) => calls.push({
-      fn: 'onEntityCreate',
-      args: [target.modelId, path, ifcClass, attributes, ...(sourceExpressId === undefined ? [] : [sourceExpressId])],
-    }),
+    onEntityCreate: (target, path, ifcClass, attributes, sourceExpressId) => {
+      calls.push({
+        fn: 'onEntityCreate',
+        args: [target.modelId, path, ifcClass, attributes, ...(sourceExpressId === undefined ? [] : [sourceExpressId])],
+      });
+      return null;
+    },
     onPsetDelete: (...args) => calls.push({ fn: 'onPsetDelete', args }),
   };
 }

@@ -21,13 +21,14 @@ import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import { runMirrorEntityCreate } from '@/store/slices/collabSlice.mirrors.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
-import { fakeSession, joiner, localIdOf, ownerShare, type RoomDoc } from '@/test/collab-room-harness.js';
+import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { referencedExpressIds } from './entity-reference-wire.js';
 import { roomSlotRef } from './model-slot-ref.js';
-import { mirrorAttribute, mirrorEntityDelete } from './mutation-bridge.js';
+import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, mirrorEntityDelete } from './mutation-bridge.js';
+import { createRemoteOverlayEntity } from './remote-entity-create.js';
 
 const MODEL = 'owner-model';
 const STOREY = 30;
@@ -258,7 +259,7 @@ describe('a redo the room cannot take (#14700)', () => {
       state().redo(MODEL);
       await settleRemesh();
       assert.deepEqual(picture(), before);
-      assert.match(String(messages.mock.calls[0]?.arguments[0]), /^Could not redo this change: .*Nothing was changed\.$/);
+      assert.match(String(messages.mock.calls[0]?.arguments[0]), /^Could not redo this change\. Nothing was changed\.$/);
       repair();
       state().redo(MODEL);
       await settleRemesh();
@@ -274,6 +275,42 @@ async function joins(room: Room) {
   await peer.reconstructor.reconstruct();
   return peer.notices;
 }
+
+describe('undoing an add (#14700)', () => {
+  it('stores the records it takes back in one update, not one per record', async () => {
+    await sharedRoom();
+    const state = () => useViewerStore.getState();
+    added(add(state(), ELEMENTS[0]));
+    await settleRemesh();
+    let updates = 0;
+    const stop = useViewerStore.subscribe((now, before) => { if (now.removedNewEntities !== before.removedNewEntities) updates++; });
+    state().undo(MODEL);
+    stop();
+    assert.ok(state().removedNewEntities.size > 5, 'the add wrote several records');
+    assert.equal(updates, 1);
+  });
+
+  it('takes nothing back when it fails part-way, and works once it can', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(toast, 'error', () => {});
+    const room = await sharedRoom();
+    const state = () => useViewerStore.getState();
+    added(add(state(), ELEMENTS[0], 31));
+    await settleRemesh();
+    const ids = () => state().mutationViews.get(MODEL)!.getNewEntities().map((entity) => entity.expressId).sort((a, b) => a - b);
+    const before = { ids: ids(), room: records(room, 'added'), undo: state().undoStacks.get(MODEL) };
+    const remove = state().mirrorEntityRemove;
+    let removals = 0;
+    useViewerStore.setState({ mirrorEntityRemove: (...args) => { if (++removals === 5) throw new Error('offline'); remove(...args); } });
+    state().undo(MODEL);
+    await settleRemesh();
+    assert.equal(removals, 5);
+    assert.deepEqual({ ids: ids(), room: records(room, 'added'), undo: state().undoStacks.get(MODEL) }, before);
+    useViewerStore.setState({ mirrorEntityRemove: remove });
+    state().undo(MODEL);
+    assert.deepEqual(ids(), []);
+  });
+});
 
 describe('undo and redo of an add on a storey without a placement (#14700)', () => {
   it('takes the storey back too, and gives it its placement again', async () => {
@@ -411,5 +448,151 @@ describe('a long polyline outside a room (#14700)', () => {
     state().redo(MODEL);
     assert.ok(state().mutationViews.get(MODEL)!.getNewEntity(id));
     assert.equal(messages.mock.callCount(), 0);
+  });
+});
+
+describe('an undo that cannot go through (#14700)', () => {
+  const state = () => useViewerStore.getState();
+  const picture = (room: Room) => {
+    const model = state().models.get(MODEL)!;
+    return structuredClone({
+      ids: state().mutationViews.get(MODEL)!.getNewEntities().map(({ expressId }) => expressId).sort((a, b) => a - b),
+      room: records(room, 'added'), undo: state().undoStacks.get(MODEL)?.length, redo: state().redoStacks.get(MODEL)?.length ?? 0,
+      meshes: model.geometryResult?.meshes.map(({ expressId }) => expressId), storey: model.ifcDataStore!.spatialHierarchy?.byStorey.get(STOREY),
+    });
+  };
+  const said = (messages: { mock: { calls: Array<{ arguments: unknown[] }> } }) => messages.mock.calls.map((call) => String(call.arguments[0]));
+
+  it('leaves an element that is in a group someone else has changed since, and says why', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const messages = t.mock.method(toast, 'error', () => {});
+    const room = await sharedRoom(), wall = added(add(state(), ELEMENTS[0]));
+    const group = recordModellingCommit(useViewerStore, MODEL, (editor) => {
+      const { expressId } = editor.addEntity('IFCGROUP', ['0group0000000000000000', null, 'Mine', null, null]);
+      editor.addEntity('IFCRELASSIGNSTOGROUP', ['0groupr000000000000000', null, null, null, [`#${wall}`], null, `#${expressId}`]);
+      return expressId;
+    });
+    await settleRemesh();
+    state().mutationViews.get(MODEL)!.setAttribute(group, 'Name', 'Theirs');
+    state().invalidateHistoryForEntity(MODEL, group);
+    const before = picture(room);
+    state().undo(MODEL);
+    await settleRemesh();
+    assert.deepEqual(picture(room), before);
+    assert.match(said(messages).join(), /still uses the element.*Nothing was changed/);
+  });
+
+  for (const direction of ['undo', 'redo'] as const) {
+    it(`puts the ${direction} back here in full when the room fails twice, and does not say that nothing was changed`, async (t) => {
+      t.mock.method(console, 'error', () => {});
+      const messages = t.mock.method(toast, 'error', () => {});
+      const room = await sharedRoom();
+      added(add(state(), ELEMENTS[0]));
+      await settleRemesh();
+      if (direction === 'redo') { state().undo(MODEL); await settleRemesh(); }
+      const { room: _, ...before } = picture(room);
+      let calls = 0;
+      const { mirrorEntityCreate, mirrorEntityRemove } = state();
+      const failing = <A extends unknown[]>(mirror: (...args: A) => void) => (...args: A) => { if (++calls > 5) throw new Error('offline'); mirror(...args); };
+      useViewerStore.setState({ mirrorEntityCreate: failing(mirrorEntityCreate), mirrorEntityRemove: failing(mirrorEntityRemove) });
+      state()[direction](MODEL);
+      await settleRemesh();
+      const { room: __, ...after } = picture(room);
+      assert.deepEqual(after, before);
+      assert.equal(said(messages).length, 1);
+      assert.match(said(messages)[0], /part of it could not be put back in the shared room/);
+      assert.doesNotMatch(said(messages)[0], /Nothing was changed/);
+    });
+  }
+
+  it('brings back the members of the step that had already gone to the other stack', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(toast, 'error', () => {});
+    const room = await sharedRoom();
+    added(add(state(), ELEMENTS[0]));
+    const batch = state().mutationBatchTags.get(state().undoStacks.get(MODEL)!.at(-1)!.id)!;
+    state().recordMutationBatch(MODEL, [{ id: 'georef', type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId: MODEL, entityId: 0,
+      attributeName: 'georef.mapConversion.Eastings', oldValue: null, newValue: 5 }], batch);
+    useViewerStore.setState({ georefMutations: new Map([[MODEL, { mapConversion: { Eastings: 5 } }]]) as never });
+    await settleRemesh();
+    const before = picture(room), remove = state().mirrorEntityRemove;
+    let removals = 0;
+    useViewerStore.setState({ mirrorEntityRemove: (...args) => { if (++removals === 5) throw new Error('offline'); remove(...args); } });
+    state().undo(MODEL);
+    await settleRemesh();
+    assert.deepEqual(picture(room), before);
+    assert.deepEqual(state().georefMutations.get(MODEL), { mapConversion: { Eastings: 5 } });
+    state().undo(MODEL);
+    assert.deepEqual(state().undoStacks.get(MODEL), []);
+  });
+});
+
+describe('someone who is already in the room (#14700)', () => {
+  it('gets every reference of an added element, whatever the order the records arrive in', async () => {
+    const room = await sharedRoom();
+    const bytes = new TextEncoder().encode(STEP);
+    const store: IfcDataStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+    registerStoreSlot(store, SLOT);
+    const view = new MutablePropertyView(store.properties, 'theirs'), doc = collab.createCollabDoc(), refused: string[] = [];
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room.doc));
+    const detach = attachRemoteApply(docApi, fakeSession(doc), () => ({ modelId: MODEL, store }), {
+      isLocallyDeleted: () => false, onRejectedWrite: (reason) => refused.push(reason),
+      onProperty: () => {}, onPropertyDelete: () => {},
+      onAttribute: (_model, id, name, value) => { const reason = applyRemoteAttribute(view, store, id, name, value); if (reason) refused.push(reason); },
+      onEntityCreate: (target, path, ifcClass, attributes, source) =>
+        createRemoteOverlayEntity(target.store, view, path, ifcClass, attributes, (reason) => refused.push(reason), source),
+    });
+    // On a storey without a placement, so that a record of the file is given a reference too.
+    const wall = added(add(useViewerStore.getState(), ELEMENTS[0], 31));
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room.doc));
+    detach();
+    assert.deepEqual(refused, []);
+    const theirs = entityForPath(store, pathForEntity(room.store, wall)!)!;
+    const slots = view.getPositionalMutationsForEntity(theirs)!;
+    for (const slot of [5, 6]) assert.ok(view.getNewEntity(Number(String(slots.get(slot)).slice(1))), `slot ${slot} refers to a record`);
+    assert.ok(view.getNewEntity(Number(String(view.getPositionalMutationsForEntity(31)!.get(5)).slice(1))));
+  });
+});
+
+describe('a slot edit that reaches the room and then fails (#14700)', () => {
+  it('is taken back there too', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    const path = pathForEntity(room.store, 31)!, before = prop(room.doc, path, 'LongName') ?? null, mirror = state().mirrorAttributeEdit;
+    useViewerStore.setState({ mirrorAttributeEdit: (model, id, name, value) => { mirror(model, id, name, value); if (value === 'Long') throw new Error('late'); } });
+    assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(31, 7, 'Long')));
+    assert.equal(prop(room.doc, path, 'LongName') ?? null, before);
+  });
+});
+
+describe('a storey whose placement was taken away on purpose (#14700)', () => {
+  it('has none again after an undo of the add that gave it one', async () => {
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(STOREY, 5, null));
+    added(add(state(), ELEMENTS[0]));
+    const slot = () => state().mutationViews.get(MODEL)!.getPositionalMutationsForEntity(STOREY)?.get(5);
+    assert.match(String(slot()), /^#\d+$/);
+    state().undo(MODEL);
+    assert.equal(slot(), null);
+    assert.equal(prop(room.doc, pathForEntity(room.store, STOREY)!, 'ObjectPlacement') ?? null, null);
+  });
+});
+
+describe('undoing an element of many parts (#14700)', () => {
+  it('does not search the other elements once for each of them', async (t) => {
+    await sharedRoom();
+    useViewerStore.setState({ collabRoomId: null, collabSession: null, collabRoomModels: new Map() });
+    const state = () => useViewerStore.getState(), view = state().mutationViews.get(MODEL)!;
+    recordModellingCommit(useViewerStore, MODEL, (editor) => { for (let i = 0; i < 100; i++) editor.addEntity('IFCWALL', [`other ${i}`]); });
+    // Whoever holds the values of a record could change them, so the view's index reads it again each time it is asked.
+    const others = view.getNewEntities().map(({ attributes }) => attributes);
+    recordModellingCommit(useViewerStore, MODEL, (editor) => {
+      const points = Array.from({ length: 500 }, (_, i) => `#${editor.addEntity('IFCCARTESIANPOINT', [[i, 0, 0]]).expressId}`);
+      editor.addEntity('IFCPOLYLINE', [points]);
+    });
+    const searches = [t.mock.method(view, 'getNewEntitiesReferencing'), t.mock.method(view, 'readNewEntities')];
+    state().undo(MODEL);
+    assert.equal(view.getNewEntityCount(), others.length);
+    assert.ok(searches.reduce((sum, { mock }) => sum + mock.callCount(), 0) <= 2);
   });
 });

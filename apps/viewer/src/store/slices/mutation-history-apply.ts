@@ -80,11 +80,14 @@ function reportUnreplayable(
   toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
 }
 
-/** A point, profile, placement or shape an add wrote has no GlobalId and no mesh: spare it the search through all meshes. */
-const mayHaveMesh = (added: NewEntity | null): boolean => !added || getAttributeNamesAcrossSchemas(added.type)[0] === 'GlobalId';
+/** A point, profile, placement or shape an add wrote has no GlobalId and no mesh, a relationship has a GlobalId and
+ * no mesh: spare them the search through all meshes. */
+const mayHaveMesh = (added: NewEntity | null): boolean =>
+  !added || (!/^IfcRel/i.test(added.type) && getAttributeNamesAcrossSchemas(added.type)[0] === 'GlobalId');
 
-/** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). */
-export function applyUndoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
+/** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). A batch passes `stash` to collect the
+ * records it takes back and stores them itself in one update: a store update per record is most of the cost. */
+export function applyUndoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation, stash?: Map<string, NewEntity>): void {
   if (mutation.type === 'SESSION_EDIT') return; // Its retained domain state follows the Undo head.
   // Apply inverse mutation (skipHistory=true); skip onto a peer-deleted entity (#5223, see mutation-redo-remote-guard.ts)
   if (isTargetTombstoned(view, mutation)) {
@@ -145,10 +148,11 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     // Mutation shape has no dedicated field for it.
     const index = positionalIndex(mutation.attributeName);
     if (index !== null) {
-      if (mutation.oldValue === null || mutation.oldValue === undefined) {
+      // A slot that had been cleared goes back to cleared, not to the value the file gives it.
+      if ((mutation.oldValue === null || mutation.oldValue === undefined) && !mutation.oldValueCleared) {
         view.removePositionalMutation(mutation.entityId, index);
       } else {
-        view.setPositionalAttribute(mutation.entityId, index, mutation.oldValue as IfcAttributeValue, true);
+        view.setPositionalAttribute(mutation.entityId, index, (mutation.oldValue ?? null) as IfcAttributeValue, true);
       }
     }
     // If this mutation carried a mesh translation (gizmo / numeric
@@ -168,7 +172,8 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     // can restore it. Without this, redo finds an empty stash and becomes
     // a no-op for the create-then-undo-then-redo path.
     const overlay = view.getNewEntity(mutation.entityId);
-    if (overlay) {
+    if (overlay && stash) stash.set(`${modelId}:${mutation.entityId}`, overlay);
+    else if (overlay) {
       set((s) => {
         const next = new Map(s.removedNewEntities);
         next.set(`${modelId}:${mutation.entityId}`, overlay);
@@ -179,26 +184,30 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     // The view's `deleteEntity` returns false if it's already gone, which
     // is fine for redo to re-establish.
     view.deleteEntity(mutation.entityId);
-    get().mirrorEntityRemove(modelId, mutation.entityId);
-    // Also remove the created mesh from the scene + geometryResult (#4925).
-    if (mayHaveMesh(overlay)) stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
+    // The local half is finished even if the room cannot follow; the replay then takes both back (#14700).
+    try { get().mirrorEntityRemove(modelId, mutation.entityId); }
+    finally {
+      // Also remove the created mesh from the scene + geometryResult (#4925).
+      if (mayHaveMesh(overlay)) stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
+    }
   } else if (mutation.type === 'DELETE_ENTITY') {
     // Restore a source tombstone or replay an overlay-only entity.
     const stashKey = `${modelId}:${mutation.entityId}`;
     const stashed = get().removedNewEntities.get(stashKey);
-    if (stashed) {
-      view.restoreNewEntity(stashed);
-      if (roomSlotFor(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
-      syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
-    } else {
-      view.restoreFromTombstone(mutation.entityId);
-      mirrorSourceEntityRestore(get(), modelId, mutation.entityId, get().removedMeshes.get(stashKey)?.meshes ?? []);
+    const meshes = get().removedMeshes.get(stashKey)?.meshes;
+    if (stashed) view.restoreNewEntity(stashed);
+    else view.restoreFromTombstone(mutation.entityId);
+    try {
+      if (!stashed) mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
+      else if (roomSlotFor(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
+    } finally {
+      if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
+      // Re-insert the mesh removeEntity stashed when it pruned geometryResult (#4925).
+      restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
+      // Also un-hide — covers the (no-mesh) fallback path in removeEntity.
+      const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
+      if (cross.toGlobalId && cross.showEntity) cross.showEntity(cross.toGlobalId(modelId, mutation.entityId));
     }
-    // Re-insert the mesh removeEntity stashed when it pruned geometryResult (#4925).
-    restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
-    // Also un-hide — covers the (no-mesh) fallback path in removeEntity.
-    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
-    if (cross.toGlobalId && cross.showEntity) cross.showEntity(cross.toGlobalId(modelId, mutation.entityId));
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {
     // `oldValue` is the class right before this retype: restore it when an
     // earlier retype is still on the stack, otherwise drop the intent to
@@ -270,20 +279,20 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     const stashed = get().removedNewEntities.get(stashKey);
     // The undo left a part that something else uses; it is there already.
     if (view.hasNewEntity(mutation.entityId)) return;
-    if (stashed) {
-      view.restoreNewEntity(stashed);
-      if (roomSlotFor(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
-      syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
-    } else {
+    if (stashed) view.restoreNewEntity(stashed);
+    try {
+      if (stashed && roomSlotFor(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+    } finally {
+      if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
       // Source-buffer entities have no stash; the editor's deleteEntity
       // call simply re-tombstoned them — which is exactly what we want
       // here? No — for CREATE_ENTITY redo we want the entity to come back.
       // Source-entity creates are not a real path; CREATE_ENTITY in this
       // codebase only ever fires for overlay-added entities. Nothing to
       // do if the stash is empty (means the redo is unreachable).
+      // Bring the mesh back too, inverse of the undo handler's stash (#4925).
+      restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
     }
-    // Bring the mesh back too, inverse of the undo handler's stash (#4925).
-    restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
   } else if (mutation.type === 'DELETE_ENTITY') {
     // Redo of a delete: tombstone again. For overlay-only entities we
     // first stash the NewEntity (it'll be re-fetched for the next undo).
@@ -297,13 +306,15 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     }
     syncAuthoredTreeEntry(get(), modelId, mutation.entityId, overlay, false);
     view.deleteEntity(mutation.entityId);
-    get().mirrorEntityRemove(modelId, mutation.entityId);
-    // Drop the mesh back out, inverse of the undo handler's restore (#4925).
-    if (mayHaveMesh(overlay)) stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
-    // Re-hide the mesh — symmetric with the menu's delete handler
-    // and with the undo path above.
-    const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
-    if (cross.toGlobalId && cross.hideEntity) cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
+    try { get().mirrorEntityRemove(modelId, mutation.entityId); }
+    finally {
+      // Drop the mesh back out, inverse of the undo handler's restore (#4925).
+      if (mayHaveMesh(overlay)) stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
+      // Re-hide the mesh — symmetric with the menu's delete handler
+      // and with the undo path above.
+      const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
+      if (cross.toGlobalId && cross.hideEntity) cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
+    }
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {
     const newType = mutation.entityType ?? (typeof mutation.newValue === 'string' ? mutation.newValue : undefined);
     if (newType) {

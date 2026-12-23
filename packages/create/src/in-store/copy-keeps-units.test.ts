@@ -208,6 +208,65 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s takes a unit fr
   expect(stats.warnings).toEqual([]);
 });
 
+/** The file with that foot as project unit, and as the unit of `Length` in both sets. */
+const IN_FEET = FILE.replace('IFCUNITASSIGNMENT((#57))', 'IFCUNITASSIGNMENT((#81))').replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`)
+  .replace('IFCLENGTHMEASURE(30.),#30)', 'IFCLENGTHMEASURE(30.),#81)').replace("'Length',$,#30,30.", "'Length',$,#81,30.");
+
+it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [[how, 'set'], [how, 'member'], [how, 'set and member']] as const))('an element %s keeps the unit of a renamed %s', async (how, renamed) => {
+  const model = await open(IN_FEET), { view } = model;
+  const set = renamed === 'member' ? 'Pset_Own' : 'Pset_New', name = renamed === 'set' ? 'Length' : 'Span';
+  if (renamed !== 'member') view.renameProperty([WALL], { psetName: 'Pset_Own' }, { psetName: 'Pset_New' });
+  if (renamed !== 'set') view.renameProperty([WALL], { psetName: set, propName: 'Length' }, { psetName: set, propName: 'Span' });
+  const copy = HOW[how](model);
+  const { content, stats } = new StepExporter(model.store, view).export({ schema: 'IFC4', applyMutations: true });
+  const saved = await parse(content);
+  for (const id of [WALL, copy]) {
+    const length = extractPropertiesOnDemand(saved, id).find(s => s.name === set)?.properties.find(p => p.name === name);
+    expect(length, `#${id}`).toMatchObject({ value: 30, unitSiScale: 0.3048006 });
+  }
+  expect(stats.warnings).toEqual([]);
+});
+
+it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps the units it shows when its relationship was pointed at a set with other units', async how => {
+  // Wall B has sets of the same names as wall A, with `Length` in that foot. A's own sets have it in millimetres.
+  const { store, view, editor } = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#86=IFCPROPERTYSET('0PropertySetGlobalId86',$,'Pset_Own',$,(#87,#88));
+#87=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(12.),#81);
+#88=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('second'),$);
+#89=IFCRELDEFINESBYPROPERTIES('0RelPsetGlobalId000089',$,$,$,(#2),#86);
+#76=IFCELEMENTQUANTITY('0QuantitySetGlobalId76',$,'Qto_Own',$,$,(#77,#78));
+#77=IFCQUANTITYLENGTH('Length',$,#81,12.,$);
+#78=IFCQUANTITYCOUNT('Holes',$,$,1.,$);
+#79=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000079',$,$,$,(#2),#76);
+#40=IFCPROPERTYSET(`));
+  view.setPositionalAttribute(47, 5, '#86');
+  view.setPositionalAttribute(97, 5, '#76');
+  view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  const shownProperty = view.getForEntity(WALL).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === 'Length')!;
+  const shownQuantity = view.getQuantitiesForEntity(WALL).find(set => set.name === 'Qto_Own')!.quantities.find(q => q.name === 'Length')!;
+  expect(shownProperty).toMatchObject({ value: 12, unitSiScale: 0.3048006 });
+  const copy = HOW[how]({ store, view, editor });
+  const saved = await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  expect(extractPropertiesOnDemand(saved, copy).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === 'Length'))
+    .toMatchObject({ value: 12, unitSiScale: 0.3048006 });
+  expect(extractQuantitiesOnDemand(saved, copy).find(set => set.name === 'Qto_Own')!.quantities.find(q => q.name === 'Length'))
+    .toMatchObject({ value: shownQuantity.value, explicitUnitSiScale: shownQuantity.explicitUnitSiScale });
+});
+
+it('a quantity whose unit cannot be converted is copied without one when two sets of the element could be its set', async () => {
+  // Both have the same name and GlobalId, and `Courses` in different units: nothing says which one it is.
+  const { store, view, editor } = await open(FILE.replace('#97=IFCRELDEFINESBYPROPERTIES(', `#38=IFCCONTEXTDEPENDENTUNIT(#33,.LENGTHUNIT.,'row');
+#76=IFCELEMENTQUANTITY('0QuantitySetGlobalId50',$,'Qto_Own',$,$,(#77));
+#77=IFCQUANTITYLENGTH('Courses',$,#38,4.,$);
+#79=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000079',$,$,$,(#1),#76);
+#97=IFCRELDEFINESBYPROPERTIES(`));
+  view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  const copy = HOW.duplicated({ store, view, editor });
+  const courses = view.getQuantitiesForEntity(copy).flatMap(set => set.quantities).filter(q => q.name === 'Courses');
+  expect(courses).toMatchObject([{ value: 4 }]);
+  expect(courses[0].unit).toBeUndefined();
+});
+
 it('copying a large set reads each record of the file a few times at most, for all targets together', async () => {
   const COUNT = 200, TARGETS = 3;
   const names = Array.from({ length: COUNT }, (_, i) => `Length ${i}`);

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A long steel member cut at a slope keeps its 0.46 mm wide face. The needle
+//! A long steel member that is cut keeps its 0.46 mm wide face. The needle
 //! filter used to drop both triangles of such a face while its neighbours kept all
 //! four corners, which left a gap as long as the beam (#14623, found with #14475).
 //!
@@ -19,12 +19,13 @@ use voids_common::production::build_void_index_like_production;
 const BEAM: u32 = 50;
 
 /// A 4.5 m bar of 100 x 50 mm with a 0.46 mm step along its upper side. A
-/// half-space at a slope of 1:5 takes its far end off at 4.4 m. It has a boundary,
+/// half-space takes its far end off at 4.4 m, square (`slope` 0) or at a slope. It
+/// has a boundary,
 /// 2 x 2 m, because the kernel subtracts only a bounded one and consolidates the
 /// result: a plain `IfcHalfSpaceSolid` clips triangle by triangle. The opening is
 /// 30 mm wide and 1 m long and goes through the bar's lower half. `unit` is how
 /// many file units make a metre.
-fn beam_ifc(unit: f64, opening: bool) -> String {
+fn beam_ifc(unit: f64, slope: f64, opening: bool) -> String {
     let n = |metres: f64| format!("{:.6}", metres * unit);
     let length_unit = if unit == 1.0 {
         "$,.METRE."
@@ -62,7 +63,7 @@ fn beam_ifc(unit: f64, opening: bool) -> String {
         "#21=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#20);".to_string(),
         format!("#22=IFCEXTRUDEDAREASOLID(#21,#5,#7,{});", n(4.5)),
         format!("#23=IFCCARTESIANPOINT((0.,0.,{}));", n(4.4)),
-        "#24=IFCDIRECTION((-0.2,0.,1.));".to_string(),
+        format!("#24=IFCDIRECTION(({:.6},0.,1.));", -slope),
         "#25=IFCAXIS2PLACEMENT3D(#23,#24,$);".to_string(),
         "#26=IFCPLANE(#25);".to_string(),
         "#27=IFCPOLYGONALBOUNDEDHALFSPACE(#26,.F.,#5,#44);".to_string(),
@@ -103,8 +104,8 @@ fn beam_ifc(unit: f64, opening: bool) -> String {
 }
 
 /// The beam as a load makes it, in metres.
-fn load(unit: f64, opening: bool) -> Mesh {
-    let content = beam_ifc(unit, opening);
+fn load(unit: f64, slope: f64, opening: bool) -> Mesh {
+    let content = beam_ifc(unit, slope, opening);
     let mut decoder = EntityDecoder::with_index(&content, build_entity_index(&content));
     let router = GeometryRouter::with_units(&content, &mut decoder);
     let voids = build_void_index_like_production(&content);
@@ -119,35 +120,39 @@ fn load(unit: f64, opening: bool) -> Mesh {
             .values()
             .flatten()
             .all(|f| f.reason != BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
-        "the kernel makes the sloped cut, not the plane clip: {failures:?}"
+        "the kernel makes the cut, not the plane clip: {failures:?}"
     );
     mesh
 }
 
+/// Metres and millimetres, each with a square cut, which leaves the gap without the
+/// fix, and with a sloped one, which does not.
+const CASES: [(f64, f64); 4] = [(1.0, 0.0), (1000.0, 0.0), (1.0, 0.2), (1000.0, 0.2)];
+
 #[test]
-fn a_sloped_cut_leaves_no_gap_in_a_narrow_face_in_metres_and_millimetres() {
-    for unit in [1.0, 1000.0] {
-        let beam = load(unit, false);
-        assert!(is_watertight(&beam), "1 m = {unit} units");
-        // 50.23 cm2 of section over a mean length of 4.41 m.
+fn a_cut_leaves_no_gap_in_a_narrow_face_in_metres_and_millimetres() {
+    for (unit, slope) in CASES {
+        let beam = load(unit, slope, false);
+        assert!(is_watertight(&beam), "1 m = {unit} units, slope {slope}");
+        // 50.23 cm2 of section over the mean length.
         let volume = signed_volume(&beam);
         assert!(
-            (volume - 0.02215).abs() < 1.0e-4,
-            "1 m = {unit} units: {volume} m3"
+            (volume - 0.005023 * (4.4 + 0.05 * slope)).abs() < 1.0e-5,
+            "1 m = {unit} units, slope {slope}: {volume} m3"
         );
     }
 }
 
 #[test]
 fn an_opening_through_the_same_beam_stays_open() {
-    for unit in [1.0, 1000.0] {
-        let beam = load(unit, true);
-        assert!(is_watertight(&beam), "1 m = {unit} units");
-        let removed = signed_volume(&load(unit, false)) - signed_volume(&beam);
+    for (unit, slope) in CASES {
+        let beam = load(unit, slope, true);
+        assert!(is_watertight(&beam), "1 m = {unit} units, slope {slope}");
+        let removed = signed_volume(&load(unit, slope, false)) - signed_volume(&beam);
         // 30 x 50 x 1000 mm.
         assert!(
             (removed - 0.0015).abs() < 1.0e-5,
-            "1 m = {unit} units: {removed} m3"
+            "1 m = {unit} units, slope {slope}: {removed} m3"
         );
     }
 }

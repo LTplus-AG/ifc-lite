@@ -262,13 +262,16 @@ fn consolidated(bar: Mesh, unit: f64) -> Mesh {
     ClippingProcessor::with_unit_scale(1.0 / unit).consolidate(bar)
 }
 
-/// The steel beam's 0.449 mm, then around the kernel's 15.3 um grid and below
-/// 10 um, in a metre file and in a millimetre file. A 0.6 mm riser is above the
-/// needle limit in both and shows what the others are held to.
+/// The steel beam's 0.449 mm and down to the kernel's 15.3 um grid, in a metre file
+/// and in a millimetre file. A 0.6 mm riser is above the needle limit in both and
+/// shows what the others are held to. Below the grid only the millimetre file keeps
+/// the face: in metres the conformed result, closed at 0.1 mm, is taken before any
+/// needle is looked at, as on main.
 #[test]
 fn a_narrow_face_whose_neighbours_need_it_survives_in_metres_and_millimetres() {
-    for unit in [1.0, 1000.0] {
-        for rise in [600.0e-6, 449.0e-6, 16.0e-6, 15.0e-6, 9.0e-6] {
+    let rises = [600.0e-6, 449.0e-6, 100.0e-6, 16.0e-6, 15.0e-6, 9.0e-6];
+    for (unit, rises) in [(1.0, &rises[..4]), (1000.0, &rises[..])] {
+        for &rise in rises {
             let output = consolidated(stepped_bar(rise, 1, unit), unit);
             assert!(
                 strictly_paired_at(&output, MICROMETRES / unit),
@@ -303,15 +306,16 @@ fn the_source_cleanup_still_opens_a_face_narrower_than_its_grid() {
     }
 }
 
-/// The bar's far end cut off at a slope, then an opening through its lower half.
-/// The riser runs past both, and the opening stays open.
+/// The bar's far end cut off square, then an opening through its lower half. The
+/// riser runs past both, and the opening stays open. (After a sloped cut the raw
+/// kernel mesh is the cleaner one and is kept, so no needle is dropped there.)
 #[test]
-fn a_narrow_face_survives_a_sloped_cut_and_an_opening() {
+fn a_narrow_face_survives_a_square_cut_and_an_opening() {
     for unit in [1.0, 1000.0] {
         let clipper = ClippingProcessor::with_unit_scale(1.0 / unit);
-        let scaled = |mut tris: Vec<[[f64; 3]; 3]>, slope: f64| {
+        let scaled = |mut tris: Vec<[[f64; 3]; 3]>| {
             for p in tris.iter_mut().flatten() {
-                *p = [p[0] * unit, p[1] * unit, (p[2] + slope * p[0]) * unit];
+                *p = p.map(|c| c * unit);
             }
             tris_to_mesh(&tris)
         };
@@ -323,11 +327,11 @@ fn a_narrow_face_survives_a_sloped_cut_and_an_opening() {
             assert!(riser_area(&out) > 0.95 * 460.0e-6 * 4.4, "{} m2", riser_area(&out));
             (raw, signed_volume(&out))
         };
-        let end = scaled(box_mesh([-1.0, -1.0, 4.4], [1.0, 1.0, 6.0]), 0.2);
-        let opening = scaled(box_mesh([0.06, -0.1, 1.0], [0.09, 0.2, 2.0]), 0.0);
+        let end = scaled(box_mesh([-1.0, -1.0, 4.4], [1.0, 1.0, 6.0]));
+        let opening = scaled(box_mesh([0.06, -0.1, 1.0], [0.09, 0.2, 2.0]));
 
-        let (sloped, before) = cut(&stepped_bar(460.0e-6, 1, unit), &end);
-        let (_, after) = cut(&sloped, &opening);
+        let (shortened, before) = cut(&stepped_bar(460.0e-6, 1, unit), &end);
+        let (_, after) = cut(&shortened, &opening);
 
         assert!((before - after - 0.03 * 0.05).abs() < 5.0e-6, "the opening is {} m3", before - after);
     }

@@ -899,6 +899,24 @@ it cleanly as if an older server had answered, and the change is silently
 absent. The keys above are built in `apps/server/src/routes/parse/cache_keys.rs`;
 that module is the single definition of each one.
 
+### After an upgrade
+
+A release that corrects the converted result raises the suffixes too, so the
+server no longer finds what an earlier version stored. The release notes of
+`@ifc-lite/server-bin` name the new keys. Clients that have the file need
+nothing: they upload it, and the server converts it once more. Two cases need
+a hand:
+
+- **A model opened only by its hash** ([below](#opening-a-stored-result-without-the-file))
+  answers `404`. Upload the original file to the server again, with the options
+  the client asks for. The same applies to an entry that has expired
+  (`CACHE_MAX_AGE_DAYS`).
+- **Old and new servers behind one address**, while an update rolls out: a model
+  that one version converted may have no properties or 2D symbols on the other
+  (`404`), or older ones. Open the model again once every server runs the new
+  version, or send each client to the same server throughout. A separate
+  `CACHE_DIR` for each version does not help.
+
 ### Cache Flow
 
 ```mermaid
@@ -1128,7 +1146,8 @@ const dataModel = await client.fetchDataModel(result.cache_key);
 
 `parseParquet` takes the same reference. Neither hashes or uploads anything,
 and a miss rejects with an `IfcServerError` (`404`, `NOT_FOUND`) instead of
-falling back to an upload: there are no bytes to send. Store the result with
+falling back to an upload: there are no bytes to send. This also happens
+[after an upgrade](#after-an-upgrade) that raises the cache keys. Store the result with
 the layout the client asks for (`parquet_layout=shared-shapes`, and
 `stream_shapes=cross-batch` on the stream route), because the layout is part of
 the cache identity.

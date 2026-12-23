@@ -614,7 +614,7 @@ describe('streaming demand (#13165)', () => {
       demand.setProbeTile(tiles[0], many[150]);
       await settle(600);
       assert.ok(shown().includes(many[150]!), 'an object in one of its last parts can be asked for');
-      assert.ok(mine() <= n / 4 + 1);
+      assert.deepEqual([shown().length, mine()], [n, n / 4], 'and it takes no more places then');
       controller.abort();
     });
 

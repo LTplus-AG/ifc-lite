@@ -8,9 +8,8 @@
  * the panel shows, the count of a STEP export with the records that export edits.
  */
 
-import { EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
+import { computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
-import { mapConversionRotation } from './map-conversion-rotation';
 
 /** A cleared text field is an absent one. */
 const stated = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
@@ -25,19 +24,26 @@ type Axis = Partial<Pick<MapConversion, 'xAxisAbscissa' | 'xAxisOrdinate'>>;
 /** The axis of a conversion that is not rotated. */
 const UNROTATED = { xAxisAbscissa: 1, xAxisOrdinate: 0 };
 /** An angle typed back returns its axis with the error of cos and sin: 90 degrees gives 6e-17 for 0. */
-const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-8;
+const TOLERANCE = 1e-8;
+
+/** Whether both state the same rotation; one axis value without the other states none. -180 and 180 degrees are the same. */
+function sameRotation(a: Axis, b: Axis): boolean {
+  const degrees = ({ xAxisAbscissa, xAxisOrdinate }: Axis): number => computeAngleToGridNorth(xAxisAbscissa, xAxisOrdinate) ?? 0;
+  return Math.abs(Math.sin((degrees(a) - degrees(b)) * Math.PI / 360)) <= TOLERANCE;
+}
 
 /**
- * Whether the edited axis values change what the conversion of the file states. A value the file lacks is unchanged only
- * while the rotation stays the same: -1 without an ordinate is no rotation, -1 with ordinate 0 is one of 180 degrees.
+ * Whether the edited axis values change what the conversion of the file states: its rotation, or a value the panel shows.
+ * The rotation decides first, because the values alone do not tell: -1 without an ordinate is no rotation, -1 with
+ * ordinate 0 is one of 180 degrees, and so is the step from 1e-9 to -1e-9.
  */
 export function changesAxis(file: Axis | undefined, edited: Axis): boolean {
-  const after = { xAxisAbscissa: edited.xAxisAbscissa ?? file?.xAxisAbscissa, xAxisOrdinate: edited.xAxisOrdinate ?? file?.xAxisOrdinate };
-  const sameRotation = file !== undefined && same(mapConversionRotation(after), mapConversionRotation(file));
-  return (['xAxisAbscissa', 'xAxisOrdinate'] as const).some(field => {
-    const value = edited[field], before = file?.[field] ?? (sameRotation ? UNROTATED[field] : undefined);
-    return value !== undefined && (before === undefined || !same(value, before));
-  });
+  const fields = (['xAxisAbscissa', 'xAxisOrdinate'] as const).filter(field => edited[field] !== undefined);
+  if (fields.length === 0) return false;
+  if (!file) return true;
+  const after = { xAxisAbscissa: edited.xAxisAbscissa ?? file.xAxisAbscissa, xAxisOrdinate: edited.xAxisOrdinate ?? file.xAxisOrdinate };
+  return !sameRotation(file, after)
+    || fields.some(field => Math.abs(after[field]! - (file[field] ?? UNROTATED[field])) > TOLERANCE);
 }
 
 /**

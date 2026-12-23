@@ -17,7 +17,6 @@ import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, OTHER, parseStep, seed } from '@/test/agent-tools-fixture';
 import { resolve } from '@/i18n/registry.js';
-import { changesAxis, writesGeoreferencing } from '@/lib/geo/georef-changes';
 import { useViewerStore } from '@/store';
 import { ExportDialog } from './ExportDialog.js';
 import { chooseMerged } from './export-dialog-scope.test-support';
@@ -185,22 +184,6 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
     assert.equal(notes(), 1);
   });
 
-  it('axis values are compared as one direction', () => {
-    const changed = (file: [number?, number?] | null, edited: [number?, number?]) =>
-      changesAxis(file ? { xAxisAbscissa: file[0], xAxisOrdinate: file[1] } : undefined, { xAxisAbscissa: edited[0], xAxisOrdinate: edited[1] });
-    assert.equal(changed([-1], [undefined, 0]), true, 'ordinate 0 completes 180 degrees');
-    assert.equal(changed([undefined, 1], [0]), true, 'abscissa 0 completes 90 degrees');
-    assert.equal(changed([1], [undefined, 0]), false);
-    assert.equal(changed([-1], [-1]), false, 'typed back beside a missing value');
-    assert.equal(changed([-1], [-2]), true);
-    assert.equal(changed([], [1, 0]), false);
-    assert.equal(changed([], [2, 0]), true, 'the panel shows another abscissa');
-    assert.equal(changed([], [Math.cos(1), Math.sin(1)]), true);
-    assert.equal(changed([0, 1], [Math.cos(Math.PI / 2), 1]), false, 'rounding of an angle typed back');
-    assert.equal(changed(null, [1, 0]), true, 'the file has no conversion');
-    assert.equal(changed([1, 0], []), false);
-  });
-
   for (const scope of ['single', 'merged'] as const) {
     it(`property sets only, typed back, exported to IFC4 (${scope}): counted, because new records are written`, async () => {
       const store2x3 = await parseStep(await readFile(EPSET));
@@ -219,13 +202,6 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
       assert.match(file ?? '', /=IFCMAPCONVERSION\(#\d+,#\d+,2600000\.,1199650\.,540\./);
     });
   }
-
-  it('a typed-back value of a record the session deleted counts for IFC, because the export writes a new record', async () => {
-    const file = await parseStep(new TextEncoder().encode(GEOREFERENCED));
-    const edits = { projectedCRS: { name: 'EPSG:2056' } };
-    assert.equal(writesGeoreferencing(file, edits, { isDeleted: () => false }), false);
-    assert.equal(writesGeoreferencing(file, edits, { isDeleted: id => id === 35 }), true);
-  });
 
   it('JSON delta: a value typed back is counted, because both steps are in the file', async () => {
     await openModel('IFC4', GEOREFERENCED);

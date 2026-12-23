@@ -181,6 +181,19 @@ test('a terrain that is refused keeps its record, and the others go on (#14745)'
   }
 });
 
+for (const value of [Number.NaN, Infinity]) {
+  test(`a terrain with a point at ${value} is refused, not taken for one the pad does not reach (#14745)`, async () => {
+    const broken = ground();
+    broken.positions[0] = value;
+    const { cut } = open([[broken]]);
+    const { cut: done, refused } = await cut();
+    assert.deepEqual([done, refused.map(({ modelId }) => modelId)], [[], ['t1']]);
+    assert.match(refused[0]!.reason, /^The terrain has a point/);
+    assert.equal(meshesOf('t1')[0], broken);
+    assert.deepEqual([...uncutTerrainMeshes()], []);
+  });
+}
+
 // ---- Other ground or another building under the same id ---------------------
 
 test('a terrain that is replaced under the same id is not taken for the old one (#14745)', async () => {

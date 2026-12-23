@@ -54,6 +54,7 @@ function reaches(mesh: MeshData, mask: readonly TerrainTriangle[], translation: 
     const offset = (mesh.origin?.[axis] ?? 0) + translation[axis]!;
     let min = Infinity, max = -Infinity;
     for (let i = axis; i < mesh.positions.length; i += 3) { min = Math.min(min, mesh.positions[i]! + offset); max = Math.max(max, mesh.positions[i]! + offset); }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return true; // Not known, so the cut has to look at it, and refuses it.
     const side = mask.flat().map((point) => point[axis / 2]!);
     return Math.max(...side) > min && Math.min(...side) < max;
   });

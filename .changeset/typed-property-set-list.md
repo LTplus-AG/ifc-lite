@@ -9,4 +9,4 @@ STEP export to IFC2X3, which has no such list, now writes one relation per set. 
 
 A rewritten relation that repeats a set now names it once, and one that comes down to a single set names it as a plain reference.
 
-Saving an opened file again now keeps its `IfcRelDefinesByProperties` in the order the file has them, and `serializeSubset` writes all records in file order. Both sorted them by number before, so a relation that an earlier save split could change places with a later one, and the next edit by name would reach the wrong one of two sets with the same name.
+Saving an opened file again and `serializeSubset` now keep its `IfcRelDefinesByProperties` in the order the file has them. Both sorted them by number before, so a relation that an earlier save split could change places with a later one, and the next edit by name would reach the wrong one of two sets with the same name.

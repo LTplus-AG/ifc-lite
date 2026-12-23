@@ -25,6 +25,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EffectiveEntityIndex } from './effective-index.js';
 
 /** The subset of an entity reference the exporters read. */
 export interface ExportEntityRef {
@@ -121,12 +122,6 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
   };
 }
 
-/** The part of the effective index {@link propertyRelationsInFileOrder} reads. */
-interface PropertyRelations extends Pick<CompleteEntityIndex, 'get'> {
-  readonly byType: { get(type: string): Iterable<number> | undefined };
-  isOverlayCreated(id: number): boolean;
-}
-
 /**
  * `records` (ascending by id), with each `IfcRelDefinesByProperties` in the
  * place of the one the file has at that turn. Everything else stays put.
@@ -138,15 +133,27 @@ interface PropertyRelations extends Pick<CompleteEntityIndex, 'get'> {
  */
 export function propertyRelationsInFileOrder(
   records: Iterable<[number, ExportEntityRef]>,
-  index: PropertyRelations,
+  index: Pick<EffectiveEntityIndex, 'byType' | 'get' | 'isOverlayCreated'>,
 ): Iterable<[number, ExportEntityRef]> {
+  const ids = index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? [];
+  const sourceRef = (id: number) => index.isOverlayCreated(id) ? undefined : index.get(id);
+  // Nearly every file has them in order already, which takes no copy to see.
+  let lastId = -1, lastOffset = -1;
+  const inOrder = ids.every(id => {
+    const ref = sourceRef(id);
+    if (!ref) return true;
+    const follows = id > lastId && ref.byteOffset > lastOffset;
+    lastId = id;
+    lastOffset = ref.byteOffset;
+    return follows;
+  });
+  if (inOrder) return records;
   const relations = new Map<number, ExportEntityRef>();
-  for (const id of index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
-    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
+  for (const id of ids) {
+    const ref = sourceRef(id);
     if (ref) relations.set(id, ref);
   }
   const inFile = [...relations].sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
-  if (inFile.every(([id], i) => i === 0 || inFile[i - 1][0] < id)) return records;
   return {
     *[Symbol.iterator]() {
       let turn = 0;

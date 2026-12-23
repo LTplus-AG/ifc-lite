@@ -156,6 +156,8 @@ export function parseStep(text: string): ParsedStep {
     const body = data.slice(bodyStart, bodyEnd);
     const full = data.slice(hashStart, semi + 1).trim();
     const upperType = type.toUpperCase();
+    // A repeated id counts as its last record, in that record's place (#7682).
+    instances.delete(id);
     instances.set(id, { id, type: upperType, body, full, bodyStart: bodyStart - hashStart });
     // Only IfcRoot records carry a GlobalId (their first attribute); a property
     // or material whose first string happens to be 22 characters must not answer for one.
@@ -313,11 +315,14 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   return { keep, rewritten: spatial.rewritten };
 }
 
-/** Serialize the subset back into a valid STEP file (records in file order, header preserved).
- * Sorting them by number would reorder the property sets of an element (#14588). */
+/** Serialize the subset back into a valid STEP file (header preserved). Records are sorted by number, but
+ * the property relations keep their order in the file, which orders the sets of an element (#14588). */
 export function serializeSubset({ keep, rewritten }: Subset, parsed: ParsedStep): string {
-  const lines: string[] = [];
-  for (const [id, record] of parsed.instances) if (keep.has(id)) lines.push(rewritten.get(id) ?? record.full);
+  const kept = [...keep].filter((id) => parsed.instances.has(id)).sort((a, b) => a - b);
+  const isRelation = (id: number) => parsed.instances.get(id)!.type === 'IFCRELDEFINESBYPROPERTIES';
+  const relations = [...parsed.instances.keys()].filter((id) => keep.has(id) && isRelation(id));
+  let turn = 0;
+  const lines = kept.map((id) => isRelation(id) ? relations[turn++] : id).map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
   return parsed.header + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
 }
 

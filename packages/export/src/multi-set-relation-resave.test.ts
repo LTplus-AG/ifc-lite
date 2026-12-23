@@ -107,3 +107,15 @@ describe.each(Object.entries(AGAIN))('#14588 the sets keep their order after a s
     for (const id of [1, 2]) expect(await beforeAndAfterEdit(second, id), `wall #${id}`).toEqual(await beforeAndAfterEdit(first, id));
   });
 });
+
+it('#14588 a repeated record number keeps the place of its last record', async () => {
+  // Read with #20 last: B, then C. The subset must not move C to where #20 first stood.
+  const later = "#20=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE20',#9,$,$,(#1,#2),#31);\n";
+  const text = source('IFC4', '#31')
+    .replace(/#40=.*\n/, `#15=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE15',#9,$,$,(#1,#2),#14);\n${later}`);
+  const expected = await beforeAndAfterEdit(text, 1);
+  expect(expected.before).toEqual(['Same=B', 'Same=C']);
+  for (const [name, again] of Object.entries(AGAIN)) {
+    expect(await beforeAndAfterEdit(await again(text, 'IFC4'), 1), name).toEqual(expected);
+  }
+});

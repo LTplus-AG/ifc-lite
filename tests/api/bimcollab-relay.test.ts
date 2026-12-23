@@ -40,6 +40,35 @@ test('BIMcollab relay: anchored read paths and GUIDs only, no traversal or escap
   }
 });
 
+test('BIMcollab relay: a route picks one of the two Documents hosts, input never names one', async () => {
+  const upstream = (path: string) => resolveBimcollabRoute(path)?.target.href;
+  assert.equal(upstream(`docs/${GUID}/projects`), `https://api.eu.bimcollab.com/spaces/${GUID}/documents/v1/projects`);
+  assert.equal(upstream(`docs/uk/${GUID}/documents/id/download`), `https://api.uk.bimcollab.com/spaces/${GUID}/documents/v1/documents/id/download`);
+  for (const path of [`docs/eu/${GUID}/projects`, `docs/us/${GUID}/projects`, `docs/UK/${GUID}/projects`, `docs/uk/uk/${GUID}/projects`,
+    `docs/api.uk.bimcollab.com/${GUID}/projects`, `docs/evil.test/${GUID}/projects`, `docs/constructor/${GUID}/projects`,
+    `docs/${GUID}/uk/projects`, 'docs/uk/projects', 'docs/uk', `docs/uk/${GUID}`, `docs/uk/${GUID}/companies`, `docs/uk/${GUID}x/projects`]) {
+    assert.equal(resolveBimcollabRoute(path), null, path);
+  }
+  const { handler, calls } = fixture();
+  const response = await handler(request(`docs/uk/${GUID}/projects?limit=1&host=evil.test&region=eu`, { headers: { cookie: 'browser=1' } }));
+  assert.equal(response.status, 200);
+  assert.equal(calls[0].url, `https://api.uk.bimcollab.com/spaces/${GUID}/documents/v1/projects?limit=1&host=evil.test&region=eu`);
+  assert.deepEqual([...calls[0].headers.keys()].sort(), ['accept', 'authorization', 'bimcollab-space-guid']);
+  assert.equal(calls[0].headers.get('bimcollab-space-guid'), GUID);
+  assert.equal(calls[0].init.credentials, 'omit');
+  assert.equal(calls[0].init.redirect, 'manual');
+});
+
+test('BIMcollab relay: a redirect from one Documents host to the other is refused, bearer not sent on', async () => {
+  for (const [path, other] of [[DOCS, 'uk'], [`docs/uk/${GUID}`, 'eu']]) {
+    const { handler, calls } = fixture(() => new Response(null, { status: 307, headers: {
+      location: `https://api.${other}.bimcollab.com/spaces/${GUID}/documents/v1/projects`,
+    } }));
+    assert.equal((await handler(request(`${path}/projects`))).status, 502);
+    assert.equal(calls.length, 1);
+  }
+});
+
 test('BIMcollab relay: one DNS label shared with the OAuth token validator; positive safe integers', () => {
   for (const label of ['a', 'space-123', 'a'.repeat(63)]) {
     assert.ok(resolveBimcollabRoute(`space/${label}/download/42`));

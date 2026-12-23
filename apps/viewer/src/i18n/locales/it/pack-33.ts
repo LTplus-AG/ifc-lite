@@ -77,6 +77,8 @@ export const pack33It = {
   "modelLoad.shapesChanged": "Il modello è cambiato durante la preparazione del risultato, quindi non c’è un risultato. Riprova.",
   "modelLoad.shapesDisplaced": "“{model}” è stato ruotato o allineato a un altro modello dopo l’apertura dalla copia salvata in questo browser. Le sue forme sarebbero nel posto sbagliato, quindi non c’è un risultato. Apri di nuovo il file da solo, lascia l’orientamento a 0 e riprova.",
   "modelLoad.shapesUnreadable": "Alcune forme di “{model}” non sono state lette, quindi non c’è un risultato completo. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file e riprova.",
+  "modelLoad.storeysKeptMoving": "I piani hanno continuato a spostarsi durante il controllo, quindi non c’è un risultato. Ripetilo quando sono fermi.",
+  "modelLoad.modelsChanged": "I modelli sono cambiati durante il controllo, quindi non c’è un risultato. Ripetilo.",
   "newIfc.title": "Revisiona nuovo file IFC",
   "newIfc.scope": "Crea solo un nuovo progetto, Site/Building nativi e i piani forniti. Unità e quote devono essere fornite; non vengono dedotte geometrie di elementi né requisiti di progetto.",
   "newIfc.noUndo": "Questa operazione crea un file separato. Scaricare un file e sostituire una sessione del visualizzatore non sono modifiche di creazione e non dispongono dell'annullamento delle modifiche al modello.",

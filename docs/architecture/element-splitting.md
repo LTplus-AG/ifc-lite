@@ -369,11 +369,13 @@ sourceExpressId, targetExpressIds)` (`metadata-clone.ts`) that:
 2. Same for `IfcRelDefinesByType` (occurrence → type).
 3. Same for `IfcRelAssociatesClassification` and
    `IfcRelAssociatesMaterial`.
-4. Same for `IfcRelContainedInSpatialStructure` (storey
-   containment) — actually the in-store wall builder already
-   creates this; we just append.
-5. Same for `IfcRelAggregates` if the source was a child of an
-   element assembly.
+4. Leaves `IfcRelContainedInSpatialStructure` (storey containment)
+   alone: the in-store builders already write it for the new element.
+5. Same as 1 for `IfcRelAggregates` if the source was a child of an
+   element assembly. A new room already has an `IfcRelAggregates` from
+   its builder and an object may have only one, so it keeps that one. If
+   the original room is part of another space on the same storey, the new
+   room's relation is pointed at that space.
 
 This helper is the centrepiece of "lossless property carry-over"
 and is unit-testable in isolation.

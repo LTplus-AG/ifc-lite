@@ -67,8 +67,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
         modelId: model.id, idOffset: model.idOffset ?? 0,
         maxExpressId: model.maxExpressId ?? 0,
       }, context).meshes;
-      const shaped = flat && new Set(meshes.map((mesh) => mesh.expressId));
-      assertModelShapesComplete(state, model, (id) => shaped?.has(id) === true);
+      assertModelShapesComplete(state, model, meshes, flatMeshes.length);
       if (meshes.length === 0) continue;
       // `useIfcLoader` shifts every `mesh.expressId` into the GLOBAL id space by
       // this model's `idOffset` while `ifcDataStore` stays LOCAL, so the adapter

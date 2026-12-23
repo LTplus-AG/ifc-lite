@@ -204,8 +204,7 @@ async function buildClashCatalogInner(
     const sourceMeshes = useFallback
       ? withInstancedMeshes(stored ? { ...geometryResult, meshes: flatMeshes } : geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
       : flatMeshes;
-    const shaped = stored && new Set(sourceMeshes.map((mesh) => mesh.expressId));
-    assertModelShapesComplete(state, model, (id) => shaped?.has(id) || snap?.entityMap.has(id) === true);
+    assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
 
     const survivingKeysByLocalRef = new Map<number, string[]>();
     const recordSurviving = (localRef: number, key: string) => {

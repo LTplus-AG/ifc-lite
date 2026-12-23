@@ -16,6 +16,7 @@ import { after, before, beforeEach, it } from 'node:test';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { decodeInstancedShard, encodeInstancedShard, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
@@ -61,11 +62,13 @@ const boxNormals = () => new Float32Array(24).fill(Math.SQRT1_2);
 
 const wall = (expressId: number, x: number, color: MeshData['color']): MeshData =>
   ({ expressId, ifcType: 'IfcWall', modelIndex: 0, color, positions: boxPositions(x), normals: boxNormals(), indices: BOX_INDICES.slice() });
-/** Walls 1 and 2 overlap and keep their own mesh; walls 3 and 4 share one instanced shape. */
-const flatWalls = () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1])];
-const shard = () => encodeInstancedShard(
+/** Walls 1 and 2 overlap and keep their own mesh; walls 3 and 4 share one instanced shape. Wall 5 has both kinds: its mesh stands alone. */
+const flatWalls = () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])];
+/** Occurrences as [wall, x, opacity]. Wall 5's is the part of it that touches another wall (1). */
+const OCCURRENCES: [number, number, number?][] = [[3, 0], [4, 6], [5, -0.5]];
+const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard(
   [{ positions: boxPositions(0), normals: boxNormals(), indices: BOX_INDICES, origin: [0, 0, 0] }],
-  [3, 4].map((entityId, i) => ({ templateIndex: 0, entityId, color: [0, 1, 0, 1] as const, transform: [1, 0, 0, i * 6, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
+  occurrences.map(([entityId, x, alpha = 1]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, alpha] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
 );
 
 /** The stand-in disk the reopen's I/O worker reads. */
@@ -100,7 +103,7 @@ function show(scene: Scene): void {
 const newScene = () => { const scene = new Scene(undefined, () => true); scene.setQuantizedBatches(true); return scene; };
 
 function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): void {
-  useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 4, geometryResult }));
+  useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 5, geometryResult }));
 }
 
 /** Everything clash detection computes from, per shape. */
@@ -108,13 +111,13 @@ async function clashInput() {
   const { count, keys, refs, tags, aabbs, approxTris, kind } = await buildClashCatalog();
   return Array.from({ length: count }, (_, i) => ({
     key: keys[i], ref: refs[i], tag: tags[i], kind: kind[i], triangles: approxTris[i], box: [...aabbs.subarray(i * 6, i * 6 + 6)],
-  })).sort((a, b) => a.ref - b.ref);
+  })).sort((a, b) => a.ref - b.ref || a.kind - b.kind);
 }
 const triangles = (scene: Scene) => [...scene.getTriangleCounts() ?? []].sort(([a], [b]) => a - b);
 
 let file: File;
 /** Open the model the first time and store its copy, as the writer lays it out. */
-async function firstOpening(): Promise<Scene> {
+async function firstOpening(occurrences = OCCURRENCES): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -122,7 +125,7 @@ FILE_NAME('house.ifc','',(),(),'','','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
-${[1, 2, 3, 4].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
+${[1, 2, 3, 4, 5].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
 /*${' '.repeat(4096)}*/
 ENDSEC;
 END-ISO-10303-21;`;
@@ -136,11 +139,11 @@ END-ISO-10303-21;`;
   scene.clearFlatGeometry();
   scene.queueMeshes(meshes);
   scene.flushPending(device, pipeline, 1000);
-  scene.addInstancedShard(device, decodeInstancedShard(shard()), 0);
+  scene.addInstancedShard(device, decodeInstancedShard(shard(occurrences)), 0);
   await scene.finalizeStreamingAsync(device, pipeline);
   assert.ok(snapshot, 'the finished scene was captured');
   show(scene);
-  publish(store, { meshes, coordinateInfo, totalVertices: 32, totalTriangles: 48 });
+  publish(store, { meshes, coordinateInfo, totalVertices: 24, totalTriangles: 36 });
 
   const { geometryMode, mergeLayers } = useViewerStore.getState();
   const tessellationTier = resolveLoadTessellationTier(file.size / 1024 ** 2, geometryMode);
@@ -151,9 +154,9 @@ END-ISO-10303-21;`;
   const stored = await encodeSceneSnapshot({ ...snapshot,
     hostData: { fitBounds: BOUNDS, sceneBounds: BOUNDS, orbitAnchorBounds: null, typeIndex: TypeHiddenIndex.metadataOf(meshes) } }).arrayBuffer();
   disk.files = new Map([
-    ['gpu.bin', encodeOpfsGpuSnapshot(policyKey, new Uint8Array(stored), [shard()])],
-    ['meta.bin', encodeOpfsMeta(store, { totalVertices: 32, totalTriangles: 48, meshCount: meshes.length, maxExpressId: 4, coordinateInfo },
-      { meshedExpressIds: new Uint32Array([1, 2, 3, 4]), analysis: { meshes, instanced: {} } })],
+    ['gpu.bin', encodeOpfsGpuSnapshot(policyKey, new Uint8Array(stored), [shard(occurrences)])],
+    ['meta.bin', encodeOpfsMeta(store, { totalVertices: 24, totalTriangles: 36, meshCount: meshes.length, maxExpressId: 5, coordinateInfo },
+      { meshedExpressIds: new Uint32Array(new Set([...meshes.map(m => m.expressId), ...occurrences.map(([id]) => id)])), analysis: { meshes, instanced: {} } })],
     ['source.bin', encodeOpfsSource(store.source.toTransferable())],
     ['cpu.bin', await encodeOpfsCpuGeometry(meshes, coordinateInfo)],
   ]);
@@ -199,14 +202,14 @@ before(() => {
   undo.push(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
 });
 after(() => { endGeometryRestore(MODEL); setGlobalRendererRef(null); for (const restore of undo.reverse()) restore(); });
-beforeEach(() => { discardInstancedShards(); useViewerStore.setState({ clashResult: null, clashError: null }); });
+beforeEach(() => { discardInstancedShards(); useViewerStore.setState({ clashResult: null, clashError: null, mutationViews: new Map() }); });
 
 it('#14760 clash detection gets the same shapes, and #14759 the total the same triangles, when the file is opened again', async () => {
   const first = await firstOpening();
   const expected = await clashInput();
-  assert.deepEqual(expected.map(({ ref, triangles: t }) => [ref, t]), [[1, 12], [2, 12], [3, 12], [4, 12]]);
+  assert.deepEqual(expected.map(({ ref, triangles: t }) => [ref, t]), [[1, 12], [2, 12], [3, 12], [4, 12], [5, 12], [5, 12]]);
   const counted = triangles(first);
-  assert.deepEqual(counted, [[1, 12], [2, 12], [3, 12], [4, 12]]);
+  assert.deepEqual(counted, [[1, 12], [2, 12], [3, 12], [4, 12], [5, 24]]);
 
   const again = await reopen();
   assert.deepEqual(triangles(again), counted);
@@ -233,11 +236,44 @@ it('#14760 a stored copy that cannot be read refuses the run instead of reportin
 it('#14760 a model that is only partly readable refuses the run too', async () => {
   await firstOpening();
   const scene = await reopen();
-  assert.equal((await clashInput()).length, 4, 'complete before the loss');
+  assert.equal((await clashInput()).length, 6, 'complete before the loss');
   scene.removeInstancedTemplatesForModel(0);
   for (const gather of [buildClashCatalog, gatherClashElements]) await assert.rejects(gather(), /“house” could not be read/);
 
   await firstOpening();
   tellPartMissing(MODEL); // as the upload does when a part of a first opening fails
   for (const gather of [buildClashCatalog, gatherClashElements]) await assert.rejects(gather(), /“house” could not be read/);
+});
+
+it('#14760 an element\'s own mesh does not stand in for its lost instanced shape', async () => {
+  const mixed: [number, number][] = [[5, -0.5]];
+  await firstOpening(mixed);
+  const scene = await reopen();
+  assert.deepEqual((await clashInput()).filter(({ ref }) => ref === 5).map(({ box }) => Math.round(box[0] * 10) / 10), [20, -0.5], 'both kinds of wall 5');
+  scene.removeInstancedTemplatesForModel(0);
+  for (const gather of [buildClashCatalog, gatherClashElements]) await assert.rejects(gather(), /“house” could not be read/);
+
+  // Meshed again: all of its pieces are in memory now, and the occurrence is meant to be gone.
+  useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[5, [wall(5, 30, [1, 0, 0, 1])]]]));
+  assert.deepEqual((await clashInput()).filter(({ ref }) => ref === 5).map(({ box }) => box[0]), [30]);
+  assert.equal((await gatherClashElements()).elements.length, 3);
+});
+
+it('#14760 a deleted element is not missing', async () => {
+  await firstOpening([[5, -0.5]]);
+  const scene = await reopen();
+  const model = useViewerStore.getState().models.get(MODEL);
+  const edits = new MutablePropertyView(model?.ifcDataStore?.properties ?? null, MODEL);
+  useViewerStore.setState({ mutationViews: new Map([[MODEL, edits]]) });
+  assert.ok(edits.deleteEntity(5));
+  scene.removeMeshesForEntity(5);
+  assert.deepEqual((await clashInput()).map(({ ref }) => ref), [1, 2]);
+  assert.deepEqual((await gatherClashElements()).elements.map(({ ref }) => ref), [1, 2]);
+});
+
+it('#14760 a see-through occurrence, which only the flat mesh draws, is not missing', async () => {
+  await firstOpening([[3, 0], [2, 0.5, 0.4]]);
+  await reopen();
+  assert.deepEqual((await clashInput()).map(({ ref }) => ref), [1, 2, 3, 5]);
+  assert.deepEqual((await gatherClashElements()).elements.map(({ ref }) => ref).sort(), [1, 2, 3, 5]);
 });

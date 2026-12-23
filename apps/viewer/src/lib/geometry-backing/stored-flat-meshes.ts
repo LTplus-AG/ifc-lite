@@ -16,9 +16,11 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
+import { modelIndices } from '@/lib/model-placement/model-indices';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
-import { instancedPartMissing } from '@/store/instancedShardQueue';
+import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
@@ -76,20 +78,45 @@ export function mergeStoredFlatMeshes(
   return merged;
 }
 
+/** Whether the scene holds an instanced occurrence of a global id that belongs to `modelId`, drawn or suppressed. */
+function sceneInstancesOf(state: Pick<ViewerState, 'models'>, modelId: string): (globalId: number) => boolean {
+  const scene = getGlobalRenderer()?.getScene();
+  const snapshot = typeof scene?.getInstancedClashSnapshot === 'function' ? scene.getInstancedClashSnapshot() : null;
+  if (!snapshot) return () => false;
+  const owner = modelIndices(state.models).get(modelId);
+  return (id) => snapshot.entityMap.get(id)?.some(({ templateIndex }) => {
+    const template = snapshot.templates[templateIndex];
+    return template && (owner === undefined || (template.modelIndex ?? (state.models.size <= 1 ? 0 : undefined)) === owner);
+  }) ?? false;
+}
+
 /**
- * Refuse a model of which the caller holds only some shapes. `hasShape` answers for a global id.
- * A lost instanced part is known for any load; the element list is checked for a reopened model,
- * whose stored copy records every element it draws.
+ * Refuse a model of which the caller holds only some shapes. `meshes` are the ones it read: the first `flatCount`
+ * are flat, any after them materialized occurrences; a caller may instead read occurrences from the scene itself.
+ *
+ * A lost instanced part is known for any load. A reopened model is checked against its stored copy, flat and
+ * instanced shapes each on their own: an element can have both, and one kind must not stand in for the other.
+ * (Its stored flat elements are checked where they are read.) An element meshed again since is whole in memory.
  */
 export function assertModelShapesComplete(
-  state: Pick<ViewerState, 'getMutationView' | 'resolveGlobalIdInModel'>, model: Model, hasShape: (globalId: number) => boolean,
+  state: Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId'>, model: Model,
+  meshes: readonly Pick<MeshData, 'expressId'>[], flatCount: number,
 ): void {
   if (instancedPartMissing(model.id)) throw new ModelShapesUnreadableError(model);
   const { ifcDataStore: store, geometryResult } = model;
   if (!store || !geometryResult || !getOpfsAnalysisBacking(store)) return;
+  const idOf = (mesh: Pick<MeshData, 'expressId'>) => mesh.expressId;
+  const flat = new Set(meshes.slice(0, flatCount).map(idOf)), materialized = new Set(meshes.slice(flatCount).map(idOf));
+  const inScene = sceneInstancesOf(state, model.id), remeshed = new Set(geometryResult.meshes.map(idOf));
+  const instanced = (id: number) => materialized.has(id) || inScene(id);
   const edits = state.getMutationView(model.id);
-  for (const id of sharedMeshedIds(geometryResult)) {
-    if (hasShape(id) || edits?.isDeleted(state.resolveGlobalIdInModel(model.id, id)?.expressId ?? id)) continue;
-    throw new ModelShapesUnreadableError(model, new Error(`Element ${id} is drawn but has no readable shape`));
+  const missing = (id: number, what: string) => {
+    if (edits?.isDeleted(state.resolveGlobalIdInModel(model.id, id)?.expressId ?? id)) return;
+    throw new ModelShapesUnreadableError(model, new Error(`Element ${id} is drawn but has no readable ${what}`));
+  };
+  for (const id of sharedMeshedIds(geometryResult)) if (!flat.has(id) && !instanced(id)) missing(id, 'shape');
+  for (const stored of storedOccurrenceOwners(model.id)) {
+    const id = state.toGlobalId(model.id, stored);
+    if (!instanced(id) && !remeshed.has(id)) missing(id, 'instanced shape');
   }
 }

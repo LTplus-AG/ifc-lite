@@ -331,11 +331,9 @@ impl ClippingProcessor {
         // crack-family fix lives upstream (`promote_cutter_verts_onto_host_faces`'s
         // exact-plane lift). `consolidate_coplanar` can still re-open a closed
         // cut along a µm-offset plane pair (each bucket earcuts independently,
-        // breaking the shared boundary chain); a closure-preserving guard here
-        // was tried and REJECTED — on FZK-Haus gable walls the raw kernel
-        // output carries >50:1 needle fragments that consolidation legitimately
-        // merges (the pinned `csg_quality_regression` spike bar). A
-        // seam-preserving consolidation is the remaining follow-up.
+        // breaking the shared boundary chain). An opening's cut then stays as
+        // the kernel made it (`consolidate_opening_cut`, #14698), with the thin
+        // fragments merging would have removed (`csg_quality_regression`).
         crate::kernel::budget::begin();
         let (raw, changed, conforming) =
             crate::kernel::mesh_bridge::subtract_with_change(host_mesh, opening_mesh, opening);
@@ -355,7 +353,7 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let result = if opening { self.consolidate(raw) } else { self.consolidate_operand(raw) };
+        let (result, closed) = self.consolidate_cut(raw, opening);
         if !result.is_empty() && !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
             return GroupCut::Rejected(GroupReject::InvalidOutput);
@@ -363,7 +361,7 @@ impl ClippingProcessor {
         if self.accept_gates_reject(BoolOp::Difference, &result) {
             return GroupCut::Rejected(GroupReject::GateRejected);
         }
-        self.record_topology_tear(BoolOp::Difference, &result);
+        self.record_known_tear(BoolOp::Difference, &result, closed);
         if changed {
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.single_changed_results = c.single_changed_results.saturating_add(1));

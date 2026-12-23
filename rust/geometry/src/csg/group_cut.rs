@@ -160,14 +160,14 @@ impl ClippingProcessor {
             return GroupCut::Rejected(GroupReject::NoOverlap);
         }
         // `None` until a chunk cuts: the host is only copied by the kernel.
-        let mut cut: Option<Mesh> = None;
-        let mut retessellated: Option<Mesh> = None;
+        let mut cut: Option<(Mesh, Option<bool>)> = None;
+        let mut retessellated: Option<(Mesh, Option<bool>)> = None;
         let mut misses_conform = true;
         // Do not change the host seen by a later chunk merely to preserve a
         // no-op. Multi-chunk groups keep their existing sequential fallback.
         let retain_miss = retain_miss && live.len() <= MAX_CUTTERS_PER_ARRANGEMENT;
         for chunk in live.chunks(MAX_CUTTERS_PER_ARRANGEMENT) {
-            let current = cut.as_ref().unwrap_or(host_mesh);
+            let current = cut.as_ref().map_or(host_mesh, |(mesh, _)| mesh);
             // Census: record THIS kernel invocation's real operand sizes (the
             // current host + this chunk's cutters). Chunking runs the kernel once
             // per chunk, so report K real ops, not one synthetic op carrying the
@@ -197,7 +197,7 @@ impl ClippingProcessor {
                     return GroupCut::Rejected(GroupReject::Nonconforming);
                 }
             };
-            let next = if OPENING { self.consolidate(raw) } else { self.consolidate_operand(raw) };
+            let (next, closed) = self.consolidate_cut(raw, OPENING);
             // Validate each intermediate BEFORE it becomes the next chunk's host:
             // a non-watertight / invalid intermediate would silently corrupt every
             // subsequent subtraction. Same guard as `subtract_mesh`, per chunk.
@@ -212,20 +212,20 @@ impl ClippingProcessor {
                 crate::opening_perf_trace::record(|c| c.group_rejections[6] = c.group_rejections[6].saturating_add(1));
                 return GroupCut::Rejected(GroupReject::GateRejected);
             }
-            if changed { cut = Some(next); } else { retessellated = Some(next); }
+            if changed { cut = Some((next, closed)); } else { retessellated = Some((next, closed)); }
         }
         match cut {
-            Some(result) => {
-                self.record_final_tear(&result);
+            Some((result, closed)) => {
+                self.record_final_tear(&result, closed);
                 GroupCut::Cut(result)
             }
             None => {
-                if let Some(result) = retessellated {
+                if let Some((result, closed)) = retessellated {
                     // Same-count single misses are discarded by mesh_to_keep.
                     // Preserve that fallback/cleanup contract rather than
                     // newly mutating the host from a same-count group miss.
                     if result.triangle_count() != host_mesh.triangle_count() {
-                        self.record_final_tear(&result);
+                        self.record_final_tear(&result, closed);
                         return GroupCut::Retessellated(result);
                     }
                 }
@@ -248,9 +248,9 @@ impl ClippingProcessor {
     /// the same closure predicate, as its last chunk's intermediate, so the
     /// diagnostic could not fire: skip rebuilding its edge ledger.
     #[cfg_attr(feature = "csg_topology_gate", allow(unused_variables))]
-    fn record_final_tear(&self, result: &Mesh) {
+    fn record_final_tear(&self, result: &Mesh, closed: Option<bool>) {
         #[cfg(not(feature = "csg_topology_gate"))]
-        self.record_topology_tear(BoolOp::Difference, result);
+        self.record_known_tear(BoolOp::Difference, result, closed);
     }
 }
 

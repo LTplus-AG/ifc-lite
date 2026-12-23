@@ -130,9 +130,13 @@ function rendered(modelId: string): number[] {
 
 function assertPlaced(first: Point, second: Point): void {
   assert.deepEqual([...state().models.keys()].sort(), [ADDED, PRIMARY].sort());
-  const a = rendered(PRIMARY), b = rendered(ADDED);
+  assertApart([PRIMARY, first], [ADDED, second]);
+}
+
+function assertApart([from, first]: readonly [string, Point], [to, second]: readonly [string, Point]): void {
+  const a = rendered(from), b = rendered(to);
   const world = ifcToViewerAxes({ x: second[0] - first[0], y: second[1] - first[1], z: second[2] - first[2] });
-  assert.deepEqual(b.map((v, axis) => Math.round((v - a[axis]) * 100) / 100 + 0), [world.x + 0, world.y + 0, world.z + 0], 'metres from the primary to the added model');
+  assert.deepEqual(b.map((v, axis) => Math.round((v - a[axis]) * 100) / 100 + 0), [world.x + 0, world.y + 0, world.z + 0], `metres from ${from} to ${to}`);
 }
 
 /** Fails, rather than hanging the file, when a load never ends. */
@@ -353,3 +357,135 @@ for (const first of ['added', 'primary'] as const) {
     assertPlaced(SITE, NEIGHBOUR);
   });
 }
+
+/** Models added while an earlier add still loads, to an open model that has no offset to share (#14647). */
+const OTHER: Point = [2_600_900, 1_199_900, 405], THIRD: Point = [2_599_700, 1_200_250, 398];
+const idOf = (name: string) => `${name}-${test}`;
+const addNamed = (name: string) => federation.addModel(ifc(name), { modelId: idOf(name) });
+const openLocal = async (kind: Kind) => { scene('primary', LOCAL, kind); await act(async () => { await ends(openPrimary()); }); };
+
+for (const open of ['flat', 'instanced'] as const) for (const kinds of [['instanced', 'instanced'], ['flat', 'instanced'], ['instanced', 'flat'], ['flat', 'flat']] as const) {
+  for (const how of ['one after another', 'overlapping, the first ending first', 'overlapping, the second ending first'] as const) {
+    it(`${open} model open, ${kinds.join(' then ')} added ${how}`, async () => {
+      await openLocal(open);
+      const gates = [deferred(), deferred()], overlapping = how !== 'one after another';
+      const a = scene('one', NEIGHBOUR, kinds[0], { end: gates[0] }), b = scene('two', OTHER, kinds[1], { end: gates[1] });
+      if (!overlapping) for (const gate of gates) gate.resolve();
+      await act(async () => {
+        const one = addNamed('one');
+        if (!overlapping) await ends(one);
+        const two = addNamed('two'), loads = [one, two];
+        if (overlapping) {
+          await ends(Promise.all([a.meshed.promise, b.meshed.promise])); // side by side: neither has ended
+          for (const index of how.includes('first ending') ? [0, 1] : [1, 0]) { gates[index].resolve(); await ends(loads[index]); }
+        }
+        await ends(two);
+      });
+      assert.equal(state().models.size, 3);
+      assertApart([idOf('one'), NEIGHBOUR], [idOf('two'), OTHER]);
+      // An instanced model without an offset cannot follow the added ones into theirs; the viewer says so.
+      if (open === 'flat') assertApart([PRIMARY, LOCAL], [idOf('one'), NEIGHBOUR]);
+    });
+  }
+}
+
+it('an add waits only until the earlier one has its offset; one without an offset leaves the choice to the next', async () => {
+  await openLocal('flat');
+  const frame = deferred(), end = deferred(), nextFrame = deferred();
+  const one = scene('one', [40, 50, 0], 'flat', { frame, end }), two = scene('two', OTHER, 'instanced', { frame: nextFrame }), three = scene('three', THIRD, 'instanced');
+  await act(async () => {
+    const loads = [addNamed('one')];
+    await ends(one.opened.promise);
+    loads.push(addNamed('two')); await giveTime();
+    loads.push(addNamed('three')); await giveTime();
+    assert.deepEqual([two.opened.settled(), three.opened.settled()], [false, false], 'both wait for the first');
+    frame.resolve();
+    await ends(two.opened.promise); await giveTime();
+    assert.equal(three.opened.settled(), false, 'waits for the second');
+    nextFrame.resolve();
+    await ends(three.meshed.promise);
+    assert.equal(end.settled(), false, 'the first has not ended');
+    end.resolve();
+    await ends(Promise.all(loads));
+  });
+  assertApart([idOf('two'), OTHER], [idOf('three'), THIRD]);
+  assertApart([idOf('one'), [40, 50, 0]], [idOf('two'), OTHER]);
+});
+
+for (const [what, stop] of [['fails', (gate: Deferred<void>) => gate.reject(new Error('the kernel failed'))], ['is cancelled', () => cancelPrimary()]] as const) {
+  it(`an add that ${what} before it has an offset releases the ones waiting for it, which then share one`, async () => {
+    await openLocal('flat');
+    const frame = deferred(), one = scene('one', NEIGHBOUR, 'instanced', { frame });
+    const waiting = [scene('two', OTHER, 'instanced'), scene('three', THIRD, 'instanced')];
+    await act(async () => {
+      const first = addNamed('one');
+      await ends(one.opened.promise);
+      cancelPrimary = state().activeLoadCanceller!;
+      const loads = [addNamed('two')]; await giveTime();
+      loads.push(addNamed('three')); await giveTime();
+      assert.deepEqual(waiting.map((entry) => entry.opened.settled()), [false, false]);
+      stop(frame);
+      assert.deepEqual(await ends(Promise.all(loads)), [idOf('two'), idOf('three')]);
+      frame.resolve();
+      assert.equal(await ends(first), null);
+    });
+    assertApart([idOf('two'), OTHER], [idOf('three'), THIRD]);
+    assertApart([PRIMARY, LOCAL], [idOf('two'), OTHER]);
+  });
+
+  it(`an add that ${what} after it had an offset leaves it to the one meshed against it and to a later one`, async () => {
+    await openLocal('flat');
+    const end = deferred(), held = deferred();
+    const one = scene('one', NEIGHBOUR, 'instanced', { end }), two = scene('two', OTHER, 'instanced', { end: held });
+    scene('three', THIRD, 'instanced');
+    await act(async () => {
+      const first = addNamed('one');
+      await ends(one.meshed.promise);
+      cancelPrimary = state().activeLoadCanceller!;
+      const second = addNamed('two');
+      await ends(two.meshed.promise);
+      stop(end);
+      end.resolve(); // lets the cancelled kernel return
+      assert.equal(await ends(first), null);
+      assert.equal(await ends(addNamed('three')), idOf('three')); // the second is not registered yet
+      held.resolve();
+      assert.equal(await ends(second), idOf('two'));
+    });
+    assertApart([idOf('two'), OTHER], [idOf('three'), THIRD]);
+    assertApart([PRIMARY, LOCAL], [idOf('two'), OTHER]);
+  });
+}
+
+it('cancelling an add that waits for an earlier one ends it and nothing else', async () => {
+  await openLocal('flat');
+  const frame = deferred(), one = scene('one', NEIGHBOUR, 'instanced', { frame }), two = scene('two', OTHER, 'instanced');
+  await act(async () => {
+    const first = addNamed('one');
+    await ends(one.opened.promise);
+    const second = addNamed('two'); await giveTime();
+    state().activeLoadCanceller!();
+    assert.equal(await ends(second), null);
+    assert.equal(two.opened.settled(), false, 'its geometry never started');
+    frame.resolve();
+    assert.equal(await ends(first), idOf('one'));
+  });
+  assertApart([PRIMARY, LOCAL], [idOf('one'), NEIGHBOUR]);
+});
+
+it('an add to a new scene does not take the offset of one still loading into the old scene', async () => {
+  await openLocal('flat');
+  const end = deferred(), one = scene('one', [500_000, 200_000, 0], 'instanced', { end });
+  scene('next', [30, 40, 0], 'flat'); scene('added', NEIGHBOUR, 'instanced');
+  await act(async () => {
+    const old = addNamed('one');
+    await ends(one.meshed.promise);
+    const opening = toolbar.loadFile(ifc('next'), { kind: 'primary', modelId: idOf('next') });
+    await ends(opening);
+    assert.equal(await ends(addIfc()), ADDED);
+    end.resolve();
+    assert.equal(await ends(old), null);
+  });
+  assertApart([idOf('next'), [30, 40, 0]], [ADDED, NEIGHBOUR]);
+  const offset = state().models.get(ADDED)!.geometryResult!.coordinateInfo.wasmRtcOffset!;
+  assert.deepEqual([offset.x, offset.y, offset.z], NEIGHBOUR);
+});

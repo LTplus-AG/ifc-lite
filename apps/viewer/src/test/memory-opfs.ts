@@ -97,6 +97,8 @@ export class MemoryStorageWorker implements StorageWorker {
   terminated = false;
   /** Return true to keep a reply from being delivered. */
   dropReply?: (kind: OpfsWorkerRequest['kind']) => boolean;
+  /** Return true for a request the browser cannot deserialize in the worker. */
+  unreadable?: (request: OpfsWorkerRequest) => boolean;
   private readonly kinds = new Map<unknown, OpfsWorkerRequest['kind']>();
   private readonly dispatch;
 
@@ -112,7 +114,7 @@ export class MemoryStorageWorker implements StorageWorker {
   postMessage(message: OpfsWorkerRequest, transfer: Transferable[]): void {
     this.received.push(message.kind);
     this.kinds.set(message.id, message.kind);
-    void this.dispatch(structuredClone(message, { transfer }));
+    void this.dispatch(this.unreadable?.(message) ? 'unreadable' : structuredClone(message, { transfer }));
   }
 
   terminate(): void {

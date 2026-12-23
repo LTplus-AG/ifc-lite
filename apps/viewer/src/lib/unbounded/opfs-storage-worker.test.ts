@@ -146,4 +146,39 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.deepEqual(await third.client.readCachedTile(1), tile(1));
     assert.deepEqual(await third.client.readCachedTile(2), tile(2));
   });
+
+  it('answers a request it cannot read with an error, and only that one', async () => {
+    const opfs = new MemoryOpfs();
+    const { storage, client } = tab(opfs);
+    await indexStreamed(client, 3);
+    storage.unreadable = request => request.kind === 'readTileProducts' && request.tileId !== 3;
+    const ids = Uint32Array.of(1);
+    const results = await Promise.race([
+      Promise.allSettled([
+        client.readCachedTile(1), client.lookupTileSideData(ids, [ids.buffer, ids.buffer]), // never sent
+        client.readTileProducts(1), client.readTileProducts(2), client.readTileProducts(3),
+      ]),
+      settled().then(() => 'a request got no answer'),
+    ]);
+    assert.ok(Array.isArray(results), String(results));
+    assert.deepEqual(results.map(r => r.status), ['fulfilled', 'rejected', 'rejected', 'rejected', 'fulfilled']);
+    for (const unread of results.slice(2, 4)) assert.match(String((unread as PromiseRejectedResult).reason), /could not read a request/);
+  });
+
+  it('sends that error from the worker itself', async () => {
+    const posted: unknown[] = [];
+    const scope: { onmessageerror?: () => void; postMessage: (data: unknown) => void } = { postMessage: data => { posted.push(data); } };
+    const self = Object.getOwnPropertyDescriptor(globalThis, 'self');
+    Object.defineProperty(globalThis, 'self', { configurable: true, value: scope });
+    try {
+      await import('./opfs-storage.worker.js');
+      assert.ok(scope.onmessageerror, 'the worker does not listen for messageerror');
+      scope.onmessageerror();
+      await settled();
+    } finally {
+      if (self) Object.defineProperty(globalThis, 'self', self);
+      else Reflect.deleteProperty(globalThis, 'self');
+    }
+    assert.deepEqual(posted, [{ id: 1, ok: false, error: 'The OPFS worker could not read a request' }]);
+  });
 });

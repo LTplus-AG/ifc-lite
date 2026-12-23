@@ -28,11 +28,10 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const result: Array<[string, M]> = [];
     let skipped = 0;
     for (const entry of entries as unknown[]) {
-      const key: unknown = Array.isArray(entry) ? entry[0] : undefined;
-      const row: unknown = Array.isArray(entry) ? entry[1] : undefined;
-      const parsed = typeof key === 'string' && key.startsWith(prefix) && isRecord(row) ? read(row, key.slice(prefix.length)) : undefined;
+      const [name, row] = namedRow(entry, prefix) ?? [];
+      const parsed = name !== undefined && row ? read(row, name) : undefined;
       if (parsed === undefined) skipped++;
-      else result.push([key as string, parsed]);
+      else result.push([prefix + name, parsed]);
     }
     if (skipped && checkRows) console.warn(`[applyMutations] Skipped ${skipped} malformed edit(s) of set "${setName}"`);
     return result;
@@ -58,6 +57,12 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
         .map(({ quantityType, ...row }) => ({ ...row, type: quantityType })),
     },
   };
+}
+
+/** The member name and the fields of an entry whose key starts with `prefix`, or null for any other. */
+export function namedRow(entry: unknown, prefix: string): [name: string, row: Fields] | null {
+  const [key, row]: unknown[] = Array.isArray(entry) ? entry : [];
+  return typeof key === 'string' && key.startsWith(prefix) && isRecord(row) ? [key.slice(prefix.length), row] : null;
 }
 
 function quantityEdit(row: Fields, name: string, setName: string): QuantityMutation | undefined {

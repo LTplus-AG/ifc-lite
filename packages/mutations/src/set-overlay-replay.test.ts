@@ -422,7 +422,7 @@ describe('malformed rows in the recorded state of a set (#14584)', () => {
   it('replays a record whose earlier state has malformed entries', () => {
     const { view } = load('CREATE_PROPERTY_SET', [{ name: 'Good', value: 'g', type: PropertyValueType.Label }],
       { name: 'Set', globalId: 'g', properties: [{ name: 'Good', value: 'g', type: PropertyValueType.Label }] },
-      [[propertyKey(7, 'Set', 'Good'), good]], [null, 'text', [propertyKey(7, 'Set', 'Other')]]);
+      [[propertyKey(7, 'Set', 'Good'), good]], [null, 'text', [propertyKey(7, 'Set', 'Other')], [{ toString: null }, good]]);
     expect(view.getPropertyMutationsForSet(7, 'Set')).toEqual([['Good', good]]);
   });
 

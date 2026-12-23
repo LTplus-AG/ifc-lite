@@ -10,7 +10,7 @@
 
 import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { readSetOverlay } from './set-overlay-rows.js';
+import { namedRow, readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Rows = Map<string, PropertyMutation | QuantityMutation>;
@@ -45,7 +45,7 @@ function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind']
 
 /** What a replay reads of a side, whatever number its element has. */
 const content = ({ entityId, setName, masked, created, entries }: SetOverlaySnapshot): unknown => plain([masked, created,
-  entries.map((entry: unknown) => Array.isArray(entry) ? [String(entry[0]).slice(`${entityId}:${setName}:`.length), entry[1]] : entry)]);
+  entries.map(entry => namedRow(entry, `${entityId}:${setName}:`)).filter(row => row !== null)]);
 
 /** A row that names a record of the file the journal was written for. */
 function namesRecord(row: PropertyMutation | QuantityMutation): boolean {

@@ -63,6 +63,7 @@ const CODE_TITLE: Record<GeorefFindingCode, TranslationKey> = {
   LV03_LV95_MIX: 'properties.georef.check.code.LV03_LV95_MIX',
   OUTSIDE_CRS_AREA: 'properties.georef.check.code.OUTSIDE_CRS_AREA',
   CRS_NOT_RESOLVABLE: 'properties.georef.check.code.CRS_NOT_RESOLVABLE',
+  CRS_CODE_NOT_LISTED: 'properties.georef.check.code.CRS_CODE_NOT_LISTED',
   OPERATION_WITHOUT_CRS: 'properties.georef.check.code.OPERATION_WITHOUT_CRS',
   CRS_WITHOUT_OPERATION: 'properties.georef.check.code.CRS_WITHOUT_OPERATION',
   MAP_UNIT_MISSING: 'properties.georef.check.code.MAP_UNIT_MISSING',

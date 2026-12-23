@@ -56,13 +56,16 @@ const STEP = [
 ].join('\n');
 
 /** A shared model in the owner's viewer store, and one recipient who joined before anything was added. */
-async function sharedRoom() {
-  const bytes = new TextEncoder().encode(STEP);
+async function sharedRoom({ wallIn = LOWER, shape = false } = {}) {
+  const bytes = new TextEncoder().encode(STEP.replace('(#50),#30)', `(#50),#${wallIn})`));
   const store: IfcDataStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
   registerStoreSlot(store, SLOT);
   const doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
   await ownerShare(doc, blobs, [{
-    modelId: MODEL, name: 'storey.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+    modelId: MODEL, name: 'storey.ifc', store, isIfcx: false, meshes: shape ? [{
+      expressId: FILE_WALL, ifcType: 'IfcWall', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1],
+    }] : [], idOffset: 0,
     schemaVersion: 'IFC4', fileName: 'storey.ifc', portableStepSource: bytes,
   }], new Map([[MODEL, SLOT]]));
   const session = fakeSession(doc);
@@ -97,7 +100,9 @@ async function sharedRoom() {
       assert.ok(found, `#${id} is in the room`);
       return found;
     },
-    /** The model of the person already in the room, and that of someone who joins now. */
+    /** The model of the person already in the room. */
+    peer: () => [...peer.store.get().models.values()][0],
+    /** That model once it has caught up, and that of someone who joins now. */
     async others() {
       roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
       await peer.reconstructor.reconstruct(); // what `attachLive` runs after its debounce
@@ -188,6 +193,38 @@ describe('edges read off relationship records (#14699)', () => {
     assert.deepEqual(composed(), { storeyA: ['other'], storeyB: ['wall'], wall: [], other: [] });
   });
 
+  it('keeps a child whose edge already has the name the new one would take', () => {
+    const { doc, relate, composed } = room('storeyA', 'old', 'new');
+    collab.setChild(doc, 'storeyA', 'new', 'old');
+    relate(CONTAINED, 'storeyA', 'new');
+    assert.deepEqual(composed(), { storeyA: ['old', 'new'], old: [], new: [] });
+  });
+
+  for (const first of ['containment', 'aggregation']) {
+    it(`puts a part that is also in a storey into the storey, ${first} first`, () => {
+      const { relate, composed } = room('storeyA', 'storeyB', 'assembly', 'beam');
+      relate(CONTAINED, 'storeyA', 'assembly');
+      const records = [() => relate(CONTAINED, 'storeyB', 'beam'), () => relate(AGGREGATES, 'assembly', 'beam')];
+      for (const record of first === 'containment' ? records : records.reverse()) record();
+      assert.deepEqual(composed(), { storeyA: ['assembly'], storeyB: ['beam'], assembly: [], beam: [] });
+    });
+  }
+
+  it('prefers the assembly that has a place itself', () => {
+    const { relate, composed } = room('storeyA', 'loose', 'placed', 'beam');
+    relate(AGGREGATES, 'loose', 'beam');
+    relate(AGGREGATES, 'placed', 'beam');
+    relate(CONTAINED, 'storeyA', 'placed');
+    assert.deepEqual(composed(), { storeyA: ['placed'], placed: ['beam'], loose: [], beam: [] });
+  });
+
+  it('does not place an element by a relationship that is deleted', () => {
+    const { doc, relate, composed } = room('storeyA', 'wall');
+    relate(CONTAINED, 'storeyA', 'wall');
+    collab.setAttribute(doc, 'relation1', 'ifclite::deleted', true);
+    assert.deepEqual(composed(), { storeyA: [], wall: [] });
+  });
+
   it('neither places nor builds on a deleted element that had children', () => {
     const { doc, relate, composed } = room('storeyA', 'assembly', 'part', 'free');
     collab.setChild(doc, 'assembly', 'part', 'part');
@@ -257,6 +294,30 @@ describe('an element added to a shared room is in its storey for everyone (#1469
       // A model built from IFCX lists the parts of an element with the storey, not with the element.
       for (const slab of slabs) assert.equal(file.get(slab), 'Level 1', `${who}: ${slab}`);
     }
+  });
+
+  it('and everything else keeps its number, its shape included', async () => {
+    // The file's wall has a shape and is in the second storey, so an element in the first would be numbered before it.
+    const room = await sharedRoom({ wallIn: UPPER, shape: true });
+    const numbers = () => Object.fromEntries([UPPER, LOWER, FILE_WALL].map((id) => [id, localIdOf(room.peer(), room.path(id))]));
+    const shaped = () => room.peer().geometryResult?.meshes.map((mesh) => mesh.expressId - (room.peer().idOffset ?? 0));
+    const before = numbers();
+    assert.deepEqual(shaped(), [before[FILE_WALL]]);
+    const ref = room.adapter.addWall(MODEL, LOWER, { ...line, Name: 'Added wall' });
+    await room.others();
+    assert.deepEqual(numbers(), before);
+    assert.deepEqual(shaped(), [before[FILE_WALL]]);
+    room.adapter.removeEntity(ref);
+    await room.others();
+    assert.deepEqual(shaped(), [numbers()[FILE_WALL]]);
+  });
+
+  it('and a shape stays with its element when one before it is deleted', async () => {
+    const room = await sharedRoom({ wallIn: UPPER, shape: true });
+    collab.deleteEntity(room.doc, room.path(LOWER));
+    await room.others();
+    assert.deepEqual(room.peer().geometryResult?.meshes.map((mesh) => mesh.expressId - (room.peer().idOffset ?? 0)),
+      [localIdOf(room.peer(), room.path(FILE_WALL))]);
   });
 
   it('a wall that is removed again leaves nothing behind, and the file\'s own wall stays', async () => {

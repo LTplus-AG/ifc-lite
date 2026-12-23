@@ -121,13 +121,19 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
    * meshes are byte-identical to the first's adds no record at all: only its
    * entities' refs land. A record count alone read that as "nothing changed"
    * and the second model stayed empty for good.
+   *
+   * The places of the entities that have geometry count too: ids are handed out in document order, so one deleted
+   * before them renumbers them, and their meshes would keep the ids of others (#14699).
    */
   const geometrySignature = (): string => {
-    let refs = 0;
+    let refs = 0, place = 0, places = 0;
     for (const [path] of geomApi.iterEntities(session.doc)) {
-      refs += geomApi.getGeometryRef(session.doc, path)?.geomIds.length ?? 0;
+      const own = geomApi.getGeometryRef(session.doc, path)?.geomIds.length ?? 0;
+      place += 1;
+      if (own > 0) places = (Math.imul(places, 31) + place) | 0;
+      refs += own;
     }
-    return `${session.doc.getMap('geometry').size}:${refs}`;
+    return `${session.doc.getMap('geometry').size}:${refs}:${places}`;
   };
 
   /** One slot: snapshot → parse → register/refresh the model, then geometry. */

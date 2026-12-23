@@ -60,5 +60,10 @@ export interface IfcxParseOptions {
   evaluator?: Evaluator;
   /** Parametric occurrences that are stale, unresolved, invalid, failed, pending or unverified. */
   onParamDiagnostic?: (diagnostic: ParamDiagnostic) => void;
+  /**
+   * Number entities in the order the file first names them, not in the order of its tree. A document that only grows
+   * at its end then keeps every id, also when an element is given a place in the tree.
+   */
+  idsInFileOrder?: boolean;
 }
 

@@ -213,8 +213,8 @@ pub const PARAM_END_MARGIN: f64 = 1e-6;
 /// A B-spline basis value or surface weight sum below this is zero. No unit.
 pub const BASIS_EPS: f64 = 1e-10;
 
-/// Knots closer than this are one knot to the curve sampler's corner search.
-/// Unit: parameter units, scaled by a knot range shorter than one.
+/// Knots closer than this share of the knots around them are one knot to the
+/// curve sampler's corner search. No unit.
 pub const KNOT_MERGE_EPS: f64 = 1e-10;
 
 /// A loop point farther than this fraction of its loops' size from a curved

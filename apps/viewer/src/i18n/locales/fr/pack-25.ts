@@ -282,6 +282,11 @@ export const pack25Fr = {
     many: '« {name} » : {count} de définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
+  'loadReportPanel.mixedLengthUnits':
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans l’unité du premier projet ({first}) ; les objets des autres projets peuvent donc avoir une taille et une position incorrectes.',
+  'loadReportPanel.mixedAngleUnits':
+    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D dessine tout dans l’unité du premier projet ({first}) ; les arcs et les pentes des autres projets peuvent donc être incorrects.',
+  'loadReportPanel.unreadableUnit': 'unité illisible',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',

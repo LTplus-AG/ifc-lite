@@ -234,6 +234,12 @@ export const miscPanelsBEn = {
     one: '"{name}": {count} type definition could not be read, so its type geometry was left out.',
     other: '"{name}": {count} type definitions could not be read, so their type geometry was left out.',
   },
+  // #14566: {units} lists each unit once, {first} is the one the 3D view uses.
+  'loadReportPanel.mixedLengthUnits':
+    '"{name}" holds projects in different length units ({units}). The 3D view draws everything in the first project’s unit ({first}), so objects of the other projects can have the wrong size and position.',
+  'loadReportPanel.mixedAngleUnits':
+    '"{name}" holds projects in different angle units ({units}). The 3D view draws everything in the first project’s unit ({first}), so arcs and slopes of the other projects can be wrong.',
+  'loadReportPanel.unreadableUnit': 'unreadable unit',
 
   // ---- GeometryModeBanner.tsx ---------------------------------------------
   'geometryModeBanner.detailPinRemoved': 'Detail pin removed',

@@ -19,6 +19,8 @@ import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../../lib/loadReport';
+import { mixedProjectUnitMessages, mixedProjectUnitsOf } from '../../lib/units/mixed-project-units.js';
+import { resolve } from '../../i18n/registry.js';
 import { toast } from '../../components/ui/toast.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
@@ -130,6 +132,9 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
     // A complete model carries its identity (#7022); the pass ran beside the load.
     const sourceContentHash = await trace.span('finalize.identityWait', () => live.placementIdentity);
     if (isStale()) return;
+    // #14566: here because every parsed load passes, a cached or reopened one too.
+    const mixedUnits = mixedProjectUnitsOf(dataStore);
+    const reportMixedUnits = () => mixedProjectUnitMessages(resolve, fileName, mixedUnits).forEach((message) => toast.error(message));
     // Ordering notice (issue #1804): alignment is baked into a scan at
     // ITS load time (an f64 decode-time offset — it cannot be applied
     // retroactively to already-quantised f32 GPU positions). If this
@@ -221,10 +226,11 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
         ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
         preAlignment, ...(alignmentReference ? { alignmentReference } : {}),
         federationAlignmentStatus, ifcSharedVerticalDatumAssumed, ...(landXmlAssumptionsApplied ? { landXmlAssumptionsApplied } : {}),
-        ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
+        ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
       };
       trace.span('finalize.publish', () => useViewerStore.getState().addModel(federatedModel));
       activity.published = true;
+      reportMixedUnits();
       options?.onModelRegistered?.();
       // The registry also holds scans that arrived before any compatible
       // anchor. Once this model is visible to `findReferenceSpatialModel`,
@@ -271,9 +277,10 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       loadError: patch?.loadError ?? null,
       pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
       ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
-      ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords),
+      ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
     }));
     activity.published = true;
+    reportMixedUnits();
     live.modelCompletion?.settleModel();
   };
 }

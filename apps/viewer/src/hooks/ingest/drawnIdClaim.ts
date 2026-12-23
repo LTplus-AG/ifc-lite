@@ -18,11 +18,14 @@ import { getMaxExpressId } from './viewerModelIngest.js';
 /**
  * Register the ids `modelId` has on screen, unless it owns a range already or drew nothing. Call
  * before any waiting add may register: only then is the model's offset the 0 it was drawn with.
+ *
+ * Not for a streamed model (#14655). It never registers, however its load ends: nothing can be added
+ * next to it, and its store lists no ids, so the range would end at 0 and shut out every element.
  */
 export function claimDrawnIds(modelId: string): void {
   const { models, registerModelOffset, updateModel } = useViewerStore.getState();
   const model = models.get(modelId), geometry = model?.geometryResult;
-  if (!model || !geometry || federationRegistry.hasModel(modelId)) return;
+  if (!model || !geometry || model.isUnboundedStreaming || federationRegistry.hasModel(modelId)) return;
   // Instances have no flat mesh, and without the data model only these maps know their ids.
   let maxExpressId = Math.max(
     getMaxExpressId(model.ifcDataStore, geometry.meshes, geometry.pointClouds, geometry.instancedGeometryAabbs),

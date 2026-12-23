@@ -26,6 +26,7 @@ import { assignSnapshotPieces, filterVisibleSelectionBoxes, FinishedBatchCapture
 import { requantizedFromBatchId } from './quantized-requantize.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
+import { SnapshotTriangleCounts } from './triangle-counts.js';
 import type { CompactSceneStats } from './scene-compact-host.js';
 import { collectLaneDraws, type LaneDrawScene } from './pick-lane-route.js';
 import type { PrecisionBucket } from './scene-bucket-routing.js';
@@ -65,7 +66,7 @@ export class SceneSnapshotLifecycle {
   private capture: FinishedBatchCapture | null = null;
   private hydration: { snapshot: SceneSnapshot; batches: Set<BatchedMesh>; compactPages: Set<BatchedMesh>; batchModels: Map<BatchedMesh, number> } | null = null;
   private adoptedCompact: BatchedMesh[] = [];
-  private directSnapshot: { modelIndices: Set<number>; batches: BatchedMesh[]; compactPages: BatchedMesh[]; batchModels: Map<BatchedMesh, number>; hidden: boolean } | null = null;
+  private directSnapshot: { modelIndices: Set<number>; batches: BatchedMesh[]; compactPages: BatchedMesh[]; batchModels: Map<BatchedMesh, number>; hidden: boolean; triangles: SnapshotTriangleCounts | null } | null = null;
   private quantizedEnabled = true;
   private combinedCache: { base: BatchedMesh[]; list: BatchedMesh[] } | null = null;
 
@@ -73,12 +74,14 @@ export class SceneSnapshotLifecycle {
 
   get hydrating(): boolean { return this.hydration !== null; }
   get hasDirect(): boolean { return this.directSnapshot !== null; }
+  /** Undefined without a direct snapshot; null when its triangles have no known owner (#14759). */
+  get directTriangles(): SnapshotTriangleCounts | null | undefined { return this.directSnapshot?.triangles; }
 
   /** Commit an adopted GPU-only snapshot so it survives federated rebuilds and supports visibility toggles. */
   commitDirect(adoption: object, modelIndex?: number): boolean {
     if (this.hydration !== adoption || !this.hydration) return false;
     const scene = this.scene;
-    const { batches: ownedBatches, compactPages: ownedCompact, batchModels: ownedModels } = this.hydration;
+    const { batches: ownedBatches, compactPages: ownedCompact, batchModels: ownedModels, snapshot } = this.hydration;
     const modelIndices = new Set<number>(), batchModels = new Map<BatchedMesh, number>();
     const batches: BatchedMesh[] = [], remaining: BatchedMesh[] = [];
     for (const batch of scene.batchedMeshes) (ownedBatches.has(batch) ? batches : remaining).push(batch);
@@ -102,7 +105,7 @@ export class SceneSnapshotLifecycle {
     scene.batchedMeshes = remaining;
     this.adoptedCompact = this.adoptedCompact.filter((batch) => !ownedCompact.has(batch));
     this.hydration = null;
-    this.directSnapshot = { modelIndices, batches, compactPages, batchModels, hidden: false };
+    this.directSnapshot = { modelIndices, batches, compactPages, batchModels, hidden: false, triangles: SnapshotTriangleCounts.of(snapshot) };
     this.combinedCache = null;
     return true;
   }
@@ -305,7 +308,7 @@ export class SceneSnapshotLifecycle {
         direct.batches = direct.batches.filter(keep);
         direct.compactPages = direct.compactPages.filter(keep);
         for (const idx of drop) { direct.modelIndices.delete(idx); this.scene.removeInstancedTemplatesForModel(idx); }
-        this.combinedCache = null;
+        this.combinedCache = null; direct.triangles = null; // the pieces do not say which model they were from
       }
     }
     if (this.capture?.hasPieces) this.drop('cleared');

@@ -28,6 +28,7 @@ import { captureModelTagInputs, rememberModelTagInputs, type ClashModelTagInputs
 import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib/clash/run-request';
 import { HostClashRuleRefusal, hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_CLASH_REFUSAL_MESSAGE } from '@/store/unboundedStreaming';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
@@ -96,6 +97,11 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     if (!hasRetainedShapeOnlyModel(state.models)) return false;
     state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
     return true;
+  };
+  /** Not all shapes could be read (#14760): say so, never a result over the rest. The message names the model, so no telemetry. */
+  const refuseUnreadable = (err: ModelShapesUnreadableError): void => {
+    console.error('[clash] a model could not be read completely', err.cause ?? err);
+    useViewerStore.getState().setClashError(err.message, 'unavailable');
   };
   const publishClashResult = (
     federationIdentity: ClashFederationIdentity,
@@ -221,6 +227,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof ModelShapesUnreadableError) return refuseUnreadable(err);
       if (err instanceof HostClashRuleRefusal) {
         state.setClashError(err.message, err.kind);
         return;
@@ -370,6 +377,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof ModelShapesUnreadableError) return refuseUnreadable(err);
       console.error('[clash] duplicate scan failed', err);
       state.setClashError(err instanceof Error ? err.message : String(err), 'internal');
       posthog.captureException(err, { context: 'clash_duplicates', ...errorCaptureProps(err) });

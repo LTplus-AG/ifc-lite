@@ -16,10 +16,12 @@
 //! The fix restores the invariant the frame exists for: per frame axis, every
 //! coordinate of the host and its cutters within the world quantum of another
 //! is moved to one shared value. Coordinates that differ by more than that are
-//! untouched, so real features are never merged. It is a RETRY: the caller
-//! runs it only when the unsnapped cut came back open, or closed with slivers
-//! from an opening that only touches the host ([`touching_openings`]), and keeps
-//! it only when it is closed and consistently wound, so every clean cut stays
+//! untouched, so real features are never merged. It is not the rule: the
+//! caller snaps first only when two openings almost meet
+//! ([`openings_nearly_touch`]), else as a RETRY, when the unsnapped cut came
+//! back open, or closed with slivers from an opening that only touches the host
+//! ([`touching_openings`]). Either way it keeps the snapped cut only when that
+//! is closed and consistently wound, so every other clean cut stays
 //! byte-identical (snapping unconditionally regressed the geometry census,
 //! #5905).
 
@@ -161,6 +163,28 @@ pub(super) fn touching_openings(host: &Mesh, openings: &[CutterKind], tol: f64) 
             && (0..3).any(|k| (hi[k] - host_lo[k]).abs() <= tol || (host_hi[k] - lo[k]).abs() <= tol)
     };
     (0..openings.len()).filter(|&i| touches(&openings[i])).collect()
+}
+
+/// Whether two openings meet within `tol` without sharing the face: on some
+/// frame axis a face of one lies within `tol` of a face of the other but not
+/// on it, and their bounds meet on every axis. `tol` is
+/// [`frame_snap_tolerance`], so the author put the two faces on one plane and
+/// f32 world storage moved them apart.
+///
+/// Cut as stored, the gap between them is wall: one sheet of it, as large as
+/// the opening, can stay across a doorway authored as two half-depth boxes.
+/// That cut is closed, so nothing after it can tell the sheet from a wall.
+pub(super) fn openings_nearly_touch(openings: &[CutterKind], tol: f64) -> bool {
+    let bounds: Vec<_> = openings.iter().map(|op| op.cutter().bounds()).collect();
+    let apart = |a: f64, b: f64| a != b && (a - b).abs() <= tol;
+    bounds.iter().enumerate().any(|(i, (alo, ahi))| {
+        bounds[i + 1..].iter().any(|(blo, bhi)| {
+            (0..3).all(|k| ahi[k].min(bhi[k]) - alo[k].max(blo[k]) >= -tol)
+                && (0..3).any(|k| {
+                    apart(ahi[k], blo[k]) || apart(alo[k], bhi[k]) || apart(alo[k], blo[k]) || apart(ahi[k], bhi[k])
+                })
+        })
+    })
 }
 
 /// Every undirected edge is used exactly once in each direction (closed,

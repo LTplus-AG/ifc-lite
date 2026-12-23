@@ -50,3 +50,21 @@ fn an_opening_touches_the_host_only_within_the_tolerance() {
     let slot = [CutterKind::Rectangular(Point3::new(-0.01, -1.2, -0.04), Point3::new(-0.01 + 80.0e-6, 1.2, 0.04), None)];
     assert!(!touches(&host, &slot, tol), "an 80 um slot through the post is a cut");
 }
+
+/// Two boxes of one doorway, in the wall's frame, meeting at mid depth.
+#[test]
+fn openings_nearly_touch_only_when_storage_moved_a_shared_face() {
+    let tol = 1.0e-4;
+    let pair = |x: f64, z: f64| {
+        [
+            CutterKind::Rectangular(Point3::new(0.0, 0.0, -0.3), Point3::new(1.0, 2.0, 0.0), None),
+            CutterKind::Rectangular(Point3::new(x, 0.0, z), Point3::new(x + 1.0, 2.0, z + 0.3), None),
+        ]
+    };
+    assert!(openings_nearly_touch(&pair(0.0, 9.0e-6), tol), "9 um apart");
+    assert!(openings_nearly_touch(&pair(0.0, -9.0e-6), tol), "9 um into each other");
+    assert!(!openings_nearly_touch(&pair(0.0, 0.0), tol), "on one plane already");
+    assert!(!openings_nearly_touch(&pair(0.0, 5.0e-3), tol), "5 mm of wall between them is wall");
+    assert!(!openings_nearly_touch(&pair(3.0, 9.0e-6), tol), "side by side with a pier between");
+    assert!(openings_nearly_touch(&pair(9.0e-6, 0.0), tol), "a jamb 9 um off the other");
+}

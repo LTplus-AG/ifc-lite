@@ -295,5 +295,6 @@ export const pack38Fr = {
   "viewerShell.dialog.promptTitle": "Saisir une valeur",
   "viewerShell.dialog.confirm": "Confirmer",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "Les fichiers de surcouche IFCX ne peuvent pas être ajoutés à des modèles IFC4. Chargez les fichiers IFCX séparément.",
+  "viewerShell.file.ifcxAddedAsModel": "Un autre modèle était en cours d’ouverture. Le fichier IFCX est donc ajouté comme modèle distinct, et non comme couche. Les modèles ouverts restent inchangés.",
   "viewerShell.toast.dismiss": "Ignorer la notification",
 } satisfies Catalogue;

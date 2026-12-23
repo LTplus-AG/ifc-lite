@@ -375,7 +375,6 @@ export const pack40De = {
   "siteContext.trust.declaredFrame": "Deklariertes Koordinatensystem",
   "siteContext.trust.contextualAssumed": "Kontextuelle Platzierung (angenommen/ungeprüft)",
   "siteContext.trust.rmse": "RMSE {xy} m XY / {z} m Z",
-  "siteContext.card.drapeSatellite": "Satellitenbild auflegen",
   "siteContext.world3d.toggle": "3D-Welt (Fotorealistisch / OSM)",
   "siteContext.world3d.source": "3D-Kacheln",
   "siteContext.world3d.photorealistic": "Fotorealistisch",

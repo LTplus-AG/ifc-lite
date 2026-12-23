@@ -197,5 +197,6 @@ export const pack46Ru = {
   "viewerShell.dialog.promptTitle": "Ввести значение",
   "viewerShell.dialog.confirm": "Подтвердить",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "Файлы наложения IFCX нельзя добавить в модели IFC4. Загружайте файлы IFCX отдельно.",
+  "viewerShell.file.ifcxAddedAsModel": "В это время открывалась другая модель, поэтому файл IFCX добавляется как отдельная модель, а не как слой. Открытые модели остаются без изменений.",
   "viewerShell.toast.dismiss": "Закрыть уведомление",
 } satisfies Catalogue;

@@ -332,5 +332,6 @@ export const pack41De = {
   "viewerShell.dialog.promptTitle": "Wert eingeben",
   "viewerShell.dialog.confirm": "Bestätigen",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "IFCX-Überlagerungsdateien können nicht zu IFC4-Modellen hinzugefügt werden. IFCX-Dateien separat laden.",
+  "viewerShell.file.ifcxAddedAsModel": "Ein anderes Modell wurde gerade geöffnet. Die IFCX-Datei wird deshalb als eigenes Modell hinzugefügt, nicht als Ebene. Die offenen Modelle bleiben unverändert.",
   "viewerShell.toast.dismiss": "Benachrichtigung schließen",
 } satisfies Catalogue;

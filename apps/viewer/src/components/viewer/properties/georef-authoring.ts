@@ -5,6 +5,7 @@
 import type { ProjectedCRS } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast';
 import type { useTranslation } from '@/i18n';
+import { posthog } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
@@ -51,6 +52,16 @@ export function saveGeorefField(
   if (!setGeorefField) return false;
   setGeorefField(modelId, entity, field, value, oldValue);
   return true;
+}
+
+/** One-click height declaration for surroundings. The write needs the Model workspace, but it is no request to start modelling. */
+export function declareVerticalDatum(
+  modelId: string, t: ReturnType<typeof useTranslation>['t'], verticalCrs: string, oldValue: string | undefined,
+): void {
+  const wasEditing = useViewerStore.getState().editEnabled;
+  if (!saveGeorefField(modelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, oldValue)) return;
+  posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
+  if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
 }
 
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {

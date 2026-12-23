@@ -327,5 +327,6 @@ export const pack46It = {
   "viewerShell.dialog.promptTitle": "Inserisci un valore",
   "viewerShell.dialog.confirm": "Conferma",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "I file overlay IFCX non possono essere aggiunti ai modelli IFC4. Carica i file IFCX separatamente.",
+  "viewerShell.file.ifcxAddedAsModel": "Un altro modello era in fase di apertura. Il file IFCX viene quindi aggiunto come modello a sé, non come layer. I modelli aperti restano invariati.",
   "viewerShell.toast.dismiss": "Chiudi la notifica",
 } satisfies Catalogue;

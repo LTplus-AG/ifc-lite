@@ -7,7 +7,8 @@
  *
  * Manages all `FileSystemSyncAccessHandle`s under `ifc-lite-unbounded-v1/m_<key>/`,
  * persists `blocks.bin`, `tiles_meta.bin`, `hlod.bin`, and `spatial_tree.bin` (`SPT2`),
- * writes `manifest.json` LAST as the atomic commit marker, and rolls back all
+ * writes `manifest.json` LAST as the commit marker (a half-written one does not
+ * parse, so the next open scans the file again), and rolls back all
  * opened sync handles cleanly if any handle open or warm restore throws.
  */
 
@@ -18,6 +19,7 @@ import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js
 import {
   isOpfsNotFoundError,
   isValidUnboundedManifest,
+  replaceContent,
   UNBOUNDED_MANIFEST_VERSION,
   type AppendScanPayload,
   type FinalizeColdPayload,
@@ -55,6 +57,11 @@ interface ActiveSession {
   guid: SortedGuidTable;
   tileRing: SegmentedTileCacheRing;
   manifest: UnboundedManifest | null;
+  /**
+   * `manifest.json`, open from the moment the index is published or restored. Every new tile saves the list, and
+   * opening a file is a wait: if the browser never answers it, all later requests of the worker wait too (#14653).
+   */
+  manifestFile: SyncAccessHandleLike | null;
 }
 
 export class OpfsStorageController {
@@ -98,7 +105,7 @@ export class OpfsStorageController {
       }
       return {
         key, dir, phase: withRunFiles ? 'cold-building' : 'ready', handles, props, types, voids, styles, materials, tileProducts, guid,
-        tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null,
+        tileRing: new SegmentedTileCacheRing(ringHandles), manifest: null, manifestFile: null,
       };
     } catch (err) {
       for (const h of handles) {
@@ -106,6 +113,16 @@ export class OpfsStorageController {
       }
       throw err;
     }
+  }
+
+  private async openManifestFile(s: ActiveSession): Promise<void> {
+    s.manifestFile = await s.dir.openSync('manifest.json');
+    s.handles.push(s.manifestFile);
+  }
+
+  private saveManifest(s: ActiveSession): void {
+    if (!s.manifestFile) throw new Error('opfs-storage: manifest.json is not open');
+    replaceContent(s.manifestFile, 'manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
   }
 
   async checkWarm(msg: { key: string; fileSize: number; lastModified: number }): Promise<WarmCheckResult> {
@@ -154,6 +171,7 @@ export class OpfsStorageController {
       s.tileProducts.loadExisting(tf.tileProducts.count, Uint32Array.from(tf.tileProducts.fences));
       s.guid.loadExisting(tf.guid.count, Uint32Array.from(tf.guid.fenceHi), Uint32Array.from(tf.guid.fenceLo));
       s.tileRing.restore(parsed.tileRing);
+      await this.openManifestFile(s);
       s.manifest = parsed;
       this.session = s;
     } catch (err) {
@@ -184,8 +202,9 @@ export class OpfsStorageController {
     this.close();
     const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
+    // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
+    await dir.removeEntry('manifest.json');
     await Promise.all([
-      dir.removeEntry('manifest.json'),
       dir.removeEntry('blocks.bin'),
       dir.removeEntry('tiles_meta.bin'),
       dir.removeEntry('hlod.bin'),
@@ -272,8 +291,9 @@ export class OpfsStorageController {
         },
         tileRing: s.tileRing.serialize(),
       };
-      await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
+      await this.openManifestFile(s);
       s.manifest = manifest;
+      this.saveManifest(s);
       s.phase = 'ready';
       return { ok: true };
     } catch (err) {
@@ -370,8 +390,9 @@ export class OpfsStorageController {
   async flushManifest(): Promise<void> {
     const s = this.requireReadySession();
     if (!s.manifest) throw new Error('opfs-storage: manifest unavailable');
+    // Tiles first: the list must never name one that is not on disk yet.
     s.tileRing.flush();
     s.manifest.tileRing = s.tileRing.serialize();
-    await s.dir.writeSmallFile('manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
+    this.saveManifest(s);
   }
 }

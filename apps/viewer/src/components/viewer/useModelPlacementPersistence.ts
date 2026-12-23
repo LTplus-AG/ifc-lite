@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useRef } from 'react';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
@@ -61,7 +62,7 @@ export function useModelPlacementPersistence(): void {
       if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState());
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
-      toast.error('Saved model placements could not be restored. You can import a placement manifest.');
+      toast.error(translate('notices.placement.notRestored'));
     }
   }, [models, anchor]);
 
@@ -90,7 +91,7 @@ export function useModelPlacementPersistence(): void {
     try { saveWorkspacePlacements(localStorage, state); }
     catch (error) {
       console.warn('[Reposition] Placement persistence failed:', error);
-      toast.error('Model placement is active but could not be saved. Export a placement manifest to keep it.');
+      toast.error(translate('notices.placement.notSaved'));
     }
   }), []);
 }

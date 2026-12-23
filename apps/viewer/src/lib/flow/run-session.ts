@@ -76,8 +76,10 @@ export function cancelFlowRun(): boolean { if (active?.kind !== 'flow') return f
 /** The running workflow's abort signal (aborted by every Stop/Cancel and by supersession), or null. */
 export function activeWorkflowSignal(): AbortSignal | null { return active?.controller.signal ?? null; }
 export function isNativeWorkflowBusy(): boolean { return active !== null; }
+/** Refused because a workflow runs. */
+export class WorkflowBusy extends Error {}
 export function assertWorkflowOwner(owner?: string): void {
-  if (active && active.id !== owner) throw new Error('A workflow is running; wait or cancel it first');
+  if (active && active.id !== owner) throw new WorkflowBusy('A workflow is running; wait or cancel it first');
   if (active?.controller.signal.aborted) throw new DOMException('Workflow cancelled', 'AbortError');
 }
 

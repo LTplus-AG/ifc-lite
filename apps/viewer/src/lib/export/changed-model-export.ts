@@ -16,6 +16,7 @@
  * single global schedule into every exported file.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { packagePortableIfcAsync } from './portable-ifc.js';
@@ -100,7 +101,7 @@ export async function exportChangedModelToIfcx(
  */
 export function unrepresentedPsetsNote(count: number): string {
   if (count <= 0) return '';
-  return ` — ${count} empty property set${count === 1 ? '' : 's'} left out (IFCX cannot represent an empty set)`;
+  return ` — ${translate('notices.export.emptySets', { count })}`;
 }
 
 /**
@@ -112,7 +113,7 @@ export function unrepresentedPsetsNote(count: number): string {
 export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boolean }[]): string {
   const lost = collisions.filter((c) => c.valueLost).length;
   if (lost === 0) return '';
-  return ` — ${lost} propert${lost === 1 ? 'y' : 'ies'} shared a name across property sets, and only one value was kept`;
+  return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
 }
 
 /**

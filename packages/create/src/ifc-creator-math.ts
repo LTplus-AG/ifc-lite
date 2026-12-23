@@ -8,6 +8,9 @@
  */
 
 import { escapeStepString, firstProjAxis, formatStepReal } from '@ifc-lite/data';
+import { isWhollyNumeric } from '@ifc-lite/encoding';
+import { getSchemaRegistryForVersion, type SchemaRegistry } from '@ifc-lite/parser';
+import { expressPrimitive } from './in-store/schema-attributes.js';
 import type { Point3D, PropertyDef, QuantityDef } from './types.js';
 
 // ============================================================================
@@ -204,6 +207,71 @@ function assertStepTypeName(typeName: string): void {
   }
 }
 
+/** Format a STEP INTEGER literal. A value that has none (NaN, Infinity, 1e21 and up) throws, as in {@link num}. */
+function int(v: number): string {
+  if (!(Math.abs(v) < 1e21)) throw new Error(`int: ${v} cannot be written as a STEP INTEGER`);
+  return `${Math.round(v)}`;
+}
+
+/**
+ * Format a property's REAL literal with every digit. {@link num} keeps ten decimal
+ * places, which writes 1e-11 as zero. A value that has no literal throws there.
+ */
+function real(v: number): string {
+  return Number.isFinite(v) ? formatStepReal(v) : num(v);
+}
+
+let ifc4Registry: SchemaRegistry | undefined;
+
+/** The declared type's EXPRESS primitive. The IFC4 names cover the numeric IfcValue members of all three schemas. */
+function valuePrimitive(typeName: string): string {
+  // Kept: the getter walks every entity on each call, and this runs for each property.
+  ifc4Registry ??= getSchemaRegistryForVersion('IFC4');
+  return expressPrimitive(ifc4Registry, typeName);
+}
+
+/**
+ * The whole number that numeric text states, with every digit, or null when it states
+ * a fraction. Read from the text: a double rounds from 2^53 on and hides a fraction there.
+ */
+function wholeNumberText(text: string): string | null {
+  const [mantissa, exponent = '0'] = text.toLowerCase().split('e');
+  const [whole, fraction = ''] = mantissa.replace(/^[+-]/, '').split('.');
+  const digits = whole + fraction;
+  let start = 0;
+  while (digits[start] === '0') start++;
+  if (start === digits.length) return '0';
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  const zeros = digits.length - end + Number(exponent) - fraction.length;
+  if (zeros < 0) return null;
+  return `${mantissa.startsWith('-') ? '-' : ''}${digits.slice(start, end)}${'0'.repeat(zeros)}`;
+}
+
+/**
+ * Text declared as a numeric type (a JSON payload often quotes its numbers): the
+ * number it states, `$` when it is blank, an error when it is anything else, a
+ * fraction under an integer type included (#14651).
+ */
+function serializeNumericText(prop: PropertyDef, text: string, typeName: string, primitive: string): string {
+  const digits = text.trim();
+  if (digits === '') return '$';
+  const value = isWhollyNumeric(digits) ? Number(digits) : Number.NaN;
+  if (!Number.isFinite(value)) {
+    throw new Error(`Property '${prop.Name}': ${JSON.stringify(text)} is not a number, so it cannot be written as ${typeName}`);
+  }
+  // From 1e21 an exponent is left to `int`, which refuses it: it would be spelled out in zeros.
+  if (primitive !== 'REAL' && !(/e/i.test(digits) && Math.abs(value) >= 1e21)) {
+    const whole = wholeNumberText(digits);
+    if (whole === null && primitive === 'INTEGER') {
+      throw new Error(`Property '${prop.Name}': ${JSON.stringify(text)} is not a whole number, so it cannot be written as ${typeName}`);
+    }
+    // A whole number beyond 2^53 is written from its text: a double would change its digits.
+    if (whole !== null && !Number.isSafeInteger(value)) return `${typeName.toUpperCase()}(${whole})`;
+  }
+  return serializePropertyValue({ ...prop, NominalValue: value });
+}
+
 /**
  * Serialize an IfcPropertySingleValue NominalValue as a named SELECT branch.
  *
@@ -218,6 +286,10 @@ export function serializePropertyValue(prop: PropertyDef): string {
   if (typeof val === 'string') {
     const typeName = declared ?? 'IfcLabel';
     assertStepTypeName(typeName);
+    const primitive = valuePrimitive(typeName);
+    if (primitive === 'REAL' || primitive === 'NUMBER' || primitive === 'INTEGER') {
+      return serializeNumericText(prop, val, typeName, primitive);
+    }
     return `${typeName.toUpperCase()}('${esc(val)}')`;
   }
   if (typeof val === 'number') {
@@ -226,13 +298,11 @@ export function serializePropertyValue(prop: PropertyDef): string {
     // number as IFCINTEGER or IFCREAL whatever `Type` said, so a
     // `ThermalTransmittance` declared an IfcThermalTransmittanceMeasure came out
     // an IFCREAL and failed any IDS data-type check against Pset_WallCommon.
-    if (typeName !== 'IfcInteger' && !NON_NUMERIC_TYPES.has(typeName)) {
-      assertStepTypeName(typeName);
-      return INTEGER_VALUED_MEASURES.has(typeName) && Number.isInteger(val)
-        ? `${typeName.toUpperCase()}(${val})`
-        : `${typeName.toUpperCase()}(${num(val)})`;
-    }
-    return typeName === 'IfcInteger' ? `IFCINTEGER(${Math.round(val)})` : `IFCREAL(${num(val)})`;
+    if (NON_NUMERIC_TYPES.has(typeName)) return `IFCREAL(${real(val)})`;
+    assertStepTypeName(typeName);
+    const isInteger = valuePrimitive(typeName) === 'INTEGER'
+      || (INTEGER_VALUED_MEASURES.has(typeName) && Number.isInteger(val));
+    return `${typeName.toUpperCase()}(${isInteger ? int(val) : real(val)})`;
   }
   if (typeof val === 'boolean') {
     // `Type: 'IfcLogical'` (tri-state) must not be downgraded to IFCBOOLEAN.

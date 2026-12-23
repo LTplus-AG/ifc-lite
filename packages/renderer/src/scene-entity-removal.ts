@@ -70,7 +70,7 @@ export function removeInstancedEntityIn(scene: SceneEntityLayer, bridge: SceneEn
 /** Remove every mesh registered for `expressId` from the scene. */
 export function removeMeshesForEntityIn(scene: SceneEntityLayer, bridge: SceneEntityRemovalBridge, expressId: number): boolean {
   scene.compact?.drop([expressId]); // off its pages; the registrations go below
-  scene.triangleCounts.remove(expressId);
+  scene.triangleCounts.remove(expressId); scene.snapshots.directTriangles?.remove(expressId);
   bridge.onGeometryChanged(scene);
   scene.appearanceController?.forget(expressId);
   scene.modelTranslations.forgetEntityBounds(expressId);

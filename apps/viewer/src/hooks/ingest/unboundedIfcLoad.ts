@@ -167,8 +167,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           }
         }
         if (oversizedIdCount || truncatedRecordCount) {
-          toast.info('Partial IFC index. ' + oversizedIdCount + ' oversized IDs and ' +
-            truncatedRecordCount + ' places with missing or incomplete records.');
+          toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
         activeRenderer.requestRender();
       },

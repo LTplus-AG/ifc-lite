@@ -19,10 +19,10 @@
 
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useRef, useState } from 'react';
-import { X, EyeOff, Palette, Plus, Download, Upload, SwatchBook } from 'lucide-react';
+import { EyeOff, Palette, Plus, Download, Upload, SwatchBook } from 'lucide-react';
 import { currentNativeLensRuleId, discoverNativeLensData, isolateNativeLensRule, releaseNativeLensRuleIsolation, switchNativeLens } from '@/lib/lens/native-controls';
 import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { EmptyState } from '@/components/ui/empty-state';
 import { toast } from '@/components/ui/toast';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
@@ -38,7 +38,7 @@ import type { Lens } from '@/store/slices/lensSlice';
 import { useTranslation } from '@/i18n';
 import { useLensEditorRequest } from './useArtifactEditorRequest';
 import { LensCard } from './LensCard';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useAssistantAction } from './assistant/AssistantAction';
 
 interface LensPanelProps {
   onClose?: () => void;
@@ -48,6 +48,7 @@ interface LensPanelProps {
 
 export function LensPanel({ onClose }: LensPanelProps) {
   const { t } = useTranslation();
+  const assistantAction = useAssistantAction();
   const activeLensId = useViewerStore((s) => s.activeLensId);
   const savedLenses = useViewerStore((s) => s.savedLenses);
   // Discovery feeds this panel's rule pickers only; evaluation is the
@@ -226,63 +227,28 @@ export function LensPanel({ onClose }: LensPanelProps) {
 
   return (
     <div className="h-full flex flex-col bg-card">
-      {/* Header */}
-      <div className="flex items-center justify-between p-3 border-b-2 border-border bg-muted">
-        <div className="flex items-center gap-2">
-          <Palette className="h-4 w-4 text-primary" />
-          <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">
-            {t('lensPanel.title')}
-          </h2>
-        </div>
-        <div className="flex items-center gap-1">
-          <IconButton
-            label={t('lensPanel.exportTooltip')}
-            size="icon-xs"
-            className="h-7 w-7 p-0 rounded-sm"
-            onClick={handleExport}
-          >
-            <Download className="h-3.5 w-3.5" />
-          </IconButton>
-          <IconButton
-            label={t('lensPanel.importTooltip')}
-            size="icon-xs"
-            className="h-7 w-7 p-0 rounded-sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload className="h-3.5 w-3.5" />
-          </IconButton>
-          <HiddenFileInput ref={fileInputRef} accept=".json" onChange={handleImport} />
-          {activeLensId && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-2xs uppercase tracking-wider rounded-sm"
-              onClick={() => {
-                // Release the lens's own rule-isolation; the sync effect
-                // restores the lens-owned hidden ids. No showAll() — keep
-                // the user's hides.
-                releaseRuleIsolation();
-                setActiveLens(null);
-              }}
-              {...tourAnchor(TOUR_ANCHORS.lensClear)}
-            >
-              <EyeOff className="h-3 w-3 mr-1" />
-              {t('common.clear')}
-            </Button>
-          )}
-          <AssistantAction />
-          {onClose && (
-            <IconButton
-              label={t('common.close')}
-              size="icon-xs"
-              className="h-7 w-7 p-0 rounded-sm"
-              onClick={onClose}
-            >
-              <X className="h-4 w-4" />
-            </IconButton>
-          )}
-        </div>
-      </div>
+      <PanelHeader
+        icon={<Palette />}
+        title={t('lensPanel.title')}
+        actions={[
+          Boolean(activeLensId) && {
+            id: 'lens-clear', label: t('common.clear'), icon: <EyeOff className="h-4 w-4" />,
+            onSelect: () => {
+              // Release the lens's own rule-isolation; the sync effect
+              // restores the lens-owned hidden ids. No showAll(): keep
+              // the user's hides.
+              releaseRuleIsolation();
+              setActiveLens(null);
+            },
+            data: tourAnchor(TOUR_ANCHORS.lensClear),
+          },
+          assistantAction,
+          { id: 'lens-export', label: t('lensPanel.exportTooltip'), icon: <Download className="h-4 w-4" />, onSelect: handleExport },
+          { id: 'lens-import', label: t('lensPanel.importTooltip'), icon: <Upload className="h-4 w-4" />, onSelect: () => fileInputRef.current?.click() },
+        ]}
+        onClose={onClose}
+      />
+      <HiddenFileInput ref={fileInputRef} accept=".json" onChange={handleImport} />
 
       {/* Lens list + editor */}
       <div className="flex-1 overflow-auto p-3 space-y-2" {...tourAnchor(TOUR_ANCHORS.lensList)}>

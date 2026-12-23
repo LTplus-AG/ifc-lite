@@ -10,12 +10,14 @@ import type { NativeCompositionHost } from '@/services/coordination-loader';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { publishClosesModels } from '@/lib/layers/publish-scope';
+import { asLayerNotLoaded, LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 type Host = Pick<NativeCompositionHost, 'addIfcxOverlays'>;
 const CLOSES_MODELS = 'Publishing reloads the layer stack and would close the other open models. Export the changes to keep in them, then close them.';
 /** Publishing cannot start as the viewer is now, and no layer was written. */
 export class PublishUnavailable extends Error {}
+/** Runs once the layer is written, right before it is loaded. */
 function refuseToCloseModels() {
-  if (publishClosesModels(useViewerStore.getState())) throw new Error(CLOSES_MODELS);
+  if (publishClosesModels(useViewerStore.getState())) throw new LayerNotLoaded();
 }
 function refuseToStart() {
   const state = useViewerStore.getState();
@@ -50,7 +52,7 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
     const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'layer'}.ifcx`;
     // Clear the pending edits only once the layer holding them is loaded, as FlowPublishButton does:
     // a recomposition refused before its scene reset (#12217) then leaves them in place.
-    if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], RECOMPOSE) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
     useViewerStore.getState().clearAllMutations();
     return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
   }
@@ -68,7 +70,7 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
     const now = useViewerStore.getState();
     if (!sceneReplaced && now.collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: state.collabDraftBaseline, collabPeersSinceBaseline: state.collabPeersSinceBaseline || now.collabPeersSinceBaseline });
   };
-  const load = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw refusal; });
+  const load = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw asLayerNotLoaded(refusal); });
   if (load !== 'loaded') {
     putDraftBack();
     throw new Error('The layer is in the native local store, but re-composition did not load it.');

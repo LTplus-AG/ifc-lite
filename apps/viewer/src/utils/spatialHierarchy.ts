@@ -215,10 +215,14 @@ export function buildSpatialAncestryIndex(
   };
 }
 
-/** The Name a created entity was authored with; text that looks like a STEP token is held as `{ literal }`. */
+/** Authored text as a reader sees it: text that looks like a STEP token is held as `{ literal }`. */
+export function authoredText(value: unknown): unknown {
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : value;
+}
+
+/** The Name a created entity was authored with. */
 export function authoredElementName(record: { readonly attributes?: readonly unknown[] } | null | undefined): string {
-  const name = record?.attributes?.[2];
-  if (name && typeof name === 'object' && 'literal' in name && typeof name.literal === 'string') return name.literal;
+  const name = authoredText(record?.attributes?.[2]);
   return typeof name === 'string' ? name : '';
 }
 

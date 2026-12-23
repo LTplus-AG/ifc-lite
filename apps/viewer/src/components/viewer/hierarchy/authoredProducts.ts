@@ -5,7 +5,9 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel } from '@/store';
+import { authoredElementName } from '@/utils/spatialHierarchy';
 import { classMemberParts } from './classMemberRows';
+import { effectiveTreeEntityName } from './effectiveTypeEntities';
 import { makeAssemblyGeometry } from './productTree';
 import type { AuthoredProduct } from './treeDataBuilder';
 
@@ -39,13 +41,14 @@ export function collectAuthoredProducts(
       const isGrid = ent.type.toUpperCase() === 'IFCGRID' && !view.isDeleted(ent.expressId);
       if (!isGrid && !geometricIds.has(globalId) && !assembly?.renders(ent.type, ent.expressId, globalId)) continue;
       const ifcType = isGrid ? 'IfcGrid' : ent.type;
-      const rawName = ent.attributes?.[2];
+      const unnamed = `${ent.type} #${ent.expressId}`;
       out.push({
         modelId,
         expressId: ent.expressId,
         globalId,
         ifcType,
-        name: typeof rawName === 'string' && rawName ? rawName : `${ent.type} #${ent.expressId}`,
+        // Not the record alone: a wall a peer added holds its name as an edit (#14568).
+        name: store ? effectiveTreeEntityName(store, view, ent.expressId, unnamed) : authoredElementName(ent) || unnamed,
         ...(store && assembly ? classMemberParts(assembly, store, view, modelId, models, ent.expressId, ifcType) : {}),
       });
     }

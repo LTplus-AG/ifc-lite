@@ -13,6 +13,8 @@ import { StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
+import { recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -52,6 +54,11 @@ function wall(storey: number, Name: string, y = 0): number {
   const result = state().addWall(MODEL, storey, { Name, Start: [0, y, 0], End: [4, y, 0], Thickness: 0.2, Height: 3 });
   assert.ok('expressId' in result, 'error' in result ? result.error : '');
   return result.expressId;
+}
+
+/** One more edit on top, so that the add is no longer the newest step. */
+function recordHistoryOn(modelId: string, own: MutablePropertyView): void {
+  state().recordMutationBatch(modelId, [own.setAttribute(30, 'Description', 'newer')]);
 }
 
 let mesher: ReturnType<typeof installScriptedMesher>;
@@ -103,6 +110,38 @@ describe('reverting an older add from the changes panel (#14700)', () => {
     assert.deepEqual(revertChangeOperation(useViewerStore, rows()[0]), { ok: true, mode: 'undo' });
     assert.deepEqual(view().getNewEntities(), []);
   });
+});
+
+describe('reverting an element a newer record names (#14700)', () => {
+  it('refuses while a newer group holds it, and allows it once the group is gone', () => {
+    const first = wall(30, 'First');
+    recordModellingCommit(useViewerStore, MODEL, (editor) => {
+      const group = editor.addEntity('IFCGROUP', ['0group00000000000000000', null, 'G', null, null]).expressId;
+      editor.addEntity('IFCRELASSIGNSTOGROUP', ['0relgrp000000000000000', null, null, null, [`#${first}`], null, `#${group}`]);
+    });
+    assert.deepEqual(revertChangeOperation(useViewerStore, rows()[1]), { ok: false, reason: 'newer-conflict' });
+    assert.ok(view().getNewEntity(first));
+    assert.deepEqual(save().dangling, []);
+    state().undo(MODEL);
+    assert.deepEqual(revertChangeOperation(useViewerStore, rows()[0]), { ok: true, mode: 'undo' });
+  });
+
+  for (const legacy of ['default', '__legacy__']) {
+    it(`finds the model behind the id ${legacy}`, () => {
+      const id = '__legacy__';
+      useViewerStore.setState({
+        models: new Map(), activeModelId: null, ifcDataStore: store,
+        mutationViews: new Map([[id, new MutablePropertyView(store.properties, id)]]), storeEditors: new Map(),
+      });
+      const column = createStoreAdapter(useViewerStore).addColumn(legacy, 30, { Position: [0, 0, 0], Width: 0.3, Depth: 0.3, Height: 3 });
+      const own = state().mutationViews.get(id)!, body = own.getNewEntity(column.expressId)!.attributes[6];
+      createStoreAdapter(useViewerStore).addEntity(legacy, { type: 'IFCPRODUCTDEFINITIONSHAPE', attributes: [null, null, [body]] });
+      recordHistoryOn(id, own);
+      const before = own.getNewEntities();
+      assert.deepEqual(revertChangeOperation(useViewerStore, rows()[1]), { ok: false, reason: 'newer-conflict' });
+      assert.deepEqual(own.getNewEntities(), before);
+    });
+  }
 });
 
 describe('undo, redo and save after editing an added wall (#14700)', () => {

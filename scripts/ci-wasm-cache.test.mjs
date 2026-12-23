@@ -591,6 +591,9 @@ test('with the shipped list, editing any known build input moves the key', () =>
       'scripts/build-wasm.sh': 'scripts/build-wasm.sh',
       'scripts/test-diff-decode-leaks.sh': 'scripts/test-diff-decode-leaks.sh',
       '.github/actions/setup-wasm-build': '.github/actions/setup-wasm-build/action.yml',
+      // The tiles3d context runtime is part of the entry.
+      'packages/tiles3d/scripts/build-metadata-wasm.mjs': 'packages/tiles3d/scripts/build-metadata-wasm.mjs',
+      'scripts/lib/license-header.mjs': 'scripts/lib/license-header.mjs',
       // #9793 review: wasm-pack copies the root README into pkg/.
       'README.md': 'README.md',
     };

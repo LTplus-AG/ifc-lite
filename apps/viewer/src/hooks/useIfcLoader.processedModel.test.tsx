@@ -24,8 +24,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { GeometryProcessor } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
-import { IfcServerClient, IfcServerError, type HealthResponse, type ParquetParseResponse, type ProcessedModelRef } from '@ifc-lite/server-client';
-import { useViewerStore } from '@/store';
+import { IfcServerClient, IfcServerError, type HealthResponse, type ParquetBatch, type ParquetParseResponse, type ProcessedModelRef } from '@ifc-lite/server-client';
+import { resolveEntityRef, useViewerStore } from '@/store';
 import { clearDirectSnapshotOwner, hasActiveDirectSnapshotOwner, registerDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership.js';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { waitFor } from '@/test/render.js';
@@ -273,6 +273,25 @@ for (const bytes of [0, undefined, Number.NaN, '12'] as const) it(`a model of un
   const recordedBytes: number = record.bytes;
   assert.equal(recordedBytes, 0);
   assert.equal(model()?.fileSize, 0, 'unknown, shown as N/A rather than as a size');
+});
+
+it('#14549: a stream that breaks after it drew keeps the ids of its meshes and its instances from the next model', async () => {
+  const INSTANCED = Array.from({ length: 9 }, (_, i) => 900 + i); // enough to be GPU instances: no mesh carries these ids
+  const { meshes, metadata } = stored(), [{ positions, normals, indices }] = meshes;
+  mock.method(IfcServerClient.prototype, 'parseParquetStream', async (_source: unknown, onBatch: (batch: ParquetBatch) => void) => {
+    onBatch({ meshes, metadata, shared_shapes: [{ vertex_start: 0, index_start: 0, stream_wide: true, positions, normals, indices,
+      occurrences: INSTANCED.map((express_id) => ({ express_id, ifc_type: 'IfcColumn', color: [1, 1, 1, 1], origin: [express_id, 0, 0] })) }] } as unknown as ParquetBatch);
+    throw new Error('the connection dropped');
+  });
+  await act(async () => { root.render(<Probe />); });
+  await act(async () => { await loadStored({ ...({ sha256 } as ProcessedModelRef), name: 'first.ifc' }, { kind: 'primary', modelId: 'first' }); });
+  const { models } = useViewerStore.getState();
+  assert.equal(models.get('first')?.loadState, 'error');
+  assert.equal(models.get('first')?.geometryResult?.meshes.length, 1, 'what arrived is still on screen');
+  await act(async () => { await loadStored({ ...processedModel, name: 'added.ifc' }, { kind: 'federated', modelId: 'added' }); });
+  for (const id of [1, ...INSTANCED]) assert.deepEqual(resolveEntityRef(id), { modelId: 'first', expressId: id });
+  const added = useViewerStore.getState().models.get('added')?.geometryResult?.meshes[0]?.expressId;
+  assert.deepEqual(resolveEntityRef(added!), { modelId: 'added', expressId: 1 });
 });
 
 function stubWebGpu(): void {

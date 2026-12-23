@@ -366,6 +366,25 @@ fn record_refs_skip_comments() {
     assert_eq!(record_refs(b"#12=IFCSHAPEREPRESENTATION(#5,/* was #99 */'Body',(#7));"), vec![5, 7]);
 }
 
+/// A `#` without digits names no entity. It was read as #0, which no file
+/// holds, so equal copies did not pair.
+#[test]
+fn a_bare_hash_is_no_reference() {
+    assert_eq!(record_refs(b"#12=IFCSHAPEREPRESENTATION(#5,#,(#7,#));"), vec![5, 7]);
+
+    let shape = |base: u32| {
+        plate(base, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2").replace(
+            &format!("#{}=IFCPRODUCTDEFINITIONSHAPE($,", base + 9),
+            &format!("#{}=IFCPRODUCTDEFINITIONSHAPE(#,", base + 9),
+        )
+    };
+    let content = format!("{PREAMBLE}{}{}", shape(100), shape(200));
+    assert_eq!(content.matches("IFCPRODUCTDEFINITIONSHAPE(#,").count(), 2);
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    let pairs = pair_ids(&mut decoder, 109, 209, &[106]).expect("paired");
+    assert_eq!(pairs.get(&106), Some(&206));
+}
+
 /// A structural member's body reads the member's own `Thickness`, outside
 /// the key: no key, so no group.
 #[test]

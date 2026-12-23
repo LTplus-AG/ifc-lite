@@ -19,8 +19,8 @@ const { inputsHash: vectors } = JSON.parse(
   readFileSync(new URL('../../../../tests/vectors/ifcx-param/inputs-hash.json', import.meta.url), 'utf8'),
 ) as { inputsHash: InputsVector[] };
 
-// The input type projections come from wall-basin.json, pipe-elbow.json and
-// the "every metadata location" document in upstream spec/vectors/hashes.json.
+// The input type projections come from wall-basin.json, pipe-elbow.json and the "every metadata
+// location" document in upstream spec/vectors/hashes.json, and value-types from its tools/hashes.mjs.
 const inputsById: Record<string, Record<string, unknown>> = {
   'example.org/sanitary/wall-basin': {
     width: { type: 'length' }, depth: { type: 'length' }, bowlHeight: { type: 'length' },
@@ -33,6 +33,10 @@ const inputsById: Record<string, Record<string, unknown>> = {
   'example.org/test/projection': {
     width: { type: 'length' }, mountHeight: { type: 'length' }, bracket: { type: 'boolean' },
     finish: { type: { enum: 'Finish' } }, spare: { type: { slot: {} } },
+  },
+  'example.org/test/value-types': {
+    drop: { type: 'pressure' }, delay: { type: 'time' }, flow: { type: 'volumetricFlow' },
+    supply: { type: 'voltage' }, ratio: { type: 'dimensionless' },
   },
 };
 

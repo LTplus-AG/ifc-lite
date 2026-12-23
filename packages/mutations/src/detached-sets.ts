@@ -17,6 +17,13 @@ function recordId(set: object): number | undefined {
     ? set.expressId : undefined;
 }
 
+/** A predefined or derived set stays visible even when a replay selected it
+ * before the extractor could tell what it was (#13829). */
+function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {
+  return set.predefined === true
+    || (kind === 'property' && set.name === PARAMETER_VALUES_SET && set.globalId === PARAMETER_VALUES_SET);
+}
+
 export function attached<T extends { name: string; globalId?: string; predefined?: boolean }>(
   masks: DetachedSets, id: number, kind: Kind, sets: T[], readOriginal: () => T[],
 ): T[] {
@@ -35,7 +42,7 @@ export function attached<T extends { name: string; globalId?: string; predefined
   for (const set of needOriginal ? readOriginal() : []) {
     if (!set.globalId) continue;
     const nativeId = recordId(set);
-    const match = !set.predefined && ((nativeId !== undefined && sourceIds.has(nativeId))
+    const match = !isReadOnly(kind, set) && ((nativeId !== undefined && sourceIds.has(nativeId))
       || unresolved.has(detachKey({ kind, name: set.name, globalId: set.globalId })));
     if (match && nativeId !== undefined) {
       sourceIds.add(nativeId);
@@ -47,7 +54,7 @@ export function attached<T extends { name: string; globalId?: string; predefined
   }
   for (const key of resolved) unresolved.delete(key);
   return sets.filter(set => {
-    if (set.predefined) return true;
+    if (isReadOnly(kind, set)) return true;
     const { name, globalId } = set;
     const nativeId = recordId(set);
     if (nativeId !== undefined && sourceIds.has(nativeId)) return false;
@@ -148,8 +155,10 @@ export function detachSet(
   const source = kind === 'property' ? ctx.sourcePropertySets(entityId) : ctx.sourceQuantitySets(entityId);
   const matches = source.filter(set => set.name === name && set.globalId === globalId);
   if (kind === 'property') {
-    // The derived set is named by its GlobalId; an ordinary namesake stays selectable. Covers replay too.
-    if (globalId === PARAMETER_VALUES_SET) refuseDerivedParameterValues(name, 'detach', source);
+    // The derived set is named by its GlobalId, so refuse it even before the
+    // extractor lists it; an ordinary namesake stays selectable. A replay keeps
+    // the entry, which attached() never applies: a refusal would drop the whole journal.
+    if (!replay) refuseDerivedParameterValues(name, 'detach', [{ name, globalId }]);
     // An unset predefined record may only be known to the name lookup.
     if (!matches.length || matches.some(set => 'predefined' in set && set.predefined)) ctx.refusePredefinedSet(entityId, name, 'detach');
   }
@@ -157,7 +166,7 @@ export function detachSet(
   // GlobalId. Defer when the extractor exposes no property sets, as before
   // installation, or on replay. Quantity extractors omit complex-only sets.
   if (kind === 'property' && !matches.length && source.length && !replay) {
-    throw new TypeError('No source set has this name and GlobalId.');
+    throw new TypeError('No source set with properties has this name and GlobalId.');
   }
   const before = ctx.captureSetOverlay(kind, entityId, name);
   const rows = ctx.detachedSets.get(entityId) ?? new Map<string, DetachedSet>();

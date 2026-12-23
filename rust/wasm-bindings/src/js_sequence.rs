@@ -114,9 +114,11 @@ impl<'de> de::SeqAccess<'de> for Steps {
 /// swb's `invalid_type` for a non-iterable non-Array object: only byte buffers
 /// and other objects reach it, since `Reflect.get` throws for a primitive.
 fn invalid(value: &JsValue, expected: &dyn de::Expected) -> Error {
+    // The constructor copies a typed array by its internal length, not by its
+    // `length` property.
     let bytes = value
         .dyn_ref::<js_sys::Uint8Array>()
-        .map(|bytes| bytes.to_vec())
+        .map(|bytes| js_sys::Uint8Array::new(bytes).to_vec())
         .or_else(|| value.dyn_ref::<js_sys::ArrayBuffer>().map(|buffer| js_sys::Uint8Array::new(buffer).to_vec()));
     let other;
     let unexpected = match &bytes {

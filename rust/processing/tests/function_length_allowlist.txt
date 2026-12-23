@@ -9,4 +9,3 @@
 # Keys: 'fn', 'Type::fn', 'Type@Trait::fn', 'outer::inner'; a repeated key gets #2, #3.
 # Seeded by G4 (#7697). Re-seed aid: see the module docs of function_length_ratchet.rs.
 
-   159 rust/geometry/src/space_dcel/arrangement.rs Arrangement::resolve

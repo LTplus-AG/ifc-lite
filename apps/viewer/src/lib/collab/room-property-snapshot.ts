@@ -4,9 +4,15 @@
 
 import { isTypedPropertyValue, parseV5aKey, type IfcxFile } from '@ifc-lite/ifcx';
 import { validatePropertyDataType } from '@ifc-lite/export';
+import { addRelationChildren } from './room-relation-children.js';
+
+/** The room snapshot a recipient's model is built from: valid property types, and added elements in the tree (#14699). */
+export function snapshotForRecipient(snapshot: IfcxFile, onReject: (message: string) => void): IfcxFile {
+  return addRelationChildren(validatedRoomPropertySnapshot(snapshot, onReject));
+}
 
 /** Quarantine rejected declarations in the derived snapshot; preserve the peer's original CRDT record. */
-export function validatedRoomPropertySnapshot(snapshot: IfcxFile, onReject: (message: string) => void): IfcxFile {
+function validatedRoomPropertySnapshot(snapshot: IfcxFile, onReject: (message: string) => void): IfcxFile {
   return { ...snapshot, data: snapshot.data.map(node => {
     if (!node.attributes) return node;
     const attributes = { ...node.attributes };

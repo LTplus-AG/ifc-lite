@@ -1,0 +1,302 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #14699: an element someone adds to a shared room belonged to no storey in everyone else's model, so the default
+ * IFCX download, which writes only what is in the spatial tree, left it out without a word.
+ *
+ * Real parts throughout: `bim.store` authors into the owner's store, the outbound mirrors publish, each person has a
+ * Yjs document of their own, and `createRoomReconstructor` rebuilds the recipient's model.
+ */
+
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import { reassignElementsToStoreyInStore } from '@ifc-lite/create';
+import { Ifc5Exporter } from '@ifc-lite/export';
+import { composeIfcx } from '@ifc-lite/ifcx';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
+import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
+import { runMirrorEntityCreate } from '@/store/slices/collabSlice.mirrors.js';
+import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { roomSlotRef } from './model-slot-ref.js';
+import { addRelationChildren } from './room-relation-children.js';
+import { mirrorAttribute, mirrorEntityDelete, mirrorProperty } from './mutation-bridge.js';
+import { bindRoomPropertyApi } from './room-property-api.js';
+
+const MODEL = 'owner-model';
+const LOWER = 30, UPPER = 31, FILE_WALL = 50;
+const SLOT = roomSlotRef(0);
+const docApi = collab as unknown as Parameters<typeof mirrorAttribute>[0];
+
+const STEP = [
+  'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+  "FILE_NAME('storey.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+  "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));',
+  '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+  "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#9=IFCUNITASSIGNMENT((#91));',
+  '#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+  '#20=IFCLOCALPLACEMENT($,#6);',
+  "#30=IFCBUILDINGSTOREY('0storey000000000000000',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);",
+  "#31=IFCBUILDINGSTOREY('0storey000000000000001',$,'Level 1',$,$,#20,$,$,.ELEMENT.,3.);",
+  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#31));",
+  '#21=IFCLOCALPLACEMENT(#20,#6);',
+  "#50=IFCWALL('0filewall0000000000000',$,'File wall',$,$,#21,$,$,$);",
+  "#60=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50),#30);",
+  'ENDSEC;', 'END-ISO-10303-21;',
+].join('\n');
+
+/** A shared model in the owner's viewer store, and one recipient who joined before anything was added. */
+async function sharedRoom() {
+  const bytes = new TextEncoder().encode(STEP);
+  const store: IfcDataStore = await new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  registerStoreSlot(store, SLOT);
+  const doc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+  await ownerShare(doc, blobs, [{
+    modelId: MODEL, name: 'storey.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+    schemaVersion: 'IFC4', fileName: 'storey.ifc', portableStepSource: bytes,
+  }], new Map([[MODEL, SLOT]]));
+  const session = fakeSession(doc);
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: store }),
+    editEnabled: true, collabRoomId: 'tree', collabSession: session, collabRoomModels: new Map([[MODEL, SLOT]]),
+    canCollabEdit: () => true,
+    mutationViews: new Map([[MODEL, new MutablePropertyView(store.properties, MODEL)]]),
+    storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(),
+    removedNewEntities: new Map(), removedMeshes: new Map(), mutationVersion: 0,
+    mirrorEntityCreate: (_model, entityId, ifcType, guid, _mesh, initialAttributes, sourceExpressId) => runMirrorEntityCreate({
+      session, store, apis: { doc: docApi, placement: collab, geom: collab }, entityId, ifcType, guid, mesh: null,
+      initialAttributes, sourceExpressId,
+    } as unknown as Parameters<typeof runMirrorEntityCreate>[0]),
+    mirrorAttributeEdit: (_model, entityId, name, value) => mirrorAttribute(docApi, session, store, entityId, name, value),
+    mirrorEntityRemove: (_model, entityId) => mirrorEntityDelete(docApi, session, store, entityId),
+    mirrorPropertyEdit: (_model, entityId, pset, name, value, type) => mirrorProperty(docApi, session, store, entityId, pset, name, value, type),
+    mirrorEntityGeometry: () => {},
+  });
+  const copy = (): RoomDoc => {
+    const next = collab.createCollabDoc();
+    roomYjs.applyUpdate(next, roomYjs.encodeStateAsUpdate(doc));
+    return next;
+  };
+  const peerDoc = copy(), peer = joiner(peerDoc, blobs, 'tree');
+  await peer.reconstructor.reconstruct();
+  return {
+    doc,
+    adapter: createStoreAdapter(useViewerStore),
+    path: (id: number) => {
+      const found = pathForEntity(store, id);
+      assert.ok(found, `#${id} is in the room`);
+      return found;
+    },
+    /** The model of the person already in the room, and that of someone who joins now. */
+    async others() {
+      roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+      await peer.reconstructor.reconstruct(); // what `attachLive` runs after its debounce
+      const late = joiner(copy(), blobs, 'tree');
+      await late.reconstructor.reconstruct();
+      return [['already in the room', peer], ['late joiner', late]].map(([who, person]) => {
+        const [model] = (person as typeof peer).store.get().models.values();
+        assert.ok(model?.ifcDataStore);
+        return { who: who as string, model, store: model.ifcDataStore, notices: (person as typeof peer).notices };
+      });
+    },
+  };
+}
+
+interface FileNode { path: string; children?: Record<string, string>; attributes?: Record<string, unknown> }
+/** The default IFCX download: every node by name, with the name of the node that holds it. */
+function download(store: IfcDataStore): Map<string, string | undefined> {
+  const { data } = JSON.parse(new Ifc5Exporter(store, null).export().content) as { data: FileNode[] };
+  const nameOf = new Map(data.map((node) => [node.path, node.attributes?.['bsi::ifc::prop::Name'] as string | undefined]));
+  const holder = new Map(data.flatMap((node) => Object.values(node.children ?? {}).map((child) => [child, nameOf.get(node.path)] as const)));
+  return new Map(data.flatMap((node) => {
+    const name = nameOf.get(node.path);
+    return name ? [[name, holder.get(node.path)] as const] : [];
+  }));
+}
+
+const line = { Start: [0, 0, 0] as [number, number, number], End: [4, 0, 0] as [number, number, number], Thickness: 0.2, Height: 3 };
+let mesher: ReturnType<typeof installScriptedMesher>;
+const initial = useViewerStore.getState();
+beforeEach(() => { bindRoomPropertyApi(collab); mesher = installScriptedMesher(); });
+afterEach(async () => { await settleRemesh(); mesher.restore(); useViewerStore.setState(initial, true); });
+
+describe('edges read off relationship records (#14699)', () => {
+  const CONTAINED = ['IfcRelContainedInSpatialStructure', 'RelatingStructure', 'RelatedElements'] as const;
+  const AGGREGATES = ['IfcRelAggregates', 'RelatingObject', 'RelatedObjects'] as const;
+  /** A room document, written and read by the collaboration package itself. */
+  function room(...paths: string[]) {
+    const doc = collab.createCollabDoc();
+    const create = (path: string, ifcClass: string, props: Record<string, unknown> = {}) => collab.createEntity(doc, path, {
+      ifcClass, attributes: { 'bsi::ifc::class': { code: ifcClass }, ...Object.fromEntries(Object.entries(props).map(([key, value]) => [`bsi::ifc::prop::${key}`, value])) },
+    });
+    for (const path of paths) create(path, path.startsWith('storey') ? 'IfcBuildingStorey' : 'IfcWall');
+    const to = (path: string) => ({ 'ifc-lite::entityPath': path });
+    let relations = 0;
+    return {
+      doc,
+      relate: ([type, parent, children]: typeof CONTAINED | typeof AGGREGATES, from: string, ...targets: string[]) =>
+        create(`relation${++relations}`, type, { [parent]: to(from), [children]: targets.map(to) }),
+      /** Who is in the composed model, and what each holds. */
+      composed: () => {
+        const file = addRelationChildren(collab.snapshotToIfcx(doc));
+        return Object.fromEntries([...composeIfcx(file)].filter(([path]) => !path.startsWith('relation'))
+          .map(([path, node]) => [path, [...node.children.values()].map((child) => child.path)]));
+      },
+    };
+  }
+
+  it('leaves an element the seed placed where it is, and ignores what is gone', () => {
+    const { doc, relate, composed } = room('storeyA', 'storeyB', 'wall', 'new');
+    collab.setChild(doc, 'storeyA', 'wall', 'wall');
+    relate(CONTAINED, 'storeyB', 'wall', 'new', 'gone');
+    relate(CONTAINED, 'storeyGone', 'new');
+    assert.deepEqual(composed(), { storeyA: ['wall'], storeyB: ['new'], wall: [], new: [] });
+  });
+
+  it('places a child that was taken out of its storey where its relation says', () => {
+    const { doc, relate, composed } = room('storeyA', 'storeyB', 'wall');
+    collab.setChild(doc, 'storeyA', 'wall', 'wall');
+    collab.removeChild(doc, 'storeyA', 'wall');
+    relate(CONTAINED, 'storeyB', 'wall');
+    assert.deepEqual(composed(), { storeyA: [], storeyB: ['wall'], wall: [] });
+  });
+
+  it('gives a storey back a child it lost under the same name', () => {
+    const { doc, relate, composed } = room('storeyA', 'wall', 'other');
+    collab.setChild(doc, 'storeyA', 'other', 'other');
+    collab.setChild(doc, 'storeyA', 'wall', 'wall');
+    collab.removeChild(doc, 'storeyA', 'wall');
+    relate(CONTAINED, 'storeyA', 'wall');
+    assert.deepEqual(composed(), { storeyA: ['other', 'wall'], wall: [], other: [] });
+  });
+
+  it('counts the last holder of an edge that was pointed at another element', () => {
+    const { doc, relate, composed } = room('storeyA', 'storeyB', 'wall', 'other');
+    collab.setChild(doc, 'storeyA', 'slot', 'wall');
+    collab.setChild(doc, 'storeyA', 'slot', 'other');
+    relate(CONTAINED, 'storeyB', 'wall', 'other');
+    assert.deepEqual(composed(), { storeyA: ['other'], storeyB: ['wall'], wall: [], other: [] });
+  });
+
+  it('neither places nor builds on a deleted element that had children', () => {
+    const { doc, relate, composed } = room('storeyA', 'assembly', 'part', 'free');
+    collab.setChild(doc, 'assembly', 'part', 'part');
+    collab.removeChild(doc, 'assembly', 'part');
+    collab.deleteEntity(doc, 'assembly');
+    const nodes = collab.snapshotToIfcx(doc).data.filter(({ path }) => path === 'assembly');
+    assert.equal(nodes[0]?.attributes?.['ifclite::deleted'], true, 'the snapshot still names it');
+    relate(CONTAINED, 'storeyA', 'assembly');
+    relate(AGGREGATES, 'assembly', 'free');
+    assert.equal(addRelationChildren(collab.snapshotToIfcx(doc)).data.filter(({ path }) => path === 'storeyA').length, 1, 'no edge is added');
+    assert.deepEqual(composed(), { storeyA: [], free: [] });
+  });
+
+  it('never makes a loop of records that name each other', () => {
+    const { relate, composed } = room('a', 'b');
+    relate(AGGREGATES, 'a', 'b', 'a');
+    relate(AGGREGATES, 'b', 'a');
+    assert.deepEqual(composed(), { a: ['b'], b: [] });
+  });
+
+  it('ends where the room already holds a loop', { timeout: 5_000 }, () => {
+    const { doc, relate } = room('a', 'b', 'new', 'part');
+    collab.setChild(doc, 'a', 'b', 'b');
+    collab.setChild(doc, 'b', 'a', 'a');
+    collab.setChild(doc, 'new', 'part', 'part');
+    relate(AGGREGATES, 'a', 'new');
+    assert.deepEqual(addRelationChildren(collab.snapshotToIfcx(doc)).data.at(-1), { path: 'a', children: { new: 'new' } });
+  });
+});
+
+describe('an element added to a shared room is in its storey for everyone (#14699)', () => {
+  it('a wall', async () => {
+    const room = await sharedRoom();
+    const wall = room.path(room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Added wall' }).expressId);
+    for (const { who, model, store, notices } of await room.others()) {
+      const storey = localIdOf(model, room.path(UPPER)), id = localIdOf(model, wall);
+      assert.equal(store.spatialHierarchy?.elementToStorey.get(id), storey, who);
+      assert.deepEqual(store.spatialHierarchy?.byStorey.get(storey), [id], who);
+      assert.equal(download(store).get('Added wall'), 'Level 1', who);
+      assert.equal(download(store).get('File wall'), 'Level 0', who);
+      assert.deepEqual(notices, [], who);
+    }
+  });
+
+  it('a room, which belongs to the storey itself', async () => {
+    const room = await sharedRoom();
+    const space = room.path(room.adapter.addSpace(MODEL, LOWER, { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3, Name: 'Added room' }).expressId);
+    for (const { who, model, store } of await room.others()) {
+      const storey = localIdOf(model, room.path(LOWER)), id = localIdOf(model, space);
+      assert.equal(store.spatialHierarchy?.elementToStorey.get(id), storey, who);
+      assert.ok(store.spatialHierarchy?.bySpace.has(id), who);
+      assert.equal(download(store).get('Added room'), 'Level 0', who);
+    }
+  });
+
+  it('a roof and its slabs', async () => {
+    const room = await sharedRoom();
+    room.adapter.addRoof(MODEL, UPPER, {
+      Position: [0, 0, 0], Width: 10, Depth: 8, Thickness: 0.25, EdgeSlopes: Array(4).fill(Math.PI / 6), Name: 'Added roof',
+    });
+    const slabs = [...useViewerStore.getState().mutationViews.get(MODEL)!.getNewEntitiesOfType('IfcSlab')]
+      .map((slab) => slab.attributes[2] as string);
+    assert.equal(slabs.length, 4);
+    for (const { who, store } of await room.others()) {
+      const file = download(store);
+      assert.equal(file.get('Added roof'), 'Level 1', who);
+      // A model built from IFCX lists the parts of an element with the storey, not with the element.
+      for (const slab of slabs) assert.equal(file.get(slab), 'Level 1', `${who}: ${slab}`);
+    }
+  });
+
+  it('a wall that is removed again leaves nothing behind, and the file\'s own wall stays', async () => {
+    const room = await sharedRoom();
+    const ref = room.adapter.addWall(MODEL, LOWER, { ...line, Name: 'Added wall' });
+    room.adapter.removeEntity(ref);
+    for (const { who, model, store } of await room.others()) {
+      const storey = localIdOf(model, room.path(LOWER));
+      assert.deepEqual(store.spatialHierarchy?.byStorey.get(storey), [localIdOf(model, room.path(FILE_WALL))], who);
+      assert.equal(download(store).has('Added wall'), false, who);
+      assert.equal(download(store).get('File wall'), 'Level 0', who);
+    }
+  });
+
+  it('a wall whose storey relation arrives later than the wall itself', async () => {
+    const room = await sharedRoom();
+    const id = room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Added wall' }).expressId, wall = room.path(id);
+    const relation = room.path(useViewerStore.getState().mutationViews.get(MODEL)!.getNewEntities()
+      .find((entity) => entity.type.toUpperCase() === 'IFCRELCONTAINEDINSPATIALSTRUCTURE')!.expressId);
+    const sent = collab.entityToJSON(collab.getEntity(room.doc, relation)!);
+    collab.deleteEntity(room.doc, relation);
+    for (const { who, model, store } of await room.others()) {
+      assert.equal(store.entities.getName(localIdOf(model, wall)), 'Added wall', who);
+      assert.equal(store.spatialHierarchy?.elementToStorey.get(localIdOf(model, wall)), undefined, who);
+    }
+    collab.createEntity(room.doc, relation, { ifcClass: 'IfcRelContainedInSpatialStructure', attributes: sent.attributes });
+    for (const { who, model, store } of await room.others()) {
+      assert.equal(store.spatialHierarchy?.elementToStorey.get(localIdOf(model, wall)), localIdOf(model, room.path(UPPER)), who);
+    }
+  });
+
+  it('a wall that is moved to another storey afterwards', async () => {
+    const room = await sharedRoom();
+    const id = room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Added wall' }).expressId, wall = room.path(id);
+    await room.others();
+    recordModellingCommit(useViewerStore, MODEL, (editor, store) => reassignElementsToStoreyInStore(store, editor, [id], UPPER, LOWER));
+    for (const { who, model, store } of await room.others()) {
+      assert.equal(store.spatialHierarchy?.elementToStorey.get(localIdOf(model, wall)), localIdOf(model, room.path(LOWER)), who);
+      assert.deepEqual(store.spatialHierarchy?.byStorey.get(localIdOf(model, room.path(UPPER))) ?? [], [], who);
+      assert.equal(download(store).get('Added wall'), 'Level 0', who);
+    }
+  });
+});

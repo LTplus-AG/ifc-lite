@@ -9,6 +9,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType } from '@ifc-lite/data';
+import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store/index.js';
 import type { FederatedModel } from '@/store/types.js';
 import { toast } from '@/components/ui/toast';
@@ -134,6 +135,37 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
       }
     } finally {
       analytics.mock.restore();
+    }
+  });
+
+  it('does not report a schedule that IFC2X3 cannot hold as exported', async () => {
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    const source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;";
+    const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const model = { ...makeModel(), schemaVersion: 'IFC2X3' as const, ifcDataStore };
+    const view = new MutablePropertyView(null, model.id);
+    view.setAttribute(1, 'Name', 'Reviewed edit');
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      for (const [views, files, messages] of [
+        [new Map(), 0, [`error: Export failed: ${REASON}`]],
+        [new Map([[model.id, view]]), 1, [`error: ${REASON} Everything else is exported.`, 'success: Exported model-1.ifc (1 change)']],
+      ] as const) {
+        clearDownloads(); shown.length = 0;
+        useViewerStore.setState({ models: new Map([[model.id, model]]), mutationViews: new Map(views), mutationVersion: 1, scheduleData, scheduleSourceModelId: model.id });
+        const container = renderButton();
+        await act(async () => { findToolbarButton(container).click(); });
+        await act(async () => { findDialogExportButton().click(); });
+        await waitFor(() => shown.length === messages.length, 'the export never reported a result');
+        assert.deepEqual(shown, messages);
+        assert.equal(downloadedNames().length, files);
+        unmountAll();
+      }
+    } finally {
+      for (const m of toasts) m.mock.restore();
     }
   });
 

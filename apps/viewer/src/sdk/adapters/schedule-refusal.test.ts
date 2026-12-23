@@ -152,12 +152,12 @@ describe('schedule changes that cannot be exported', () => {
     assert.deepEqual(messages(), [NOT_IN_IFC2X3]);
   });
 
-  const changes = ({ dataStore, mutationView }: { dataStore: IfcDataStore; mutationView?: MutablePropertyView }) => {
+  const changes = ({ dataStore, mutationView }: { dataStore: IfcDataStore; mutationView?: MutablePropertyView }, schedule = editedSchedule(dataStore)) => {
     const state: ChangesExportState = {
-      models: new Map([['m', { ...fixtureModel('m'), ifcDataStore: dataStore, schemaVersion: 'IFC2X3' as const }]]),
+      models: new Map([['m', { ...fixtureModel('m'), ifcDataStore: dataStore, schemaVersion: dataStore.schemaVersion }]]),
       ifcDataStore: null, geometryResult: null, georefMutations: new Map(),
       mutationViews: new Map(mutationView ? [['m', mutationView]] : []),
-      ...editedSchedule(dataStore), collabRoomId: null, collabRoomModels: new Map(),
+      ...schedule, collabRoomId: null, collabRoomModels: new Map(),
     };
     return buildChangedArtifacts(state, { ...defaultBuildArtifactsDeps, resolveStepDataStore: async () => dataStore });
   };
@@ -167,9 +167,18 @@ describe('schedule changes that cannot be exported', () => {
     assert.equal(result.files.length, 1);
     assert.match(asText(result.files[0].content), /'Renamed'/);
     assert.equal(result.files[0].changeCount, 1);
+    assert.match(asText(result.files[0].content), /Exported from IFClite with 1 modifications/);
     assert.equal(result.scheduleSpliced, false);
     assert.equal(result.scheduleRefused, REASON);
     assert.deepEqual(messages(), [NOT_IN_IFC2X3]);
+  });
+
+  it('counts and writes a schedule that the file can hold', async () => {
+    const result = await changes(await editedModel(step('IFC4', PROJECT)), newSchedule);
+    assert.equal(result.files[0].changeCount, 2);
+    assert.match(asText(result.files[0].content), /Exported from IFClite with 2 modifications/);
+    assert.deepEqual([result.scheduleSpliced, result.scheduleRefused], [true, null]);
+    assert.deepEqual(messages(), []);
   });
 
   it('exports no file when the refused schedule is the only change', async () => {

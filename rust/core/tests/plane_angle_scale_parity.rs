@@ -106,3 +106,45 @@ fn the_displayed_unit_has_the_scale_the_geometry_uses() {
             .si_scale
     });
 }
+
+/// A minute of 1/60 `DEGREE` whose degree has an unusable factor has no known
+/// size, as a unit whose own factor is unusable has none: it is skipped, and
+/// the next angle unit answers, or the radian when there is none.
+#[test]
+fn a_unit_with_an_unusable_factor_in_its_chain_is_skipped() {
+    let file = |assigned: &str, own: &str, inner: &str| {
+        format!(
+            "DATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n\
+             #2=IFCUNITASSIGNMENT({assigned});\n\
+             #3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'MINUTE',#4);\n\
+             #4=IFCMEASUREWITHUNIT({own},#5);\n\
+             #5=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'DEGREE',#6);\n\
+             #6=IFCMEASUREWITHUNIT({inner},#9);\n\
+             #8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n\
+             #9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n\
+             #10=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);\nENDSEC;\n"
+        )
+    };
+    let read = |file: &str| {
+        let whole = extract_plane_angle_to_radians(&mut EntityDecoder::new(file), PROJECT);
+        let import = UnitScales::resolve(
+            file.as_bytes(),
+            Some(PROJECT),
+            &mut EntityDecoder::new(file),
+        );
+        (whole.expect("resolves"), import.plane_angle_to_radians)
+    };
+    const MINUTE: &str = "IFCRATIOMEASURE(0.016666666666666666)";
+    const DEGREE: &str = "IFCPLANEANGLEMEASURE(0.017453292519943295)";
+    let sound = read(&file("(#3,#10)", MINUTE, DEGREE));
+    assert!((sound.0 / 0.0002908882086657216 - 1.0).abs() < 1e-12, "premise: {sound:?}");
+
+    for broken in ["0.", "-1.", "1.E400"].map(|value| format!("IFCPLANEANGLEMEASURE({value})")) {
+        for (own, inner) in [(MINUTE, broken.as_str()), (broken.as_str(), DEGREE)] {
+            let next = read(&file("(#3,#10)", own, inner));
+            assert_eq!(next, (0.001, 0.001), "{own} over {inner}, then a milliradian");
+            let alone = read(&file("(#3)", own, inner));
+            assert_eq!(alone, (1.0, 1.0), "{own} over {inner} alone");
+        }
+    }
+}

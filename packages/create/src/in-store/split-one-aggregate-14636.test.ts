@@ -19,6 +19,7 @@ import { resolveSpatialAnchor } from './resolve-anchor.js';
 import type { RoomCandidate } from './room-candidates.js';
 import type { LayoutFace, Pt } from './room-layout-core.js';
 import { createRoomsInStore, syncRoomLayoutInStore } from './room-store.js';
+import { reassignElementsToStoreyInStore } from './storey-reassignment.js';
 
 const BUILDING = 13, STOREY = 42;
 const MODEL = `ISO-10303-21;
@@ -66,9 +67,9 @@ async function open(text: string) {
 type Session = Awaited<ReturnType<typeof open>>;
 
 const ids = (list: string) => list.split(',').map(ref => Number(ref.trim().slice(1)));
-/** The `RelatingObject` of every IfcRelAggregates in the file that lists `id` as a part. */
+/** The `RelatingObject` of every IfcRelAggregates in the file that lists `id` as a part, once per listing. */
 const wholesOf = (text: string, id: number) => [...text.matchAll(/^#\d+=IFCRELAGGREGATES\('[^']*',[^,]*,[^,]*,[^,]*,#(\d+),\(([^)]*)\)\);/gm)]
-  .filter(([, , parts]) => ids(parts).includes(id)).map(([, whole]) => Number(whole));
+  .flatMap(([, whole, parts]) => ids(parts).filter(part => part === id).map(() => Number(whole)));
 /** The `RelatingStructure` of every IfcRelContainedInSpatialStructure in the file that lists `id`. */
 const containersOf = (text: string, id: number) => [...text.matchAll(/^#\d+=IFCRELCONTAINEDINSPATIALSTRUCTURE\('[^']*',[^,]*,[^,]*,[^,]*,\(([^)]*)\),#(\d+)\);/gm)]
   .filter(([, elements]) => ids(elements).includes(id)).map(([, , container]) => Number(container));
@@ -182,6 +183,65 @@ describe.each(['session', 'file'] as const)('#14636 splitting a room from the %s
     });
     const added = splitRoom(s, room);
     expect(wholesOf(s.save(), added)).toEqual([STOREY]);
+  });
+
+  describe.each([{ relation: 'its own relation', shared: false }, { relation: 'a relation shared with a neighbour', shared: true }])('moved to another storey in the session, out of $relation', ({ shared }) => {
+    it.each([
+      ['room layout', splitRoom],
+      ['split tool', ({ store, editor }: Session, room: number) => splitElementInStore(store, editor, room, { kind: 'slab', a: [22.5, 10], b: [22.5, 30] }).addedId],
+    ] as const)('puts the new room on the storey the original is on now, with the %s', async (_tool, split) => {
+      let upper = 0, neighbour = 0;
+      const { s, room } = await start(origin, ({ store, view, editor }, original, relation) => {
+        const point = editor.addEntity('IfcCartesianPoint', [[0, 0, 3]]).expressId;
+        const axis = editor.addEntity('IfcAxis2Placement3D', [`#${point}`, null, null]).expressId;
+        const placement = editor.addEntity('IfcLocalPlacement', ['#12', `#${axis}`]).expressId;
+        upper = editor.addEntity('IfcBuildingStorey', ['0000000000000000000E01', null, 'Upper', null, null, `#${placement}`, null, null, '.ELEMENT.', 3]).expressId;
+        editor.addEntity('IfcRelAggregates', ['0000000000000000000E02', null, null, null, `#${BUILDING}`, [`#${upper}`]]);
+        if (!shared) return;
+        [neighbour] = createRoomsInStore(store, editor, STOREY, [{ outline: face(9, 30, 34).inner, height: 3, z: 0, Name: 'Neighbour', grossArea: 12, netArea: 12, derived: false }]);
+        const own = view.getNewEntities().find(entity => /^IfcRelAggregates$/i.test(entity.type) && Array.isArray(entity.attributes[5]) && entity.attributes[5].includes(`#${neighbour}`))!;
+        editor.removeEntity(own.expressId);
+        editor.setPositionalAttribute(relation, 5, [`#${original}`, `#${neighbour}`]);
+      });
+      reassignElementsToStoreyInStore(s.store, s.editor, [room], STOREY, upper);
+      expect(wholesOf(s.save(), room), 'the original has moved').toEqual([upper]);
+
+      const added = split(s, room), text = s.save();
+      for (const id of [room, added]) {
+        expect(wholesOf(text, id), `#${id}`).toEqual([upper]);
+        expect(containersOf(text, id), `#${id}`).toEqual([]);
+      }
+      if (shared) expect(wholesOf(text, neighbour), 'the neighbour stays').toEqual([STOREY]);
+    });
+  });
+
+  describe.each([
+    { name: 'three pieces', bounds: [20, 21, 22.5, 24] },
+    { name: 'four pieces', bounds: [20, 20.5, 21.5, 23, 24] },
+  ])('cut into $name in one call', ({ bounds }) => {
+    const cut = (s: Session, room: number) => {
+      const { created } = syncRoomLayoutInStore(s.store, s.editor, [candidate(1, 20, 24, room)], bounds.slice(1).map((end, i) => face(i + 1, bounds[i], end)));
+      expect(created).toHaveLength(bounds.length - 2);
+      return created;
+    };
+
+    it('lists every room once, under the storey', async () => {
+      const { s, room } = await start(origin);
+      const created = cut(s, room), text = s.save();
+      for (const id of [room, ...created]) expect(wholesOf(text, id), `#${id}`).toEqual([STOREY]);
+    });
+
+    it('lists every room once, under the space that groups the original', async () => {
+      let group = 0;
+      const { s, room } = await start(origin, ({ editor }, _room, relation) => {
+        group = editor.addEntity('IfcSpace', ['0000000000000000000C01', null, 'Group', null, null, null, null, null, '.COMPLEX.', null, null]).expressId;
+        editor.addEntity('IfcRelAggregates', ['0000000000000000000C02', null, null, null, `#${STOREY}`, [`#${group}`]]);
+        editor.setPositionalAttribute(relation, 4, `#${group}`);
+      });
+      const created = cut(s, room), text = s.save();
+      for (const id of [room, ...created]) expect(wholesOf(text, id), `#${id}`).toEqual([group]);
+      expect(wholesOf(text, group)).toEqual([STOREY]);
+    });
   });
 });
 

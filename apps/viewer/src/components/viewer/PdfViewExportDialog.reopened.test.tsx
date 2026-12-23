@@ -7,6 +7,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Renderer } from '@ifc-lite/renderer';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -79,6 +80,11 @@ const CHANGES: Record<string, () => void> = {
   turned: () => place(0, Math.PI / 2),
   moved: () => place(50),
   removed: () => useViewerStore.setState({ models: new Map() }),
+  'without an element': () => { // in a reopened model the deletion changes nothing but the edits
+    const view = new MutablePropertyView(null, MODEL);
+    useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) });
+    view.deleteEntity(1);
+  },
   'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); },
 };
 for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () => {}]] as const) {

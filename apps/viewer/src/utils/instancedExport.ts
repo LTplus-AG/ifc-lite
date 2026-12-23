@@ -38,7 +38,7 @@
 import { getGlobalRenderer } from '../hooks/useBCF.js';
 import { placedViewGeometry } from '@/lib/model-placement/view-geometry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import type { GeometryResult } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { hasRetainedShapeOnlyModel, type RetainedGeometrySummary } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
@@ -56,9 +56,8 @@ import {
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
-import { assertBoundInPlace, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { assertBoundInPlace, assertStoredModelsWhole, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
-import type { MeshData } from '@ifc-lite/geometry';
 import { localIdInParseRange } from '@/store/globalId';
 
 /** This model's global-id bracket, for scoping `getAllInstancedMeshData()`'s
@@ -235,6 +234,8 @@ export function withInstancedMeshes(
         (m) => inParseRange(modelRange, m.expressId) && (ownerIndex === undefined || ownedBy(m, ownerIndex)),
       )
     : all;
+  const meshes = instanced.length === 0 ? geometryResult.meshes : [...geometryResult.meshes, ...instanced];
+  if (context?.stored !== 'skip') assertStoredModelsWhole(context?.stored, modelRange?.modelId, meshes, geometryResult.meshes.length);
   if (instanced.length === 0) return geometryResult;
 
   let totalTriangles = geometryResult.totalTriangles;
@@ -243,12 +244,7 @@ export function withInstancedMeshes(
     totalTriangles += m.indices.length / 3;
     totalVertices += m.positions.length / 3;
   }
-  return {
-    ...geometryResult,
-    meshes: [...geometryResult.meshes, ...instanced],
-    totalTriangles,
-    totalVertices,
-  };
+  return { ...geometryResult, meshes, totalTriangles, totalVertices };
 }
 
 /**
@@ -319,9 +315,9 @@ export function geometryReleased(geometryResult?: GeometryResult, modelIds?: Ite
 export async function withReleasedExportGeometry<T>(run: (context: ReleasedExportContext) => T | Promise<T>, modelIds?: Iterable<string>,
   /** The resident geometry the export supplies, so an owner the store does not know is judged as the collector judges it. */
   residentGeometry?: GeometryResult,
-  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread' }): Promise<T> {
+  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread'; ignoreEdits?: boolean }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
-  const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope); // 'unread' still refuses a model that changed
+  const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope, options?.ignoreEdits); // 'unread' still refuses a model that changed
   const previous = exportTail;
   let finish!: () => void;
   exportTail = new Promise<void>((resolve) => { finish = resolve; });

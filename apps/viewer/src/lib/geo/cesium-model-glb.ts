@@ -198,10 +198,13 @@ export function cesiumModelScope(geometryResult: GeometryResult,
   return [...scope];
 }
 
-/** Build the world-view GLB parts, reading back exactly the released models the view shows. */
+/**
+ * Build the world-view GLB parts, reading back exactly the released models the view shows. An edit meanwhile does not
+ * refuse it: one that changes what is shown starts the next build, and after any other this one would be missing (#14770).
+ */
 export function buildCesiumModelForView(input: CesiumModelGLBInput, globe?: CesiumGlobeBake | null): Promise<{ parts: CesiumModelGLBPart[]; key: string }> {
   return withReleasedExportGeometry((context) => buildCesiumModelGLBParts(input, globe, context),
-    input.modelId === undefined ? cesiumModelScope(input.geometryResult) : [input.modelId]);
+    input.modelId === undefined ? cesiumModelScope(input.geometryResult) : [input.modelId], undefined, { ignoreEdits: true });
 }
 
 function prepareVisibleMeshes(input: CesiumModelGLBInput, context?: ReleasedExportContext): MeshData[] {

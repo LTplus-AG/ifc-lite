@@ -34,7 +34,7 @@ import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/stru
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
-import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { editRevision, ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { computeIsolationFilterSet } from '@/store/basketVisibleSet';
@@ -73,14 +73,14 @@ export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | 
 /** `frame` is a new object after every rewrite of the meshes in place (a turn, a move to a shared frame, a re-alignment). */
 interface DrawnModel {
   id: string; name: string; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo;
-  place: ReturnType<typeof placementSnapshot>;
+  place: ReturnType<typeof placementSnapshot>; edits: number;
 }
 
 function drawnModels(state: ViewerState): DrawnModel[] {
   return (viewPdfModelIds(state) ?? []).flatMap((id) => {
     const model = state.models.get(id), geometry = model?.geometryResult;
     return geometry ? [{ id, name: model.name, meshes: geometry.meshes, count: geometry.meshes.length, frame: geometry.coordinateInfo,
-      place: placementSnapshot(state, [id], false) }] : [];
+      place: placementSnapshot(state, [id], false), edits: editRevision(state, id) }] : [];
   });
 }
 
@@ -90,9 +90,9 @@ function drawnModels(state: ViewerState): DrawnModel[] {
  * Each drawn model by its own state: `geometryContentVersion` also counts the changes of models the sheet does not show.
  */
 export function assertViewPdfSourceCurrent({ drawn }: ViewPdfSource, state: ViewerState): void {
-  for (const { id, name, meshes, count, frame, place } of drawn) {
+  for (const { id, name, meshes, count, frame, place, edits } of drawn) {
     const now = state.models.get(id)?.geometryResult;
-    if (now?.meshes !== meshes || now.meshes.length !== count || now.coordinateInfo !== frame
+    if (now?.meshes !== meshes || now.meshes.length !== count || now.coordinateInfo !== frame || editRevision(state, id) !== edits
       || !placementSnapshotIsCurrent(place, state)) throw new ModelShapesChangedError({ name });
   }
 }

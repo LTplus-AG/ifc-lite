@@ -46,6 +46,12 @@ export class ModelShapesChangedError extends ModelShapesUnreadableError {
   }
 }
 
+/**
+ * Counts every edit of the model. Compared, not looked into: deleting an element that is only in the stored copy changes
+ * nothing but the edits, and a new shape can still be on its way from the mesher when the edit is already there.
+ */
+export const editRevision = (state: Pick<ViewerState, 'getMutationView'>, modelId: string): number => state.getMutationView(modelId)?.getMutationRevision() ?? 0;
+
 /** Whether the model's flat meshes stay in its stored copy, so a reader has to wait for {@link readStoredFlatMeshes}. */
 export function keepsFlatMeshesStored({ ifcDataStore: store, geometryResult }: Model): boolean {
   return Boolean(geometryResult && ((store && getOpfsAnalysisBacking(store)) || isSeededSnapshot(geometryResult)));
@@ -115,7 +121,8 @@ function sceneInstancesOf(state: Pick<ViewerState, 'models'>, modelId: string): 
 
 /**
  * Refuse a model of which the caller holds only some shapes. `meshes` are the ones it read: the first `flatCount`
- * are flat, any after them materialized occurrences; a caller may instead read occurrences from the scene itself.
+ * are flat, any after them materialized occurrences. `fromScene`: the caller reads other occurrences from the scene itself.
+ * An export does not: the scene may have released what the export read back, and what is only in the scene is not in the file.
  *
  * A lost instanced part is known for any load. A reopened model is checked against its stored copy, flat and
  * instanced shapes each on their own: an element can have both, and one kind must not stand in for the other.
@@ -123,14 +130,14 @@ function sceneInstancesOf(state: Pick<ViewerState, 'models'>, modelId: string): 
  */
 export function assertModelShapesComplete(
   state: Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId'>, model: Model,
-  meshes: readonly Pick<MeshData, 'expressId'>[], flatCount: number,
+  meshes: readonly Pick<MeshData, 'expressId'>[], flatCount: number, fromScene = true,
 ): void {
   if (instancedPartMissing(model.id)) throw new ModelShapesUnreadableError(model);
   const { ifcDataStore: store, geometryResult } = model;
   if (!store || !geometryResult || !getOpfsAnalysisBacking(store)) return;
   const idOf = (mesh: Pick<MeshData, 'expressId'>) => mesh.expressId;
   const flat = new Set(meshes.slice(0, flatCount).map(idOf)), materialized = new Set(meshes.slice(flatCount).map(idOf));
-  const inScene = sceneInstancesOf(state, model.id), remeshed = new Set(geometryResult.meshes.map(idOf));
+  const inScene = fromScene ? sceneInstancesOf(state, model.id) : () => false, remeshed = new Set(geometryResult.meshes.map(idOf));
   const instanced = (id: number) => materialized.has(id) || inScene(id);
   const edits = state.getMutationView(model.id);
   const missing = (id: number, what: string) => {
@@ -147,28 +154,37 @@ export function assertModelShapesComplete(
 /** Whether the model draws, and keeps flat meshes in a stored copy. */
 export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visible !== false && keepsFlatMeshesStored(model);
 
-interface BoundModel { model: FederatedModel; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot> }
+interface BoundModel {
+  model: FederatedModel; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
+  /** {@link editRevision}; undefined when edits do not matter. */
+  edits: number | undefined;
+}
 /** The reopened models of one export or analysis as they were when it was asked for, by model id. */
 export type StoredBinding = ReadonlyMap<string, BoundModel>;
 /** The flat meshes read for a {@link StoredBinding}, in local ids. */
 export interface StoredMeshes { readonly bound: StoredBinding; readonly flat: ReadonlyMap<string, readonly MeshData[]> }
 
-/** Fix which reopened models (of `modelIds`) an operation reads, before it waits for anything; undefined when there is none. */
-export function bindStoredModels(modelIds?: Iterable<string>): StoredBinding | undefined {
+/**
+ * Fix which reopened models (of `modelIds`) an operation reads, before it waits for anything; undefined when there is none.
+ * `ignoreEdits`: for a view that is built again by itself when an edit changes what it shows.
+ */
+export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = false): StoredBinding | undefined {
   const scope = modelIds && new Set(modelIds);
   const bound = new Map<string, BoundModel>(), state = getViewerState();
   for (const model of state.models.values()) {
     if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
     const meshes = model.geometryResult?.meshes ?? [];
-    bound.set(model.id, { model, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false) });
+    bound.set(model.id, { model, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false),
+      edits: ignoreEdits ? undefined : editRevision(state, model.id) });
   }
   return bound.size ? bound : undefined;
 }
 
-/** Refuse when a bound model was closed, loaded again or partly meshed again: the operation holds shapes of both states. */
-function assertStillBound({ model, meshes, count }: BoundModel): void {
-  const now = getViewerState().models.get(model.id);
-  if (now?.ifcDataStore !== model.ifcDataStore || now.geometryResult?.meshes !== meshes || meshes.length !== count) throw new ModelShapesChangedError(model);
+/** Refuse when a bound model was closed, loaded again, edited or partly meshed again: the operation holds shapes of both states. */
+function assertStillBound({ model, meshes, count, edits }: BoundModel): void {
+  const state = getViewerState(), now = state.models.get(model.id);
+  if (now?.ifcDataStore !== model.ifcDataStore || now.geometryResult?.meshes !== meshes || meshes.length !== count
+    || (edits !== undefined && editRevision(state, model.id) !== edits)) throw new ModelShapesChangedError(model);
 }
 
 /**
@@ -221,8 +237,8 @@ function storedElementAbsent(model: FederatedModel, state: ViewerState, present:
 }
 
 /**
- * `geometry` (of `modelId`, or of every visible model) with the flat meshes that stayed in a stored copy: every shape
- * those models draw now, or an error. A caller that did not read them first gets an error too, never the partial list;
+ * `geometry` (of `modelId`, or of every visible model) with the flat meshes that stayed in a stored copy: every flat shape
+ * those models draw now, or an error; {@link assertStoredModelsWhole} checks the rest once the occurrences are there. A caller that did not read them first gets an error too, never the partial list;
  * one that already merged them itself gets it unchanged. Several models: `geometry` holds all their resident meshes.
  */
 export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMeshes | undefined, modelId?: string): GeometryResult {
@@ -238,7 +254,6 @@ export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMes
       // The caller took its list earlier: a mesh the model has replaced since must not reach the file.
       if (modelId !== undefined && geometry.meshes !== model.geometryResult?.meshes) throw new ModelShapesChangedError(model);
       meshes = mergeStoredFlatMeshes(state, model.id, read, meshes);
-      assertModelShapesComplete(state, model, meshes, meshes.length);
       continue;
     }
     if (storedElementAbsent(model, state, new Set(meshes.map((mesh) => mesh.expressId)))) {
@@ -246,4 +261,13 @@ export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMes
     }
   }
   return meshes === geometry.meshes ? geometry : { ...geometry, meshes };
+}
+
+/** Refuse when `meshes` (the first `flatCount` of them flat) lack a shape of a reopened model that was read for them. */
+export function assertStoredModelsWhole(stored: StoredMeshes | undefined, modelId: string | undefined, meshes: readonly MeshData[], flatCount: number): void {
+  const state = getViewerState();
+  for (const id of stored?.flat.keys() ?? []) {
+    const model = state.models.get(id);
+    if (model && (modelId === undefined ? model.visible !== false : id === modelId)) assertModelShapesComplete(state, model, meshes, flatCount, false);
+  }
 }

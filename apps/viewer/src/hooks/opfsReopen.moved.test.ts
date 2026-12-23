@@ -15,11 +15,13 @@ import { after, before, beforeEach, it, mock } from 'node:test';
 import type { BCFProject } from '@ifc-lite/bcf';
 import { decodeInstancedShard, encodeInstancedShard, GeometryProcessor } from '@ifc-lite/geometry';
 import type { ValidationReport } from '@ifc-lite/ids';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Renderer } from '@ifc-lite/renderer';
 import { initSync } from '@ifc-lite/wasm';
 import type { StoreApi } from 'zustand';
 import { produceNativeGlb } from '../lib/export/native-glb.js';
 import { createSnapshotCapture } from '../lib/export/report/snapshots.js';
+import { buildCesiumModelForView } from '../lib/geo/cesium-model-glb.js';
 import { buildKmzForResolvedGeoref } from '../lib/geo/kmz-export.js';
 import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
 import type { TapState } from '../lib/geometry-backing/store-backing-tap.js';
@@ -34,7 +36,7 @@ import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardGeneration } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
-import { withReleasedExportGeometry } from '../utils/instancedExport.js';
+import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { runIdsBcfExport } from './ids/idsBcfExport.js';
 import { setGlobalRendererRef } from './useBCF.js';
@@ -61,6 +63,8 @@ const place = (x: number, angle = 0) => {
 const shard = (occurrences: [number, number][], width = 1, originX = 0) => encodeInstancedShard(
   [{ positions: new Float32Array([0, 0, 0, width, 0, 0, width, 1, 1, 0, 1, 1]), normals: new Float32Array(12).fill(Math.SQRT1_2), indices: new Uint32Array([0, 1, 2, 0, 2, 3]), origin: [originX, 0, 0] }],
   occurrences.map(([entityId, x]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, 1] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })));
+/** Give the model a view of edits, as the panels do before the first one. */
+const editable = () => { const view = new MutablePropertyView(null, MODEL); useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) }); return view; };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A renderer that takes pictures; `framed` is what the camera was aimed at, as [min x, max x]. */
@@ -208,6 +212,15 @@ for (const [name, write] of Object.entries(FILES)) {
     await assert.rejects(write(() => place(0, Math.PI / 2)), DISPLACED);
   });
 
+  it(`#14770 a ${name} is refused when an element that is only in the stored copy is deleted while the file is made`, async () => {
+    await firstOpening();
+    await reopen();
+    const view = editable();
+    assert.ok(await write(), 'without an edit, it is written');
+    await assert.rejects(write(() => { assert.ok(view.deleteEntity(1)); }), /The model changed while/);
+    assert.ok(await write(), 'the next one is written, without the element');
+  });
+
   it(`#14770 a ${name} is refused when the model is moved while the export waits for an earlier one`, async () => {
     await firstOpening();
     await reopen();
@@ -223,19 +236,52 @@ for (const [name, write] of Object.entries(FILES)) {
   });
 }
 
-it('#14770 a file is refused when its instanced shapes were read back during a drag that was cancelled', async () => {
+it('#14770 the world view is still built when an element is renamed meanwhile: nothing would build it again', async () => {
+  await firstOpening();
+  await reopen();
+  const view = editable();
+  const building = buildCesiumModelForView({ geometryResult: model().geometryResult, geometryContentVersion: 0, hiddenIds: null, isolatedIds: null,
+    visibilityVersion: 0, ghostExceptIds: null, selectedIds: null, ghostVersion: 0 });
+  view.setAttribute(1, 'Name', 'Renamed');
+  assert.ok((await building).parts.length > 0);
+});
+
+/** Run `work` once the scene has really released its shapes; `occurrences` are the instanced ones that can be read back. */
+async function released(occurrences: [number, number][], work: (scene: Awaited<ReturnType<typeof reopen>>) => Promise<void>): Promise<void> {
   await firstOpening();
   const scene = await reopen();
   const store = useViewerStore as unknown as StoreApi<TapState>;
-  await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `moved-${process.pid}`, locks: null } } as never });
+  await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `moved-${process.pid}-${occurrences.length}`, locks: null } } as never });
   try {
-    enqueueInstancedShards(MODEL, [shard([[3, 0], [4, 6], [5, -0.5]])], instancedShardGeneration());
+    enqueueInstancedShards(MODEL, [shard(occurrences)], instancedShardGeneration());
     drainInstancedShards((shards, settle) => { for (const part of shards) settle(part, 'uploaded'); }); // the scene has them already
     const [status] = await geometryBackingCommand(store, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
     assert.equal(status.complete, true);
+    scene.releaseGeometryData();
+    assert.equal(scene.isGeometryDataReleased(), true);
+    assert.equal(scene.getInstancedClashSnapshot().entityMap.size, 0, 'the scene no longer answers for its instanced shapes');
+    await work(scene);
+  } finally { await geometryBackingCommand(store, undefined, { action: 'stop' }); }
+}
+const exportedElements = () => withReleasedExportGeometry((context) =>
+  withInstancedMeshes(model().geometryResult, instancedModelRangeOf(MODEL, state().models), context).meshes.map((mesh) => mesh.expressId).sort(), [MODEL]);
+
+it('#14770 an export is whole after the scene released its shapes: the instanced ones that were read back count', async () => {
+  await released([[3, 0], [4, 6], [5, -0.5]], async () => {
+    assert.deepEqual(await exportedElements(), [1, 2, 3, 4, 5, 5]);
+    for (const [name, write] of Object.entries(FILES)) assert.ok(await write(), name);
+  });
+});
+
+it('#14770 an export is refused when an instanced shape is neither in the released scene nor read back', async () => {
+  await released([[3, 0], [5, -0.5]], () => assert.rejects(exportedElements(), /“house” could not be read/));
+});
+
+it('#14770 a file is refused when its instanced shapes were read back during a drag that was cancelled', async () => {
+  await released([[3, 0], [4, 6], [5, -0.5]], async (scene) => {
     let dragged = false, placed = 0;
     const placeSource = scene.placeAppearanceSource.bind(scene);
-    Object.assign(scene, { isGeometryDataReleased: () => true, placeAppearanceSource: (mesh: Parameters<typeof placeSource>[0]) => {
+    Object.assign(scene, { placeAppearanceSource: (mesh: Parameters<typeof placeSource>[0]) => {
       if (dragged && placed++ === 0) { place(50); queueMicrotask(() => place(0)); } // Escape puts the model back exactly
       return placeSource(mesh);
     } });
@@ -243,7 +289,7 @@ it('#14770 a file is refused when its instanced shapes were read back during a d
     dragged = true;
     await assert.rejects(FILES.GLB(), /The model changed while/);
     assert.equal(placed, 3, 'the shapes were placed during the drag');
-  } finally { await geometryBackingCommand(store, undefined, { action: 'stop' }); }
+  });
 });
 
 /** What can happen to the model while its source file loads. */

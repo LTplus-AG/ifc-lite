@@ -50,26 +50,36 @@ export function anchorFootprintMask(anchorModelId: string, marginMetres = 0.25):
   ];
 }
 
-/** Subtract the anchor model's footprint from every loaded site-context terrain model. */
-export async function cutAnchorFootprintFromTerrain(anchorModelId: string, marginMetres = 0.25): Promise<boolean> {
+/** How a pad cut went, terrain by terrain. Both lists are empty when there was nothing to cut. */
+export interface PadCutResult {
+  /** Models of the terrains that were cut. */
+  cut: string[];
+  /** Terrains that could not be cut, and why. */
+  refused: Array<{ modelId: string; reason: string }>;
+}
+
+/**
+ * Subtract the anchor model's footprint from every loaded site-context terrain model.
+ * A terrain that cannot be cut does not keep the others from being cut (#14746).
+ */
+export async function cutAnchorFootprintFromTerrain(anchorModelId: string, marginMetres = 0.25): Promise<PadCutResult> {
+  const result: PadCutResult = { cut: [], refused: [] };
   const mask = anchorFootprintMask(anchorModelId, marginMetres);
-  if (!mask) return false;
+  if (!mask) return result;
   const state = useViewerStore.getState();
   const renderer = getGlobalRenderer();
   const indices = modelIndices(state.models);
-  let cutAny = false;
   let needsReconcile = false;
 
-  for (const [modelId, info] of state.siteContextModels) {
-    if (info.kind !== 'terrain') continue;
+  const cutTerrain = async (modelId: string): Promise<void> => {
     const model = state.models.get(modelId);
     const displayedGeometry = model?.geometryResult;
-    if (!model || !displayedGeometry) continue;
+    if (!model || !displayedGeometry) return;
     // Cut from the true baseline when a regional terrain replacement is active so
     // hiding or removing the regional overlay still restores its hole while keeping the pad cut.
     const base = baselineTerrainForCut(modelId, model);
     const geometry = base.geometry;
-    if (!geometry || geometry.meshes.length === 0) continue;
+    if (!geometry || geometry.meshes.length === 0) return;
 
     const modelIndex = indices.get(modelId) ?? 0;
     const translation = renderer?.isReady()
@@ -163,7 +173,8 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
             ...(base.preAlignment !== undefined || model.preAlignment !== undefined ? { preAlignment: base.preAlignment } : {}),
           });
         }
-        continue;
+        result.refused.push({ modelId, reason: uploaded.message });
+        return;
       }
       renderer.requestRender();
     }
@@ -178,8 +189,18 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
       ...(prevPre || model.preAlignment ? { preAlignment: nextPreAlignment } : {}),
     });
     clearSavedSiteContextDrapes(modelId);
-    cutAny = true;
+    result.cut.push(modelId);
+  };
+
+  for (const [modelId, info] of state.siteContextModels) {
+    if (info.kind !== 'terrain') continue;
+    try {
+      await cutTerrain(modelId);
+    } catch (error) {
+      console.warn('[site-context] building pad not cut:', error);
+      result.refused.push({ modelId, reason: error instanceof Error ? error.message : String(error) });
+    }
   }
   if (needsReconcile) await reconcileTerrainReplacement();
-  return cutAny;
+  return result;
 }

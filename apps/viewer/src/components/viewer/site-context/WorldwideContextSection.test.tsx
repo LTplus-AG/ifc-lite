@@ -620,6 +620,51 @@ test('approximate layers carry their caveat before anything is loaded', async ()
   assert.equal(loader.calls.length, 0);
 });
 
+test('the panel says when the pad was not cut into every terrain, and names the ones left out (#14746)', async () => {
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const first = state().siteContextCategories.terrain!.modelId!;
+  act(() => useViewerStore.setState(s => ({
+    models: new Map([...s.models, ['second', fixtureModel('second')]]),
+    siteContextModels: new Map([...s.siteContextModels, ['second', s.siteContextModels.get(first)!]]),
+  })));
+  /** Ground around the 20 x 20 m project; vertices merged from several objects cannot be cut. */
+  const show = (id: string, name: string, cuttable: boolean) => act(() => state().updateModel(id, {
+    name,
+    geometryResult: { totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES, meshes: [{
+      expressId: 1, positions: new Float32Array([-40, 0, -40, -40, 0, 40, 40, 0, 40, 40, 0, -40]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [1, 1, 1, 1], ...(cuttable ? {} : { entityIds: new Uint32Array(4) }),
+    }] },
+  }));
+  const cutPad = async () => {
+    click(button(root, 'siteContext.worldwide.cutPad')!);
+    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the cut is over');
+  };
+  const leftOut = (terrains: string) => [resolve('siteContext.worldwide.cutPadIncomplete').replace('{terrains}', terrains)];
+
+  show(first, 'Valley.glb', true);
+  show('second', 'Hill.glb', false);
+  await cutPad();
+  assert.deepEqual(alerts(root), leftOut('Hill.glb'));
+  assert.match(issuesListed(root).join(), /Hill\.glb: \S/, 'the reason is listed below, with the name');
+  assert.ok(state().models.get(first)!.geometryResult!.meshes[0]!.indices.length > 6, 'the other terrain is cut');
+
+  show(first, 'Valley.glb', false);
+  await cutPad();
+  assert.deepEqual(alerts(root), leftOut('Valley.glb, Hill.glb'));
+
+  // The same name twice: numbered in the order of the model list.
+  show(first, 'Hill.glb', true);
+  await cutPad();
+  assert.deepEqual(alerts(root), leftOut('Hill.glb (2)'));
+
+  show(first, 'Hill.glb', true);
+  show('second', 'Hill.glb', true);
+  await cutPad();
+  assert.deepEqual(alerts(root), [], 'a complete cut clears the message');
+});
+
 test('measured layers carry no such caveat, and come from the national source', async () => {
   const { root, loader } = await openReady(await projectAt(PARIS));
   assert.equal(says(root, 'siteContext.worldwide.caveat'), false);

@@ -76,8 +76,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
   const [cutting, setCutting] = useState(false);
-  /** Why the last pad cut failed; empty when the cut gave no reason. */
-  const [cutFailure, setCutFailure] = useState<string | null>(null);
+  /** Why the last pad cut failed. `terrains` names the ones left out when there is more than one. */
+  const [cutFailure, setCutFailure] = useState<{ terrains: string; reasons: string[] } | null>(null);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
@@ -105,13 +105,25 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const busy = running || cutting;
   const terrain = categories.terrain?.modelId;
 
+  /** The name of a model as the model list shows it, numbered in that order when others share it. */
+  const terrainName = (id: string) => {
+    const name = models.get(id)?.name ?? id;
+    const sameName = [...models.values()].filter(model => model.name === name).map(model => model.id);
+    return sameName.length > 1 ? `${name} (${sameName.indexOf(id) + 1})` : name;
+  };
+
   const cutBuildingPad = async () => {
     setCutting(true);
     setCutFailure(null);
     try {
-      if (!await cutAnchorFootprintFromTerrain(modelId)) setCutFailure('');
+      const { cut, refused } = await cutAnchorFootprintFromTerrain(modelId);
+      const several = cut.length + refused.length > 1;
+      if (refused.length || !cut.length) setCutFailure({
+        terrains: several ? refused.map(({ modelId: id }) => terrainName(id)).join(', ') : '',
+        reasons: refused.map(({ modelId: id, reason }) => (several ? `${terrainName(id)}: ${reason}` : reason)),
+      });
     } catch (failure) {
-      setCutFailure(failure instanceof Error ? failure.message : String(failure));
+      setCutFailure({ terrains: '', reasons: [failure instanceof Error ? failure.message : String(failure)] });
     } finally {
       setCutting(false);
     }
@@ -332,11 +344,13 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
           )}
           {cutFailure !== null && (
             <div className="text-2xs">
-              <p role="alert" className="text-xs text-error">{t('siteContext.worldwide.cutPadFailed')}</p>
-              {cutFailure && (
+              <p role="alert" className="text-xs text-error break-words">
+                {cutFailure.terrains ? t('siteContext.worldwide.cutPadIncomplete', { terrains: cutFailure.terrains }) : t('siteContext.worldwide.cutPadFailed')}
+              </p>
+              {cutFailure.reasons.length > 0 && (
                 <details className="text-muted-foreground break-words">
                   <summary>{t('siteContext.card.issues')}</summary>
-                  <p>{cutFailure}</p>
+                  {cutFailure.reasons.map((reason, index) => <p key={index}>{reason}</p>)}
                 </details>
               )}
             </div>

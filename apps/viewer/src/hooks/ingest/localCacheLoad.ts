@@ -110,6 +110,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
             const scene = await opts.sceneOffset();
             // Meshed again: this load ended (checked below), or the entry does not reach that far.
             if (!scene || isStale() || removedSinceLookup() || !joinSceneOffset(hit, scene.rtcOffset)) return false;
+            scene.announceFrame(hit.geometry.coordinateInfo.wasmRtcOffset);
             federatedHitStore = hit.dataStore;
             await finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
               loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);

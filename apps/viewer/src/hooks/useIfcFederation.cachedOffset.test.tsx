@@ -419,3 +419,20 @@ for (const old of [false, true]) {
     }
   });
 }
+
+it('a cached model added first shares its offset with one added while it still registers (#14647)', async () => {
+  const name = `added-${test}`; scene(name, NEIGHBOUR, 'instanced');
+  const file = await cacheable(name);
+  await store(file);
+  scene('primary', LOCAL, 'flat');
+  const other: Point = [SITE[0] + 900, SITE[1] - 100, 405], second = `second-${test}`;
+  scene(second, other, 'instanced');
+  await act(async () => {
+    await ends(openPrimary());
+    const cached = add(file), fresh = federation.addModel(ifc(second), { modelId: second });
+    await ends(Promise.all([cached, fresh]));
+  });
+  assert.equal(state().models.get(ADDED)?.loadPath, 'cache');
+  const a = rendered(ADDED), b = rendered(second);
+  assert.deepEqual(b.map((v, axis) => Math.round((v - a[axis]) * 1000) / 1000), [400, -5, -200]);
+});

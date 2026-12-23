@@ -36,12 +36,13 @@ const options = { skip: harness.skip, timeout: 60_000 };
 const state = () => useViewerStore.getState();
 const STORED_ONLY = 90_000; // an id only the stored copy draws
 
-function ifc(name: string, walls: number): { file: File; walls: number[] } {
+/** `padding` past 2 MB: the engine then streams the file and reports its frame, which an add waits for, before the model is registered. */
+function ifc(name: string, walls: number, padding = 4096): { file: File; walls: number[] } {
   const creator = new IfcCreator({ Name: name });
   const level = creator.addIfcBuildingStorey({ Name: 'Level', Elevation: 0 });
   for (let i = 0; i < walls; i++) creator.addIfcWall(level, { Start: [0, i * 5, 0], End: [3 + i, i * 5, 0], Thickness: 0.2, Height: 3 });
   const { content } = creator.toIfc();
-  return { file: new File([content + '\n'.repeat(4096)], `${name}.ifc`), walls: [...content.matchAll(/#(\d+)\s*=\s*IFCWALL\(/g)].map((match) => Number(match[1])) };
+  return { file: new File([content + '\n'.repeat(padding)], `${name}.ifc`), walls: [...content.matchAll(/#(\d+)\s*=\s*IFCWALL\(/g)].map((match) => Number(match[1])) };
 }
 
 function replace(t: TestContext, target: object, key: PropertyKey, descriptor: PropertyDescriptor): void {
@@ -150,7 +151,7 @@ for (const moment of ['before the data is read', 'while the model is finished'] 
   });
 
   for (const readable of [true, false]) it(`an add that is ready first waits for the ids of a scene lost ${moment}, whose file ${readable ? 'is then read' : 'cannot be read either'}`, options, async (t) => {
-    const first = ifc('first', 3), added = ifc('added', 2);
+    const first = ifc('first', 3, 2 * 1024 * 1024), added = ifc('added', 2);
     let adding: Promise<void> | undefined, addReady = false, readAgain = 0;
     const { span } = FieldLoadTrace.prototype;
     mock.method(FieldLoadTrace.prototype, 'span', function (this: InstanceType<typeof FieldLoadTrace>, name: string, fn: () => unknown) {

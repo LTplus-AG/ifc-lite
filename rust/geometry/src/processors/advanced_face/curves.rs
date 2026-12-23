@@ -348,7 +348,9 @@ fn sample_between(
     // A knot repeated past the degree lets the curve jump, a corner anyway.
     let p = parsed.degree;
     let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
-    let breaks = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    let breaks = with_knot_breaks(&grid, &parsed.knots, p, parsed.weights.as_deref(), cap, corner, |t, a, b| {
+        refine && bends(t, a, b)
+    });
     let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };
 
     // Keep the authored vertex separate from the evaluated start used for

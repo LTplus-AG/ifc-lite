@@ -573,6 +573,45 @@ fn a_second_cut_closes_its_seams_beside_a_narrow_face() {
     }
 }
 
+/// Beam #32951 of ISSUE_021, in millimetres: two square holes with 2 mm rounded
+/// corners. Their needles close the first cut on the 0.1 mm grid only, while the raw
+/// cut pairs exactly, so the raw one has to go into the second cut (#14657).
+#[test]
+fn needles_that_do_not_pair_exactly_leave_the_raw_cut() {
+    let clipper = ClippingProcessor::with_unit_scale(1.0e-3);
+    let mut beam = tris_to_mesh(&box_mesh([190.0, -150.0, -225.0], [5810.0, 150.0, 225.0]));
+    for x in [300.0, 5700.0] {
+        beam = clipper.subtract_mesh(&beam, &rounded_square_prism(x)).into_mesh().expect("the hole meets the beam");
+        assert!(crate::exact_topology::strict_closed_mesh(&beam), "after the hole at {x} mm");
+    }
+}
+
+/// A 60 mm square with 2 mm rounded corners around (`x`, 0), through the beam's height.
+fn rounded_square_prism(x: f64) -> Mesh {
+    const STEPS: usize = 6; // as the profile is drawn at medium quality
+    let ring: Vec<[f64; 2]> = (0..4)
+        .flat_map(|corner| (0..=STEPS).map(move |step| (corner, step)))
+        .map(|(corner, step)| {
+            let quarter = std::f64::consts::FRAC_PI_2;
+            let (sin, cos) = (quarter * (corner as f64 + step as f64 / STEPS as f64)).sin_cos();
+            let (cy, cx) = (quarter * (corner as f64 + 0.5)).sin_cos();
+            [x + 28.0 * cx.signum() + 2.0 * cos, 28.0 * cy.signum() + 2.0 * sin]
+        })
+        .collect();
+    let at = |i: usize, z: f64| [ring[i % ring.len()][0], ring[i % ring.len()][1], z];
+    let (low, high) = (-375.5, 275.0);
+    let mut tris = Vec::new();
+    for i in 0..ring.len() {
+        tris.push([at(i, low), at(i + 1, low), at(i + 1, high)]);
+        tris.push([at(i, low), at(i + 1, high), at(i, high)]);
+        if i > 0 && i + 1 < ring.len() {
+            tris.push([at(0, high), at(i, high), at(i + 1, high)]);
+            tris.push([at(0, low), at(i + 1, low), at(i, low)]);
+        }
+    }
+    tris_to_mesh(&tris)
+}
+
 /// Area of the faces on the plane x = 62.5 mm of a mesh in metres.
 fn riser_area(mesh: &Mesh) -> f64 {
     let corner = |i: u32| Point3::from([0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k])));

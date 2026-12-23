@@ -478,3 +478,21 @@ fn param_rect_reconciles_the_host_position_not_only_its_extent() {
         assert_eq!(out.is_some(), cuts, "host shifted {shift} m along the run");
     }
 }
+
+/// An opening beside the wall that ends on its face takes nothing away. The
+/// parametric cut widens each box by 0.1 mm to pass through the faces, and that
+/// margin alone cut a notch into the wall (ISSUE_068 #426780, #14657).
+#[test]
+fn an_opening_that_only_touches_the_wall_leaves_it_whole() {
+    let router = GeometryRouter::new();
+    let depth = 0.555;
+    // How far the opening reaches into the wall, from either side.
+    for (reach, cuts) in [(0.0, false), (50.0e-6, false), (1.0e-3, true), (0.1, true)] {
+        for side in [-1.0, 1.0] {
+            let opening = param_box([0.0, side * (0.1 + depth - reach), 1.5], [0.5, 0.5, depth]);
+            let param = ParamRectCut { host: param_box([0.0, 0.0, 1.5], [2.0, 1.5, 0.1]), openings: vec![opening] };
+            let out = router.try_param_rect_cut(&wall(), &context(vec![], Some(param)));
+            assert_eq!(out.is_some(), cuts, "reach {reach} m from side {side}");
+        }
+    }
+}

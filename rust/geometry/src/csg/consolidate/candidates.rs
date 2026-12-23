@@ -105,6 +105,10 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
 /// Emit the conformed plans and judge them at the closed-host bar. A narrow face
 /// the needle filter drops keeps the result open however well its seams conform,
 /// so an open result is judged once more with those needles put back (#14657).
+///
+/// That second try must pair bit for bit. A needle closed only on the 0.1 mm grid
+/// would replace a raw cut that pairs exactly, and the next cut starts from the
+/// difference: a beam in ISSUE_021 went from 15 open edges to 24.
 fn conformed_candidate(plans: &mut [PlanBucket], retained_cells: &Mesh, require_exact: bool, metres: f64) -> Option<Mesh> {
     let mut dropped = Vec::new();
     let (mut candidate, complete) = emit_plans_noting_dropped(plans, true, &mut dropped);
@@ -115,7 +119,7 @@ fn conformed_candidate(plans: &mut [PlanBucket], retained_cells: &Mesh, require_
     let without = complete_conformed_candidate(candidate.clone(), complete, require_exact);
     without.or_else(|| {
         close_needle_gaps(&mut candidate, &dropped, metres);
-        complete_conformed_candidate(candidate, complete, require_exact)
+        complete_conformed_candidate(candidate, complete, true)
     })
 }
 

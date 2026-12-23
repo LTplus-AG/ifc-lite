@@ -487,6 +487,40 @@ describe('a unit named by an edit', () => {
       .map(([name, unit]) => expect.stringContaining(`The unit "${unit}" could not be written for Qto_New.${name} of IfcBeam "Beam" (#${BEAM}).`)));
   });
 
+  it.each([['IFC4X3_ADD2', 'IFC4X3'], ['IFC4', 'IFC4X3'], ['IFC4', 'IFC4']] as const)('gives a number quantity no unit with a dimension (from %s to %s)', async (from, schema) => {
+    const model = await open(file().replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${from}'))`));
+    for (const [name, unit] of Object.entries({ Record: '#2', Symbol: 'mm' })) model.view.setQuantity(BEAM, 'Qto_New', name, 3, QuantityType.Number, unit);
+    const saved = await save(model, { schema });
+    expect([...saved.text.matchAll(/=IFCQUANTITYNUMBER\('(\w+)',\$,([^,]+),3\./g)].map(match => match.slice(1))).toEqual([['Record', '$'], ['Symbol', '$']]);
+    expect(saved.warnings).toEqual(['#2', 'mm'].map(unit => expect.stringContaining(`The unit "${unit}" could not be written for Qto_New.`)));
+  });
+
+  // The view applies an edit to the first of two sets of one name; the other one stays as the file has it.
+  it.each([['an element', true], ['a type object', false]])('an edit in one of two sets of the same name leaves the units of the other as they are, on %s', async (_, element) => {
+    const id = element ? BEAM : 90;
+    const sets = [
+      "#91=IFCELEMENTQUANTITY('0QuantitySetGlobalId91',$,'Qto_Twice',$,$,(#92,#95));", "#92=IFCQUANTITYLENGTH('Courses',$,#37,4.,$);", "#95=IFCQUANTITYLENGTH('Length',$,#30,6.,$);",
+      "#93=IFCELEMENTQUANTITY('0QuantitySetGlobalId93',$,'Qto_Twice',$,$,(#94,#96));", "#94=IFCQUANTITYLENGTH('Courses',$,#37,5.,$);", "#96=IFCQUANTITYLENGTH('Length',$,#30,7.,$);",
+      ...(element ? [`#97=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000097',$,$,$,(#${BEAM}),#91);`, `#98=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000098',$,$,$,(#${BEAM}),#93);`]
+        : ["#90=IFCBEAMTYPE('0BeamTypeGlobalId00090',$,'Type',$,$,(#91,#93),$,$,$,.BEAM.);"]),
+    ];
+    // `unit,value` of every member of the saved sets named Qto_Twice.
+    const written = (text: string) => [...text.matchAll(/=IFCELEMENTQUANTITY\([^;]*'Qto_Twice',\$,\$,\(([^)]*)\)\);/g)].flatMap(set => set[1].split(','))
+      .map(member => text.split('\n').find(line => line.startsWith(`${member}=`))!.split(',').slice(2, 4).join());
+    for (const [name, unit, expected] of [
+      ['Courses', null, ['#37,5.', '$,4.', '#30,6.', '#30,7.']],
+      ['Courses', 'cm', [expect.stringMatching(/^#\d+,4\.$/), '#37,5.', '#30,6.', '#30,7.']],
+      ['Length', undefined, ['#37,4.', '#37,5.', '#30,6.', '#30,7.']],
+    ] as const) {
+      const model = await open(file(sets));
+      if (!element) model.view.setQuantityExtractor(() => extractTypeEntityOwnQuantities(model.store, id));
+      model.view.setQuantity(id, 'Qto_Twice', name, name === 'Length' ? 6 : 4, QuantityType.Length, unit);
+      const saved = await save(model);
+      expect(written(saved.text).sort()).toEqual([...expected].sort());
+      expect(saved.warnings).toEqual([]);
+    }
+  });
+
   it.each([['a unit of the file', '#8'], ['the project unit', '#9']])('gives a value without a dimension no length unit, also when it is %s', async (_, project) => {
     const model = await open(file(['#9=IFCUNITASSIGNMENT((#30,#3,#4,#5,#6));'], project));
     for (const measure of ['IFCRATIOMEASURE', 'IFCPOSITIVERATIOMEASURE', 'IFCCOUNTMEASURE', 'IFCAREAMEASURE']) {

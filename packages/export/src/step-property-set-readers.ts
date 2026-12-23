@@ -59,6 +59,8 @@ export interface PropertySetContext {
   readonly ownerHistory: OwnerHistoryCache;
   /** Resolves the units generated records name; set while property and quantity sets are generated (#14672). */
   readonly units?: UnitWriter;
+  /** The schema the file is written in; set together with `units`. */
+  readonly targetSchema?: string;
   /** `step-attribute-mutations.ts`'s `applySourceLineMutations`: the ONE
    *  pipeline the source-iteration pass and the type-object rewrite share, so
    *  it belongs to neither phase and is injected. */

@@ -383,7 +383,7 @@ export function collectPropertyAndQuantitySetMutations(
         }
       }
     }
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText });
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText, definitions: rels });
   }
 
   // Both loops have named every shared relation they reached; only now is it

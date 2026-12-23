@@ -16,7 +16,6 @@ import {
 import { VIEWER_COMMAND_SPECS } from '@/lib/agent-tools/viewer-command-tools';
 import { MAIN_VIEWER_EDIT_TOOLS, MAIN_VIEWER_TOOL_ALLOWLIST } from '@/lib/agent-tools/main-viewer';
 import { BridgeClient, type BridgeClientOptions, type WebSocketLike } from './client';
-import { FLOOD_CLOSE } from './close-outcome';
 import { foldActivity, type AgentBridgeActivity, type AgentBridgeStatus } from './state';
 import type { ToolOutcome } from './result-frame';
 import { mainViewerBridgeTools } from './session';
@@ -587,7 +586,7 @@ describe('local agent bridge client: a flooding peer cannot freeze the tab (#952
     const h = paired({ dispatch, limits });
     for (let i = 0; i < 20; i++) call(h.socket(), `c${i}`);
     assert.deepEqual(h.client.status, { kind: 'disconnected', reason: 'flooded' });
-    assert.deepEqual(h.socket().closedWith, { code: FLOOD_CLOSE, reason: 'too many calls' });
+    assert.deepEqual(h.socket().closedWith, { code: 4029, reason: 'too many calls' });
     assert.ok(seen.every((s) => s.signal.aborted), 'running calls were aborted');
   });
 

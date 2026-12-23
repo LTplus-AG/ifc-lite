@@ -17,7 +17,6 @@ import type { Duplex } from 'node:stream';
 import { BRIDGE_PROTOCOL_VERSION } from '@ifc-lite/mcp/bridge-protocol';
 import { BridgeClient } from './client';
 import { CALL_LIMITS } from './call-admission';
-import { FLOOD_CLOSE } from './close-outcome';
 import type { AgentBridgeStatus } from './state';
 
 const TEXT = 0x81;
@@ -55,7 +54,18 @@ function readClientFrames(socket: Duplex, onFrame: (opcode: number, payload: Buf
   });
 }
 
-it('closes the real connection of a peer that floods (#14663)', { timeout: 10_000 }, async () => {
+/** Rejects when `event` has not happened within two seconds. */
+async function soon<T>(event: Promise<T>, missing: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(missing)), 2_000); });
+  try {
+    return await Promise.race([event, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+it('closes the real connection of a peer that floods (#14663)', { timeout: 10_000 }, async (t) => {
   let onClosed: (close: { code: number; reason: string }) => void = () => {};
   const closed = new Promise<{ code: number; reason: string }>((resolve) => { onClosed = resolve; });
   const server = createServer();
@@ -95,15 +105,13 @@ it('closes the real connection of a peer that floods (#14663)', { timeout: 10_00
       if (status.kind === 'disconnected') onFlooded();
     },
   });
-  try {
-    client.connect();
-    await flooded;
-    assert.deepEqual(statuses.at(-1), { kind: 'disconnected', reason: 'flooded' });
-    const unclosed = new Promise<'still open'>((resolve) => setTimeout(() => resolve('still open'), 2_000));
-    assert.deepEqual(await Promise.race([closed, unclosed]), { code: FLOOD_CLOSE, reason: 'too many calls' });
-  } finally {
+  t.after(() => {
     client.disconnect();
     connection?.destroy();
     server.close();
-  }
+  });
+  client.connect();
+  await soon(flooded, 'the client never noticed the flood');
+  assert.deepEqual(statuses.at(-1), { kind: 'disconnected', reason: 'flooded' });
+  assert.deepEqual(await soon(closed, 'the connection is still open'), { code: 4029, reason: 'too many calls' });
 });

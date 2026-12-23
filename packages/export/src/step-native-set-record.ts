@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityExtractor, type IfcEntity } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { serializeEntityArgs } from './attribute-real-slots.js';
@@ -32,12 +33,17 @@ export function decodeNativeSetLine(line: string, id: number): IfcEntity {
   return entity;
 }
 
+/** The session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the writer applies them; `undefined` when none. */
+export function attributeEdit(view: MutablePropertyView, id: number, slot: number, name: string): unknown {
+  // Probed: callers pass partial, duck-typed views.
+  const positional = view.getPositionalMutationsForEntity?.(id);
+  return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
+}
+
 /** Fallback Name for a property set whose current STEP line cannot be serialized (e.g. unwritable HasProperties on a deleted/hidden set, #12585). */
 function propertySetFallbackName(ctx: PropertySetContext, id: number): string | null | undefined {
   const view = ctx.mutationView;
-  const positional = view?.getPositionalMutationsForEntity?.(id);
-  const edited = positional?.has(2) ? positional.get(2)
-    : view?.getAttributeMutationsForEntity?.(id).find((m) => m.name === 'Name')?.value;
+  const edited = view ? attributeEdit(view, id, 2, 'Name') : undefined;
   if (edited !== undefined) return typeof edited === 'string' ? edited : null;
   const created = view?.getNewEntity?.(id)?.attributes[2];
   return typeof created === 'string' ? created : undefined;

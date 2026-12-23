@@ -216,7 +216,7 @@ export const pack15De = {
     other: '{countDisplay} Entitäten wurden geändert',
   },
   'exportDialog.ifcxGeorefNote': 'Änderungen an der Georeferenzierung sind nicht Teil einer IFCX-Datei.',
-  'exportDialog.georefNotWrittenNote': 'Diese Änderungen an der Georeferenzierung lassen sich nicht in die Datei schreiben.',
+  'exportDialog.georefNotWrittenNote': 'Nicht alle Änderungen an der Georeferenzierung lassen sich in die Datei schreiben.',
   'exportDialog.progressCount': '{processed} / {total} Entitäten',
   'exportDialog.resultSuccessTitle': 'Erfolgreich',
   'exportDialog.exportingLabel': 'Wird exportiert …',

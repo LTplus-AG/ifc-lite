@@ -252,7 +252,8 @@ for (const scenario of ['concurrent federation', 'cancel and replace', 'cancel w
       const stream = originalStream.apply(this, args);
       try {
         for await (const event of stream) {
-          if (first && event.type === 'start') {
+          // Its offset is out by then: until it is, an added load waits for that and sets up no engine (#14647).
+          if (first && event.type === 'rtcOffset') {
             firstStarted.resolve();
             yield event;
             await releaseFirst.promise;

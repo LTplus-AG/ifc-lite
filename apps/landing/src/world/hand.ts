@@ -106,10 +106,14 @@ export class Hand {
     if (press && press.id === event.pointerId) {
       const [dx, dy] = [event.clientX - press.x, event.clientY - press.y];
       if (!press.moved && Math.hypot(dx, dy) > SLOP) {
-        press.moved = this.dragging = true;
-        this.canvas.dataset.dragging = 'true';
+        press.moved = true;
+        // A finger that starts up or down scrolls the page. The browser says so only a few moves later, by a cancel.
+        if (event.pointerType !== 'touch' || Math.abs(dx) > Math.abs(dy)) {
+          this.dragging = true;
+          this.canvas.dataset.dragging = 'true';
+        }
       }
-      if (press.moved) {
+      if (this.dragging) {
         this.turn.azimuth = press.azimuth - dx * PULL;
         this.turn.elevation = press.elevation + dy * PULL * 0.7;
         this.speed.azimuth = this.speed.elevation = 0;

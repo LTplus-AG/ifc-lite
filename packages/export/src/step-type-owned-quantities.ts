@@ -11,6 +11,7 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
 import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
+import { editInSet } from './step-unit-reference.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 
@@ -22,6 +23,8 @@ export interface TypeQuantitySource {
   readonly members: readonly number[];
   readonly quantities?: readonly Quantity[];
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
+  /** The session's edit of a member of this set, not of another one of its name. */
+  readonly edit?: (name: string) => ReturnType<typeof editInSet>;
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -130,8 +133,8 @@ export function collectTypeQuantitySources(
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
     // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
-    const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved
-      && ctx.mutationView?.getQuantityMutation?.(entityId, qset.name, q.name)?.unitRemoved);
+    const edit = (name: string) => editInSet(ctx.mutationView, entityId, qsets, qset, name);
+    const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
     if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {
       replacements.set(source.setId, null);
@@ -142,7 +145,7 @@ export function collectTypeQuantitySources(
       if (qset.quantities.length === 0 && !opaque) continue;
     }
     activeSets.push(qset);
-    selected.push(source ? { ...source, quantities, unitSymbols: new Map(base?.quantities.map(q => [q.name, q.explicitUnit]) ?? []) } : undefined);
+    selected.push(source ? { ...source, quantities, edit, unitSymbols: new Map(base?.quantities.map(q => [q.name, q.explicitUnit]) ?? []) } : undefined);
   }
   pass.typeOwnedQuantityIdsByEntity.set(entityId, replacements);
   pass.addedTypeOwnedQuantityIds.set(entityId, []);
@@ -177,7 +180,7 @@ export function generateTypeQuantityCopy(
     const simple = getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity');
     if (simple && first && base && !quantity) continue;
     if (name !== null) remaining.delete(name);
-    const mutation = quantity && ctx.mutationView?.getQuantityMutation?.(entityId, qset.name, quantity.name);
+    const mutation = quantity && source.edit?.(quantity.name);
     const nativeUnit = entity.attributes[2] ?? null;
     const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit
       || (simple && mutation?.unitRemoved && nativeUnit !== null));

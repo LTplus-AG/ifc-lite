@@ -15,7 +15,8 @@ import {
   extractProjectUnits, findFileUnit, getAttributeNamesForSchema, getAttributeTypeForSchema, measureUnit, normalizeIfcTypeName, normalizeMapUnitName, readFileUnits, standardUnit,
   type FileUnit, type IfcEntity, type StandardUnit,
 } from '@ifc-lite/parser';
-import type { Quantity } from '@ifc-lite/data';
+import type { Quantity, QuantitySet } from '@ifc-lite/data';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { ExportPass } from './step-export-types.js';
 import { decodeNativeSetLine, currentSetLine } from './step-native-set-record.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
@@ -236,10 +237,30 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
   };
 }
 
-/** The measure `ifcType` states its value in, such as `IfcAreaMeasure` for `IFCQUANTITYAREA`. */
+/**
+ * The measure `ifcType` states its value in, such as `IfcAreaMeasure` for
+ * `IFCQUANTITYAREA`: by the schema that is written, else by the newest one, as
+ * `IfcQuantityNumber` exists in IFC4X3 only.
+ */
 export function quantityMeasure(ifcType: string, schema: string): string | undefined {
-  const attribute = getAttributeNamesForSchema(ifcType, schema)[3];
-  return attribute ? getAttributeTypeForSchema(ifcType, attribute, schema) : undefined;
+  for (const each of [schema, 'IFC4X3']) {
+    const attribute = getAttributeNamesForSchema(ifcType, each)[3];
+    const measure = attribute && getAttributeTypeForSchema(ifcType, attribute, each);
+    if (measure) return measure;
+  }
+  return undefined;
+}
+
+/**
+ * The session's edit of member `name`, if it is one of `qset`. The view keeps
+ * edits by set and member name, and applies one to the first of several sets of
+ * that name that has the member; `qsets` are the entity's sets in that order.
+ */
+export function editInSet(
+  view: MutablePropertyView | null, entityId: number, qsets: readonly QuantitySet[], qset: QuantitySet, name: string,
+): ReturnType<MutablePropertyView['getQuantityMutation']> {
+  const owner = qsets.find(set => set.name === qset.name && set.quantities.some(quantity => quantity.name === name));
+  return owner && owner !== qset ? undefined : view?.getQuantityMutation?.(entityId, qset.name, name);
 }
 
 /**
@@ -273,15 +294,21 @@ function sourceQuantityUnits(ctx: PropertySetContext, setId: number): ReadonlyMa
  * changed its kind loses the unit, and that is reported. The counterpart of `editedSourceMemberUnits` for properties (#12545).
  */
 export function keptQuantityUnits(
-  ctx: PropertySetContext, pass: ExportPass, entityId: number, setName: string, setId: number | undefined,
+  ctx: PropertySetContext, pass: ExportPass, { entityId, qsets, replaces, definitions }: Omit<ExportPass['newQuantitySets'][number], 'sourceSets'>, qset: QuantitySet,
 ): (quantity: Quantity, ifcType: string) => number | undefined {
+  const setName = qset.name;
+  const replaced = replaces.get(setName);
+  // Of several source sets of one name, the one that was read into `qset` has its GlobalId.
+  const named = replaced === null && qset.globalId
+    ? [...new Set(definitions?.map(({ psetId }) => psetId))].filter(id => readRecord(ctx, id)?.attributes[0] === qset.globalId) : [];
+  const setId = replaced?.setId ?? (named.length === 1 ? named[0] : undefined);
   if (setId === undefined || typeof ctx.mutationView?.getQuantityMutation !== 'function') return () => undefined;
   const view = ctx.mutationView;
   // A set created anew under the name of a deleted one owes the old one nothing.
   if (view.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
   let units: ReturnType<typeof sourceQuantityUnits> | undefined;
   return (quantity, ifcType) => {
-    const edit = view.getQuantityMutation(entityId, setName, quantity.name);
+    const edit = editInSet(view, entityId, qsets, qset, quantity.name);
     if (edit?.unitRemoved || (edit?.unit !== undefined && edit.unit !== quantity.explicitUnit)) return undefined;
     units ??= sourceQuantityUnits(ctx, setId);
     const source = units.get(quantity.name);

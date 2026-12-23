@@ -291,7 +291,7 @@ export function quantityUnitReference(
 ): number | null {
   if (!ctx.units && ifcType !== 'IFCQUANTITYLENGTH') return null;
   return unitReference(ctx, name, effective, {
-    ...use, measure: quantityMeasure(ifcType, ctx.dataStore.schemaVersion), countOnly: ifcType === 'IFCQUANTITYCOUNT', namedOnly: true,
+    ...use, measure: quantityMeasure(ifcType, ctx.targetSchema ?? ctx.dataStore.schemaVersion), countOnly: ifcType === 'IFCQUANTITYCOUNT', namedOnly: true,
   });
 }
 

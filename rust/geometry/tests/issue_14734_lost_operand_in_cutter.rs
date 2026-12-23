@@ -171,19 +171,20 @@ fn issue_14734_a_lost_hole_goes_alone_where_nothing_is_over_cut() {
 }
 
 /// A loss takes no operation with it that does not need the lost operand:
-/// `DIFFERENCE(B, lost)` cuts nothing, and A beside it still cuts all it has.
+/// `DIFFERENCE(C, lost)` cuts nothing, and A beside it still cuts all it has.
+/// Cutting C as well would leave 0.25 less, dropping the whole cutter 16.
 #[test]
 fn issue_14734_what_does_not_need_the_lost_operand_still_cuts() {
     for (what, operand, records) in lost_operands() {
-        let less = format!("{records}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#16,{operand});\n#44=IFCCSGSOLID(#40);\n");
+        let less = format!("{records}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#19,{operand});\n#44=IFCCSGSOLID(#40);\n");
         let cut_by = |cutter: &str| format!("{less}{cutter}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#41);\n");
         for union in ["#40,#14", "#14,#40", "#44,#14", "#14,#44"] {
             let cutter = format!("#41=IFCBOOLEANRESULT(.UNION.,{union});\n");
             assert_one_loss(&cut_by(&cutter), 12.0, &format!("{what}, {union}"));
         }
-        // One operand further in: B less (the lost one less C).
+        // One operand further in: C less (the lost one less B).
         let inner = format!(
-            "#42=IFCBOOLEANRESULT(.DIFFERENCE.,{operand},#19);\n#43=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#42);\n"
+            "#42=IFCBOOLEANRESULT(.DIFFERENCE.,{operand},#16);\n#43=IFCBOOLEANRESULT(.DIFFERENCE.,#19,#42);\n"
         );
         for union in ["#43,#14", "#14,#43"] {
             let cutter = format!("{inner}#41=IFCBOOLEANRESULT(.UNION.,{union});\n");
@@ -230,6 +231,42 @@ fn issue_14734_an_unbounded_clip_does_not_shrink_a_hole() {
     );
     let reason = assert_one_loss(&tail, 14.0, "a cutter clipped too far");
     assert_eq!(reason, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
+}
+
+/// A clip that empties a cutter leaves nothing to cut with. A plane 2 mm below
+/// the foot of A counts as on its face, and the guard that takes such a clip
+/// back brought A back, where the file cuts nothing.
+#[test]
+fn issue_14734_a_clip_that_empties_a_cutter_does_not_restore_it() {
+    for z in ["-1.002", "-2."] {
+        let plane = format!("#31=IFCCARTESIANPOINT((0.,0.,{z}));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n");
+        let cut = "#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#30);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n";
+        // Without its boundary the half-space clips by its whole plane.
+        let tail = format!("{plane}#30=IFCPOLYGONALBOUNDEDHALFSPACE(#33,.F.,#4,#99);\n{cut}");
+        let reason = assert_one_loss(&tail, 16.0, z);
+        assert_eq!(reason, BoolFailureReason::PolygonalBoundedHalfSpaceFallback, "{z}");
+        // A plain half-space does the same as authored.
+        let (volume, failures) = mesh(&format!("{plane}#30=IFCHALFSPACESOLID(#33,.F.);\n{cut}"), 50);
+        let volume = volume.expect("meshes");
+        assert!((volume - 16.0).abs() < 1e-3, "{z}: volume {volume}, expected 16; {failures:?}");
+    }
+}
+
+/// The item itself, and the hole of a cutter, still come back from such a clip.
+#[test]
+fn issue_14734_a_clip_that_empties_the_item_or_a_hole_is_still_taken_back() {
+    let clip = |z: &str| {
+        format!("#31=IFCCARTESIANPOINT((0.,0.,{z}));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
+#30=IFCHALFSPACESOLID(#33,.F.);\n")
+    };
+    let item = format!("{}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#30);\n", clip("-0.002"));
+    assert_eq!(assert_one_loss(&item, 16.0, "the item"), BoolFailureReason::DifferenceEmptiedHost);
+    let hole = format!(
+        "{}#39=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#30);\n#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n\
+#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n",
+        clip("-1.002")
+    );
+    assert_eq!(assert_one_loss(&hole, 13.0, "a hole"), BoolFailureReason::DifferenceEmptiedHost);
 }
 
 /// A hole that was read and is empty is no loss: the file cuts all of A.

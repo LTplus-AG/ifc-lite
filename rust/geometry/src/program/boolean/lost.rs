@@ -7,7 +7,7 @@
 use super::state::Steps;
 use super::{BooleanMachine, Frame, Value};
 use crate::processors::BooleanClippingProcessor;
-use crate::{BoolFailureReason, BoolOp, Error, Mesh, Result};
+use crate::{BoolFailureReason, BoolOp, Error, Mesh, Point3, Result, Vector3};
 use ifc_lite_core::DecodedEntity;
 
 /// Something a loss can empty: an operand being read, or what the spine around
@@ -163,6 +163,17 @@ impl BooleanMachine {
         let around = differences(&self.pending(None));
         self.retained.is_none() && around > 0 && around % 2 != 1
     }
+
+    /// What a plane clip leaves of `host`. A clip that empties it by a plane
+    /// on one of its faces is taken back (`guard_against_full_host_removal`),
+    /// but not off a cutter: that would then cut what the file does not.
+    pub(super) fn clip_result(&self, host: Mesh, clipped: Mesh, point: Point3<f64>, normal: Vector3<f64>,
+        recorder: &BooleanClippingProcessor) -> Mesh {
+        if self.retained.is_none() && differences(&self.pending(None)) % 2 == 1 {
+            return clipped;
+        }
+        recorder.guard_against_full_host_removal(host, clipped, point, normal)
+    }
 }
 
 /// Which of `pending` (outermost first) a loss empties: the innermost whose
@@ -176,6 +187,9 @@ impl BooleanMachine {
 /// than all of A, while a UNION with `c` still cuts `c`, whether that union is
 /// around `bad`, around `DIFFERENCE(A, bad)` or a later step, in either order.
 /// The outermost, a solid step's operand, always qualifies.
+///
+/// That is safe, not always least: which operand holds which is not looked at,
+/// so a hole that is `INTERSECTION(B, bad)` takes its whole cutter along.
 fn drop_level(pending: &[Pending]) -> usize {
     (0..pending.len())
         .rev()

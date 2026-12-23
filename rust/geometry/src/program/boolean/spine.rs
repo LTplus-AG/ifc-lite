@@ -100,7 +100,7 @@ impl BooleanMachine {
     pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan,
         recorder: &BooleanClippingProcessor) -> Result<()> {
         let clipped = plan.clip(&host)?;
-        let kept = recorder.guard_against_full_host_removal(host, clipped, plan.point, plan.normal);
+        let kept = self.clip_result(host, clipped, plan.point, plan.normal, recorder);
         self.applied(steps, (kept, false))
     }
 
@@ -142,7 +142,7 @@ impl BooleanMachine {
             // `single_cutter_gate.rs`: the #3919/#3923 gate and `solo_step`.
             match recorder.resolve_single_cutter_subtract(&host, &bound, steps.solo_step, length_unit_scale) {
                 SingleCutterSubtract::Clipped(clipped) => {
-                    let kept = recorder.guard_against_full_host_removal(host, clipped, point, normal);
+                    let kept = self.clip_result(host, clipped, point, normal, recorder);
                     return self.applied(steps, (kept, false));
                 }
                 SingleCutterSubtract::KeepUncut => return self.applied(steps, (host, false)),
@@ -162,8 +162,9 @@ impl BooleanMachine {
         // dropped. Flag the loss.
         recorder.record_failure(BoolOp::Difference, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
         let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
-        let kept = recorder.guard_against_full_host_removal(host, clipped, point, normal);
-        self.applied(steps, (kept, false))
+        let kept = self.clip_result(host, clipped, point, normal, recorder);
+        // One that leaves nothing is on record with the fallback.
+        self.applied(steps, (kept, true))
     }
 
     /// One step's result: continue with the next node.

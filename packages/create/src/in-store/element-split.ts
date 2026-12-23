@@ -8,7 +8,7 @@ import type { OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSplitTarget, type SplitTarget } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
-import { readAttributes } from './edit/placement-core.js';
+import { readSplitSource, type SplitIdentity } from './split-identity.js';
 import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
@@ -25,7 +25,8 @@ export interface SplitEnvironment {
   storeyExpressId: number;
   lengthUnitScale: number;
   newGlobalId: string;
-  name: string | undefined;
+  /** The source's current name and other descriptive attributes, for the new piece. */
+  identity: SplitIdentity;
   guidRandom?: RandomSource;
 }
 export interface ElementSplitResult {
@@ -68,12 +69,12 @@ export function splitElementsInStore(
     if (target.kind !== cut.kind) throw new Error('Split unavailable: kind');
     const storeyId = effectiveStoreyId(store, view, expressId);
     if (storeyId === undefined) throw new Error('Split unavailable: storey');
-    const attrs = readAttributes(store, view, draft, expressId);
+    const source = readSplitSource(store, draft, expressId), sourceGuid = source?.attributes[0];
     const env: SplitEnvironment = {
       dataStore: store, view, editor: draft, storeyExpressId: storeyId, lengthUnitScale: scale,
-      newGlobalId: deriveSplitGlobalId(typeof attrs?.[0] === 'string' ? attrs[0] : String(expressId),
+      newGlobalId: deriveSplitGlobalId(typeof sourceGuid === 'string' ? sourceGuid : String(expressId),
         globalIdTakenIn([{ dataStore: store, view }, ...(options.globalIdScopes ?? [])])),
-      name: typeof attrs?.[2] === 'string' ? attrs[2] : undefined,
+      identity: source?.identity ?? {},
       guidRandom: options.guidRandom,
     };
     return splitDraft(env, expressId, target, cut);

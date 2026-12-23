@@ -15,7 +15,7 @@ import { resolveSplitTarget, type SlabSplitChain } from './edit/split-target.js'
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
-import { readAttributes } from './edit/placement-core.js';
+import { readSplitSource } from './split-identity.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
@@ -179,9 +179,9 @@ function planRooms(store: IfcDataStore, editor: StoreEditor, touched: readonly T
 /** Redraw a room as `kept` and give each of its cut faces a room of its own, still without the room's metadata. */
 function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPlan, kept: LayoutFace, globalIdScopes: readonly GlobalIdScope[], options: AuthoringGuidOptions): number[] {
   const { link, chain, cut } = plan, view = draft.getMutationView();
-  const attrs = readAttributes(store, view, draft, link.expressId);
-  if (!attrs) throw new Error('Room layout refuses unreadable source attributes');
-  const classification = attrs[9];
+  const source = readSplitSource(store, draft, link.expressId);
+  if (!source) throw new Error('Room layout refuses unreadable source attributes');
+  const attrs = source.attributes, classification = attrs[9];
   if (classification != null && typeof classification !== 'string') throw new Error('Room layout refuses invalid classification');
   const schema = store.schemaVersion;
   const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
@@ -190,9 +190,8 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
   const added = cut.map(face => {
     const id = addSpaceToStore(draft, anchor, {
       Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(face, link), Height: chain.thickness,
-      ...(typeof attrs[2] === 'string' ? { Name: attrs[2] } : {}),
+      ...source.identity,
       ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
-      ...(typeof attrs[4] === 'string' ? { ObjectType: attrs[4] } : {}),
       // Read the ids in use again for each piece: they include the piece before it.
       GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
     }).spaceId;

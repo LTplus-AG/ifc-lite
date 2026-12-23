@@ -95,7 +95,7 @@ async fn issue_14048_checkpoints_from_before_the_geometry_fixes_are_not_read() {
     let cache = DiskCache::new(dir.to_str().unwrap()).await;
     let old = serde_json::to_vec(&StreamProgress { total_jobs: 7, after_batch: vec![7] }).unwrap();
 
-    for retired in ["-parquet-progress-v1", "-parquet-progress-v2"] {
+    for retired in ["-parquet-progress-v1", "-parquet-progress-v2", "-parquet-progress-v3"] {
         cache.set_bytes(&format!("key{retired}"), &old).await.unwrap();
     }
     assert!(load_stream_progress(&cache, "key").await.unwrap().is_none());

@@ -77,7 +77,7 @@ impl BooleanMachine {
                 Err(error) => match self.lose(Some(BoolOp::Unknown), false, recorder) {
                     Loss::Item => return Err(error),
                     Loss::Outer => return Ok(()),
-                    Loss::Operand => {
+                    Loss::Operand | Loss::Result => {
                         recorder.record_failure(BoolOp::Unknown, BoolFailureReason::EmptyOperand);
                         walk.spine.push(walk.current.clone());
                         self.frames.push(Frame::Steps(walk.steps((Mesh::new(), true), false)));

@@ -264,7 +264,7 @@ impl BooleanMachine {
                 "Boolean nesting depth {depth} exceeds limit {MAX_BOOLEAN_DEPTH}"
             )));
         }
-        self.frames.push(Frame::Walk(Walk::new(entity, depth)));
+        self.frames.push(Frame::Walk(Walk::new(entity, depth, recorder.failure_mark())));
         Ok(())
     }
 

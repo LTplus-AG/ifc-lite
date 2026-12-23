@@ -170,6 +170,68 @@ fn issue_14734_a_lost_hole_goes_alone_where_nothing_is_over_cut() {
     assert_one_loss(&twice, 4.0, "a hole in a hole");
 }
 
+/// A loss takes no operation with it that does not need the lost operand:
+/// `DIFFERENCE(B, lost)` cuts nothing, and A beside it still cuts all it has.
+#[test]
+fn issue_14734_what_does_not_need_the_lost_operand_still_cuts() {
+    for (what, operand, records) in lost_operands() {
+        let less = format!("{records}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#16,{operand});\n#44=IFCCSGSOLID(#40);\n");
+        let cut_by = |cutter: &str| format!("{less}{cutter}#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#41);\n");
+        for union in ["#40,#14", "#14,#40", "#44,#14", "#14,#44"] {
+            let cutter = format!("#41=IFCBOOLEANRESULT(.UNION.,{union});\n");
+            assert_one_loss(&cut_by(&cutter), 12.0, &format!("{what}, {union}"));
+        }
+        // One operand further in: B less (the lost one less C).
+        let inner = format!(
+            "#42=IFCBOOLEANRESULT(.DIFFERENCE.,{operand},#19);\n#43=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#42);\n"
+        );
+        for union in ["#43,#14", "#14,#43"] {
+            let cutter = format!("{inner}#41=IFCBOOLEANRESULT(.UNION.,{union});\n");
+            assert_one_loss(&cut_by(&cutter), 12.0, &format!("{what}, one further in, {union}"));
+        }
+        // A later step of the same spine still takes B out of A.
+        let cutter = "#42=IFCBOOLEANRESULT(.UNION.,#40,#14);\n#41=IFCBOOLEANRESULT(.DIFFERENCE.,#42,#16);\n";
+        assert_one_loss(&cut_by(cutter), 13.0, &format!("{what}, a longer spine"));
+    }
+}
+
+/// The same three DIFFERENCEs deep: the host less (the 5 x 5 column less (A
+/// less a union)). Without `DIFFERENCE(B, lost)` the union is the 0.25 x 0.25
+/// column in A, so the host keeps 4 less 0.0625.
+#[test]
+fn issue_14734_a_union_in_the_hole_of_a_hole_keeps_its_other_operand() {
+    let small = "#24=IFCCARTESIANPOINT((0.7,0.7,-1.));\n#25=IFCAXIS2PLACEMENT3D(#24,#2,#3);\n\
+#26=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.25,0.25);\n#27=IFCEXTRUDEDAREASOLID(#26,#25,#2,3.);\n";
+    for union in ["#40,#27", "#27,#40"] {
+        let tail = format!(
+            "{small}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#99);\n#41=IFCBOOLEANRESULT(.UNION.,{union});\n\
+#42=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#41);\n#43=IFCBOOLEANRESULT(.DIFFERENCE.,#22,#42);\n\
+#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#43);\n"
+        );
+        assert_one_loss(&tail, 4.0 - 0.0625, union);
+    }
+}
+
+/// A polygonal half-space whose boundary does not read clips by its whole
+/// plane. That is too much off the hole of a cutter, which then cuts too much.
+#[test]
+fn issue_14734_an_unbounded_clip_does_not_shrink_a_hole() {
+    let clip = "#31=IFCCARTESIANPOINT((0.,0.,0.5));\n#32=IFCAXIS2PLACEMENT3D(#31,#2,#3);\n#33=IFCPLANE(#32);\n\
+#30=IFCPOLYGONALBOUNDEDHALFSPACE(#33,.F.,#4,#99);\n";
+    let tail = format!(
+        "{clip}#39=IFCBOOLEANRESULT(.DIFFERENCE.,#16,#30);\n#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#39);\n\
+#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
+    );
+    let reason = assert_one_loss(&tail, 13.0, "the hole stays whole");
+    assert_eq!(reason, BoolFailureReason::UnsupportedOperand("IfcPolygonalBoundedHalfSpace".into()));
+    // Off the cutter itself it only cuts less: the lower half of A.
+    let tail = format!(
+        "{clip}#40=IFCBOOLEANRESULT(.DIFFERENCE.,#14,#30);\n#50=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#40);\n"
+    );
+    let reason = assert_one_loss(&tail, 14.0, "a cutter clipped too far");
+    assert_eq!(reason, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
+}
+
 /// A hole that was read and is empty is no loss: the file cuts all of A.
 #[test]
 fn issue_14734_a_hole_that_is_empty_as_authored_drops_nothing() {

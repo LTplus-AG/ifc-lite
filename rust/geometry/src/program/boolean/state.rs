@@ -18,11 +18,13 @@ pub(super) struct Walk {
     /// Shorter groups that still contain a cutter whose trial rejected this base.
     pub skip_batch_steps: usize,
     pub depth: u32,
+    /// The failure log before the spine.
+    pub mark: usize,
 }
 
 impl Walk {
-    pub fn new(current: DecodedEntity, depth: u32) -> Self {
-        Self { current, depth, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
+    pub fn new(current: DecodedEntity, depth: u32, mark: usize) -> Self {
+        Self { current, depth, mark, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
     }
 
     /// Start applying the spine to `(mesh, empty_recorded)`. `batched` is true
@@ -33,6 +35,7 @@ impl Walk {
             solo_step: self.spine.len() == 1 && !batched,
             nodes: self.spine,
             depth: self.depth,
+            mark: self.mark,
             mesh,
             empty_recorded,
             retained: None,
@@ -44,6 +47,9 @@ impl Walk {
 pub(super) struct Steps {
     pub nodes: Vec<DecodedEntity>,
     pub depth: u32,
+    /// The failure log before the spine, which a loss that empties `mesh`
+    /// rewinds to (#14734).
+    pub mark: usize,
     pub solo_step: bool,
     pub mesh: Mesh,
     pub empty_recorded: bool,

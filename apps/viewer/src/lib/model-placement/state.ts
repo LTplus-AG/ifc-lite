@@ -162,18 +162,38 @@ export function importPlacements(state: PlacementState, incoming: ReadonlyMap<st
   return commitPlacements(state, before, after);
 }
 
+/** Rewrite the placements of a map, keeping its identity when none changed. */
+function mapPlacements(map: ReadonlyMap<string, ModelPlacement>, change: (id: string, placement: ModelPlacement) => ModelPlacement): ReadonlyMap<string, ModelPlacement> {
+  const next = new Map([...map].map(([id, placement]) => [id, change(id, placement)]));
+  return [...map].some(([id, placement]) => next.get(id) !== placement) ? next : map;
+}
+function mapCommand(command: PlacementCommand, change: (id: string, placement: ModelPlacement) => ModelPlacement): PlacementCommand {
+  const before = mapPlacements(command.before, change), after = mapPlacements(command.after, change);
+  return before === command.before && after === command.after ? command : { ...command, before, after };
+}
+
 /**
- * Put models in the place saved for them, which is not a command to undo. A pending move of such a model starts from the
- * restored place from now on: kept with its old start, applying it would replace the heading and the lock with what
- * they were before. It ends where it cannot go on honestly, on a locked model or from a point picked on one that moved.
+ * Put models in the place saved for them, which is not a command to undo. A reopened model gets there only after its
+ * shapes are read (#14787), so it may have been moved or locked meanwhile: that is added to the saved place. The same
+ * goes for the history and for a pending move, or undoing or applying a move would wipe the heading and the lock that
+ * have arrived since. A pending move ends where it cannot go on honestly: on a locked model, or from a point picked on
+ * one that has moved.
  */
 export function restorePlacements(state: PlacementState, restored: ReadonlyMap<string, ModelPlacement>): PlacementState {
-  const placements = new Map([...state.placements, ...restored]);
+  const added = (id: string, now: ModelPlacement): ModelPlacement => {
+    const saved = restored.get(id);
+    if (!saved || now.rotation.angle !== 0) return now; // a heading set by the user is the wanted one
+    if (!now.locked && equalTranslation(now.translation, ZERO_TRANSLATION)) return saved;
+    return { translation: addTranslation(saved.translation, now.translation), rotation: saved.rotation, locked: saved.locked || now.locked };
+  };
+  const placements = new Map(state.placements);
+  for (const id of restored.keys()) placements.set(id, added(id, placementFor(state, id)));
   const { preview } = state;
-  const movedUnder = (id: string | undefined) => id !== undefined && !samePlacement(placementFor(state, id), restored.get(id) ?? placementFor(state, id));
-  const ends = preview && (preview.modelIds.some((id) => restored.get(id)?.locked) || movedUnder(preview.source?.modelId) || movedUnder(preview.target?.modelId));
+  const movedUnder = (id: string | undefined) => id !== undefined && !samePlacement(placementFor(state, id), placements.get(id) ?? placementFor(state, id));
+  const ends = preview && (preview.modelIds.some((id) => restored.has(id) && placements.get(id)?.locked) || movedUnder(preview.source?.modelId) || movedUnder(preview.target?.modelId));
   return { ...state, placements, revision: state.revision + 1,
-    preview: !preview || ends ? null : { ...preview, before: new Map([...preview.before].map(([id, start]) => [id, restored.get(id) ?? start])) } };
+    undo: state.undo.map((command) => mapCommand(command, added)), redo: state.redo.map((command) => mapCommand(command, added)),
+    preview: !preview || ends ? null : { ...preview, before: mapPlacements(preview.before, added) } };
 }
 
 export function resetPlacements(state: PlacementState, ids: readonly string[]): PlacementState {
@@ -275,22 +295,8 @@ export function rebasePlacementPivots(
     return { ...placement, rotation: { angle: placement.rotation.angle,
       pivot: subtractTranslation(placement.rotation.pivot, delta) } };
   };
-  const shiftMap = (map: ReadonlyMap<string, ModelPlacement>): ReadonlyMap<string, ModelPlacement> => {
-    let moved = false;
-    const next = new Map<string, ModelPlacement>();
-    for (const [id, placement] of map) {
-      const shifted = shift(id, placement);
-      if (shifted !== placement) moved = true;
-      next.set(id, shifted);
-    }
-    return moved ? next : map;
-  };
-  const shiftCommand = (command: PlacementCommand): PlacementCommand => {
-    const before = shiftMap(command.before), after = shiftMap(command.after);
-    return before === command.before && after === command.after ? command : { ...command, before, after };
-  };
-  const placements = shiftMap(state.placements);
-  const undo = state.undo.map(shiftCommand), redo = state.redo.map(shiftCommand);
+  const placements = mapPlacements(state.placements, shift);
+  const undo = state.undo.map((command) => mapCommand(command, shift)), redo = state.redo.map((command) => mapCommand(command, shift));
   // A pending move was picked against workspace points that have just moved, and
   // its two anchors can belong to models that moved by different deltas, so
   // there is no honest way to carry it. Cancelled, exactly as an explicit

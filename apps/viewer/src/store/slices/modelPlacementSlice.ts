@@ -12,6 +12,7 @@ import { beginPlacement, cancelPlacement, commitPlacement, emptyPlacementState, 
 import { equalRotation, ZERO_ROTATION, type ModelRotation } from '../../lib/model-placement/rotation.js';
 import { alignPlacements } from '../../lib/model-placement/two-point-align-apply.js';
 import type { TwoPointAlignment } from '../../lib/model-placement/two-point-align.js';
+import { drawnModels, pointSince } from '../../lib/model-placement/drawn-models.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { rotationRefusal } from '../../lib/model-placement/rotation-refusal.js';
 import { loadingPlacementRefusal } from '../../lib/model-placement/loading-refusal.js';
@@ -123,7 +124,10 @@ function commitTurn(
 }
 /** A preview nobody has moved or picked a point for yet is only the open panel. */
 function pendingMoveOtherThan(asked: PlacementState['preview'], { modelPlacement: { preview } }: ViewerState): boolean {
-  return preview !== null && preview !== asked && Boolean(preview.source || preview.target || !equalTranslation(preview.delta, ZERO_TRANSLATION));
+  if (!preview || preview === asked) return false;
+  // Still the same move, whose models have got their saved place meanwhile (`restorePlacements`).
+  if (asked && preview.modelIds === asked.modelIds && preview.source === asked.source && preview.target === asked.target && equalTranslation(preview.delta, asked.delta)) return false;
+  return Boolean(preview.source || preview.target || !equalTranslation(preview.delta, ZERO_TRANSLATION));
 }
 const placementMovedMeanwhile = () => new StoredModelChangeRefused(t('modelLoad.placementChanged'), 'moved');
 
@@ -199,16 +203,21 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     refuseWhileLoading(state, ids);
     return resetPlacements(state.modelPlacement, ids);
   }),
-  setModelRotation: (ids, rotation, guard) => commitTurn(api, ids, guard, (state) => {
-    if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
-    refuseWhileLoading(state, ids);
-    // A rotation is baked into flat mesh geometry. Pointclouds and GPU-instanced
-    // occurrences are drawn from renderer data it never touches, so refuse
-    // rather than turn part of the selection (see rotation-refusal.ts).
-    const refusal = rotationRefusal(state, ids);
-    if (refusal) throw new Error(refusal);
-    return rotatePlacements(state.modelPlacement, ids, rotation);
-  }),
+  setModelRotation: (ids, rotation, guard) => {
+    const drawn = drawnModels(get(), ids);
+    return commitTurn(api, ids, guard, (state, waited) => {
+      if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
+      refuseWhileLoading(state, ids);
+      // A rotation is baked into flat mesh geometry. Pointclouds and GPU-instanced
+      // occurrences are drawn from renderer data it never touches, so refuse
+      // rather than turn part of the selection (see rotation-refusal.ts).
+      const refusal = rotationRefusal(state, ids);
+      if (refusal) throw new Error(refusal);
+      const pivot = waited ? pointSince(rotation.pivot, drawn, state) : rotation.pivot;
+      if (!pivot) throw placementMovedMeanwhile();
+      return rotatePlacements(state.modelPlacement, ids, { ...rotation, pivot });
+    });
+  },
   alignModels: (ids, alignment, guard) => {
     // The four points were picked on the models as they were drawn then, the reference included: any placement or preview since may have moved one.
     const { revision } = get().modelPlacement;

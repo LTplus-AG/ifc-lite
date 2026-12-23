@@ -19,5 +19,6 @@ export const modelLoadEn = {
   'modelLoad.placementChanged': 'Nothing was moved because the position of the models changed in the meantime. Please try again.',
   'modelLoad.addedModelRemoved': '“{added}” was closed again because it could not be brought into one position with the other models. {reason}',
   'modelLoad.savedPositionEndedMove': 'The unfinished move was ended because the saved position of “{model}” was restored.',
+  'modelLoad.savedPositionReplaced': 'The model was moved in the meantime, and its new position is saved instead.',
   'modelLoad.savedPositionNotApplied': 'The saved position of “{model}” was not applied. {reason}',
 } as const;

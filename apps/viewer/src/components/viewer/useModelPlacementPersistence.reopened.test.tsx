@@ -165,3 +165,65 @@ it('#14787 a move begun while a locked saved position waits ends when that is re
   assert.deepEqual([locked, translation, rotation.angle], [true, [0, 0, 0], QUARTER.angle]);
   assert.ok(getToasts().some(({ message }) => /move.*“house”/i.test(message)), 'the user is told why the move ended');
 });
+
+const applyMove = () => act(() => { state().openReposition([MODEL]); state().previewModelTranslation([5, 0, 0]); state().applyModelTranslation(); });
+const savedPlacement = () => restoreWorkspacePlacements(localStorage, { ...state(), modelPlacement: emptyPlacementState() }).get(MODEL);
+
+it('#14787 a move applied while the saved heading waits is added to it, and undoing the move keeps the heading', async () => {
+  await saveHeading();
+  act(() => state().setModelPositionLocked(MODEL, true));
+  await open(reopen);
+  const read = holdReads(MODEL);
+  identify();
+  applyMove();
+  assert.equal(savedHeading(), QUARTER.angle, 'not saved over while it waits');
+  read.release();
+  await settled(() => heading() === QUARTER.angle);
+  const both = placementFor(state().modelPlacement, MODEL);
+  assert.deepEqual([both.translation, both.locked], [[5, 0, 0], true]);
+  assert.deepEqual([savedPlacement()?.translation, savedHeading(), savedPlacement()?.locked], [[5, 0, 0], QUARTER.angle, true], 'and saved like that');
+  act(() => state().undoModelTranslation());
+  assert.deepEqual([heading(), placementFor(state().modelPlacement, MODEL).translation], [QUARTER.angle, [0, 0, 0]]);
+  act(() => state().redoModelTranslation());
+  assert.deepEqual([heading(), placementFor(state().modelPlacement, MODEL).translation], [QUARTER.angle, [5, 0, 0]]);
+});
+
+for (const when of ['before', 'after'] as const) {
+  it(`#14787 a move applied ${when} the saved heading was cancelled takes its place, and the user is told`, async () => {
+    await saveHeading();
+    await open(reopen);
+    const read = holdReads(MODEL);
+    identify();
+    const told = () => getToasts().filter(({ message }) => /saved position of “house” was not applied.*new position is saved/i.test(message)).reduce((sum, { count }) => sum + count, 0);
+    const before = told();
+    if (when === 'before') applyMove();
+    const job = useActivityJournal.getState().jobs.find((entry) => entry.outcome === 'running');
+    assert.ok(job);
+    await act(async () => { cancelActivity(job.id); read.release(); });
+    if (when === 'after') { assert.equal(savedHeading(), QUARTER.angle); applyMove(); }
+    await settled(() => told() === before + 1);
+    assert.deepEqual([savedPlacement()?.translation, savedHeading()], [[5, 0, 0], 0]);
+    applyMove();
+    assert.equal(told(), before + 1, 'said once');
+    assert.deepEqual(savedPlacement()?.translation, [10, 0, 0]);
+  });
+}
+
+it('#14787 a turn asked for while the saved place waits is about the point it was given on the model, also with a pending move', async () => {
+  for (const pending of [0, 2]) {
+    localStorage.clear();
+    await saveHeading();
+    applyMove();
+    await open(reopen);
+    const read = holdReads(MODEL);
+    identify();
+    if (pending) act(() => { state().openReposition([MODEL]); state().previewModelTranslation([pending, 0, 0]); });
+    await act(async () => {
+      const turning = state().setModelRotation([MODEL], { angle: 1, pivot: [4 + pending, 0, 0] });
+      read.release();
+      await turning;
+    });
+    const { translation, rotation } = placementFor(state().modelPlacement, MODEL);
+    assert.deepEqual([translation, rotation], [[5 + pending, 0, 0], { angle: 1, pivot: [4, 0, 0] }]);
+  }
+});

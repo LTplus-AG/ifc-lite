@@ -39,6 +39,8 @@ const EIGHTH: ModelRotation = { angle: Math.PI / 4, pivot: [4, 0, 0] };
 const state = () => useViewerStore.getState();
 const turn = (rotation: ModelRotation) => state().setModelRotation([MODEL], rotation);
 const heading = () => placementFor(state().modelPlacement, MODEL).rotation.angle;
+/** Fails instead of waiting for a read that is held back. */
+const soon = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('still waiting')), 500).unref(); })]);
 const isStored = () => keepsFlatMeshesStored(modelNamed(MODEL));
 
 let unsubscribe = () => {};
@@ -295,7 +297,6 @@ it('#14787 a cancelled analysis stops waiting at once and leaves the turn alone;
   state().addModel({ ...fixtureModel('other'), idOffset: 100 });
   const read = holdReads(MODEL);
   const turning = turn(QUARTER);
-  const soon = <T>(work: Promise<T>) => Promise.race([work, new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('still waiting')), 500).unref(); })]);
   const others = new Set(['other']);
   await soon(Promise.all([buildClashCatalog(undefined, others), shapes(others), collectSources([], new AbortController().signal, ['other'])]));
   const cancel = new AbortController();
@@ -308,6 +309,44 @@ it('#14787 a cancelled analysis stops waiting at once and leaves the turn alone;
   await turning;
   assert.equal(read.reads, 1, 'its read was not ended');
   assert.deepEqual(await shapes(new Set([MODEL])), expected);
+});
+
+it('#14787 a turn that waited while its model was moved is about the point it was asked for on the model', async () => {
+  const move = () => beginMove(MODEL, true);
+  const expected = await onFirstOpening(async () => { await turn(QUARTER); move(); });
+  await reopened();
+  const read = holdReads(MODEL);
+  const turning = turn(QUARTER);
+  move();
+  read.release();
+  await turning;
+  assert.deepEqual(await shapes(), expected);
+});
+
+it('#14787 a turn of two models about one point is refused when only one of them was moved during the read', async () => {
+  await firstOpening();
+  await reopened();
+  state().addModel({ ...fixtureModel('other'), idOffset: 100 });
+  const read = holdReads(MODEL);
+  const turning = state().setModelRotation([MODEL, 'other'], QUARTER);
+  beginMove('other', true);
+  read.release();
+  await assert.rejects(Promise.resolve(turning), refusedAs('moved', /./));
+  assert.equal(heading(), 0);
+  assert.ok(isStored());
+});
+
+it('#14787 after one of two waiting turns was withdrawn, the other still ends as soon as its model is closed', async () => {
+  await firstOpening();
+  await reopened();
+  const read = holdReads(MODEL), withdrawn = new AbortController();
+  const first = assert.rejects(Promise.resolve(state().setModelRotation([MODEL], EIGHTH, { signal: withdrawn.signal })), { name: 'AbortError' });
+  const second = turn(QUARTER);
+  withdrawn.abort();
+  await first;
+  state().removeModel(MODEL);
+  await assert.rejects(soon(Promise.resolve(second)), refusedAs('closed', /“house”/));
+  read.release();
 });
 
 it('#14787 cancelling the real read stops it and leaves the stored copy on disk', async () => {

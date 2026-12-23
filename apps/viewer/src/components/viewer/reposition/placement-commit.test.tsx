@@ -132,3 +132,35 @@ it('#14787 closing the panel during the read of an align refuses it, and the use
   assert.equal(placementFor(state().modelPlacement, MODEL).rotation.angle, 0);
   assert.equal(getToasts().filter(({ message }) => /position of the models changed/.test(message)).length, 1);
 });
+
+it('#14787 an align whose reference model was replaced under its id is refused, and the points have to be picked again', async () => {
+  for (const [how, applied] of [['reopened', true], ['exchanged', true], ['reopened', false]] as const) {
+    cleanup();
+    errors = [];
+    useViewerStore.setState({ modelPlacement: emptyPlacementState() });
+    if (state().models.has('other')) state().removeModel('other');
+    await reopen();
+    turnInstancedShapes();
+    state().addModel({ ...fixtureModel('other'), idOffset: 100 });
+    render(<Align reference="other" />);
+    act(() => align?.start());
+    pickAll();
+    const read = holdReads(MODEL);
+    if (applied) act(() => align?.apply());
+    act(() => {
+      const successor = { ...fixtureModel('other'), idOffset: 100, loadedAt: 7 };
+      if (how === 'reopened') { state().removeModel('other'); state().addModel(successor); }
+      else useViewerStore.setState(({ models }) => ({ models: new Map(models).set('other', successor) }));
+    });
+    if (!applied) act(() => align?.apply());
+    read.release();
+    await settle();
+    assert.equal(placementFor(state().modelPlacement, MODEL).rotation.angle, 0, how);
+    assert.deepEqual([align?.active, align?.cleared, align?.step], [true, true, 'a'], 'the panel asks for the first point again');
+    assert.match(errors.at(-1) ?? '', applied ? /position of the models changed/ : /four points/);
+    pickAll();
+    act(() => align?.apply());
+    await settle();
+    assert.ok(Math.abs(placementFor(state().modelPlacement, MODEL).rotation.angle - Math.PI / 2) < 1e-9);
+  }
+});

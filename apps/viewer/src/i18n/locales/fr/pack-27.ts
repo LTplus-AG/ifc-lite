@@ -103,6 +103,7 @@ export const pack27Fr = {
   "modelLoad.placementChanged": "Rien n’a été déplacé, car la position des modèles a changé entre-temps. Veuillez réessayer.",
   "modelLoad.addedModelRemoved": "« {added} » a été refermé, car il n’a pas pu être placé dans une position commune avec les autres modèles. {reason}",
   "modelLoad.savedPositionEndedMove": "Le déplacement en cours a été interrompu, car la position enregistrée de « {model} » a été rétablie.",
+  "modelLoad.savedPositionReplaced": "Le modèle a été déplacé entre-temps et sa nouvelle position est enregistrée à la place.",
   "modelLoad.savedPositionNotApplied": "La position enregistrée de « {model} » n’a pas été appliquée. {reason}",
   "newIfc.title": "Réviser le nouveau fichier IFC",
   "newIfc.scope": "Créer uniquement un nouveau projet, un site et un bâtiment natifs ainsi que les étages fournis. Les unités et altitudes doivent être fournies ; aucune géométrie d’élément ni exigence de conception n’est déduite.",

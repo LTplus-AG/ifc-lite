@@ -111,7 +111,7 @@ export function withStoredModelsInMemory(api: ViewerStoreAccess, change: ModelCh
 
   change.check?.();
   return new Promise<void>((resolve, reject) => {
-    const unsubscribe = api.subscribe(commitReady);
+    const unsubscribe = api.subscribe(() => commitReady()); // a function of its own: the store keeps the same one only once
     const withdraw = () => { leave(entry); reject(reasonOf(signal)); commitReady(); };
     const entry: WaitingChange = {
       api, rewrites, change, resolve, reject, unwatch: () => { unsubscribe(); signal?.removeEventListener('abort', withdraw); },

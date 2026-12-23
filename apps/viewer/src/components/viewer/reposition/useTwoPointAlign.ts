@@ -40,6 +40,13 @@ export interface TwoPointAlignSession {
   capture: (role: 'source' | 'target', anchor: PlacementAnchor) => PickRole;
 }
 
+/** What a picked point is on. A model opened again under its id is another one, even in the same place (#14787). */
+function openedAs(modelId: string) {
+  const model = useViewerStore.getState().models.get(modelId);
+  return model && { store: model.ifcDataStore, loadedAt: model.loadedAt };
+}
+const placementMovedMeanwhile = () => new StoredModelChangeRefused(resolve('modelLoad.placementChanged'), 'moved');
+
 interface Options {
   selected: readonly string[];
   reference: string;
@@ -57,6 +64,8 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   /** The apply that waits for a reopened model's shapes (#14787). It is withdrawn when its points no longer count. */
   const applyingRef = useRef<AbortController | null>(null);
   const revisionRef = useRef(0);
+  /** The models the points were picked on, as they were then. */
+  const pickedOnRef = useRef(new Map<string, ReturnType<typeof openedAs>>());
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
@@ -69,9 +78,14 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
     applyingRef.current?.abort();
     applyingRef.current = null;
     pointsRef.current = next;
+    if (!next.a) pickedOnRef.current.clear();
     revisionRef.current = useViewerStore.getState().modelPlacement.revision;
     setPoints(next);
   }, []);
+  const modelsReplaced = useCallback(() => [...pickedOnRef.current].some(([id, then]) => {
+    const now = openedAs(id);
+    return now?.store !== then?.store || now?.loadedAt !== then?.loadedAt;
+  }), []);
   const exit = useCallback(() => {
     activeRef.current = false;
     setActive(false); setCleared(false); setRole(null);
@@ -96,6 +110,7 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
     const next = recordAlignPick(pointsRef.current, role, anchor.point);
     if (!next) return role;
     commitPoints(next);
+    if (!pickedOnRef.current.has(anchor.modelId)) pickedOnRef.current.set(anchor.modelId, openedAs(anchor.modelId));
     setCleared(false);
     return roleForAlignStep(nextAlignStep(next));
   }, [commitPoints]);
@@ -111,7 +126,10 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
       if (!solved.ok) throw new Error(t(ALIGN_REFUSAL_KEYS[solved.reason]));
       const ids = selectedRef.current;
       const applying = new AbortController();
-      const pending = store.alignModels(ids, solved.alignment, { signal: applying.signal });
+      const pending = store.alignModels(ids, solved.alignment, { signal: applying.signal, commit: (write) => {
+        if (modelsReplaced()) throw placementMovedMeanwhile();
+        write();
+      } });
       if (pending) applyingRef.current = applying;
       const settled = () => { if (applyingRef.current === applying) applyingRef.current = null; };
       whenPlacementCommitted(pending, () => {
@@ -124,7 +142,7 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
       // Refused, the picked points stay: nothing has moved, and the user can apply them again.
       pending?.catch(settled); // swallow-ok: whenPlacementCommitted shows the refusal
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
-  }, [exit, setError, t]);
+  }, [exit, modelsReplaced, setError, t]);
 
   // A placement change after a pick (gizmo drag, nudge, undo) moves the models
   // the points were read off, so they no longer describe the scene: start over.
@@ -139,6 +157,13 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
     if (pointsRef.current.a) { commitPoints({}); setCleared(true); setRole('source'); }
   }), [commitPoints, ensurePreview, exit, setError, setRole]);
 
+  // The same when a model they were read off is closed or opened again: an apply that still waits is refused.
+  useEffect(() => useViewerStore.subscribe((state, previous) => {
+    if (state.models === previous.models || !activeRef.current || !modelsReplaced()) return;
+    applyingRef.current?.abort(placementMovedMeanwhile());
+    commitPoints({}); setCleared(true); setRole('source');
+  }), [commitPoints, modelsReplaced, setRole]);
+
   // The picked points belong to the current moving models and reference.
   const selectionKey = JSON.stringify(selected);
   if (useChanged([selectionKey, reference]) && active) {
@@ -148,9 +173,10 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   }
   useLayoutEffect(() => () => {
     activeRef.current = false;
-    applyingRef.current?.abort(new StoredModelChangeRefused(resolve('modelLoad.placementChanged'), 'moved'));
+    applyingRef.current?.abort(placementMovedMeanwhile());
     applyingRef.current = null;
     pointsRef.current = {};
+    pickedOnRef.current.clear();
   }, [selectionKey, reference]);
 
   return { active, points, step: nextAlignStep(points), result, cleared, start, cancel: exit, repick, apply, capture };

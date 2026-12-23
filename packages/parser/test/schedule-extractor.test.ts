@@ -232,6 +232,42 @@ describe('extractScheduleOnDemand', () => {
     }
   });
 
+  it('reads a ratio in exponent form, a bare duration and a lag without its kind of time', () => {
+    for (const [lag, written] of [
+      ['IFCRATIOMEASURE(5.E-1),.WORKTIME.', 'IFCRATIOMEASURE(0.5),.WORKTIME.'],
+      ['IFCRATIOMEASURE(-2.5E-07),.ELAPSEDTIME.', 'IFCRATIOMEASURE(-2.5E-7),.ELAPSEDTIME.'],
+      ["'P2D',.ELAPSEDTIME.", "IFCDURATION('P2D'),.ELAPSEDTIME."],
+      ["IFCDURATION('P2D'),$", "IFCDURATION('P2D'),.WORKTIME."],
+      ['IFCRATIOMEASURE(0.5),$', 'IFCRATIOMEASURE(0.5),.WORKTIME.'],
+    ]) {
+      const source = extractScheduleOnDemand(buildStoreFromStep([
+        "#10=IFCTASK('pred-gid',$,'Predecessor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        "#11=IFCTASK('succ-gid',$,'Successor',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);",
+        `#12=IFCLAGTIME($,$,$,${lag});`,
+        "#20=IFCRELSEQUENCE('seq-gid',$,$,$,#10,#11,#12,.FINISH_START.,$);",
+      ]));
+      const { lines, stats } = serializeScheduleToStep(source, { nextId: 100 });
+      expect(lines.find(line => line.includes('IFCLAGTIME')), lag).toContain(`=IFCLAGTIME($,$,$,${written});`);
+      expect(stats, lag).toMatchObject({ lagTimes: 1, lagsNotWritten: 0 });
+    }
+  });
+
+  it('keeps the lag of both dependencies that share one IfcLagTime', () => {
+    const source = extractScheduleOnDemand(buildStoreFromStep([
+      ...['a', 'b', 'c'].map((name, i) => `#${10 + i}=IFCTASK('${name}-gid',$,'${name}',$,$,$,$,$,$,.F.,$,$,.CONSTRUCTION.);`),
+      '#15=IFCLAGTIME($,$,$,IFCRATIOMEASURE(0.5),.ELAPSEDTIME.);',
+      "#20=IFCRELSEQUENCE('ab-gid',$,$,$,#10,#11,#15,.FINISH_START.,$);",
+      "#21=IFCRELSEQUENCE('bc-gid',$,$,$,#11,#12,#15,.START_START.,$);",
+    ]));
+    expect(source.sequences.map(s => [s.timeLagRatio, s.timeLagDurationType])).toEqual([[0.5, 'ELAPSEDTIME'], [0.5, 'ELAPSEDTIME']]);
+    const { lines, stats } = serializeScheduleToStep(source, { nextId: 100 });
+    const again = extractScheduleOnDemand(buildStoreFromStep(lines));
+    expect(again.sequences.map(s => [s.sequenceType, s.timeLagRatio, s.timeLagDurationType])).toEqual([
+      ['FINISH_START', 0.5, 'ELAPSEDTIME'], ['START_START', 0.5, 'ELAPSEDTIME'],
+    ]);
+    expect(stats).toMatchObject({ sequences: 2, lagsNotWritten: 0 });
+  });
+
   it('marks a lag it cannot read, and takes no lag for one', () => {
     const lagOf = (timeLag: string, lagTime = '') => {
       const { timeLagSeconds, timeLagDuration, timeLagRatio, timeLagUnsupported } = extractScheduleOnDemand(buildStoreFromStep([

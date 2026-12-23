@@ -307,6 +307,37 @@ describe('#14588 the spelling of a relation naming several sets', () => {
     expect(bodies.map(body => body.slice(body.lastIndexOf('(#3)'))).sort()).toEqual(['(#3),#12)', '(#3),#22)']);
   });
 
+  describe.each(['typed', 'bare'] as const)('a list that comes down to one set, opened %s', spelling => {
+    describe.each(['#12', '#12,#12'])('(%s)', members => {
+      it.each(['untouched', 'edited'] as const)('IFC2X3 writes a plain reference (%s)', async edit => {
+        const s = await open(source(spelling, { sets: members }));
+        if (edit === 'edited') s.view.setProperty(1, 'Pset_A', 'Fire', 'EI90');
+        const text = save(s, { schema: 'IFC2X3' });
+        expectWhole(text);
+        expect(relation(text, 40)).toMatch(edit === 'edited' ? /,\(#2\),#12\)$/ : /,\(#1,#2\),#12\)$/);
+        const file = await open(text);
+        expect(sets(file, 1)).toEqual([edit === 'edited' ? 'Pset_A{Fire=EI90,Keep=kept}' : BASE[0]]);
+        expect(sets(file, 2)).toEqual([BASE[0]]);
+      });
+    });
+
+    it.each(['IFC4', 'IFC4X3'] as const)('an edited relation names each set once in %s', async schema => {
+      for (const [members, written] of [['#12,#12', '#12'], ['#12,#22,#12', SPELLINGS.typed('#12,#22')]]) {
+        const s = await open(source(spelling, { sets: members }));
+        new StoreEditor(s.store, s.view).setPositionalAttribute(40, 2, 'renamed');
+        expect(relation(save(s, { schema }), 40)).toBe(`IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE40',$,'renamed',$,(#1,#2),${written})`);
+      }
+    });
+  });
+
+  it('a relation created with a repeated set names it once', async () => {
+    const s = await open(source('typed'));
+    const { expressId } = new StoreEditor(s.store, s.view).addEntity('IfcRelDefinesByProperties',
+      ['1EEEEEEEEEEEEEEEEEEE42', null, null, null, ['#3'], ['#12', '#22', '#12']]);
+    expect(relation(save(s), expressId)).toContain(`(#3),${SPELLINGS.typed('#12,#22')})`);
+    expect(relation(save(s, { schema: 'IFC2X3' }), expressId)).toMatch(/\(#3\),#12\)$/);
+  });
+
   it('a list with a member that is no reference is not relabelled', async () => {
     const s = await open(source('bare', { sets: "#12,'x'" }));
     new StoreEditor(s.store, s.view).setPositionalAttribute(40, 2, 'renamed');

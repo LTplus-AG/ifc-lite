@@ -21,8 +21,9 @@
  * Every relation this export writes or rewrites spells several sets as the
  * typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14588): one the session
  * created (copy, split, rooms) holds them as a plain list. IFC2X3 has no such
- * set and lets one relation name a set, so there every set gets one relation
- * for all the elements that carry it.
+ * set, so there each set of a relation gets a relation of its own, for all the
+ * elements of that relation that carry it. Two relations of the session that
+ * name the same set, as a copy and its source do, still both name it.
  */
 
 import { deterministicGlobalId } from '@ifc-lite/parser';
@@ -80,7 +81,7 @@ export function splitRelation(
     if (own === undefined) return null;
     return {
       leaving: detached.get(own.setIds[0]) ?? new Set(),
-      setIds: all.length === 1 ? null : own.setIds,
+      setIds: own.setIds,
       parts: rest.map(part => ({ ...part, globalId: mintGlobalId(part) })),
     };
   }
@@ -146,7 +147,8 @@ export function splitRelationIds(
 
 /**
  * Give each set of a relation written to IFC2X3 a relation of its own (#14588).
- * A record that no edit and no conversion touches stays as the file has it.
+ * A record that no edit and no conversion touches stays as the file has it; a
+ * list that names one set only is put right by {@link narrowSplitRelation}.
  */
 export function splitRelationsForIfc2x3(
   pass: ExportPass,
@@ -166,7 +168,7 @@ export function splitRelationsForIfc2x3(
   }
 }
 
-/** The line of a relation the session wrote, with several sets in the typed form (#14588). */
+/** The line of a relation this export rewrites: several sets in the typed form, each once, and a lone one as a reference (#14588). */
 function withTypedDefinitions(line: string): string {
   if (!/IFCRELDEFINESBYPROPERTIES/i.test(line)) return line;
   const record = readStepSlots(line);
@@ -180,7 +182,8 @@ function withTypedDefinitions(line: string): string {
  * out for the effective relation; the caller withholds the line in that case. */
 export function narrowSplitRelation(pass: ExportPass, relId: number, line: string, rewritten: boolean): string | null {
   const split = pass.relationSplits.get(relId);
-  if (!split) return rewritten ? withTypedDefinitions(line) : line;
+  // IFC2X3 has no list at all, not even of one set, so a conversion to it rewrites every relation.
+  if (!split) return rewritten || (pass.converting && pass.schema === 'IFC2X3') ? withTypedDefinitions(line) : line;
   const narrowed = split.leaving.size === 0 ? line : filterHiddenRefsFromRelationshipLine(line, id => split.leaving.has(id));
   if (narrowed === null) return null;
   if (split.setIds === null) return withTypedDefinitions(narrowed);

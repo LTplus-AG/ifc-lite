@@ -38,24 +38,25 @@ export function unwrapReferenceListSlot(slot: string): StepListSlot | null {
 }
 
 /**
- * `RelatingPropertyDefinition` naming `ids` in place of what `slot` names: one
- * as a plain reference, several as the typed set IFC4 and IFC4X3 require
- * (#14588). The one place that spells the type for a relation this export
+ * `RelatingPropertyDefinition` naming `ids`, each once, in place of what `slot`
+ * names: one as a plain reference, several as the typed set IFC4 and IFC4X3
+ * require (#14588). The one place that spells the type for a relation this export
  * writes; IFC2X3 has no such set, and its relations name one each
  * (`step-relation-splits.ts`).
  */
 export function withPropertyDefinitions(slot: string, ids: readonly number[]): string {
-  if (ids.length === 1) return `#${ids[0]}`;
-  const members = `(${ids.map(id => `#${id}`).join(',')})`;
+  const unique = [...new Set(ids)];
+  if (unique.length === 1) return `#${unique[0]}`;
+  const members = `(${unique.map(id => `#${id}`).join(',')})`;
   const list = unwrapReferenceListSlot(slot);
   const typed = list !== null && unwrapStepListSlot(slot) === null;
   return typed ? `${list.leading}${members}${list.trailing}`
     : `${list?.leading ?? ''}${DEFINITION_SET}(${members})${list?.trailing ?? ''}`;
 }
 
-/** `slot` with a bare list of definitions written as the typed set; any other value as it is. */
+/** `slot` with a list of definitions, bare or typed, as {@link withPropertyDefinitions} writes it; any other value as it is. */
 export function typedPropertyDefinitions(slot: string): string {
-  const list = unwrapStepListSlot(slot);
+  const list = unwrapReferenceListSlot(slot);
   if (list === null) return slot;
   const ids = slotReferences(slot);
   return ids.length > 0 && ids.length === splitStepListBody(list.body).length ? withPropertyDefinitions(slot, ids) : slot;

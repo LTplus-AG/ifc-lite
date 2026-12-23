@@ -33,6 +33,7 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { serializeNominalValue } from './declared-property-type.js';
 import { serializePropertyValue } from './property-value-serialization.js';
 import { StepExporter } from './step-exporter.js';
 
@@ -87,6 +88,17 @@ describe('every PropertyValueType maps to the IFC primitive it was authored as',
     expect(serializePropertyValue(undefined, PropertyValueType.Real)).toBe('$');
     expect(serializePropertyValue(null, PropertyValueType.Boolean)).toBe('$');
   });
+
+  it.each([['Real', PropertyValueType.Real, 'IFCREAL(0.)'], ['Integer', PropertyValueType.Integer, 'IFCINTEGER(0)']] as const)(
+    'blank text in a %s states no number, and a zero is still written (#14650)', (_label, type, zero) => {
+      for (const blank of ['', '  ', '\t\n', '\uFEFF']) {
+        expect(serializePropertyValue(blank, type)).toBe('$');
+        // The declared measure of a source member does not bring the zero back.
+        expect(serializeNominalValue(blank, type, 'IFCNUMERICMEASURE')).toBe('$');
+      }
+      expect(serializePropertyValue('0', type)).toBe(zero);
+      expect(serializePropertyValue(0, type)).toBe(zero);
+    });
 
   it('a null Logical is the third STATE, not a missing value', () => {
     // The extractor reads `.U.` / `.X.` back as a null-valued Logical — that

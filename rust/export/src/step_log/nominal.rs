@@ -16,7 +16,7 @@ use ifc_lite_core::SchemaFamily;
 use serde_json::Value;
 
 use super::base::pvt;
-use super::jsval::{format_step_real, js_to_number, json_number, json_to_js_string, step_integer};
+use super::jsval::{format_step_real, js_to_number, js_trim, json_number, json_to_js_string, step_integer};
 use super::values::large_integer_digits;
 use crate::generated::step_log_tables::{BaseKind, ValueMember, ValueType, IFC_VALUE_MEMBERS};
 use crate::step_text::quoted;
@@ -258,6 +258,16 @@ fn js_round(v: f64) -> f64 {
     }
 }
 
+/// `statedNumber`: `Number(value)`, but NaN for blank text, which states no
+/// number where `Number('')` is 0 (#14650).
+fn stated_number(value: &Value) -> f64 {
+    if value.as_str().is_some_and(|text| js_trim(text).is_empty()) {
+        f64::NAN
+    } else {
+        js_to_number(value)
+    }
+}
+
 /// `serializePropertyValue`: the token from the property's shape alone.
 pub(crate) fn serialize_property_value(value: &Value, ty: u8) -> String {
     if is_absent(value) {
@@ -269,14 +279,14 @@ pub(crate) fn serialize_property_value(value: &Value, ty: u8) -> String {
         pvt::TEXT => format!("IFCTEXT({})", quoted(&json_to_js_string(value))),
         pvt::IDENTIFIER => format!("IFCIDENTIFIER({})", quoted(&json_to_js_string(value))),
         pvt::REAL => {
-            let n = js_to_number(value);
+            let n = stated_number(value);
             if n.is_finite() {
                 format!("IFCREAL({})", format_step_real(n))
             } else {
                 "$".to_string()
             }
         }
-        pvt::INTEGER => match large_integer_digits(value).or_else(|| step_integer(js_round(js_to_number(value)))) {
+        pvt::INTEGER => match large_integer_digits(value).or_else(|| step_integer(js_round(stated_number(value)))) {
             Some(digits) => format!("IFCINTEGER({digits})"),
             None => "$".to_string(),
         },

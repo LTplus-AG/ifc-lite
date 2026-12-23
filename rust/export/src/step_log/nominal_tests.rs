@@ -39,6 +39,19 @@ fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_nominal_value(&json!("X"), pvt::STRING, Some("IFCACMEWIDGETCODE")), "IFCLABEL('X')");
 }
 
+/// (#14650) `Number('')` is 0, a value nobody entered.
+#[test]
+fn blank_text_in_a_numeric_property_states_no_number_14650() {
+    for (ty, zero) in [(pvt::REAL, "IFCREAL(0.)"), (pvt::INTEGER, "IFCINTEGER(0)")] {
+        for blank in ["", "  ", "\t\n", "\u{feff}"] {
+            assert_eq!(serialize_property_value(&json!(blank), ty), "$", "{ty} {blank:?}");
+            assert_eq!(serialize_nominal_value(&json!(blank), ty, Some("IFCNUMERICMEASURE")), "$", "{ty} {blank:?}");
+        }
+        assert_eq!(serialize_property_value(&json!("0"), ty), zero);
+        assert_eq!(serialize_property_value(&json!(0), ty), zero);
+    }
+}
+
 /// (#8142)
 #[test]
 fn a_real_exponent_needs_its_decimal_point() {

@@ -11,7 +11,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
-use super::bspline_parse::{expand_knots, numbers, point_row};
+use super::bspline_parse::{expand_knots, numbers, point_row, scaled};
 use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
 use super::curve_refine::refine_span;
 
@@ -71,22 +71,11 @@ fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<V
         .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
         .collect::<Option<Vec<_>>>()
         .ok_or(Refused)?;
-    if weights.len() == control_points {
-        Ok(scaled_to_one(weights))
-    } else {
-        Err(Refused)
+    if weights.len() != control_points {
+        return Err(Refused);
     }
-}
-
-/// `weights` over the power of two next to the largest. Only their ratios
-/// shape the curve, and a power of two changes no other bit of it, while the
-/// sums of huge weights overflow and those of tiny ones vanish.
-fn scaled_to_one(mut weights: Vec<f64>) -> Vec<f64> {
-    let largest = weights.iter().fold(0.0, |largest: f64, &weight| largest.max(weight));
-    // Biased exponents, as f64 stores them: 1023 is 2^0, and 1 the smallest.
-    let scale = f64::from_bits(2045u64.saturating_sub(largest.to_bits() >> 52).max(1) << 52);
-    weights.iter_mut().for_each(|weight| *weight *= scale);
-    weights
+    let [weights] = scaled([weights]);
+    Ok(weights)
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:
@@ -157,7 +146,7 @@ pub(super) struct BSplineCurve {
 
 impl BSplineCurve {
     /// The valid parameter domain `[knots[degree], knots[len - degree - 1]]`.
-    fn domain(&self) -> (f64, f64) {
+    pub(super) fn domain(&self) -> (f64, f64) {
         (self.knots[self.degree], self.knots[self.knots.len() - self.degree - 1])
     }
 

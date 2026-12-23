@@ -122,9 +122,16 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
         .collect()
 }
 
+/// The basis value up to which a control point is left out. With weights none
+/// is: a heavy point decides where its basis value is tiny (#14733), and the
+/// sum of the weights is divided out, whatever it is.
+fn cutoff(rational: bool) -> f64 {
+    if rational { 0.0 } else { tol::BASIS_EPS }
+}
+
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
 /// Skipping a zero factor is safe even with nonfinite values on the other axis:
-/// their product is zero or NaN, neither of which passes the existing threshold.
+/// their product is zero or NaN, neither of which passes [`cutoff`].
 fn evaluate_bspline_surface(
     u_basis: &[(usize, f64)],
     v_basis: &[(usize, f64)],
@@ -133,12 +140,13 @@ fn evaluate_bspline_surface(
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
     let mut weight_sum = 0.0;
+    let cutoff = cutoff(weights.is_some());
     for &(i, n_i) in u_basis {
         let Some(row) = control_points.get(i) else { continue };
         for &(j, n_j) in v_basis {
             let Some(cp) = row.get(j) else { continue };
             let basis = n_i * n_j;
-            if basis.abs() > tol::BASIS_EPS {
+            if basis.abs() > cutoff {
                 let w = weights
                     .and_then(|ws| ws.get(i))
                     .and_then(|row_w| row_w.get(j))
@@ -152,7 +160,7 @@ fn evaluate_bspline_surface(
             }
         }
     }
-    if weights.is_some() && weight_sum.abs() > tol::BASIS_EPS {
+    if weights.is_some() && weight_sum > 0.0 {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
@@ -288,12 +296,13 @@ pub(super) fn evaluate_bspline_curve(
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
     let mut weight_sum = 0.0;
+    let cutoff = cutoff(weights.is_some());
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
     for (i, cp) in control_points.iter().enumerate() {
         let basis = table.get(i).copied().unwrap_or(0.0);
-        if basis.abs() > tol::BASIS_EPS {
+        if basis.abs() > cutoff {
             let weighted = basis * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
             result.x += weighted * cp.x;
             result.y += weighted * cp.y;

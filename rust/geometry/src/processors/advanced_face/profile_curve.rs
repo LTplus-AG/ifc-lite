@@ -44,10 +44,22 @@ pub(crate) fn sample_bspline_profile_curve(
     // step lets a chord of a wide flat arc off by centimetres.
     let fit = ChordFit { tolerance: quality.chord_tolerance(decoder.length_unit_scale()), turn_ratio: 0.0 };
     let mut params = Vec::new();
-    let points = sample_whole(&parsed, quality, &fit, &mut params);
+    let mut points = sample_whole(&parsed, quality, &fit, &mut params);
+    // A closed curve that no sample leaves is one point, but its whole domain
+    // still lies between that point and itself.
+    if points.len() == 1 {
+        let (first, last) = parsed.domain();
+        params = vec![first, last];
+        points.push(points[0]);
+    }
     let mut path = Path { id: curve.id, tolerance: fit.tolerance, spend: &spend, points: Vec::new() };
     path.follow(&parsed, &params, &points)?;
-    if path.points.len() < 2 { Err(refused(curve.id)) } else { Ok(path.points) }
+    // One point, or a line of no length, is no segment.
+    let empty = match &path.points[..] {
+        [start, end] => (end - start).norm_squared() < tol::SAMPLE_COINCIDENT_SQ,
+        points => points.len() < 2,
+    };
+    if empty { Err(refused(curve.id)) } else { Ok(path.points) }
 }
 
 fn refused(id: u32) -> Error {

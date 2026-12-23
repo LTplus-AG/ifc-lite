@@ -10,6 +10,7 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
+import type { EntityNeighbours } from './entity-order.js';
 import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -18,6 +19,7 @@ import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMu
 import { quantityKey } from './types.js';
 /** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
+  neighbours?: EntityNeighbours; // in creation order when it was deleted; not in saved snapshots
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
   quantityEntries: Array<[key: string, mutation: QuantityMutation]>;
   attributeEntries: Array<[key: string, mutation: AttributeMutation]>;
@@ -30,6 +32,8 @@ export interface ForgottenEntityOverlay {
   deletedQsetKeys: string[];
   /** This entity's own records, removed from the append-only `mutationHistory`. */
   historyEntries: Mutation[];
+  /** The surviving row each of them stood before, null at the end; not in saved snapshots. */
+  historyAnchors?: Array<string | null>;
 }
 /** Internal mutable overlay state; source tables and extractors are never copied. */
 export class MutableOverlayState {
@@ -58,10 +62,8 @@ export class MutableOverlayState {
    * Ids `createEntity` allocated and `deleteEntity` then forgot (removed from
    * `newEntities`, per that method's "existing entities are tombstoned; new
    * entities are simply forgotten" contract). Tracked separately so
-   * `getEffectiveChanges()` / `collectEffectiveChanges` can tell "overlay-created
-   * then forgotten" apart from "an ordinary source-buffer entity" — both are
-   * otherwise indistinguishable, being simply absent from `newEntities`.
-   * `restoreNewEntity` (the undo-of-delete counterpart) clears the id back out.
+   * `getEffectiveChanges()` can tell these apart from ordinary source entities,
+   * which are absent from `newEntities` too. `restoreNewEntity` clears the id.
    */
   protected forgottenCreatedEntities: Set<number> = new Set();
   /** Rows purged when a creation is forgotten; undo-of-delete restores them

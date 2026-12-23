@@ -705,7 +705,7 @@ and `placement/GeoreferenceTab.tsx` (delta readouts, the map-absolute guard
 warning, the nudge/height/rotate control clusters, and the apply/reset
 actions), which replaced the floating `CesiumPlacementEditor` in #5505,
 `CustomBasemapEditor.tsx` and `CustomTilesetEditor.tsx` (the custom XYZ-tile
-and 3D-Tiles input surfaces under the Sun & Sky panel's Base map selector,
+and 3D-Tiles input surfaces under the Site panel's Base map selector,
 including their third-party-privacy disclosures), `CesiumOverlay.tsx` (the
 globe's own loading/error/basemap-warning banners), and `AxisHelper.tsx`
 (the 3D axis-triad labels). `Eastings`, `Northings`, and `OrthogonalHeight`

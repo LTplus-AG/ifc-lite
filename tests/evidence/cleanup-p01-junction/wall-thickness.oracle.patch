@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/space_dcel/arrangement/junctions.rs b/rust/geometry/src/space_dcel/arrangement/junctions.rs
+--- a/rust/geometry/src/space_dcel/arrangement/junctions.rs
++++ b/rust/geometry/src/space_dcel/arrangement/junctions.rs
+@@ -38,5 +38,5 @@
+                 // The new pieces inherit the host wall’s source and thickness.
+                 segments[i].b = id;
+-                segments.push(Seg { a: id, half_thickness: 0., ..host });
++                segments.push(Seg { a: id, ..host });
+                 changed = true;
+                 // Split at most one host per endpoint in each sweep.

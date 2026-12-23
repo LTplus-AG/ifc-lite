@@ -33,7 +33,7 @@
 //! Fixture: `tests/models/issues/953_trimmed_curve_cartesian_arc.ifc`.
 
 use ifc_lite_core::{EntityDecoder, IfcSchema, IfcType};
-use ifc_lite_geometry::{GeometryRouter, ProfileProcessor, TessellationQuality};
+use ifc_lite_geometry::{GeometryRouter, Point3, ProfileProcessor, TessellationQuality};
 
 const FIXTURE: &str = "issues/953_trimmed_curve_cartesian_arc.ifc";
 
@@ -160,4 +160,32 @@ fn cartesian_trimmed_wall_mesh_spans_radius() {
         spans[1],
         RADIUS,
     );
+}
+
+#[test]
+fn ellipse_trim_keeps_authored_bounds_and_clockwise_sweep_13373() {
+    // Trim points select a clockwise quarter turn in the XZ plane. The
+    // competing parameters deliberately select a different pair of endpoints.
+    let data = "#1=IFCCARTESIANPOINT((3.,5.,7.));
+                #2=IFCDIRECTION((0.,-1.,0.));
+                #3=IFCDIRECTION((1.,0.,0.));
+                #4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+                #5=IFCELLIPSE(#4,4.,2.);
+                #6=IFCCARTESIANPOINT((3.,5.,9.));
+                #7=IFCCARTESIANPOINT((7.,5.,7.));
+                #8=IFCTRIMMEDCURVE(#5,(#6,IFCPARAMETERVALUE(0.)),(#7,IFCPARAMETERVALUE(1.)),.F.,.CARTESIAN.);";
+    let mut decoder = EntityDecoder::new(data);
+    let curve = decoder.decode_by_id(8).unwrap();
+    let points = ProfileProcessor::new(IfcSchema::new())
+        .get_curve_points(&curve, &mut decoder, TessellationQuality::Medium)
+        .unwrap();
+    assert!(points.len() > 2);
+    assert!((points[0] - Point3::new(3., 5., 9.)).norm() < 1e-9);
+    assert!((*points.last().unwrap() - Point3::new(7., 5., 7.)).norm() < 1e-9);
+    for point in points {
+        let x = (point.x - 3.) / 4.;
+        let z = (point.z - 7.) / 2.;
+        assert!(x >= -1e-9 && z >= -1e-9 && (point.y - 5.).abs() < 1e-9);
+        assert!((x * x + z * z - 1.).abs() < 1e-9);
+    }
 }

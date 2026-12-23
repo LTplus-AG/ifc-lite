@@ -150,7 +150,7 @@ The customisation system itself does not make network calls. The default local-f
 
    These requests go out only when you choose **Load site context** or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
 
-   **Load site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under the checkbox before you load:
+   **Site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
 
    - every site: OpenFreeMap (`tiles.openfreemap.org`), which serves OpenStreetMap data, for whatever the services below leave out
    - Netherlands: Kadaster BAG and BGT via PDOK (`api.pdok.nl`)

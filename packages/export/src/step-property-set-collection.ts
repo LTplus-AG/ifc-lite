@@ -18,7 +18,7 @@ import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySet
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js';
+import { overlayPropertyBase } from './step-overlay-property-base.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
@@ -30,8 +30,8 @@ export interface PropertyMutationGroups {
   readonly entityPropMutations: Map<number, Set<string>>;
   readonly entityQuantMutations: Map<number, Set<string>>;
   readonly relDefinesByEntity: Map<number, Array<{ relId: number; psetId: number }>>;
-  /** Every effective IfcRelDefinesByProperties → its RelatedObjects. */
-  readonly relatedByRel: ReadonlyMap<number, readonly number[]>;
+  /** Every effective IfcRelDefinesByProperties → its related objects and sets. */
+  readonly relations: ReadonlyMap<number, DefinedRelation>;
 }
 
 /**
@@ -67,7 +67,7 @@ export function collectPropertyAndQuantitySetMutations(
   groups: PropertyMutationGroups,
   ctx: PropertySetContext,
 ): void {
-  const { entityPropMutations, entityQuantMutations, relatedByRel } = groups;
+  const { entityPropMutations, entityQuantMutations, relations } = groups;
   const mutationView = ctx.mutationView as MutablePropertyView;
   // A shared set reached by an edit is only withheld once nothing else is
   // left on it; see `step-pset-copy-on-write.ts` (#5794).
@@ -388,7 +388,7 @@ export function collectPropertyAndQuantitySetMutations(
 
   // Both loops have named every shared relation they reached; only now is it
   // known which of them still relate somebody else.
-  detachments.settle(pass, ctx, { relatedByRel, relDefinesByEntity: groups.relDefinesByEntity });
+  detachments.settle(pass, ctx, { relations, relDefinesByEntity: groups.relDefinesByEntity });
   if (groups.detachedSets.length) retainDetachedReferences(pass, ctx);
   retainReusedSourceMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.

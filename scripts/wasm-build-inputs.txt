@@ -2,8 +2,9 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Every tracked path whose content can change what scripts/build-wasm.sh and
-# scripts/test-diff-decode-leaks.sh --build-only write. One path per line;
+# Every tracked path whose content can change what scripts/build-wasm.sh,
+# scripts/test-diff-decode-leaks.sh --build-only and
+# packages/tiles3d/scripts/build-metadata-wasm.mjs write. One path per line;
 # `#` starts a comment. A `cache-only:` path cannot change the published npm
 # bundle (release.yml builds with BUILD_CORE=1 only), so it keys the CI cache
 # but not the prebuilt-eligibility probes. The single definition, read by:
@@ -47,6 +48,10 @@ scripts/lib/wasm-export-parity.mjs
 scripts/lib/is-main-entry.mjs
 # Builds the decode-leak probe bundle (pkg-diff-decode-test).
 cache-only:scripts/test-diff-decode-leaks.sh
+# Builds the tiles3d context runtime from rust/context, and stamps the licence
+# header on its bindings. The committed bindings are keyed as tracked outputs.
+cache-only:packages/tiles3d/scripts/build-metadata-wasm.mjs
+cache-only:scripts/lib/license-header.mjs
 # The cached build's commands, run by both workflows (the build step itself
 # may carry nothing else; scripts/lib/ci-wasm-build-step.mjs checks).
 cache-only:scripts/ci-wasm-build.sh

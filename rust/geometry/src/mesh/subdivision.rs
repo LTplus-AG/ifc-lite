@@ -23,8 +23,13 @@ impl Mesh {
     /// group afterwards, so the extra interior vertices do not survive into the
     /// final mesh except where a hole boundary pins them.
     pub fn subdivided(&self, levels: usize) -> Mesh {
-        let mut cur = self.clone();
-        for _ in 0..levels {
+        if levels == 0 {
+            return self.clone();
+        }
+        // The first level reads `self` directly: a whole-mesh clone just to
+        // subdivide it once would copy every buffer for nothing.
+        let mut cur = self.subdivide_once();
+        for _ in 1..levels {
             cur = cur.subdivide_once();
         }
         cur

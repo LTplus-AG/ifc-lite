@@ -83,8 +83,8 @@ async fn a_corrupt_sidecar_reads_as_absent() {
 }
 
 /// #14048: `POST /parse/parquet` writes geometry but no checkpoints, so ones
-/// recorded before the geometry fixes would sit beside new meshes. The old key
-/// is written out: it must not follow the constant.
+/// recorded before the geometry fixes would sit beside new meshes. The old keys
+/// are written out: they must not follow the constant.
 #[tokio::test]
 async fn issue_14048_checkpoints_from_before_the_geometry_fixes_are_not_read() {
     let dir = std::env::temp_dir().join(format!(
@@ -95,7 +95,9 @@ async fn issue_14048_checkpoints_from_before_the_geometry_fixes_are_not_read() {
     let cache = DiskCache::new(dir.to_str().unwrap()).await;
     let old = serde_json::to_vec(&StreamProgress { total_jobs: 7, after_batch: vec![7] }).unwrap();
 
-    cache.set_bytes("key-parquet-progress-v1", &old).await.unwrap();
+    for retired in ["-parquet-progress-v1", "-parquet-progress-v2"] {
+        cache.set_bytes(&format!("key{retired}"), &old).await.unwrap();
+    }
     assert!(load_stream_progress(&cache, "key").await.unwrap().is_none());
 
     // Control: the same bytes under the current key are read.

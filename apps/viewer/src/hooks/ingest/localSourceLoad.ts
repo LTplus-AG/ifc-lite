@@ -186,7 +186,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = b.format === 'landxml';
   const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
   b.oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
-    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined, allowStreaming: true,
+    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, allowStreaming: true,
   }), metadataAbort.signal);
   const streamingFileOoc = b.oocSession.active;
   let fileReadStart = performance.now();

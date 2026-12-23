@@ -1,5 +1,14 @@
 # @ifc-lite/ids-authoring
 
+## 0.4.4
+
+### Patch Changes
+
+- [#14510](https://github.com/LTplus-AG/ifc-lite/pull/14510) [`7af8481`](https://github.com/LTplus-AG/ifc-lite/commit/7af84815a51de48faca6f50169a8f290273e064c) Thanks [@louistrue](https://github.com/louistrue)! - Remove double type casts, most of them in favour of the checks that already run. No behaviour change.
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20)]:
+  - @ifc-lite/data@7.4.1
+  - @ifc-lite/ids@5.0.2
+
 ## 0.4.3
 
 ### Patch Changes

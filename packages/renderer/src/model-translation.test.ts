@@ -594,7 +594,7 @@ describe('ModelTranslations yaw (#4890)', () => {
     // formula flat local-to-world matrices use for their own translation
     // column (`rotatedLocalToWorld`, rotation-geometry.ts:58-71: "the
     // translation column is rotated as a point about the pivot").
-    // `translateInstancedEntity` (scene.ts ~1600) adds its delta straight into
+    // `translateInstancedEntity` (scene-entity-layer.ts) adds its delta straight into
     // bytes 48..59 in the RENDERER WORLD FRAME — but the world frame a
     // displacement is EXPRESSED in when it happens says nothing about which
     // frame it must stay FIXED in afterwards: an author nudging a door "5

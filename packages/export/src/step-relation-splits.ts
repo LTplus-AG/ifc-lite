@@ -17,7 +17,7 @@
  * (`IfcPropertySetDefinition.DefinesOccurrence` is `SET [0:?]`). The new
  * relation has a high record number, so the order of the sets holds only as long
  * as the relations keep their order in the file: a later save
- * (`propertyRelationsInFileOrder`) and the subset export see to that (#14588).
+ * (`writtenSourceRecords`) and the subset export see to that (#14588, #14624).
  *
  * Every relation this export writes or rewrites spells several sets as the
  * typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14588): one the session

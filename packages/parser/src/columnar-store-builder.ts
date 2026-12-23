@@ -35,7 +35,7 @@ import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
 import { parseSourceHeader } from './source-header.js';
 import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
-import { shareReportedRecords } from './record-width.js';
+import { keepReportsIn } from './record-width.js';
 import { contiguousSourceBytes, isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
 
@@ -70,6 +70,8 @@ export async function buildColumnarStore(
     const byteReader: Uint8Array | IfcSourceBytes = isSourceBytes(buffer)
         ? (buffer.isResident ? buffer.materialize() : buffer)
         : new Uint8Array(buffer);
+    const reported = new Set<number>();
+    keepReportsIn(byteReader, reported);
     const headerBytes = byteReader instanceof Uint8Array
         ? byteReader
         : byteReader.slice(0, Math.min(byteReader.byteLength, 256 * 1024));
@@ -197,7 +199,7 @@ export async function buildColumnarStore(
     const source = isSourceBytes(buffer)
         ? buffer
         : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
-    shareReportedRecords(byteReader, source);
+    keepReportsIn(source, reported);
     const earlyStore: IfcDataStore = {
         fileSize: buffer.byteLength,
         schemaVersion,
@@ -312,6 +314,8 @@ export async function buildColumnarStore(
         ...entityAccessors(() => finalStore),
     };
     await indexExceptionalSubjects(finalStore, selectionRelationshipIndex, selectionRelationshipIndex.missing.slice(indexedMissingCount), yieldIfNeeded);
+    // A caller that keeps the result would keep it without the reports (#14546).
+    if (reported.size > 0) emitDiagnostic(`refused: ${reported.size} record${reported.size === 1 ? ' is' : 's are'} too wide to build`);
     return finalStore;
 }
 

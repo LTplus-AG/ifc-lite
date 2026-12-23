@@ -7,7 +7,8 @@ import { IfcTypeEnumToString, SPATIAL_STRUCTURE_TYPE_ENUMS } from '@ifc-lite/dat
 import { refuseTooWideAtLoad } from './columnar-source-read.js';
 import { EntityExtractor, IfcParser } from './index.js';
 import { fromTransport, toTransport } from './data-store-transport.js';
-import { contiguousSourceBytes } from './source-bytes.js';
+import { compressSourceInPlace, contiguousSourceBytes } from './source-bytes.js';
+import { compressSource } from './source-compress.js';
 
 const pad = (count: number) => ',$'.repeat(count);
 
@@ -116,6 +117,38 @@ ENDSEC;\nEND-ISO-10303-21;\n`);
       expect(opened.getEntity(10)?.expressId).toBe(10);
     }
     expect(refusals()).toEqual(WIDE);
+  });
+
+  // A second load of the same source is a load like the first: only lookups on
+  // a loaded store stay quiet.
+  it.each([
+    ['one after the other', 'resident'], ['at the same time', 'resident'],
+    ['one after the other', 'compressed'], ['at the same time', 'compressed'],
+  ])('is reported by each load of one source, %s (%s)', async (order, storage) => {
+    const refusals = spyOnRefusals();
+    const bytes = new TextEncoder().encode(step(260));
+    const source = contiguousSourceBytes(bytes);
+    if (storage === 'compressed') compressSourceInPlace(source, compressSource(bytes, 256));
+    const open = () => new IfcParser().parseColumnar(source, { disableWorkerScan: true });
+    const stores = order === 'at the same time' ? await Promise.all([open(), open()]) : [await open(), await open()];
+    const each = [...WIDE, ...WIDE].sort((a, b) => a - b);
+    expect(refusals().sort((a, b) => a - b)).toEqual(each);
+    for (const store of stores) for (const id of WIDE) expect(store.getEntity(id), `#${id}`).toBeNull();
+    expect(refusals()).toHaveLength(each.length);
+  });
+
+  // The viewer does not cache such a load: a cached copy lacks the record and
+  // would not say so.
+  it('is told to the caller, which may not keep the result', async () => {
+    spyOnRefusals();
+    const told = async (extra: number) => {
+      const messages: string[] = [];
+      await new IfcParser().parseColumnar(new TextEncoder().encode(step(extra)).buffer as ArrayBuffer,
+        { disableWorkerScan: true, onDiagnostic: (message) => messages.push(message) });
+      return messages.filter((message) => message.startsWith('refused: '));
+    };
+    expect(await told(0)).toEqual([]);
+    expect(await told(260)).toEqual([`refused: ${WIDE.length} records are too wide to build`]);
   });
 
   // A cache rebuilds this list from the relationship and the id index, which

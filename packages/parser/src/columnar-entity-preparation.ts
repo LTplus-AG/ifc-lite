@@ -19,6 +19,7 @@ import {
   COMPLEX_PROPERTY_TYPES,
   REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
+import { reportedRecords } from './record-width.js';
 import { buildDropCensus, type DropCensus, type DropCategory } from './drop-census.js';
 
 export type ColumnarEntityInput = EntityRef[] | ScannedEntityColumns;
@@ -215,6 +216,8 @@ export async function prepareColumnarEntities(
     censusRefusedByType.set(typeUpper, (censusRefusedByType.get(typeUpper) ?? 0) + 1);
   };
 
+  // This load's own, also if another load of the same source starts meanwhile.
+  const reported = reportedRecords(source);
   const refAt = (i: number): EntityRef => refs ? refs[i] : {
     expressId: columns!.expressIds[i], type: columns!.typeStrings[columns!.typeIndices[i]],
     byteOffset: columns!.byteOffsets[i], byteLength: columns!.byteLengths[i], lineNumber: 0,
@@ -282,7 +285,7 @@ export async function prepareColumnarEntities(
     }
     if (atom) {
       // Only reported: a property is no row, and it stays in the id index.
-      if (long && source !== undefined && refuseTooWideAtLoad(source, refAt(i))) countRefused(censusTypeKey);
+      if (long && source !== undefined && refuseTooWideAtLoad(source, refAt(i), reported)) countRefused(censusTypeKey);
       propertyAtomCount++;
       if (deferPropertyAtomIndex) {
   if (refs) propertyAtomRefs.push(refs[i]);
@@ -296,11 +299,11 @@ export async function prepareColumnarEntities(
     // long geometry list is normal here, and the geometry pass counts what it
     // refuses.
     if (cat === CAT_SKIP) {
-      if (long && source !== undefined && COMPLEX_PROPERTY_TYPES.has(censusTypeKey)) refuseTooWideAtLoad(source, refAt(i));
+      if (long && source !== undefined && COMPLEX_PROPERTY_TYPES.has(censusTypeKey)) refuseTooWideAtLoad(source, refAt(i), reported);
       continue;
     }
     const ref = refAt(i);
-    const refused = source !== undefined && refuseTooWideAtLoad(source, ref);
+    const refused = source !== undefined && refuseTooWideAtLoad(source, ref, reported);
     if (cat === CAT_PROPERTY_ENTITY) {
       // Refused or not: a cache rebuilds these links from the relationship and
       // the id index, and a fresh load must give the same ones.

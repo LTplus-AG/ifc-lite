@@ -24,10 +24,11 @@ export function reportedRecords(source: object | undefined): Set<number> {
   return reported;
 }
 
-/** Let `to`, another object over the same bytes, know what is reported for
- * `from`, now and later: a load reads other objects than the store it returns. */
-export function shareReportedRecords(from: object, to: object): void {
-  reportedIn.set(to, reportedRecords(from));
+/** Keep the reports on `source` in `reported` from now on. A load starts a set
+ * of its own, as an earlier load of the same source has reported for itself,
+ * and gives it to the source of its store, which may be another object. */
+export function keepReportsIn(source: object, reported: Set<number>): void {
+  reportedIn.set(source, reported);
 }
 
 /** Whether a record holds too many values to build, reported the first time.

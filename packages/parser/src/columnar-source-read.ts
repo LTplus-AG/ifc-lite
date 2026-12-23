@@ -84,7 +84,7 @@ const MAX_VALUES = 2 ** 24;
  * bytes is decoded, so a file without one pays a length test per record and one
  * walk over the few long ones.
  */
-export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: EntityRef): boolean {
+export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: EntityRef, reported = reportedRecords(source)): boolean {
   if (ref.byteLength <= MAX_SEPARATORS) return false;
   const { byteOffset, byteLength } = ref;
   const record = source instanceof Uint8Array
@@ -95,7 +95,7 @@ export function refuseTooWideAtLoad(source: Uint8Array | IfcSourceBytes, ref: En
   if (byteLength <= MAX_VALUES
     && skipCommas(record, open + 1, byteLength, MAX_SEPARATORS + 1) >= byteLength) return false;
   // Decoded from the list on, so the byte index needs no translation.
-  return reportTooWide(reportedRecords(source), ref, safeUtf8Decode(record, open + 1), 0);
+  return reportTooWide(reported, ref, safeUtf8Decode(record, open + 1), 0);
 }
 
 export interface BlockedRootMetadataResult {

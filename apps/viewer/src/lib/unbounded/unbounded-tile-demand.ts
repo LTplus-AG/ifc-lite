@@ -173,12 +173,12 @@ export class TileDemand {
   private buildTargets(): UnboundedTileMeta[] {
     const framed = this.framedParts();
     if (!this.probeTile && !framed.length) return this.cameraTargets;
-    const probe = this.probeTile ? this.partsOf(this.probeTile) : [], own = !this.probeTile || this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
+    const parts = this.probeTile ? this.partsOf(this.probeTile) : [], own = !this.probeTile || this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
     // The part with the product first, then the others in their order.
-    probe.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
-    probe.length = Math.min(probe.length, MAX_PARTS);
-    const first = new Map([...probe, ...framed].map(part => [part.tileId, part]));
-    return [...first.values(), ...this.cameraTargets.filter(tile => !first.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
+    parts.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
+    const first = new Map([...parts.slice(0, MAX_PARTS), ...framed].map(part => [part.tileId, part])), ofProbe = new Set(parts.map(part => part.tileId));
+    const rest = this.cameraTargets.filter(tile => !first.has(tile.tileId));
+    return [...first.values(), ...rest.filter(tile => !ofProbe.has(tile.tileId)), ...rest.filter(tile => ofProbe.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
   private markPermanentFailure(id: number): void {

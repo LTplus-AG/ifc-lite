@@ -15,6 +15,7 @@ import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geomet
 import { storedFlatRenderBox } from '@/lib/geometry-backing/stored-flat-evidence';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { viewerToIfcAxes } from '@/lib/geo/coordinate-frame';
+import { placementFor } from '@/lib/model-placement/state';
 import { getEffectiveGeoreference, getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import type { ZoneSet } from '@/lib/zones';
@@ -73,6 +74,8 @@ export function useEntitySpatialAndCoords({
   const georefMutations = useViewerStore((s) => s.georefMutations);
   const renderFrame = useRenderFrameOffsets();
   const releasedRevision = useReleasedGeometryRevision();
+  // The stored box of a reopened model is withheld while the model is turned (#14770). The angle, not the whole placement: a drag must not read every mesh again.
+  const heading = useViewerStore((s) => (model ? placementFor(s.modelPlacement, model.id).rotation.angle : 0));
 
   const spatialInfo = useMemo(() => {
     const originalExpressId = selectedEntity?.expressId;
@@ -177,9 +180,9 @@ export function useEntitySpatialAndCoords({
       worldZup: { center: worldCenterZup },
       hasLargeCoordinates: (coordInfo?.hasLargeCoordinates ?? false) || !!renderFrame.wasmRtcOffsetIfc,
     };
-    // Recompute when released-geometry backed bounds become available.
+    // Recompute when released-geometry backed bounds become available, and when the model is turned.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedEntity, model, geometryResult, models, renderFrame, releasedRevision]);
+  }, [selectedEntity, model, geometryResult, models, renderFrame, releasedRevision, heading]);
 
   const georef = useMemo(() => {
     const dataStore = model?.ifcDataStore ?? ifcDataStore;

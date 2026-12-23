@@ -44,8 +44,6 @@ export function createSnapshotCapture(signal?: AbortSignal): { capture: Snapshot
   const renderer = getGlobalRenderer();
   if (!renderer) return null;
   const scene = renderer.getScene();
-  const meshes = allMeshes();
-  const storedBounds = createPlacedEntityBoundsLookup(null); // elements of a model reopened from its stored copy (#14770)
 
   const restore = (): void => { renderer.requestRender(); };
 
@@ -54,7 +52,9 @@ export function createSnapshotCapture(signal?: AbortSignal): { capture: Snapshot
     // Its walls and its repeated parts are not where they belong together: no picture rather than one of the wrong place (#14770).
     const state = useViewerStore.getState();
     if (ids.some((id) => storedShapeOutOfPlace(state, resolveEntityRef(id).modelId, id))) return undefined;
-    const bounds = unionEntityBounds(meshes, [...ids], (id) => combineEntityBounds(storedBounds(id), scene.getInstancedEntityBounds(id)));
+    // Read for each picture: a model can be moved between two. Also finds the elements a reopened model keeps in its stored copy.
+    const placedBounds = createPlacedEntityBoundsLookup(allMeshes());
+    const bounds = unionEntityBounds(null, [...ids], (id) => combineEntityBounds(placedBounds(id), scene.getInstancedEntityBounds(id)));
     const dataUrl = await captureEntityViewportFrame(renderer, {
       ids: new Set(ids), mode: 'ghost', bounds: bounds ?? undefined, clearColor: SNAPSHOT_CLEAR_COLOR, signal,
     });

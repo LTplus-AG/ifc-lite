@@ -122,6 +122,16 @@ it('#14770 a view PDF is saved when only a model it does not show was turned mea
   assert.equal(saved, 1, getToasts()[0].message);
 });
 
+it('#14770 a view PDF is not saved when its model is turned while the PDF exporter still loads', async () => {
+  await firstOpening();
+  await reopen();
+  await dialog();
+  await act(async () => { exportButton()!.click(); place(0, Math.PI / 2); }); // the exporter's module is imported on the click
+  await until('a message', () => getToasts().length > 0);
+  assert.match(getToasts()[0].message, /The model changed while/);
+  assert.equal(saved, 0);
+});
+
 it('#14770 a view PDF is not saved when its model was turned and turned back meanwhile', async () => {
   await firstOpening();
   await dialog();

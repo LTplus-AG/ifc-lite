@@ -111,6 +111,21 @@ it('#14770 an element with a stored and an instanced shape is not framed by half
   stop();
 });
 
+for (const [opened, open] of [['reopened', reopen], ['newly opened', async () => {}]] as const) {
+  it(`#14770 each picture of a report is aimed at where a ${opened} model is when it is taken`, async () => {
+    await firstOpening();
+    await open();
+    const { framed, stop } = photographed(), snapshots = createSnapshotCapture();
+    assert.ok(snapshots);
+    assert.ok(await snapshots.capture([1]));
+    place(50);
+    assert.ok(await snapshots.capture([1]));
+    assert.ok(await snapshots.capture([5]), 'an ordinary and an instanced shape');
+    assert.deepEqual(framed, [[0, 1], [50, 51], [49.5, 71]]);
+    stop();
+  });
+}
+
 it('#14770 an IDS export to BCF says that it could not aim at an element whose stored shape is out of place', async () => {
   await firstOpening();
   await reopen();

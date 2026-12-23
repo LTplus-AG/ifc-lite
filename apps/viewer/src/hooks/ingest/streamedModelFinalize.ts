@@ -108,8 +108,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     const boundedPrimary = target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode;
     const cacheableGeometry = !hasTexturedMeshes && allGpuParametricBlobs.length === 0 && !boundedPrimary
       && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
-    // Far from another model's offset the instanced positions are too coarse to serve the model alone (#14592).
-    const cacheable = cachePlan.shouldCache && cacheableGeometry && !(ctx.sharedRtcOffset && beyondInstanceReach(allInstancedShards));
+    const cacheable = cachePlan.shouldCache && cacheableGeometry;
     const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
       meshes, coordinateInfo: cacheCoordinateInfo,
       // A compact mesh is stored as its records (cache v29): counted from its row, never decoded.
@@ -126,6 +125,9 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     // A load with a part that cannot be read is not stored: the next open would miss it again. Asked of the bytes the
     // write would store, not of the drain: a model removed or reset first may never have had its parts decoded.
     const partsReadable = () => instancedShardsReadable(allInstancedShards);
+    // Far from another model's offset the instanced positions are too coarse to serve the model alone (#14592).
+    // It decodes every part, so only after `partsReadable`: it throws on one that cannot be read.
+    const withinReach = () => !ctx.sharedRtcOffset || !beyondInstanceReach(allInstancedShards);
     if (target.kind === 'federated') {
       // Build the model's geometryResult from the accumulated meshes —
       // federated never streamed into the active slot — and hand it to
@@ -157,7 +159,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() && withinReach() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }

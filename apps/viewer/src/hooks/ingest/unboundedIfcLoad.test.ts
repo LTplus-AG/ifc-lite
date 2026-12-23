@@ -1202,9 +1202,16 @@ it('retains warm preview across initial reconciliation and aborts before onReady
   });
 });
 
-/** Answer the storage and scan workers for one cold scan or one saved index. A cold scan's result waits for `release` and fails when it rejects. */
-function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, release = Promise.resolve(), fails = () => undefined }: {
-  open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number; release?: Promise<void>;
+/**
+ * Answer the storage and scan workers for one cold scan or one saved index. A cold scan starts after `scout`;
+ * its result waits for `release` and fails when it rejects. No saved index matches its file, so each is rebuilt.
+ */
+function serveStreamingIndex({
+  open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, scout = Promise.resolve(), release = Promise.resolve(),
+  fails = () => undefined,
+}: {
+  open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number;
+  scout?: Promise<void>; release?: Promise<void>;
   /** The browser's error for a request to the storage worker. */
   fails?: (kind: string) => { name: string; error: string } | undefined;
 } & Awaited<ReturnType<typeof makeWarmFixture>>) {
@@ -1226,12 +1233,12 @@ function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spa
       else if (msg.kind === 'probeSyncAccessHandle') reply({ id: msg.id, ok: true, supported: true });
       else if (msg.kind === 'checkWarm') reply({ id: msg.id, ok: true, ...warm });
       else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: null });
-      else if (msg.kind === 'scout') reply({ kind: 'scoutDone', scout: {
+      else if (msg.kind === 'scout') void scout.then(() => reply({ kind: 'scoutDone', scout: {
         schema: 'IFC4', lengthScale, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
         preamble: new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
         blocks, firstProductIds: none, repMapIds: none, voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
         matKeys: none, matVals: none, typeKeys: none, typeVals: none, window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
-      } });
+      } }));
       else if (msg.kind === 'scanFull') void release.then(() => {
         reply({ kind: 'scanBatch', bytesScanned: file.size, totalEntities, batch: {
           props: pairs, types: pairs, voids: pairs, styles: pairs, materials: pairs, tileProducts: pairs,
@@ -1515,53 +1522,87 @@ for (const [answer, persist] of [['refuses', async () => false], ['has not answe
   });
 }
 
-for (const [open, second, expected] of [
-  ['cold', '.MILLI.', ['m', 'mm']], ['warm', '.MILLI.', ['m', 'mm']], ['warm', '$', undefined],
-] as const) {
-  it(`${expected ? 'warns' : 'stays quiet'} when a ${open} streaming open holds a metre project and a second one in ${second === '$' ? 'metres' : 'millimetres'} (#14566)`, async () => {
-    withWebGPU();
-    await withFakeGpuGlobals(async (device) => {
-      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
-      const text = ["ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;",
-        ...[['1', '$'], ['2', second]].flatMap(([p, prefix]) => [
-          `#${p}=IFCPROJECT('p${p}',$,'P',$,$,$,$,(),#${p}0);`, `#${p}0=IFCUNITASSIGNMENT((#${p}1));`,
-          `#${p}1=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`]), 'ENDSEC;END-ISO-10303-21;'].join('\n');
-      const fixture = await makeWarmFixture(`mixed-${open}-${expected ? 'mm' : 'm'}.ifc`, 21, text);
-      const nodes = [1, 2].map((expressId) => (
-        { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
-      serveStreamingIndex({ ...fixture, open, lengthScale: 1, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
-      const { renderer } = makeStubRenderer(device);
-      markGlobalRendererConfigured(renderer);
-      setGlobalRendererRef({ current: renderer });
+/** Two projects: metres, then `second` as the prefix of the metre. Both texts have one length. */
+const twoProjects = (second: '.MILLI.' | '$') => ["ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;",
+  ...[['1', '$'], ['2', second.padEnd(7)]].flatMap(([p, prefix]) => [
+    `#${p}=IFCPROJECT('p${p}',$,'P',$,$,$,$,(),#${p}0);`, `#${p}0=IFCUNITASSIGNMENT((#${p}1));`,
+    `#${p}1=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`]), 'ENDSEC;END-ISO-10303-21;'].join('\n');
+
+/** Stream a file of two projects as model `mixed`, from a cold scan or a saved index. */
+async function withTwoProjects(
+  open: 'cold' | 'warm', second: '.MILLI.' | '$', gates: { scout?: Promise<void>; release?: Promise<void> },
+  check: (streamed: { file: File; units: () => unknown; warnings: () => string[] }) => Promise<void>,
+) {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture(`mixed-${open}.ifc`, 21, twoProjects(second));
+    const nodes = [1, 2].map((expressId) => (
+      { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
+    serveStreamingIndex({ ...fixture, ...gates, open, lengthScale: 1, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+    const { renderer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    const reset = () => {
       useViewerStore.getState().clearAllModels();
       for (const { id } of getToasts()) dismiss(id);
-      const model = () => useViewerStore.getState().models.get('mixed');
-      const warnings = () => getToasts().filter(({ message }) => /different length units/.test(message));
-      try {
-        await loadUnboundedIfc({
-          file: fixture.file, modelId: 'mixed', signal: new AbortController().signal, isCurrent: () => true,
-          begin: () => {
-            useViewerStore.getState().upsertModel({
-              id: 'mixed', name: fixture.file.name, ifcDataStore: null, geometryResult: null,
-              visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: fixture.file.size,
-              idOffset: 0, maxExpressId: 0xffffffff, loadState: 'streaming-geometry', isUnboundedStreaming: true,
-            });
-          },
-          publish: () => {}, settle: () => {}, onError: (message) => { assert.fail(message); },
-        });
-        await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
-        if (expected) {
-          await waitFor(() => warnings().length > 0, 'the warning is shown');
-          assert.match(warnings()[0]!.message, /\(m, mm\).*first project’s unit \(m\)/);
-          assert.deepEqual(model()?.mixedProjectUnits, [{ kind: 'length', units: [...expected] }]);
-        } else {
-          await new Promise((done) => setTimeout(done, 100));
-          assert.deepEqual(warnings(), []);
-        }
-      } finally {
-        useViewerStore.getState().clearAllModels();
-        for (const { id } of getToasts()) dismiss(id);
-      }
-    });
+    };
+    reset();
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'mixed', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('mixed'),
+        publish: () => {}, settle: () => {}, onError: (message) => { assert.fail(message); },
+      });
+      await check({
+        file: fixture.file,
+        units: () => useViewerStore.getState().models.get('mixed')?.mixedProjectUnits,
+        warnings: () => getToasts().map(({ message }) => message).filter((message) => /different length units/.test(message)),
+      });
+    } finally {
+      reset();
+    }
   });
 }
+
+const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'] }];
+
+for (const open of ['cold', 'warm'] as const) {
+  it(`warns when a ${open} streaming open holds projects in metres and millimetres (#14566)`, () =>
+    withTwoProjects(open, '.MILLI.', {}, async ({ units, warnings }) => {
+      await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
+      assert.match(warnings()[0]!, /\(m, mm\).*first project’s unit \(m\)/);
+      assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    }));
+
+  it(`stays quiet when a ${open} streaming open holds two metre projects (#14566)`, () =>
+    withTwoProjects(open, '$', {}, async ({ units, warnings }) => {
+      // The comparison stores its result, empty or not.
+      await waitFor(() => Array.isArray(units()), 'the projects are compared');
+      assert.deepEqual(units(), []);
+      assert.deepEqual(warnings(), []);
+    }));
+}
+
+it('drops the warning when a stale saved index is rebuilt from a file whose projects now agree (#14566)', async () => {
+  let scout!: () => void, release!: () => void;
+  const gates = {
+    scout: new Promise<void>((resolve) => { scout = resolve; }), release: new Promise<void>((resolve) => { release = resolve; }),
+  };
+  await withTwoProjects('warm', '.MILLI.', gates, async ({ file, units, warnings }) => {
+    await waitFor(() => warnings().length > 0, 'the saved index warns');
+    assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    // The file on disk changes; the rebuild reads the new content.
+    const changed = new Blob([new Uint8Array(55), twoProjects('$')]);
+    assert.equal(changed.size, file.size);
+    Object.defineProperty(file, 'slice', { value: (start?: number, end?: number) => changed.slice(start, end) });
+    scout();
+    await waitFor(() => useViewerStore.getState().models.get('mixed')?.cacheState === 'none', 'the rebuild has started');
+    assert.equal(units(), undefined, 'the old result does not outlive its index');
+    assert.deepEqual(warnings(), []);
+    release();
+    await waitFor(() => Array.isArray(units()), 'the new projects are compared');
+    assert.deepEqual(units(), []);
+    assert.deepEqual(warnings(), []);
+  });
+});

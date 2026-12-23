@@ -5,6 +5,7 @@
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
+import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
@@ -91,12 +92,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   };
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
   let streamedStore: UnboundedDataStore | undefined;
+  const mixedUnitsNotice = `mixed-project-units:${modelId}:`;
   /** #14566: the index knows the projects, their units are read from the file. */
   const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[]) => {
     const mixedProjectUnits = await readMixedProjectUnits(store, projectIds);
-    if (!owns() || streamedStore !== store || mixedProjectUnits.length === 0) return;
+    if (!owns() || streamedStore !== store) return;
     useViewerStore.getState().updateModel(modelId, { mixedProjectUnits });
-    for (const message of mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)) toast.error(message);
+    mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)
+      .forEach((message, i) => toast.error(message, `${mixedUnitsNotice}${i}`));
   };
   const session = new UnboundedSessionCoordinator(
     file,
@@ -153,6 +156,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
         streamedStore = dataStore;
+        // A stale saved index is rebuilt from the changed file: what the old one said no longer holds.
+        for (const { id, key } of getToasts()) if (key?.startsWith(mixedUnitsNotice)) dismiss(id);
         state.setIfcDataStore(dataStore);
         state.setGeometryResult(geometryResult);
         state.updateCoordinateInfo(coordinateInfo);
@@ -160,7 +165,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           isUnboundedStreaming: true, geometryResult, ifcDataStore: dataStore,
           schemaVersion: getViewerSchemaVersion(dataStore), maxExpressId: 0xffffffff, idOffset: 0,
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
-          interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
+          interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none', mixedProjectUnits: undefined,
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         fittedPose = readPose();

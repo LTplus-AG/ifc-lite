@@ -8,7 +8,7 @@ import { changeOperations } from '@/lib/changes/change-operations.js';
 import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
 import { pendingGeorefFields } from '@/lib/geo/pending-georef-fields';
-import { isLegacySourceRef } from '@/sdk/adapters/model-compat';
+import { isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { inverseMutationTargets, revertedMutationIds } from '@/store/slices/mutation-inverse-registry';
 
 const sourceOf = (state: ViewerState, modelId: string) =>
@@ -62,12 +62,14 @@ export function activeChangesJsonMutations(
   // Georeference commands are model-level history records, not entries in a
   // MutablePropertyView. The drawer still presents them as exportable edits.
   const included = new Set(records.map(mutation => mutation.id)), state = store.getState();
-  const georefRecords = (state.undoStacks.get(modelId) ?? []).filter(mutation =>
+  // They are kept by model id, and a model opened on its own goes by several.
+  const ids = isLegacySourceRef(state, modelId) ? LEGACY_MUTATION_MODEL_IDS.filter(id => isLegacySourceRef(state, id)) : [modelId];
+  const georefRecords = ids.flatMap(id => state.undoStacks.get(id) ?? []).filter(mutation =>
     mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName?.startsWith('georef.')
     && visible.has(mutation.id) && !included.has(mutation.id));
   // Some edits clear the history. A georeference value whose edit is no longer there gets a record from the value (#14814).
   const latest = new Map(georefRecords.map(({ attributeName, newValue }) => [attributeName, newValue]));
-  const unrecorded = pendingGeorefFields(sourceOf(state, modelId), state.georefMutations.get(modelId))
+  const unrecorded = pendingGeorefFields(sourceOf(state, modelId), ids.map(id => state.georefMutations.get(id)).find(Boolean))
     .filter(({ entity, field, value }) => latest.get(`georef.${entity}.${field}`) !== value)
     .map(({ entity, field, value, fileValue }): Mutation => ({
       id: `mut_georef_${entity}_${field}`, type: 'UPDATE_ATTRIBUTE', timestamp: Date.now(), modelId, entityId: 0,

@@ -308,3 +308,30 @@ test('#14814 a position given to a file without one stays in the JSON delta with
   state().markCostRelationshipMutation('A');
   assert.deepEqual(georefValues(view), values);
 });
+
+/** A file that states one axis value: whether giving the other one turns the model. */
+const HALF_AXES = [
+  [{ xAxisAbscissa: -1 }, 'xAxisOrdinate', 0, true], [{ xAxisOrdinate: 1 }, 'xAxisAbscissa', 1, true], [{ xAxisAbscissa: 1 }, 'xAxisOrdinate', 0, false],
+] as const;
+for (const [axis, field, value, turned] of HALF_AXES) {
+  test(`#14814 ${field} ${value} for a file with only ${JSON.stringify(axis)} is ${turned ? '' : 'no '}change in the JSON delta`, () => {
+    const view = openGeoref({ ...GEOREF, mapConversion: { ...GEOREF.mapConversion, ...axis } });
+    state().setGeorefField('A', 'mapConversion', field, value, undefined);
+    state().markCostRelationshipMutation('A');
+    assert.deepEqual(georefValues(view), turned ? { [`georef.mapConversion.${field}`]: value } : {});
+  });
+}
+
+test('#14814 a georeference edit of a model opened on its own is found under each of its ids', () => {
+  openAlone();
+  const view = bound('__legacy__');
+  useViewerStore.setState({ mutationViews: new Map([['__legacy__', view]]) });
+  Object.assign(state().ifcDataStore!, { georeferencing: structuredClone(GEOREF) });
+  state().setGeorefField('__legacy__', 'mapConversion', 'eastings', 500, 2600000);
+  const values = () => ['default', '__legacy__', 'legacy'].map(id => activeChangesJsonMutations(id, view.getMutations(), useViewerStore)
+    .filter(({ attributeName }) => attributeName === EASTINGS).map(({ newValue }) => newValue));
+  const expected = Array(3).fill([500]);
+  assert.deepEqual(values(), expected);
+  state().markCostRelationshipMutation('__legacy__');
+  assert.deepEqual(values(), expected);
+});

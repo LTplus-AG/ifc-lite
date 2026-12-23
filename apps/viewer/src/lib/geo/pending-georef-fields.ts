@@ -4,6 +4,7 @@
 
 import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { getEffectiveGeoreference, type GeorefMutationDataLike } from './effective-georef.js';
+import { mapConversionRotation } from './map-conversion-rotation.js';
 
 /** The georeference fields an edit can change. The others are record ids or follow from the file. */
 export const MAP_CONVERSION_FIELDS = [
@@ -33,13 +34,15 @@ export function pendingGeorefFields(
 ): PendingGeorefField[] {
   if (!pending) return [];
   const file = getEffectiveGeoreference(dataStore);
+  const sameRotation = file?.mapConversion !== undefined
+    && mapConversionRotation({ ...file.mapConversion, ...pending.mapConversion }) === mapConversionRotation(file.mapConversion);
   const changed = (
     entity: PendingGeorefField['entity'], fields: readonly string[], values: object | undefined, fileValues: object | undefined,
   ): PendingGeorefField[] => {
     const now = { ...values } as Record<string, string | number | undefined>;
     const before = { ...fileValues } as Record<string, string | number | undefined>;
     return fields.flatMap(field => {
-      const value = now[field], fileValue = before[field] ?? (fileValues ? UNROTATED[field] : undefined);
+      const value = now[field], fileValue = before[field] ?? (sameRotation ? UNROTATED[field] : undefined);
       return value === undefined || value === fileValue ? [] : [{ entity, field, value, fileValue: before[field] }];
     });
   };

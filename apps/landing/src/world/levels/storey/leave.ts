@@ -11,8 +11,9 @@ import { CustomBlending, Mesh, NormalBlending, OneFactor, ShaderMaterial, ZeroFa
 import type { House } from '../building/house.js';
 import { EVERYWHERE } from '../building/materials.js';
 
-/** Panes come last: they lie in front of what they mirror over. */
-const [DEPTH, LIGHT, GLASS] = [3, 4, 5];
+/** The house comes after garden, lake and sky, and between them the view of outside.ts. Panes come last: they lie in front of what they mirror over. */
+export const BEHIND = 1.5;
+const [WHOLE, DEPTH, LIGHT, GLASS] = [2, 3, 4, 5];
 
 /** `section` is the height of the cut. Returns what to call in every frame with the share that is still there. */
 export function leaving({ group, motion }: House, section: number): (share: number) => void {
@@ -37,7 +38,7 @@ export function leaving({ group, motion }: House, section: number): (share: numb
     };
     // While they blend, alpha keeps the share of them that is left: merge.ts shows the room behind by it (`thins`).
     Object.assign(material, { blendSrcAlpha: OneFactor, blendDstAlpha: ZeroFactor });
-    const extra = [again({ there: { value: 0 }, sink: { value: section } }, true, 0), again({}, false, DEPTH)];
+    const extra = [again({ there: { value: 0 }, sink: { value: section } }, true, WHOLE), again({}, false, DEPTH)];
     mesh.add(...extra);
     return [{ mesh, material, extra }];
   });
@@ -49,7 +50,7 @@ export function leaving({ group, motion }: House, section: number): (share: numb
       for (const pass of extra) pass.visible = between;
       material.transparent = between;
       material.blending = between ? CustomBlending : NormalBlending;
-      mesh.renderOrder = between ? LIGHT : 0;
+      mesh.renderOrder = between ? LIGHT : WHOLE;
     }
   };
 }

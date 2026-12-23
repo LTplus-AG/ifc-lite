@@ -5,7 +5,7 @@
 #
 # Rebuilds stops 2 and 3 from public/world/model/terrace.glb, everything in public/world/building and /storey:
 #   OUT=DIR world/tools/building.sh [final|draft] [trees|stage|building|storey|pack ...]
-# OUT keeps the scene, the linear pictures and the raw GLBs; its grandparent folder holds city, site and trees with what
+# OUT keeps the scene, the linear pictures and the raw GLBs; its grandparent folder holds city, site, space and trees with what
 # their scripts made. Every bake is a Blender run of a few minutes and is skipped when its file is newer than the scene,
 # so a stopped rebuild goes on where it was. RUN names the program that starts Blender with a script (default
 # tools/blender.sh); BLENDER is passed on to it.

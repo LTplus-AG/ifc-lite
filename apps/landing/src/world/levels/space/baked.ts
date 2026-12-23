@@ -19,6 +19,8 @@ export interface Room {
   max: Vector3;
   /** Camera position the light was baked for. */
   eye: Vector3;
+  /** Height in level units above which nothing stands yet: the section of the level around it. */
+  top: { value: number };
 }
 
 export interface Sheen {
@@ -27,11 +29,15 @@ export interface Sheen {
   strength: number;
 }
 
+/** `top` of a room that is whole. */
+export const NO_SECTION = 1e6;
+
 /** Sampling the probe on the walls of a box, shared by floor, steel and glass. */
 export const ROOM_GLSL = /* glsl */ `
 uniform sampler2D probe;
 uniform float probeScale;
 uniform vec3 roomCenter, roomMin, roomMax;
+uniform float top;
 const float PI_ROOM = 3.14159265;
 vec3 decodeLight(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 roomLight(vec3 at, vec3 dir, float blur) {
@@ -51,6 +57,7 @@ export const roomUniforms = (room: Room) => ({
   roomMin: { value: room.min },
   roomMax: { value: room.max },
   restEye: { value: room.eye },
+  top: room.top,
 });
 
 const VERTEX = /* glsl */ `
@@ -78,6 +85,7 @@ vec3 shine(vec3 eye, vec3 n) {
   return roomLight(vAt, reflect(-v, n), roughness) * fresnel(c, 0.04) * (1.0 - 0.6 * roughness);
 }
 void main() {
+  if (vAt.y > top) discard;
   if (wired > 0.5) { gl_FragColor = vec4(1.0); return; }
   vec3 baked = decodeLight(texture2D(light, vAtlas).rgb) * scale;
   #ifdef SHEEN

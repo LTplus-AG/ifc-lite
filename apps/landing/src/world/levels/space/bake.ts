@@ -5,7 +5,7 @@
 /** What the bakes of the room and of the connection have in common: the sheet of scales and the GLB with its groups. */
 import { Float32BufferAttribute, Group, Mesh, Vector3 } from 'three';
 import type { LevelContext } from '../../contract.js';
-import { bakedMaterial, followWires, ifcToLevel, type Room, type Sheen } from './baked.js';
+import { bakedMaterial, followWires, ifcToLevel, NO_SECTION, type Room, type Sheen } from './baked.js';
 
 /** `<stop>.json`, written by world/blender/space_pack.py. */
 interface BakeSheet {
@@ -70,6 +70,7 @@ export async function loadBaked(context: LevelContext, options: BakeOptions): Pr
     min: a.clone().min(b),
     max: a.clone().max(b),
     eye: place(options.eye),
+    top: { value: NO_SECTION },
   };
   // The GLB is already Y up in building metres; only the origin and the unit change.
   const group = new Group();

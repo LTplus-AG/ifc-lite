@@ -187,12 +187,12 @@ def _floor():
     return [floor, heater]
 
 
-def _lining():
+def _lining(bevel=0.0025):
     """Planed larch over the inner face of the aluminium frame, as in a timber-aluminium window."""
     wood = textured("Larch", "larch", 0.8, (0.35, 0.8), (0.92, 0.93, 0.95))
     part = Part("LarchLining", wood, "larch")
     x0, x1, y0, y1, z0, z1 = 3.25, 12.2, -5.0, 0.0, 6.8, 9.9
-    d, w, b = 0.034, 0.078, 0.0025
+    d, w, b = 0.034, 0.078, bevel
     for x in (3.29, 4.875, 6.5, 8.125, 9.75, 12.158):
         part.box(x - w / 2, x + w / 2, y0 + INSET, y0 + d, z0 + 0.09, z1 - 0.105, bevel=b)
     part.box(x0, x1 - d, y0 + INSET, y0 + d + 0.004, z1 - 0.105, z1 - INSET, bevel=b)

@@ -12,6 +12,7 @@ import bpy
 import bmesh
 from mathutils import Matrix
 
+import building_room
 import materials
 from nodes import polyhaven_model
 
@@ -254,8 +255,8 @@ def furnish(space, z, top, rng, lamps=True, number=0):
         shelf(cx, y1 - 0.2, z, 0, s, rng, 2.4)
 
 
-def build(data, seed=5):
-    """`data` is terrace.json."""
+def build(data, room, seed=5):
+    """`data` is terrace.json, `room` the work folder of stop 4, whose corner room is the same here."""
     rng = random.Random(seed)
     names = [e["name"] for e in data["elements"]]
     has_walls, has_lamps = any("Partition" in n for n in names), any("Luminaire" in n for n in names)
@@ -270,12 +271,18 @@ def build(data, seed=5):
         for number, space in enumerate(spaces):
             (x0, y0, _), (x1, y1, _) = space["min"], space["max"]
             name = space["longName"].lower()
+            before = set(bpy.data.objects)
             living = "studio" in name or "corner" in name
             floor = materials.oak() if living else materials.concrete("screed", tone=0.8)
             soft_box("floor", (x1 - x0, y1 - y0, 0.012), ((x0 + x1) / 2, (y0 + y1) / 2, z), floor, storey, bevel=0)
             furnish(space, z + 0.012, top, rng, not has_lamps, number)
             if living or "caf" in name:
                 _curtains(space, z, top - z, inner, storey, rng)
+            if building_room.is_room(space):
+                # Furnished all the same, so that the rooms after it get the same chances as ever.
+                for obj in set(bpy.data.objects) - before:
+                    bpy.data.objects.remove(obj)
+                building_room.build(room)
     outside(data["elements"])
     return by_storey
 

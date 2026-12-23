@@ -26,13 +26,15 @@ import bmesh  # noqa: E402
 
 import bakes  # noqa: E402
 import building_live as live  # noqa: E402
+import building_room  # noqa: E402
 import building_scene  # noqa: E402
 import lib  # noqa: E402
 import parts  # noqa: E402
 import route  # noqa: E402
 import seen as seen_by  # noqa: E402
 
-# Things that hang in the way of a view from above and are not part of what a section shows.
+# Things that hang in the way of a view from above and are not part of what a section shows. Those of the corner room stay:
+# at stop 4 they hang there.
 LOOSE = ("IfcShadingDevice",)
 
 
@@ -47,7 +49,7 @@ def open_house(out, looking=False):
         facts = json.load(f)
     elements = {row["globalId"]: i + 1 for i, row in enumerate(facts["elements"])}
     objects = live.house_objects()
-    kept = [o for o in objects if not (o.get("ifc_type") in LOOSE and o.get("storey") == "OG2")]
+    kept = [o for o in objects if not (o.get("ifc_type") in LOOSE and o.get("storey") == "OG2" and not building_room.at_window(o))]
     whole, mats = parts.gather(kept, elements)
     parts.close(whole, mats, kept, elements)
     p_layer = whole.faces.layers.int["part"]
@@ -73,6 +75,7 @@ def open_house(out, looking=False):
     trim = parts.pull(whole, mats, lambda f: f.index in seen and finish[f.material_index] == "trim", "trim")
     parts.pull(whole, mats, lambda f: f.index not in seen or finish[f.material_index] == "panes", "rest")
     panes.hide_render = True
+    live.above_ground(shell)
     parts.shorten(trim)
     # The open storey fills the frame; the floors below it are seen past its edge.
     bakes.atlas_uv(shell, lambda c, n: 1.0 if c.z > 6.75 else 0.5)
@@ -88,6 +91,7 @@ def trim(out, samples):
     bakes.to_vertices(objects[1], samples, live.rest_camera("storey"))
     for obj in objects:
         obj.data.attributes.remove(obj.data.attributes["_PART"])
+        bakes.plain(obj)
     bakes.export(os.path.join(out, "storey", "house.glb"), objects)
 
 

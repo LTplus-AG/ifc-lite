@@ -7,20 +7,27 @@
  * Built from the IFC file by world/blender/space*.py; the light is path-traced and baked for the rest pose.
  */
 import { Box3, Color, Group, Mesh, Vector3 } from 'three';
+import anchors from '../../../../world/anchors.json';
 import type { Level, LevelContext, LoadLevel } from '../../contract.js';
 import { disposeBaked, loadBaked } from './bake.js';
-import { followWires } from './baked.js';
+import { followWires, NO_SECTION } from './baked.js';
 import { loadFacts } from './facts.js';
 import { dome, paneMaterial, type Opening } from './view.js';
 
 /** IFC metres. The focus is the level's origin in journey.ts; the eye follows from the rest pose there. */
 const FOCUS = [8.2, -3.4, 8.0] as const;
 const EYE = [4.1295, -0.8567, 7.9581] as const;
+/** Where the storey around is cut open, and a height above all that is in the room; in level units. */
+const SECTION = anchors.building.section - FOCUS[2];
+const FULL = 2.4;
 const ROOM = { min: [3.25, -5, 6.8], max: [12.2, 0, 9.9] } as const;
 
 /** The glazed walls in level units. Level z is IFC -y, so the east wall runs from z = -3.4 (north) to 1.6 (south). */
 const EAST: Opening = { axis: 0, at: ROOM.max[0] - FOCUS[0], from: FOCUS[1] - 0, to: FOCUS[1] + 5, low: ROOM.min[2] - FOCUS[2], high: ROOM.max[2] - FOCUS[2] };
 const SOUTH: Opening = { axis: 2, at: FOCUS[1] + 5, from: ROOM.min[0] - FOCUS[0], to: ROOM.max[0] - FOCUS[0], low: EAST.low, high: EAST.high };
+
+/** In this level's t. The camera comes down to the height of the section at the end of it. */
+const RISE = { from: -0.41, to: -0.3 } as const;
 
 export const load: LoadLevel = async (context: LevelContext): Promise<Level> => {
   const [baked, view, around] = await Promise.all([
@@ -58,13 +65,18 @@ export const load: LoadLevel = async (context: LevelContext): Promise<Level> => 
       occlusion: 0,
       ink: 'light',
     },
-    // The furnished room stands in the cut storey early on, seen from above without its ceiling.
-    fade: { in: [-0.54, -0.49], out: [0.55, 0.85], whole: true },
-    // Room, its walls, the slab above and the terrace: IFC x 3..13.1, y -6.6..0.16, z 6.78..10.25.
-    replaces: new Box3(new Vector3(-5.2, -1.22, -3.56), new Vector3(4.9, 2.25, 3.2)),
+    // The storey shows the same room, cut open. This one takes over slowly, for only its light is another: it has a ceiling.
+    fade: { in: [-0.66, -0.38], out: [0.55, 0.85], whole: true },
+    // Room, facade and terrace, IFC x 3.26..13.1, y -6.6..-0.01, z 6.78..9.005. The storey's own walls stay in front of it
+    // until they leave, and so do its red cut faces, which lie just above.
+    replaces: new Box3(new Vector3(-4.94, -1.22, -3.39), new Vector3(4.9, SECTION - 0.005, 3.2)),
     pickables,
     describe: facts.describe,
-    update() {},
+    update({ t }) {
+      // What the section cut off grows back once the walls around have left: tops of the windows, beam, ducts and ceiling.
+      const share = Math.min(1, Math.max(0, (t - RISE.from) / (RISE.to - RISE.from)));
+      baked.room.top.value = share < 1 ? SECTION + (FULL - SECTION) * share * share * (3 - 2 * share) : NO_SECTION;
+    },
     dispose() {
       disposeBaked(baked);
       if (outside instanceof Mesh) {

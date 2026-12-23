@@ -48,7 +48,7 @@ def timed(label, work):
 
 def stage(out):
     lib.reset(64)
-    _, facts = timed("house", building_scene.build)
+    _, facts = timed("house", lambda: building_scene.build(os.path.join(out, "..", "..", "space")))
     timed("garden", lambda: building_site.build(facts))
     timed("surroundings", lambda: building_context.build(os.path.join(out, "..", "..")))
     light.sky()

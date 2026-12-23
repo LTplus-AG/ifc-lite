@@ -32,6 +32,8 @@ SHEER = ("voile",)
 
 def finish_of(material):
     name = material.name if material else ""
+    if name.startswith("room "):  # building_room.py
+        return name.split()[1]
     if name.startswith("glass"):
         return "panes"
     return "trim" if name.startswith(SLENDER) else "shell"
@@ -43,14 +45,19 @@ def part_of(storey, z):
     return {"OG3": 2, "OG4": 3, "Roof": 4}.get(storey, 0)
 
 
-def gather(objects, elements, cut=True, uv=False):
-    """All faces of `objects` in one bmesh, world space, split at the section plane, tagged with element and part."""
+def _pictured(obj):
+    return obj.get("fitout") == "room"
+
+
+def gather(objects, elements, cut=True):
+    """All faces of `objects` in one bmesh, world space, split at the section plane, tagged with element and part.
+    Only the corner room brings the UVs of its pictures along; everything else has its colour from where it is."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
     whole = bmesh.new()
     materials, index = [], {}
     e_layer, p_layer = whole.faces.layers.int.new("element"), whole.faces.layers.int.new("part")
     whole.faces.layers.int.new("both")  # Set by seen.py: a sheet that shows from either side.
-    uv_layer = whole.loops.layers.uv.new("UVMap") if uv else None
+    uv_layer = whole.loops.layers.uv.new("UVMap") if any(_pictured(o) for o in objects) else None
     for obj in objects:
         mesh = obj.evaluated_get(depsgraph).to_mesh()
         if not mesh.polygons:
@@ -80,10 +87,13 @@ def gather(objects, elements, cut=True, uv=False):
         verts = [whole.verts.new(v.co) for v in bm.verts]
         bm.verts.index_update()
         for f in bm.faces:
-            face = whole.faces.new([verts[v.index] for v in f.verts])
+            try:
+                face = whole.faces.new([verts[v.index] for v in f.verts])
+            except ValueError:  # With fewer corners two sides of a leaf can become one.
+                continue
             face.material_index = slots[min(f.material_index, len(slots) - 1)] if slots else 0
             face.smooth = f.smooth
-            if uv and bm.loops.layers.uv.active:
+            if _pictured(obj) and bm.loops.layers.uv.active:
                 for to, source in zip(face.loops, f.loops):
                     to[uv_layer].uv = source[bm.loops.layers.uv.active].uv
             face[e_layer] = element
@@ -147,7 +157,7 @@ def settle(whole, mats, seen):
     The leaves of the potted plants are cards cut out by a picture that does not come along: without it they are black."""
     names = [m.name if m else "none" for m in mats]
     whole.faces.ensure_lookup_table()
-    seen = {i for i in seen if "leaves" not in names[whole.faces[i].material_index]}
+    seen = {i for i in seen if names[whole.faces[i].material_index].startswith("room ") or "leaves" not in names[whole.faces[i].material_index]}
     return seen - coplanar.part_ways(whole, seen, lambda f: names[f.material_index].startswith("poche"), lambda f: names[f.material_index])
 
 
@@ -189,12 +199,14 @@ def shorten(obj, longest=0.8):
     bm.free()
 
 
-def pull(bm, materials, keep, name, uv=False):
-    """A new object with the faces `keep(face)` accepts, carrying _ELEMENT, _PART and _BOTH."""
+def pull(bm, materials, keep, name):
+    """A new object with the faces `keep(face)` accepts, carrying _ELEMENT, _PART, _BOTH and the UVs there are."""
     e_layer, p_layer, b_layer = (bm.faces.layers.int[k] for k in ("element", "part", "both"))
     out, copies = bmesh.new(), {}
     used, faces = {}, []
-    from_uv, to_uv = (bm.loops.layers.uv.active, out.loops.layers.uv.new("UVMap")) if uv else (None, None)
+    bm.verts.index_update()
+    uv = bm.loops.layers.uv.active
+    from_uv, to_uv = (uv, out.loops.layers.uv.new("UVMap")) if uv else (None, None)
     for f in bm.faces:
         if not keep(f):
             continue
@@ -214,6 +226,9 @@ def pull(bm, materials, keep, name, uv=False):
     for face, (e, p, b) in zip(out.faces, faces):
         for v in face.verts:
             element[v], part[v], both[v] = e, p, max(b, both.get(v, 0))
+    # Flat ones stay flat: at a corner they share with a sliver that faces away, the renderer would turn the whole terrace from the sun.
+    out.normal_update()
+    curved = [any(0.01 < e.calc_face_angle(0) < 0.6 for e in f.edges if len(e.link_faces) == 2) for f in out.faces]
     out.verts.index_update()
     order = list(out.verts)
     out.to_mesh(mesh)
@@ -223,8 +238,8 @@ def pull(bm, materials, keep, name, uv=False):
     out.free()
     for old in used:
         mesh.materials.append(materials[old])
-    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
-    mesh.set_sharp_from_angle(angle=0.6)
+    mesh.set_sharp_from_angle(angle=0.6)  # Makes every face smooth, so it comes first.
+    mesh.polygons.foreach_set("use_smooth", curved)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     print(f"[parts] {name}: {len(mesh.polygons)} faces, {len(mesh.vertices)} vertices")

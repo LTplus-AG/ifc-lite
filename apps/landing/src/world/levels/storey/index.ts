@@ -15,8 +15,9 @@ import { lake } from '../building/lake.js';
 import { disposeHouse, dress, Facts, json, originOf, sunlit, type Scales } from '../building/house.js';
 import { DIM, EVERYWHERE, makeMotion } from '../building/materials.js';
 import { EXPOSURE } from '../building/index.js';
-import { leaving } from './leave.js';
+import { BEHIND, leaving } from './leave.js';
 import { dimensions } from './lines.js';
+import { outside } from './outside.js';
 
 /** Height of the section plane; world/blender/parts.py reads the same number. */
 const PLANE = anchors.building.section;
@@ -24,6 +25,10 @@ const PLANE = anchors.building.section;
 const FLOOR = anchors.room.floor + 0.035;
 /** In this level's t: walls and furniture go once the room of the next stop stands. */
 const LEAVE = { from: 0.54, to: 0.6 } as const;
+/** The view from the room: when it takes the place of garden, lake and sky, and when it settles into that of the room. */
+const VIEW = { from: 0.47, to: 0.61, settled: [0.58, 0.78] } as const;
+/** Exposure of the room, levels/space. */
+const INDOORS = 2 ** 1.45;
 
 const ramp = (from: number, to: number, value: number): number => {
   const share = Math.min(1, Math.max(0, (value - from) / (to - from)));
@@ -41,12 +46,13 @@ export const load: LoadLevel = async (context) => {
   ]);
   const time = { value: 0 };
   const origin = originOf('storey');
-  const [house, garden, sky, water] = await Promise.all([
+  const [house, garden, sky, water, view] = await Promise.all([
     dress(context, 'house.glb', 'storey', { ...own, mirror: shared.mirror ?? 1 }, standing, { mirror: 'building' }),
     // The same garden; only the ground is lit anew, by the short shadow of the open house.
     dress(context, 'garden.glb', 'building', { ...shared, ground: own.ground ?? 1 }, bare, { ground: 'storey' }, undefined, sunlit),
     backdrop(context, 'storey', own.sky ?? 1),
     lake(context, shared.reflection ?? 1, still, time),
+    outside(context, EXPOSURE / INDOORS, BEHIND),
   ]);
   const leave = leaving(house, PLANE - origin.y);
   const facts = new Facts(context, 'storey/facts.json');
@@ -56,7 +62,7 @@ export const load: LoadLevel = async (context) => {
     part.position.copy(origin).negate();
     root.add(part);
   }
-  root.add(lines.object);
+  root.add(lines.object, view.mesh);
   root.updateMatrixWorld(true);
 
   return {
@@ -73,12 +79,14 @@ export const load: LoadLevel = async (context) => {
       standing.indoors.value.y = DIM + (1 - DIM) * ramp(-0.26, -0.03, t);
       still.whole.value = mode === 'render' ? 0 : 1;
       leave(1 - ramp(LEAVE.from, LEAVE.to, t));
+      view.show(mode === 'render' ? ramp(VIEW.from, VIEW.to, t) : 0, ramp(...VIEW.settled, t));
       lines.show(ramp(-0.2, -0.04, t) * (1 - ramp(0.12, 0.34, t)), mode === 'drawing');
     },
     dispose() {
       for (const part of [house, garden]) disposeHouse(part);
       lines.dispose();
       water.dispose();
+      view.dispose();
       sky.dispose();
     },
   };

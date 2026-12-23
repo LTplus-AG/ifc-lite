@@ -104,7 +104,7 @@ def fresh(out, name, again):
     return path
 
 
-def _above_ground(shell, low=-0.012, level=0.003):
+def above_ground(shell, low=-0.012, level=0.003):
     """Set back by a few millimetres, the slab round the house lay level with the ground and below a hidden twin at 0:
     black in the bake, flicker after."""
     up = {i for p in shell.data.polygons if p.normal.z > 0.99 and low < p.center.z < level for i in p.vertices}
@@ -116,7 +116,7 @@ def _above_ground(shell, low=-0.012, level=0.003):
 def split(out, facts):
     """The house taken apart and unwrapped, kept as house.blend for `shell` and `trim`."""
     shell, _, _ = split_house(out, facts)
-    _above_ground(shell)
+    above_ground(shell)
     bakes.atlas_uv(shell, inside)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "house.blend"), copy=True, compress=True)
 
@@ -147,6 +147,8 @@ def shell(out, size, samples):
 def trim(out, samples):
     objects = [bpy.data.objects[n] for n in ("shell", "trim", "panes")]
     bakes.mend_vertices(objects[1], samples, rest_camera("building"), _apart)
+    for obj in objects:
+        bakes.plain(obj)
     bakes.export(os.path.join(out, "house.glb"), objects)
 
 

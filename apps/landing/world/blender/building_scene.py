@@ -78,10 +78,10 @@ def dress(objects):
         print(f"[building] no finish for {sorted(unknown)}")
 
 
-def build():
-    """Everything that is the house. Returns the IFC objects and the model's facts."""
+def build(room):
+    """Everything that is the house; `room` is the work folder of stop 4. Returns the IFC objects and the model's facts."""
     objects, facts = load_model()
     dress(objects)
     if facts:
-        building_interior.build(facts)
+        building_interior.build(facts, room)
     return objects, facts

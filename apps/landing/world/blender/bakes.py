@@ -143,6 +143,12 @@ def mend_vertices(obj, samples, camera, apart):
     obj.data.attributes["_LIGHT"].data.foreach_set("vector", _mended(*taken).ravel())
 
 
+def plain(obj):
+    """Takes the UVs of the pictures away, which are in the light by now."""
+    for layer in [u for u in obj.data.uv_layers if u.name != "Lightmap"]:
+        obj.data.uv_layers.remove(layer)
+
+
 def export(path, objects):
     """GLB with positions, the lightmap UVs and the underscore attributes; materials are the page's business."""
     for obj in objects:

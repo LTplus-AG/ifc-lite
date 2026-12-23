@@ -38,9 +38,15 @@
     {"name": "terrace", "at": 0.8, "window": [0.8, 0.25, 0.08, 0.15]}
   ],
   "storey-space-wide": [
-    {"name": "floor of the room", "at": 0.65, "window": [0.42, 0.55, 0.12, 0.12]},
-    {"name": "terrace", "at": 0.65, "window": [0.88, 0.6, 0.06, 0.06]},
-    {"name": "far shore", "at": 0.87, "window": [0.75, 0.35, 0.1, 0.1]}
+    {"name": "chair and table", "at": 0.517, "window": [0.485, 0.42, 0.13, 0.09], "limits": {"colour": 12}, "note": "the room has a ceiling, so it is darker in there"},
+    {"name": "floor of the room", "at": 0.517, "window": [0.38, 0.46, 0.09, 0.04], "only": "colour", "limits": {"colour": 30}, "note": "under the open sky and under a ceiling; its light changes slowly"},
+    {"name": "windows and railing", "at": 0.439, "window": [0.57, 0.37, 0.09, 0.12]},
+    {"name": "far shore", "at": 0.87, "window": [0.75, 0.35, 0.1, 0.1], "limits": {"colour": 14}, "note": "a frame and a column of the room stand before it"}
+  ],
+  "storey-space-phone": [
+    {"name": "chair and table", "at": 0.517, "window": [0.4, 0.24, 0.08, 0.05]},
+    {"name": "windows and railing", "at": 0.517, "window": [0.72, 0.19, 0.08, 0.05], "limits": {"size": 0.02, "colour": 10}, "note": "the terrace is brighter from the room"},
+    {"name": "far shore", "at": 0.87, "window": [0.76, 0.4, 0.045, 0.05]}
   ],
   "space-node-wide": [
     {"name": "web", "at": 0.73, "window": [0.36, 0.35, 0.13, 0.13], "only": "colour", "note": "soft shadows only, no edge to measure from"},

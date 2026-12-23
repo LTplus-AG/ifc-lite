@@ -23,6 +23,22 @@ export interface Panorama {
   window: [number, number, number, number];
 }
 
+/** `panorama()` looks up both pictures; `sharp` is the share of the fine one. */
+export const PANORAMA_GLSL = /* glsl */ `
+uniform sampler2D view, around;
+uniform float scale, aroundScale;
+uniform vec4 part;
+vec3 decode(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 panorama(vec3 d, out float sharp) {
+  vec2 uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);
+  // The seam of atan lies due west, behind the rest view: no mip levels, so it cannot show as a line.
+  vec3 far = decode(textureLod(around, uv, 0.0).rgb) * aroundScale;
+  vec2 near = (uv - part.xz) / (part.yw - part.xz);
+  vec2 edge = smoothstep(vec2(0.0), vec2(0.03), near) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - near);
+  sharp = edge.x * edge.y;
+  return mix(far, decode(textureGrad(view, clamp(near, 0.0, 1.0), dFdx(near), dFdy(near)).rgb) * scale, sharp);
+}`;
+
 const DOME_VERTEX = /* glsl */ `
 varying vec3 vDir;
 void main() {
@@ -37,14 +53,11 @@ void main() {
 }`;
 
 const DOME_FRAGMENT = /* glsl */ `
-uniform sampler2D view, around;
-uniform float scale, aroundScale;
-uniform vec4 part;
+${PANORAMA_GLSL}
 uniform vec4 openings[2];
 uniform vec2 planes;
 uniform float open, wired;
 varying vec3 vDir;
-vec3 decode(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 void main() {
   if (wired > 0.5) discard;
   vec3 d = normalize(vDir);
@@ -55,13 +68,8 @@ void main() {
   bool south = tz > 0.0 && d.z > 0.0 && s.x > openings[1].x && s.x < openings[1].y && s.y > openings[1].z && s.y < openings[1].w;
   bool outside = cameraPosition.x > planes.x || cameraPosition.z > planes.y;
   if (!(east || south) && (open < 0.5 || outside)) discard;
-  vec2 uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.14159265);
-  // The seam of atan lies due west, behind the rest view: no mip levels, so it cannot show as a line.
-  vec3 far = decode(textureLod(around, uv, 0.0).rgb) * aroundScale;
-  vec2 near = (uv - part.xz) / (part.yw - part.xz);
-  vec2 edge = smoothstep(vec2(0.0), vec2(0.03), near) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - near);
-  vec3 sharp = decode(textureGrad(view, clamp(near, 0.0, 1.0), dFdx(near), dFdy(near)).rgb) * scale;
-  gl_FragColor = vec4(mix(far, sharp, edge.x * edge.y), 1.0);
+  float sharp;
+  gl_FragColor = vec4(panorama(d, sharp), 1.0);
 }`;
 
 /** `sharp` covers the lake as the rest pose sees it, `around` the whole sphere for every other way out. */
@@ -108,6 +116,7 @@ uniform vec3 tint;
 uniform float wired;
 varying vec3 vAt, vN;
 void main() {
+  if (vAt.y > top) discard;
   if (wired > 0.5) { gl_FragColor = vec4(1.0); return; }
   vec3 v = normalize(cameraPosition - vAt);
   vec3 n = dot(v, vN) > 0.0 ? vN : -vN;

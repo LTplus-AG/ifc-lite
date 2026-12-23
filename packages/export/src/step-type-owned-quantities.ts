@@ -11,7 +11,7 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
 import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
-import { editInSet } from './step-unit-reference.js';
+import { editsInSets, type EditInSet } from './step-unit-reference.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 
@@ -24,7 +24,7 @@ export interface TypeQuantitySource {
   readonly quantities?: readonly Quantity[];
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
   /** The session's edit of a member of this set, not of another one of its name. */
-  readonly edit?: (name: string) => ReturnType<typeof editInSet>;
+  readonly edit?: (name: string) => ReturnType<EditInSet>;
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -125,6 +125,7 @@ export function collectTypeQuantitySources(
   const selected: Array<TypeQuantitySource | undefined> = [];
   const activeSets: QuantitySet[] = [];
   const seen = new Set<string>();
+  const editOf = editsInSets(ctx.mutationView, entityId, qsets);
   for (const qset of qsets) {
     const source = qset.globalId ? byGuid.get(qset.globalId) : undefined;
     if (qset.globalId && (!source || seen.has(qset.globalId))) throw new Error(`Projected type quantity identity ${qset.globalId} is missing or ambiguous among ${[...byGuid.keys()].join(',')}`);
@@ -133,7 +134,7 @@ export function collectTypeQuantitySources(
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
     // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
-    const edit = (name: string) => editInSet(ctx.mutationView, entityId, qsets, qset, name);
+    const edit = (name: string) => editOf(qset, name);
     const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved && edit(q.name)?.unitRemoved);
     if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {

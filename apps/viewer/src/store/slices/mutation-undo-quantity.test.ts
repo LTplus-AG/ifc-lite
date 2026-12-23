@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Undo of a quantity that was deleted and written again deletes it again (#14666). */
+/** Undo of a quantity that was deleted and written again (#14666), and of a member added to a replaced set (#14667). */
 
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,12 +44,15 @@ async function session() {
     ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }), mutationViews: new Map([['m', view]]),
     undoStacks: new Map(), redoStacks: new Map(), mutationBatchTags: new Map(), dirtyModels: new Set(), editEnabled: true, collabRoomId: null,
   });
-  /** The quantities of the saved file, and the ones the properties panel shows. */
+  /** The values of the saved file, and the ones the properties panel shows. */
   const state = () => {
     const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
     const saved = (typeof content === 'string' ? content : new TextDecoder().decode(content)).split('\n')
-      .flatMap(line => /^#\d+=\s*(IFCQUANTITY.*)$/.exec(line)?.[1] ?? []).sort();
-    return { saved, shown: view.getQuantitiesForEntity(WALL).map(set => [set.name, set.quantities.map(q => [q.name, q.value])]) };
+      .flatMap(line => /^#\d+=\s*(IFC(?:QUANTITY|PROPERTYSINGLEVALUE).*)$/.exec(line)?.[1] ?? []).sort();
+    return { saved, shown: [
+      ...view.getQuantitiesForEntity(WALL).map(set => [set.name, set.quantities.map(q => [q.name, q.value])]),
+      ...view.getForEntity(WALL).map(set => [set.name, set.properties.map(p => [p.name, p.value])]),
+    ] };
   };
   const edit = (change: () => Mutation | null) => {
     const mutation = change();
@@ -87,5 +90,36 @@ describe('Undo of a deleted quantity that was written again (#14666)', () => {
     edit(() => view.setQuantity(WALL, 'Qto_A', 'Depth', 1, Length));
     useViewerStore.getState().undo('m');
     assert.deepEqual(state(), start);
+  });
+});
+
+describe('Undo after a set added in the session was replaced (#14667)', () => {
+  const kinds: Record<string, { replace: (view: MutablePropertyView, names: string[]) => Mutation; add: (view: MutablePropertyView, name: string) => Mutation }> = {
+    'property set': {
+      replace: (view, names) => view.createPropertySet(WALL, 'New', names.map(name => ({ name, value: name.toLowerCase() }))),
+      add: (view, name) => view.setProperty(WALL, 'New', name, 'later'),
+    },
+    'quantity set': {
+      replace: (view, names) => view.createQuantitySet(WALL, 'New', names.map(name => ({ name, value: 1, quantityType: Length }))),
+      add: (view, name) => view.setQuantity(WALL, 'New', name, 2, Length),
+    },
+  };
+  for (const [kind, { replace, add }] of Object.entries(kinds)) it(`leaves the values of the old ${kind} out`, async () => {
+    const { view, state, edit } = await session();
+    edit(() => replace(view, ['A', 'B']));
+    const old = state();
+    edit(() => replace(view, ['C']));
+    const replaced = state();
+    edit(() => add(view, 'A'));
+    const added = state();
+    assert.notDeepEqual(added, replaced);
+
+    const { undo, redo } = useViewerStore.getState();
+    undo('m');
+    assert.deepEqual(state(), replaced);
+    undo('m');
+    assert.deepEqual(state(), old, 'undoing the replacement brings the old set back');
+    redo('m'); redo('m');
+    assert.deepEqual(state(), added);
   });
 });

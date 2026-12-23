@@ -17,6 +17,7 @@ export { settlePendingQuantityUnits };
 import { ownUnitSize, type RecordedUnit } from './quantity-unit-size.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
 import { rowsOfOtherSets } from './other-set-rows.js';
+import { dropReplacedQuantities } from './replaced-set-members.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
 import {
   generateMutationId, quantityKey,
@@ -152,6 +153,7 @@ export function createQuantitySetOverlay(
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'replace');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  dropReplacedQuantities(ctx, entityId, qsetName);
   let entityQsets = ctx.newQsets.get(entityId);
   if (!entityQsets) {
     entityQsets = new Map();

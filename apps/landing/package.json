@@ -22,6 +22,7 @@
     "@gltf-transform/extensions": "^4.5.1",
     "@gltf-transform/functions": "^4.5.1",
     "@ifc-lite/create": "workspace:*",
+    "@ifc-lite/data": "workspace:*",
     "@ifc-lite/encoding": "workspace:*",
     "@ifc-lite/geometry": "workspace:*",
     "@ifc-lite/parser": "workspace:*",

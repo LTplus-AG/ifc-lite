@@ -9,7 +9,9 @@
 </what>
 <how>
   <x-code lang="ts" title="Into Three.js">
-const at = (a, n) => new BufferAttribute(a, n);
+type Numbers = Float32Array | Uint32Array;
+const at = (a: Numbers, n: number) =>
+  new BufferAttribute(a, n);
 for (const m of meshes) {
   const g = new BufferGeometry()
     .setAttribute('position', at(m.positions, 3))

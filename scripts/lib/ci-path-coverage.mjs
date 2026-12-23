@@ -262,7 +262,7 @@ export function gatingFilters(jobText, jobId, filters, jobs, onCondition) {
  *
  * Two literal shapes, both of which the real gates use:
  *   - a quoted string that is itself a repo path (`'packages'`, `'apps'`,
- *     `'.github/workflows'`, `'apps/landing/app.jsx'`)
+ *     `'.github/workflows'`, `'apps/landing/src/content/bench-rows.html'`)
  *   - `join(ROOT, 'tests', 'benchmark', 'baseline.json')` and the same shape
  *     with any root identifier
  *

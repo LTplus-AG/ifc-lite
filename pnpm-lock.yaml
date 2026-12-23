@@ -221,6 +221,9 @@ importers:
       '@ifc-lite/create':
         specifier: workspace:*
         version: link:../../packages/create
+      '@ifc-lite/data':
+        specifier: workspace:*
+        version: link:../../packages/data
       '@ifc-lite/encoding':
         specifier: workspace:*
         version: link:../../packages/encoding

@@ -60,7 +60,7 @@ scripts/generate-plato-clash.mjs tools/* # `tools` fragment; the generator reads
 #    landing-copy edit through build + typecheck + lint + the viewer shards +
 #    E2E. The filter block already declines to broaden `apps/**` for exactly
 #    that reason. What is NOT exempted is the input that actually exists today:
-#    `generate-docs-sections` reads apps/landing/app.jsx and bench-data.json,
+#    `generate-docs-sections` reads apps/landing/src/content/bench-rows.html and bench-data.json,
 #    and those are now in the `docs` filter, which reaches the same check
 #    through the free Docs-checks job. The residue is a tree walk that matches
 #    zero files -- apps/landing ships unbuilt .jsx/.html/.css and contains no

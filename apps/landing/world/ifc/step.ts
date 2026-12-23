@@ -4,6 +4,8 @@
 
 /** STEP text helpers: records appended to a file that `@ifc-lite/create` has started. */
 
+import { escapeStepString } from '@ifc-lite/data';
+
 export type Vec2 = readonly [number, number];
 export type Vec3 = readonly [number, number, number];
 
@@ -13,12 +15,8 @@ export function num(value: number): string {
   return text === '-0.' ? '0.' : text;
 }
 
-/** ISO 10303-21 string: quotes doubled, anything outside printable ASCII as \X2\. */
-export function str(text: string): string {
-  const body = text.replace(/\\/g, '\\\\').replace(/'/g, "''")
-    .replace(/[^\x20-\x7e]+/g, (run) => `\\X2\\${[...run].map((c) => c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')).join('')}\\X0\\`);
-  return `'${body}'`;
-}
+/** ISO 10303-21 string, in quotes. */
+export const str = (text: string): string => `'${escapeStepString(text)}'`;
 
 export const ref = (id: number): string => `#${id}`;
 export const list = (ids: readonly number[]): string => `(${ids.map(ref).join(',')})`;

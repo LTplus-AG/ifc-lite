@@ -35,6 +35,8 @@ export interface TileUploadContext {
   productBudgetBytes: number;
   defaultModelIndex: number;
   validateFederatedIds?: (modelIndex: number, activeGroups: ReadonlyArray<{ bytes: Uint8Array; count: number }>) => void;
+  /** Evicts the tile that was not drawn for longest, never the one being uploaded. `false` when there is none. */
+  dropOldestTile: () => boolean;
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
@@ -297,10 +299,10 @@ export function uploadTileToGpu(
   }
 
   // Phase 1c: Pin referenced resident prototypes, then reserve protoPool slices.
-  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek, ctx.frameCounter);
+  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek);
   let pinnedProtoKeys: number[] = [];
   try {
-    const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
+    const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes, ctx.dropOldestTile);
     if (!plannedProtos) { rollbackUnused(false); return null; }
 
     // Allocate & initialize productBuffer BEFORE writing tile slices so synchronous createBuffer failure rolls back cleanly.
@@ -324,7 +326,7 @@ export function uploadTileToGpu(
     }
 
     // Phase 2: Commit prototypes, GPU writes, and bound instance groups.
-    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos, ctx.frameCounter);
+    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos);
     const commitPages = (planned: PlannedFlatPage[]): ResidentFlatPageGpu[] => planned.map((p) => {
       ctx.tilePool.upload(p.vb, p.vertices);
       ctx.tilePool.upload(p.ib, p.idxBytes);
@@ -352,7 +354,7 @@ export function uploadTileToGpu(
       const flags = buildInstanceFlags(expressIds, ctx.vis);
       ctx.tilePool.upload(ibSlice, bytes);
       ctx.tilePool.upload(instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
-      ctx.protos.addRef(protoKey, ctx.frameCounter);
+      ctx.protos.addRef(protoKey);
       instancedGroups.push({ protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count, transparent });
       instTriangles += count * proto.triangles;
     }

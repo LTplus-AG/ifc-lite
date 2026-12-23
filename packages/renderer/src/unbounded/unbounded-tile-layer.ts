@@ -148,7 +148,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   registerPrototype(payload: UnboundedPrototypePayload): number | null {
     if (this.destroyed) return null;
-    return this.protos.register(payload, this.frameCounter);
+    return this.protos.register(payload);
   }
 
   private retireTileResources(tile: ResidentUnboundedTile): void {
@@ -189,6 +189,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
         payload.tileId, mi, payload.productIds, groups, this.tiles, this.stagedTiles,
         this.hlodBoxes.records, this.hlodBoxes.uniformModelIndex, this.defaultModelIndex,
       ),
+      dropOldestTile: () => this.evictLruTile(payload.tileId, false),
       requestEviction: (needPool, needProd, protectId) => {
         while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
         while (needProd > 0 && this.products.retiringBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }

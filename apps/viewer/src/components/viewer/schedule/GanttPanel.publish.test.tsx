@@ -135,7 +135,7 @@ describe('GanttPanel on a streamed model (#14751)', () => {
     assert.doesNotMatch(text, /No schedule found|doesn't define/);
     assert.match(text, /Schedule not read.*streaming mode.*may contain IfcTask records/);
     assert.equal(generate.disabled, true);
-    assert.match(generate.textContent ?? '', /not available in read-only streaming mode/);
+    assert.match(generate.textContent ?? '', /Generating a schedule from this model is not available/);
   });
 
   it('still says a normal model without tasks has no schedule', () => {

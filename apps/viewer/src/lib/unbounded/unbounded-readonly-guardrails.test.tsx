@@ -16,6 +16,8 @@ import { Ifc5Exporter } from '@ifc-lite/export';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { advance, cleanup, click, render } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
+import { EntityBlockIndex } from './entity-block-index.js';
+import { UnboundedDataStore } from './unbounded-data-store.js';
 import { useViewerStore } from '@/store';
 import {
   dataMutationPermission,
@@ -184,6 +186,24 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.equal(resolveInstancedExportGate(normal.id, forcedEditState.models).canExport, false);
   });
 
+  it('offers to generate a schedule by the active model, as the Schedule panel does (#14751)', () => {
+    const streamed = seedUnboundedModel();
+    const normal = fixtureModel('normal');
+    const store = new UnboundedDataStore(new Blob(['x']), new EntityBlockIndex(64), {
+      lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+    });
+    const generate = (active: typeof normal) => {
+      useViewerStore.setState({
+        ...fixtureModels(normal, { ...streamed, ifcDataStore: store }), activeModelId: active.id,
+        ifcDataStore: active === normal ? normal.ifcDataStore : store,
+      });
+      return paletteAvailability(surfaceCommand('schedule:generate', 'palette'),
+        { surface: 'palette', addModel: () => {}, openFiles: () => {}, activateBottomPanel: () => {} }, useViewerStore.getState());
+    };
+    assert.deepEqual(generate(normal), { status: 'available' });
+    assert.deepEqual(generate(streamed), { status: 'disabled', reasonKey: 'unboundedStreaming.schedule.reason' });
+  });
+
   it('blocks measure, edit-mode, federation add-model, and non-screenshot exports while keeping screenshot available', async () => {
     const model = seedUnboundedModel();
     const state = useViewerStore.getState();
@@ -192,10 +212,6 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.equal(useViewerStore.getState().activeTool, 'select');
 
     const ctx = { surface: 'palette' as const, addModel: () => {}, openFiles: () => {} };
-    assert.deepEqual(
-      paletteAvailability(surfaceCommand('schedule:generate', 'palette'), { ...ctx, activateBottomPanel: () => {} }, state),
-      { status: 'disabled', reasonKey: 'unboundedStreaming.schedule.reason' }, '#14751',
-    );
     assert.deepEqual(
       paletteAvailability(surfaceCommand('tool:measure', 'palette'), ctx, state),
       { status: 'disabled', reasonKey: 'unboundedStreaming.readOnlyReason' },

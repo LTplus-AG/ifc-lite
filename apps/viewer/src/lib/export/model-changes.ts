@@ -78,8 +78,9 @@ export interface ChangedModelEntry {
   changeCount: number;
   /** True only for the one model the global schedule is attributed to. */
   isScheduleTarget: boolean;
-  /** The note on georeferencing edits in `changeCount` that the model's file does not hold (#14804). */
+  /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
   georefLeftOut: TranslationKey | null;
+  georefWritten: boolean; // whether that file holds any of them
 }
 
 export interface ChangedModelsResult {
@@ -199,7 +200,7 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
         ifcDataStore: m.ifcDataStore,
         changeCount,
         isScheduleTarget,
-        georefLeftOut: georef.leftOut,
+        georefLeftOut: georef.leftOut, georefWritten: georef.written,
       });
     }
   }
@@ -214,7 +215,7 @@ export function totalChangeCount(result: ChangedModelsResult): number {
 
 /** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
 export function exportableChangeCount(entry: ChangedModelEntry): number {
-  return entry.changeCount - (entry.georefLeftOut ? 1 : 0);
+  return entry.changeCount - (entry.georefLeftOut && !entry.georefWritten ? 1 : 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────────

@@ -78,16 +78,14 @@ class Host {
     if (this.named) this.view.replayRecord(row, direction, () => this.write(row, direction)); else this.write(row, direction);
   }
   private write(row: Mutation, direction: 'undo' | 'redo'): void {
-    const { view } = this, { entityId: id, psetName = '', propName = '', attributeName = '' } = row;
+    const { view } = this, { entityId: id, attributeName = '' } = row;
     const undo = direction === 'undo', value = undo ? row.oldValue : row.newValue;
     if (row.setOverlay) return view.restoreSetOverlay(undo ? row.setOverlay.before : row.setOverlay.after);
     switch (row.type) {
       case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY':
         return replayPropertyMutation(this.target, row, direction, true);
       case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY':
-        if (undo && row.type === 'CREATE_QUANTITY') view.removeQuantityMutation(id, psetName, propName);
-        else replayQuantityMutation(this.target, row, direction, true);
-        return;
+        return replayQuantityMutation(this.target, row, direction, true);
       case 'UPDATE_ATTRIBUTE':
         if (value === null || value === undefined) view.removeAttributeMutation(id, attributeName);
         else view.setAttribute(id, attributeName, String(value), undefined, true);
@@ -164,6 +162,7 @@ const KINDS: Record<string, [Edit, Edit]> = {
   'quantity value': [v => v.setQuantity(WALL, QSET, 'Long', 2, Length), v => v.setQuantity(WALL, QSET, 'Long', 2, Area)],
   'added quantity': [v => v.setQuantity(WALL, QSET, 'More', 5, Length), v => v.setQuantity(WALL, 'Qto_New', 'A', 6, Area)],
   'deleted quantity': [v => v.deleteQuantity(WALL, QSET, 'Long'), v => v.deleteQuantity(WALL, QSET, 'Wide')],
+  'deleted quantity written again': [v => v.deleteQuantity(WALL, QSET, 'Long'), v => v.setQuantity(WALL, QSET, 'Long', 5, Length)],
   'quantity set': [v => v.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 3, quantityType: Length }]), v => v.deleteQuantitySet(WALL, 'Qto_New')],
   'quantity set beside one with a longer name': [
     v => { v.setQuantity(WALL, 'Qto_New:X', 'A', 3, Length); },

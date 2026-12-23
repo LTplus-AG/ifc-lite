@@ -83,7 +83,7 @@ async function reopen(t: TestContext, file: File, moment: Moment, meanwhile: () 
   replace(t, navigator, 'locks', { value: { request: async (_name: string, first: unknown, second?: () => Promise<void>) => ((second ?? first) as () => Promise<void>)() } });
   replace(t, globalThis, 'Worker', { value: SnapshotWorker, writable: true });
   t.after(subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex())));
-  let outcome = 'none';
+  let outcome: Awaited<ReturnType<typeof tryOpfsFastReopen>> | 'none' = 'none';
   registerOpfsFastReopen(async (params) => {
     const { trace } = params, { span } = trace;
     const inside = (fn: () => unknown) => async () => { await meanwhile(); return fn(); }; // the finalizer's own wait

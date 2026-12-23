@@ -265,7 +265,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     // The model this load began: gone when it was removed or everything was cleared, though the load itself is not superseded.
     const modelGone = () => isStale() || instancedShardModelRemoved(modelId, owned) || !useViewerStore.getState().models.has(modelId);
     /** After the draw: 'stale' when the drawn model is gone, 'miss' when its renderer is. Its stored copy is good either way. */
-    const adoptionLost = () => (modelGone() ? 'stale' : rendererChanged() ? 'miss' : null);
+    const adoptionLost = (): 'stale' | 'miss' | null => (modelGone() ? 'stale' : rendererChanged() ? 'miss' : null);
     const snapshotTypeToken = typeToken = {};
     // Waits for a viewport commit after beginLoad's store reset: the render it triggers is on the critical path.
     const typeOk = await trace.span('cache.typeIndexAck', () => installSnapshotTypeIndex(snapshotTypeToken, host.typeIndex));

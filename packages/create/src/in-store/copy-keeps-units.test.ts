@@ -243,14 +243,43 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps the units
   view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
   view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
   const shownProperty = view.getForEntity(WALL).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === 'Length')!;
-  const shownQuantity = view.getQuantitiesForEntity(WALL).find(set => set.name === 'Qto_Own')!.quantities.find(q => q.name === 'Length')!;
   expect(shownProperty).toMatchObject({ value: 12, unitSiScale: 0.3048006 });
   const copy = HOW[how]({ store, view, editor });
   const saved = await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
   expect(extractPropertiesOnDemand(saved, copy).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === 'Length'))
     .toMatchObject({ value: 12, unitSiScale: 0.3048006 });
   expect(extractQuantitiesOnDemand(saved, copy).find(set => set.name === 'Qto_Own')!.quantities.find(q => q.name === 'Length'))
-    .toMatchObject({ value: shownQuantity.value, explicitUnitSiScale: shownQuantity.explicitUnitSiScale });
+    .toMatchObject({ value: 30, explicitUnitSiScale: 1e-3 }); // this host reads quantities as the file relates them
+});
+
+it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps a unit whose name looks like a reference to another one', async how => {
+  // The foot is called `#57`, and record #57 is the metre.
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#57);
+#81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'#57',#80);
+#40=IFCPROPERTYSET(`).replace('IFCLENGTHMEASURE(30.),#30)', 'IFCLENGTHMEASURE(30.),#81)').replace("'Length',$,#30,30.", "'Length',$,#81,30."));
+  model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  const copy = HOW[how](model);
+  const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  for (const id of [WALL, copy]) {
+    expect(extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Length'), `property of #${id}`).toMatchObject({ value: 30, unitSiScale: 0.3048 });
+    expect(extractQuantitiesOnDemand(saved, id)[0].quantities.find(q => q.name === 'Length'), `quantity of #${id}`).toMatchObject({ value: 30, explicitUnitSiScale: 0.3048 });
+  }
+});
+
+it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps the offset of a temperature unit with the name of another one', async how => {
+  // A unit called `K` that counts from the freezing point: 20 is 293.15 K.
+  const model = await open(FILE.replace('#46,#48));', '#46,#48,#49));').replace('#40=IFCPROPERTYSET(', `#80=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
+#81=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(1.),#80);
+#82=IFCCONVERSIONBASEDUNITWITHOFFSET(#33,.THERMODYNAMICTEMPERATUREUNIT.,'K',#81,-273.15);
+#49=IFCPROPERTYSINGLEVALUE('Temperature',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),#82);
+#40=IFCPROPERTYSET(`));
+  model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  const copy = HOW[how](model);
+  const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  for (const id of [WALL, copy]) {
+    expect(extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Temperature'), `#${id}`).toMatchObject({ value: 20, unitSiScale: 1, unitSiOffset: 273.15 });
+  }
 });
 
 it('a quantity whose unit cannot be converted is copied without one when two sets of the element could be its set', async () => {

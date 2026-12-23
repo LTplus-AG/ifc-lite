@@ -69,7 +69,7 @@ export const noticesDe = {
   'notices.export.models': { one: '{models} Modelle exportiert ({count} Änderung)', other: '{models} Modelle exportiert ({count} Änderungen)' },
   'notices.export.emptySets': { one: '{count} leerer Eigenschaftssatz ausgelassen (IFCX kann keinen leeren Satz darstellen)', other: '{count} leere Eigenschaftssätze ausgelassen (IFCX kann keinen leeren Satz darstellen)' },
   'notices.export.sharedNames': { one: '{count} Eigenschaft hat in mehreren Eigenschaftssätzen denselben Namen; nur ein Wert blieb erhalten', other: '{count} Eigenschaften haben in mehreren Eigenschaftssätzen denselben Namen; jeweils nur ein Wert blieb erhalten' },
-  'notices.export.lostLags': { one: 'Der Zeitabstand von {count} Abhängigkeit konnte nicht so exportiert werden, wie er im Terminplan steht: Die Datei hat keine Form dafür, oder er war nicht lesbar', other: 'Der Zeitabstand von {count} Abhängigkeiten konnte nicht so exportiert werden, wie er im Terminplan steht: Die Datei hat keine Form dafür, oder er war nicht lesbar' },
+  'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.ifcx': 'IFCX exportiert. Knoten: {nodes}, Netze: {meshes}, Eigenschaften: {properties}',
   'notices.export.csv.entities': 'Entitäten als CSV exportiert',
   'notices.export.csv.properties': 'Eigenschaften als CSV exportiert',

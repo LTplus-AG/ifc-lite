@@ -157,13 +157,12 @@ test('unattributed edited empty schedule strips only in single-model sessions', 
 });
 
 /** Four tasks in a row; `lags` are the values of `TimeLag` between them. */
-function lagStep(schema: 'IFC2X3' | 'IFC4' | 'IFC4X3', lags: [string, string, string]): string {
-  const taskTail = schema === 'IFC2X3' ? "$,$,'T',$,$,.F.,$" : '$,$,$,$,$,$,.F.,$,$,$';
-  const task = (id: number, name: string) => `#${id}=IFCTASK('0Task000000000000000${id}',#10,'${name}',${taskTail});`;
+function lagStep(schema: 'IFC4' | 'IFC4X3', lags: [string, string, string]): string {
+  const task = (id: number, name: string) => `#${id}=IFCTASK('0Task000000000000000${id}',#10,'${name}',$,$,$,$,$,$,.F.,$,$,$);`;
   const link = (id: number, from: number, lag: string) => `#${id}=IFCRELSEQUENCE('0Link000000000000000${id}',#10,$,$,#${from},#${from + 1},${lag},.FINISH_START.,$);`;
   return SAMPLE_STEP.replace("(('IFC4'))", `(('${schema}'))`).replace('(#2),#3', '(#2),$').replace('#11=IFCWALL', [
     task(20, 'Excavate'), task(21, 'Pour'), task(22, 'Cure'), task(23, 'Strip'),
-    ...(schema === 'IFC2X3' ? [] : ['#30=IFCLAGTIME($,$,$,IFCRATIOMEASURE(0.5),.WORKTIME.);', "#31=IFCLAGTIME($,$,$,IFCDURATION('P2D'),.ELAPSEDTIME.);"]),
+    '#30=IFCLAGTIME($,$,$,IFCRATIOMEASURE(0.5),.WORKTIME.);', "#31=IFCLAGTIME($,$,$,IFCDURATION('P2D'),.ELAPSEDTIME.);",
     ...lags.map((lag, n) => link(40 + n, 20 + n, lag)), '#11=IFCWALL',
   ].join('\n'));
 }
@@ -177,9 +176,8 @@ const writtenLags = (step: string): string[] => [...step.matchAll(/=IFCRELSEQUEN
 for (const [schema, lags, expected, notice] of [
   ['IFC4', ['#30', '#31', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', "IFCDURATION('P2D'),.ELAPSEDTIME.", '$'], undefined],
   ['IFC4X3', ['#30', '#31', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', "IFCDURATION('P2D'),.ELAPSEDTIME.", '$'], undefined],
-  ['IFC2X3', ['3600.', '-7200.5', '0.'], ['3600.', '-7200.5', '0.'], undefined],
   // A number is no lag in IFC4.
-  ['IFC4', ['#30', '3600.', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', '$', '$'], /^The lag of 1 dependency /],
+  ['IFC4', ['#30', '3600.', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', '$', '$'], /^1 dependency was exported without its lag/],
 ] as const) {
   test(`an edit keeps the lags of an ${schema} file${notice ? ', or says that it cannot' : ''}, also after undo and redo`, async () => {
     const step = lagStep(schema, [...lags]);
@@ -220,14 +218,15 @@ for (const [schema, lags, expected, notice] of [
   });
 }
 
-test('an IFC4 schedule written as IFC2X3 reports each lag that has no form there', async () => {
-  const store = await parseStep(lagStep('IFC4', ['#30', '#31', '$']));
-  const target = lagStep('IFC2X3', ['0.', '0.', '0.']);
+test('an export that could not write the schedule does not report lost lags', async () => {
+  const step = lagStep('IFC4', ['3600.', '$', '$']);
+  const store = await parseStep(step);
+  const schedule = { scheduleData: extractScheduleOnDemand(store), scheduleIsEdited: true, scheduleSourceModelId: 'm' };
   clearToasts();
-  const { content } = spliceScheduleIntoExport({ content: target }, 'm', store, {
-    scheduleData: extractScheduleOnDemand(store), scheduleIsEdited: true, scheduleSourceModelId: 'm',
-  });
-  assert.deepEqual(writtenLags(content as string), ['0.', '172800.', '0.']);
-  assert.deepEqual(getToasts().map((item) => item.message), ['The lag of 2 dependencies could not be exported as it is in the schedule, because the file has no form for it or the lag could not be read']);
+  const { content } = spliceScheduleIntoExport({ content: step.replaceAll('ENDSEC;', '') }, 'm', store, schedule);
+  assert.doesNotMatch(content as string, /IFCRELSEQUENCE/);
+  assert.deepEqual(getToasts(), []);
+  spliceScheduleIntoExport({ content: step }, 'm', store, schedule);
+  assert.equal(getToasts().length, 1);
   clearToasts();
 });

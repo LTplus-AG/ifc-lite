@@ -176,7 +176,6 @@ export {
   type SerializeScheduleOptions,
   type SerializeScheduleResult,
 } from './schedule-serializer.js';
-export { projectTimeUnitSeconds } from './schedule-sequence-lag.js';
 
 // Cost (5D) extractor — IfcCostItem, IfcCostValue, IfcCostSchedule, IfcRelNests,
 // IfcRelAssignsToControl. Read model + extraction only (#4322).

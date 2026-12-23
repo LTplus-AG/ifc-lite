@@ -826,6 +826,15 @@ short symbol/unit clusters (`⌘Z`, `m²`) — and ratchets a per-file count in
 node-tests job): a file's count may never rise above its baseline row,
 and a fall also fails until `node scripts/check-i18n-literals.mjs --update` re-records it (a ratchet in both directions).
 
+The same script also scans every non-test `.ts`/`.tsx` file under
+`apps/viewer/src` for English messages passed to `toast.*` (the message and its
+action label), including those that arrive through a variable or helper in the
+same file, and for `reason: '…'` refusals in the terrain-image code. Put such
+texts in `catalogues/notices.en.ts` (terrain-image reasons in
+`site-layers.en.ts`) and, outside React, read them with `resolve` from
+`@/i18n/registry` when the message is shown. The scan does not follow text
+across files or into `error.message`.
+
 ## Italian glossary and maintenance
 
 Use piano for storey, elemento for model product, proprietà, quantità,

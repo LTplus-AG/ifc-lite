@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 import { readBCF, type BCFProject } from '@ifc-lite/bcf';
 
@@ -31,7 +32,7 @@ export async function readBCFWithDiagnostics(file: File): Promise<{
  */
 export function warnIfNoModelLoaded(loadedModelCount: number): void {
   if (loadedModelCount === 0) {
-    toast.info("BCF imported. Load the model this BCF refers to, to view its topics' viewpoints in 3D.");
+    toast.info(translate('notices.bcf.noModel'));
   }
 }
 
@@ -41,14 +42,11 @@ export function warnIfNoModelLoaded(loadedModelCount: number): void {
  */
 export function warnIfImportTruncated(readWarningCount: number): void {
   if (readWarningCount > 0) {
-    toast.error(
-      `BCF import finished, but ${readWarningCount} ${readWarningCount === 1 ? 'item was' : 'items were'} ` +
-        'skipped -- some topics or viewpoints could not be read. See the browser console for details.',
-    );
+    toast.error(translate('notices.bcf.itemsSkipped', { count: readWarningCount }));
   }
 }
 
 /** The reader can continue with BCF 2.1 rules for an unknown version. */
 export function warnIfUnsupportedVersion(message: string | undefined): void {
-  if (message) toast.error(`${message}. Some data may be missing.`);
+  if (message) toast.error(translate('notices.bcf.versionWarning', { warning: message }));
 }

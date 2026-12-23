@@ -68,7 +68,7 @@ export function copyShortcut(options: { hasTextSelection?: () => boolean } = {})
     },
     (error: unknown) => {
       console.error('[modeling] Could not load copy runtime', error);
-      if (generation === copyGeneration) toast.error('Could not load copy command; try again.');
+      if (generation === copyGeneration) toast.error(translate('notices.edit.copyNotLoaded'));
       return false;
     },
   ).finally(() => {

@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { countLiterals, isAllowlistedLiteral, findLiterals } from './lib/i18n-literals-scan.mjs';
+import { findNoticeLiterals } from './lib/i18n-notice-scan.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECKER = join(ROOT, 'scripts', 'check-i18n-literals.mjs');
@@ -208,6 +209,44 @@ test('alt is a policed attribute, same as aria-label/title/placeholder', () => {
   assert.ok(findLiterals(`<img alt="A rendered floor plan" />`).some((l) => l.text === 'A rendered floor plan'));
 });
 
+// ── Notices outside JSX (#14708, #14753) ───────────────────────────────
+
+const HOLE = (name) => '$' + '{' + name + '}';
+const notices = (source, refusals = false) => findNoticeLiterals(source, { refusals }).map((n) => n.text);
+
+test('a fixed toast text is found however it is written', () => {
+  assert.deepEqual(notices(`toast.info('Model loaded')`), ['Model loaded']);
+  assert.deepEqual(notices('toast.success(`Loaded ' + HOLE('name') + '`)'), ['Loaded']);
+  assert.deepEqual(notices(`toast.error('Could not ' + verb)`), ['Could not']);
+  assert.deepEqual(notices(`toast.error(err instanceof Error ? err.message : 'Unknown error')`), ['Unknown error']);
+  assert.deepEqual(notices(`toast.info([t('a'), 'Try again.'].join(' '))`), ['Try again.']);
+  assert.deepEqual(notices(`toast.info(t('a'), { label: 'Open', onClick })`), ['Open']);
+  assert.equal(notices(`toast.success(one ? 'One model' : 'Many models')`).length, 1, 'one message counts once');
+});
+
+test('a toast text in a variable or a function of the same file is found', () => {
+  assert.deepEqual(notices(`function f() { const message = 'Saved'; toast.info(message); }`), ['Saved']);
+  assert.deepEqual(notices(`function text(k) { switch (k) { case 1: return 'No model'; } } toast.error(text(1));`), ['No model']);
+  assert.deepEqual(notices('const note = (n) => `' + HOLE('n') + ' more`; toast.info(`' + HOLE('note(2)') + '`);'), ['more']);
+});
+
+test('translated text, codes, symbols and unrelated variables are not findings', () => {
+  assert.deepEqual(notices(`toast.info(t('notices.saved', { mode: 'fast' }))`), []);
+  assert.deepEqual(notices(`toast.info(translate(kind === 'undo' ? 'a.undo' : 'a.redo'))`), []);
+  assert.deepEqual(notices('toast.info(`' + HOLE('a') + ' (' + HOLE('b') + ')`)'), []);
+  assert.deepEqual(notices(`console.warn('Not shown'); toast.dismiss('some id')`), []);
+  assert.deepEqual(notices(`function a() { const message = 'Log line'; log(message); } function b(message) { toast.info(message); }`), []);
+  assert.deepEqual(notices(`function loop(n) { return loop(n); } toast.info(loop(1));`), [], 'recursion ends');
+});
+
+test('a refusal reason is found only where asked for, and a bare code is not text', () => {
+  const refusal = `return { ok: false, reason: 'The world file is empty.' };`;
+  assert.deepEqual(notices(refusal), []);
+  assert.deepEqual(notices(refusal, true), ['The world file is empty.']);
+  assert.deepEqual(notices(`return { ok: false, reason: 'cap' };`, true), []);
+  assert.deepEqual(notices(`return { ok: true, reason: 'Not a refusal' };`, true), []);
+});
+
 // ── CLI harness ────────────────────────────────────────────────────────
 
 function run(args, cwd) {
@@ -298,6 +337,24 @@ test('check mode fails when a file improves until --update tightens the baseline
     assert.equal(res.status, 0, res.stderr);
     res = run(['--root', dir], dir);
     assert.equal(res.status, 0, res.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a new fixed toast text outside components fails the check and names its line', () => {
+  const { dir, componentsDir } = makeTree();
+  try {
+    writeComponent(componentsDir, 'Foo.tsx', '<div>{name}</div>;');
+    const hooks = join(dir, 'apps', 'viewer', 'src', 'hooks', 'ingest');
+    mkdirSync(hooks, { recursive: true });
+    assert.equal(run(['--root', dir, '--update'], dir).status, 0);
+    writeFileSync(join(hooks, 'load.ts'), `\ntoast.info('Model loaded');`);
+    writeFileSync(join(hooks, 'load.test.ts'), `toast.info('Only in a test');`);
+    const res = run(['--root', dir], dir);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /hooks\/ingest\/load\.ts: 1 \(baseline 0, \+1\)\s+line 2: "Model loaded"/);
+    assert.doesNotMatch(res.stderr, /Only in a test/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

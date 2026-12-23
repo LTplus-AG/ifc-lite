@@ -326,16 +326,17 @@ pub(in crate::router::voids) fn opening_engulfs_host_solid(host: &Mesh, opening:
             host_centroid
         };
         if !point_inside_mesh(opening, sample) {
-            // #14414: on a thin panel the radial inset can move less than a
-            // micron along its thickness. A host face snapped to the kernel
-            // grid may then still lie outside the unsnapped opening. Retry
-            // with a half-cell minimum per axis, never past the centroid.
-            let half_cell = crate::kernel::mesh_bridge::SNAP_GRID * 0.5;
+            // #14414: on a thin panel the radial inset can move less than a micron
+            // along its thickness, while snapping moved the host face up to half a
+            // kernel cell off the unsnapped opening's, and the two can round to
+            // neighbouring f32. Retry with half a step more than both on each axis,
+            // never past the centroid: just enough ends on the opening's face (#14594).
             let mut retry = sample;
             for axis in 0..3 {
-                let delta = to_centroid[axis];
-                if (sample[axis] - vertex[axis]).abs() < half_cell {
-                    retry[axis] = vertex[axis] + delta.clamp(-half_cell, half_cell);
+                let step = f64::from((vertex[axis].abs() as f32).next_up()) - vertex[axis].abs();
+                let least = crate::kernel::mesh_bridge::SNAP_GRID * 0.5 + 1.5 * step;
+                if (sample[axis] - vertex[axis]).abs() < least {
+                    retry[axis] = vertex[axis] + to_centroid[axis].clamp(-least, least);
                 }
             }
             if retry == sample || !point_inside_mesh(opening, retry) {

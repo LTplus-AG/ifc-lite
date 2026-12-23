@@ -270,7 +270,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
     // Native-metadata models don't carry these, so bail with a descriptive
     // error rather than passing nulls through.
     if (!selectedModel.ifcDataStore) {
-      throw new Error('Selected model has no parsed IFC data store available for export');
+      throw new Error(t('notices.export.noIfcData'));
     }
 
     // ── IFC5 → always IFCX ──────────────────────────────────────────
@@ -328,7 +328,9 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
       const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions);
-      const ifcxMsg = `Exported IFCX: ${result.stats.nodeCount} nodes, ${result.stats.meshCount} meshes, ${result.stats.propertyCount} properties${losses}`;
+      const ifcxMsg = t('notices.export.ifcx', {
+        nodes: result.stats.nodeCount, meshes: result.stats.meshCount, properties: result.stats.propertyCount,
+      }) + losses;
       if (losses) toast.info(ifcxMsg); // #5201, #5376: not a plain success
       else toast.success(ifcxMsg);
       exportedFormat = 'ifcx';
@@ -338,7 +340,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
     } else {
       const exportDataStore = await ensureModelExportReady(selectedModelId);
       if (!exportDataStore) {
-        throw new Error('Model data is unavailable for export');
+        throw new Error(t('anonymizedExport.dialog.modelDataUnavailableError'));
       }
 
       const state = useViewerStore.getState();

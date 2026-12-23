@@ -13,6 +13,7 @@ import {
   type DeviceLossContextSource,
 } from './device-loss-context.js';
 import { createRecoveryBudget, startDeviceLossRecovery, type DeviceRecoverySource } from './device-loss-recovery.js';
+import { resolve as translate } from '@/i18n/registry';
 import { notifyDeviceHealth } from './device-loss-notification.js';
 import { reportDeviceRecovery, reportRecoveryBudgetExhausted } from './device-loss-recovery-report.js';
 import { useViewerStore } from '@/store';
@@ -111,12 +112,7 @@ export function reportDeviceLost(
   offerErrorReport(reportContext);
 
   captureDeviceLoss(info, context, reportContext);
-  notifyDeviceHealth('error',
-    'The graphics device was lost, so the 3D view has stopped drawing. ' +
-    (recoveryAvailable
-      ? 'Automatic recovery is starting; reload the page if it does not return.'
-      : 'Reload the page to restore rendering.'),
-  );
+  notifyDeviceHealth('error', translate(recoveryAvailable ? 'notices.gpu.lostRecovering' : 'notices.gpu.lost'));
 }
 
 function captureDeviceLoss(
@@ -256,10 +252,7 @@ export function reportPersistentRenderDegradation(
   // device-loss toast — the device is alive here, so "lost" would be a lie, but
   // the practical advice is the same.
   void import('@/components/ui/toast').then((m) => {
-    m.toast.error(
-      'The 3D view has repeatedly failed to draw and has stopped updating. ' +
-      'Reload the page to restore rendering.',
-    );
+    m.toast.error(translate('notices.gpu.drawingStopped'));
   }).catch((err) => {
     // `[Viewport]` like the rest of this module, and the message says
     // "degradation" — not `[device-loss]`, which is what this line carried and

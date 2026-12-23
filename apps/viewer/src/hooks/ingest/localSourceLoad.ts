@@ -109,6 +109,8 @@ export interface LocalLoadContext {
   tryServer(source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean>;
   tryResourceRetry: ReturnType<typeof createResourceRetry>;
   finalizeModel: FinalizeModel;
+  /** Set for a primary (`pendingPrimarySession`). */
+  announceFrame?(rtcOffset?: { x: number; y: number; z: number }): void;
   showLoadError: LoadFailureReporter;
   settleLoadUi(progress?: typeof LOAD_COMPLETE | null): void;
   revalidateServedCacheHit(hit: ServedCacheHit): Promise<void>;
@@ -194,6 +196,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   const earlyReadPromise = !contextFormat && !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) && !streamingFileOoc ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
   earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
   beginLoad();
+  // Only IFC and LandXML decide an RTC offset: a model added beside anything else need not wait for one.
+  if (contextFormat || pointCloudFormat || headFormat === 'ifcx' || headFormat === 'glb' || headFormat === '3dm') ctx.announceFrame?.();
 
   if (landXmlCandidate && !pointCloudFormat) {
     // A .xml file is handed to the authoritative LandXML parser, which

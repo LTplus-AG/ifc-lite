@@ -26,7 +26,8 @@ import { resolveProjectionOperation } from '@/lib/geo/reproject.js';
 import { modelIndices } from '@/lib/model-placement/model-indices.js';
 import { drapeProjection, groundSampleDistance, type PlanTransform } from '@/lib/terrain-imagery/drape-projection.js';
 import { coveredFraction, type TerrainImageryDrape } from '@/lib/terrain-imagery/drape-state.js';
-import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster.js';
+import { NO_CRS_SOURCE, type GeoRasterPlacement, type Parsed } from '@/lib/terrain-imagery/georaster.js';
+import { projectionRefusalText, type ProjectionRefusal } from '@/lib/terrain-imagery/projection-refusal.js';
 import { borderedGpuUvs, decodeDrapeTexture, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture.js';
 import type { GeoRasterBundle } from '@/lib/terrain-imagery/raster-bundle.js';
 import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/read-raster.js';
@@ -73,9 +74,9 @@ function flatColour(model: FederatedModel, plan: TerrainDrapePlan): [number, num
 async function toTerrainCrs(imageCrs: string, terrainCrs: string): Promise<Parsed<PlanTransform | undefined>> {
   if (imageCrs.toUpperCase() === terrainCrs.toUpperCase()) return { ok: true, value: undefined };
   const [from, to] = await Promise.all([resolveProjectionOperation(imageCrs), resolveProjectionOperation(terrainCrs)]);
-  const refuse = (id: string, reason: string): Parsed<never> => ({
+  const refuse = (id: string, reason: ProjectionRefusal): Parsed<never> => ({
     ok: false,
-    reason: translate('terrainImagery.failure.noReprojection', { imageCrs, terrainCrs, crs: id, reason: reason.replace(/-/g, ' ') }),
+    reason: translate('terrainImagery.failure.noReprojection', { imageCrs, terrainCrs, crs: id, reason: projectionRefusalText(reason) }),
   });
   if (from.kind === 'refused') return refuse(imageCrs, from.reason);
   if (to.kind === 'refused') return refuse(terrainCrs, to.reason);
@@ -115,7 +116,7 @@ async function planModel(
   if (!imageCrs) {
     return {
       ok: false,
-      reason: translate('terrainImagery.failure.imageWithoutCrs', { image: raster.name, source: raster.placement.crsSource }),
+      reason: translate('terrainImagery.failure.imageWithoutCrs', { image: raster.name, source: raster.placement.crsSource === NO_CRS_SOURCE ? translate('terrainImagery.crsSource.none') : raster.placement.crsSource }),
     };
   }
   const transform = await toTerrainCrs(imageCrs, terrainCrs.value);

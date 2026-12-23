@@ -17,7 +17,8 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
   try {
     const transaction = sparseOverlay(original);
     dispose = transaction.dispose;
-    const draft = access.draft({ ...transaction.state });
+    // Undo brings back the records a recorded clear removed, so their ids stay taken (#14449).
+    const draft = access.draft({ ...transaction.state }, record ? nextExpressId : undefined);
     const result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
       && 'then' in result && typeof result.then === 'function') {

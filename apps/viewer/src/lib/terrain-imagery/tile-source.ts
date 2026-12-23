@@ -98,7 +98,7 @@ export function wmsRequest(
   const height = Math.ceil((maxY - minY) / spec.resolution);
   if (!(width > 0 && height > 0)) return { ok: false, reason: translate('terrainImagery.failure.noExtent') };
   if (width > MAX_WMS_PIXELS_PER_SIDE || height > MAX_WMS_PIXELS_PER_SIDE) {
-    return { ok: false, reason: `${width} × ${height} px at ${spec.resolution} per pixel exceeds ${MAX_WMS_PIXELS_PER_SIDE} px per side; choose a coarser resolution.` };
+    return { ok: false, reason: translate('terrainImagery.failure.wmsTooLarge', { width, height, resolution: spec.resolution, limit: MAX_WMS_PIXELS_PER_SIDE }) };
   }
   // Snap the far corner to whole pixels so the placement is exact.
   const right = minX + width * spec.resolution;

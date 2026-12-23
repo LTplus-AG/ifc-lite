@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useMemo, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import type { SourceContainer, SourceFile, SourceProject } from '@ifc-lite/plugin-api';
@@ -70,8 +71,8 @@ export function useSourceFavourites({
       if (!result.ok) {
         toast.error(
           result.reason === 'cap'
-            ? `Favourites are limited to ${MAX_FAVOURITES_PER_PROVIDER} per source — remove one first`
-            : 'Could not save favourite — browser storage is full or unavailable',
+            ? translate('notices.sources.favouriteLimit', { limit: MAX_FAVOURITES_PER_PROVIDER })
+            : translate('notices.sources.favouriteNotSaved'),
         );
         return;
       }

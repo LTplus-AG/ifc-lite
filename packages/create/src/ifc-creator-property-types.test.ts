@@ -79,3 +79,123 @@ describe('numeric property values keep their declared measure type', () => {
     expect(lines).toContain("'Text',$,IFCLABEL('abc'),$)");
   });
 });
+
+describe('text under a declared numeric type (#14651)', () => {
+  const line = (NominalValue: string | number, Type: string): string =>
+    propertyLines([{ Name: 'P', NominalValue, Type: Type as 'IfcReal' }]);
+
+  it.each([
+    ['12.5', 'IfcReal', 'IFCREAL(12.5)'],
+    [' -2.5e1 ', 'IfcLengthMeasure', 'IFCLENGTHMEASURE(-25.)'],
+    ['0', 'IfcReal', 'IFCREAL(0.)'],
+    ['5', 'IfcPositiveLengthMeasure', 'IFCPOSITIVELENGTHMEASURE(5.)'],
+    ['12', 'IfcInteger', 'IFCINTEGER(12)'],
+    ['12', 'IfcCountMeasure', 'IFCCOUNTMEASURE(12)'],
+    ['12.5', 'IfcCountMeasure', 'IFCCOUNTMEASURE(12.5)'],
+    ['3', 'IfcPositiveInteger', 'IFCPOSITIVEINTEGER(3)'],
+  ])('writes %j under %s as %s', (value, type, expected) => {
+    expect(line(value, type)).toContain(`'P',$,${expected},$)`);
+  });
+
+  it('writes the same line as the number itself', () => {
+    for (const type of ['IfcReal', 'IfcCountMeasure', 'IfcMassMeasure']) {
+      const value = (text: string | number) => line(text, type).split('=')[1];
+      expect(value('12.5')).toBe(value(12.5));
+    }
+  });
+
+  it.each(['1234567890123456789', '-1234567890123456789'])('keeps every digit of %s', (digits) => {
+    expect(line(digits, 'IfcInteger')).toContain(`IFCINTEGER(${digits})`);
+    expect(line(digits, 'IfcCountMeasure')).toContain(`IFCCOUNTMEASURE(${digits})`);
+    expect(line(`${digits}.0`, 'IfcInteger')).toContain(`IFCINTEGER(${digits})`);
+  });
+
+  it.each([
+    ['2.0', 'IFCINTEGER(2)'],
+    ['2.50e1', 'IFCINTEGER(25)'],
+    ['-25E+1', 'IFCINTEGER(-250)'],
+    ['0e5', 'IFCINTEGER(0)'],
+    ['-0', 'IFCINTEGER(0)'],
+    ['9007199254740993', 'IFCINTEGER(9007199254740993)'],
+    ['9007199254740993e0', 'IFCINTEGER(9007199254740993)'],
+    ['-90071992547409.930e2', 'IFCINTEGER(-9007199254740993)'],
+  ])('writes the whole number %j under IfcInteger as %s', (text, written) => {
+    expect(line(text, 'IfcInteger')).toContain(`'P',$,${written},$)`);
+  });
+
+  it.each(['2.5', '-2.5', '25e-1', '1e-400', '1e-999999999', '9007199254740993.5'])('refuses the fraction %j under an integer type', (text) => {
+    for (const type of ['IfcInteger', 'IfcPositiveInteger']) {
+      expect(() => line(text, type)).toThrow(`Property 'P': ${JSON.stringify(text)} is not a whole number, so it cannot be written as ${type}`);
+    }
+  });
+
+  it.each([
+    ['IfcCountMeasure', 'IFCCOUNTMEASURE(9007199254740993)'],
+    ['IfcNumericMeasure', 'IFCNUMERICMEASURE(9007199254740993)'],
+  ])('keeps every digit of a whole number with an exponent under %s', (type, written) => {
+    expect(line('9007199254740993e0', type)).toContain(`'P',$,${written},$)`);
+  });
+
+  it('keeps a fraction under a type that holds one', () => {
+    expect(line('25e-1', 'IfcReal')).toContain("'P',$,IFCREAL(2.5),$)");
+    expect(line('2.5', 'IfcCountMeasure')).toContain("'P',$,IFCCOUNTMEASURE(2.5),$)");
+  });
+
+  it('refuses an exponent that only a long row of zeros could spell out', () => {
+    for (const text of ['1e1000000', '1e999999999']) expect(() => line(text, 'IfcInteger')).toThrow(/is not a number/);
+    expect(() => line('1e300', 'IfcInteger')).toThrow(/STEP INTEGER/);
+  });
+
+  it.each([
+    ['1e-11', 'IFCREAL(1.E-11)'],
+    ['-2.5e-12', 'IFCREAL(-2.5E-12)'],
+    ['1.23456789012e-7', 'IFCREAL(1.23456789012E-7)'],
+  ])('keeps the small number %s, as text and as a number', (text, written) => {
+    expect(line(text, 'IfcReal')).toContain(`'P',$,${written},$)`);
+    expect(line(Number(text), 'IfcReal')).toContain(`'P',$,${written},$)`);
+  });
+
+  it.each(['', '   '])('writes blank text %j as no value', (blank) => {
+    for (const type of ['IfcReal', 'IfcInteger', 'IfcLengthMeasure', 'IfcCountMeasure']) {
+      expect(line(blank, type)).toContain("'P',$,$,$)");
+    }
+  });
+
+  it.each(['abc', '12,5', '12 m', '0x10', 'NaN', 'Infinity', '1e999', '.'])('refuses %j and names the property and its type', (text) => {
+    expect(() => line(text, 'IfcReal')).toThrow(`Property 'P': ${JSON.stringify(text)} is not a number, so it cannot be written as IfcReal`);
+    expect(() => line(text, 'IfcInteger')).toThrow(/IfcInteger/);
+  });
+
+  it('writes nothing of a set in which one value is refused', () => {
+    const creator = new IfcCreator();
+    const storey = creator.addIfcBuildingStorey({ Name: 'GF', Elevation: 0 });
+    const wall = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3 });
+    const add = (second: string) => creator.addIfcPropertySet(wall, {
+      Name: 'Pset_T',
+      Properties: [{ Name: 'A', NominalValue: '2.5', Type: 'IfcReal' }, { Name: 'B', NominalValue: second, Type: 'IfcReal' }],
+    });
+    expect(() => add('abc')).toThrow(/Property 'B'/);
+    add('3');
+    const { content } = creator.toIfc();
+    // Only the second, accepted call is in the file.
+    for (const type of ['IFCPROPERTYSET', 'IFCRELDEFINESBYPROPERTIES']) expect(content.split(`=${type}(`)).toHaveLength(2);
+    expect(content.split('=IFCPROPERTYSINGLEVALUE(')).toHaveLength(3);
+    // The refused call used up no record numbers either.
+    const ids = [...content.matchAll(/^#(\d+)=/gm)].map((match) => Number(match[1])).sort((a, b) => a - b);
+    expect(ids).toEqual(ids.map((_, index) => index + 1));
+  });
+
+  it('refuses a number that has no INTEGER literal', () => {
+    expect(() => line('1e21', 'IfcInteger')).toThrow(/STEP INTEGER/);
+    expect(() => line(Number.NaN, 'IfcInteger')).toThrow(/STEP INTEGER/);
+    expect(() => line(Number.NaN, 'IfcReal')).toThrow(/STEP REAL/);
+  });
+
+  it('leaves text under a text type alone, numeric or not', () => {
+    // IfcDescriptiveMeasure is a measure by name and a STRING by definition.
+    for (const type of ['IfcLabel', 'IfcText', 'IfcIdentifier', 'IfcDescriptiveMeasure']) {
+      expect(line('12.5', type)).toContain(`${type.toUpperCase()}('12.5')`);
+      expect(line('', type)).toContain(`${type.toUpperCase()}('')`);
+    }
+  });
+});

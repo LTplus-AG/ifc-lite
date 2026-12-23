@@ -107,6 +107,16 @@ describe('text under a declared numeric type (#14651)', () => {
   it.each(['1234567890123456789', '-1234567890123456789'])('keeps every digit of %s', (digits) => {
     expect(line(digits, 'IfcInteger')).toContain(`IFCINTEGER(${digits})`);
     expect(line(digits, 'IfcCountMeasure')).toContain(`IFCCOUNTMEASURE(${digits})`);
+    expect(line(`${digits}.0`, 'IfcInteger')).toContain(`IFCINTEGER(${digits})`);
+  });
+
+  it.each([
+    ['1e-11', 'IFCREAL(1.E-11)'],
+    ['-2.5e-12', 'IFCREAL(-2.5E-12)'],
+    ['1.23456789012e-7', 'IFCREAL(1.23456789012E-7)'],
+  ])('keeps the small number %s, as text and as a number', (text, written) => {
+    expect(line(text, 'IfcReal')).toContain(`'P',$,${written},$)`);
+    expect(line(Number(text), 'IfcReal')).toContain(`'P',$,${written},$)`);
   });
 
   it.each(['', '   '])('writes blank text %j as no value', (blank) => {
@@ -120,9 +130,29 @@ describe('text under a declared numeric type (#14651)', () => {
     expect(() => line(text, 'IfcInteger')).toThrow(/IfcInteger/);
   });
 
+  it('writes nothing of a set in which one value is refused', () => {
+    const creator = new IfcCreator();
+    const storey = creator.addIfcBuildingStorey({ Name: 'GF', Elevation: 0 });
+    const wall = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3 });
+    const add = (second: string) => creator.addIfcPropertySet(wall, {
+      Name: 'Pset_T',
+      Properties: [{ Name: 'A', NominalValue: '2.5', Type: 'IfcReal' }, { Name: 'B', NominalValue: second, Type: 'IfcReal' }],
+    });
+    expect(() => add('abc')).toThrow(/Property 'B'/);
+    add('3');
+    const { content } = creator.toIfc();
+    // Only the second, accepted call is in the file.
+    for (const type of ['IFCPROPERTYSET', 'IFCRELDEFINESBYPROPERTIES']) expect(content.split(`=${type}(`)).toHaveLength(2);
+    expect(content.split('=IFCPROPERTYSINGLEVALUE(')).toHaveLength(3);
+    // The refused call used up no record numbers either.
+    const ids = [...content.matchAll(/^#(\d+)=/gm)].map((match) => Number(match[1])).sort((a, b) => a - b);
+    expect(ids).toEqual(ids.map((_, index) => index + 1));
+  });
+
   it('refuses a number that has no INTEGER literal', () => {
     expect(() => line('1e21', 'IfcInteger')).toThrow(/STEP INTEGER/);
     expect(() => line(Number.NaN, 'IfcInteger')).toThrow(/STEP INTEGER/);
+    expect(() => line(Number.NaN, 'IfcReal')).toThrow(/STEP REAL/);
   });
 
   it('leaves text under a text type alone, numeric or not', () => {

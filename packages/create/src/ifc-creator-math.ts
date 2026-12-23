@@ -9,7 +9,7 @@
 
 import { escapeStepString, firstProjAxis, formatStepReal } from '@ifc-lite/data';
 import { isWhollyNumeric } from '@ifc-lite/encoding';
-import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { getSchemaRegistryForVersion, type SchemaRegistry } from '@ifc-lite/parser';
 import { expressPrimitive } from './in-store/schema-attributes.js';
 import type { Point3D, PropertyDef, QuantityDef } from './types.js';
 
@@ -213,9 +213,21 @@ function int(v: number): string {
   return `${Math.round(v)}`;
 }
 
+/**
+ * Format a property's REAL literal with every digit. {@link num} keeps ten decimal
+ * places, which writes 1e-11 as zero. A value that has no literal throws there.
+ */
+function real(v: number): string {
+  return Number.isFinite(v) ? formatStepReal(v) : num(v);
+}
+
+let ifc4Registry: SchemaRegistry | undefined;
+
 /** The declared type's EXPRESS primitive. The IFC4 names cover the numeric IfcValue members of all three schemas. */
 function valuePrimitive(typeName: string): string {
-  return expressPrimitive(getSchemaRegistryForVersion('IFC4'), typeName);
+  // Kept: the getter walks every entity on each call, and this runs for each property.
+  ifc4Registry ??= getSchemaRegistryForVersion('IFC4');
+  return expressPrimitive(ifc4Registry, typeName);
 }
 
 /**
@@ -230,8 +242,9 @@ function serializeNumericText(prop: PropertyDef, text: string, typeName: string,
     throw new Error(`Property '${prop.Name}': ${JSON.stringify(text)} is not a number, so it cannot be written as ${typeName}`);
   }
   // A whole number beyond 2^53 is written as it stands: a double would change its digits.
-  if (primitive !== 'REAL' && /^[+-]?\d+$/.test(digits) && !Number.isSafeInteger(value)) {
-    return `${typeName.toUpperCase()}(${digits})`;
+  const whole = /^([+-]?\d+)(?:\.0*)?$/.exec(digits)?.[1];
+  if (primitive !== 'REAL' && whole && !Number.isSafeInteger(value)) {
+    return `${typeName.toUpperCase()}(${whole})`;
   }
   return serializePropertyValue({ ...prop, NominalValue: value });
 }
@@ -262,11 +275,11 @@ export function serializePropertyValue(prop: PropertyDef): string {
     // number as IFCINTEGER or IFCREAL whatever `Type` said, so a
     // `ThermalTransmittance` declared an IfcThermalTransmittanceMeasure came out
     // an IFCREAL and failed any IDS data-type check against Pset_WallCommon.
-    if (NON_NUMERIC_TYPES.has(typeName)) return `IFCREAL(${num(val)})`;
+    if (NON_NUMERIC_TYPES.has(typeName)) return `IFCREAL(${real(val)})`;
     assertStepTypeName(typeName);
     const isInteger = valuePrimitive(typeName) === 'INTEGER'
       || (INTEGER_VALUED_MEASURES.has(typeName) && Number.isInteger(val));
-    return `${typeName.toUpperCase()}(${isInteger ? int(val) : num(val)})`;
+    return `${typeName.toUpperCase()}(${isInteger ? int(val) : real(val)})`;
   }
   if (typeof val === 'boolean') {
     // `Type: 'IfcLogical'` (tri-state) must not be downgraded to IFCBOOLEAN.

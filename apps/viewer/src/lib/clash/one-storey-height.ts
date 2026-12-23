@@ -45,12 +45,21 @@ function movesPending(state: ViewerState, only?: string): boolean {
 
 /** Whether a run can go on with `now`: hiding, collapsing or renaming a model writes a new map, but moves no shape. */
 export function sameShapes(start: ViewerState['models'], now: ViewerState['models']): boolean {
-  if (start === now) return true;
-  return start.size === now.size && [...start].every(([id, model]) => {
+  return start === now || (sameModels(start, now) && [...start].every(([id, model]) => now.get(id)!.geometryResult === model.geometryResult));
+}
+
+/** The same models with the same data. Their shapes may have been released or read back. */
+function sameModels(start: ViewerState['models'], now: ViewerState['models']): boolean {
+  return start === now || (start.size === now.size && [...start].every(([id, model]) => {
     const current = now.get(id);
-    return current !== undefined && current.ifcDataStore === model.ifcDataStore && current.geometryResult === model.geometryResult
-      && current.idOffset === model.idOffset;
-  });
+    return current !== undefined && current.ifcDataStore === model.ifcDataStore && current.idOffset === model.idOffset;
+  }));
+}
+
+/** For a reader that waited for stored shapes: an edit, a move or another model since `begun` may not fit the run's rules any more. */
+export function assertUnchanged(begun: ViewerState, now: ViewerState): void {
+  if (now.modelPlacement.revision !== begun.modelPlacement.revision || now.mutationVersion !== begun.mutationVersion
+    || !sameModels(begun.models, now.models)) throw new ClashRunInterruptedError('modelsChanged');
 }
 
 /** The models a run can take elements from, by what tells a replaced one apart. */

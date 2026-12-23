@@ -616,15 +616,25 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     assert.equal(sameShapes(new Map([['A', { ...empty, ifcDataStore: undefined } as never]]), new Map([['B', empty]])), false);
   });
 
-  it('#14803 a main-thread run says that the models changed when one is moved while a stored one is read', async () => {
-    await mount(false, true);
-    const seq = useViewerStore.getState().clashRunSeq;
-    midRun = moveModel;
-    await act(async () => { await api.run([RULE]); });
-    assert.match(useViewerStore.getState().clashError ?? '', MODELS_CHANGED);
-    assert.equal(useViewerStore.getState().clashErrorKind, 'unavailable');
-    assert.equal(useViewerStore.getState().clashRunSeq, seq, 'nothing is published');
-  });
+  for (const { what, worker, detect } of RUNS) {
+    // A main-thread run reads the models it started with, so one that is only added does not disturb it.
+    for (const [change, apply] of [['moved', moveModel], ['edited', edit], ...(worker ? [['added', addModel] as const] : [])] as const) {
+      it(`#14803 ${what} says that the models changed when one is ${change} while a stored one is read`, async () => {
+        await mount(worker !== null, true);
+        if (worker) restoreWorker = installClashWorker(() => {});
+        const seq = useViewerStore.getState().clashRunSeq;
+        let changes = 0;
+        midRun = () => { if (!changes++) apply(); };
+        await act(async () => { await detect(); });
+        const state = useViewerStore.getState();
+        assert.equal(changes, 1, 'the changed models are not read');
+        assert.match(state.clashError ?? '', MODELS_CHANGED);
+        assert.equal(state.clashErrorKind, 'unavailable');
+        assert.equal(state.clashRunSeq, seq, 'nothing is published');
+        assert.equal(state.clashRunning, false);
+      });
+    }
+  }
 
   for (const { what, worker, detect } of RUNS) {
     it(`#14803 ${what} names the model that could not be read, also when another one is replaced meanwhile`, async (t) => {

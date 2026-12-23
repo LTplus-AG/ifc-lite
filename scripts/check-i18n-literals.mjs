@@ -44,7 +44,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from '
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { countLiterals } from './lib/i18n-literals-scan.mjs';
-import { findNoticeLiterals } from './lib/i18n-notice-scan.mjs';
+import { findNoticeLiterals, mayHoldNotice } from './lib/i18n-notice-scan.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPTS_DIR, '..');
@@ -154,7 +154,7 @@ for (const path of noticePaths) {
   if (NOTICE_SKIP_RE.test(rel)) continue;
   const source = readFileSync(path, 'utf8');
   const refusals = REFUSAL_RE.test(rel);
-  if (!refusals && !source.includes('toast')) continue;
+  if (!refusals && !mayHoldNotice(source)) continue;
   const notices = findNoticeLiterals(source, { fileName: path, refusals });
   if (notices.length === 0) continue;
   counts[rel] = (counts[rel] ?? 0) + notices.length;

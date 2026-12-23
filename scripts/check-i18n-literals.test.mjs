@@ -230,6 +230,29 @@ test('a toast text in a variable or a function of the same file is found', () =>
   assert.deepEqual(notices('const note = (n) => `' + HOLE('n') + ' more`; toast.info(`' + HOLE('note(2)') + '`);'), ['more']);
 });
 
+test('every toast method counts, also on a lazily loaded module', () => {
+  assert.deepEqual(notices(`toast.transientError('Cannot split this wall', 3000)`), ['Cannot split this wall']);
+  assert.deepEqual(notices(`toast.someLaterMethod('Saved')`), ['Saved']);
+  assert.deepEqual(notices(`void import('@/components/ui/toast').then((m) => { m.toast.error('Reload ' + 'the page.'); })`), ['Reload']);
+  assert.deepEqual(notices(`(await import('@/components/ui/toast')).toast.info('Model loaded')`), ['Model loaded']);
+});
+
+test('a helper that passes its message on to a toast counts', () => {
+  assert.deepEqual(notices(`notifyCommandRefusal('Cannot split this wall')`), ['Cannot split this wall']);
+  assert.deepEqual(notices(`notifyDeviceHealth('error', 'The device was lost.')`), ['The device was lost.']);
+  assert.deepEqual(notices(`notifyDeviceHealth('error', translate('notices.gpu.lost'))`), []);
+});
+
+test('shorthand properties and an action in a variable are found', () => {
+  const refusal = `function f() { const reason = 'Invalid world file'; return { ok: false, reason }; }`;
+  assert.deepEqual(notices(refusal, true), ['Invalid world file']);
+  assert.deepEqual(notices(refusal), [], 'only where refusals are asked for');
+  assert.deepEqual(notices(`function f() { const label = 'Undo'; toast.info(t('a'), { label, onClick }); }`), ['Undo']);
+  assert.deepEqual(notices(`function f() { const action = { label: 'Undo', onClick }; toast.info(t('a'), action); }`), ['Undo']);
+  assert.deepEqual(notices(`toast.info(t('a'), done ? undefined : { label: 'Undo', onClick })`), ['Undo']);
+  assert.deepEqual(notices(`function f(reason) { return { ok: false, reason }; }`, true), []);
+});
+
 test('translated text, codes, symbols and unrelated variables are not findings', () => {
   assert.deepEqual(notices(`toast.info(t('notices.saved', { mode: 'fast' }))`), []);
   assert.deepEqual(notices(`toast.info(translate(kind === 'undo' ? 'a.undo' : 'a.redo'))`), []);
@@ -350,10 +373,12 @@ test('a new fixed toast text outside components fails the check and names its li
     mkdirSync(hooks, { recursive: true });
     assert.equal(run(['--root', dir, '--update'], dir).status, 0);
     writeFileSync(join(hooks, 'load.ts'), `\ntoast.info('Model loaded');`);
+    writeFileSync(join(hooks, 'split.ts'), `notifyCommandRefusal('Cannot split this wall');`);
     writeFileSync(join(hooks, 'load.test.ts'), `toast.info('Only in a test');`);
     const res = run(['--root', dir], dir);
     assert.equal(res.status, 1);
     assert.match(res.stderr, /hooks\/ingest\/load\.ts: 1 \(baseline 0, \+1\)\s+line 2: "Model loaded"/);
+    assert.match(res.stderr, /hooks\/ingest\/split\.ts: 1/, 'a file with a helper but no toast of its own');
     assert.doesNotMatch(res.stderr, /Only in a test/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -6,7 +6,10 @@
  * The second detector `check-i18n-literals.mjs` runs (#14708, #14753): fixed
  * text that reaches the user outside JSX.
  *
- * - `toast.success|error|info(…)`: the message, and the label of its action.
+ * - `toast.anything(…)` except `dismiss`, also as `m.toast.anything(…)`: the
+ *   message, and the label of its action.
+ * - The helpers in `NOTICE_HELPERS`, which pass their message on to a toast in
+ *   another file.
  * - `{ ok: false, reason: … }`, only where asked for: the reason of a refusal
  *   that a translated message quotes.
  *
@@ -18,7 +21,11 @@
 import ts from 'typescript';
 import { isAllowlistedLiteral } from './i18n-literals-scan.mjs';
 
-const TOAST_METHODS = new Set(['success', 'error', 'info']);
+/** Which argument is the message. Add a helper here when it hands a finished text to a toast. */
+const NOTICE_HELPERS = new Map([['notifyCommandRefusal', 0], ['notifyDeviceHealth', 1]]);
+
+/** Whether `source` can hold a notice at all; a cheap check before it is parsed. */
+export const mayHoldNotice = (source) => source.includes('toast') || [...NOTICE_HELPERS.keys()].some((name) => source.includes(name));
 
 /** The declaration `name` refers to at `from`: the one in the innermost scope around it. */
 function declarationOf(name, from) {
@@ -91,20 +98,36 @@ function textsOf(expr, seen = new Set()) {
   return called ? [] : textsOf(declaration, next);
 }
 
+/** The value of `{ name: value }` or of the shorthand `{ name }`. */
 function propertyNamed(object, name) {
-  const property = object.properties.find((p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name);
-  return property?.initializer;
+  for (const p of object.properties) {
+    if (ts.isShorthandPropertyAssignment(p) && p.name.text === name) return p.name;
+    if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name) return p.initializer;
+  }
+  return undefined;
 }
+
+/** The object literals `expr` can be, itself or through a variable. */
+function objectsOf(expr) {
+  if (ts.isObjectLiteralExpression(expr)) return [expr];
+  if (ts.isArrayLiteralExpression(expr)) return expr.elements.flatMap(objectsOf);
+  if (ts.isConditionalExpression(expr)) return [...objectsOf(expr.whenTrue), ...objectsOf(expr.whenFalse)];
+  const declaration = ts.isIdentifier(expr) ? declarationOf(expr.text, expr) : null;
+  return declaration && ts.isObjectLiteralExpression(declaration) ? [declaration] : [];
+}
+
+const isToast = (expr) => (ts.isIdentifier(expr) ? expr : ts.isPropertyAccessExpression(expr) ? expr.name : null)?.text === 'toast';
 
 /** The expressions of `node` that a user reads, if it is one of the shapes above. */
 function messagesIn(node, refusals) {
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-    && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'toast'
-    && TOAST_METHODS.has(node.expression.name.text)) {
+    && isToast(node.expression.expression) && node.expression.name.text !== 'dismiss') {
     const [message, action] = node.arguments;
-    const actions = !action ? [] : ts.isArrayLiteralExpression(action) ? action.elements : [action];
-    const labels = actions.filter(ts.isObjectLiteralExpression).map((object) => propertyNamed(object, 'label'));
+    const labels = action ? objectsOf(action).map((object) => propertyNamed(object, 'label')) : [];
     return [message, ...labels].filter(Boolean);
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && NOTICE_HELPERS.has(node.expression.text)) {
+    return [node.arguments[NOTICE_HELPERS.get(node.expression.text)]].filter(Boolean);
   }
   if (refusals && ts.isObjectLiteralExpression(node)) {
     const ok = propertyNamed(node, 'ok');

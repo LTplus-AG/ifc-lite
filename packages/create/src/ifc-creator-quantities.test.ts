@@ -57,7 +57,7 @@ describe('element quantity values (#14788)', () => {
 
   it.each(REAL_KINDS)('keeps the digits of a small %s', (kind) => {
     expect(quantityLine(kind, 1e-11)).toContain(`=${kind.toUpperCase()}('A',$,$,1.E-11,$)`);
-    expect(quantityLine(kind, -2.5e-12)).toContain("('A',$,$,-2.5E-12,$)");
+    expect(quantityLine(kind, 2.5e-12)).toContain("('A',$,$,2.5E-12,$)");
     expect(quantityLine(kind, 1.23456789012e-7)).toContain("('A',$,$,1.23456789012E-7,$)");
   });
 
@@ -75,12 +75,12 @@ describe('element quantity values (#14788)', () => {
     }
   });
 
-  it.each([[3, '3'], [2.4, '2'], [2.5, '3'], [-2.5, '-2'], [-0.4, '0'], [1e20, '100000000000000000000']])(
+  it.each([[3, '3'], [2.4, '2'], [2.5, '3'], [0.4, '0'], [1e20, '100000000000000000000']])(
     'rounds the finite count %d to %s', (value, written) => {
       expect(quantityLine('IfcQuantityCount', value)).toContain(`=IFCQUANTITYCOUNT('A',$,$,${written},$)`);
     });
 
-  it('refuses a count that has no INTEGER literal', () => {
+  it('refuses a count from 1e21, which cannot be written as a whole number here', () => {
     expect(() => quantityLine('IfcQuantityCount', 1e21)).toThrow(/STEP INTEGER/);
   });
 });

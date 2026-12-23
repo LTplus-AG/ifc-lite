@@ -6,18 +6,28 @@
 
 use nalgebra::Matrix4;
 
-/// Reverse every triangle in `indices` when the linear part of `transform`
-/// mirrors (negative determinant). Transforming positions alone then leaves the
-/// triangles wound against the transformed normals, turning an outward solid
-/// inside out. A proper, singular or NaN transform changes nothing.
-///
-/// The second and third corners swap, as in `mesh_orient`, so the first corner
-/// of each triangle stays put.
+/// Whether the linear part of `transform` mirrors (negative determinant). A
+/// proper, singular or NaN transform does not.
+#[inline]
+pub(crate) fn mirrors(transform: &Matrix4<f64>) -> bool {
+    transform.fixed_view::<3, 3>(0, 0).determinant() < 0.0
+}
+
+/// Reverse every triangle in `indices`: the second and third corners swap, as
+/// in `mesh_orient`, so the first corner of each triangle stays put.
+#[inline]
+pub(crate) fn rewind(indices: &mut [u32]) {
+    for triangle in indices.chunks_exact_mut(3) {
+        triangle.swap(1, 2);
+    }
+}
+
+/// [`rewind`] `indices` when `transform` [`mirrors`]. Transforming positions
+/// alone then leaves the triangles wound against the transformed normals,
+/// turning an outward solid inside out.
 #[inline]
 pub(crate) fn rewind_if_mirrored(indices: &mut [u32], transform: &Matrix4<f64>) {
-    if transform.fixed_view::<3, 3>(0, 0).determinant() < 0.0 {
-        for triangle in indices.chunks_exact_mut(3) {
-            triangle.swap(1, 2);
-        }
+    if mirrors(transform) {
+        rewind(indices);
     }
 }

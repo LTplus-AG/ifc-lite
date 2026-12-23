@@ -19,7 +19,11 @@ impl MappingControl<'_> {
         // that claim back without attributing the refusal to its child policy.
         if let Action::StyledItems(pending) = std::mem::replace(&mut self.action, Action::Taken) {
             if let Some(Template { claim }) = pending.template {
-                router.rollback_logical_template(pending.source_id, claim);
+                router.rollback_logical_template(
+                    pending.source_id,
+                    pending.transform.as_ref(),
+                    claim,
+                );
             }
         }
         let (budget, limit, reached) = refusal.details();
@@ -60,7 +64,11 @@ impl MappingControl<'_> {
             // Never settle a partial template as successfully materialized.
             if let Sink::Styled { template, .. } = &mut level.sink {
                 if let Some(Template { claim }) = template.take() {
-                    router.rollback_logical_template(level.source_id, claim);
+                    router.rollback_logical_template(
+                        level.source_id,
+                        level.transform.as_ref(),
+                        claim,
+                    );
                 }
             }
         }

@@ -63,15 +63,15 @@ struct Run {
     instances: usize,
 }
 
-struct Prepared {
-    pre: PrepassOnceData,
-    jobs: Vec<[u32; 3]>,
-    sources: Vec<u32>,
-    counts: Vec<u32>,
-    job_plan: Vec<u32>,
+pub(super) struct Prepared {
+    pub(super) pre: PrepassOnceData,
+    pub(super) jobs: Vec<[u32; 3]>,
+    pub(super) sources: Vec<u32>,
+    pub(super) counts: Vec<u32>,
+    pub(super) job_plan: Vec<u32>,
 }
 
-fn prepare(content: &[u8]) -> Prepared {
+pub(super) fn prepare(content: &[u8]) -> Prepared {
     let api = IfcAPI::new();
     let pre = api.build_prepass_once_data(content);
     let jobs: Vec<[u32; 3]> =
@@ -103,7 +103,7 @@ fn prepare(content: &[u8]) -> Prepared {
     Prepared { sources: types.browser_instance_sources(), counts: types.browser_instance_counts(), pre, jobs, job_plan }
 }
 
-fn wire<'a>(jobs_flat: &'a [u32], pre: &'a PrepassOnceData) -> BatchWire<'a> {
+pub(super) fn wire<'a>(jobs_flat: &'a [u32], pre: &'a PrepassOnceData) -> BatchWire<'a> {
     let (rtc_x, rtc_y, rtc_z) = pre.meta.frame.rtc_offset();
     BatchWire {
         jobs_flat,
@@ -274,6 +274,11 @@ fn global_plan_matches_the_flat_reference_on_fzk_haus() {
 #[test]
 fn global_plan_matches_the_flat_reference_on_mapped_instances() {
     check("../geometry/tests/fixtures/mapped_instances_synthetic.ifc", 8);
+}
+
+#[test]
+fn global_plan_matches_the_flat_reference_on_mirrored_instances_14582() {
+    check("../geometry/tests/fixtures/mirrored_instances_synthetic.ifc", 36);
 }
 
 /// Heavy real models, by hand: `IFC_LITE_GLOBAL_PLAN_MODELS=a.ifc:b.ifc cargo test -p ifc-lite-wasm

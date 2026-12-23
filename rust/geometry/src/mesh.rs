@@ -33,7 +33,8 @@ pub struct InstanceMeta {
     /// grouped to a congruent-but-not-identical template. `None` ⇒ identity (the
     /// exact-bit tier). Composed innermost: world = transform · local · canonical.
     pub canonical_transform: Option<[f64; 16]>,
-    /// Representation-identity key: RepresentationMap id (mapped) or geometry hash (direct).
+    /// Representation-identity key: RepresentationMap id and side (mapped, `instancing::handed`)
+    /// or geometry hash (direct).
     pub rep_identity: u128,
     /// Whether this mesh is provably shareable (not void-cut / not site-rotated).
     pub instanceable: bool,

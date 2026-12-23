@@ -52,9 +52,11 @@ pub(crate) type SharedGlobalPlan = Arc<Mutex<GlobalPlan>>;
 
 impl GlobalPlan {
     /// The planned source a mesh belongs to: its `rep_identity` when that is a
-    /// planned source id, else the planned source naming its item.
+    /// planned source id, on either side (#14582), else the planned source
+    /// naming its item.
     pub(super) fn mapped_source(&self, rep: u128, item: Option<u32>) -> Option<u32> {
         u32::try_from(rep)
+            .or_else(|_| u32::try_from(ifc_lite_geometry::mirrored_twin(rep)))
             .ok()
             .filter(|id| self.mapped.contains(id))
             .or_else(|| item.and_then(|item| self.mapped_items.get(&item).copied()))

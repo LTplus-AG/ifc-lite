@@ -122,12 +122,12 @@ impl GeometryRouter {
     }
 
     /// Batch-local don't-bake template decision: returns `true` (materialize as the
-    /// batch-local template) the FIRST time this router sees `source_id`, `false`
-    /// (don't-bake) every time after. Idempotent per source within one router/batch.
-    pub(crate) fn mark_source_materialized_if_first(&self, source_id: u32) -> bool {
+    /// batch-local template) the FIRST time this router sees `rep_identity` (one side
+    /// of a source), `false` (don't-bake) every time after.
+    pub(crate) fn mark_template_if_first(&self, rep_identity: u128) -> bool {
         self.instanced_sources_materialized
             .borrow_mut()
-            .insert(source_id)
+            .insert(rep_identity)
     }
 
     /// Disable content-dedup (drops the cache reference so `item_dedup_key`

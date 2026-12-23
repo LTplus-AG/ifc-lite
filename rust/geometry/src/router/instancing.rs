@@ -10,6 +10,7 @@
 
 use super::mapped_item::source;
 use super::GeometryRouter;
+use crate::instancing::mapped_rep_identity;
 use crate::math::mat4;
 use crate::{InstanceMeta, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
@@ -19,7 +20,7 @@ use std::sync::Arc;
 /// A provisional batch-local template claim (see
 /// [`GeometryRouter::claim_template`]): settled once its occurrence finished.
 pub(crate) struct TemplateClaim {
-    source_id: u32,
+    rep_identity: u128,
     permit: Option<crate::resource::Reservation>,
 }
 
@@ -73,12 +74,22 @@ impl GeometryRouter {
     /// batch-local mode: the FIRST occurrence this router sees, so each batch
     /// is a self-contained shard. Both emit identical world triangles.
     ///
+    /// A plain and a mirrored copy never share a template (`instancing::handed`),
+    /// so the side `transform` puts this copy on counts too: a batch claims one
+    /// template per side, and native mode's finalize bakes the side the plan's
+    /// occurrence is not on.
+    ///
     /// Under a resource account a batch-local claim is provisional: the marker
     /// is admitted before insertion and kept only by [`Self::settle_template`]
     /// once the template materialized geometry, so a refused or empty template
     /// leaves the next occurrence free to become it. Without an account the
     /// claim is permanent, as it always was.
-    pub(crate) fn claim_template(&self, item_id: u32, source_id: u32) -> Result<(bool, Option<TemplateClaim>)> {
+    pub(crate) fn claim_template(
+        &self,
+        item_id: u32,
+        source_id: u32,
+        transform: Option<&Matrix4<f64>>,
+    ) -> Result<(bool, Option<TemplateClaim>)> {
         if !self.instancing_batch_local() {
             let template = self
                 .output_instancing_plan()
@@ -86,12 +97,13 @@ impl GeometryRouter {
                 .map_or(item_id, |&(_, template)| template);
             return Ok((item_id == template, None));
         }
+        let rep_identity = mapped_rep_identity(source_id, transform);
         let accounted = crate::resource::is_active();
         let mut permit = None;
-        if accounted && !self.instanced_sources_materialized.borrow().contains(&source_id) {
+        if accounted && !self.instanced_sources_materialized.borrow().contains(&rep_identity) {
             // The marker id is admitted before insertion; hash-table control
             // and allocator backing stay opaque coverage.
-            let cost = crate::resource::Cost { work: 1, live_bytes: std::mem::size_of::<u32>() as u64,
+            let cost = crate::resource::Cost { work: 1, live_bytes: std::mem::size_of::<u128>() as u64,
                 ..crate::resource::Cost::default() };
             permit = Some(crate::resource::charge(cost)?);
             self.instanced_sources_materialized
@@ -99,8 +111,8 @@ impl GeometryRouter {
                 .try_reserve(1)
                 .map_err(|_| crate::resource::allocation_failure())?;
         }
-        let template = self.mark_source_materialized_if_first(source_id);
-        Ok((template, (accounted && template).then_some(TemplateClaim { source_id, permit })))
+        let template = self.mark_template_if_first(rep_identity);
+        Ok((template, (accounted && template).then_some(TemplateClaim { rep_identity, permit })))
     }
 
     /// Keep a provisional template claim once its occurrence materialized
@@ -112,18 +124,23 @@ impl GeometryRouter {
             }
             return;
         }
-        self.instanced_sources_materialized.borrow_mut().remove(&claim.source_id);
+        self.instanced_sources_materialized.borrow_mut().remove(&claim.rep_identity);
     }
 
     /// Logical refusal withholds the template even without a resource account.
     /// The caller owns this first-template marker; unrelated claims are untouched.
-    pub(crate) fn rollback_logical_template(&self, source_id: u32, claim: Option<TemplateClaim>) {
+    pub(crate) fn rollback_logical_template(
+        &self,
+        source_id: u32,
+        transform: Option<&Matrix4<f64>>,
+        claim: Option<TemplateClaim>,
+    ) {
         if let Some(claim) = claim {
             self.settle_template(claim, false);
         } else if self.instancing_batch_local() {
             self.instanced_sources_materialized
                 .borrow_mut()
-                .remove(&source_id);
+                .remove(&mapped_rep_identity(source_id, transform));
         }
     }
 
@@ -150,20 +167,21 @@ impl GeometryRouter {
     }
 
     /// The instance-only placeholder of a don't-bake occurrence: empty geometry
-    /// carrying the scaled mapping transform and the source's `rep_identity`.
+    /// carrying the scaled mapping transform and the `rep_identity` of the
+    /// source's side it needs.
     /// `apply_submesh_placement` folds the world placement into its transform;
     /// the finalize turns it into an occurrence against the template.
     pub(crate) fn dont_bake_placeholder(source_id: u32, transform: Option<&Matrix4<f64>>) -> Mesh {
         let mut placeholder = Mesh::new();
         placeholder.instance_meta = Some(InstanceMeta::instanceable(
-            source_id as u128,
+            mapped_rep_identity(source_id, transform),
             transform.map(mat4::from_na),
         ));
         placeholder
     }
 
     /// The don't-bake TEMPLATE occurrence materialized normally (a single-solid
-    /// source, so exactly one sub-mesh). Re-tag its `rep_identity` to the source
+    /// source, so exactly one sub-mesh). Re-tag its `rep_identity` to the source's side
     /// and record the scaled mapping as `local_transform`, MATCHING the
     /// placeholders so the finalize collates them onto it. The baked geometry is
     /// untouched: its world geometry is `transform · local_transform · source`,
@@ -171,9 +189,10 @@ impl GeometryRouter {
     pub(crate) fn retag_dont_bake_template<'s>(sub_meshes: impl IntoIterator<Item = &'s mut crate::SubMesh>, source_id: u32,
         transform: Option<&Matrix4<f64>>) {
         let local = transform.map(mat4::from_na);
+        let rep_identity = mapped_rep_identity(source_id, transform);
         for sub in sub_meshes {
             if let Some(instance) = sub.mesh.instance_meta.as_mut() {
-                instance.rep_identity = source_id as u128;
+                instance.rep_identity = rep_identity;
                 instance.local_transform = local;
             }
         }

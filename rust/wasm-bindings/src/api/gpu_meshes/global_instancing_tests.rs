@@ -92,3 +92,16 @@ fn a_keyed_batch_defines_each_key_once_and_returns_unplaceable_meshes() {
     assert_eq!(decoded.instances.len(), 2);
     assert_eq!(trailer(&bytes), vec![5]);
 }
+
+/// A mirrored copy's key names the map and its side; a content hash names none.
+#[test]
+fn a_mirrored_copy_belongs_to_its_planned_source_without_an_item_id_14582() {
+    let mut plan = super::super::global_plan::GlobalPlan::default();
+    plan.mapped.insert(40);
+    let mirrored = ifc_lite_geometry::mirrored_twin(40);
+    assert_ne!(mirrored, 40);
+    assert_eq!(plan.mapped_source(40, None), Some(40));
+    assert_eq!(plan.mapped_source(mirrored, None), Some(40));
+    assert_eq!(plan.mapped_source(ifc_lite_geometry::mirrored_twin(41), None), None);
+    assert_eq!(plan.mapped_source((1 << 127) | 40, None), None);
+}

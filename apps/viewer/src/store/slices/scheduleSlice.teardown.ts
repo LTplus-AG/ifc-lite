@@ -34,19 +34,20 @@ const noSchedule = () => ({
   scheduleTransaction: { active: false, label: '', pushedAt: -1 },
 });
 
-type OpenFile = { source?: unknown } | null | undefined;
+type OpenFile = { source?: { readonly length: number } } | null | undefined;
 
 /**
  * Drop the schedule of a file without a registered model when another file
  * takes its place: nothing names its owner, so an export would write it, or
  * its edits, into the new file. A fuller parse of the same bytes keeps it.
+ * Files without bytes all share one empty source, so that tells nothing.
  */
 export function dropReplacedFileSchedule(
   state: { ifcDataStore: OpenFile; models: ReadonlyMap<string, unknown> } & Partial<Pick<ScheduleSlice, 'scheduleSourceModelId'>>,
   next: OpenFile,
 ) {
   const previous = state.ifcDataStore;
-  if (!previous || next === previous || (next?.source && next.source === previous.source)) return {};
+  if (!previous || next === previous || (next?.source?.length && next.source === previous.source)) return {};
   if (state.scheduleSourceModelId && state.models.has(state.scheduleSourceModelId)) return {};
   return { ...noSchedule(), playbackTime: 0, playbackIsPlaying: false };
 }

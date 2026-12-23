@@ -12,7 +12,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { IfcParser, extractScheduleOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, IfcParser, extractScheduleOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { collectChangedModels } from '@/lib/export/model-changes.js';
 import { spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice.js';
 import { useViewerStore } from '@/store';
@@ -88,6 +88,16 @@ describe('schedule of a file without a registered model', () => {
     state().setIfcDataStore({ ...first });
     assert.deepEqual(taskNames(), ['Pour in two lifts']);
     assert.equal(state().scheduleUndoStack.length, 1);
+  });
+
+  it('tells two files without bytes apart, although they share the empty source', async () => {
+    const [first, second] = await Promise.all([parse(step('Pour')), parse(step('Excavate'))]);
+    useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: { ...first, source: EMPTY_SOURCE_BYTES } });
+    state().setScheduleData(extractScheduleOnDemand(first));
+    edits['an edited']();
+    state().setIfcDataStore({ ...second, source: EMPTY_SOURCE_BYTES });
+    assert.equal(taskNames(), undefined);
+    assert.equal(state().scheduleIsEdited, false);
   });
 
   it('keeps the edits of a registered model when its data is read again', async () => {

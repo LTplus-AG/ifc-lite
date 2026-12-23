@@ -48,7 +48,7 @@ fn bits(p: [f32; 3]) -> Key3 {
 }
 
 #[inline]
-fn bits_zero_folded(p: [f32; 3]) -> Key3 {
+pub(crate) fn bits_zero_folded(p: [f32; 3]) -> Key3 {
     p.map(|c| i64::from((if c == 0.0 { 0.0f32 } else { c }).to_bits()))
 }
 

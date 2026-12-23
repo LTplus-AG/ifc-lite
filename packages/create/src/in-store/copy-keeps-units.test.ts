@@ -1,0 +1,176 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #14672: a copy whose set is written again keeps the unit of every member.
+ * Compared on the SAVED file: the same value in the same unit. */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { StepExporter } from '@ifc-lite/export';
+import { copyProductInStore, createCopyContext } from './copy-product.js';
+import { cloneElementMetadata } from './edit/metadata-clone.js';
+
+const WALL = 1;
+const FILE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#50=IFCPROJECT('0PPPPPPPPPPPPPPPPPPPPP',$,'P',$,$,$,$,(#55),#56);
+#51=IFCSITE('0SSSSSSSSSSSSSSSSSSSSS',$,'S',$,$,#60,$,$,.ELEMENT.,$,$,$,$,$);
+#53=IFCBUILDINGSTOREY('0RRRRRRRRRRRRRRRRRRRRR',$,'L',$,$,#62,$,$,.ELEMENT.,0.);
+#55=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#64,$);
+#56=IFCUNITASSIGNMENT((#57));
+#57=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#60=IFCLOCALPLACEMENT($,#64);
+#62=IFCLOCALPLACEMENT(#60,#64);
+#63=IFCLOCALPLACEMENT(#62,#64);
+#64=IFCAXIS2PLACEMENT3D(#65,$,$);
+#65=IFCCARTESIANPOINT((0.,0.,0.));
+#70=IFCRELAGGREGATES('0TTTTTTTTTTTTTTTTTTTTT',$,$,$,#50,(#51));
+#71=IFCRELAGGREGATES('0UUUUUUUUUUUUUUUUUUUUU',$,$,$,#51,(#53));
+#73=IFCRELCONTAINEDINSPATIALSTRUCTURE('0WWWWWWWWWWWWWWWWWWWWW',$,$,$,(#1,#2),#53);
+#1=IFCWALL('1AAAAAAAAAAAAAAAAAAAAA',$,'Wall A',$,$,#63,$,$,.STANDARD.);
+#2=IFCWALL('1BBBBBBBBBBBBBBBBBBBBB',$,'Wall B',$,$,#63,$,$,.STANDARD.);
+#30=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#31=IFCSIUNIT(*,.AREAUNIT.,.CENTI.,.SQUARE_METRE.);
+#32=IFCSIUNIT(*,.VOLUMEUNIT.,.DECI.,.CUBIC_METRE.);
+#33=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);
+#29=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#34=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#29);
+#35=IFCCONVERSIONBASEDUNIT(#33,.PLANEANGLEUNIT.,'DEGREE',#34);
+#36=IFCSIUNIT(*,.MASSUNIT.,$,.GRAM.);
+#37=IFCCONTEXTDEPENDENTUNIT(#33,.LENGTHUNIT.,'course');
+#40=IFCPROPERTYSET('0PropertySetGlobalId40',$,'Pset_Own',$,(#41,#42,#43,#44,#45,#46,#48));
+#41=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(30.),#30);
+#42=IFCPROPERTYSINGLEVALUE('Area',$,IFCAREAMEASURE(5.),#31);
+#43=IFCPROPERTYSINGLEVALUE('Volume',$,IFCVOLUMEMEASURE(7.),#32);
+#44=IFCPROPERTYSINGLEVALUE('Angle',$,IFCPLANEANGLEMEASURE(45.),#35);
+#45=IFCPROPERTYSINGLEVALUE('Mass',$,IFCMASSMEASURE(250.),#36);
+#46=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);
+#48=IFCPROPERTYSINGLEVALUE('Courses',$,IFCLENGTHMEASURE(4.),#37);
+#47=IFCRELDEFINESBYPROPERTIES('0RelPsetGlobalId000047',$,$,$,(#1),#40);
+#58=IFCELEMENTQUANTITY('0QuantitySetGlobalId50',$,'Qto_Own',$,$,(#91,#92,#93,#95,#96,#98));
+#91=IFCQUANTITYLENGTH('Length',$,#30,30.,$);
+#92=IFCQUANTITYAREA('Area',$,#31,5.,$);
+#93=IFCQUANTITYVOLUME('Volume',$,#32,7.,$);
+#95=IFCQUANTITYWEIGHT('Mass',$,#36,250.,$);
+#96=IFCQUANTITYCOUNT('Holes',$,$,2.,$);
+#98=IFCQUANTITYLENGTH('Courses',$,#37,4.,$);
+#97=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000057',$,$,$,(#1),#58);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const parse = (bytes: Uint8Array): Promise<IfcDataStore> =>
+  new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+
+async function open(text = FILE) {
+  const store = await parse(new TextEncoder().encode(text));
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor((id, current = view, occurrence = id) => extractPropertiesOnDemand(store, id, current, occurrence));
+  view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+  return { store, view, editor: new StoreEditor(store, view) };
+}
+
+const HOW = {
+  duplicated: ({ store, editor }) => copyProductInStore(createCopyContext(store, editor), WALL).copyId,
+  'split into a new piece': ({ store, view, editor }) => {
+    const piece = editor.addEntity('IfcWall', ['1NNNNNNNNNNNNNNNNNNNNN', null, 'Piece', null, null, '#63', null, null, '.STANDARD.']).expressId;
+    cloneElementMetadata(store, view, editor, WALL, [piece]);
+    return piece;
+  },
+} satisfies Record<string, (model: Awaited<ReturnType<typeof open>>) => number>;
+
+const EXPECTED = {
+  Length: [30, 1e-3], Area: [5, 1e-4], Volume: [7, 1e-3], Angle: [45, Math.PI / 180], Mass: [250, 1e-3],
+} as const;
+
+describe.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s', how => {
+  it.each([true, false])('keeps the units of its sets (edited first: %s)', async edited => {
+    const model = await open();
+    if (edited) {
+      model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+      model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+    }
+    const copy = HOW[how](model);
+    const { content, stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+    const saved = await parse(content);
+    const text = new TextDecoder().decode(content);
+    for (const id of [WALL, copy]) {
+      const properties = extractPropertiesOnDemand(saved, id).find(set => set.name === 'Pset_Own')!.properties;
+      const quantities = extractQuantitiesOnDemand(saved, id).find(set => set.name === 'Qto_Own')!.quantities;
+      expect(properties.find(p => p.name === 'Note')?.value).toBe(edited ? 'changed' : 'n');
+      expect(quantities.find(q => q.name === 'Holes')?.value).toBe(edited ? 3 : 2);
+      for (const [name, [value, scale]] of Object.entries(EXPECTED)) {
+        const property = properties.find(p => p.name === name)!;
+        expect(property.value, `${name} of #${id}`).toBe(value);
+        expect(property.unitSiScale, `${name} of #${id}`).toBeCloseTo(scale, 12);
+        if (name === 'Angle') continue; // IFC has no quantity for an angle
+        const quantity = quantities.find(q => q.name === name)!;
+        expect(quantity.value, `${name} of #${id}`).toBe(value);
+        expect(quantity.explicitUnitSiScale, `${name} of #${id}`).toBeCloseTo(scale, 12);
+      }
+      // A unit the readers cannot convert is still the one the value names.
+      expect(properties.find(p => p.name === 'Courses')).toMatchObject({ value: 4, unit: '#37' });
+      expect(quantities.find(q => q.name === 'Courses')).toMatchObject({ value: 4, explicitUnitUnresolved: true });
+    }
+    expect(text.match(/IFCSIUNIT\(/g)).toHaveLength(FILE.match(/IFCSIUNIT\(/g)!.length);
+    expect(stats.warnings).toEqual([]);
+  });
+});
+
+it('a copy whose quantity unit was removed stays without one', async () => {
+  const model = await open();
+  model.view.setQuantity(WALL, 'Qto_Own', 'Length', 0.03, QuantityType.Length, null);
+  const copy = HOW.duplicated(model);
+  const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
+  expect(extractQuantitiesOnDemand(saved, copy)[0].quantities.find(q => q.name === 'Length')).toEqual({ name: 'Length', type: QuantityType.Length, value: 0.03 });
+});
+
+it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [[how, false], [how, true]] as const))('an element %s keeps a unit whose name alone would lead to another size (edited in that unit: %s)', async (how, edited) => {
+  // A FOOT that is not 0.3048 m, and two units called SPAN.
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#57);
+#81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'FOOT',#80);
+#82=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.2286),#57);
+#83=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'SPAN',#82);
+#84=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.23),#57);
+#85=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'SPAN',#84);
+#40=IFCPROPERTYSET(`).replace('IFCLENGTHMEASURE(30.),#30)', 'IFCLENGTHMEASURE(30.),#81)').replace('IFCLENGTHMEASURE(4.),#37)', 'IFCLENGTHMEASURE(4.),#85)')
+    .replace("'Length',$,#30,30.", "'Length',$,#81,30.").replace("'Courses',$,#37,4.", "'Courses',$,#85,4."));
+  model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  // Repeating the symbol that is shown means the unit that is there.
+  if (edited) for (const [name, value, unit] of [['Length', 31, 'ft'], ['Courses', 5, 'SPAN']] as const) {
+    model.view.setProperty(WALL, 'Pset_Own', name, value, PropertyValueType.Real, unit, false, 'IFCLENGTHMEASURE');
+    model.view.setQuantity(WALL, 'Qto_Own', name, value, QuantityType.Length, unit);
+  }
+  const copy = HOW[how](model);
+  const { content, stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+  const saved = await parse(content);
+  for (const id of [WALL, copy]) for (const [name, value, scale] of [['Length', edited ? 31 : 30, 0.3048006], ['Courses', edited ? 5 : 4, 0.23]] as const) {
+    const property = extractPropertiesOnDemand(saved, id).find(set => set.name === 'Pset_Own')!.properties.find(p => p.name === name);
+    const quantity = extractQuantitiesOnDemand(saved, id).find(set => set.name === 'Qto_Own')!.quantities.find(q => q.name === name);
+    expect(property, `${name} of #${id}`).toMatchObject({ value, unitSiScale: scale });
+    expect(quantity, `${name} of #${id}`).toMatchObject({ value, explicitUnitSiScale: scale });
+  }
+  expect(stats.warnings).toEqual([]);
+});
+
+it('a copy whose quantity states a unit of another kind says that it leaves the unit out', async () => {
+  // A length stated in cm²: the original keeps its reference, a new record cannot take it.
+  const model = await open(FILE.replace("'Length',$,#30,30.", "'Length',$,#31,30."));
+  model.view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  const copy = HOW.duplicated(model);
+  const { content, stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
+  const saved = await parse(content);
+  const length = (id: number) => extractQuantitiesOnDemand(saved, id)[0].quantities.find(q => q.name === 'Length');
+  expect(length(WALL)).toEqual({ name: 'Length', type: QuantityType.Length, value: 30, explicitUnitUnresolved: true });
+  expect(length(copy)).toEqual({ name: 'Length', type: QuantityType.Length, value: 30 });
+  expect(stats.warnings).toEqual([expect.stringMatching(new RegExp(`could not be written for Qto_Own\\.Length of IfcWall "[^"]*" \\(#${copy}\\)\\. The value was saved without a unit`))]);
+});

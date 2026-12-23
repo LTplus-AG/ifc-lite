@@ -386,6 +386,20 @@ The same distinction holds in a sandboxed script (`bim.export.ifc()` with no
 arguments) and behind the CLI's `--format ifc`, which refuses a zero-match
 `--type`/`--where`/`--storey`/`--limit` rather than exporting everything.
 
+### Warnings of an export
+
+`bim.export.ifc` returns only the file. What the file could not hold, such as
+the unit of a value, comes through `onWarning`, once for each warning:
+
+```ts
+const warnings: string[] = [];
+const file = bim.export.ifc(undefined, { onWarning: message => warnings.push(message) });
+```
+
+Without `onWarning` the exporter's own console output is all there is. A
+sandboxed script cannot pass a callback; the same warnings appear in its log at
+level `warn`. The MCP tools that write an IFC file return them as `warnings`.
+
 ### Textured IFC exports in the web viewer
 
 The viewer's `bim.export.ifc(refs, options)` returns IFCZIP `Uint8Array` bytes

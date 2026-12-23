@@ -196,7 +196,7 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
         }
         if (uploaded.queued && base.hadReplacement) {
           releaseTerrainReplacementForCut(modelId, true);
-          if (live.geometryResult === displayedGeometry) live.setGeometryResult(geometry);
+          if (live.geometryResult === displayedGeometry) live.setGeometryResult(modelId, geometry);
           live.updateModel(modelId, {
             geometryResult: geometry,
             ...(base.preAlignment !== undefined || model.preAlignment !== undefined ? { preAlignment: base.preAlignment } : {}),
@@ -212,7 +212,7 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
       needsReconcile = true;
     }
     const latest = useViewerStore.getState();
-    if (latest.geometryResult === displayedGeometry || latest.geometryResult === geometry) latest.setGeometryResult(nextGeometry);
+    if (latest.geometryResult === displayedGeometry || latest.geometryResult === geometry) latest.setGeometryResult(modelId, nextGeometry);
     latest.updateModel(modelId, {
       geometryResult: nextGeometry,
       ...(prevPre || model.preAlignment ? { preAlignment: nextPreAlignment } : {}),

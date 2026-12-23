@@ -253,7 +253,7 @@ function uploadTerrain(modelId: string, geometry: GeometryResult, meshes: MeshDa
   if (!uploaded.ok) throw new Error(`The terrain layers could not be uploaded to the GPU (${uploaded.reason}).`);
   const next = { ...geometry, meshes };
   const latest = useViewerStore.getState();
-  if (latest.geometryResult === geometry) latest.setGeometryResult(next);
+  if (latest.geometryResult === geometry) latest.setGeometryResult(modelId, next);
   latest.updateModel(modelId, { geometryResult: next });
   renderer.requestRender();
 }

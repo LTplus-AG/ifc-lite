@@ -236,7 +236,7 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
       renderer.requestRender();
     }
     const latest = useViewerStore.getState();
-    if (latest.geometryResult === geometry) latest.setGeometryResult(nextGeometry);
+    if (latest.geometryResult === geometry) latest.setGeometryResult(modelId, nextGeometry);
     latest.updateModel(modelId, { geometryResult: nextGeometry });
     if (imageryPatch.hasPatch) latest.updateSiteContextModel(modelId, { imagery: imageryPatch.value });
   }

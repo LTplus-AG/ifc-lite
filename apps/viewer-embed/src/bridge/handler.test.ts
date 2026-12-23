@@ -933,7 +933,7 @@ describe('selection and visibility commands', () => {
       ids.flatMap((id) => (id === 1005 ? [9001, 9002] : [id]));
     initBridge(makeCtx(state));
     await send(fw, cmd('SET_COLORS', { colorMap: { '1005': [1, 0, 0, 1] } }, 'r1'));
-    const [updates] = argsOf(state, 'updateMeshColors') as [Map<number, unknown>, unknown];
+    const [, updates] = argsOf(state, 'updateMeshColors') as [string | null, Map<number, unknown>, unknown];
     expect([...updates.keys()].sort((a, b) => a - b)).toEqual([1005, 9001, 9002]);
     expect(updates.get(9001)).toEqual([1, 0, 0, 1]);
   });
@@ -946,7 +946,7 @@ describe('selection and visibility commands', () => {
       fw,
       cmd('SET_COLORS', { colorMap: { '1005': [1, 0, 0, 1], '9002': [0, 0, 1, 1] } }, 'r1'),
     );
-    const [updates] = argsOf(state, 'updateMeshColors') as [Map<number, unknown>, unknown];
+    const [, updates] = argsOf(state, 'updateMeshColors') as [string | null, Map<number, unknown>, unknown];
     expect(updates.get(9001)).toEqual([1, 0, 0, 1]);
     expect(updates.get(9002)).toEqual([0, 0, 1, 1]);
   });
@@ -960,7 +960,7 @@ describe('selection and visibility commands', () => {
   it('SET_COLORS converts string keys to numeric entity ids', async () => {
     initBridge(makeCtx(state));
     await send(fw, cmd('SET_COLORS', { colorMap: { '12': [1, 0, 0, 1] } }, 'r1'));
-    const [updates, options] = argsOf(state, 'updateMeshColors') as [Map<number, unknown>, { override?: boolean }];
+    const [, updates, options] = argsOf(state, 'updateMeshColors') as [string | null, Map<number, unknown>, { override?: boolean }];
     expect([...updates.keys()]).toEqual([12]);
     expect(updates.get(12)).toEqual([1, 0, 0, 1]);
     // Marked as an override so the displaced colors are captured and

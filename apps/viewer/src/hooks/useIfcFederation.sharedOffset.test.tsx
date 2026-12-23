@@ -215,7 +215,7 @@ it('a model added while the primary shows its preview is meshed against the fina
     const opening = openPrimary();
     await ends(primary.opened.promise);
     const none = { x: 0, y: 0, z: 0 };
-    state().setGeometryResult({ meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: { originShift: none, originalBounds: { min: none, max: none },
+    state().setGeometryResult(PRIMARY, { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: { originShift: none, originalBounds: { min: none, max: none },
       shiftedBounds: { min: none, max: none }, hasLargeCoordinates: false, wasmRtcOffset: { x: SITE[0] - 22, y: SITE[1] - 5, z: SITE[2] } } });
     assert.ok(state().models.get(PRIMARY)?.geometryResult);
     const adding = addIfc();

@@ -18,6 +18,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import { detectFormat, unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
 import { type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { modelAppearanceAssets } from '../../lib/appearance/model-assets.js';
 import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
@@ -75,7 +76,7 @@ export interface LoadBindings {
   readonly serverAttempted: boolean;
 }
 
-export interface LocalLoadContext {
+export interface LocalLoadContext extends ModelDataWriters {
   file: File;
   modelId: string;
   target: LoadTarget;
@@ -120,13 +121,9 @@ export interface LocalLoadContext {
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
   setProgress: ViewerState['setProgress'];
   setError: ViewerState['setError'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
   updateModel: ViewerState['updateModel'];
   setGeometryStreamingActive: ViewerState['setGeometryStreamingActive'];
   appendGeometryBatch: ViewerState['appendGeometryBatch'];
-  updateMeshColors: ViewerState['updateMeshColors'];
-  updateCoordinateInfo: ViewerState['updateCoordinateInfo'];
 }
 
 export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {

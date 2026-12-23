@@ -33,7 +33,8 @@ import {
   RelationshipType,
 } from '@ifc-lite/data';
 import { BinaryCacheReader, BinaryCacheWriter, SectionType, type CacheDataStore } from '@ifc-lite/cache';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
+import { fixtureModel } from '@/test/store-fixture.js';
 import { useIfcCache, type CacheResult } from './useIfcCache.js';
 
 const WALL = 4;
@@ -110,7 +111,9 @@ function Probe() {
 
 beforeEach(async () => {
   loadFromCache = null;
-  useViewerStore.setState({ ifcDataStore: null, geometryResult: null });
+  // As in useIfcLoader, which registers the primary model before it reads the cache.
+  const model = { ...fixtureModel('model-cased'), ifcDataStore: null, geometryResult: null } as unknown as FederatedModel;
+  useViewerStore.setState({ ifcDataStore: null, geometryResult: null, activeModelId: model.id, models: new Map([[model.id, model]]) });
   const container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -124,7 +127,7 @@ afterEach(async () => {
   const current = root;
   root = null;
   if (current) await act(async () => current.unmount());
-  useViewerStore.setState({ ifcDataStore: null, geometryResult: null, geometryStreamingActive: false });
+  useViewerStore.setState({ ifcDataStore: null, geometryResult: null, geometryStreamingActive: false, activeModelId: null, models: new Map() });
 });
 
 describe('loadFromCache v3 entity-index rebuild keys byType in upper case (#4712)', () => {

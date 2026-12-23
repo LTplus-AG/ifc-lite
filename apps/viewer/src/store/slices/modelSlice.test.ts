@@ -174,6 +174,21 @@ describe('ModelSlice', () => {
       assert.strictEqual(state.activeModelId, 'model-1');
     });
 
+    it('shows the payload of the active model when that model is added again', () => {
+      // A federation slot that failed can be the active one; its Retry adds it again under the same id.
+      state.addModel(createMockModel('other', 'Other'));
+      state.addModel({ ...createMockModel('slot', 'Slot'), ifcDataStore: null, geometryResult: null } as unknown as FederatedModel);
+      state.setActiveModel('slot');
+      const store = { tag: 'slot' } as unknown as IfcDataStore, geometry = { tag: 'slot' } as unknown as GeometryResult;
+
+      state.addModel({ ...createMockModel('slot', 'Slot'), ifcDataStore: store, geometryResult: geometry });
+      assert.strictEqual(state.ifcDataStore, store);
+      assert.strictEqual(state.geometryResult, geometry);
+
+      state.addModel(createMockModel('third', 'Third'));
+      assert.strictEqual(state.ifcDataStore, store, 'another model changes nothing there');
+    });
+
     it('should collapse existing models when adding new ones', () => {
       const model1 = createMockModel('model-1', 'First Model');
       const model2 = createMockModel('model-2', 'Second Model');

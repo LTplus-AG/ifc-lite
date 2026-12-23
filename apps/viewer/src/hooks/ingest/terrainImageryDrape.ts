@@ -177,7 +177,7 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
   if (!uploaded.ok) throw new Error(translate('terrainImagery.failure.uploadFailed', { reason: uploaded.reason }));
   const next = { ...geometry, meshes };
   const state = useViewerStore.getState();
-  if (state.geometryResult === geometry) state.setGeometryResult(next);
+  if (state.geometryResult === geometry) state.setGeometryResult(model.id, next);
   state.updateModel(model.id, { geometryResult: next, terrainImagery: drape });
   renderer.requestRender();
 }

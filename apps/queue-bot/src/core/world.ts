@@ -44,6 +44,7 @@ export interface PrState {
   checks: Record<string, CheckState>;
   releaseFreshnessBase?: string | null;
   checksIncomplete?: boolean; // The GitHub layer could not read every check context on the head: an unread one may be red.
+  checkEntries?: number; // Check runs and statuses on the head, restarts included, as GitHub counts them.
   approvalUnread?: boolean; // A comment after the latest approve-workflows read as null, or an approval without an id: a newer one may block (#13724, #13768).
   unresolvedThreads: number;
   reviewThreadsIncomplete?: boolean; // Missing pages hold the batch without reporting an open thread.

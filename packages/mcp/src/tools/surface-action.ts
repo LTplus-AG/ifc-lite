@@ -6,7 +6,7 @@ import { parseRefs, parseRef, MAX_QUERY_LIMIT, safeHexColor } from '@ifc-lite/a2
 import { A2UI_APP_URI, DEFAULT_HIGHLIGHT_COLOR, SURFACE_ACTIONS, SURFACE_ACTION_TOOL } from '../apps/a2ui/constants.js';
 import { toolError, ToolErrorCode, ToolExecutionError } from '../errors.js';
 import type { Tool } from './types.js';
-import { okResult, resolveModel } from './util.js';
+import { okResult, resolveModel, viewerShowsHiddenModel } from './util.js';
 import { viewerTools } from './viewer.js';
 import { VIEWER_DISPLAY } from './annotations.js';
 
@@ -14,6 +14,8 @@ const ACTION_TO_TOOL = {
   select: 'viewer_select', isolate: 'viewer_isolate', colorize: 'viewer_colorize',
   flyTo: 'viewer_fly_to', resetView: 'viewer_reset',
 } as const;
+
+const DIFFERENT_MODEL = 'The connected viewer has a different model open.';
 
 function invalid(message: string): never {
   throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message });
@@ -37,8 +39,10 @@ export const viewerSelect: Tool = {
     if (!viewer || !state?.modelId || !viewer.hasConnectedClient()) {
       return toolError({ code: ToolErrorCode.VIEWER_NOT_CONNECTED, message: 'No viewer connected. Open the viewer for this model first.' });
     }
-    const model = resolveModel(ctx, input.model_id as string | undefined ?? state.modelId);
-    if (model.id !== state.modelId) invalid('The connected viewer has a different model open.');
+    const named = (input.model_id as string | null | undefined) || undefined;
+    if (!named && viewerShowsHiddenModel(ctx)) invalid(DIFFERENT_MODEL);
+    const model = resolveModel(ctx, named ?? state.modelId);
+    if (model.id !== state.modelId) invalid(DIFFERENT_MODEL);
     const ids = [...new Set(input.express_ids as number[])];
     const selection = ids.map((expressId) => {
       const entity = model.bim.entity({ modelId: model.id, expressId });
@@ -71,7 +75,7 @@ export const surfaceAction: Tool = {
     }
     if (Array.isArray(refs) && refs.some((ref) => !parseRef(ref))) invalid('Every ref must be modelId:expressId.');
     const targets = parseRefs(refs);
-    if (targets.some((ref) => ref.modelId !== state.modelId)) invalid('The connected viewer has a different model open.');
+    if (viewerShowsHiddenModel(ctx) || targets.some((ref) => ref.modelId !== state.modelId)) invalid(DIFFERENT_MODEL);
     if (action !== 'resetView' && targets.length === 0) invalid('Choose at least one entity.');
     const model = resolveModel(ctx, state.modelId);
     if (action !== 'select' && targets.some((ref) => !model.bim.entity(ref))) invalid('One or more entities are unavailable.');

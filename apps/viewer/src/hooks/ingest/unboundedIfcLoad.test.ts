@@ -11,6 +11,8 @@ import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef }
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { useViewerStore } from '@/store/index.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
+import type { UnboundedManifest } from '../../lib/unbounded/opfs-storage-host.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
 
@@ -363,31 +365,33 @@ it('returns fallback without error or scene replacement when optional <2 GiB str
   }
 });
 
-async function makeWarmFixture(name: string, maxId = 1) {
+async function makeWarmFixture(name: string, maxId = 1, records = '') {
   const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
   const { serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
   const { serializeSpatialTree } = await import('../../lib/unbounded/unbounded-spatial-tree.js');
   const { streamingFileKey } = await import('../../lib/unbounded/unbounded-warm-index.js');
   const { UNBOUNDED_MANIFEST_VERSION } = await import('../../lib/unbounded/opfs-storage-host.js');
-  const file = new File([new Uint8Array(104)], name, { lastModified: 0 });
+  const file = new File([new Uint8Array(55), records.padEnd(49, ' ')], name, { lastModified: 0 });
   const fingerprint = await streamingFileKey(file);
   const blockIndex = new EntityBlockIndex(64);
-  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
+  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(Math.max(20, records.length)));
   const blocks = blockIndex.finalize();
   const empty = { count: 0, fences: [] };
+  const manifest: UnboundedManifest = {
+    version: UNBOUNDED_MANIFEST_VERSION, geometryRevision: GEOMETRY_OUTPUT_REVISION,
+    fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
+    schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
+    knownRepMapIds: [], rtcZup: [0, 0, 0], needsShift: false,
+    boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], tileCount: 1,
+    totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
+    preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
+    tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
+      guid: { count: 0, fenceHi: [], fenceLo: [] } },
+    tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
+  };
   const warmPayload = {
     hit: true,
-    manifest: {
-      version: UNBOUNDED_MANIFEST_VERSION, fingerprint, fileName: file.name, fileSize: file.size, lastModified: 0,
-      schema: 'IFC4', stripeHashes: ['0123456789abcdef'], lengthScale: 0.001, planeAngleToRadians: Math.PI / 180,
-      knownRepMapIds: [], rtcZup: [0, 0, 0] as const, needsShift: false,
-      boundsMinYup: [0, 0, 0] as const, boundsMaxYup: [1, 1, 1] as const, tileCount: 1,
-      totalEntities: 1, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
-      preambleBase64: btoa("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
-      tableFences: { props: empty, types: empty, voids: empty, styles: empty, materials: empty, tileProducts: empty,
-        guid: { count: 0, fenceHi: [], fenceLo: [] } },
-      tileRing: { activeSeg: 0, segSizes: [0, 0, 0], entries: [] },
-    },
+    manifest,
     blocksBuf: serializeBlocksToBuffer(blocks),
     tilesMetaBuf: serializeTilesMeta([{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }]),
     spatialTreeBuf: serializeSpatialTree({ nodes: [] }),
@@ -650,7 +654,9 @@ function makeStubRenderer(
       fitToBounds: (min: { x: number; y: number; z: number }, max: { x: number; y: number; z: number }) => {
         fitCalls++;
         target = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 };
-        position = { x: max.x + 7, y: max.y + 5, z: max.z + 7 };
+        // The real camera ends up on its own target for a box without size.
+        const sized = max.x > min.x || max.y > min.y || max.z > min.z;
+        position = sized ? { x: max.x + 7, y: max.y + 5, z: max.z + 7 } : { ...target };
       },
     }),
     requestRender: () => { renderCalls++; },
@@ -691,7 +697,7 @@ it('preserves complete previews and custom camera poses across remounts during f
       opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
     });
 
-    const runScenario = async (mode: 'preview-finalize-remount' | 'no-preview-unmounted-at-complete' | 'initial-attach-race') => {
+    const runScenario = async (mode: 'preview-untouched' | 'preview-without-size' | 'preview-remount-untouched' | 'preview-finalize-remount' | 'no-preview-unmounted-at-complete' | 'initial-attach-race') => {
       let releaseFinalize!: () => void;
       const finalizeGate = new Promise<void>((resolve) => { releaseFinalize = resolve; });
       let finalizeReached!: () => void;
@@ -712,6 +718,8 @@ it('preserves complete previews and custom camera poses across remounts during f
       }, { callbackBeforeInstall: mode === 'initial-attach-race' });
       const r3 = makeStubRenderer(device3);
       const r4 = makeStubRenderer(device4);
+      // Left over from an earlier orthographic view. A replacement renderer does not get it in perspective.
+      if (mode === 'preview-remount-untouched') r1.renderer.getCamera().setOrthoSize(99);
 
       Object.defineProperty(navigator, 'storage', {
         configurable: true,
@@ -732,7 +740,7 @@ it('preserves complete previews and custom camera poses across remounts during f
                   preamble, blocks, firstProductIds: mode === 'no-preview-unmounted-at-complete' ? emptyU32 : Uint32Array.of(1), repMapIds: emptyU32,
                   voidKeys: emptyU32, voidVals: emptyU32, styleKeys: emptyU32, styleVals: emptyU32,
                   matKeys: emptyU32, matVals: emptyU32, typeKeys: emptyU32, typeVals: emptyU32,
-                  window0BoundsMin: [0, 0, 0], window0BoundsMax: [5, 5, 5],
+                  window0BoundsMin: [0, 0, 0], window0BoundsMax: mode === 'preview-without-size' ? [0, 0, 0] : [5, 5, 5],
                 } } }));
               } else if (msg.kind === 'mesh') {
                 this.onmessage?.(new MessageEvent('message', { data: {
@@ -819,6 +827,41 @@ it('preserves complete previews and custom camera poses across remounts during f
         }
         assert.ok(layer1, 'initial renderer must hold the tile layer');
 
+        if (mode === 'preview-untouched' || mode === 'preview-without-size') {
+          if (mode === 'preview-untouched') assert.deepEqual(r1.cameraPose().target, { x: 2.5, y: 2.5, z: 2.5 }, 'the preview frames the start of the file');
+          releaseScan();
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion with an untouched camera')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          // The store updates before the camera, within the same call.
+          await Promise.resolve();
+          assert.deepEqual(errors, []);
+          assert.deepEqual(r1.cameraPose().target, { x: 5, y: 5, z: 5 }, 'the whole model comes into view after the full scan');
+          return;
+        }
+        if (mode === 'preview-remount-untouched') {
+          releaseScan();
+          await onFinalizeReached;
+          r1.unmount();
+          setGlobalRendererRef(null);
+          setGlobalRendererRef({ current: r2.renderer });
+          assert.deepEqual(r2.cameraPose().target, { x: 2.5, y: 2.5, z: 2.5 }, 'the replacement renderer takes over the preview view');
+          releaseFinalize();
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for index completion after an untouched remount')), 2000);
+            const unsub = useViewerStore.subscribe((s) => {
+              if (s.models.get('remount-model')?.geometryLoadState === 'interactive') { clearTimeout(timer); unsub(); resolve(); }
+            });
+          });
+          await Promise.resolve();
+          assert.deepEqual(errors, []);
+          assert.deepEqual(r2.cameraPose().target, { x: 5, y: 5, z: 5 }, 'an unused orthographic size must not count as a user move');
+          return;
+        }
         if (mode === 'preview-finalize-remount') {
           assert.equal(layer1?.hasTile?.(0), true, 'initial layer must carry tile 0 preview');
           r1.renderer.getCamera().setPosition(42, 18, 99);
@@ -890,6 +933,9 @@ it('preserves complete previews and custom camera poses across remounts during f
       }
     };
 
+    await runScenario('preview-untouched');
+    await runScenario('preview-without-size');
+    await runScenario('preview-remount-untouched');
     await runScenario('preview-finalize-remount');
     await runScenario('no-preview-unmounted-at-complete');
     await runScenario('initial-attach-race');
@@ -1208,13 +1254,17 @@ for (const [unit, lengthScale, elevations] of [
       await withFakeGpuGlobals(async (device) => {
         const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
         const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
-        const { file, blocks, warmPayload } = await makeWarmFixture(`${unit}-${open}.ifc`);
+        const { file, blocks, warmPayload } = await makeWarmFixture(`${unit}-${open}.ifc`, 33, [
+          "#21=IFCBUILDINGSTOREY('',$,'Placed',$,$,#31,$,$,.ELEMENT.,$);",
+          `#31=IFCLOCALPLACEMENT($,#32);#32=IFCAXIS2PLACEMENT3D(#33,$,$);#33=IFCCARTESIANPOINT((0.,0.,${elevations[2] * 2}));`,
+        ].join(''));
         // The scan reports, and the saved tree holds, the file's own numbers.
         const spatialTree = { nodes: [
           { expressId: 1, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'Project', parentId: 0, containedCount: 0 },
           ...elevations.map((elevation, i) => (
             { expressId: 10 + i, kind: tree.SPATIAL_STOREY, elevation, name: `Level ${i}`, parentId: 1, containedCount: 0 })),
           { expressId: 20, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'No elevation', parentId: 1, containedCount: 0 },
+          { expressId: 21, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'Height from its placement', parentId: 1, containedCount: 0 },
         ] };
         serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree: tree.serializeSpatialTree(spatialTree), nodes: spatialTree.nodes });
         const { renderer } = makeStubRenderer(device);
@@ -1232,10 +1282,11 @@ for (const [unit, lengthScale, elevations] of [
           const hierarchy = store.spatialHierarchy;
           assert.ok(hierarchy);
           const rounded = (values: Iterable<readonly [number, number]>) => [...values].map(([id, m]) => [id, Number(m.toFixed(6))]);
-          assert.deepEqual(rounded(hierarchy.storeyElevations), [[10, 0], [11, 3.5], [12, 55.7]]);
-          assert.deepEqual(rounded(hierarchy.storeyHeights), [[10, 3.5], [11, 52.2]]);
-          assert.deepEqual(hierarchy.project.children.map((storey) => storey.elevation?.toFixed(3)), ['0.000', '3.500', '55.700', undefined]);
+          assert.deepEqual(rounded(hierarchy.storeyElevations), [[10, 0], [11, 3.5], [12, 55.7], [21, 111.4]]);
+          assert.deepEqual(rounded(hierarchy.storeyHeights), [[10, 3.5], [11, 52.2], [12, 55.7]]);
+          assert.deepEqual(hierarchy.project.children.map((storey) => storey.elevation?.toFixed(3)), ['0.000', '3.500', '55.700', undefined, '111.400']);
           assert.equal(hierarchy.getStoreyByElevation(55.9), 12);
+          assert.equal(hierarchy.getStoreyByElevation(111.4), 21);
         } finally {
           coordinator.dispose();
         }

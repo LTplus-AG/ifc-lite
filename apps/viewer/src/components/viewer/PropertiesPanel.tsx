@@ -21,6 +21,7 @@ import { useLandXmlSourceInspector } from './properties/useLandXmlSourceInspecto
 import { MaterialTotalsPanel } from './properties/MaterialTotalsPanel';
 import { SpatialLocationBadge } from './properties/SpatialLocationBadge';
 import { PresentationLayersSection } from './properties/PresentationLayersSection';
+import { HideContextBuilding } from './site-context/ContextBuildingVisibility';
 import { AssemblyBadge } from './properties/AssemblyBadge';
 import { isFeatureEnabled } from '@/lib/features';
 import { TriangleCountRow } from './properties/TriangleCountRow';
@@ -86,11 +87,14 @@ export function PropertiesPanel() {
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion)
     + useUnboundedEntityHydration(activeDataStore, selectedEntity?.expressId);
+  const isSelectedSiteContext = useViewerStore((s) =>
+    selectedEntity ? s.siteContextModels.has(selectedEntity.modelId) : false);
   // The SDK adapter shares this view with scripts and context-menu actions.
+  // Site-context layers are read-only, so inspecting them must not allocate a mutation view.
   useEffect(() => {
-    if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy') return;
+    if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy' || isSelectedSiteContext) return;
     getOrCreateMutationView(useViewerStore, selectedEntity.modelId);
-  }, [model, selectedEntity]);
+  }, [model, selectedEntity, isSelectedSiteContext]);
 
   const multiSelectionCount = useViewerStore((s) => s.selectedEntitiesSet.size);
   const [find, setFind] = useState('');
@@ -313,6 +317,7 @@ export function PropertiesPanel() {
         <SpatialLocationBadge spatialInfo={renderedSpatialInfo} />
         {selectedEntityId !== null && <TriangleCountRow modelId={model?.id ?? selectedEntity?.modelId ?? 'legacy'} globalId={selectedEntityId} />}
         {selectedEntity && <PresentationLayersSection entityRef={selectedEntity} />}
+        {selectedEntity && <HideContextBuilding modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} />}
         {/* Part of Assembly (#3620) */}
         <AssemblyBadge assembly={assemblyParent} onSelect={handleSelectAssembly} />
         {/* World coordinates + Georeferencing: one Position row with a disclosure */}

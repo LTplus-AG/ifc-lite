@@ -10,20 +10,20 @@ import { sumResidentGpuBytes, type ResidentGpuBytes } from './render-stats.js';
 import type { SceneGpuBatches } from './scene-gpu-batches.js';
 import { destroyGpuResources } from './scene-geometry.js';
 import { cloneOverrides, inheritedQuantization } from './scene-derived-batches.js';
-import type { Scene } from './scene.js';
+import type { SceneOverrideLayer } from './scene-override-layer.js';
 
 export interface ScenePartialAndOverridesBridge {
-  partialBatchCache(scene: Scene): Map<string, BatchedMesh>;
-  partialBatchCacheKeys(scene: Scene): Map<string, string>;
-  partialBatchCacheVersions(scene: Scene): Map<string, number>;
-  bumpColorOverrideGeneration(scene: Scene): void;
-  entityColorTable(scene: Scene): EntityColorTable;
-  externalGpuBytesProvider(scene: Scene): (() => number) | null;
-  gpuBatches(scene: Scene): SceneGpuBatches;
+  partialBatchCache(scene: SceneOverrideLayer): Map<string, BatchedMesh>;
+  partialBatchCacheKeys(scene: SceneOverrideLayer): Map<string, string>;
+  partialBatchCacheVersions(scene: SceneOverrideLayer): Map<string, number>;
+  bumpColorOverrideGeneration(scene: SceneOverrideLayer): void;
+  entityColorTable(scene: SceneOverrideLayer): EntityColorTable;
+  externalGpuBytesProvider(scene: SceneOverrideLayer): (() => number) | null;
+  gpuBatches(scene: SceneOverrideLayer): SceneGpuBatches;
 }
 
 /** Whether `batch`'s entities can currently be split into separate sub-batches (#4129, #677, #9220). */
-export function canPartitionBatchInScene(scene: Scene, batch: BatchedMesh): boolean {
+export function canPartitionBatchInScene(scene: SceneOverrideLayer, batch: BatchedMesh): boolean {
   if (batch.indexFormat) { scene.compact?.requestDemotion(batch); return false; } // a compact page: whole this frame, its meshes from buckets the next
   if (scene.geometryReleased || scene.snapshots.hydrating || batch.laneIds) return false; // laneIds: colour-merged (#10653)
   const bucket = scene.buckets.get(batch.colorKey);
@@ -39,7 +39,7 @@ export function canPartitionBatchInScene(scene: Scene, batch: BatchedMesh): bool
 
 /** Get or create a cached partial sub-batch containing only `visibleIds` from `sourceBatchKey`. */
 export function getOrCreatePartialBatchInScene(
-  scene: Scene,
+  scene: SceneOverrideLayer,
   bridge: ScenePartialAndOverridesBridge,
   sourceBatchKey: string,
   colorKey: string,
@@ -158,7 +158,7 @@ export function getOrCreatePartialBatchInScene(
 }
 
 /** Clear retained override map, entity colour table, and instanced override records. */
-function clearColorOverrideState(scene: Scene, bridge: ScenePartialAndOverridesBridge): void {
+function clearColorOverrideState(scene: SceneOverrideLayer, bridge: ScenePartialAndOverridesBridge): void {
   scene.colorOverrides = null;
   bridge.entityColorTable(scene).clear();
   scene.setInstancedColorOverrides(null);
@@ -166,7 +166,7 @@ function clearColorOverrideState(scene: Scene, bridge: ScenePartialAndOverridesB
 
 /** Set per-entity colour overrides via the entity colour table and instanced occurrence records (#6076). */
 export function setColorOverridesInScene(
-  scene: Scene,
+  scene: SceneOverrideLayer,
   bridge: ScenePartialAndOverridesBridge,
   overrides: Map<number, [number, number, number, number]>,
   device: GPUDevice,
@@ -191,13 +191,13 @@ export function setColorOverridesInScene(
 }
 
 /** Clear all colour overrides and bump the override generation counter. */
-export function clearColorOverridesInScene(scene: Scene, bridge: ScenePartialAndOverridesBridge): void {
+export function clearColorOverridesInScene(scene: SceneOverrideLayer, bridge: ScenePartialAndOverridesBridge): void {
   bridge.bumpColorOverrideGeneration(scene);
   clearColorOverrideState(scene, bridge);
 }
 
 /** Sum resident GPU buffer bytes across all live Scene mesh collections (#1682). */
-export function getResidentGpuBytesInScene(scene: Scene, bridge: ScenePartialAndOverridesBridge): ResidentGpuBytes {
+export function getResidentGpuBytesInScene(scene: SceneOverrideLayer, bridge: ScenePartialAndOverridesBridge): ResidentGpuBytes {
   // GPU-driven instancing: the pool's source, state and compacted tables are instanced bytes too.
   const pool = scene.instancePool.gpuBytes();
   const ext = bridge.externalGpuBytesProvider(scene)?.call(scene) ?? 0;

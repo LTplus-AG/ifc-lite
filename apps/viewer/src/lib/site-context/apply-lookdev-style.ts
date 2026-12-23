@@ -9,7 +9,6 @@
  * and applies holistic preset lighting/draping behaviors.
  */
 
-import { worldwideImageryAllowed } from './context-services';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { registerSiteContextCleanup } from './session-cleanup';
@@ -148,7 +147,7 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
   const palette = resolveContextPalette(style);
   const renderer = getGlobalRenderer();
   const indices = modelIndices(state.models);
-  const terrainsToDrape: Array<{ modelId: string; isSwiss: boolean }> = [];
+  const swissTerrainsToDrape: string[] = [];
 
   for (const [modelId, info] of state.siteContextModels) {
     const model = state.models.get(modelId);
@@ -185,9 +184,8 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
           const base = isSkirtMesh(mesh, anyHasUvs) ? palette.skirt : palette.terrain;
           return { ...mesh, color: [base[0], base[1], base[2], base[3]] };
         });
-        if (!hasDraped && !info.imagery && !model.terrainImagery && isFeatureEnabled('privacy.third-party')) {
-          if (info.planBox) terrainsToDrape.push({ modelId, isSwiss: true });
-          else if (model.spatialReference?.horizontal?.id && worldwideImageryAllowed()) terrainsToDrape.push({ modelId, isSwiss: false });
+        if (!hasDraped && !info.imagery && !model.terrainImagery && info.planBox && isFeatureEnabled('privacy.third-party')) {
+          swissTerrainsToDrape.push(modelId);
         }
       }
     } else if (info.kind === 'terrain') {
@@ -243,15 +241,9 @@ export function applySiteContextVisualStyle(style: ContextVisualStyle): void {
     if (imageryPatch.hasPatch) latest.updateSiteContextModel(modelId, { imagery: imageryPatch.value });
   }
 
-  for (const target of terrainsToDrape) {
-    if (target.isSwiss) {
-      void import('./site-context-imagery')
-        .then(({ drapeSiteContextTerrain }) => drapeSiteContextTerrain(target.modelId, { imagery: true }))
-        .catch((err: unknown) => console.warn('[site-context] auto aerial drape skipped:', err));
-    } else {
-      void import('@/hooks/ingest/terrainImageryTiles')
-        .then(({ drapeWorldwideSatelliteImagery }) => drapeWorldwideSatelliteImagery(target.modelId))
-        .catch((err: unknown) => console.warn('[site-context] auto satellite drape skipped:', err));
-    }
+  for (const modelId of swissTerrainsToDrape) {
+    void import('./site-context-imagery')
+      .then(({ drapeSiteContextTerrain }) => drapeSiteContextTerrain(modelId, { imagery: true }))
+      .catch((err: unknown) => console.warn('[site-context] auto aerial drape skipped:', err));
   }
 }

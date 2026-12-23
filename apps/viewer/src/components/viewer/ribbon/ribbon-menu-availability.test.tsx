@@ -173,9 +173,14 @@ describe('ribbon menu surface-command availability (#13200)', () => {
     assert.equal(view.querySelectorAll('[data-command-id="view:site-context"]').length, 0);
     assert.equal(view.querySelectorAll('[data-command-id="view:flood-check"]').length, 0);
     assert.equal(
+      view.querySelectorAll('[data-command-id="view:site"]').length,
+      1,
+      'local Site workspace entry remains available for offline positioning when third-party features are off',
+    );
+    assert.equal(
       view.querySelectorAll('[role="group"][aria-label="Site"]').length,
-      0,
-      'empty Site group must not render when third-party features are off',
+      1,
+      'Site group stays visible to host the local Site entry when third-party features are off',
     );
   });
 });

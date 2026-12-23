@@ -14,6 +14,7 @@ use crate::extrusion_generic::{create_cap_mesh, outward_for_area2, ring_signed_a
 use crate::math::tol;
 use crate::mesh::Mesh;
 use crate::profile::Profile2D;
+use crate::twisted_quad::add_twisted_quad;
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
 /// Extrude with a different cross section at the top (lofted/tapered extrusion).
@@ -225,8 +226,6 @@ fn create_lofted_side_walls(
     let area2 = winding_area2(bottom).unwrap_or_else(|| ring_signed_area2(top));
     let outward_is_right_hand = outward_for_area2(area2, ring);
     let winding_sign = if outward_is_right_hand { 1.0 } else { -1.0 };
-    let base_index = mesh.vertex_count() as u32;
-    let mut quad_count = 0u32;
     for i in 0..n {
         let j = (i + 1) % n;
         let p0 = &bottom[i];
@@ -237,6 +236,10 @@ fn create_lofted_side_walls(
         let v1 = Point3::new(p1.x, p1.y, 0.0);
         let v2 = Point3::new(q1.x, q1.y, depth);
         let v3 = Point3::new(q0.x, q0.y, depth);
+        // An edge that turns between the loops: a pinched one is planar.
+        if add_twisted_quad(mesh, &[v0, v1, v2, v3], !outward_is_right_hand) {
+            continue;
+        }
         let edge_a = v1 - v0;
         let edge_b = v3 - v0;
         // A pinched bottom edge (`v0 == v1`) leaves only the `v1, v2, v3`
@@ -252,7 +255,7 @@ fn create_lofted_side_walls(
             Some(n) => n * winding_sign,
             None => continue,
         };
-        let idx = base_index + (quad_count * 4);
+        let idx = mesh.vertex_count() as u32;
         mesh.add_vertex(v0, normal);
         mesh.add_vertex(v1, normal);
         mesh.add_vertex(v2, normal);
@@ -273,7 +276,6 @@ fn create_lofted_side_walls(
                 mesh.add_triangle(idx, idx + 3, idx + 2);
             }
         }
-        quad_count += 1;
     }
 }
 

@@ -13,6 +13,7 @@ import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driver.js';
 import { scanTransfers, type ScanCompletePayload } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
+import { addPlacementElevations } from './storey-placement-elevation.js';
 import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
 import {
   bindTileLayerIndex, buildTileFrame, captureCameraPose, meshPreviewTile, restoreCameraPose,
@@ -114,6 +115,7 @@ export class UnboundedSessionCoordinator {
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       const index = decodeWarmIndex(warm, fingerprint);
+      if (index) await addPlacementElevations(file, index.result, signal);
       await this.ensureLiveRenderer();
       signal.throwIfAborted();
       if (this.renderer.getExternalTileLayer()) throw new Error('A free WebGPU tile layer is required');
@@ -204,7 +206,8 @@ export class UnboundedSessionCoordinator {
           return cached && cached.byteLength > 0 ? cached.slice(0) : null;
         },
       });
-      this.track(scan.then(result => {
+      this.track(scan.then(async result => {
+        await addPlacementElevations(file, result, signal);
         signal.throwIfAborted();
         this.installIndex(frame, result, store, opfs, callbacks, started);
       }), callbacks);

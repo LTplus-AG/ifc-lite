@@ -155,14 +155,14 @@ export function collectModifications(
     // below previously walked every entity in `entityIndex.byId` per
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
-    const { byEntity: relDefinesByEntity, relatedByRel } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
     // session deleted has nothing left to relate, and emitting it leaves a
     // `#id` pointing at a record the export skipped. Dropped only when all of
     // them are gone: a rel that still names a live entity is that entity's
     // only link to its psets, and nothing here rewrites a RelatedObjects list.
-    for (const [relId, related] of relatedByRel) {
+    for (const [relId, { related }] of relations) {
       if (related.length > 0 && related.every((id) => pass.effective.isDeleted(id))) {
         pass.skipRelationshipIds.add(relId);
       }
@@ -171,7 +171,7 @@ export function collectModifications(
     collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel, renamedOwners, detachedSets },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets },
       ctx.propertySetContext(),
     );
 

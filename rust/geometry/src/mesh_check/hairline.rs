@@ -138,7 +138,10 @@ fn line_nets_to_zero(segs: &[Seg], line: &Line) -> bool {
         breaks.push(ta);
         breaks.push(tb);
     }
-    // `total_cmp`: a non-finite coordinate here must reject the cut, not abort.
+    // `total_cmp` for a total order without a panic path. The breaks cannot be
+    // non-finite: every coordinate is an `i64` grid key (the quantiser
+    // saturates infinities and sends NaN to 0), and `unit` refused any
+    // direction that was not finite before this line was built.
     breaks.sort_by(|x, y| x.total_cmp(y));
     let mut run = 0.0_f64;
     for w in breaks.windows(2) {

@@ -95,7 +95,11 @@ fn placement_application_preserves_unplaced_instance_metadata() {
                     ),
                     (1000., 2000., 3000.)
                 );
-                assert_eq!(&output.positions[..3], &[1000., 2000., 3000.]);
+                // A mesh this far out is stored around its own origin (#6478),
+                // so its place in the model is origin + position.
+                let first: [f64; 3] =
+                    std::array::from_fn(|axis| output.origin[axis] + output.positions[axis] as f64);
+                assert_eq!(first, [1000., 2000., 3000.]);
             }
         }
     }

@@ -89,7 +89,8 @@ key in Dalux and use the "forget key" action in Source Settings.
 
 The viewer also serves `/api/bimcollab/*` through the same production-handler
 pattern in Vite and on Vercel. It accepts a caller's OAuth bearer for enumerated
-Documents API reads (`docs/<spaceGuid>/…`), streaming web-app downloads
+Documents API reads (`docs/<spaceGuid>/…` in the EU region,
+`docs/uk/<spaceGuid>/…` in the UK region), streaming web-app downloads
 (`space/<label>/download/<id>`), and a fixed, paged index request
 (`space/<label>/index?locationId=<id>&projectId=<id>`; project is optional).
 Index results contain only document/version identifiers, names and attachment

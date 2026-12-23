@@ -59,6 +59,16 @@ export function detectCrs(ctx: DiagnosisContext): GeorefFinding[] {
     });
   }
 
+  if (crs && resolved?.via === 'name' && !crs.wellKnownText?.trim() && !ctx.catalogEntry && ctx.options.crsCatalog?.isRegister) {
+    findings.push({
+      code: 'CRS_CODE_NOT_LISTED',
+      severity: 'warning',
+      message: `The CRS is named EPSG:${resolved.code}, which is not in the bundled copy of the EPSG register: it may be mistyped, withdrawn or newer than the copy, and other tools may not know it either. Check it against the CRS the coordinates are in.`,
+      evidence: { name: crs.name, epsg: resolved.code },
+      fixes: [makeFix(ctx, 'Write the CRS Name as a current EPSG code.', [crsChange(crs, 'Name', null)])],
+    });
+  }
+
   const compound = ctx.catalogEntry?.kind === 'compound';
   if (op && usable && crs && crs.source !== 'IfcGeographicCRS' && !crs.verticalDatum?.trim() && !compound) {
     findings.push({

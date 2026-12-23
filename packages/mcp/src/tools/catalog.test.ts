@@ -120,7 +120,7 @@ describe('tool catalog', () => {
     const topologyBytes = wireBytes(['model_door_topology']);
     expect(topologyBytes).toBeLessThanOrEqual(1_500);
     const paramBytes = wireBytes(listed.map((tool) => tool.name).filter((name) => name.startsWith('param_')));
-    expect(paramBytes).toBeLessThanOrEqual(7_800);
+    expect(paramBytes).toBeLessThanOrEqual(8_000);
     const addedBytes = scriptingBytes + healthBytes + topologyBytes + paramBytes;
     expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
     expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);

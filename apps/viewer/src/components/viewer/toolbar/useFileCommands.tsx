@@ -22,6 +22,7 @@ import {
   readFreshFile,
 } from '@/services/file-system-access';
 import { toast } from '@/components/ui/toast';
+import { publishClosesModels } from '@/lib/layers/publish-scope';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { startWorkflowRun } from '@/lib/flow/run-session';
 import { lazyChunk } from '@/lib/lazy-chunk';
@@ -32,6 +33,7 @@ import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/inge
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
+import { logRefusedComposition, useAddIfcxLayer } from './useAddIfcxLayer';
 import { isIfcxModelFile, useAgentModelLoader } from './useAgentModelLoader';
 import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
@@ -52,9 +54,6 @@ const ShareDialog = lazyChunk(loadShareDialog);
 // FILE_ACCEPT offers `.dxf` while `isSupportedModelFile` rejects it: DXF
 // files are 2D reference underlays, not models, and split off to the DXF
 // ingest path (issue #1782) before model routing.
-
-/** A refused composition already showed its error card; its rejection is for awaiting callers (#12217). */
-const logRefusedComposition = (error: unknown) => console.warn('[toolbar] IFCX composition refused:', error);
 
 /** Re-exported so the toolbar's existing call sites keep their import path. */
 export { isSupportedModelFile };
@@ -90,6 +89,7 @@ export function useFileCommands(): FileCommands {
   // `geometryResult`, re-rendering the toolbar on every geometry update.
   const { loadFile } = useIfcLoader();
   const { loadFilesSequentially, loadFederatedIfcx, addIfcxOverlays, addModel } = useIfcFederation(loadFile);
+  const addIfcxLayer = useAddIfcxLayer(addIfcxOverlays, loadFilesSequentially);
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const clearAllModels = useViewerStore((s) => s.clearAllModels);
   const resetViewerState = useViewerStore((state) => state.resetViewerState);
@@ -217,10 +217,11 @@ export function useFileCommands(): FileCommands {
     const newFilesAreIfcx = supportedFiles.every(isIfcxModelFile);
     const existingIsIfcx = isIfcxDataStore(ifcDataStore);
 
-    if (newFilesAreIfcx && existingIsIfcx) {
+    // The re-composed stack is loaded as the only model, so beside others the file becomes a model of its own.
+    if (newFilesAreIfcx && existingIsIfcx && !publishClosesModels(useViewerStore.getState())) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
-      addIfcxOverlays(supportedFiles).catch(logRefusedComposition);
+      void addIfcxLayer(supportedFiles, handles);
     } else if (newFilesAreIfcx && !existingIsIfcx && ifcDataStore) {
       // User trying to add IFCX to IFC4 model - won't work
       console.warn('[toolbar] Cannot add IFCX files to non-IFCX model');
@@ -229,7 +230,7 @@ export function useFileCommands(): FileCommands {
       // Standard case - add as independent models (IFC4, GLB, or mixed)
       void loadFilesSequentially(supportedFiles, handles);
     }
-  }, [loadFilesSequentially, addIfcxOverlays, ifcDataStore, t]);
+  }, [loadFilesSequentially, addIfcxLayer, ifcDataStore, t]);
 
   const prepareAndAdd = usePreparedModelFileRoute(addSupportedFiles);
 

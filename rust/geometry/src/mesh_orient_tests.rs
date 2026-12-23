@@ -863,3 +863,112 @@ fn weld_grid_distinguishes_roundoff_from_an_open_seam_13373() {
         assert_eq!(open.indices, authored);
     }
 }
+
+// ---------------------------------------------------------------------------
+// #14048 packet A023: vacuous verdicts and the weld scratch sizing.
+// ---------------------------------------------------------------------------
+
+/// A needle pairs its two non-zero edges with each other and a collapsed
+/// triangle has no edge at all, so each is a component "closed" only
+/// vacuously. Neither bounds anything, so the verdict must not call the mesh
+/// closed. Nothing is flipped either way.
+#[test]
+fn collapsed_and_needle_components_are_not_closed_14048() {
+    let mut m = Mesh::new();
+    m.positions.extend_from_slice(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 5.0, 5.0, 5.0]);
+    m.indices.extend_from_slice(&[0, 0, 1, 2, 2, 2]);
+    let before = m.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut m);
+    assert_eq!(v.components, 2);
+    assert!(!v.all_closed, "{v:?}");
+    assert!(v.all_orientable, "orientability is not vacuous here: {v:?}");
+    assert!(!v.flipped);
+    assert_eq!(m.indices, before);
+
+    // A real closed body is still closed.
+    let mut cube = cube(&[]);
+    let v = orient_mesh_outward_verdict(&mut cube);
+    assert!(v.is_single_closed_solid(), "{v:?}");
+}
+
+/// A NaN corner keys to 0 on the weld grid, so the welded topology is not the
+/// mesh's. Here the copies of one cube corner are all NaN and still weld to one
+/// vertex, so the adjacency closes; the verdict must not certify a solid.
+#[test]
+fn a_non_finite_corner_proves_nothing_14048() {
+    let mut control = cube_at(2.0, 1.0, &[]);
+    assert!(orient_mesh_outward_verdict(&mut control).is_single_closed_solid());
+    let cases = [f32::NAN, f32::INFINITY].map(|bad| [0, 1, 2].map(|axis| (bad, axis)));
+    for (bad, axis) in cases.into_iter().flatten() {
+        let mut m = cube_at(2.0, 1.0, &[]);
+        for p in m.positions.chunks_exact_mut(3) {
+            if p == [3.0, 3.0, 3.0] {
+                p[axis] = bad;
+            }
+        }
+        let v = orient_mesh_outward_verdict(&mut m);
+        assert_eq!(v.components, 1);
+        assert!(
+            !v.all_closed && !v.all_orientable,
+            "corner[{axis}] = {bad}: {v:?}"
+        );
+        assert!(!v.is_single_closed_solid());
+    }
+}
+
+/// An indexed mesh needs one corner slot per source vertex. Reserving one per
+/// corner first (~6x on a closed indexed body) grew the pooled buffer for good.
+/// And a soup with many unreferenced positions keys only its corners.
+#[test]
+fn weld_scratch_is_sized_to_what_the_mesh_fills_14048() {
+    // A unit cube, indexed: 8 vertices, 36 corners.
+    let mut m = Mesh::new();
+    for i in 0..8u32 {
+        m.positions.extend_from_slice(&[(i & 1) as f32, ((i >> 1) & 1) as f32, ((i >> 2) & 1) as f32]);
+    }
+    m.indices.extend_from_slice(&[
+        0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+        2, 6, 7, 2, 7, 3, 1, 3, 7, 1, 7, 5, 0, 4, 6, 0, 6, 2,
+    ]);
+    ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch::default()));
+    assert!(orient_mesh_outward_verdict(&mut m).is_single_closed_solid());
+    let corner = ORIENT_SCRATCH.with(|slot| slot.borrow().as_ref().map(|s| s.corner.capacity()));
+    assert!(corner.is_some_and(|c| (8..36).contains(&c)), "corner capacity {corner:?}");
+
+    // Two triangles among 100k unreferenced positions.
+    let mut soup = Mesh::new();
+    soup.positions.resize(300_000, 7.0);
+    soup.positions[..18].copy_from_slice(&[
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+    ]);
+    soup.indices.extend_from_slice(&[0, 1, 2, 3, 4, 5]);
+    ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch::default()));
+    orient_mesh_outward_verdict(&mut soup);
+    let keys = ORIENT_SCRATCH.with(|slot| slot.borrow().as_ref().map(|s| s.vid_of.capacity()));
+    assert!(keys.is_some_and(|c| c < 1_000), "vid_of capacity {keys:?}");
+    ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch::default()));
+}
+
+#[test]
+fn representable_weld_keys_above_two_to_the_52_still_close_14122() {
+    for origin in [68_719_476_736.0, -68_719_476_736.0] {
+        let mut mesh = cube_at(origin, 16_384.0, &[]);
+        let verdict = orient_mesh_outward_verdict(&mut mesh);
+        assert!(verdict.is_single_closed_solid(), "{origin}: {verdict:?}");
+    }
+    // The same topology beyond the signed grid range cannot be certified.
+    let mut overflow = cube_at(2.0e14, 1.0e9, &[]);
+    let verdict = orient_mesh_outward_verdict(&mut overflow);
+    assert!(!verdict.all_closed && !verdict.all_orientable);
+}
+
+#[test]
+fn orienter_refuses_partial_triangles_before_flipping_14122() {
+    for tail in [&[0][..], &[0, 1]] {
+        let mut mesh = cube(&[]);
+        mesh.indices.extend_from_slice(tail);
+        let before = mesh.indices.clone();
+        assert_eq!(orient_mesh_outward_verdict(&mut mesh), OrientVerdict::INDETERMINATE);
+        assert_eq!(mesh.indices, before);
+    }
+}

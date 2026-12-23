@@ -6,7 +6,7 @@
  * Browser OPFS host adapter and manifest types/validation for `OpfsStorageController`.
  */
 
-import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import type { SyncAccessHandleLike } from './sorted-run-table.js';
 import type { SerializedRingState } from './tile-cache-ring.js';
 
@@ -109,6 +109,18 @@ export function isOpfsNotFoundError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'NotFoundError';
 }
 
+/** Replace everything in an open file. It is emptied first, so a shorter content leaves no old bytes behind. */
+export function replaceContent(h: SyncAccessHandleLike, name: string, data: ArrayBuffer | Uint8Array): void {
+  h.truncate(0);
+  if (data.byteLength > 0) {
+    const written = h.write(data, { at: 0 });
+    if (written !== data.byteLength) {
+      throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
+    }
+  }
+  h.flush();
+}
+
 export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
   const openSync = async (name: string): Promise<SyncAccessHandleLike> => {
     const fh = await dir.getFileHandle(name, { create: true }) as OpfsFileHandleWithSync;
@@ -131,14 +143,7 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle): OpfsDirLike {
     async writeSmallFile(name: string, data: ArrayBuffer | Uint8Array): Promise<void> {
       const h = await openSync(name);
       try {
-        h.truncate(0);
-        if (data.byteLength > 0) {
-          const written = h.write(data, { at: 0 });
-          if (written !== data.byteLength) {
-            throw new Error(`OPFS short write for ${name}: wrote ${written} of ${data.byteLength} bytes`);
-          }
-        }
-        h.flush();
+        replaceContent(h, name, data);
       } finally {
         h.close();
       }

@@ -145,9 +145,9 @@ export function AnonymizationOptionsPanel({ toggles, onTogglesChange, disabled }
                 aria-label={t('anonymizedExport.options.toggleAriaLabel', { label })}
                 className="data-[state=checked]:bg-danger-solid data-[state=unchecked]:bg-ok-solid/40"
               />
-              <Label htmlFor={id} className="flex-1 flex items-baseline gap-2 text-sm cursor-pointer">
+              <Label htmlFor={id} className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-sm cursor-pointer">
                 <span>{label}</span>
-                <span className="text-2xs text-muted-foreground truncate">
+                <span className="text-2xs text-muted-foreground">
                   {on ? t(row.effectKey) : t('anonymizedExport.options.keptAsAuthored')}
                 </span>
               </Label>

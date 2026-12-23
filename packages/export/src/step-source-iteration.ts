@@ -66,7 +66,7 @@ import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { retainSharedAtoms } from './step-shared-atom-retention.js';
-import { detachRelatedObjects } from './step-pset-copy-on-write.js';
+import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-exporter.js';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 
@@ -145,6 +145,13 @@ export function writeSourceEntityLines(
     if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
     if (pass.converting) pass.enums.georef.ids = ctx.propertySetContext().allocateExpressId;
     if (pass.converting) pass.enums.curves.ids = ctx.propertySetContext().allocateExpressId; // #12611, the polylines' points
+    // Converted to the target schema when the export writes another one.
+    const write = (line: string): void => {
+      const text = pass.converting
+        ? convertStepLineFlattening(pass.styleFlatten, line, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums)
+        : line;
+      if (text !== null) pass.entities.push(text);
+    };
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
@@ -226,7 +233,7 @@ export function writeSourceEntityLines(
       let nextEntityText = mutated.text;
       // A shared IfcRelDefinesByProperties loses the elements that got their
       // own copy of its set this export; the rest keep the original (#5794).
-      const narrowed = detachRelatedObjects(pass, expressId, nextEntityText);
+      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText);
       if (narrowed === null) continue;
       nextEntityText = narrowed;
 
@@ -350,12 +357,10 @@ export function writeSourceEntityLines(
       // This pass is full-export-only, so there is nothing to gate.
       nominateDeliveredInPlaceEdits(pass.modifications, expressId, mutated, pass.inPlaceNominees);
 
-      // Apply schema conversion if exporting to a different schema version
-      if (pass.converting) {
-        const converted = convertStepLineFlattening(pass.styleFlatten, nextEntityText, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums);
-        if (converted !== null) pass.entities.push(converted);
-      } else {
-        pass.entities.push(nextEntityText);
+      write(nextEntityText);
+      // Its elements that left only some of its sets, right beside it (#14583).
+      if (pass.relationSplits.has(expressId)) {
+        splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(write);
       }
     }
     for (const added of pass.enums.tessellation.added()) pass.entities.push(added); // one at a time: a spread of a large model's records passes more arguments than the engine takes

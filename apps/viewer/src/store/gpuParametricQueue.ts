@@ -257,6 +257,11 @@ export function hasRetainedGpuParametricBlobs(modelId?: string): boolean {
   return retainedByModel.size > 0;
 }
 
+/** Every blob a live model may still draw or replay: queued, in flight and adopted. */
+export function getRetainedGpuParametricBlobs(modelId: string): readonly ArrayBuffer[] {
+  return retainedByModel.get(modelId) ?? [];
+}
+
 /** Take all queued blobs; any blob not settled as `'done'` is restored in order. */
 export function takePendingGpuParametricBlobs(): PendingGpuParametricBlob[] {
   if (pending.length === 0) return [];

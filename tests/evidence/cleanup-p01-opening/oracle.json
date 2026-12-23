@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Using Position for ExtrudedDirection loses the downward sweep of a valid placed rectangular opening (#13373).",
+  "key": "rust/geometry/src/router/voids/probe/sweep.rs",
+  "mutation": "tests/evidence/cleanup-p01-opening/sweep-direction.oracle.patch",
+  "test": "rust/geometry/src/router/voids/probe/placement_tests.rs"
+}

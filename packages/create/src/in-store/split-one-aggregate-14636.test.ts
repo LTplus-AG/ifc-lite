@@ -56,6 +56,7 @@ END-ISO-10303-21;
 `;
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
+const modelIn = (schema: Schema) => MODEL.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema === 'IFC4X3' ? 'IFC4X3_ADD2' : schema}'))`);
 
 async function open(text: string) {
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
@@ -65,6 +66,7 @@ async function open(text: string) {
   return { store, view, editor: new StoreEditor(store, view), save };
 }
 type Session = Awaited<ReturnType<typeof open>>;
+type Arrange = (s: Session, room: number, relation: number) => void;
 
 const ids = (list: string) => list.split(',').map(ref => Number(ref.trim().slice(1)));
 /** The `RelatingObject` of every IfcRelAggregates in the file that lists `id` as a part, once per listing. */
@@ -81,6 +83,11 @@ const face = (id: number, x0: number, x1: number): LayoutFace => {
 const candidate = (id: number, x0: number, x1: number, expressId: number): RoomCandidate => ({
   ...face(id, x0, x1), grossArea: 3 * (x1 - x0), netArea: 3 * (x1 - x0), interior: [(x0 + x1) / 2, 21.5], taken: true, room: { expressId, boundary: 'inner' },
 });
+/** Every reference in the file that points to a record it does not have. */
+const missingRefs = (text: string) => {
+  const records = new Set([...text.matchAll(/^#(\d+)=/gm)].map(([, id]) => id));
+  return [...text.replace(/'(?:[^']|'')*'/g, '').matchAll(/#(\d+)/g)].map(([, id]) => id).filter(id => !records.has(id));
+};
 /** Cut the 4 m room into 2.5 m, which stays the original, and 1.5 m. */
 const splitRoom = ({ store, view }: Session, room: number, draft = view) => {
   const { created } = syncRoomLayoutInStore(store, new StoreEditor(store, draft), [candidate(1, 20, 24, room)], [face(1, 20, 22.5), face(2, 22.5, 24)]);
@@ -89,21 +96,22 @@ const splitRoom = ({ store, view }: Session, room: number, draft = view) => {
 };
 
 /** A room of 4 by 3 m on the storey, made in the session or read from an opened file; `arrange` edits its relations first. */
-async function start(origin: 'session' | 'file', arrange?: (s: Session, room: number, relation: number) => void) {
-  const s = await open(MODEL);
+async function start(origin: 'session' | 'file', arrange?: Arrange, schema: Schema = 'IFC4') {
+  const s = await open(modelIn(schema));
   const [room] = createRoomsInStore(s.store, s.editor, STOREY, [{ outline: face(1, 20, 24).inner, height: 3, z: 0, Name: 'Room', grossArea: 12, netArea: 12, derived: false }]);
   const relation = s.view.getNewEntities().find(entity => /^IfcRelAggregates$/i.test(entity.type))!.expressId;
   arrange?.(s, room, relation);
   if (origin === 'session') return { s, room };
-  const opened = await open(s.save());
+  const opened = await open(s.save(schema));
   // An untouched file does not resolve the storey of a room below another space; any pending edit makes it do so.
   if (arrange) opened.editor.setAttribute(STOREY, 'Name', 'Renamed');
   return { s: opened, room };
 }
 
 describe.each(['session', 'file'] as const)('#14636 splitting a room from the %s', origin => {
-  it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('puts the new room in one IfcRelAggregates of the storey in %s', async schema => {
-    const { s, room } = await start(origin);
+  it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('puts the new room in one IfcRelAggregates of the storey of an %s file', async schema => {
+    const { s, room } = await start(origin, undefined, schema);
+    expect(s.store.schemaVersion).toBe(schema);
     const added = splitRoom(s, room), text = s.save(schema);
     for (const id of [room, added]) {
       expect(wholesOf(text, id), `#${id}`).toEqual([STOREY]);
@@ -183,6 +191,33 @@ describe.each(['session', 'file'] as const)('#14636 splitting a room from the %s
     });
     const added = splitRoom(s, room);
     expect(wholesOf(s.save(), added)).toEqual([STOREY]);
+  });
+
+  it.each([
+    { parent: 'the merged room', grouped: false },
+    { parent: 'a space inside the merged room', grouped: true },
+  ])('keeps the new room on the storey when the same edit merges away $parent, which groups the original', async ({ grouped }) => {
+    let outer = 0, larger = 0;
+    const { s, room } = await start(origin, ({ store, editor }, _room, relation) => {
+      [outer, larger] = createRoomsInStore(store, editor, STOREY, [[19, 35], [35, 75]].map(([x0, x1], i) => (
+        { outline: face(0, x0, x1).inner, height: 3, z: 0, Name: `Outer ${i}`, grossArea: 3 * (x1 - x0), netArea: 3 * (x1 - x0), derived: false })));
+      let parent = outer;
+      if (grouped) {
+        parent = editor.addEntity('IfcSpace', ['0000000000000000000C01', null, 'Group', null, null, null, null, null, '.COMPLEX.', null, null]).expressId;
+        editor.addEntity('IfcRelAggregates', ['0000000000000000000C02', null, null, null, `#${outer}`, [`#${parent}`]]);
+      }
+      editor.setPositionalAttribute(relation, 4, `#${parent}`);
+    });
+    // The room at 20 to 24 lies in the outer one at 19 to 35, which the larger one at 35 to 75 absorbs.
+    const { created, deleted } = syncRoomLayoutInStore(s.store, s.editor,
+      [candidate(1, 20, 24, room), candidate(2, 19, 35, outer), candidate(3, 35, 75, larger)],
+      [face(1, 20, 22.5), face(4, 22.5, 24), face(3, 19, 75)]);
+    expect(deleted).toEqual([outer]);
+    expect(created).toHaveLength(1);
+    const text = s.save();
+    expect(wholesOf(text, created[0])).toEqual([STOREY]);
+    expect(wholesOf(text, larger)).toEqual([STOREY]);
+    expect(missingRefs(text)).toEqual([]);
   });
 
   describe.each([{ relation: 'its own relation', shared: false }, { relation: 'a relation shared with a neighbour', shared: true }])('moved to another storey in the session, out of $relation', ({ shared }) => {

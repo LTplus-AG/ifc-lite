@@ -24,6 +24,7 @@ import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
+import { editsNow, shapesEditedSince, type EditsThen } from './shape-edits';
 import { storedShapesDisplaced } from './stored-shapes-frame';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
@@ -45,12 +46,6 @@ export class ModelShapesChangedError extends ModelShapesUnreadableError {
     this.name = 'ModelShapesChangedError';
   }
 }
-
-/**
- * Counts every edit of the model. Compared, not looked into: deleting an element that is only in the stored copy changes
- * nothing but the edits, and a new shape can still be on its way from the mesher when the edit is already there.
- */
-export const editRevision = (state: Pick<ViewerState, 'getMutationView'>, modelId: string): number => state.getMutationView(modelId)?.getMutationRevision() ?? 0;
 
 /** Whether the model's flat meshes stay in its stored copy, so a reader has to wait for {@link readStoredFlatMeshes}. */
 export function keepsFlatMeshesStored({ ifcDataStore: store, geometryResult }: Model): boolean {
@@ -156,8 +151,8 @@ export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visib
 
 interface BoundModel {
   model: FederatedModel; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
-  /** {@link editRevision}; undefined when edits do not matter. */
-  edits: number | undefined;
+  /** Undefined when edits do not matter. */
+  edits: EditsThen | undefined;
 }
 /** The reopened models of one export or analysis as they were when it was asked for, by model id. */
 export type StoredBinding = ReadonlyMap<string, BoundModel>;
@@ -175,16 +170,16 @@ export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = fals
     if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
     const meshes = model.geometryResult?.meshes ?? [];
     bound.set(model.id, { model, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false),
-      edits: ignoreEdits ? undefined : editRevision(state, model.id) });
+      edits: ignoreEdits ? undefined : editsNow(state, model.id) });
   }
   return bound.size ? bound : undefined;
 }
 
-/** Refuse when a bound model was closed, loaded again, edited or partly meshed again: the operation holds shapes of both states. */
+/** Refuse when a bound model was closed, loaded again, partly meshed again or edited in a way that can change a shape: the operation holds shapes of both states. */
 function assertStillBound({ model, meshes, count, edits }: BoundModel): void {
   const state = getViewerState(), now = state.models.get(model.id);
   if (now?.ifcDataStore !== model.ifcDataStore || now.geometryResult?.meshes !== meshes || meshes.length !== count
-    || (edits !== undefined && editRevision(state, model.id) !== edits)) throw new ModelShapesChangedError(model);
+    || (edits && shapesEditedSince(edits, state, model.id))) throw new ModelShapesChangedError(model);
 }
 
 /**

@@ -7,7 +7,6 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
-import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Renderer } from '@ifc-lite/renderer';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -18,7 +17,7 @@ import { getGlobalRenderer, setGlobalCanvasRef, setGlobalRendererRef } from '@/l
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { fixtureModel } from '@/test/store-fixture';
-import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
+import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
 import { PdfViewExportDialog } from './PdfViewExportDialog';
 
 const state = () => useViewerStore.getState();
@@ -80,13 +79,16 @@ const CHANGES: Record<string, () => void> = {
   turned: () => place(0, Math.PI / 2),
   moved: () => place(50),
   removed: () => useViewerStore.setState({ models: new Map() }),
-  'without an element': () => { // in a reopened model the deletion changes nothing but the edits
-    const view = new MutablePropertyView(null, MODEL);
-    useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) });
-    view.deleteEntity(1);
-  },
   'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); },
+  ...Object.fromEntries(Object.entries(SHAPE_EDITS).map(([what, edit]) => [what, () => edit(editable())])),
 };
+/** Close the dialog and its messages, so that it can be opened again. */
+async function closed(): Promise<void> {
+  during = () => {};
+  for (const { id } of getToasts()) dismiss(id);
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+}
 for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () => {}]] as const) {
   it(`#14770 the view PDF of a ${reopened} model is not saved when the model changes while it is made`, async () => {
     for (const [what, change] of Object.entries(CHANGES)) {
@@ -100,10 +102,22 @@ for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () 
       await until(`${what}: a message`, () => getToasts().length > 0);
       assert.match(getToasts()[0].message, /The model changed while/, what);
       assert.equal(saved, before, `${what}: nothing saved`);
-      during = () => {};
-      for (const { id } of getToasts()) dismiss(id);
-      await act(async () => root.unmount());
-      root = createRoot(document.body.appendChild(document.createElement('div')));
+      await closed();
+    }
+  });
+
+  it(`#14770 the view PDF of a ${reopened} model is saved while other people edit its properties and names`, async () => {
+    await firstOpening();
+    await open();
+    for (const [what, edit] of Object.entries(SHAPELESS_EDITS)) {
+      const view = editable();
+      await dialog();
+      const before = saved;
+      during = () => edit(view);
+      await act(async () => { exportButton()!.click(); });
+      await until(`${what}: an outcome`, () => getToasts().length > 0);
+      assert.equal(saved, before + 1, `${what}: ${getToasts()[0].message}`);
+      await closed();
     }
   });
 }

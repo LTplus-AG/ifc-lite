@@ -15,7 +15,6 @@ import { after, before, beforeEach, it, mock } from 'node:test';
 import type { BCFProject } from '@ifc-lite/bcf';
 import { decodeInstancedShard, encodeInstancedShard, GeometryProcessor } from '@ifc-lite/geometry';
 import type { ValidationReport } from '@ifc-lite/ids';
-import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Renderer } from '@ifc-lite/renderer';
 import { initSync } from '@ifc-lite/wasm';
 import type { StoreApi } from 'zustand';
@@ -35,7 +34,7 @@ import { createSpatialAdapter } from '../sdk/adapters/spatial-adapter.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardGeneration } from '../store/instancedShardQueue.js';
 import { fixtureModel } from '../test/store-fixture.js';
-import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import { editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '../test/reopened-model-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 import { runIdsBcfExport } from './ids/idsBcfExport.js';
@@ -63,8 +62,6 @@ const place = (x: number, angle = 0) => {
 const shard = (occurrences: [number, number][], width = 1, originX = 0) => encodeInstancedShard(
   [{ positions: new Float32Array([0, 0, 0, width, 0, 0, width, 1, 1, 0, 1, 1]), normals: new Float32Array(12).fill(Math.SQRT1_2), indices: new Uint32Array([0, 1, 2, 0, 2, 3]), origin: [originX, 0, 0] }],
   occurrences.map(([entityId, x]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, 1] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })));
-/** Give the model a view of edits, as the panels do before the first one. */
-const editable = () => { const view = new MutablePropertyView(null, MODEL); useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) }); return view; };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A renderer that takes pictures; `framed` is what the camera was aimed at, as [min x, max x]. */
@@ -193,14 +190,23 @@ it('#14770 an index that waited for an export answers where the model is now', a
   assert.deepEqual([at(0), at(50)], [[], [1, 3, 5]]);
 });
 
-/** Each calls `during` once it holds the shapes: while the engine starts. */
-const FILES: Record<string, (during?: () => void) => Promise<unknown>> = {
-  GLB: (during = () => {}) => produceNativeGlb(MODEL, model(), { visibleOnly: true, includeMetadata: true, lit: true, colorSource: 'shading' }, undefined, () => queueMicrotask(during)),
-  KMZ: (during = () => {}) => {
+const distinct = (ids: Iterable<number>) => [...new Set(ids)].sort();
+/** The elements in the bytes of a GLB. */
+async function elementsOfGlb(blob: Blob): Promise<number[]> {
+  const bytes = await blob.arrayBuffer(), length = new DataView(bytes).getUint32(12, true);
+  const { nodes }: { nodes: { extras?: { expressId?: number } }[] } = JSON.parse(new TextDecoder().decode(bytes.slice(20, 20 + length)));
+  return distinct(nodes.flatMap(({ extras }) => extras?.expressId ?? []));
+}
+/** Each calls `during` once it holds the shapes, while the engine starts, and gives the elements in the file. */
+const FILES: Record<string, (during?: () => void) => Promise<number[]>> = {
+  GLB: async (during = () => {}) => elementsOfGlb((await produceNativeGlb(MODEL, model(), { visibleOnly: true, includeMetadata: true, lit: true, colorSource: 'shading' }, undefined, () => queueMicrotask(during))).blob),
+  KMZ: async (during = () => {}) => {
     const { geometryResult, idOffset, maxExpressId } = model();
-    return buildKmzForResolvedGeoref({ geometryResult, instancedModelRange: { modelId: MODEL, idOffset, maxExpressId }, name: MODEL, lengthUnitScale: 1, coordinateInfo: geometryResult.coordinateInfo,
+    const file = await buildKmzForResolvedGeoref({ geometryResult, instancedModelRange: { modelId: MODEL, idOffset, maxExpressId }, name: MODEL, lengthUnitScale: 1, coordinateInfo: geometryResult.coordinateInfo,
       conversion: { id: 1, sourceCRS: 0, targetCRS: 0, eastings: 500_000, northings: 5_500_000, orthogonalHeight: 0 }, crs: { id: 2, name: 'EPSG:32632' } },
-    () => ({ async init() { during(); }, dispose() {}, exportKmzFromMeshes: () => new Uint8Array(1) }));
+    () => ({ async init() { during(); }, dispose() {}, exportKmzFromMeshes: (meshes) => Uint8Array.from(meshes, (mesh) => mesh.expressId) })); // a file that lists its elements
+    assert.ok(file instanceof Uint8Array);
+    return distinct(file);
   },
 };
 for (const [name, write] of Object.entries(FILES)) {
@@ -216,9 +222,25 @@ for (const [name, write] of Object.entries(FILES)) {
     await firstOpening();
     await reopen();
     const view = editable();
-    assert.ok(await write(), 'without an edit, it is written');
+    assert.deepEqual(await write(), [1, 2, 3, 4, 5], 'without an edit, it is written');
     await assert.rejects(write(() => { assert.ok(view.deleteEntity(1)); }), /The model changed while/);
-    assert.ok(await write(), 'the next one is written, without the element');
+    assert.deepEqual(await write(), [2, 3, 4, 5], 'the next one is written, without the element');
+  });
+
+  it(`#14770 a ${name} is written while other people edit properties and names, and refused when an edit can change a shape`, async () => {
+    await firstOpening();
+    await reopen();
+    for (const [edits, saved] of [[SHAPELESS_EDITS, true], [SHAPE_EDITS, false]] as const) {
+      for (const [what, edit] of Object.entries(edits)) {
+        const view = editable();
+        view.setProperty(3, 'Pset_WallCommon', 'FireRating', 'EI30'); // the session had edits before
+        const file = write(() => edit(view));
+        if (saved) assert.deepEqual(await file, [1, 2, 3, 4, 5], what);
+        else await assert.rejects(file, /The model changed while/, what);
+      }
+    }
+    useViewerStore.setState({ mutationViews: new Map() });
+    assert.ok(await write(() => { editable().setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); }), 'the first edit of the model');
   });
 
   it(`#14770 a ${name} is refused when the model is moved while the export waits for an earlier one`, async () => {

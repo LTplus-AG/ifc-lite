@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { decodeInstancedShard, encodeInstancedShard, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
@@ -214,3 +215,31 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
   const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
 }
+
+/** Give the model a view of edits, as the panels and a shared session do before the first one. */
+export function editable(): MutablePropertyView {
+  const view = new MutablePropertyView(null, MODEL);
+  useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) });
+  return view;
+}
+type Edits = Record<string, (view: MutablePropertyView) => void>;
+/** Edits that change nothing a file draws, as they arrive from other people in a shared session. */
+export const SHAPELESS_EDITS: Edits = {
+  'a property': (view) => { view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); },
+  'a property that is deleted': (view) => { view.setProperty(2, 'Pset_WallCommon', 'IsExternal', true); assert.ok(view.deleteProperty(2, 'Pset_WallCommon', 'IsExternal')); },
+  'a property that is undone': (view) => { view.setProperty(1, 'Pset_WallCommon', 'Status', 'NEW'); view.deleteProperty(1, 'Pset_WallCommon', 'Status', true); },
+  'a new property set': (view) => { view.createPropertySet(2, 'Pset_Own', [{ name: 'Room', value: '1.01' }]); },
+  'a property set that is deleted': (view) => { view.deletePropertySet(2, 'Pset_Own'); },
+  'a quantity': (view) => { view.setQuantity(1, 'Qto_WallBaseQuantities', 'Length', 3); },
+  'a name': (view) => { view.setPositionalAttribute(1, 2, 'Renamed'); view.setAttribute(2, 'Name', 'Renamed'); },
+};
+/** Edits that can change a shape and are known before anything else of the model changes. */
+export const SHAPE_EDITS: Edits = {
+  'a deletion': (view) => { assert.ok(view.deleteEntity(1)); },
+  'a deletion that is undone': (view) => { assert.ok(view.deleteEntity(1) && view.restoreFromTombstone(1)); },
+  'a new element': (view) => { view.createEntity('IfcWall', []); },
+  'another type': (view) => { view.setEntityType(1, 'IfcColumn'); },
+  'another representation': (view) => { view.setPositionalAttribute(1, 6, null); },
+  'a point that moves': (view) => { view.setPositionalAttribute(900, 0, [1, 2, 3]); }, // not an element: it has no name in this place
+  'the third value of a record without a GlobalId': (view) => { view.setPositionalAttribute(900, 2, 5); },
+};

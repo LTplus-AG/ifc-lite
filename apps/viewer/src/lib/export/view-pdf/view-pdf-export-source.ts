@@ -34,7 +34,8 @@ import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/stru
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
-import { editRevision, ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { editsNow, shapesEditedSince, type EditsThen } from '@/lib/geometry-backing/shape-edits';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { computeIsolationFilterSet } from '@/store/basketVisibleSet';
@@ -73,26 +74,27 @@ export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | 
 /** `frame` is a new object after every rewrite of the meshes in place (a turn, a move to a shared frame, a re-alignment). */
 interface DrawnModel {
   id: string; name: string; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo;
-  place: ReturnType<typeof placementSnapshot>; edits: number;
+  place: ReturnType<typeof placementSnapshot>; edits: EditsThen;
 }
 
 function drawnModels(state: ViewerState): DrawnModel[] {
   return (viewPdfModelIds(state) ?? []).flatMap((id) => {
     const model = state.models.get(id), geometry = model?.geometryResult;
     return geometry ? [{ id, name: model.name, meshes: geometry.meshes, count: geometry.meshes.length, frame: geometry.coordinateInfo,
-      place: placementSnapshot(state, [id], false), edits: editRevision(state, id) }] : [];
+      place: placementSnapshot(state, [id], false), edits: editsNow(state, id) }] : [];
   });
 }
 
 /**
- * Refuse a sheet whose models were closed, loaded again, edited, turned or moved since the source was read (#14770):
- * it would show them as they were, or half of each, because a turn rewrites the meshes the sheet is drawn from.
+ * Refuse a sheet whose models were closed, loaded again, turned, moved or edited in a way that can change a shape since
+ * the source was read (#14770): it would show them as they were, or half of each, because a turn rewrites the meshes
+ * the sheet is drawn from. Property edits, which arrive all the time in a shared session, do not count.
  * Each drawn model by its own state: `geometryContentVersion` also counts the changes of models the sheet does not show.
  */
 export function assertViewPdfSourceCurrent({ drawn }: ViewPdfSource, state: ViewerState): void {
   for (const { id, name, meshes, count, frame, place, edits } of drawn) {
     const now = state.models.get(id)?.geometryResult;
-    if (now?.meshes !== meshes || now.meshes.length !== count || now.coordinateInfo !== frame || editRevision(state, id) !== edits
+    if (now?.meshes !== meshes || now.meshes.length !== count || now.coordinateInfo !== frame || shapesEditedSince(edits, state, id)
       || !placementSnapshotIsCurrent(place, state)) throw new ModelShapesChangedError({ name });
   }
 }

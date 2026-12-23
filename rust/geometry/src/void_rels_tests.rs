@@ -44,6 +44,23 @@ fn production_index_sorts_openings_and_reads_bare_aggregates() {
     assert_eq!(index.len(), 3);
 }
 
+/// Two `IfcRelVoidsElement` records may name the same host and opening. The
+/// opening is still one cut, for the host and for the parts that inherit it.
+#[test]
+fn production_index_lists_an_opening_related_twice_once_14048() {
+    let content = wall_with_bare_and_list_aggregates().replace(
+        "#300=IFCRELAGGREGATES(",
+        "#212=IFCRELVOIDSELEMENT('0001v3',$,$,$,#100,#201);\n#300=IFCRELAGGREGATES(",
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let index = void_index_from_content(&content, &mut decoder);
+    for host in [100, 101, 102] {
+        assert_eq!(index.get(&host), Some(&vec![200, 201]), "host #{host}");
+    }
+    // The spans still hold three relationships; only the cut list is folded.
+    assert_eq!(scan_rel_spans(content.as_bytes(), true, false).0.len(), 3);
+}
+
 #[test]
 fn aggregate_fold_reads_bare_and_list_children_and_skips_empty() {
     let content = ifc("#300=IFCRELAGGREGATES('a',$,$,$,#1,(#2,#3));\n\

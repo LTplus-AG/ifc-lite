@@ -47,6 +47,7 @@ import type { LoadFailureReporter } from './loadFailureReport.js';
 import type { FinalizeModel, LiveLoadFacts, LoadBranchContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
+import { waitForPrimaryIds } from './pendingPrimarySession.js';
 import { detectPointCloudFormat } from './pointCloudFormat.js';
 import type { LoadSourceIdentity } from './serverLoadComplete.js';
 import { FORMAT_HEAD_BYTES, headIsZip, NO_ARCHIVE_IMAGES, sourceArrayBuffer } from './sourceBuffers.js';
@@ -185,7 +186,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = b.format === 'landxml';
   const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
   b.oocSession = createStreamingFileOocSession(!landXmlCandidate && canStreamFileOutOfCore({
-    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined, allowStreaming: true,
+    fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !b.serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, allowStreaming: true,
   }), metadataAbort.signal);
   const streamingFileOoc = b.oocSession.active;
   let fileReadStart = performance.now();
@@ -204,6 +205,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     identity.modelSourceIdentity = `${file.name}:${sourceKeyFingerprint.hex}`;
     identity.placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
     if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: identity.modelSourceIdentity });
+    // A federated LandXML fixes its id range and frame before it streams, not at finalize.
+    if (target.kind === 'federated' && (!await waitForPrimaryIds(metadataAbort.signal) || isStale())) return;
     await landXml.loadLandXmlModel({ file, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace,
       assumedLinearUnit: options?.assumedLinearUnit, landXmlAssumptions: options?.landXmlAssumptions ?? useViewerStore.getState().landXmlGeorefAssumptionSettings,
       isCurrent: () => isCurrent(), setProgress, settleLoadUi,

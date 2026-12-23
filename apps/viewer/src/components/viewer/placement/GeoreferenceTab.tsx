@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
+import { useViewerStore } from '@/store';
 import { RotationPivotControls } from './RotationPivotControls';
 import { formatSigned } from './cesium-placement-math';
 import { useCesiumPlacementController } from './useCesiumPlacementController';
@@ -33,6 +34,9 @@ export interface GeoreferenceTabProps {
 export function GeoreferenceTab(props: GeoreferenceTabProps) {
   const { t } = useTranslation();
   const c = useCesiumPlacementController(props);
+  const models = useViewerStore((s) => s.models);
+  const visibleModelCount = [...models.values()].filter((m) => m.visible).length;
+  const targetModelName = models.get(props.modelId)?.name;
 
   return (
     <div className="flex flex-col gap-2 text-xs">
@@ -59,6 +63,14 @@ export function GeoreferenceTab(props: GeoreferenceTabProps) {
 
       {c.editMode && (
         <>
+          {visibleModelCount > 1 && targetModelName && (
+            <output
+              data-testid="georef-multimodel-target-notice"
+              className="block rounded border border-border bg-muted/50 px-2 py-1.5 text-2xs leading-snug text-muted-foreground"
+            >
+              {t('cesiumGeo.placement.multiModelScopeNotice', { model: targetModelName, count: visibleModelCount })}
+            </output>
+          )}
           <div className="grid grid-cols-4 gap-1 border-b pb-2">
             <Metric label={t('cesiumGeo.placement.deltaELabel')} value={formatSigned(c.deltaE, c.mapUnitSuffix)} accent="text-foreground " />
             <Metric label={t('cesiumGeo.placement.deltaNLabel')} value={formatSigned(c.deltaN, c.mapUnitSuffix)} accent="text-foreground " />

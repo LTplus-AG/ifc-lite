@@ -80,6 +80,12 @@ describe('two-point align panel (#11505)', () => {
     assert.deepEqual(useViewerStore.getState().modelPlacement.preview?.delta, [5, 0, 0]);
   }
 
+  it('offers surroundings as the reference, not as something to move', () => {
+    act(() => useViewerStore.getState().registerSiteContextModel('scan', { kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0] }));
+    assert.equal(ui.querySelectorAll('[role="switch"][aria-label="scan"]').length, 0, 'surroundings cannot be moved');
+    assert.equal(ui.querySelectorAll('[role="switch"][aria-label="ifc"]').length, 1, 'the project can');
+  });
+
   it('walks the four prompts in order and enables Apply only once the result exists', () => {
     click(button(ui, 'Two-point align'));
     assert.equal(promptText(ui), 'Pick A on the moving models.');

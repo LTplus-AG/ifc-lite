@@ -141,7 +141,7 @@ export abstract class RendererHosts extends RendererState {
             get shadowPass() { return owner.shadowPass; }, set shadowPass(v) { owner.shadowPass = v; },
             get shadowsWired() { return owner.shadowsWired; }, set shadowsWired(v) { owner.shadowsWired = v; },
             resolveSectionFrame: (opts, log) => owner.resolveSectionFrame(opts, log),
-            activePickClip: () => owner.activePickClip(), getModelBounds: () => owner.getModelBounds(),
+            activePickClip: () => owner.activePickClip(), getDrawnBounds: () => owner.computeMeshBounds() ?? owner.getModelBounds(),
             shadowOccluderBatches: (opts, dev) => owner.shadowOccluderBatches(opts, dev), requestRender: () => owner.requestRender(),
             traceColorFrameEncoder: traceRendererColorFrameEncoder, beginGpuTiming: (dev, enc) => beginRendererGpuTiming(owner, dev, enc),
             packIndividualMeshUniforms, poolCullParams, setFrameLeadCommands, encodeSunShadowPass, getSectionExclusions: sectionExclusions,

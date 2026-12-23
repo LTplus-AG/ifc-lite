@@ -20,7 +20,7 @@ import type { ModelLoadOptions } from './modelLoadOptions.js';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
-import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
+import { finalizeInIdOrder, pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart } from './ingest/geometryEventSource.js';
 import { beginEarlyGeometryScout } from './ingest/earlyScoutSlot.js';
 import { createStreamingFileOocSession, type StreamingFileOocSession } from './ingest/streamingFileOoc.js';
@@ -40,6 +40,7 @@ import { useIfcServer } from './useIfcServer.js';
 import { handleServerLoadAttempt } from './ingest/serverLoadAttempt.js';
 import { normalizedProcessedModel, type ModelLoadSource } from './ingest/processedModel.js';
 import { runProcessedModelLoad } from './ingest/processedModelLoad.js';
+import { claimDrawnIds } from './ingest/drawnIdClaim.js';
 
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
@@ -153,7 +154,7 @@ export function useIfcLoader() {
     const { resetViewerState, clearAllModels } = useViewerStore.getState();
     // An unadmitted primary supersedes pending admissions, not the displayed model's hydration.
     const admissionSession = target.kind === 'primary' ? ++admissionSessionRef.current : admissionSessionRef.current;
-    const primarySession = target.kind === 'primary' ? pendingPrimarySession(loadSessionRef.current) : null;
+    const primarySession = target.kind === 'primary' ? pendingPrimarySession(loadSessionRef.current, () => { if (isCurrent()) claimDrawnIds(modelId); }) : null;
     const joiningPrimary = primarySession ? null : pendingPrimarySessionRef.current;
     const sessionOwner = primarySession ?? joiningPrimary ?? { value: loadSessionRef.current };
     if (primarySession) pendingPrimarySessionRef.current = primarySession;
@@ -294,7 +295,7 @@ export function useIfcLoader() {
         get gpuParamModelGen() { return gpuParamModelGen; }, get modelCompletion() { return modelCompletion; },
       };
       // One finalizer owns publication and georeference alignment for every load (ingest/modelFinalize.ts).
-      const finalizeModel = createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live });
+      const finalizeModel = finalizeInIdOrder(createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live }), primarySession, metadataAbort.signal);
       const isResourceRetryLoad = options?.isResourceRetry === true;
       const sourceIdentity: LoadSourceIdentity = {
         get modelSourceIdentity() { return modelSourceIdentity; }, set modelSourceIdentity(id) { modelSourceIdentity = id; },
@@ -367,9 +368,10 @@ export function useIfcLoader() {
       await settleLoadFailure({ file, fileName, target, modelId, options, initialized, loadStage, isStale, activity, tryResourceRetry, updateModel, showLoadError,
         settleLoadUi: () => settleLoadUi() }, err);
     } finally {
+      primarySession?.settle(false); // before the scout clears the slot: it claims the ids of what is drawn there or still queued (#14549)
       if (!activity.published && isCurrent()) earlyScout?.clearProvisionalIfActive(setGeometryResult);
       earlyScout?.cancel();
-      settleResumable?.(); primarySession?.settle(false);
+      settleResumable?.();
       if (target.kind === 'primary' && pendingPrimarySessionRef.current === sessionOwner) pendingPrimarySessionRef.current = null;
       metadataAbort.abort();
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)

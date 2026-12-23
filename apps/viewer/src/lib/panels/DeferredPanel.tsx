@@ -15,7 +15,7 @@ export type { DeferredPanelLoader } from './deferred-panel-modules';
 const labels = {
   bcf: 'BCF panel', validation: 'Validation panel', lens: 'Lens panel', gantt: 'Gantt panel',
   lists: 'Lists panel', extensions: 'Extensions panel', render: 'Render panel', collab: 'Room panel',
-  changes: 'Changes panel', changeSets: 'Change sets panel', placement: 'Placement panel', model: 'Model panel',
+  changes: 'Changes panel', changeSets: 'Change sets panel', placement: 'Placement panel', site: 'Site panel', model: 'Model panel',
   zones: 'Zones panel', cost: 'Cost panel', measurements: 'Measurements panel',
 } as const;
 type DeferredPanelId = keyof typeof labels;

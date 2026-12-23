@@ -2063,6 +2063,10 @@
     "value": "Vegetation",
     "reason": "siteContext.category.vegetation: „Vegetation“ is the German noun, spelled the same as in English."
   },
+  "siteContext.coverage.region.london": {
+    "value": "London (England)",
+    "reason": "siteContext.coverage.region.london: place names, spelled the same in German; the data covers England, not all of Great Britain."
+  },
   "siteContext.style.topo": {
     "value": "Topo",
     "reason": "Short cartography label shared with the English interface."

@@ -112,7 +112,7 @@ After workflow comparisons, the reader follows review cursors for otherwise read
 Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:
 
 - `CLA` reports two check runs on every head, one `SKIPPED` and one `SUCCESS`. Duplicates fold to the worst state, and `skipped` now ranks below `success`, so a skipped duplicate no longer hides the success (before, no ifc-lite PR could ever become ready). `skipped` alone is still not green.
-- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages) in batches shared across PRs. Follow-up pages are skipped for draft and held PRs that are not in an active batch, because readiness stops before it reads checks. A check it never reads stays missing, which is not green.
+- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 10 extra pages) in batches shared across PRs. Each restart on a commit adds entries, so a head can pass 500; pages past the fourth are read only while the tick keeps 60 requests for its other work. A head with more than 1,100 entries is never read in full: its `Queue` check names the count and asks for a new commit. Follow-up pages are skipped for draft and held PRs that are not in an active batch, because readiness stops before it reads checks. A check it never reads stays missing, which is not green.
 
 ### Failure classes (C-4)
 

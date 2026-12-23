@@ -74,6 +74,7 @@ import { pack39En } from './catalogues/pack-39.en';
 import { pack40En } from './catalogues/pack-40.en';
 import { unboundedStreamingEn } from './catalogues/unbounded-streaming.en';
 import { modelLoadEn } from './catalogues/model-load.en';
+import { siteLayersEn } from './catalogues/site-layers.en';
 
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
@@ -142,6 +143,7 @@ export const en = {
   ...pack40En,
   ...unboundedStreamingEn,
   ...modelLoadEn,
+  ...siteLayersEn,
 } as const;
 
 /** Strings that load with the panels that use them (see `registerEnglish`); their keys are typed here, their text is not in the eager bundle. */

@@ -95,9 +95,12 @@ export function normalizeMode(raw) {
  * Before the restore. `verify` runs always build from source; only an `on`
  * pull_request run (not a Mergify batch) or an `on` queue bot run (a push to
  * a `refs/heads/queue/main/` batch ref) may skip the build. A queue run's
- * hit is an entry main saved for exactly the same inputs, and the push that
- * lands the batch rebuilds from source and compares, so a key that missed an
- * input shows on main at the next push. `store`: only
+ * hit is an entry main saved for exactly the same listed inputs, and nothing
+ * else in the run compiles that WASM. A key that misses an input is caught by
+ * the strict compare in wasm-build-cache.yml: on the next push that touches a
+ * listed input, or else by its daily run. A merge touching only the missed
+ * input starts neither, and test.yml on main is usually replayed. So list
+ * every input in scripts/wasm-build-inputs.txt. `store`: only
  * main saves. Every PR reads main's entries; nothing reads merge_group or
  * batch-PR entries; and a PR's own entry would only serve a later push with
  * the same inputs.

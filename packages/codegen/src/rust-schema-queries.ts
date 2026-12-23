@@ -59,14 +59,37 @@ export function mergeTypeUniverse(
   };
 }
 
-/** Emitted inside `impl IfcType { … }`, closing the impl block. */
+/**
+ * The distinct (names, flags) rows of `taggedEntities` as Rust tuples, the empty
+ * one first, and the row of each entity.
+ */
+function attributeLayouts(schema: ExpressSchema, taggedEntities: readonly EntityDefinition[]) {
+  const canonicalNames = new Set(schema.entities.map((entity) => entity.name));
+  const resolver = new AttributeKindResolver(schema);
+  const rows = new Map([['(&[], &[])', 0]]);
+  const layoutOf = taggedEntities.map((entity) => {
+    const attributes = canonicalNames.has(entity.name) ? getAllAttributes(entity, schema) : [];
+    const names = attributes.map((a) => `"${a.name}"`).join(', ');
+    const layout = `(&[${names}], &[${attributes.map((a) => resolver.flagByte(a)).join(', ')}])`;
+    const row = rows.get(layout) ?? rows.size;
+    rows.set(layout, row);
+    return row;
+  });
+  return { layouts: [...rows.keys()], layoutOf };
+}
+
+/**
+ * Emitted inside `impl IfcType { … }`, closing the impl block. `taggedEntities`
+ * is the type universe in enum tag order.
+ */
 export function generateSchemaQueries(
   schema: ExpressSchema,
-  typeUniverse: readonly EntityDefinition[] = schema.entities,
+  typeUniverse: readonly EntityDefinition[],
+  taggedEntities: readonly EntityDefinition[],
   visibility = 'pub',
 ): string {
   const canonicalNames = new Set(schema.entities.map((entity) => entity.name));
-  const resolver = new AttributeKindResolver(schema);
+  const { layouts, layoutOf } = attributeLayouts(schema, taggedEntities);
   return `    /// This entity's attributes, in STEP declaration order.
     ///
     /// Supertype attributes come FIRST, which is what makes the position here
@@ -79,12 +102,7 @@ export function generateSchemaQueries(
     /// schema. Check the file's FILE_SCHEMA before treating an index from here
     /// as authoritative for it.
     pub fn attribute_names(&self) -> &'static [&'static str] {
-        match self {
-${typeUniverse.map((e) => canonicalNames.has(e.name)
-    ? `            Self::${e.name} => &[${getAllAttributes(e, schema).map((a) => `"${a.name}"`).join(', ')}],`
-    : `            Self::${e.name} => &[],`).join('\n')}
-            Self::Unknown(_) => &[],
-        }
+        self.layout().0
     }
 
     /// One flag byte per attribute, parallel to \`attribute_names()\`.
@@ -93,12 +111,21 @@ ${typeUniverse.map((e) => canonicalNames.has(e.name)
     /// value may be a STEP list) and bit 5 is OPTIONAL. Decode with
     /// \`SchemaVersion::attribute\`, never by hand.
     pub fn attribute_flags(&self) -> &'static [u8] {
-        match self {
-${typeUniverse.map((e) => canonicalNames.has(e.name)
-    ? `            Self::${e.name} => &[${getAllAttributes(e, schema).map((a) => resolver.flagByte(a)).join(', ')}],`
-    : `            Self::${e.name} => &[],`).join('\n')}
-            Self::Unknown(_) => &[],
-        }
+        self.layout().1
+    }
+
+    /// Attribute names and flags. Tables, because a \`match\` with an arm per
+    /// entity compiles to about 15 bytes of code for each.
+    #[allow(clippy::type_complexity)]
+    fn layout(&self) -> &'static (&'static [&'static str], &'static [u8]) {
+        /// Each distinct layout once. The first, empty one is also that of an
+        /// unknown type and of a class this schema does not declare.
+        static LAYOUTS: [(&[&str], &[u8]); ${layouts.length}] = [
+${layouts.map((layout) => `            ${layout},`).join('\n')}
+        ];
+        /// By enum tag, the row in \`LAYOUTS\`.
+        static LAYOUT_OF: [u16; ${layoutOf.length}] = [${layoutOf.join(', ')}];
+        &LAYOUTS[self.known_tag().map_or(0, |tag| LAYOUT_OF[tag as usize] as usize)]
     }
 
     /// Whether ${schema.name} itself declares this class.

@@ -23,6 +23,7 @@ import {
   FLAG_OPTIONAL,
   KIND,
 } from '../src/rust-attribute-flags.js';
+import { readLayouts } from './rust-layout-tables.js';
 
 const SCHEMA_SRC = `
   SCHEMA TEST_FLAGS;
@@ -114,29 +115,13 @@ describe('committed registries', () => {
   it.each(registries)('%s flags equal the EXPRESS declaration (%s)', (expFile, rustFile) => {
     const schema = parseExpressSchema(readFileSync(join(schemas, expFile), 'utf8'));
     const rust = readFileSync(join(generated, rustFile), 'utf8');
-    const arms = (fn: string): Map<string, string> => {
-      // @source-text-assertion-ok asserts on the committed generator output (the registry under test), not unexecuted production source
-      const body = rust.slice(rust.indexOf(`pub fn ${fn}(`));
-      // @source-text-assertion-ok asserts on the committed generator output (the registry under test), not unexecuted production source
-      const end = body.indexOf('Self::Unknown(_)');
-      const map = new Map<string, string>();
-      for (const m of body.slice(0, end).matchAll(/Self::(\w+) => (?:\{\s*)?&\[([^\]]*)\]/g)) {
-        map.set(m[1], m[2]);
-      }
-      return map;
-    };
-    const names = arms('attribute_names');
-    const flags = arms('attribute_flags');
-    expect(flags.size).toBe(names.size);
+    const layouts = readLayouts(rust);
 
     let checked = 0;
     for (const entity of schema.entities) {
       const attributes = getAllAttributes(entity, schema);
-      const emitted = (flags.get(entity.name) ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map(Number);
+      const { names, flags: emitted } = layouts.get(entity.name)!;
+      expect(names).toEqual(attributes.map((attribute) => attribute.name));
       expect(emitted.length).toBe(attributes.length);
       attributes.forEach((attribute, i) => {
         const direct = attribute.isList || attribute.isArray || attribute.isSet;

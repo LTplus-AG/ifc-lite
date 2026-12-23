@@ -5,7 +5,7 @@ use crate::representation::structural::{
     rep_item_ids, rep_item_ids_raw_into,
 };
 use crate::router::content_hash::item_signature;
-use ifc_lite_core::{execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder, Error};
+use ifc_lite_core::{execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder};
 use rustc_hash::FxHashMap;
 
 // Keep planner hashes separate from the routing memo: routing deliberately
@@ -140,12 +140,8 @@ impl ShapeKeys {
         match decoder.decode_by_id(id) {
             Ok(entity) => Some(entity),
             Err(error) => {
-                let refusal = if let Error::UnrepresentableReal(record) = error {
-                    refusals.push(record);
-                    Some(record)
-                } else {
-                    None
-                };
+                let refusal = error.refused_record();
+                refusals.extend(refusal);
                 if !decoder.is_sparse() {
                     self.failures.insert(id, refusal);
                 }

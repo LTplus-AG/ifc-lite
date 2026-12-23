@@ -44,6 +44,7 @@ use super::geom::mesh_signed_volume;
 use super::VoidContext;
 use crate::bool2d::{subtract_multiple_2d_counted, subtract_staged_2d_counted};
 use crate::extrusion::{apply_transform, extrude_profile, extrude_profile_watertight};
+use crate::math::winding::rewind_if_mirrored;
 use crate::mesh::Mesh;
 use crate::profile::Profile2D;
 use crate::program::openings::execute::Execution;
@@ -165,6 +166,8 @@ impl Execution {
         // coords, precise).
         let mut out = extrude_profile_watertight(&holed, cut.depth, transform).ok()?;
         apply_transform(&mut out, &wt);
+        // A host mapped through a mirror has a mirroring `wt`.
+        rewind_if_mirrored(&mut out.indices, &wt);
         out.origin = origin;
         out.clean_degenerate();
         if !crate::exact_topology::strict_closed_mesh(&out) {
@@ -179,6 +182,7 @@ impl Execution {
                 }
                 let mut correction = extrude_profile_watertight(profile, cut.depth, transform).ok()?;
                 apply_transform(&mut correction, &wt);
+                rewind_if_mirrored(&mut correction.indices, &wt);
                 correction.origin = origin;
                 Some(correction)
             })

@@ -28,6 +28,7 @@ import { ChatMessageStream } from './chat/ChatMessageStream';
 import { ChatPanelHeader } from './chat/ChatPanelHeader';
 import { useChatAttachments } from './chat/chatAttachments';
 import { useChatTurnController, type AuthoringTelemetry } from './chat/chatTurnController';
+import { isStacked } from './useScriptChatPane';
 
 const USAGE_REFRESH_INTERVAL_MS = 15_000;
 
@@ -122,7 +123,10 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
   }, []);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    const row = inputRef.current?.closest('[data-chat-row]');
+    // Below the script it is out of sight, so it does not take the keyboard.
+    // Beside it, taking it must not scroll a low panel past its controls.
+    if (!row || !isStacked(row)) inputRef.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {

@@ -41,6 +41,7 @@ import { readAttributes } from './placement-core.js';
 import { asRef, refList } from '../style-entity-reader.js';
 import { sourceAssociationCandidates } from '../source-relationships.js';
 import { cloneEffectiveMetadata } from './metadata-clone-effective.js';
+import { deletedDefinitions } from '../deleted-definitions.js';
 import { refToken } from '../copy-frame.js';
 
 /** Relationship entity types we touch (case follows STEP storage form). */
@@ -83,13 +84,12 @@ export function cloneElementMetadata(
   const notSharedProperties = new Set<string>(), notSharedQuantities = new Set<string>();
   if (view.hasChanges(sourceExpressId)) for (const change of view.getEffectiveChanges(sourceExpressId)) {
     if (change.entityId !== sourceExpressId || change.setName === undefined) continue;
-    if (change.kind === 'pset-deleted') notSharedProperties.add(change.setName);
-    if (change.kind === 'qset-deleted') notSharedQuantities.add(change.setName);
     // Edited source values are copied through the effective mutation view
     // below, not by sharing their stale source definition.
     if (change.kind === 'property') notSharedProperties.add(change.setName);
     if (change.kind === 'quantity') notSharedQuantities.add(change.setName);
   }
+  const isDeleted = deletedDefinitions(view, sourceExpressId);
   const propertyNames = new Map<number, Set<string>>(), quantityNames = new Map<number, Set<string>>();
   const namesFor = (id: number, quantity: boolean): Set<string> => {
     const cache = quantity ? quantityNames : propertyNames;
@@ -118,11 +118,12 @@ export function cloneElementMetadata(
       const definitionId = definitions.length === 1 ? definitions[0] : null;
       const definitionType = definitionId === null ? null : editor.getEntityType(definitionId)?.toUpperCase();
       const namedSet = definitionType === 'IFCPROPERTYSET' || definitionType === 'IFCELEMENTQUANTITY';
-      const readName = namedSet && definitionId !== null ? readAttributes(dataStore, view, editor, definitionId)?.[2] : null;
-      const definitionName = typeof readName === 'string' ? readName : null;
+      const definition = namedSet && definitionId !== null ? readAttributes(dataStore, view, editor, definitionId) : null;
+      const definitionName = typeof definition?.[2] === 'string' ? definition[2] : null;
       // Logical set deletion is applied during STEP export rather than by
       // editing the source relationship. Sharing that raw membership would
       // restore the deleted set on the new piece.
+      if (definitionId !== null && definition && isDeleted(definitionId, definitionType, definition)) continue;
       if (definitionName !== null && (definitionType === 'IFCELEMENTQUANTITY'
         ? notSharedQuantities : notSharedProperties).has(definitionName)) continue;
       // A builder may already have authored canonical metadata for this piece.

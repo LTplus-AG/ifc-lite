@@ -6,6 +6,7 @@
  * entities (#6232 D5). A raw mutation journal cannot reconstruct those graphs. */
 import { cooperativeOverlay } from './cooperative-overlay-access.js';
 import { restoreCompoundInverse, type CompoundInverse } from './compound-inverse.js';
+import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { Mutation } from './types.js';
 
@@ -52,6 +53,28 @@ export function adoptCompoundRecords(draft: MutablePropertyView, view: MutablePr
   for (const [id, record] of adopted) map.set(id, record);
 }
 
+/** The rows of `prior` that still exist, without the undone one. Rows restored
+ * from an entity's stash return to their old places, so earlier steps are
+ * still undone in order (#14532). */
+function undoneHistory(current: Mutation[], prior: string[], undoneId: string, stash?: ForgottenEntityOverlay): Mutation[] {
+  const rows = new Map(Array.from(current, row => [row.id, row] as const));
+  const known = new Set(prior);
+  const returned = new Map<string, Mutation[]>();
+  stash?.historyEntries.forEach(({ id }, i) => {
+    const row = rows.get(id);
+    if (!row || known.has(id)) return;
+    const anchor = stash.historyAnchors?.[i];
+    const at = anchor && known.has(anchor) ? anchor : undoneId;
+    const group = returned.get(at);
+    if (group) group.push(row);
+    else returned.set(at, [row]);
+  });
+  return prior.flatMap(id => {
+    const row = id === undoneId ? undefined : rows.get(id);
+    return [...returned.get(id) ?? [], ...row ? [row] : []];
+  });
+}
+
 /** Undo the last N operations atomically. A recorded compound restores the
  * entire earlier graph and journal, including forgotten overlay records.
  * Other journal entries use the caller's inverse dispatcher. Returns the
@@ -77,16 +100,29 @@ export function undoRecordedMutationOperations(
       if (record) {
         // A later raw operation must be undone first, never erased by a
         // checkpoint. Matching the current tail establishes this order.
-        const suffix = history.slice(-record.written.length).map(m => m.id);
+        const state = access.capture();
+        // The compound itself may end in a hidden detach. Its final written
+        // row belongs to the checkpoint; only later hidden rows survive undo.
+        const finalId = record.written.at(-1);
+        const end = state.mutationHistory.findIndex(row => row.id === finalId) + 1;
+        const suffix = state.mutationHistory.slice(Math.max(0, end - record.written.length), end).map(m => m.id);
         if (suffix.length !== record.written.length || suffix.some((id, i) => id !== record.written[i])) {
           throw new Error('Compound history changed; refusing to erase intervening mutations');
         }
-        const state = access.capture();
+        const hidden = state.mutationHistory.slice(end);
+        state.mutationHistory = state.mutationHistory.slice(0, end);
         restoreCompoundInverse(state, record.inverse, record.written.length);
+        for (const row of hidden) state.mutationHistory.push(row);
         access.publish(state);
         consumed.add(record);
         reverted += record.written.length;
       } else {
+        // Rows the dispatcher itself writes (deleting a created entity journals
+        // a DELETE_ENTITY) are not history; hidden selector rows are. Rows it
+        // purges stay purged: a deleted entity's stash owns them until restore.
+        const before = access.capture();
+        const prior = Array.from(before.mutationHistory, row => row.id);
+        const stash = last.type === 'DELETE_ENTITY' ? before.forgottenEntityOverlay.get(last.entityId) : undefined;
         const result: unknown = revertRaw(draft, last);
         if (result !== null && (typeof result === 'object' || typeof result === 'function')
           && 'then' in result && typeof result.then === 'function') {
@@ -94,7 +130,11 @@ export function undoRecordedMutationOperations(
           throw new TypeError('Undo dispatchers must be synchronous');
         }
         const state = access.capture();
-        state.mutationHistory = history.slice(0, -1);
+        if (last.type === 'DELETE_ENTITY' && state.forgottenCreatedEntities.has(last.entityId)) {
+          throw new Error(`Cannot undo the deletion of added entity #${last.entityId}: its record was not restored`);
+        }
+        // An undone selector still occupies its original undo checkpoint.
+        state.mutationHistory = undoneHistory(state.mutationHistory, prior, last.id, stash);
         access.publish(state);
         reverted++;
       }

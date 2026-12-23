@@ -273,7 +273,8 @@ impl<'a> EntityDecoder<'a> {
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn parse_at_bytes(
-        content: &'a [u8], start: usize, end: usize, method: &str,
+        content: &'a [u8], refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+        start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
         let content_len = content.len();
         if start > end || end > content_len {
@@ -287,6 +288,11 @@ impl<'a> EntityDecoder<'a> {
         }
         let line = &content[start..end];
         parse_entity(line).map_err(|e| {
+            // Too wide to build (#13610): a counted refusal, not a syntax error.
+            if let Error::RecordTooWide { id, .. } = e {
+                Self::note_refused_record(refused_records, id);
+                return e;
+            }
             // `e` is already bounded (offset, nom kind and a short context, see
             // `entity_parse_error`, #7675). Add the record's head, lossily, so
             // the source need not be UTF-8.
@@ -299,7 +305,7 @@ impl<'a> EntityDecoder<'a> {
     fn parse_at(
         &self, start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
-        Self::parse_at_bytes(self.content, start, end, method)
+        Self::parse_at_bytes(self.content, &self.refused_records, start, end, method)
     }
 
     #[cold]
@@ -345,7 +351,7 @@ impl<'a> EntityDecoder<'a> {
                     return Err(Self::missing_entity_error(&self.sparse_misses, entity_id));
                 };
                 let (id, ifc_type, tokens) =
-                    Self::parse_at_bytes(self.content, start, end, "decode_at")?;
+                    Self::parse_at_bytes(self.content, &self.refused_records, start, end, "decode_at")?;
                 if id != entity_id {
                     return self.decode_parsed_at(id, ifc_type, &tokens, start, end);
                 }

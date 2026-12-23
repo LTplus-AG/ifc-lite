@@ -25,6 +25,7 @@ import {
   createRenderableBoundsLookup,
   isValidFrameSpan,
   resolveRenderableIds,
+  wholeModelBounds,
   type ViewportBoundsContext,
 } from './viewport-bounds-resolution.js';
 
@@ -59,7 +60,6 @@ export function createViewportCameraCallbacks(
     renderer,
     rendererRef,
     geometryRef,
-    geometryBoundsRef,
     coordinateInfoRef,
     selectedEntityIdRef,
     selectedEntityIdsRef,
@@ -134,7 +134,7 @@ export function createViewportCameraCallbacks(
         coordinateInfoRef.current?.buildingRotation,
         cesiumEnabled && cesiumAvailable,
       );
-      camera.setPresetView(view, geometryBoundsRef.current, rotation);
+      camera.setPresetView(view, wholeModelBounds(ctx), rotation);
       renderCurrent();
       calculateScale();
     },
@@ -142,7 +142,7 @@ export function createViewportCameraCallbacks(
       // Diagonals are never north-up: the Cesium top remap only concerns the pole views.
       camera.setPresetDirection(
         direction,
-        geometryBoundsRef.current,
+        wholeModelBounds(ctx),
         coordinateInfoRef.current?.buildingRotation,
       );
       renderCurrent();
@@ -179,7 +179,7 @@ export function createViewportCameraCallbacks(
         ? null
         : models.size > 1
           ? computeSceneFitBounds(ctx, renderer, false)
-          : geometryBoundsRef.current;
+          : wholeModelBounds(ctx);
       if (!box) return; // all hidden: stay
       const currentCanvas = rendererRef.current?.getCanvas();
       const canvasShort = Math.min(currentCanvas?.clientHeight ?? 0, currentCanvas?.clientWidth ?? 0); // CSS px (#5383)

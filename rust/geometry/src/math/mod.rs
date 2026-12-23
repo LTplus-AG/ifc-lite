@@ -39,6 +39,7 @@ pub(crate) mod normals;
 pub mod v2;
 pub mod v3;
 pub mod tol;
+pub(crate) mod winding;
 
 /// Order parameter intervals by start, preserving input order for ties.
 /// Share one sort between periodic trim gaps and CSG edge coverage.

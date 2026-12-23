@@ -152,7 +152,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
     }
     const message = error instanceof Error ? error.message : String(error);
     const stats = error instanceof SiteContextBuildError && error.stats ? { ...error.stats, elapsedMs: performance.now() - started } : null;
-    store().setSiteContextError(abort, message);
+    store().setSiteContextError(abort, options.anchorModelId, message);
     store().finishSiteContextRequest(abort, stats, message);
   } finally {
     unsubscribe();

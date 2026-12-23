@@ -318,11 +318,14 @@ fn sweeps_are_wound_outward() {
         assert!((volume - expected).abs() < 0.05 * expected, "#{id}: signed volume {volume}, expected ≈{expected}");
     }
     // #129 mixes an authored Axis (45° roll) with a defaulted one. Every
-    // IFC4x3 frame is proper, so one winding holds for the whole sweep. Only
-    // the sign is checked: one ruled segment spans the 45° twist, so its
-    // diagonal-split side walls enclose less than area × length.
+    // IFC4x3 frame is proper, so one winding holds for the whole sweep. One
+    // ruled segment spans the twist, and its sections shrink towards the
+    // middle: the ruled surfaces enclose (2 + cos 45°) / 3 of area × length.
+    // Its walls must not take more, as split along one diagonal they did
+    // (`sectioned_cross_fall.rs`).
+    let ruled = 20.0 * (2.0 + std::f64::consts::FRAC_1_SQRT_2) / 3.0;
     let mixed = signed_volume(&mesh(129));
-    assert!(mixed > 0.0, "#129: signed volume {mixed} must be positive (outward)");
+    assert!((mixed - ruled).abs() < 1e-3, "#129: signed volume {mixed}, ruled {ruled}");
 }
 
 #[test]

@@ -8,7 +8,8 @@
  * Tears a panel off into a separate OS window the user can drag onto another
  * screen or keep as a detached tab. Prefers the **Document Picture-in-Picture**
  * API (Chrome / Edge — borderless, always-on-top, ideal for a second monitor)
- * and falls back to **`window.open`** everywhere else.
+ * and falls back to **`window.open`** everywhere else, and for every further
+ * panel while one such window is open: a tab can have only one (#14730).
  *
  * The panel is NOT re-implemented in the child window: {@link PanelWindowHost}
  * `createPortal`s the same component into the child document, so it keeps
@@ -153,8 +154,10 @@ export async function openPanelWindow(id: WorkspacePanelId): Promise<PanelWindow
   let win: Window | null = null;
   let kind: PanelWindowKind = 'popup';
 
+  // Asking for a second one would make the browser close the first, without a
+  // `pagehide` or `unload` on it, so its panel would never return (#14730).
   const pip = window.documentPictureInPicture;
-  const pipPromise = pip ? pip.requestWindow({ width, height }) : null;
+  const pipPromise = pip && !pip.window ? pip.requestWindow({ width, height }) : null;
   if (pipPromise) {
     try {
       win = await pipPromise;

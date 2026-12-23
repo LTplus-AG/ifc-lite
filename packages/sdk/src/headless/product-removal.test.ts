@@ -243,9 +243,9 @@ describe.each(['IFC4', 'IFC2X3'] as const)('removing a product retires what only
 /** The records of `model` plus what hangs on wall #20 besides its opening: projection #200 through #210, and surface features
  * #220 (placed at #221..#223, relative to the wall) and #224 (on the wall's own placement #10) through one relationship, #230.
  * `secondHost` also ties #220 to wall #90, and `nested` ties surface feature #240 to the projection. */
-function hostedModel(options: { secondHost?: boolean; nested?: boolean } = {}): string {
+function hostedModel(options: { secondHost?: boolean; nested?: boolean } = {}, schema: 'IFC4X3' | 'IFC4' = 'IFC4X3'): string {
   const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
-  return model('IFC4X3').replace('ENDSEC;\nEND-ISO', `#200=IFCPROJECTIONELEMENT(${guid(200)},$,'P',$,$,#201,$,$,$);
+  return model(schema).replace('ENDSEC;\nEND-ISO', `#200=IFCPROJECTIONELEMENT(${guid(200)},$,'P',$,$,#201,$,$,$);
 #201=IFCLOCALPLACEMENT(#10,#202);
 #202=IFCAXIS2PLACEMENT3D(#203,$,$);
 #203=IFCCARTESIANPOINT((0.4,0.,0.));
@@ -304,6 +304,15 @@ describe('removing a product takes the features it hosts (#14626)', () => {
     s.remove(20);
     for (const id of [200, 240, 241, 242, 243, 250]) expect(s.has(id), `#${id}`).toBe(false);
     expect([...s.ids()].filter(id => !before.has(id))).toEqual([]);
+  });
+
+  // Twin of `ifc4_without_the_adheres_relationship_keeps_the_features` in rust/export/src/plan/delete_tests.rs.
+  it('keeps the surface features in an IFC4 file, whose schema has no such relationship', async () => {
+    const s = await open(hostedModel({}, 'IFC4'), 'IFC4');
+    const removed = s.remove(20);
+    for (const id of [220, 221, 222, 223, 224]) expect(s.has(id), `#${id}`).toBe(true);
+    expect(s.has(230), 'it names the deleted host').toBe(false);
+    for (const id of [40, 50, 200, 210]) expect(removed, `#${id}`).toContain(id);
   });
 
   it('leaves the host and the other surface features when one is removed', async () => {

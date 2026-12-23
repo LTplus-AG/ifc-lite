@@ -57,9 +57,10 @@ function refs(value: unknown): number[] {
 
 /** The features (openings, projections, surface features) that lose their host with `productId`, innermost first, and the
  * relationships that tie them to it. A feature another host still has through the same kind of relationship stays, as in
- * the Rust delete (`plan/delete/unhost.rs`). */
+ * the Rust delete (`plan/delete/unhost.rs`). So does the feature of a relationship the file's schema does not declare
+ * (`IfcRelAdheresToElement` before IFC4X3), where nothing says that it needs a host. */
 function hostedFeatures(reader: AnchorEntityReader, productId: number): { features: number[]; relationships: number[] } {
-  const ties = HOST_FEATURE_RELATIONS.flatMap(({ type, hostAttr, featureAttr }) => [...reader.ids(type)].flatMap(id => {
+  const ties = HOST_FEATURE_RELATIONS.filter(({ type }) => reader.declares(type)).flatMap(({ type, hostAttr, featureAttr }) => [...reader.ids(type)].flatMap(id => {
     const entity = reader.entity(id);
     if (!entity) return [];
     const slot = (name: string) => entity.attributes[entity.names.indexOf(name)];

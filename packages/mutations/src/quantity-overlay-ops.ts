@@ -170,7 +170,7 @@ export function writeQuantityOverlay(
   );
 
   const unitRemoved = unit === null || (unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
-  const effectiveUnit = unit === undefined ? before.oldUnit ?? undefined : unit ?? undefined;
+  const effectiveUnit = unit === undefined ? before.namedUnit : unit ?? undefined;
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
   const qsetExistsInNew = ctx.newQsets.get(entityId)?.has(qsetName);
@@ -211,6 +211,7 @@ export function writeQuantityOverlay(
     oldValue: before.oldValue,
     oldQuantityType: before.oldQuantityType,
     oldUnit: before.oldUnit,
+    ...(before.oldUnitFromFile ? { oldUnitFromFile: true } : {}),
     newValue: value,
     quantityType: qType,
     unit: effectiveUnit,

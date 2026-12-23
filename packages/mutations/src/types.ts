@@ -71,12 +71,13 @@ export interface Mutation {
   oldQuantityType?: number;
   /** Previous unit; null records an explicitly absent unit. */
   oldUnit?: string | null;
+  /** The quantity had the file's own unit, `oldUnit` being its symbol or null without one: undo leaves it so (#14755). */
+  oldUnitFromFile?: true;
   /** Unit (for quantities) */
   unit?: string;
   /** Explicitly removed unit in a quantity edit; absent in older histories. */
   unitRemoved?: boolean;
 
-  // Attribute specific fields
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
   attributeName?: string;
 

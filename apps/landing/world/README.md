@@ -26,6 +26,26 @@ light is path-traced in Blender Cycles and baked, so the page only has to look t
 - Level space is Y up, origin at the level's focus, one unit is `unit` metres. IFC (x, y, z) becomes (x, z, -y).
 - Files go to `public/world/<id>/`. Sources and scripts go to `world/<id>/` or `world/blender/<id>.py`, and can rebuild the files.
 
+## Handovers
+
+Zooming in shows more of the same thing, never another thing. While one level fades into the next, both stand in the same place
+with the same camera, so whatever both of them draw must be the same: place, size, turn, light and what lies around it.
+The inner level is right and the outer one follows it, except where the outer one shows surveyed ground (site and city): there
+the drawn part follows the real one.
+
+`tools/handovers.mjs` photographs every crossfade, there and back, with both levels, the outer one alone and the inner one alone.
+`tools/handovers.py` measures the places listed in `tools/handovers.json` (shift in pixels, size, turn, colour distance) and lays
+the pictures side by side:
+
+```sh
+pnpm dev --port 5181 &
+CDP_URL=http://localhost:9222 node world/tools/handovers.mjs /tmp/handovers all wide,phone
+uv run --with numpy --with opencv-python-headless python world/tools/handovers.py /tmp/handovers
+```
+
+`CDP_URL` is a running browser with a graphics card. This is no test in CI, which has none: run it after a change to a level, its
+light or its model, and look at the pictures too. A place that is meant to differ has its own `limits` and a `note` that says why.
+
 ## Assets
 
 - GLB, quantised and meshopt-compressed (`EXT_meshopt_compression`). UV set 0 is the surface, UV set 1 is the lightmap.

@@ -39,7 +39,7 @@ fn cases() -> Vec<(String, String, f64)> {
             (name, file, case["radians"].as_f64().expect("a number"))
         })
         .collect();
-    assert_eq!(cases.len(), 6, "the whole fixture");
+    assert_eq!(cases.len(), 7, "the whole fixture");
     cases
 }
 

@@ -26,7 +26,7 @@ const doc: { source: string[]; cases: AngleVector[] } = JSON.parse(
 
 describe('plane-angle unit shared vectors', () => {
   it('carries the whole fixture', () => {
-    expect(doc.cases).toHaveLength(6);
+    expect(doc.cases).toHaveLength(7);
   });
 
   for (const vector of doc.cases) {

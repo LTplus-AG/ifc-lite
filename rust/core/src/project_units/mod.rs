@@ -373,9 +373,9 @@ fn conversion_factor_scale(
     if !(value.is_finite() && value > 0.0) {
         return None;
     }
-    // An unresolved UnitComponent leaves the factor unknown, not SI (#4690).
+    // An unresolved UnitComponent (#4690) or a product out of range (#14048) leaves the factor unknown.
     let component = resolve_unit_by_ref_walk(decoder, measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?, walk)?.1?;
-    Some(value * component.si_scale)
+    Some(value * component.si_scale).filter(|scale| scale.is_finite() && *scale > 0.0)
 }
 
 /// Normalise a STEP enum token (`.LENGTHUNIT.`) to a bare uppercase token.

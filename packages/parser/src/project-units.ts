@@ -256,6 +256,9 @@ function resolveDerivedElement(
   return { symbol: entry.resolved.symbol, unitScale: entry.resolved.siScale, exponent };
 }
 
+/** A product of two sound factors can still overflow or round to zero (#14048). */
+const usableScale = (scale: number): number | null => Number.isFinite(scale) && scale > 0 ? scale : null;
+
 function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityByIdIndexLike, measureRef: number,
   readEntity: UnitEntityReader | undefined, withOffset: boolean, walk: UnitWalk): number | null {
   // @raw-entity-enumeration-ok read the source measure in a conversion-based unit
@@ -263,18 +266,14 @@ function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityBy
   if (!chargeRead(walk, ref, 'factor')) return null;
   const measure = readEntity ? readEntity(measureRef) : ref ? once(walk, ref, 'factor', () => extractor.extractEntity(ref)) : null;
   if (!measure || measure.type.toUpperCase() !== 'IFCMEASUREWITHUNIT') return null;
-  const attrs = measure.attributes ?? [];
   // [0]=ValueComponent (number or [type, number]), [1]=UnitComponent
-  const valueAttr = attrs[0];
-  let value: number | undefined;
-  if (typeof valueAttr === 'number') value = valueAttr;
-  else if (Array.isArray(valueAttr) && valueAttr.length === 2 && typeof valueAttr[1] === 'number') value = valueAttr[1];
-  if (value === undefined || !(Number.isFinite(value) && value > 0)) return null;
+  const [valueAttr, compRef] = measure.attributes ?? [];
+  const value = Array.isArray(valueAttr) && valueAttr.length === 2 ? valueAttr[1] : valueAttr;
+  if (typeof value !== 'number' || usableScale(value) === null) return null;
 
   // A dangling or unreadable UnitComponent leaves the factor unknown, not SI
   // (#4690). A component that is not an IfcSIUnit is resolved as a unit of its
   // own, as in Rust; one with an offset, or under one, leaves it unknown too.
-  const compRef = attrs[1];
   // @raw-entity-enumeration-ok follow the source unit component reference
   const cRef = typeof compRef === 'number' ? entityIndex.byId.get(compRef) : undefined;
   // A native reader's record decides its type: an edit may have retyped or added it.
@@ -282,7 +281,7 @@ function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityBy
   const compType = (readEntity ? current : cRef)?.type.toUpperCase();
   if (typeof compRef === 'number' && compType && compType !== 'IFCSIUNIT') {
     const unit = withOffset ? null : once(walk, cRef, 'factorUnit', () => resolveUnit(extractor, entityIndex, compRef, readEntity, walk, 'factorUnit'));
-    return !unit || unit.resolved.siOffset ? null : value * unit.resolved.siScale;
+    return !unit || unit.resolved.siOffset ? null : usableScale(value * unit.resolved.siScale);
   }
   if (!chargeRead(walk, cRef, 'factorUnit')) return null;
   const comp = readEntity ? current : cRef ? once(walk, cRef, 'factorUnit', () => extractor.extractEntity(cRef)) : null;
@@ -294,7 +293,7 @@ function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityBy
   const prefixAttr = cAttrs[2];
   const prefix = typeof prefixAttr === 'string' && prefixAttr !== '$' ? prefixAttr : null;
   const res = name ? siUnitSymbolAndScale(name, prefix) : null;
-  return res ? value * res.scale : null;
+  return res ? usableScale(value * res.scale) : null;
 }
 
 /**

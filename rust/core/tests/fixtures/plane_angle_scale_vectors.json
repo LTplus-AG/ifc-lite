@@ -88,6 +88,16 @@
         "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
         "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);"
       ]
+    },
+    {
+      "name": "unit of an unknown name over milliradian",
+      "radians": 0.002,
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'STEP_ANGLE',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(2.),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);"
+      ]
     }
   ]
 }

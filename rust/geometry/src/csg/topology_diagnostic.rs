@@ -48,6 +48,27 @@ impl ClippingProcessor {
         ClosureVerdict::for_mesh_in_units(mesh, self.length_unit_scale).closed_enough_to_emit()
     }
 
+    /// Consolidate one kernel cut of an opening, but keep the cut as the
+    /// kernel made it when merging its coplanar faces tears it open.
+    ///
+    /// Consolidation saves triangles; it may not cost a closed cut, the rule
+    /// the prism and rectangular paths already follow (`reconsolidate`,
+    /// `consolidate_keeping_closed`). Here the tear is also the NEXT opening's
+    /// host: a hairline the eye cannot see misleads its inside test, and a
+    /// whole sheet of the wall can stay across a doorway. The closure bar is
+    /// the one [`Self::record_topology_tear`] reports, so a cut that would
+    /// have passed that audit is returned exactly as before.
+    ///
+    /// Openings only. `IfcBooleanResult` operands have their own source
+    /// hygiene contract (`consolidate_operand`, #8051).
+    pub(super) fn consolidate_opening_cut(&self, raw: Mesh) -> Mesh {
+        let merged = self.consolidate(raw.clone());
+        if merged.is_empty() || self.closed_or_hairline(&merged) || !self.closed_or_hairline(&raw) {
+            return merged;
+        }
+        raw
+    }
+
     /// Run the shared closure audit on a mesh `validate_mesh` already
     /// accepted and, on a torn result, record a failure carrying
     /// [`OPEN_TOPOLOGY_MESSAGE`]. Does NOT change what the caller returns — the mesh already

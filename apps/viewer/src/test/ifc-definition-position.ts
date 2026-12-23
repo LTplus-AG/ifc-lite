@@ -5,7 +5,8 @@
 /**
  * Where a product's origin lands on the map by the IFC definition, worked out from the STEP text alone. It shares no
  * code with our reader or exporter, so a mistake both make cannot hide here (#14602). It reads only what the
- * georeference fixtures use: one conversion, metre or foot length units, IfcLocalPlacement with IfcAxis2Placement3D.
+ * georeference fixtures use: one conversion, SI or conversion-based length units, IfcLocalPlacement with IfcAxis2Placement3D.
+ * {@link propertySetPosition} is the same for a reader that knows only the `ePSet_` property sets.
  */
 
 type Point = [number, number, number];
@@ -40,6 +41,60 @@ export function rawMapConversionScale(text: string): string {
 
 /** Eastings, Northings and height in metres of the origin of the first `productType` record. */
 export function ifcDefinitionPosition(text: string, productType = 'IFCBUILDINGELEMENTPROXY'): Point {
+  const { get, only, metres, project, point } = productOrigin(text, productType);
+  const conversion = only(['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED']);
+  const [, crs, eastings, northings, height, abscissa, ordinate, scale, ...factors] = conversion.args;
+  const mapUnit = get(crs).args[6];
+  const number = (arg: string | undefined) => arg === undefined || arg === '$' ? undefined : Number(arg);
+  return onTheMap(point, {
+    offsets: [Number(eastings), Number(northings), Number(height)], abscissa: number(abscissa), ordinate: number(ordinate),
+    scale: number(scale), factors: factors.map(Number),
+  }, mapUnit === '$' ? project : metres(mapUnit)); // absent MapUnit: the project unit
+}
+
+/** Metres per unit of the `MapUnit` labels the fixtures use, stated here on purpose instead of read from our table. */
+const LABELS: Record<string, number> = {
+  METRE: 1, MILLIMETRE: 0.001, KILOMETRE: 1000, FOOT: 0.3048, INCH: 0.0254, 'US SURVEY FOOT': 1200 / 3937, "CLARKE''S LINK": 0.201166195164,
+};
+
+/** The property values of the file's `ePSet_` sets, by property name, as the text spells them. */
+export function propertySetValues(text: string): Map<string, string> {
+  const all = records(text), out = new Map<string, string>();
+  for (const { type, args } of all.values()) {
+    if (type !== 'IFCPROPERTYSET' || !/^'ePSet_(MapConversion(Scaled)?|ProjectedCRS)'$/i.test(args[2])) continue;
+    for (const id of args[4].replace(/[()]/g, '').split(',')) {
+      const [name, , value] = all.get(id)!.args;
+      if (value !== '$') out.set(name.slice(1, -1), /^\w+\((.*)\)$/.exec(value)![1].replace(/^'|'$/g, ''));
+    }
+  }
+  return out;
+}
+
+/** {@link ifcDefinitionPosition} for a reader that takes the georeference from the property sets, not the records. */
+export function propertySetPosition(text: string, productType = 'IFCBUILDINGELEMENTPROXY'): Point {
+  const { project, point } = productOrigin(text, productType), values = propertySetValues(text);
+  const number = (name: string) => values.has(name) ? Number(values.get(name)) : undefined;
+  const label = values.get('MapUnit');
+  if (label !== undefined && LABELS[label] === undefined) throw new Error(`no metres for the MapUnit label ${label}`);
+  return onTheMap(point, {
+    offsets: [number('Eastings') ?? 0, number('Northings') ?? 0, number('OrthogonalHeight') ?? 0],
+    abscissa: number('XAxisAbscissa'), ordinate: number('XAxisOrdinate'), scale: number('Scale'),
+    factors: values.has('FactorX') ? ['FactorX', 'FactorY', 'FactorZ'].map((name) => Number(values.get(name))) : [],
+  }, label === undefined ? project : LABELS[label]);
+}
+
+interface Conversion { offsets: Point; abscissa?: number; ordinate?: number; scale?: number; factors: number[] }
+
+function onTheMap(point: Point, { offsets, abscissa, ordinate, scale = 1, factors }: Conversion, map: number): Point {
+  const [fx, fy, fz] = factors.length ? factors : [1, 1, 1];
+  const [a, o] = abscissa === undefined || ordinate === undefined ? [1, 0] : [abscissa, ordinate];
+  const n = Math.hypot(a, o);
+  const [x, y, z] = [point[0] * scale * fx, point[1] * scale * fy, point[2] * scale * fz];
+  return [(offsets[0] + (x * a - y * o) / n) * map, (offsets[1] + (x * o + y * a) / n) * map, (offsets[2] + z) * map];
+}
+
+/** The origin of the first `productType` record in project units, and what the callers need to read around it. */
+function productOrigin(text: string, productType: string) {
   const all = records(text);
   const get = (id: string) => { const found = all.get(id); if (!found) throw new Error(`no record ${id}`); return found; };
   const only = (types: string[]) => {
@@ -72,18 +127,5 @@ export function ifcDefinitionPosition(text: string, productType = 'IFCBUILDINGEL
     placement = parent;
   }
 
-  const conversion = only(['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED']);
-  const [, crs, eastings, northings, height, abscissa, ordinate, scaleArg, ...factors] = conversion.args;
-  const mapUnit = get(crs).args[6];
-  const map = mapUnit === '$' ? project : metres(mapUnit); // absent MapUnit: the project unit
-  const scale = scaleArg === '$' ? 1 : Number(scaleArg); // absent Scale: 1
-  const [fx, fy, fz] = factors.length ? factors.map(Number) : [1, 1, 1];
-  const [a, o] = abscissa === '$' || ordinate === '$' ? [1, 0] : [Number(abscissa), Number(ordinate)];
-  const n = Math.hypot(a, o);
-  const [x, y, z] = [point[0] * scale * fx, point[1] * scale * fy, point[2] * scale * fz];
-  return [
-    (Number(eastings) + (x * a - y * o) / n) * map,
-    (Number(northings) + (x * o + y * a) / n) * map,
-    (Number(height) + z) * map,
-  ];
+  return { get, only, metres, project, point };
 }

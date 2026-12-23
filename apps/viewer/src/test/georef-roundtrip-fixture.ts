@@ -19,18 +19,20 @@ import { resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
 import { resolveProductOriginMeters } from '@/lib/geo/product-origin';
 import { useViewerStore } from '@/store';
 
-export type Unit = 'mm' | 'm' | 'ft';
+export type Unit = 'mm' | 'm' | 'ft' | 'in';
 export type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3_ADD2';
-export const METRES: Record<Unit, number> = { mm: 0.001, m: 1, ft: 0.3048 };
+export const METRES: Record<Unit, number> = { mm: 0.001, m: 1, ft: 0.3048, in: 0.0254 };
 export const PROXY = 60;
 
+const converted = (name: string, factor: number) => `#3=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${factor}),#4);
+#2=IFCCONVERSIONBASEDUNIT(#3,.LENGTHUNIT.,'${name}',#5);`;
 const UNIT_RECORDS: Record<Unit, string> = {
   mm: '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
   m: '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
-  ft: `#3=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
-#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
-#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#4);
-#2=IFCCONVERSIONBASEDUNIT(#3,.LENGTHUNIT.,'FOOT',#5);`,
+  ft: converted('FOOT', 0.3048),
+  in: converted('INCH', 0.0254),
 };
 
 const real = (n: number) => (Number.isInteger(n) ? `${n}.` : String(n));

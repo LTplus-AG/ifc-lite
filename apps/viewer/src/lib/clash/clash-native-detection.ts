@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { clashElementCache, keepClashElements } from '@/lib/clash/element-cache';
-import { carryDetectedLift } from '@/lib/clash/level-shift';
-import { captureLevelLift } from '@/lib/level-lift-fence';
+import { carryDetectedLift, settleDetectedLift } from '@/lib/clash/level-shift';
 import { beginAbortableRun, releaseAbortableRun } from '@/hooks/analysisRunCancellation';
 import { captureAnalysisStamp, stampAnalysisReport, type AnalysisStamp } from '@/hooks/useAnalysisStaleness';
 import { jobPlacementIsCurrent } from '@/lib/model-placement/placement-snapshot';
@@ -158,6 +157,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           if (!owns()) return;
           if (!workerOut) { state.setClashError(CLASH_NO_GEOMETRY, 'unavailable'); return; }
           guard.track(workerOut.federationIdentity);
+          settleDetectedLift(workerOut.federationIdentity, useViewerStore.getState());
           const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
           const cur = useViewerStore.getState();
           const precomputed = await prepareClashPublishAsync(
@@ -186,7 +186,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         return;
       }
       const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
-      const lift = captureLevelLift(useViewerStore.getState());
       const engine = createClashEngine({ backend: 'ts' });
       const res = await engine.run(elements, rules, {
         exclusions,
@@ -196,9 +195,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           if (owns()) useViewerStore.getState().setClashProgress(p);
         },
       });
+      const oneHeight = settleDetectedLift(federationIdentity, useViewerStore.getState());
       if (!publishClashResult(federationIdentity, res, owns, stamp, request, { exclusions, tagInputs, presets, rules, elementTypes: elements })) return;
       // Storeys that moved while the engine ran took shared arrays along: such copies have no one height.
-      if (lift.current(useViewerStore.getState())) keepClashElements(res, elements);
+      if (oneHeight) keepClashElements(res, elements);
       else elementsByIdentity.current = new Map();
       rememberModelTagInputs(res, tagInputs);
       state.setClashSelectedId(null);
@@ -314,6 +314,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           if (workerOut === 'empty') return state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
           if (workerOut === 'incomplete') return state.setClashError(DUPLICATE_SCAN_INCOMPLETE, 'unavailable');
           guard.track(workerOut.federationIdentity);
+          settleDetectedLift(workerOut.federationIdentity, useViewerStore.getState());
           const { prepareClashPublishAsync } = await import('@/lib/clash/clash-publish-prep');
           const cur = useViewerStore.getState();
           const precomputed = await prepareClashPublishAsync(

@@ -31,6 +31,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { initSync } from '@ifc-lite/wasm';
 import { IfcParser } from '@ifc-lite/parser';
@@ -41,6 +42,7 @@ import { Scene } from '../../../../packages/renderer/src/scene.js';
 import type { Lens } from '@ifc-lite/lens';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
+import { focusedClashOrbitPivot } from '@/components/viewer/orbitPivot';
 import { viewportRenderOptions } from '@/components/viewer/viewport-render-options';
 import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoop';
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
@@ -535,6 +537,7 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         const [min, max] = await framedHeights(clash);
         assert.ok(min < lo && max > hi && Math.abs((min + max) / 2 - (lo + hi) / 2) < 1e-6,
           `the camera frames ${min} to ${max}, the pair is at ${lo} to ${hi}`);
+        assert.equal(focusedClashOrbitPivot(useViewerStore.getState(), null)!.y, (lo + hi) / 2, 'a drag orbits around the pair');
         // Released geometry and no copies, as after a worker run: only the box is left to show the place.
         clashElementCache.current = new Map();
         await act(async () => { releaseCpuMeshBuffers(useViewerStore.getState().models.get('A')!.geometryResult!.meshes); });
@@ -546,6 +549,36 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
       }
     });
   }
+
+  // The engine then measures the gap between B and C at their new height: no difference is left to apply.
+  it('frames a clearance finding where it is shown when the storeys are exploded while the run is going', async () => {
+    const lift = createRoot(document.createElement('div'));
+    let stop = () => {};
+    try {
+      await seed({ body: STOREY_BODY });
+      await act(async () => { lift.render(<StoreyLift />); });
+      await act(async () => { useViewerStore.setState({ explodedGap: 10 }); });
+      const lowest = () => heights(useViewerStore.getState().models.get('A')!.geometryResult!.meshes[0].positions)[0];
+      let movedDuringRun = false;
+      stop = useViewerStore.subscribe((s) => {
+        if (movedDuringRun || !s.clashRunning || s.clashProgress?.phase !== 'narrow') return;
+        movedDuringRun = true;
+        flushSync(() => useViewerStore.setState({ levelDisplayMode: 'exploded' }));
+        for (let i = 0; i < 5 && lowest() === 0; i++) flushSync(() => {});
+        assert.equal(lowest(), 7, 'setup: the meshes moved before the engine measured the pair');
+      });
+      await act(async () => { await api!.run([{ ...ALL_RULE, mode: 'clearance', clearance: 2 }]); });
+      assert.ok(movedDuringRun, 'setup: the storeys moved during the run');
+      const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '2,3')!;
+      const [min, max] = await framedHeights(clash);
+      assert.deepEqual(pairHeights(clash), [7, 8]);
+      assert.equal(clash.status, 'clearance');
+      assert.ok((min + max) / 2 >= 7 && (min + max) / 2 <= 8, `the camera frames ${min} to ${max}, the pair is at 7 to 8`);
+    } finally {
+      stop();
+      await act(async () => lift.unmount());
+    }
+  });
 
   // A model reopened from the browser cache has no flat meshes in memory, so Exploded does not lift them.
   for (const [detected, deleted] of [['stacked', false], ['exploded', false], ['stacked', true]] as const) {

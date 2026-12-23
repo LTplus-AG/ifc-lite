@@ -119,6 +119,6 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       recordGatheredModel(federationIdentity, modelId, model);
     }
     rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-    rememberDetectedLift(federationIdentity, useViewerStore.getState());
+    rememberDetectedLift(federationIdentity, state);
     return { elements, exclusions, federationIdentity };
 }

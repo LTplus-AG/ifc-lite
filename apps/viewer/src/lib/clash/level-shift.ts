@@ -20,25 +20,37 @@ import type { ViewerState } from '@/store';
 type LevelState = Pick<ViewerState, 'models' | 'appliedEntityLevelOffsets'>;
 type ShiftState = LevelState & Pick<ViewerState, 'appliedStoreyOffsets' | 'resolveGlobalIdInModel'>;
 
+interface DetectedLift { lift: ReadonlyMap<number, number>; applied: LevelState['appliedEntityLevelOffsets'] }
 /** Keyed by the run's federation identity while it runs, then by its result. */
-const detectedLifts = new WeakMap<object, ReadonlyMap<number, number>>();
+const detectedLifts = new WeakMap<object, DetectedLift>();
 
-/** Record the lift of the geometry a run reads. `native`: ids read back from storage, which holds no lift. */
+/** Record the lift of the geometry a run reads, from the `state` it started reading in. `native`: ids read back from storage, which holds no lift. */
 export function rememberDetectedLift(run: object, state: LevelState, native: Iterable<number> = []): void {
   const lift = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
   if (lift.size > 0) for (const id of native) lift.delete(id);
-  detectedLifts.set(run, lift);
+  detectedLifts.set(run, { lift, applied: state.appliedEntityLevelOffsets });
+}
+
+/**
+ * Call once the run has read its last geometry. If a storey moved meanwhile, what the run stored has no
+ * one height, so its record is dropped and focus takes it as it stands. Every move installs a new Map,
+ * so one that was undone again counts too. Returns whether the record still holds.
+ */
+export function settleDetectedLift(run: object, state: LevelState): boolean {
+  const holds = detectedLifts.get(run)?.applied === state.appliedEntityLevelOffsets;
+  if (!holds) detectedLifts.delete(run);
+  return holds;
 }
 
 /** Hand the record from the run to the result it published. */
 export function carryDetectedLift(run: object, result: object): void {
-  const lift = detectedLifts.get(run);
-  if (lift) detectedLifts.set(result, lift);
+  const detected = detectedLifts.get(run);
+  if (detected) detectedLifts.set(result, detected);
 }
 
 /** The Y each element moved since `result` was detected; 0 for a result with no record. */
 export function levelShiftSince(result: object | null, state: ShiftState): (ref: ClashElementRef) => number {
-  const detected = result ? detectedLifts.get(result) : undefined;
+  const detected = result ? detectedLifts.get(result)?.lift : undefined;
   if (!detected) return () => 0;
   const now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
   return (ref) => (now.get(ref.ref) ?? storeyLift(ref, state)) - (detected.get(ref.ref) ?? 0);

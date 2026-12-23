@@ -28,6 +28,9 @@ export function completeTile(result: EncodedTile): boolean {
   return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
 }
 
+/** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
+const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
+
 const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
 
 function isPermanentTileBudgetError(error: unknown): boolean {
@@ -77,6 +80,7 @@ export class TileDemand {
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
+  private probeProduct?: number;
   private queuedProbe?: ProbeJob;
   private probing = false;
   private last?: { eye: Point; height: number; forward?: Point };
@@ -121,7 +125,17 @@ export class TileDemand {
       hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
     });
-    return ranked.flatMap(tile => this.partsOf(tile)).slice(0, DEFAULT_MAX_RESIDENT_TILES);
+    if (!this.parts.size) return ranked;
+    const parts = ranked.map(tile => this.partsOf(tile));
+    return [...parts.flatMap(some => some.slice(0, MAX_PARTS)), ...parts.flatMap(some => some.slice(MAX_PARTS))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
+  }
+
+  /** Nothing of this tile, or of this part of one, can be shown. */
+  hasFailed(id: number): boolean { return this.permanentFailed.has(id); }
+
+  /** The part of `tile` that has the product: the tile itself, unless it was split. */
+  partWith(tile: UnboundedTileMeta, productId: number): UnboundedTileMeta {
+    return this.parts.get(tile.tileId)?.find(part => this.split.get(part.tileId)?.includes(productId)) ?? tile;
   }
 
   /** All parts rank as the tile does. With ids of their own they would come last among tiles that are equally near. */
@@ -129,10 +143,11 @@ export class TileDemand {
     return (this.parts.get(tile.tileId) ?? [tile]).filter(part => !this.permanentFailed.has(part.tileId));
   }
 
-  /** Keep a requested probe tile first under the same read and residency budgets. */
-  setProbeTile(tile?: UnboundedTileMeta): void {
-    if (this.probeTile === tile || this.options.signal.aborted) return;
+  /** Keep a requested probe tile first under the same read and residency budgets, and of its parts the one with the product. */
+  setProbeTile(tile?: UnboundedTileMeta, productId?: number): void {
+    if ((this.probeTile === tile && this.probeProduct === productId) || this.options.signal.aborted) return;
     this.probeTile = tile;
+    this.probeProduct = productId;
     this.refreshTargets();
   }
 
@@ -172,10 +187,13 @@ export class TileDemand {
   }
 
   private buildTargets(): UnboundedTileMeta[] {
-    const probe = this.probeTile ? this.partsOf(this.probeTile) : [];
-    return probe.length
-      ? [...probe, ...this.cameraTargets.filter(tile => !probe.includes(tile))].slice(0, DEFAULT_MAX_RESIDENT_TILES)
-      : this.cameraTargets;
+    if (!this.probeTile) return this.cameraTargets;
+    const probe = this.partsOf(this.probeTile), own = this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
+    // The part with the product first, then the others in their order.
+    probe.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
+    probe.length = Math.min(probe.length, MAX_PARTS);
+    const ids = new Set(probe.map(part => part.tileId));
+    return [...probe, ...this.cameraTargets.filter(tile => !ids.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
   private markPermanentFailure(id: number): void {
@@ -193,7 +211,7 @@ export class TileDemand {
     const parts = this.parts.get(tile.tileId) ?? [tile], first = parts[0]!.tileId;
     this.lastId = (this.lastId ?? this.tiles.length) + 1;
     const other = { ...tile, tileId: this.lastId, sampleProductId: productIds[half]!, suppressHlod: true };
-    parts.splice(parts.indexOf(tile) + 1, 0, other);
+    parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
     this.parts.set(first, parts).set(other.tileId, parts);
     this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
     this.attempted.delete(tile.tileId);

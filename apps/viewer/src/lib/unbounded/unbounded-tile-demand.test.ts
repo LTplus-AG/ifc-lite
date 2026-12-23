@@ -321,7 +321,7 @@ describe('streaming demand (#13165)', () => {
         onWarning: err => warnings.push(err),
         onUpload: () => { peak = Math.max(peak, visible.size); },
       });
-      const settle = async () => { for (let i = 0; i < 20; i++) await setImmediate(); };
+      const settle = async (turns = 20) => { for (let i = 0; i < turns; i++) await setImmediate(); };
       const shown = () => [...visible.values()].flat().sort((a, b) => a - b);
       return { demand, controller, visible, saved, warnings, settle, shown, peak: () => peak };
     }
@@ -368,6 +368,23 @@ describe('streaming demand (#13165)', () => {
       controller.abort();
     });
 
+    it('knows the part of an object, and loads it first when the object is asked for', async () => {
+      const tiles = [{ ...meta(1, 0), productCount: 5 }];
+      const { controller, demand, visible, settle } = parts(tiles, new Map([[1, large]]), mesh);
+      assert.equal(demand.partWith(tiles[0]!, 15), tiles[0]);
+      demand.setProbeTile(tiles[0], 15);
+      await settle();
+      const part = demand.partWith(tiles[0]!, 15);
+      assert.deepEqual(visible.get(part.tileId), [15]);
+      visible.clear();
+      demand.setProbeTile();
+      demand.setProbeTile(tiles[0], 15);
+      assert.deepEqual([...visible.keys()], []);
+      await settle();
+      assert.equal([...visible.keys()][0], part.tileId);
+      controller.abort();
+    });
+
     it('shows all its parts again after they made room for others', async () => {
       const others = full(2, 100_000), tiles = [{ ...meta(1, 0), productCount: 5 }, ...others];
       const { controller, demand, settle, shown, warnings } = parts(tiles, stored(tiles).set(1, large), mesh);
@@ -378,6 +395,35 @@ describe('streaming demand (#13165)', () => {
         if (x) assert.deepEqual(shown(), expected, 'no part is left');
       }
       assert.equal(warnings.length, 1, 'the product that is too large by itself');
+      controller.abort();
+    });
+
+    it('leaves places for other tiles, however many parts one has', async () => {
+      const many = Array.from({ length: 200 }, (_, i) => 10_000 + i), n = DEFAULT_MAX_RESIDENT_TILES;
+      const tiles = [...full(1, 0), meta(n + 1, 1000)], mib = new Map(many.map(id => [id, 20]));
+      tiles[0]!.productCount = many.length;
+      const { controller, demand, settle, shown, visible } = parts(tiles, stored(tiles).set(1, many), mib);
+      demand.update([0, 0, 0], 800, 0);
+      await settle(600);
+      const mine = () => shown().filter(id => id >= 10_000).length;
+      assert.deepEqual([shown().length, mine()], [n, n / 4]);
+      demand.setProbeTile(tiles[n], 1000 + n + 1);
+      await settle();
+      assert.ok(visible.has(n + 1), 'nor does it keep out the tile that is asked for');
+      demand.setProbeTile(tiles[0], many[150]);
+      await settle(600);
+      assert.ok(shown().includes(many[150]!), 'an object in one of its last parts can be asked for');
+      assert.ok(mine() <= n / 4 + 1);
+      controller.abort();
+    });
+
+    it('fills all places with its parts when no other tile wants them', async () => {
+      const many = Array.from({ length: 200 }, (_, i) => 10_000 + i), tiles = [{ ...meta(1, 0), productCount: many.length }, meta(2, 0)];
+      const { controller, demand, settle, shown } = parts(tiles, stored(tiles).set(1, many), new Map(many.map(id => [id, 20])));
+      demand.update([0, 0, 0], 800, 0);
+      await settle(800);
+      assert.equal(shown().length, DEFAULT_MAX_RESIDENT_TILES);
+      assert.ok(shown().includes(1002));
       controller.abort();
     });
 

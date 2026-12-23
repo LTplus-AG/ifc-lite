@@ -297,15 +297,16 @@ describe('placements the scanner cannot follow', { skip }, () => {
   it('asks for a limited number of records at once, however many blocks can hold them', async () => {
     const { MAX_ASKED, reads } = await import('./late-placement-blocks.js');
     const ids = 100_000, blocks = Array.from({ length: 192 }, (_, i) => ({ start: i * 1000, byteLength: 1000 }));
-    let looked = 0, before = 0, most = 0, all = 0;
+    const asked = new Uint8Array(ids);
+    let looked = 0, before = 0, most = 0;
     for (const read of reads(Array.from({ length: ids }, (_, i) => i).values(), () => { looked++; return blocks; })) {
       // What was looked up since the last read is held together.
       if (looked > before) most = Math.max(most, (looked - before) * blocks.length);
       before = looked;
-      all += new Set(read.ids).size;
+      for (const id of read.ids) asked[id] = 1;
     }
     assert.ok(most <= MAX_ASKED + blocks.length, `${most} at once`);
-    assert.ok(all >= ids, 'and yet for all');
+    assert.equal(asked.indexOf(0), -1, 'and yet for all');
   });
 
   it('limits the memory for one lookup, whatever blanks the records hold', async () => {

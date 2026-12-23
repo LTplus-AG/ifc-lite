@@ -16,6 +16,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import { propertyRecord } from './current-property-record.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { EntityExtractor } from './entity-extractor.js';
+import { MAX_UNIT_RECORD_READS } from './project-unit-walk.js';
 import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
 import { conversionUnitSymbol, siUnitSymbolAndScale } from './project-units-symbols.js';
 import { normalizeMapUnitName } from './source-project-length-unit.js';
@@ -178,15 +179,13 @@ export function standardUnit(name: string, unitType?: string): StandardUnit | nu
   return one(byName.get(key)) ?? (/[A-Z]{3}S$/.test(key) ? one(byName.get(key.slice(0, -1))) : null);
 }
 
-/** Records one unit may read within the budgeted walk, which does not count those that only exist in a session. */
-const MAX_UNIT_RECORDS = 8192;
 /** Records one unit may read past the walk's depth cap, as the native readers allow (#7353). */
 const MAX_NESTED_UNIT_RECORDS = 512;
 
 /**
  * Resolve one unit through `read`, within the bounds of the parsed-source walk (#7547). `nested` asks for one nested
  * deeper as well, within the native readers' limit; that is too slow for every unit of a file. A cycle, a longer
- * chain, a fan-out or a record that cannot be read leaves the unit unresolved: a unit never stops an export (#14672).
+ * chain, a fan-out or a record that cannot be read leaves the unit unresolved and throws nothing (#14672).
  */
 export function resolveCurrentUnit(store: IfcDataStore, extractor: EntityExtractor, id: number, read: UnitEntityReader, nested = false): ReturnType<typeof resolveUnitByRef> {
   // @raw-entity-enumeration-ok unit records are read by id; `read` supplies their current attributes
@@ -203,7 +202,7 @@ export function resolveCurrentUnit(store: IfcDataStore, extractor: EntityExtract
       }
     }, budgeted);
   };
-  return resolve(MAX_UNIT_RECORDS, true) ?? (nested ? resolve(MAX_NESTED_UNIT_RECORDS, false) : null);
+  return resolve(MAX_UNIT_RECORD_READS, true) ?? (nested ? resolve(MAX_NESTED_UNIT_RECORDS, false) : null);
 }
 
 /** Resolve the unit records among `ids`, as `view` has them. A unit without a scale (`IfcContextDependentUnit`) is left out. */

@@ -33,7 +33,16 @@ export function materializeOverlay(state: OverlaySnapshot): OverlaySnapshot {
 }
 
 export function cloneMaterializedOverlay(state: OverlaySnapshot): OverlaySnapshot {
-  return withoutEntityExposure(() => cloneOverlay(materializeOverlay(state)));
+  return withoutEntityExposure(() => {
+    const copy = cloneOverlay(materializeOverlay(state));
+    return { ...copy, overriddenEntities: withPositions(copy.overriddenEntities, state.overriddenEntities) };
+  });
+}
+
+/** Undo puts an edited record back by its position, so a copy keeps the positions of its
+ * source (#14449). Added records do not need this: `creationPositions` holds theirs. */
+function withPositions(copy: Map<number, NewEntity>, source: NewEntityMap): NewEntityMap {
+  return NewEntityMap.from(copy, new Map(Array.from(copy.keys(), id => [id, source.positionOf(id)])));
 }
 
 function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): Change; dispose(): void } {
@@ -291,7 +300,10 @@ export function sparseOverlay(original: OverlaySnapshot) {
     }
     const publication = { ...original, nextAllocatedId: after.nextAllocatedId };
     const replacements = changes.filter(c => after[c.key] !== state[c.key])
-      .map(c => [c.key, cloneOverlay(materializeCollection(after[c.key]), `overlay.${c.key}`)] as const);
+      .map(c => {
+        const copy = cloneOverlay(materializeCollection(after[c.key]), `overlay.${c.key}`);
+        return [c.key, c.key === 'overriddenEntities' ? withPositions(copy as Map<number, NewEntity>, after.overriddenEntities) : copy] as const;
+      });
     // The same sparse differences used for publication invalidate ID-only
     // read inventories, including edits through a draft's mutable arrays.
     const changedIds = replacements.length ? null : new Set<number>();

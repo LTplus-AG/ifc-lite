@@ -90,7 +90,8 @@ const PINNED_SESSION_RESET_KEYS: readonly string[] = [
   'pointCloudRoundShape', 'pointCloudSizeMode', 'pointCloudWorldRadius', 'polygonArea2DPoints',
   'scanDetectionJob', 'scanDetectionRun', 'scanCreatedGlobalIds', 'scanProposalCreated', 'scanProposalDecisions', 'scanProposalFilter', // #6894 scan-to-BIM review
   'polygonArea2DResults', 'progress', 'projectionMode', 'redoStacks', 'scheduleData',
-  'scheduleRange', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
+  'scheduleIsEdited', 'scheduleRange', 'scheduleRedoStack', 'scheduleSourceModelId',
+  'scheduleTransaction', 'scheduleUndoStack', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
   'scriptExecutionState', 'scriptLastDiagnostics', 'scriptLastError', 'scriptLastResult',
   'searchFieldFilter', 'searchFilter', 'searchFilterActiveGroup', 'searchFilterError', 'searchFilterResult',
   'searchFilterRunning', 'searchFilterSchema', 'searchHighlightIndex', 'searchIndexes',
@@ -310,7 +311,8 @@ const PINNED_OWNED_KEYS: readonly string[] = [
   'pointCloudRoundShape', 'pointCloudSizeMode', 'pointCloudWorldRadius', 'polygonArea2DPoints',
   'scanDetectionJob', 'scanDetectionRun', 'scanCreatedGlobalIds', 'scanProposalCreated', 'scanProposalDecisions', 'scanProposalFilter', // #6894 scan-to-BIM review
   'polygonArea2DResults', 'progress', 'projectionMode', 'redoStacks', 'scheduleData',
-  'scheduleRange', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
+  'scheduleIsEdited', 'scheduleRange', 'scheduleRedoStack', 'scheduleSourceModelId',
+  'scheduleTransaction', 'scheduleUndoStack', 'scriptAssistantTurnSnapshot', 'scriptDeleteConfirmId',
   'scriptExecutionState', 'scriptLastDiagnostics', 'scriptLastError', 'scriptLastResult',
   'searchFieldFilter', 'searchFilter', 'searchFilterActiveGroup', 'searchFilterError', 'searchFilterResult',
   'searchFilterRunning', 'searchFilterSchema', 'searchHighlightIndex', 'searchIndexes',

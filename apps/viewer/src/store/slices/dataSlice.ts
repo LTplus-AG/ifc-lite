@@ -12,6 +12,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../types.js';
 import { appendGeometryBatchPatch } from './dataSlice.appendGeometryBatch.js';
+import { dropReplacedFileSchedule } from './scheduleSlice.teardown.js';
 
 /**
  * Cross-slice state that dataSlice reads/writes via the combined store.
@@ -199,12 +200,12 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   setIfcDataStore: (ifcDataStore) => set((state) => {
     const modelId = state.activeModelId;
     if (!modelId) {
-      return { ifcDataStore };
+      return { ifcDataStore, ...dropReplacedFileSchedule(state, ifcDataStore) };
     }
 
     const model = state.models.get(modelId);
     if (!model) {
-      return { ifcDataStore };
+      return { ifcDataStore, ...dropReplacedFileSchedule(state, ifcDataStore) };
     }
 
     const models = new Map(state.models);

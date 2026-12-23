@@ -13,11 +13,43 @@
  * `schedule-edit-helpers.ts` is the same slice's existing precedent for a
  * sibling module of this slice.
  *
- * Every value below is the slice's own initial value (`scheduleSlice.ts`
- * lines 378-385), which already matched what `resetViewerState` restated.
+ * Every value below is the slice's own initial value (`scheduleSlice.ts`).
  */
 
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
+import type { ScheduleSlice } from './schedule-types.js';
+
+/** The schedule with its owner, unsaved edits and undo history: they only make sense together. */
+const noSchedule = () => ({
+  scheduleData: null,
+  scheduleRange: null,
+  activeWorkScheduleId: '',
+  expandedTaskGlobalIds: new Set<string>(),
+  hoveredTaskGlobalId: null,
+  selectedTaskGlobalIds: new Set<string>(),
+  scheduleSourceModelId: null,
+  scheduleIsEdited: false,
+  scheduleUndoStack: [],
+  scheduleRedoStack: [],
+  scheduleTransaction: { active: false, label: '', pushedAt: -1 },
+});
+
+type OpenFile = { source?: unknown } | null | undefined;
+
+/**
+ * Drop the schedule of a file without a registered model when another file
+ * takes its place: nothing names its owner, so an export would write it, or
+ * its edits, into the new file. A fuller parse of the same bytes keeps it.
+ */
+export function dropReplacedFileSchedule(
+  state: { ifcDataStore: OpenFile; models: ReadonlyMap<string, unknown> } & Partial<Pick<ScheduleSlice, 'scheduleSourceModelId'>>,
+  next: OpenFile,
+) {
+  const previous = state.ifcDataStore;
+  if (!previous || next === previous || (next?.source && next.source === previous.source)) return {};
+  if (state.scheduleSourceModelId && state.models.has(state.scheduleSourceModelId)) return {};
+  return { ...noSchedule(), playbackTime: 0, playbackIsPlaying: false };
+}
 
 /**
  * Schedule (4D) — drop panel + data; definitions are re-extracted on next load.
@@ -42,17 +74,17 @@ export const scheduleTeardown = defineSliceTeardown(
     'expandedTaskGlobalIds',
     'hoveredTaskGlobalId',
     'selectedTaskGlobalIds',
+    'scheduleSourceModelId',
+    'scheduleIsEdited',
+    'scheduleUndoStack',
+    'scheduleRedoStack',
+    'scheduleTransaction',
   ],
   {
     'session-reset': () => ({
       ganttPanelVisible: false,
       generateScheduleDialogOpen: false,
-      scheduleData: null,
-      scheduleRange: null,
-      activeWorkScheduleId: '',
-      expandedTaskGlobalIds: new Set<string>(),
-      hoveredTaskGlobalId: null,
-      selectedTaskGlobalIds: new Set<string>(),
+      ...noSchedule(),
     }),
     'model-removed': notApplicable,
     'all-models-cleared': notApplicable,

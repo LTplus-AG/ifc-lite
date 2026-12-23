@@ -6,10 +6,10 @@ import { CompositionBusy } from '@/hooks/ingest/federatedIfcxActions';
 import { WorkflowBusy } from '@/lib/flow/run-session';
 import { DEFAULT_LOCAL_REF } from './browser-store';
 
-/** A published layer was written, but loading it was refused. Nothing was closed, and the edits are still pending (#14706). */
+/** A published layer was written, but loading it was refused. Nothing was closed, and its edits are still pending (#14706). So is a peer's edit made since, which the layer does not hold. */
 export class LayerNotLoaded extends Error {
   constructor() {
-    super(`The layer was published onto the local ref "${DEFAULT_LOCAL_REF}" but not loaded, because another model was opened or a workflow was started meanwhile. The edits stay pending and are already in that layer; publishing them again adds a second layer.`);
+    super(`The layer was published onto the local ref "${DEFAULT_LOCAL_REF}" but not loaded, because another model was being opened or a workflow was started meanwhile. The published edits stay pending and are already in that layer; publishing them again adds a second layer.`);
   }
 }
 

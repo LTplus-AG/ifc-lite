@@ -175,7 +175,7 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
 
 const CLOSES_MODELS = /would close the other open models\. Export the changes .*, then close them\./;
 /** #14706: refused once the layer is written, so it says that the layer is there. */
-const STORED = /published onto .* but not loaded, because another model was opened .* already in that layer; publishing them again adds a second layer\./;
+const STORED = /published onto .* but not loaded, because another model was being opened .* already in that layer; publishing them again adds a second layer\./;
 const refSize = async () => (await getBrowserLayerStore()).getRef(DEFAULT_LOCAL_REF)?.layers.length ?? 0;
 /** Opens an IFC model beside the composition, with a pending edit of its own unless `edited` is false. */
 function openHouse(edited = true): void {

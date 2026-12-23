@@ -90,6 +90,59 @@ fn a_knot_span_robbed_of_its_only_sample_keeps_its_ends() {
     assert_eq!(with_knot_breaks(&grid, &knots, 3, 128, at_knots(&knots)), vec![0.0, 0.24, 0.245, 0.31, 0.5, 0.75, 1.0]);
 }
 
+// #14732: how close two knots must be to count as one depended on the scale
+// of the knots, above a range of 1.
+#[test]
+fn close_knots_merge_alike_at_any_scale() {
+    for scale in [1e-3, 1.0, 100.0, 1e6] {
+        let merged = |knots: &[f64], degree| {
+            let knots: Vec<f64> = knots.iter().map(|knot| knot * scale).collect();
+            super::distinct_knots(&knots, degree).into_iter().map(|(_, count)| count).collect::<Vec<_>>()
+        };
+        // A quadratic's corner, split by rounding.
+        assert_eq!(merged(&[0.0, 0.0, 0.0, 0.5, 0.50000000002, 1.0, 1.0, 1.0], 2), [3, 2, 3], "scale {scale}");
+        // A quadratic runs along a whole leg between three knots.
+        let close = [0.0, 0.0, 0.0, 0.3, 0.30000000002, 0.30000000004, 1.0, 1.0, 1.0];
+        assert_eq!(merged(&close, 2), [3, 1, 1, 1, 3], "scale {scale}");
+        // A polyline runs along one between any two.
+        assert_eq!(merged(&[0.0, 0.0, 0.5, 0.50000000002, 1.0, 1.0], 1), [2, 1, 1, 2], "scale {scale}");
+        // Unclamped ends stand on their own.
+        assert_eq!(merged(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0], 2), [1; 6], "scale {scale}");
+    }
+}
+
+#[test]
+fn a_peak_between_three_close_knots_is_kept_at_any_scale() {
+    for (first, second, third, end) in [
+        ("431.", "431.00000002", "431.00000004", "1000."),
+        ("0.431", "0.43100000000002", "0.43100000000004", "1."),
+        ("431000.", "431000.00002", "431000.00004", "1000000."),
+    ] {
+        let points = sample(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#4=IFCCARTESIANPOINT((3.,0.,0.));\n#5=IFCCARTESIANPOINT((4.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,{first},{second},{third},{end}));\n"
+        ));
+        for corner in [[1.0, 0.0], [2.0, 1.0], [3.0, 0.0]] {
+            assert_near_any(&points, corner);
+        }
+    }
+}
+
+#[test]
+fn a_leg_between_three_close_knots_of_a_quadratic_is_kept() {
+    // The whole way from (2, 0) to (2, 1) lies between 0.3 and 0.30000000004.
+    let points = sample(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((2.,0.,0.));\n\
+#4=IFCCARTESIANPOINT((2.,1.,0.));\n#5=IFCCARTESIANPOINT((3.,1.,0.));\n#6=IFCCARTESIANPOINT((4.,1.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6),.UNSPECIFIED.,.F.,.F.,(3,1,1,1,3),\
+(0.,0.3,0.30000000002,0.30000000004,1.));\n",
+    );
+    for corner in [[2.0, 0.0], [2.0, 1.0]] {
+        assert_near_any(&points, corner);
+    }
+}
+
 #[test]
 fn the_cap_counts_spans_not_repeated_knots() {
     // Adjacent skipped spans share their ends: 4 distinct breaks, 5 spans.

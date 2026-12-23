@@ -46,7 +46,7 @@ pub(super) fn with_knot_breaks(
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
         return grid.to_vec();
     }
-    let distinct = distinct_knots(knots);
+    let distinct = distinct_knots(knots, degree);
     // A rejected bend costs a full curve evaluation too. Check the budget
     // before probing so long straight runs cannot make this scan quadratic.
     let ends = distinct.iter().scan(0, |end, &(_, count)| {
@@ -215,18 +215,14 @@ pub(super) fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) 
     (p - (a + ab * s)).norm()
 }
 
-/// Distinct knot values with their multiplicities. Knots within
-/// [`tol::KNOT_MERGE_EPS`] of the range (of one unit, on a longer range) are
+/// Distinct knot values with their multiplicities. Knots a [`hair`] apart are
 /// one knot, valued at the last of them: a corner split into a sliver of a
-/// span is still one corner. A fixed distance merged every knot of a tiny
-/// range (#14262).
-fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
-    let range = knots.last().zip(knots.first()).map_or(0.0, |(hi, lo)| hi - lo);
-    let hair = tol::KNOT_MERGE_EPS * range.min(1.0);
+/// span is still one corner.
+fn distinct_knots(knots: &[f64], degree: usize) -> Vec<(f64, usize)> {
     let mut distinct: Vec<(f64, usize)> = Vec::new();
-    for &knot in knots {
+    for (i, &knot) in knots.iter().enumerate() {
         match distinct.last_mut() {
-            Some((value, multiplicity)) if knot == *value || (knot - *value).abs() < hair => {
+            Some((value, multiplicity)) if knot == *value || hair(knots, degree, i) => {
                 *value = knot;
                 *multiplicity += 1;
             }
@@ -234,6 +230,18 @@ fn distinct_knots(knots: &[f64]) -> Vec<(f64, usize)> {
         }
     }
     distinct
+}
+
+/// Whether knot `i` lies so close to the one before it that the curve hardly
+/// moves between them. It runs along each leg of its control polygon over
+/// `degree + 1` consecutive knots, so a gap within [`tol::KNOT_MERGE_EPS`] of
+/// all such stretches around it holds that share of the legs. A distance
+/// taken from the whole knot range merged a peak between three close knots,
+/// and a fixed one depended on the scale of the knots (#14262, #14732).
+fn hair(knots: &[f64], degree: usize, i: usize) -> bool {
+    let gap = (knots[i] - knots[i - 1]).abs();
+    let mut stretches = (i.saturating_sub(degree)..i).filter_map(|j| Some(knots.get(j + degree)? - knots[j]));
+    degree > 0 && stretches.all(|stretch| gap < tol::KNOT_MERGE_EPS * stretch)
 }
 
 /// Whether the curve's control polygon turns at its point `i`, by more than

@@ -38,4 +38,12 @@ describe('knownIds (#14699)', () => {
     assert.ok(pathToId.get('project')! > 40);
     assert.deepEqual([40, 7].map((id) => entities.getTypeName(id)), ['IfcWall', 'IfcBuildingStorey']);
   });
+
+  it('refuses numbers it cannot give out', async () => {
+    for (const id of [0, -1, 1.5, NaN, 2 ** 31, 0xffffffff]) {
+      await assert.rejects(ids(file, new Map([['wall', id]])), /knownIds: .* for "wall" is not a whole number from 1 to 2147483647/);
+    }
+    await assert.rejects(ids(file, new Map([['wall', 5], ['gone', 5]])), /knownIds: 5 is given to both "wall" and "gone"/);
+    await assert.rejects(ids(file, new Map([['wall', 2 ** 31 - 1]])), /no number left/);
+  });
 });

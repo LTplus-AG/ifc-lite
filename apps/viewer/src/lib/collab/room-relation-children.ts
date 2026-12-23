@@ -23,63 +23,69 @@ const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children
 type Edges = Record<string, string | null>;
 interface Relation { path: string; parent: string; children: string[]; contains: boolean }
 interface Tree {
-  /** In the snapshot, and not deleted. */
+  /** In the snapshot, and neither deleted nor below something deleted. */
   isThere: (path: string) => boolean;
   /** In the composed model as it stands, without the edges to be added. */
   isComposed: (path: string) => boolean;
-  /** Whether the parent has an edge of this name, its own or an inherited one. */
-  hasEdge: (parent: string, name: string) => boolean;
-  holdsChildren: (path: string) => boolean;
+  /** The edges of an element by name, own and inherited, also of one that is not in the model as it stands. */
+  childrenOf: (path: string) => ReadonlyMap<string, string>;
   parentsOf: Map<string, string[]>;
 }
+
+const NO_CHILDREN: ReadonlyMap<string, string> = new Map();
 
 /**
  * The tree as composition reads it. Merging the edges of each holder is all that takes, except where an edge was
  * removed or is inherited: what leaves the model with it is composition's to say, which costs seconds in a large room.
  */
 function treeOf(snapshot: IfcxFile): Tree {
-  const paths = new Set<string>(), deleted = new Set<string>();
-  const edges = new Map<string, Edges>(), merged = new Set<string>();
+  const paths = new Set<string>(), gone = new Set<string>();
+  const edges = new Map<string, Edges>(), templates = new Map<string, Edges>(), merged = new Set<Edges>();
+  // An entity that lost a child has further nodes, whose edges replace or remove (`null`) those before (#14465).
+  const merge = (into: Map<string, Edges>, path: string, next: Edges): void => {
+    const before = into.get(path);
+    if (!before) into.set(path, next);
+    else if (merged.has(before)) Object.assign(before, next);
+    else { const own = { ...before, ...next }; merged.add(own); into.set(path, own); }
+  };
   let compose = false;
   for (const { path, children, inherits, attributes } of snapshot.data) {
     paths.add(path);
-    const gone = attributes?.[IFCLITE_ATTR.DELETED];
-    if (gone === true) deleted.add(path);
-    else if (gone !== undefined) deleted.delete(path);
-    if (inherits) compose = true;
+    const deleted = attributes?.[IFCLITE_ATTR.DELETED];
+    if (deleted === true) gone.add(path);
+    else if (deleted !== undefined) gone.delete(path);
+    if (inherits) { compose = true; merge(templates, path, inherits); }
     if (!children) continue;
-    // An entity that lost a child has further nodes, whose edges replace or remove (`null`) those before (#14465).
-    const before = edges.get(path);
-    if (!before) edges.set(path, children);
-    else if (merged.has(path)) Object.assign(before, children);
-    else { merged.add(path); edges.set(path, { ...before, ...children }); }
+    merge(edges, path, children);
     if (!compose) for (const name in children) if (children[name] === null) { compose = true; break; }
   }
+  const known = new Map<string, ReadonlyMap<string, string>>();
+  const childrenOf = (path: string, below: ReadonlySet<string> = new Set()): ReadonlyMap<string, string> => {
+    const own = edges.get(path), inherited = templates.get(path), before = known.get(path);
+    if (before) return before;
+    if ((!own && !inherited) || below.has(path)) return NO_CHILDREN;
+    const held = new Map<string, string>();
+    for (const from of Object.values(inherited ?? {})) {
+      if (from) for (const [name, child] of childrenOf(from, new Set([...below, path]))) held.set(name, child);
+    }
+    for (const name in own) if (own[name]) held.set(name, own[name]); else held.delete(name);
+    if (below.size === 0) known.set(path, held);
+    return held;
+  };
+  // What a deleted element holds is gone with it, whoever else holds it.
+  for (const path of gone) for (const child of childrenOf(path).values()) gone.add(child);
+
+  const composed = compose ? composeIfcx(snapshot) : null;
+  const isThere = (path: string) => paths.has(path) && !gone.has(path);
   const parentsOf = new Map<string, string[]>();
   const hold = (holder: string, child: string): void => {
     const parents = parentsOf.get(child);
     if (parents) parents.push(holder);
     else parentsOf.set(child, [holder]);
   };
-  const isThere = (path: string) => paths.has(path) && !deleted.has(path);
-  if (compose) {
-    const composed = composeIfcx(snapshot);
-    for (const [holder, { children }] of composed) for (const child of children.values()) hold(holder, child.path);
-    return {
-      isThere, isComposed: (path) => composed.has(path), parentsOf,
-      hasEdge: (parent, name) => composed.get(parent)?.children.has(name) ?? false,
-      holdsChildren: (path) => (composed.get(path)?.children.size ?? 0) > 0,
-    };
-  }
-  for (const [holder, held] of edges) {
-    if (deleted.has(holder)) continue;
-    for (const name in held) if (held[name]) hold(holder, held[name]);
-  }
-  return {
-    isThere, isComposed: isThere, parentsOf,
-    hasEdge: (parent, name) => Boolean(edges.get(parent)?.[name]),
-    holdsChildren: (path) => edges.has(path),
-  };
+  if (composed) for (const [holder, { children }] of composed) for (const child of children.values()) hold(holder, child.path);
+  else for (const [holder, held] of edges) if (!gone.has(holder)) for (const name in held) if (held[name]) hold(holder, held[name]);
+  return { isThere, isComposed: composed ? (path) => composed.has(path) : isThere, childrenOf, parentsOf };
 }
 
 /**
@@ -92,31 +98,33 @@ function freeName(child: string, taken: (name: string) => boolean): string {
   return name;
 }
 
-/** The containment and aggregation records of the snapshot, containment first. */
-function treeRelations(snapshot: IfcxFile): Relation[] {
-  const contained: Relation[] = [], aggregated: Relation[] = [];
+/** The containment and aggregation records of the snapshot, containment first, and its projects. */
+function treeRelations(snapshot: IfcxFile): { relations: Relation[]; projects: Set<string> } {
+  const contained: Relation[] = [], aggregated: Relation[] = [], projects = new Set<string>();
   for (const { path, attributes } of snapshot.data) {
     const code = (attributes?.['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
     const type = typeof code === 'string' ? code.toUpperCase() : '', slots = TREE_RELATIONS[type];
+    if (type === 'IFCPROJECT') projects.add(path);
     if (!slots) continue;
     const [parent] = roomReferencePaths(attributes?.[`bsi::ifc::prop::${slots[0]}`]);
     const children = roomReferencePaths(attributes?.[`bsi::ifc::prop::${slots[1]}`]);
     const contains = type !== 'IFCRELAGGREGATES';
     if (parent) (contains ? contained : aggregated).push({ path, parent, children, contains });
   }
-  return [...contained, ...aggregated];
+  return { relations: [...contained, ...aggregated], projects };
 }
 
 /**
  * Give each element that only a relationship record places its `children` edge.
  *
  * As the IFCX export reads them: containment decides over aggregation, and a parent that has a place over one that has
- * none, however long the chain of records that gives it one and in whatever order they come.
+ * none, however long the chain of records that gives it one and in whatever order they come. The project is where
+ * places begin, so it has one.
  */
 export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
-  const listed = treeRelations(snapshot);
+  const { relations: listed, projects } = treeRelations(snapshot);
   if (listed.length === 0) return snapshot;
-  const { isThere, isComposed, hasEdge, holdsChildren, parentsOf } = treeOf(snapshot);
+  const { isThere, isComposed, childrenOf, parentsOf } = treeOf(snapshot);
   const relations = listed.filter(({ path, parent }) => isComposed(path) && isThere(parent));
   const byParent = new Map<string, Relation[]>(), contained = new Set<string>();
   for (const relation of relations) {
@@ -126,11 +134,17 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
     if (relation.contains) for (const child of relation.children) if (child !== relation.parent) contained.add(child);
   }
   const added = new Map<string, Edges>();
-  /** Whether `path` is `ancestor` or below it. The room's own edges can already hold a loop. */
-  const isWithin = (path: string, ancestor: string): boolean => {
+  /** The element, and what comes back into the model with it: all it holds, if it is not in it now. */
+  const comingBack = (path: string): Set<string> => {
+    const back = new Set([path]);
+    for (const at of back) if (!isComposed(at)) for (const child of childrenOf(at).values()) if (isThere(child)) back.add(child);
+    return back;
+  };
+  /** Whether `path` is one of `ancestors` or below one. The room's own edges can already hold a loop. */
+  const isWithin = (path: string, ancestors: ReadonlySet<string>): boolean => {
     const above = new Set([path]);
     for (const at of above) {
-      if (at === ancestor) return true;
+      if (ancestors.has(at)) return true;
       for (const parent of parentsOf.get(at) ?? []) above.add(parent);
     }
     return false;
@@ -143,17 +157,21 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
       for (const child of children) {
         // One the seed placed keeps its place. Only an element that holds others can be above its new parent.
         if (child === parent || !isThere(child) || parentsOf.has(child) || (!contains && contained.has(child))) continue;
-        if ((holdsChildren(child) || added.has(child)) && isWithin(parent, child)) continue;
+        const held = childrenOf(child), back = held.size > 0 ? comingBack(child) : new Set([child]);
+        if ((held.size > 0 || added.has(child)) && isWithin(parent, back)) continue;
         parentsOf.set(child, [parent]);
         let list = added.get(parent);
         if (!list) added.set(parent, list = {});
-        const names = list;
-        list[freeName(child, (name) => hasEdge(parent, name) || Object.hasOwn(names, name))] = child;
-        for (const below of byParent.get(child) ?? []) pending.push(below);
+        const names = list, taken = childrenOf(parent);
+        list[freeName(child, (name) => taken.has(name) || Object.hasOwn(names, name))] = child;
+        for (const at of back) {
+          if (!isComposed(at)) for (const below of childrenOf(at).values()) if (isThere(below) && !parentsOf.has(below)) parentsOf.set(below, [at]);
+          for (const below of byParent.get(at) ?? []) pending.push(below);
+        }
       }
     }
   };
-  placeAll(relations.filter(({ parent }) => parentsOf.has(parent)));
+  placeAll(relations.filter(({ parent }) => parentsOf.has(parent) || projects.has(parent)));
   placeAll(relations.filter(({ contains }) => contains));
   // A containment that could not be used, since it would close a loop, no longer stands in the way of an aggregation.
   contained.clear();

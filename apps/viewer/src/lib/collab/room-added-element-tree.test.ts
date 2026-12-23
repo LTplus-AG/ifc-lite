@@ -144,7 +144,7 @@ describe('edges read off relationship records (#14699)', () => {
     const create = (path: string, ifcClass: string, props: Record<string, unknown> = {}) => collab.createEntity(doc, path, {
       ifcClass, attributes: { 'bsi::ifc::class': { code: ifcClass }, ...Object.fromEntries(Object.entries(props).map(([key, value]) => [`bsi::ifc::prop::${key}`, value])) },
     });
-    for (const path of paths) create(path, path.startsWith('storey') ? 'IfcBuildingStorey' : 'IfcWall');
+    for (const path of paths) create(path, path === 'project' ? 'IfcProject' : path.startsWith('storey') ? 'IfcBuildingStorey' : 'IfcWall');
     const to = (path: string) => ({ 'ifc-lite::entityPath': path });
     let relations = 0;
     return {
@@ -261,6 +261,46 @@ describe('edges read off relationship records (#14699)', () => {
     relate(AGGREGATES, 'assembly', 'free');
     assert.equal(addRelationChildren(collab.snapshotToIfcx(doc)).data.filter(({ path }) => path === 'storeyA').length, 1, 'no edge is added');
     assert.deepEqual(composed(), { storeyA: [], free: [] });
+  });
+
+  it('does not build on a part of a deleted element, which is gone with it', () => {
+    for (const placed of [false, true]) {
+      const { doc, relate, composed } = room('storeyA', 'assembly', 'part', 'free');
+      collab.setChild(doc, 'assembly', 'part', 'part');
+      collab.setAttribute(doc, 'assembly', 'ifclite::deleted', true);
+      if (placed) relate(CONTAINED, 'storeyA', 'part');
+      relate(AGGREGATES, 'part', 'free');
+      assert.deepEqual(composed(), { storeyA: [], free: [] });
+    }
+  });
+
+  it('keeps what an element held that comes back into the tree, and places what is below that', () => {
+    const { doc, relate, composed } = room('storeyA', 'assembly', 'old', 'new', 'plate');
+    collab.setChild(doc, 'storeyA', 'assembly', 'assembly');
+    collab.setChild(doc, 'assembly', 'new', 'old');
+    collab.removeChild(doc, 'storeyA', 'assembly');
+    relate(AGGREGATES, 'old', 'plate');
+    relate(AGGREGATES, 'assembly', 'new');
+    relate(CONTAINED, 'storeyA', 'assembly');
+    assert.deepEqual(composed(), { storeyA: ['assembly'], assembly: ['old', 'new'], old: ['plate'], new: [], plate: [] });
+  });
+
+  it('does not bring an element back below one it holds itself', () => {
+    const { doc, relate, composed } = room('storeyA', 'assembly', 'part');
+    collab.setChild(doc, 'storeyA', 'assembly', 'assembly');
+    collab.setChild(doc, 'storeyA', 'part', 'part');
+    collab.setChild(doc, 'assembly', 'part', 'part');
+    collab.removeChild(doc, 'storeyA', 'assembly');
+    relate(AGGREGATES, 'part', 'assembly');
+    assert.deepEqual(composed(), { storeyA: ['part'], part: [] });
+  });
+
+  it('starts from the project, whatever the order of the records', () => {
+    const { relate, composed } = room('project', 'storeyA', 'loose', 'space');
+    relate(AGGREGATES, 'loose', 'space');
+    relate(AGGREGATES, 'storeyA', 'space');
+    relate(AGGREGATES, 'project', 'storeyA');
+    assert.deepEqual(composed(), { project: ['storeyA'], storeyA: ['space'], space: [], loose: [] });
   });
 
   it('never makes a loop of records that name each other', () => {

@@ -19,6 +19,17 @@ interface WatermarkKey {
   max: number;
 }
 const watermarks = new WeakMap<object, WatermarkKey>();
+const reserved = new WeakMap<object, number>();
+
+/**
+ * Keep every express id up to `highest` out of the ids given to new entities of `store`, for a store whose earlier
+ * versions used ids it no longer has: selection and visibility may still hold those of entities deleted since (#14699).
+ * Call it before the first editor of the store.
+ */
+export function reserveExpressIds(store: MutationStoreShape, highest: number): void {
+  if (highest > (reserved.get(store) ?? 0)) reserved.set(store, highest);
+  watermarks.delete(store);
+}
 
 function watermarkKey(store: MutationStoreShape, max: number): WatermarkKey {
   // @raw-entity-enumeration-ok index identities and sizes only; no ids are read
@@ -54,12 +65,12 @@ export function rescanHighestExpressId(store: MutationStoreShape): number {
 }
 
 function scanHighestExpressId(store: MutationStoreShape): number {
-  let max = 0;
+  let max = reserved.get(store) ?? 0;
   // Indexless stores (IFCX, collab tables) own their table rows, read below.
   // @raw-entity-enumeration-ok allocator watermark must include tombstoned source IDs so a new entity never reuses one
   const index = store.entityIndex?.byId;
   const compactMax = index && 'maxExpressId' in index ? index.maxExpressId : undefined;
-  if (typeof compactMax === 'number') max = compactMax;
+  if (typeof compactMax === 'number') max = Math.max(max, compactMax);
   else if (index) for (const id of index.keys()) {
     if (id > max) max = id;
   }

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it } from 'vitest';
+import { highestExistingExpressId, reserveExpressIds } from './express-id-watermark.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { StoreEditor } from './store-editor.js';
 
@@ -137,4 +138,17 @@ it('clear() resets history before it notifies allocator observers (#10139)', () 
   view.configureExpressIdAllocator(() => 1, () => seen.push(view.getMutationCount()));
   view.clear();
   expect(seen).toEqual([0]);
+});
+
+it('gives no id up to a reserved one, whichever index the store has (#14699)', () => {
+  const ref = { expressId: 5, type: 'IFCWALL', byteOffset: 0, byteLength: 0, lineNumber: 0 };
+  for (const byId of [new Map([[5, ref]]), Object.assign(new Map([[5, ref]]), { maxExpressId: 5 })]) {
+    const store = { entityIndex: { byId } };
+    expect(highestExistingExpressId(store)).toBe(5);
+    reserveExpressIds(store, 9);
+    reserveExpressIds(store, 7);
+    expect(new StoreEditor(store, new MutablePropertyView(null, 'model')).addEntity('IfcMaterial', ['New']).expressId).toBe(10);
+    reserveExpressIds({ entityIndex: { byId } }, 100);
+    expect(highestExistingExpressId(store)).toBe(9);
+  }
 });

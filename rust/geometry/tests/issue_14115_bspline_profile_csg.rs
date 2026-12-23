@@ -625,6 +625,34 @@ fn issue_14115_a_heavy_last_control_point_does_not_cross_the_outline() {
     heavy.assert_volume(1.4297, 0.001, "the outline as written");
 }
 
+/// A profile curve whose weights within one knot span are further apart than
+/// f64 resolves is refused, not drawn as something else, and that is reported:
+/// the item is an error, and a cutter is on record with its host whole.
+#[test]
+fn issue_14115_a_bspline_profile_with_weights_beyond_f64_is_refused_on_record() {
+    let curve = "#30=IFCCARTESIANPOINT((0.,0.));\n#31=IFCCARTESIANPOINT((1.,1.));\n#32=IFCCARTESIANPOINT((2.,0.));\n\
+#33=IFCCARTESIANPOINT((3.,1.));\n#34=IFCCARTESIANPOINT((4.,0.));\n\
+#36=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#30,#31,#32,#33,#34),.UNSPECIFIED.,.F.,.F.,(3,2,3),(0.,1.,2.),.UNSPECIFIED.,\
+(1.E-150,2.E-150,1.E-150,1.E300,1.E-150));\n#35=IFCPOLYLINE((#34,#30));\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#35);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n";
+    assert!(mesh_item(&format!("{HOST}{curve}"), 41).result.is_err());
+    let cut = mesh_item(&format!("{HOST}{curve}#46=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#41);\n"), 46);
+    cut.assert_volume(16.0, 1e-6, "the host stays whole");
+    assert_eq!(cut.failures, vec![BoolFailureReason::UnsupportedOperand("IfcExtrudedAreaSolid".into())]);
+}
+
+/// Half a micrometre is little, but it is where the file says the next segment
+/// begins.
+#[test]
+fn issue_14115_a_very_short_bspline_segment_is_read() {
+    let short = closed_by_polyline(
+        1, &["(0.,0.)", "(5.E-7,0.)"], "(2,2),(0.,1.)", None, "(5.E-7,0.),(2.,0.),(2.,2.),(0.,2.),(0.,0.)",
+    );
+    short.assert_volume(4.0, 1e-3, "a square with a short segment");
+}
+
 /// Between knots that are neighbours in f64 there is no parameter to sample.
 #[test]
 fn issue_14115_a_bend_between_neighbouring_floats_is_kept() {

@@ -11,7 +11,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
-use super::bspline_parse::{expand_knots, numbers, point_row, scaled};
+use super::bspline_parse::{expand_knots, numbers, point_row};
 use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
 use super::curve_refine::refine_span;
 
@@ -71,11 +71,7 @@ fn parse_curve_weights(curve: &DecodedEntity, control_points: usize) -> Result<V
         .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0))
         .collect::<Option<Vec<_>>>()
         .ok_or(Refused)?;
-    if weights.len() != control_points {
-        return Err(Refused);
-    }
-    let [weights] = scaled([weights]);
-    Ok(weights)
+    if weights.len() == control_points { Ok(weights) } else { Err(Refused) }
 }
 
 /// Read a parameter trim from an `IfcTrimmedCurve.Trim1/Trim2` SELECT list:

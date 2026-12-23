@@ -115,6 +115,7 @@
     "si_prefix": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "site_ref_location": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "skip_step_comment": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "survey_length_unit": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "try_extract_length_unit_scale": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "try_extract_plane_angle_to_radians": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "type_product_ifc_type": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

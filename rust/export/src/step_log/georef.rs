@@ -25,7 +25,7 @@ use super::wire::GeorefMutations;
 const WITHOUT_CONTEXT: &str = "Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.";
 const WITHOUT_CRS: &str = "Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.";
 const UNPLANNED_REFUSAL: &str = "Georeferencing was not exported:";
-const CRS_BESIDE_ANOTHER_TARGET: &str = "Cannot create IfcProjectedCRS: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
+const CRS_BESIDE_ANOTHER_TARGET: &str = "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
 const INCOMPLETE_MAP_CONVERSION: &str = "Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.";
 const PARTIAL_FACTORS: &str = "Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.";
 const FACTORS_ON_UNSCALED: &str = "Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. The factors were not written.";
@@ -261,11 +261,11 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
     let first_is_scaled = mc_ids.is_empty();
     mc_ids.extend(pass.of_type("IFCMAPCONVERSIONSCALED"));
 
-    // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else the file's first.
+    // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else (no conversion, or one without a live target) the file's first.
     let target = mc_ids.first().and_then(|&id| target_crs(pass, id));
     let edited_crs = target.filter(|t| crs_ids.contains(t)).or_else(|| crs_ids.first().copied());
-    // `refuseCrsBesideAnotherTarget`: nothing would reference the CRS this edit creates, and a new position would go to the conversion onto the other one.
-    if g.projected_crs.is_some() && crs_ids.is_empty() && target.is_some_and(|t| pass.has(t)) {
+    // `refuseCrsBesideAnotherTarget`: the edit could only reach a CRS the conversion does not reference, and a new position would go to the conversion onto the other one.
+    if g.projected_crs.is_some() && target.is_some_and(|t| !crs_ids.contains(&t) && pass.has(t)) {
         return Err(Unwritable(format!("{UNPLANNED_REFUSAL} {CRS_BESIDE_ANOTHER_TARGET}")));
     }
 

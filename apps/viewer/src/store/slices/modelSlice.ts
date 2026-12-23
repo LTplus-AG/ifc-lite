@@ -14,6 +14,7 @@ import type { FederatedModel } from '../types.js';
 import { federationRegistry, type GlobalIdLookup } from '@ifc-lite/renderer/core';
 import type { ViewerState } from '../index.js';
 import { localIdInParseRange, localIdInOverlay } from '../globalId.js';
+import { scheduleAfterRegistering } from './schedule-owner.js';
 import { markupTransitionPatch } from './drawing2DSlice.markupTransition.js';
 import { clearAllModelsFromState, removeModelFromState } from './modelSlice.lifecycle.js';
 import { isolateModelsPatch, modelFieldPatch, modelsVisibilityPatch } from './modelSlice.visibility.js';
@@ -163,7 +164,7 @@ export const createModelSlice: StateCreator<ViewerState, [], [], ModelSlice> = (
       // and goes through the same choke point `setActiveModel` uses — see
       // `drawing2DSlice.markupTransition.ts`'s doc. Fresh session ->
       // `defaultMarkupPatch()`, restating the fields' own defaults: no-op.
-      const markupPatch = markupTransitionPatch(state, model.id);
+      const markupPatch = { ...markupTransitionPatch(state, model.id), ...scheduleAfterRegistering(state, model) };
       return {
         models: newModels,
         activeModelId: model.id,

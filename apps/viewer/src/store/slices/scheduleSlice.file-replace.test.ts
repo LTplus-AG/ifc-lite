@@ -12,6 +12,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { EMPTY_SOURCE_BYTES, IfcParser, extractScheduleOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { collectChangedModels } from '@/lib/export/model-changes.js';
 import { spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice.js';
@@ -42,6 +43,14 @@ END-ISO-10303-21;`;
 const parse = (text: string): Promise<IfcDataStore> =>
   new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
 
+/** A session whose only file has no registered model, with its schedule loaded; a store without bytes names the parsed one. */
+function openUnregistered(ifcDataStore: IfcDataStore, parsed = ifcDataStore): void {
+  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore });
+  state().setScheduleData(extractScheduleOnDemand(parsed));
+  assert.deepEqual(taskNames(), ['Pour']);
+}
+const model = (id: string, ifcDataStore: IfcDataStore) => ({ ...fixtureModel(id), ifcDataStore });
+
 const edits = {
   'an edited': () => state().updateTask(TASK, { name: 'Pour in two lifts' }),
   'an emptied': () => state().deleteTask(TASK),
@@ -49,41 +58,89 @@ const edits = {
     ...state().scheduleData!, tasks: state().scheduleData!.tasks.map((task) => ({ ...task, expressId: 0, name: 'Generated' })),
   }, '__legacy__'),
 };
-const replacements = {
-  'put in its place': () => {},
-  'opened after a reset': () => state().resetViewerState(),
+/** Every way another file can become the open one. */
+const replacements: Record<string, (next: IfcDataStore) => void> = {
+  'put in its place': (next) => state().setIfcDataStore(next),
+  'opened after a reset': (next) => { state().resetViewerState(); state().setIfcDataStore(next); },
+  'opened after all models were cleared': (next) => { state().clearAllModels(); state().setIfcDataStore(next); },
+  'added as the first model': (next) => state().addModel(model('b', next)),
+  'upserted as the first model': (next) => state().upsertModel(model('b', next)),
+  'added after all models were cleared': (next) => { state().clearAllModels(); state().addModel(model('b', next)); },
 };
+
+function assertNoSchedule(): void {
+  const { scheduleData, scheduleSourceModelId, scheduleIsEdited, scheduleUndoStack, scheduleRedoStack, scheduleTransaction } = state();
+  assert.deepEqual(
+    { scheduleData, scheduleSourceModelId, scheduleIsEdited, scheduleUndoStack, scheduleRedoStack, active: scheduleTransaction.active },
+    { scheduleData: null, scheduleSourceModelId: null, scheduleIsEdited: false, scheduleUndoStack: [], scheduleRedoStack: [], active: false },
+  );
+}
+
+/** The text of a file as an export of `id` writes it. */
+function exported(id: string, content: string, store: IfcDataStore): string {
+  const { scheduleData, scheduleIsEdited, scheduleSourceModelId, models } = state();
+  return spliceScheduleIntoExport({ content }, id, store,
+    { scheduleData, scheduleIsEdited, scheduleSourceModelId, loadedModelCount: models.size }).content as string;
+}
 
 describe('schedule of a file without a registered model', () => {
   for (const [kind, edit] of Object.entries(edits)) {
-    for (const [how, prepare] of Object.entries(replacements)) {
+    for (const [how, replace] of Object.entries(replacements)) {
       it(`does not take ${kind} schedule into the next file ${how}`, async () => {
         const next = step('Excavate');
         const [first, second] = await Promise.all([parse(step('Pour')), parse(next)]);
-        useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: first });
-        state().setScheduleData(extractScheduleOnDemand(first));
+        openUnregistered(first);
         edit();
         assert.equal(collectChangedModels(state()).models.length, 1, 'the change is pending in its own file');
+        const before = state().mutationVersion;
 
-        prepare();
-        state().setIfcDataStore(second);
+        replace(second);
 
+        assertNoSchedule();
         assert.deepEqual(collectChangedModels(state()).models, [], 'the next file has no changes');
-        const { scheduleData, scheduleIsEdited, scheduleSourceModelId } = state();
-        const exported = spliceScheduleIntoExport({ content: next }, '__legacy__', second,
-          { scheduleData, scheduleIsEdited, scheduleSourceModelId: scheduleSourceModelId ?? null, loadedModelCount: 0 });
-        assert.equal(exported.content, next, 'the next file is written with its own schedule');
+        assert.deepEqual([...state().dirtyModels], [], 'nothing counts as unsaved');
+        assert.equal(state().hasChanges('__legacy__'), false);
+        assert.ok(state().mutationVersion > before, 'readers of the unsaved changes look again');
+        assert.equal(exported(state().activeModelId ?? '__legacy__', next, second), next, 'the next file keeps its own schedule');
         state().undoScheduleEdit();
-        state().redoScheduleEdit();
         assert.equal(taskNames(), undefined, 'undo does not bring the first schedule back');
+        state().redoScheduleEdit();
+        assert.equal(taskNames(), undefined, 'nor does redo');
       });
     }
   }
 
+  for (const [how, leave] of Object.entries({
+    'a reset': () => state().resetViewerState(),
+    'clearing all models': () => state().clearAllModels(),
+  })) {
+    it(`leaves no history and no open transaction after ${how}`, async () => {
+      openUnregistered(await parse(step('Pour')));
+      state().updateTask(TASK, { name: 'One' });
+      state().updateTask(TASK, { name: 'Two' });
+      state().undoScheduleEdit();
+      assert.equal(state().scheduleRedoStack.length, 1);
+      state().beginScheduleTransaction('Drag');
+      assert.equal(state().scheduleTransaction.active, true);
+      leave();
+      assertNoSchedule();
+    });
+  }
+
+  it('keeps the unsaved mark of another change in the same session', async () => {
+    const [first, second] = await Promise.all([parse(step('Pour')), parse(step('Excavate'))]);
+    openUnregistered(first);
+    state().registerMutationView('__legacy__', new MutablePropertyView(first.properties, '__legacy__'));
+    state().setProperty('__legacy__', 21, 'Pset_Test', 'Note', 'x');
+    edits['a generated']();
+    state().setIfcDataStore(second);
+    assertNoSchedule();
+    assert.equal(state().hasChanges('__legacy__'), true);
+  });
+
   it('keeps an edit when the same bytes are read more fully', async () => {
     const first = await parse(step('Pour'));
-    useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: first });
-    state().setScheduleData(extractScheduleOnDemand(first));
+    openUnregistered(first);
     edits['an edited']();
     state().setIfcDataStore({ ...first });
     assert.deepEqual(taskNames(), ['Pour in two lifts']);
@@ -92,20 +149,79 @@ describe('schedule of a file without a registered model', () => {
 
   it('tells two files without bytes apart, although they share the empty source', async () => {
     const [first, second] = await Promise.all([parse(step('Pour')), parse(step('Excavate'))]);
-    useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: { ...first, source: EMPTY_SOURCE_BYTES } });
-    state().setScheduleData(extractScheduleOnDemand(first));
+    openUnregistered({ ...first, source: EMPTY_SOURCE_BYTES }, first);
     edits['an edited']();
     state().setIfcDataStore({ ...second, source: EMPTY_SOURCE_BYTES });
-    assert.equal(taskNames(), undefined);
-    assert.equal(state().scheduleIsEdited, false);
+    assertNoSchedule();
   });
 
-  it('keeps the edits of a registered model when its data is read again', async () => {
+  for (const action of ['addModel', 'upsertModel'] as const) {
+    for (const bytes of ['with', 'without']) {
+      for (const kind of ['an edited', 'a generated'] as const) {
+        it(`${action} keeps ${kind} schedule when it registers the same file, ${bytes} bytes`, async () => {
+          const text = step('Pour');
+          const parsed = await parse(text);
+          const file = bytes === 'with' ? parsed : { ...parsed, source: EMPTY_SOURCE_BYTES };
+          openUnregistered(file, parsed);
+          edits[kind]();
+          const names = taskNames();
+          const history = state().scheduleUndoStack.length;
+
+          state()[action](model('a', file));
+
+          assert.deepEqual(taskNames(), names);
+          assert.equal(state().scheduleUndoStack.length, history);
+          assert.deepEqual(collectChangedModels(state()).models.map(({ id }) => id), ['a'], 'the edits now belong to the model');
+          assert.deepEqual([...state().dirtyModels], ['a']);
+          assert.ok(exported('a', text, file).includes(names![0]!));
+        });
+      }
+    }
+  }
+});
+
+describe('schedule of a registered model', () => {
+  it('stays when the data of the model is read again', async () => {
     const [first, again] = await Promise.all([parse(step('Pour')), parse(step('Pour'))]);
-    useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('a'), ifcDataStore: first }), activeModelId: 'a', ifcDataStore: first });
+    useViewerStore.setState({ ...fixtureModels(model('a', first)), activeModelId: 'a', ifcDataStore: first });
     state().setScheduleData(extractScheduleOnDemand(first));
     edits['an edited']();
     state().setIfcDataStore(again);
     assert.deepEqual(taskNames(), ['Pour in two lifts']);
+  });
+
+  it('waits for its model after all models are cleared, and does not go into another file', async () => {
+    const own = step('Pour'), other = step('Excavate');
+    const [first, second, again] = await Promise.all([parse(own), parse(other), parse(own)]);
+    useViewerStore.setState({ ...fixtureModels(model('a', first)), activeModelId: 'a', ifcDataStore: first });
+    state().setScheduleData(extractScheduleOnDemand(first));
+    edits['an edited']();
+
+    // A realignment clears all models and loads them again under their ids, in any order.
+    state().clearAllModels();
+    state().addModel(model('b', second));
+    assert.deepEqual(collectChangedModels(state()).models, []);
+    assert.equal(exported('b', other, second), other);
+
+    state().addModel(model('a', again));
+    assert.deepEqual(collectChangedModels(state()).models.map(({ id }) => id), ['a']);
+    assert.ok(exported('a', own, again).includes('Pour in two lifts'));
+    assert.equal(exported('b', other, second), other);
+
+    // Opening a file resets the session first.
+    state().resetViewerState();
+    assertNoSchedule();
+  });
+
+  it('does not go into a file without a registered model either', async () => {
+    const other = step('Excavate');
+    const [first, second] = await Promise.all([parse(step('Pour')), parse(other)]);
+    useViewerStore.setState({ ...fixtureModels(model('a', first)), activeModelId: 'a', ifcDataStore: first });
+    state().setScheduleData(extractScheduleOnDemand(first));
+    edits['an edited']();
+    state().clearAllModels();
+    state().setIfcDataStore(second);
+    assert.deepEqual(collectChangedModels(state()).models, []);
+    assert.equal(exported('__legacy__', other, second), other);
   });
 });

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { federationRegistry } from '@ifc-lite/renderer/core';
+import { dropUnownedSchedule } from './schedule-owner.js';
 import { discardUnchangedMutationViews } from '@/utils/mutation-view-bookkeeping';
 import { clearModelLayouts } from '@/lib/rooms/room-layout';
 import { endChartVisibilityPresentation } from '@/lib/charts/visibility-ownership';
@@ -323,6 +324,7 @@ export function clearAllModelsFromState(get: () => ViewerState, set: ModelSliceS
   // above restarts the offset counter at 0, so with zero survivors every
   // stored global id is stale by definition AND the very next model loaded
   // can be handed those exact numbers back.
+  set(dropUnownedSchedule(get())); // the open file leaves too, and nothing would name its schedule
   set(viewerTeardown({ kind: 'all-models-cleared' }, get()));
   releaseAllModelSessions();
 }

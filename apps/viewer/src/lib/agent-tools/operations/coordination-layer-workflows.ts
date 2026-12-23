@@ -27,8 +27,9 @@ export const coordinationLayerWorkflowOperations = [
   coordination<{ mode: 'viewer' | 'session'; intent: string; author: string; expected_mutation_version: number; expected_layer_ids: string[] }>('layers.publishLocalDraft', 'Publish the existing viewer or collaboration draft into the native local layer store, then recompose through the canonical native overlay loader. Partial unresolved edits are reported and retained. This does not publish to a remote registry.', ['configuration', 'view'], {
     type: 'object', properties: { mode: { type: 'string', enum: ['viewer', 'session'] }, intent: short, author: short, expected_mutation_version: { type: 'integer', minimum: 0 }, expected_layer_ids: { type: 'array', items: short, minItems: 1, maxItems: 10000 } }, required: ['mode', 'intent', 'author', 'expected_mutation_version', 'expected_layer_ids'], additionalProperties: false,
   }, async (i, c) => {
-    const { publishLocalLayerDraft } = await import('@/lib/layers/draft-workflow'); const host = coordinationComposition();
-    return c.commitAsync(() => { checkComposition(i.expected_mutation_version, i.expected_layer_ids); return publishLocalLayerDraft(i.mode, i.intent, i.author, host); });
+    const { publishLocalLayerDraft, PublishUnavailable } = await import('@/lib/layers/draft-workflow'); const host = coordinationComposition();
+    return c.commitAsync(() => { checkComposition(i.expected_mutation_version, i.expected_layer_ids); return publishLocalLayerDraft(i.mode, i.intent, i.author, host); })
+      .catch((error: unknown) => { throw error instanceof PublishUnavailable ? unavailable(error.message) : error; });
   }),
   coordination<{ candidate_id: string; ref_name: string; expected_ref_json: string }>('layers.previewLocalMerge', 'Preview the native three-way local-ref merge with an exact ref guard. The candidate remains immutable and no registry request occurs.', ['read'], refSchema, async (i, c) => {
     const [{ previewMergeInto, requiredCheckStatus }, store] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore()]);

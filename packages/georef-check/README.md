@@ -62,6 +62,7 @@ interface Reprojector {
   toWgs84(epsgCode: number, eastingNorthingMetres: readonly [number, number]): readonly number[] | undefined;
 }
 interface CrsCatalog {
+  isRegister?: boolean; // a copy of the EPSG register: a code it lacks is reported
   lookup(code: number): { code: number; kind?: 'projected' | 'geographic' | 'compound' | 'vertical' | 'other';
     areaOfUse?: { west: number; south: number; east: number; north: number }; unitScale?: number } | undefined;
   resolveName?(name: string): number | undefined; // "CH1903+ / LV95" → 2056
@@ -138,6 +139,7 @@ The course column refers to chapter 2 of *How IFC Works*, "Why the model lands i
 | `LV03_LV95_MIX` | error | EPSG:2056 with LV03 numbers, or EPSG:21781 with LV95 numbers (national extents + 5 km; they never overlap) | (4) |
 | `OUTSIDE_CRS_AREA` | error | the model's map position is outside the CRS extent under every map-unit reading and every candidate position (site origin, else each far coordinate family, else the local origin). Suggests swapped axes or a ×1000 / feet rescale when one lands inside. Skipped, not guessed, when no extent is known | (1), (2) |
 | `CRS_NOT_RESOLVABLE` | warning / info | the CRS Name is not an EPSG code and no WKT identifier gives one (warning); a catalogue resolves the name (info) | — |
+| `CRS_CODE_NOT_LISTED` | warning | the CRS Name is an EPSG code the catalogue lacks, and there is no WKT; only with a catalogue marked `isRegister` | — |
 | `OPERATION_WITHOUT_CRS` | error | an operation whose target CRS has neither a name nor a WKT | (1) |
 | `MAP_UNIT_MISSING` | warning / info | a projected CRS with no MapUnit: warning when the project unit and the CRS unit differ (readers disagree), info otherwise | (2) |
 | `VERTICAL_DATUM_MISSING` | info | a projected CRS with no VerticalDatum, unless the catalogue says the CRS is compound. Suggests a height system only for single-country CRSs (Swiss grids, German zE-N zones, Dutch RD); otherwise none | Where on Earth |

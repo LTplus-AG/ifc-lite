@@ -6,6 +6,7 @@ import { sourceWatermark } from '../../utils/source-watermark.js';
 import { buildIfcxDataStore, createSyntheticDataStore, type IfcDataStore, type PointCloudExtraction } from '@ifc-lite/parser';
 import type { IfcxParseOptions, IfcxParseResult } from '@ifc-lite/ifcx';
 import { type GeometryResult, type MeshData, type PointCloudAsset } from '@ifc-lite/geometry';
+import { safeUtf8Decode } from '@ifc-lite/data';
 import { parseGLB, parseGLBToMeshData, parseGLBImageResources } from '@ifc-lite/cache';
 import type { SchemaVersion } from '../../store/types.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
@@ -148,6 +149,12 @@ export function ifcxLoadProgress(onProgress?: (progress: { phase: string; percen
   return (progress: { phase: string; percent: number }) => onProgress?.({ phase: `IFCX ${progress.phase}`, percent: 10 + (progress.percent * 0.8) });
 }
 
+/** Whether an IFCX file states anything. One that only changes values of another file has no entity to count. */
+function statesNodes(buffer: ArrayBuffer): boolean {
+  const { data } = JSON.parse(safeUtf8Decode(new Uint8Array(buffer))) as { data?: unknown[] };
+  return (data?.length ?? 0) > 0;
+}
+
 /**
  * The viewer model of a parsed IFCX result, single file or composed layers:
  * one mesh conversion, bounds and coordinate info for both. `buffer` becomes
@@ -165,7 +172,7 @@ export function ifcxViewerPayload(ifcxResult: IfcxParseResult, buffer: ArrayBuff
     meshes.length === 0 &&
     displayOnlyMeshes.length === 0 &&
     pointClouds.length === 0 &&
-    ifcxResult.entityCount > 0
+    (ifcxResult.entityCount > 0 || statesNodes(buffer))
   ) {
     throw new Error('overlay-only-ifcx');
   }

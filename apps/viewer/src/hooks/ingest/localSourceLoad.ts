@@ -44,7 +44,7 @@ import { loadGaussianCapture } from './gaussianLoad.js';
 import { contextModelFormat } from './contextJson';
 import { publishLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
-import type { FinalizeModel, LiveLoadFacts, LoadBranchContext } from './modelFinalize.js';
+import type { FinalizeModel, LiveLoadFacts, LoadBranchContext, ModelFinalizerContext } from './modelFinalize.js';
 import type { createModelLoadCompletion } from './modelLoadCompletion.js';
 import type { LoadSessionState } from './modelInitialize.js';
 import { waitForPrimaryIds } from './pendingPrimarySession.js';
@@ -86,6 +86,7 @@ export interface LocalLoadContext {
   trace: LoadTrace;
   isStale(): boolean;
   isCurrent(): boolean;
+  refusedBesideStreamed: ModelFinalizerContext['refusedBesideStreamed'];
   describeSession(): string;
   isResourceRetryLoad: boolean;
   metadataAbort: AbortController;
@@ -206,7 +207,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     identity.placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
     if (target.kind === 'primary') updateModel(modelId, { sourceFingerprint: identity.modelSourceIdentity });
     // A federated LandXML fixes its id range and frame before it streams, not at finalize.
-    if (target.kind === 'federated' && (!await waitForPrimaryIds(metadataAbort.signal) || isStale())) return;
+    if (target.kind === 'federated' && (!await waitForPrimaryIds(metadataAbort.signal) || isStale() || ctx.refusedBesideStreamed())) return;
     await landXml.loadLandXmlModel({ file, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace,
       assumedLinearUnit: options?.assumedLinearUnit, landXmlAssumptions: options?.landXmlAssumptions ?? useViewerStore.getState().landXmlGeorefAssumptionSettings,
       isCurrent: () => isCurrent(), setProgress, settleLoadUi,

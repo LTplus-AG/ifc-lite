@@ -100,6 +100,42 @@ describe('ViewerBimcollabProvider', () => {
   });
 });
 
+describe('ViewerBimcollabProvider region', () => {
+  it('keeps the UK region through a token refresh and starts over with EU for another space', async () => {
+    let current = config();
+    const calls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const path = String(input).replace('/api/bimcollab/docs/', '');
+      calls.push(path);
+      return path.startsWith('uk/') ? Response.json({ locations: [] }) : new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const provider = new ViewerBimcollabProvider(() => current, fetchFn);
+    await provider.listProjects(memoryCtx());
+    current = config({ accessToken: jwt({ aud: 'bcf', spaceGuid: SPACE, refreshed: true }) });
+    await provider.listProjects(memoryCtx());
+    assert.deepEqual(calls, [`${SPACE}/project-structure`, `uk/${SPACE}/project-structure`, `uk/${SPACE}/project-structure`]);
+
+    const other = '00000000-0000-4000-8000-000000000001';
+    current = config({ accessToken: jwt({ spaceGuid: other }) });
+    await provider.listProjects(memoryCtx());
+    assert.deepEqual(calls.slice(3), [`${other}/project-structure`, `uk/${other}/project-structure`]);
+  });
+});
+
+describe('ViewerBimcollabProvider parallel first requests', () => {
+  it('share one transport, so UK is asked once', async () => {
+    const calls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      calls.push(String(input).replace('/api/bimcollab/docs/', ''));
+      return new Response(null, { status: 403 });
+    }) as typeof fetch;
+    const provider = new ViewerBimcollabProvider(() => config(), fetchFn);
+    const results = await Promise.allSettled([1, 2, 3].map(() => provider.listProjects(memoryCtx())));
+    assert.deepEqual(results.map(result => result.status === 'rejected' && (result.reason as { status?: number }).status), [403, 403, 403]);
+    assert.deepEqual(calls.filter(call => call.startsWith('uk/')), [`uk/${SPACE}/project-structure`]);
+  });
+});
+
 describe('ViewerBimcollabProvider sign-out', () => {
   it('stays signed out for that account across restore until signed in again; another account is unaffected', async () => {
     let current = config();

@@ -226,7 +226,7 @@ describe('hydrate does not hand out aliased vertex data', () => {
   // Found via Louis's NEEDS-CHANGES on #2708, which observed that hydrate
   // shallow-cloned cached meshes "under a comment asserting (read-only)".
   // Verified against the renderer: `translateFlatMeshesForEntity` and
-  // `rotateMeshesForEntity` (`packages/renderer/src/scene.ts`) write
+  // `rotateMeshesForEntity` (`packages/renderer/src/scene-entity-transforms.ts`) write
   // `pos[i] = ...` IN PLACE, and `scene` stores the caller's mesh object, so
   // the array it mutates is the one hydrate handed it.
   //

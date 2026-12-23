@@ -100,6 +100,13 @@ export const pack24De = {
   'layersPanel.merge.toastFastForwarded': '„{ref}“ vorgespult (Fast-Forward).',
   'layersPanel.merge.toastPolicyError': 'Richtlinie: {reason}',
   'layersPanel.merge.toastLoadedRef': 'Ref „{ref}“ geladen ({count} Ebenen).',
+  'layersPanel.merge.discardEditsTitle': 'Nicht exportierte Änderungen verwerfen?',
+  'layersPanel.merge.discardEditsDescription': {
+    one: 'Die geöffneten Modelle haben {count} nicht exportierte Änderung. Beim Laden von „{ref}“ werden sie geschlossen und die Änderung wird verworfen.',
+    other: 'Die geöffneten Modelle haben {count} nicht exportierte Änderungen. Beim Laden von „{ref}“ werden sie geschlossen und die Änderungen werden verworfen.',
+  },
+  'layersPanel.merge.discardEditsConfirm': 'Laden und Änderungen verwerfen',
+  'layersPanel.merge.editedWhileLoading': 'Die geöffneten Modelle wurden bearbeitet, während „{ref}“ geladen wurde, und bleiben deshalb geöffnet. Exportiere die Änderungen oder lade die Ref erneut.',
   'layersPanel.provenance.noManifest': 'Kein Herkunftsmanifest – diese Ebene ist unsigniertes IFCX (ein Import oder eine fremde Datei).',
   'layersPanel.provenance.checksNoneAttached': 'keine angehängt',
   'layersPanel.provenance.checkPassAriaLabel': 'bestanden',

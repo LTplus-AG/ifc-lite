@@ -58,13 +58,17 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
   // CRDT edits, and a peer's edit during the load belongs to the next draft.
   useViewerStore.getState().resetCollabDraftBaseline();
   const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'session-layer'}.ifcx`;
-  const load = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => {
-    // A refusal leaves the scene without the layer, so its edits stay part of the draft.
+  let sceneReplaced = false;
+  // A reload refused or failed before it replaced the scene leaves it without the layer, so the edits stay part of the draft.
+  const putDraftBack = () => {
     const now = useViewerStore.getState();
-    if (now.collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: state.collabDraftBaseline, collabPeersSinceBaseline: state.collabPeersSinceBaseline || now.collabPeersSinceBaseline });
-    throw refusal;
-  });
-  if (load !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    if (!sceneReplaced && now.collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: state.collabDraftBaseline, collabPeersSinceBaseline: state.collabPeersSinceBaseline || now.collabPeersSinceBaseline });
+  };
+  const load = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw refusal; });
+  if (load !== 'loaded') {
+    putDraftBack();
+    throw new Error('The layer is in the native local store, but re-composition did not load it.');
+  }
   // The pending edits clear only once the layer holding them loaded: a recomposition refused at
   // loadFile's commit (#12217) leaves them in place. A session swapped in keeps its own, as above.
   if (useViewerStore.getState().collabSession === state.collabSession) useViewerStore.getState().clearAllMutations();

@@ -109,6 +109,13 @@ export const pack22Fr = {
   'layersPanel.merge.toastFastForwarded': 'Avance rapide de « {ref} » effectuée.',
   'layersPanel.merge.toastPolicyError': 'Politique : {reason}',
   'layersPanel.merge.toastLoadedRef': 'Référence « {ref} » chargée ({count} couches).',
+  'layersPanel.merge.discardEditsTitle': 'Abandonner les modifications non exportées ?',
+  'layersPanel.merge.discardEditsDescription': {
+    one: 'Les modèles ouverts comportent {count} modification non exportée. Charger « {ref} » les fermera et l’abandonnera.',
+    other: 'Les modèles ouverts comportent {count} modifications non exportées. Charger « {ref} » les fermera et les abandonnera.',
+  },
+  'layersPanel.merge.discardEditsConfirm': 'Charger et abandonner les modifications',
+  'layersPanel.merge.editedWhileLoading': 'Les modèles ouverts ont été modifiés pendant le chargement de « {ref} » ; ils restent donc ouverts. Exportez les modifications ou chargez de nouveau la référence.',
   // LayerProvenanceDetail
   'layersPanel.provenance.noManifest': 'Aucun manifeste de provenance — cette couche est de l’IFCX brut non signé (une importation ou un fichier externe).',
   'layersPanel.provenance.checksNoneAttached': 'aucun joint',

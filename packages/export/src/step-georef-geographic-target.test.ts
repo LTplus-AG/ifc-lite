@@ -4,8 +4,9 @@
 
 /**
  * Edits of a file whose IfcMapConversion targets an IfcGeographicCRS. A CRS
- * edit there would need an IfcProjectedCRS that nothing references, so the
- * export is refused; an edit that needs none is written as usual.
+ * edit there could only reach an IfcProjectedCRS the conversion does not
+ * reference (a new one, or an unrelated one in the file), so the export is
+ * refused; an edit of the position alone is written as usual.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -33,13 +34,15 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
-const REFUSAL = "Georeferencing was not exported: Cannot create IfcProjectedCRS: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
+/** An IfcProjectedCRS the conversion does not reference. */
+const WITH_UNRELATED = SOURCE.replace('#72=', "#69=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,#2);\n#72=");
+const REFUSAL = "Georeferencing was not exported: Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
 
 type GeorefMutations = NonNullable<StepExportOptions['georefMutations']>;
 const parse = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
 
-async function exported(georefMutations: GeorefMutations, prepare?: (editor: StoreEditor) => void, options: Partial<StepExportOptions> = {}): Promise<string> {
-  const store = await parse(SOURCE);
+async function exported(georefMutations: GeorefMutations, prepare?: (editor: StoreEditor) => void, options: Partial<StepExportOptions> = {}, source = SOURCE): Promise<string> {
+  const store = await parse(source);
   const view = new MutablePropertyView(null, 'model');
   prepare?.(new StoreEditor(store, view));
   return new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4X3', georefMutations, ...options }).content);
@@ -47,14 +50,14 @@ async function exported(georefMutations: GeorefMutations, prepare?: (editor: Sto
 
 describe('a map conversion onto an IfcGeographicCRS', () => {
   const position = { eastings: 2600000, northings: 1200000, orthogonalHeight: 400 };
-  for (const [name, edit, options] of [
+  for (const [file, source] of [['no other CRS', SOURCE], ['an unrelated IfcProjectedCRS', WITH_UNRELATED]]) for (const [name, edit, options] of [
     ['a new CRS and position', { projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: position }],
     ['a height reference alone', { projectedCRS: { verticalDatum: 'EPSG:5728' } }],
     ['a planned edit', { projectedCRS: { name: 'EPSG:2056' }, mapConversion: position, sourceCrs: [20] }],
     ['a delta export', { projectedCRS: { name: 'EPSG:2056' } }, { deltaOnly: true }],
   ] as Array<[string, GeorefMutations, Partial<StepExportOptions>?]>) {
-    it(`refuses the export: ${name}`, async () => {
-      const error = await exported(edit, undefined, options).then((text) => `wrote ${/#\d+=IFCPROJECTEDCRS.*/.exec(text)?.[0]}`, (e: unknown) => e);
+    it(`refuses the export with ${file} in the file: ${name}`, async () => {
+      const error = await exported(edit, undefined, options, source).then((text) => `wrote ${/#\d+=IFCPROJECTEDCRS.*/.exec(text)?.[0]}`, (e: unknown) => e);
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toBe(REFUSAL);
       expect(isGeorefRefusal(error)).toBe(true);
@@ -65,6 +68,12 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
     const text = await exported({ mapConversion: { eastings: 8.55 } });
     expect(text).toMatch(/#72=IFCMAPCONVERSION\(#20,#70,8\.55,47\.37,400\.,/);
     expect(text).not.toContain('IFCPROJECTEDCRS');
+  });
+
+  it('still writes a position edit beside an unrelated IfcProjectedCRS, and leaves that one alone', async () => {
+    const text = await exported({ mapConversion: { eastings: 8.55 } }, undefined, {}, WITH_UNRELATED);
+    expect(text).toMatch(/#72=IFCMAPCONVERSION\(#20,#70,8\.55,47\.37,400\.,/);
+    expect(text).toContain("#69=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,#2);");
   });
 
   it('writes the CRS edit once the geographic CRS is deleted: the conversion takes the new one', async () => {

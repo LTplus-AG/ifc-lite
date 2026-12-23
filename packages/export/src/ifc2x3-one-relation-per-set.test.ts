@@ -182,6 +182,32 @@ describe.each(['IFC4', 'IFC4X3'] as const)('#14635 an %s session saved as IFC2X3
     expect(warnings()).toEqual([]);
   });
 
+  it('a reference in a comment gives no element a set', async () => {
+    const commented = rel(21, [2], [11]).replace('(#2)', '(#2 /* formerly #3 */)');
+    const s = await open(model(schema, rel(20, [1], [11]), commented));
+    expect(await expectValid(save(s), { 1: [A], 2: [A], 3: [] })).toEqual([kept(20, [1, 2], 11)]);
+    // The one left on the commented relation after an edit.
+    const t = await open(model(schema, rel(20, [1], [11]), commented.replace('(#2 ', '(#2, #4 ')));
+    t.view.setProperty(2, 'A', 'N', 'x');
+    const written = await expectValid(save(t), { 1: [A], 2: ['A=x'], 3: [], 4: [A] });
+    expect(written.find(r => r.set === '#11')).toEqual(kept(20, [1, 4], 11));
+  });
+
+  it.each([['a blank', ' '], ['a line break', '\n'], ['a comment', '/* the name, */']])('%s before the name of a set does not hide it from the message', async (_case, gap) => {
+    const swaps = async (text: string) => {
+      const s = await open(text);
+      const { stats } = new StepExporter(s.store, s.view).export({ schema: 'IFC2X3', applyMutations: true });
+      return stats.warnings.filter(w => w.includes('changed places'));
+    };
+    const pset = model(schema, rel(20, [2], [13]), rel(30, [1], [11]), rel(40, [1], [13]))
+      .replace("$,'A',$,(#10)", `$,${gap}'A',$,(#10)`).replace("$,'B',$,(#12)", `$,${gap}'A',$,(#12)`);
+    expect(pset.split(`${gap}'A'`)).toHaveLength(3);
+    expect(await swaps(pset)).toEqual([expect.stringContaining('the property sets named "A" changed places on #1.')]);
+    const other = `#16=IFCELEMENTQUANTITY('${guid(16)}',$,${gap}'Q',$,$,(#14));`;
+    const qset = model(schema, other, rel(20, [2], [16]), rel(30, [1], [15]), rel(40, [1], [16])).replace("$,'Q'", `$,${gap}'Q'`);
+    expect(await swaps(qset)).toEqual([expect.stringContaining('the quantity sets named "Q" changed places on #1.')]);
+  });
+
   it('two quantity sets that got one name in the session are named in the message', async () => {
     const other = `#16=IFCELEMENTQUANTITY('${guid(16)}',$,'R',$,$,(#14));`;
     const s = await open(model(schema, other, rel(20, [2], [16]), rel(30, [1], [15]), rel(40, [1], [16])));

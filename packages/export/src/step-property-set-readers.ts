@@ -19,14 +19,14 @@
 
 import type { IfcDataStore, IfcAttributeValue, EntityExtractor } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { createSourceRefReader, decodeRange } from './source-ref-bounds.js';
 import { findLengthUnitReference, normalizeMapUnitName } from './step-map-unit.js';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
 import { HAS_PROPERTY_SETS_SLOT } from './type-owned-psets.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { firstWrittenOwnerHistoryRef } from './schema-converter-owner-history.js';
-import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetLineOrFallbackName } from './step-native-set-record.js';
+import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetName, setNameOfLine } from './step-native-set-record.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
 import type { SourceLineMutations } from './step-exporter.js';
 
@@ -159,41 +159,15 @@ export function entityLineText(ctx: PropertySetContext, entityId: number): strin
  * escape, a quote or a backslash).
  */
 export const getPropertySetName = (ctx: PropertySetContext, psetId: number): string | null =>
-  currentSetName(ctx, psetId, /IFCPROPERTYSET\s*\([^,]*,[^,]*,'/gi);
+  currentSetName(ctx, psetId, 'IFCPROPERTYSET');
 
 /** The same for a quantity set, session edits included ({@link getElementQuantityName} reads the source only). */
 export const getCurrentQuantitySetName = (ctx: PropertySetContext, qsetId: number): string | null =>
-  currentSetName(ctx, qsetId, /IFCELEMENTQUANTITY\s*\([^,]*,[^,]*,'/gi);
-
-function currentSetName(ctx: PropertySetContext, setId: number, prefix: RegExp): string | null {
-  const { line, name } = currentSetLineOrFallbackName(ctx, setId);
-  if (name !== undefined) return name;
-  return line === null ? null : decodedThirdLiteral(line, prefix);
-}
-
-/**
- * The decoded text of the literal opening where `prefix` (global, ending at the
- * opening `'`) first matches with a literal that closes, read whole so `''` and
- * a `\S\'` PAGE operand do not cut it short (#7589). Decoded as the parser decodes
- * a name, so it equals the name the overlay carries (#11462).
- */
-function decodedThirdLiteral(entityText: string, prefix: RegExp): string | null {
-  for (const match of entityText.matchAll(prefix)) {
-    const open = match.index + match[0].length - 1;
-    const end = stepStringLiteralEnd(entityText, open);
-    if (end !== -1) return decodeIfcString(entityText.slice(open + 1, end - 1).replace(/''/g, "'"));
-  }
-  return null;
-}
+  currentSetName(ctx, qsetId, 'IFCELEMENTQUANTITY');
 
 /** Get the DECODED name of an element quantity set (see {@link getPropertySetName}). */
-export function getElementQuantityName(ctx: PropertySetContext, entityId: number): string | null {
-  const entityText = entityLineText(ctx, entityId);
-  if (entityText === null) return null;
-
-  // Parse: IFCELEMENTQUANTITY('guid',$,'Name',...) - Name is 3rd argument
-  return decodedThirdLiteral(entityText, /IFCELEMENTQUANTITY\s*\([^,]*,[^,]*,'/gi);
-}
+export const getElementQuantityName = (ctx: PropertySetContext, entityId: number): string | null =>
+  setNameOfLine(entityLineText(ctx, entityId), 'IFCELEMENTQUANTITY');
 
 function propertyIdsFromLine(entityText: string | null): number[] {
   if (entityText === null) return [];

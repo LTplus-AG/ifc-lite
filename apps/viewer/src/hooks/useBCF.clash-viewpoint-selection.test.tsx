@@ -64,6 +64,7 @@ const dataStore = {
 let submittedWork: Promise<void> = Promise.resolve();
 const renderer = {
   renderWithResult: () => true,
+  pendingFrameTables: () => null,
   requestRender: () => {},
   getGPUDevice: () => ({ queue: { onSubmittedWorkDone: () => submittedWork } }),
   getCamera: () => ({

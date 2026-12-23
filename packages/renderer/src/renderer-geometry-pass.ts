@@ -20,6 +20,7 @@ import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import type { StreamFrameStats } from './draw-stream.js';
 import type { RendererDrawStream } from './draw-stream-frame.js';
 import type { FullDetailBatches } from './full-detail-batches.js';
+import type { EntityLayer, EntityLayers } from './entity-layers.js';
 import type { BatchVisibilityCache } from './batch-visibility.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import type { DeferredPassRecorder } from './gaussian/gaussian-pass-recorder.js';
@@ -31,7 +32,7 @@ import { resolveOpaqueDrawMode } from './opaque-draw-variants.js';
 import { sortOpaqueFrontToBack } from './opaque-draw-order.js';
 import { MESH_FLAG_RTE_DRAWABLE } from './mesh-rte-uniforms.js';
 import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
-import { bindSectionExclusions } from './section-exclusions.js';
+import { bindSectionExclusions, sectionExclusions } from './section-exclusions.js';
 import { indexedBatchesHolding } from './batch-highlight.js';
 import { drawSelectionHighlights } from './selection-highlight-draw.js';
 import { computeNativeTransparentSplitDepth } from './external-tile-layer.js';
@@ -119,6 +120,7 @@ export interface GeometryPassFrame {
     counters: FrameDrawCounters;
     drawStream: RendererDrawStream;
     fullDetail: FullDetailBatches;
+    entityLayers: EntityLayers;
     batchVisibility: BatchVisibilityCache;
     /** The shared 336-byte uniform scratch and its flag and override views. */
     tpl: Float32Array;
@@ -167,6 +169,7 @@ export interface GeometryPassResult {
 export function encodeGeometryPasses(f: GeometryPassFrame): GeometryPassResult {
     const { scene } = f;
     const allBatchedMeshes = scene.getBatchedMeshes();
+    f.entityLayers.begin(f.device, f.partialBatchEpoch, allBatchedMeshes); // an empty scene too: it lets go of the last model's
     // Always batch when batches exist: visibility filters at the BATCH level keep
     // draw calls at ~50-200 instead of 60K+. #961: also enter for textured meshes
     // without colour batches; the textured sub-pass lives in the batched path.
@@ -214,6 +217,7 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds,
         alphaForBatch: f.alphaForBatch, colorOverrides: f.colorOverrides, xray, scene, gpuVisibility: f.gpuVisibility,
         device, pipeline, partialEpochChanged: f.partialEpochChanged,
+        entityLayers: f.entityLayers, commitLayers: () => f.entityLayers.commit(sectionExclusions(device), f.requestRender),
     });
     counters.batchesFrustumCulled += frustumCulled;
     counters.batchesContributionCulled += contributionCulled;
@@ -235,11 +239,11 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         tpl, tplFlags, overrideU32, relativeToEyeFrame,
         filtered, drawnPart, alphaForBatch: f.alphaForBatch, colorOverrides: f.colorOverrides, colorOverrideGen: f.colorOverrideGen, xray,
         emphasizeOverrides: options.emphasizeOverrides === true,
-        lodBatches, fullDetail, choosePart,
+        lodBatches, fullDetail, choosePart, entityTables: sectionExclusions(device),
     };
     // The frame counters are a superset of BatchDrawCounters; draws add to them directly.
-    const renderBatch = (batch: BatchedMesh, transparent: boolean) => {
-        encodeBatchedMeshDraw(batch, transparent, batchDrawCtx, counters);
+    const renderBatch = (batch: BatchedMesh, transparent: boolean, layer?: EntityLayer) => {
+        encodeBatchedMeshDraw(batch, transparent, batchDrawCtx, counters, layer);
     };
 
     // Quantized batches (issue #1682 phase 6) draw through the quantized
@@ -247,7 +251,7 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
     // the f32 fallback is type-safety (`flatMode`: see the draw stream above).
     const filteredMode = { ...flatMode, discardFree: false }; // the visibility test discards
     const batchPipeCtx = { flatMode, filteredMode, filtered, deferPost: f.deferPost, xray, drawnPart, requestRender: f.requestRender };
-    const pipeFor = (batch: BatchedMesh, kind: 'opaque' | 'transparent'): GPURenderPipeline => resolveBatchPipeline(pipeline, batch, kind, batchPipeCtx);
+    const pipeFor = (batch: BatchedMesh, kind: 'opaque' | 'transparent', layer?: EntityLayer): GPURenderPipeline => resolveBatchPipeline(pipeline, batch, kind, batchPipeCtx, layer);
 
     // Render opaque batches with the opaque (double-sided) pipeline,
     // nearest first so early depth rejects the overdraw (opaque-draw-order.ts).
@@ -301,8 +305,8 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
         alphaForBatch: f.alphaForBatch, colorOverrides: f.colorOverrides, relativeToEyeFrame,
     });
 
-    // The X-Ray and promotion sub-batches: cached subsets of a batch's
-    // pieces, each drawn with one call.
+    // The X-Ray and promotion subsets of a batch: cached sub-batches of its
+    // pieces, or layers of a batch without pieces, each drawn with one call.
     const transparentInstanced = instancePool ? f.frameTemplates : visibleInstanced;
     drawPartialSubBatches({
         partiallyVisibleBatches, scene, device, pipeline, partialBatchEpoch: f.partialBatchEpoch,

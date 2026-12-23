@@ -32,7 +32,7 @@ import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONL
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
 import { toast } from '@/components/ui/toast';
 import type { ExportProgress, SectionExportOptions } from '@ifc-lite/export';
-import { activeChangesJsonMutations, exportChangesJson } from './export-changes-json.js';
+import { activeChangesJsonMutations, changedEntityIds, exportChangesJson } from './export-changes-json.js';
 import { buildMergeInputs, emptyMergeRefusal, mergedModels, mergeSkipNotice } from './export-merge-inputs';
 import type { resolveExportModel } from './export-model-selection';
 import type { ExportOutputInfo } from './export-output-format.js';
@@ -270,7 +270,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
     // Native-metadata models don't carry these, so bail with a descriptive
     // error rather than passing nulls through.
     if (!selectedModel.ifcDataStore) {
-      throw new Error('Selected model has no parsed IFC data store available for export');
+      throw new Error(t('notices.export.noIfcData'));
     }
 
     // ── IFC5 → always IFCX ──────────────────────────────────────────
@@ -289,15 +289,14 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       let effectiveVisibleOnly = visibleOnly;
       let effectiveApplyMutations = applyMutations;
 
-      if (changesOnly && mutationView) {
-        // Compute the set of entity IDs that have mutations
-        const mutations = mutationView.getMutations();
-        const mutatedEntityIds = new Set<number>();
-        for (const m of mutations) {
-          mutatedEntityIds.add(m.entityId);
+      if (changesOnly) {
+        // isolatedEntityIds is the allowlist: only the elements with an edit still in effect. Without any there is nothing to write.
+        localIsolated = changedEntityIds(selectedModelId, mutationView, useViewerStore);
+        if (localIsolated.size === 0) {
+          const message = t('exportChangesReviewDialog.noPendingChanges');
+          toast.error(message);
+          return { success: false, message };
         }
-        // Use isolatedEntityIds as an allowlist to export only mutated entities
-        localIsolated = mutatedEntityIds;
         effectiveVisibleOnly = true;
         effectiveApplyMutations = true;
       } else if (visibleOnly) {
@@ -328,7 +327,9 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       downloadFile(result.content, modelExportFilename(selectedModel.name, 'ifcx', suffix), 'application/json');
 
       const losses = unrepresentedPsetsNote(result.stats.skippedCount) + lostPropertyCollisionsNote(result.stats.propertyCollisions);
-      const ifcxMsg = `Exported IFCX: ${result.stats.nodeCount} nodes, ${result.stats.meshCount} meshes, ${result.stats.propertyCount} properties${losses}`;
+      const ifcxMsg = t('notices.export.ifcx', {
+        nodes: result.stats.nodeCount, meshes: result.stats.meshCount, properties: result.stats.propertyCount,
+      }) + losses;
       if (losses) toast.info(ifcxMsg); // #5201, #5376: not a plain success
       else toast.success(ifcxMsg);
       exportedFormat = 'ifcx';
@@ -338,7 +339,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
     } else {
       const exportDataStore = await ensureModelExportReady(selectedModelId);
       if (!exportDataStore) {
-        throw new Error('Model data is unavailable for export');
+        throw new Error(t('anonymizedExport.dialog.modelDataUnavailableError'));
       }
 
       const state = useViewerStore.getState();

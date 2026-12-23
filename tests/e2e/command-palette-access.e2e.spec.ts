@@ -116,6 +116,9 @@ async function run(page: Page, id: string, query: string) {
   await expect(row).toHaveAttribute('aria-selected', 'true');
   await search.press('Enter');
   await expect(palette(page)).toBeHidden();
+  // Most commands run in the next animation frame, which a busy machine can delay by seconds.
+  // This frame is requested after the command's, so the command has run once it arrives.
+  await page.evaluate(() => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); }));
 }
 async function wall(page: Page) {
   return page.evaluate(() => {

@@ -8837,6 +8837,7 @@
     "iterateEffectiveEntityIds: function",
     "matchRowAgainstContext: function",
     "memberHiddenByRemoval: function",
+    "overlayRestoreCount: function",
     "parameterValuesRefusal: function",
     "parseCsv: function",
     "parseValue: function",

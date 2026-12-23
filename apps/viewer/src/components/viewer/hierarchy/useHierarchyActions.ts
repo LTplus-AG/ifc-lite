@@ -7,6 +7,7 @@
  * source-model sync handlers extracted from `HierarchyPanel.tsx`.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useRef, useState, type MouseEvent } from 'react';
 import { Rule, activeGroupRules, type FilterRule } from '@ifc-lite/rules';
 import { toast } from '@/components/ui/toast';
@@ -123,9 +124,9 @@ export function useHierarchyActions({
         removeModel,
       });
       const providerTitle = sourceHost.get(tag.provider)?.manifest.title ?? tag.provider;
-      toast.success(`Synced ${latestFile.name} from ${providerTitle}`);
+      toast.success(translate('notices.sources.synced', { file: latestFile.name, provider: providerTitle }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to sync source model');
+      toast.error(err instanceof Error ? err.message : translate('notices.sources.syncFailed'));
     } finally {
       setSyncingSourceModelIds((previous) => {
         const next = new Set(previous);

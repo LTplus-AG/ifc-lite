@@ -11,12 +11,12 @@
  * to toasts.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback } from 'react';
 import { formatBundleForPrompt } from '@ifc-lite/extensions';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
-import * as toastText from '@/components/extensions/toast-helpers';
 
 export function useForkExtension(): (id: string) => void {
   const host = useExtensionHost();
@@ -28,7 +28,7 @@ export function useForkExtension(): (id: string) => void {
       try {
         const bundle = host.loader.getBundle(id);
         if (!bundle) {
-          toast.error(`Bundle for ${id} not loaded.`);
+          toast.error(translate('notices.extensions.bundleNotLoaded', { id }));
           return;
         }
         const formatted = formatBundleForPrompt(bundle);
@@ -42,9 +42,9 @@ export function useForkExtension(): (id: string) => void {
         queueChatPrompt(prompt);
         setChatPanelVisible(true);
         useViewerStore.getState().openPanelInHome('script', 'programmatic');
-        toast.success(`Routed ${bundle.manifest.id} to chat for editing`);
+        toast.success(translate('notices.extensions.sentToChat', { id: bundle.manifest.id }));
       } catch (err) {
-        toast.error(toastText.failed('Fork', err));
+        toast.error(translate('notices.extensions.forkFailed', { reason: err instanceof Error ? err.message : String(err) }));
       }
     },
     [host, queueChatPrompt, setChatPanelVisible],

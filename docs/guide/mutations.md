@@ -1512,6 +1512,10 @@ history after validation. Invalid or host-only undo records drop the entire
 history and return `historyDroppedReason`, while retaining the valid edits.
 The journal's model IDs are preserved; bind host stacks to the same logical
 model. Rebuild meshes and host Revert state separately after restoring.
+Restored edits keep their mutation IDs. A host that notes something per ID, for
+example that an edit was undone, must drop those notes when
+`overlayRestoreCount(view)` changes. It counts the restores of a view, including
+those made inside `runAtomic`.
 
 When historical model aliases have their own overlays, use
 `prepareMutationViewMerge(preferred, historicalViews)` to stage their

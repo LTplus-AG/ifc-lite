@@ -21,6 +21,7 @@
  * store in that rare both-edits case.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
@@ -215,9 +216,7 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
 
 /** Total pending changes across all changed models — the badge number. */
 export function totalChangeCount(result: ChangedModelsResult): number {
-  let n = 0;
-  for (const m of result.models) n += m.changeCount;
-  return n;
+  return result.models.reduce((sum, model) => sum + model.changeCount, 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -350,7 +349,7 @@ export async function buildChangedArtifacts(
         const model = state.models.get(entry.id);
         const dataStore = model?.ifcDataStore ?? (entry.id === LEGACY_MODEL_ID ? state.ifcDataStore : null);
         if (!dataStore) {
-          skipped.push({ name: entry.name, reason: 'No IFC data available for export' });
+          skipped.push({ name: entry.name, reason: translate('notices.export.noIfcData') });
           continue;
         }
         const geometryResult = model?.geometryResult ?? (entry.id === LEGACY_MODEL_ID ? state.geometryResult : null);
@@ -364,7 +363,7 @@ export async function buildChangedArtifacts(
         const dataStore = await deps.resolveStepDataStore(entry.id);
         // No store means no bytes at all; a tabular store's bytes are not STEP. Neither can take a splice.
         if (!dataStore || dataStore.sourceKind === 'tabular') {
-          const reason = dataStore ? 'Model has no IFC STEP source to export changes into' : 'Model data is unavailable for export';
+          const reason = translate(dataStore ? 'notices.export.noStepSource' : 'anonymizedExport.dialog.modelDataUnavailableError');
           skipped.push({ name: entry.name, reason });
           continue;
         }
@@ -392,7 +391,7 @@ export async function buildChangedArtifacts(
         skippedCount: artifact.skippedCount ?? 0, warnings: artifact.warnings ?? [],
       });
     } catch (err) {
-      skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : 'Export failed' });
+      skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError') });
     }
   }
 

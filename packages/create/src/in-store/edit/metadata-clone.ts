@@ -158,6 +158,7 @@ export function cloneElementMetadata(
       if (joining.length > 0) editor.setPositionalAttribute(relId, index, appendTargetsToList(attrs[index], joining));
       // Joining the relation would hand these targets the sets they must not get.
       for (const { targets, setIds } of partial.values()) {
+        // Several sets stay a plain list in the session; STEP export spells the type (#14588).
         const owner = asRef(attrs[1]), sets = setIds.map(refToken);
         editor.addEntity('IfcRelDefinesByProperties', [
           generateIfcGuid(guidRandom), owner === null ? null : refToken(owner),

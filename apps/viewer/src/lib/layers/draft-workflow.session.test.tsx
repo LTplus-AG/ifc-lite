@@ -30,6 +30,7 @@ import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { installProductLayers, productRecovery } from '../product/install.js';
 import { pendingCompositionMutations } from './pending.js';
 import { publishLocalLayerDraft } from './draft-workflow.js';
+import { DEFAULT_LOCAL_REF, getBrowserLayerStore } from './browser-store.js';
 
 function ifcxFile(name: string): File {
   const json = { header: { id: 'h', ifcxVersion: 'ifcx-alpha', dataVersion: '1', author: 't', timestamp: '' }, imports: [], schemas: {}, data: [] };
@@ -86,11 +87,43 @@ it('a session draft refused at loadFile\'s commit keeps its pending edits', asyn
   let started = false;
   onPreflightRead(t, () => { started = true; const run = startWorkflowRun(); cleanups.push(() => run.release()); });
 
-  await act(async () => assert.rejects(publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /workflow is running/));
+  await act(async () => assert.rejects(publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /published onto .* but not loaded, because .* a workflow was started/));
   assert.ok(started, 'the workflow started during the recomposition\'s preflight read');
   const after = useViewerStore.getState();
   assert.equal(after.undoStacks.get(modelId)?.length, 1, 'the pending edit survives the refusal');
   assert.ok(after.dirtyModels.has(modelId));
+});
+
+it('#14706 a peer\'s edit made while a refused layer loads is pending, but not in that layer', async (t: TestContext) => {
+  await act(async () => hookApi!.loadFederatedIfcx([ifcxFile('base.ifcx')]));
+  session = await createCollabSession({ roomId: 'draft-room-peer', user: { id: 'u1', name: 'alice' }, provider: 'memory' });
+  createEntity(session.doc, 'wall-guid-1', { ifcClass: 'IfcWall' });
+  const baseline = session.captureDocState();
+  setAttribute(session.doc, 'wall-guid-1', 'bsi::ifc::v5a::Pset_FireSafety::FireRating', 'REI90');
+  useViewerStore.setState({ collabSession: session, collabDraftBaseline: baseline, collabPeers: [], collabPeersSinceBaseline: false } as never);
+  let endRun = () => {};
+  onPreflightRead(t, () => {
+    setAttribute(session!.doc, 'wall-guid-1', 'bsi::ifc::v5a::Pset_FireSafety::Compartment', 'peer');
+    const run = startWorkflowRun();
+    endRun = () => run.release();
+    cleanups.push(endRun);
+  });
+  const publish = (addIfcxOverlays: NonNullable<typeof hookApi>['addIfcxOverlays']) => publishLocalLayerDraft('session', 'fire pass', 'alice', { addIfcxOverlays });
+  const newestLayer = async () => {
+    const store = await getBrowserLayerStore();
+    return JSON.stringify(store.loadLayer(store.getRef(DEFAULT_LOCAL_REF)!.layers.at(-1)!)!.data);
+  };
+
+  await act(async () => assert.rejects(publish(hookApi!.addIfcxOverlays), /The published edits stay pending and are already in that layer/));
+  const refused = await newestLayer();
+  assert.match(refused, /REI90/);
+  assert.doesNotMatch(refused, /peer/);
+
+  endRun();
+  await act(async () => publish(async () => 'loaded'));
+  const next = await newestLayer();
+  assert.match(next, /REI90/, 'the published edit is in a second layer');
+  assert.match(next, /peer/, 'the peer\'s edit was still pending');
 });
 
 it('a session draft that loads moves the baseline to before the load and clears its edits', async () => {

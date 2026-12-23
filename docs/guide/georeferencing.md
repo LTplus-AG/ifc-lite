@@ -19,13 +19,22 @@ Open the model’s **Information** panel and choose **Location & context**. For 
 
 1. Search for a city or a projected EPSG code. **Paris** previews the Eiffel Tower in Lambert-93. **Manhattan** previews Times Square in UTM zone 18N. Each shortcut shows its projected coordinate system.
 2. On the 3D globe, click a region to zoom in, then click the site to preview the **model centre**. Confirm with **Place and refine in 3D**. Close the globe to use a map or surveyed coordinates instead.
-3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. City pins offer an Open-Meteo terrain estimate for local Z = 0. Disable it to start at zero, which is also the fallback when terrain data is unavailable. The estimate is not a surveyed vertical datum conversion. Check the height and vertical datum before using the placement for analysis.
+3. On the map, place the **project origin** at the suggested pin, search for an address, or click a point on the map. For surveyed coordinates, expand **Enter exact origin coordinates** and enter easting, northing and height in the displayed map unit. City pins offer the ground height for local Z = 0. Disable it to start at zero, which is also the start when there is no terrain data; the panel then says why. Check the height and vertical datum before using the placement for analysis.
 4. Confirm the position to enter Model mode. Cancelling the preview leaves the file untouched. A single Undo removes the new placement.
 5. Choose **Adjust placement in 3D** to move and rotate the model in World View. Refine the values in the Georeference tab and apply the adjustment.
 
 For an already positioned model, open **Site** from the View tab and choose **Layers**. If the model names no height reference, you can declare one, but only if it matches the model's existing heights: this does not convert elevations. **Regional coverage** lists the regions with detailed layers and the height reference they need. Check the available layers and radius before loading. Loading sends the area to the listed providers. Service configuration, coverage and height compatibility all affect availability. Expand the notes on a partial layer to see which source data was unavailable.
 
 If a source building overlaps the project, select it and choose **Hide context building** in Properties. **Restore hidden context buildings** in the Buildings layer brings back only those you hid this way.
+
+### Where the ground height comes from
+
+Every ground height the viewer suggests is read from the open terrain tiles of [Mapterhorn](https://mapterhorn.com/attribution), the source of the worldwide terrain in the Site panel. It does not depend on what the 3D view shows. The panel names the source and its height system next to the value:
+
+- **Detailed national or regional model**: a bare-earth model in most countries that publish one. The height is in that model's own height system, for example LN02 in Switzerland or NAP in the Netherlands.
+- **About 30 m detail**: the worldwide model, with heights in EGM2008. It includes roofs and trees, so the value can be too high in a city or a forest. A few national models are equally coarse and keep their own height system.
+
+IFClite does not convert the height to the model's vertical datum; national systems can differ from EGM2008 by a metre or more. If you marked the model's heights as ellipsoidal, the EGM96 geoid height is added when you apply the value. The suggestion is not survey data.
 
 ## Show
 

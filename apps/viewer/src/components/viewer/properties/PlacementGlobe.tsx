@@ -14,6 +14,7 @@ import type { LatLon } from '@/lib/geo/reproject';
 import type { GeocodeResult } from './location-map-geocode';
 import { insideArea, projectSite, type GlobeProject, type GlobeSite } from './globe-site';
 import type { GroundPick, PlacementScene } from './placement-globe-scene';
+import { GroundHeightNote } from './ground-height-note';
 
 type Props = GlobeProject & { onApply: (site: GlobeSite) => void };
 type Status = 'loading' | 'ready' | 'locating' | 'outside' | 'failed' | 'pinOnly' | 'preview';
@@ -51,7 +52,7 @@ function GlobeContents(props: Props) {
       // save the previous location while an oblique pick is resolving.
       const contact = await refine?.();
       if (request !== version.current) return;
-      const next = await projectSite(contact?.point ?? point, project, contact?.terrain);
+      const next = await projectSite(contact ?? point, project);
       if (request !== version.current) return;
       if (!next) {
         globe.clear();
@@ -110,7 +111,7 @@ function GlobeContents(props: Props) {
           {city && <Button size="sm" variant="outline" onClick={() => pick(city, true)}>{city.name}</Button>}
           <Button size="sm" variant="outline" disabled={!site} onClick={() => {
             const globe = scene.current;
-            if (globe && site) globe.fly(site.point, globe.range, site.terrain ?? 0);
+            if (globe && site) globe.fly(site.point, globe.range, site.ground.ok ? site.ground.height : 0);
           }}><MapPin />{t('properties.globe.site')}</Button>
         </div>
       </div>
@@ -151,9 +152,10 @@ function GlobeContents(props: Props) {
               lat: site.point.lat.toFixed(6), lon: site.point.lon.toFixed(6),
               east: site.draft.eastings.toFixed(3), north: site.draft.northings.toFixed(3),
               height: site.draft.orthogonalHeight.toFixed(3), unit: project.crs.mapUnit ?? '',
-            })} · {site.terrain === null
-              ? t('properties.globe.noTerrain') : t('properties.globe.ground', { value: site.terrain })}
+            })} · {site.ground.ok
+              ? t('properties.globe.ground', { value: site.ground.height.toFixed(1) }) : t('properties.globe.noTerrain')}
           </p>}
+          {site && <GroundHeightNote ground={site.ground} />}
         </div>
         <Button disabled={!site || status === 'locating'} onClick={() => site && props.onApply(site)}>{t('properties.globe.apply')}</Button>
       </div>

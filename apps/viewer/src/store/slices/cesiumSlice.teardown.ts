@@ -33,6 +33,7 @@ export const cesiumTeardown = defineSliceTeardown(
     'groundXrayEnabled',
     'groundOpacity',
     'cesiumTerrainHeight',
+    'cesiumTerrainSource',
     'cesiumTerrainSaveHeight',
     'cesiumSourceModelId',
     'cesiumHeightsAreEllipsoidal',
@@ -49,6 +50,7 @@ export const cesiumTeardown = defineSliceTeardown(
       groundXrayEnabled: false,
       groundOpacity: DEFAULT_GROUND_OPACITY,
       cesiumTerrainHeight: null,
+      cesiumTerrainSource: null,
       // The snap target is model-specific terrain state; drop it with the
       // sampled height so a new file can't reuse the old target (#1456).
       cesiumTerrainSaveHeight: null,

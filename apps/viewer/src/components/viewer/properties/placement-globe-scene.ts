@@ -4,7 +4,8 @@
 
 import { egm96Undulation } from '@ifc-lite/geo';
 import { geocodeSearch } from './location-map-geocode';
-import { queryTerrainElevation, type LatLon } from '@/lib/geo/reproject';
+import type { LatLon } from '@/lib/geo/reproject';
+import { queryGroundHeight } from '@/lib/geo/ground-height';
 import { createCesiumBridge } from '@/lib/geo/cesium-bridge';
 import { useViewerStore } from '@/store';
 import { loadCesium } from '../cesium/cesium-module';
@@ -17,7 +18,7 @@ import type { CesiumModelPrimitive } from '../cesium/cesium-model-renderable';
 import { PLACEMENT_CITIES } from './PlacementCities';
 import { insideArea, type GlobeProject, type GlobeSite } from './globe-site';
 
-export type GroundPick = () => Promise<{ point: LatLon; terrain: number | null }>;
+export type GroundPick = () => Promise<LatLon>;
 
 export async function openPlacementGlobe(host: HTMLElement, project: GlobeProject, select: (point: LatLon, refine?: GroundPick) => void,
   retired: () => boolean, warn: () => void) {
@@ -92,13 +93,13 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
         // with the local ground plane at ellipsoidal height, not the zero
         // ellipsoid (an oblique pick in Paris otherwise misses by ~100 m).
         select(point, async () => {
-          const terrain = await queryTerrainElevation(point);
-          const ground = position(point, (terrain ?? 0) + egm96Undulation(point.lat, point.lon));
+          const near = await queryGroundHeight(point);
+          const ground = position(point, (near.ok ? near.height : 0) + egm96Undulation(point.lat, point.lon));
           const up = C.Ellipsoid.WGS84.geodeticSurfaceNormal(ground);
           const contact = up && C.IntersectionTests.rayPlane(ray, C.Plane.fromPointNormal(ground, up));
           if (!contact) throw new Error('No ground intersection at this viewing angle');
           const pin = C.Cartographic.fromCartesian(contact);
-          return { point: { lat: C.Math.toDegrees(pin.latitude), lon: C.Math.toDegrees(pin.longitude) }, terrain };
+          return { lat: C.Math.toDegrees(pin.latitude), lon: C.Math.toDegrees(pin.longitude) };
         });
       }
     }, C.ScreenSpaceEventType.LEFT_CLICK);
@@ -149,7 +150,7 @@ export async function openPlacementGlobe(host: HTMLElement, project: GlobeProjec
       const bridge = await createCesiumBridge(site.draft, project.crs, coordinateInfo, project.lengthUnitScale);
       if (!bridge || cancelled()) return false;
       const { height } = bridge.modelOrigin;
-      const ground = (site.terrain ?? 0) + egm96Undulation(site.point.lat, site.point.lon);
+      const ground = (site.ground.ok ? site.ground.height : 0) + egm96Undulation(site.point.lat, site.point.lon);
       marker.position = new C.ConstantPositionProperty(position(site.point, ground));
       pins.set(marker.id, site.point);
       marker.show = true;

@@ -5,7 +5,8 @@
 import { isLonLatInAreaOfUse, type EpsgAreaOfUse } from '@ifc-lite/data';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
-import { computeModelCenterInIfcMeters, queryTerrainElevation, reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
+import { computeModelCenterInIfcMeters, reprojectFromLatLon, type LatLon } from '@/lib/geo/reproject';
+import { queryGroundHeight } from '@/lib/geo/ground-height';
 import { computeOrthogonalHeightForBaseAltitude, viewerDeltaToProjectedDelta } from '@/lib/geo/cesium-placement';
 import type { PlacementCity } from './PlacementCities';
 
@@ -27,21 +28,19 @@ export function insideArea({ lat, lon }: LatLon, area?: EpsgAreaOfUse) {
 
 // The globe pin targets the footprint centre. A project's local (0,0) can be
 // several kilometres away. Invert the same centre translation the globe reads.
-export async function projectSite(point: LatLon, project: GlobeProject, heightAtPin?: number | null) {
+export async function projectSite(point: LatLon, project: GlobeProject) {
   const { crs, conversion, coordinateInfo, lengthUnitScale } = project;
   if (!insideArea(point, project.area)) return null;
-  const [pin, terrain] = await Promise.all([
-    reprojectFromLatLon(point, crs, lengthUnitScale), heightAtPin === undefined ? queryTerrainElevation(point) : heightAtPin,
-  ]);
+  const [pin, ground] = await Promise.all([reprojectFromLatLon(point, crs, lengthUnitScale), queryGroundHeight(point)]);
   if (!pin) return null;
   const center = computeModelCenterInIfcMeters(coordinateInfo);
   const offset = viewerDeltaToProjectedDelta(center.ifcX, -center.ifcY, conversion, crs, lengthUnitScale);
   const draft = { ...conversion, eastings: pin.easting - offset.eastings, northings: pin.northing - offset.northings };
   draft.orthogonalHeight = computeOrthogonalHeightForBaseAltitude({
-    coordinateInfo, storeyElevations: project.storeyElevations, projectedCRS: crs, mapConversion: draft, lengthUnitScale, targetBaseAltitude: terrain ?? 0,
+    coordinateInfo, storeyElevations: project.storeyElevations, projectedCRS: crs, mapConversion: draft, lengthUnitScale, targetBaseAltitude: ground.ok ? ground.height : 0,
   });
   if (![draft.eastings, draft.northings, draft.orthogonalHeight].every(Number.isFinite)) return null;
-  return { point, draft, terrain };
+  return { point, draft, ground };
 }
 
 export type GlobeSite = NonNullable<Awaited<ReturnType<typeof projectSite>>>;

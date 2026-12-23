@@ -8,9 +8,8 @@
  *
  * `CesiumOverlay.custom-3dtiles.test.tsx` passed all four tests and then held
  * viewer shard 12 open until its 120 s file timeout (merge-queue PR #8500,
- * 2026-11-01). The stubbed globe has no height, so terrain elevation fell back
- * to `queryTerrainElevation`, which fetched api.open-meteo.com for real, eight
- * times per run. Its 5 s abort bounds the promise, not the socket: on a runner
+ * 2026-11-01). The ground height lookup fetched an elevation service for real,
+ * eight times per run. Its 5 s abort bounds the promise, not the socket: on a runner
  * whose route drops the connection, the connect stays pending and keeps the
  * event loop alive, and the file is killed although every test passed.
  *

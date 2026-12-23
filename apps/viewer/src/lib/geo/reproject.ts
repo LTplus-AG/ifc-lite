@@ -11,7 +11,6 @@
  * entry points under the viewer's long-standing import path.
  */
 
-import { isFeatureEnabled } from '../features/index.js';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { coordinatesToLatLon, isGeographicProj4, resolveProjection, type LatLon } from '@ifc-lite/geo/proj4';
@@ -198,27 +197,4 @@ export async function computeFootprintGeoJSON(
   // Close the ring (GeoJSON requirement)
   ring.push(ring[0]);
   return ring;
-}
-
-/**
- * Query terrain elevation at a given lat/lon using the Open-Meteo elevation API.
- * Returns height in metres above sea level, or null on failure.
- */
-export async function queryTerrainElevation(latLon: LatLon): Promise<number | null> {
-  if (!isFeatureEnabled('privacy.third-party')) return null;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5000);
-  try {
-    const url = `https://api.open-meteo.com/v1/elevation?latitude=${latLon.lat}&longitude=${latLon.lon}`;
-    const resp = await fetch(url, { signal: controller.signal });
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const elev = data?.elevation?.[0];
-    return typeof elev === 'number' && Number.isFinite(elev) ? elev : null;
-  } catch (err) {
-    console.warn(`[reproject] queryTerrainElevation failed for ${latLon.lat},${latLon.lon}:`, err);
-    return null;
-  } finally {
-    clearTimeout(timeoutId);
-  }
 }

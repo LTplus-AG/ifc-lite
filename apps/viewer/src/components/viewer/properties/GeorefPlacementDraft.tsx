@@ -10,7 +10,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import { mergeMapConversion, mergeProjectedCRS } from '@/lib/geo/effective-georef';
-import { queryTerrainElevation, reprojectFromLatLon } from '@/lib/geo/reproject';
+import { reprojectFromLatLon } from '@/lib/geo/reproject';
+import { queryGroundHeight, type GroundHeight } from '@/lib/geo/ground-height';
 import { computeOrthogonalHeightForBaseAltitude } from '@/lib/geo/cesium-placement';
 import { useViewerStore } from '@/store';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
@@ -19,6 +20,7 @@ import { toDialogResult, type EpsgResult } from './epsg-lookup-results';
 import { beginGeorefEdit, epsgFields } from './georef-authoring';
 import { startVisualPlacement } from './VisualPlacement';
 import { PlacementGlobe } from './PlacementGlobe';
+import { GroundHeightNote } from './ground-height-note';
 import { LocationMap, type PickedPosition } from './location-map-gate';
 
 type Choice = EpsgResult | PlacementCity;
@@ -58,12 +60,13 @@ async function preparePlacement(choice: Choice, unit: number) {
 export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyElevations, lengthUnitScale = 1, onCancel, onPlaced }: Props) {
   const { t } = useTranslation();
   const [picked, setPicked] = useState(false);
-  const [estimate, setEstimate] = useState<number | null>();
+  const [ground, setGround] = useState<GroundHeight>();
   const [useEstimate, setUseEstimate] = useState(true);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
   const prepare = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     let live = true;
+    const terrainRead = new AbortController();
     let frame: number | undefined;
     void preparePlacement(choice, lengthUnitScale).then(value => {
       if (!live) return;
@@ -71,9 +74,7 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
       if (!value) return;
       frame = requestAnimationFrame(() => element.scrollIntoView?.({ block: 'end' }));
       if (value.city) {
-        void queryTerrainElevation(value.city).then(metres => {
-          if (live) setEstimate(metres === null ? null : metres / (value.crs.mapUnitScale ?? 1));
-        });
+        void queryGroundHeight(value.city, terrainRead.signal).then(height => { if (live) setGround(height); });
       }
     }, error => {
       console.warn('[georeference] Could not prepare placement', error);
@@ -81,13 +82,14 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
     });
     return () => {
       live = false;
+      terrainRead.abort();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [choice, lengthUnitScale]);
 
   // City pins place local Z=0 at ground level. Basements may extend below it.
   // A surveyed origin always overrides the terrain estimate.
-  const cityHeight = useEstimate && estimate != null ? estimate : 0;
+  const cityHeight = useEstimate && ground?.ok ? Math.round(ground.height / (preview?.crs.mapUnitScale ?? 1) * 100) / 100 : 0;
   function apply({ easting, northing, terrainHeight }: PickedPosition, height?: number, refine = false) {
     if (!preview || !Number.isFinite(easting) || !Number.isFinite(northing)) return;
     const { crs, conversion, fields } = preview;
@@ -121,20 +123,20 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
           <p className="px-3 font-mono text-muted-foreground">{preview.crs.name} · {preview.crs.mapUnit} {preview.crs.verticalDatum}</p>
           <PlacementGlobe modelId={modelId} coordinateInfo={coordinateInfo} storeyElevations={storeyElevations} lengthUnitScale={lengthUnitScale}
             crs={preview.crs} conversion={preview.conversion} city={preview.city} area={preview.area}
-            onApply={({ draft, terrain }) => apply({
-              easting: draft.eastings, northing: draft.northings, terrainHeight: terrain,
+            onApply={({ draft }) => apply({
+              easting: draft.eastings, northing: draft.northings, terrainHeight: null,
             }, draft.orthogonalHeight, true)} />
           {preview.city && !picked && (
             <div className="space-y-1 px-3">
               <p>{t('properties.locationMap.elevation')} · {cityHeight} {preview.crs.mapUnit}</p>
-              {estimate != null ? (
+              {ground?.ok ? (
                 <Checkbox checked={useEstimate} onCheckedChange={setUseEstimate}
                   label={<span className="text-xs text-muted-foreground">{t('properties.georef.estimateOrigin')}</span>}
                 />
               ) : (
-                <output className="text-muted-foreground">{t(estimate === undefined
-                  ? 'properties.georef.loadingHeight' : 'properties.georef.noHeight')}</output>
+                <output className="text-muted-foreground">{t(ground ? 'properties.georef.noHeight' : 'properties.georef.loadingHeight')}</output>
               )}
+              {ground && <GroundHeightNote ground={ground} />}
             </div>
           )}
           <LocationMap editable startPicking={!preview.city} initialArea={preview.city ? undefined : preview.area} projectedCRS={preview.crs} mapConversion={preview.conversion}

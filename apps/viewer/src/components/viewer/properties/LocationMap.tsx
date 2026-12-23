@@ -61,6 +61,8 @@ export interface LocationMapProps {
   modelName?: string; // the displayed model's; the KMZ download and its document are named after it (#5833, #12221)
   /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1 (metres). */
   lengthUnitScale?: number;
+  /** The model's heights are ellipsoidal, so an applied ground height gets the geoid height added (#1355). */
+  heightsAreEllipsoidal?: boolean;
   /** Whether georeference origin editing is enabled */
   editable?: boolean;
   /** Prompt for an origin when this model has a newly selected CRS. */
@@ -83,7 +85,7 @@ export interface LocationMapProps {
 
 export function LocationMap({
   mapConversion, projectedCRS, coordinateInfo, geometryResult, dataStore,
-  lengthUnitScale = 1, editable, startPicking, initialArea, onPinChange, onApplyPosition, createKmzProcessor,
+  lengthUnitScale = 1, heightsAreEllipsoidal, editable, startPicking, initialArea, onPinChange, onApplyPosition, createKmzProcessor,
   instancedModelRange = null, modelName = '',
 }: LocationMapProps) {
   const { t, locale } = useTranslation();
@@ -97,7 +99,7 @@ export function LocationMap({
   );
 
   const editing = useLocationMapEditing({
-    editable, pickingOrigin, projectedCRS, lengthUnitScale, onApplyPosition, onPinChange, mapRef, pickedMarkerRef,
+    editable, pickingOrigin, projectedCRS, lengthUnitScale, heightsAreEllipsoidal, onApplyPosition, onPinChange, mapRef, pickedMarkerRef,
   });
 
   const map = useLocationMapInstance({
@@ -260,7 +262,8 @@ export function LocationMap({
               pickedLatLon={editing.pickedLatLon}
               projectedCoords={editing.projectedCoords}
               projectionLoading={editing.projectionLoading}
-              pickedElevation={editing.pickedElevation}
+              pickedGround={editing.pickedGround}
+              heightsAreEllipsoidal={heightsAreEllipsoidal}
               elevationLoading={editing.elevationLoading}
               onApply={onApplyPosition ? editing.handleApply : undefined}
               onClear={editing.handleClearPick}

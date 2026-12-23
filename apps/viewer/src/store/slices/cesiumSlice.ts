@@ -18,7 +18,7 @@ import type { StateCreator } from 'zustand';
 import { safeStorageGet, safeStorageSet } from '@/utils/safeStorage';
 import type { MapConversion } from '@ifc-lite/parser';
 
-import { clearTerrainElevationCache } from '@/lib/geo/terrain-elevation-cache';
+import type { GroundHeight } from '@/lib/geo/ground-height';
 import { isFeatureEnabled } from '@/lib/features';
 import {
   decodeCustomBasemap,
@@ -61,15 +61,14 @@ export interface CesiumSlice {
   cesiumIonToken: string;
   /** Terrain enabled (Cesium World Terrain). */
   cesiumTerrainEnabled: boolean;
-  /** Terrain height at model position (queried from Cesium, meters). null = not yet queried. */
+  /** Orthometric ground height at the model position from the open terrain (metres); null = none. */
   cesiumTerrainHeight: number | null;
-  /** Human-readable source label for the sampled terrain height. */
-  cesiumTerrainSource: string | null;
+  /** Where that height comes from, or why there is none; null = not read yet. */
+  cesiumTerrainSource: GroundHeight | null;
   /**
-   * OrthogonalHeight-frame target for the "snap to terrain" action: the sampled
-   * terrain altitude already inverted through the geoid correction
-   * (ellipsoidal terrain - applied undulation N), so saving it as
-   * OrthogonalHeight round-trips back onto the terrain. null = not queried. (#1456)
+   * The ground height in the model's own height frame, for the "set
+   * OrthogonalHeight" action: the same value, plus the geoid undulation where
+   * the model's heights are ellipsoidal. null = none. (#1456)
    */
   cesiumTerrainSaveHeight: number | null;
   /** Model ID that the Cesium overlay is currently displaying. */
@@ -129,7 +128,7 @@ export interface CesiumSlice {
   setGroundOpacity: (opacity: number) => void;
   setCesiumTerrainEnabled: (enabled: boolean) => void;
   setCesiumTerrainHeight: (height: number | null) => void;
-  setCesiumTerrainSource: (source: string | null) => void;
+  setCesiumTerrainSource: (source: GroundHeight | null) => void;
   setCesiumTerrainSaveHeight: (height: number | null) => void;
   setCesiumSourceModelId: (modelId: string | null) => void;
   setCesiumHeightsAreEllipsoidal: (ellipsoidal: boolean) => void;
@@ -271,15 +270,8 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
       : {}),
   })),
   setCesiumDataSource: (source) => {
-    clearTerrainElevationCache();
     saveToStorage(STORAGE_KEY_DATA_SOURCE, source);
-    set({
-      cesiumDataSource: source,
-      cesiumTerrainHeight: null,
-      cesiumTerrainSource: null,
-      cesiumTerrainSaveHeight: null,
-      cesiumTerrainClipY: null,
-    });
+    set({ cesiumDataSource: source });
   },
   setCesiumCustomBasemap: (basemap) => {
     if (basemap) {
@@ -292,12 +284,8 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
     // overlay stays selected on a source with nothing to draw.
     //
     // DELEGATED to `setCesiumDataSource` rather than writing `cesiumDataSource`
-    // here. Writing it locally is the shape that guarantees drift: that action
-    // also clears the terrain elevation cache and resets four terrain fields —
-    // a sampled height and a clip plane measured under the removed basemap mean
-    // nothing under the fallback — and a fifth item added there tomorrow would
-    // silently not happen on this path. Delegating leaves one definition of
-    // "the source changed" instead of two that must be kept in step.
+    // here: that action also persists the choice, and anything added to it later
+    // would silently not happen on this path.
     //
     // Ordered source-first so no observer ever sees the one inconsistent
     // intermediate state (`'custom'` selected with no basemap). Source-changed
@@ -320,35 +308,23 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
     set({ cesiumCustomTilesetUrl: null });
   },
   setCesiumIonToken: (token) => {
-    clearTerrainElevationCache();
     saveToStorage(STORAGE_KEY_ION_TOKEN, token);
-    set({
-      cesiumIonToken: token || DEFAULT_ION_TOKEN,
-      cesiumTerrainHeight: null,
-      cesiumTerrainSource: null,
-      cesiumTerrainSaveHeight: null,
-      cesiumTerrainClipY: null,
-    });
+    set({ cesiumIonToken: token || DEFAULT_ION_TOKEN });
   },
   setGroundXrayEnabled: (enabled) => set({ groundXrayEnabled: enabled }),
   setGroundOpacity: (opacity) => {
     if (!Number.isFinite(opacity)) return;
     set({ groundOpacity: Math.max(MIN_GROUND_OPACITY, Math.min(MAX_GROUND_OPACITY, Math.round(opacity))) });
   },
-  setCesiumTerrainEnabled: (enabled) => {
-    clearTerrainElevationCache();
-    set({
-      cesiumTerrainEnabled: enabled,
-      cesiumTerrainHeight: null,
-      cesiumTerrainSource: null,
-      cesiumTerrainSaveHeight: null,
-      cesiumTerrainClipY: null,
-    });
-  },
+  setCesiumTerrainEnabled: (enabled) => set({ cesiumTerrainEnabled: enabled }),
   setCesiumTerrainHeight: (height) => set({ cesiumTerrainHeight: height }),
   setCesiumTerrainSource: (source) => set({ cesiumTerrainSource: source }),
   setCesiumTerrainSaveHeight: (height) => set({ cesiumTerrainSaveHeight: height }),
-  setCesiumSourceModelId: (modelId) => set({ cesiumSourceModelId: modelId }),
+  setCesiumSourceModelId: (modelId) => set((s) => (s.cesiumSourceModelId === modelId ? {} : {
+    cesiumSourceModelId: modelId,
+    // The ground height belongs to the previous model's position.
+    cesiumTerrainHeight: null, cesiumTerrainSource: null, cesiumTerrainSaveHeight: null,
+  })),
   setCesiumHeightsAreEllipsoidal: (ellipsoidal) => set({
     cesiumHeightsAreEllipsoidal: ellipsoidal,
     // The snap target is geoid-mode-dependent; drop the stale value so a snap

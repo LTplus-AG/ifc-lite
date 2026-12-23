@@ -42,7 +42,8 @@ import { mainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import { mainViewerToolDefinitions } from '@/lib/agent-tools/main-viewer-tool-definitions';
 import { openIfcFilesWithHandles } from '@/services/file-system-access';
 import { KeyboardShortcutsDialog } from '@/components/viewer/KeyboardShortcutsDialog';
-import { queryTerrainElevation, resolveProjection } from '@/lib/geo/reproject';
+import { resolveProjection } from '@/lib/geo/reproject';
+import { projectSite } from '@/components/viewer/properties/globe-site';
 import { DEFAULT_PROFILE } from '@ifc-lite/semantic';
 import { RIBBON_TOUR } from '@/lib/tours/tours/ribbon';
 import { FederationSetupControls } from '@/components/viewer/FederationSetupControls';
@@ -404,7 +405,11 @@ describe('product links and outside services off have no other door', () => {
     globalThis.fetch = (async (input: RequestInfo | URL) => { asked.push(String(input)); return new Response('', { status: 404 }); }) as typeof fetch;
     try {
       await resolveProjection({ id: 9, name: 'EPSG:999999' } as ProjectedCRS);
-      assert.equal(await queryTerrainElevation({ lat: 47, lon: 8 }), null);
+      const site = await projectSite({ lat: 47, lon: 8 }, {
+        modelId: 'site', lengthUnitScale: 1, crs: { id: 1, name: 'EPSG:32632', mapUnitScale: 1 },
+        conversion: { id: 2, sourceCRS: 0, targetCRS: 1, eastings: 0, northings: 0, orthogonalHeight: 0 },
+      });
+      assert.equal(site?.draft.orthogonalHeight, 0);
       assert.deepEqual(asked.filter((url) => /^https?:/.test(url)), []);
     } finally {
       globalThis.fetch = savedFetch;

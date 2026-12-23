@@ -13,6 +13,7 @@ import { resolve } from '@/i18n/registry';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { stubTerrainTiles } from '@/test/terrain-tiles';
 import { resetFeaturesForTest } from '@/lib/features';
 import { isSurfaceCommandAvailable } from '@/components/viewer/surface-command-features';
 import { SURFACE_COMMANDS } from '@/components/viewer/surface-command-registry';
@@ -238,13 +239,10 @@ describe('Site workspace navigation', () => {
 
   it('a place picked for one model is dropped, not applied, when another model is chosen', async () => {
     markMapWebglUnsupported('probe_no_context');
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input instanceof Request ? input.url : input);
+    const tiles = stubTerrainTiles(408, { other: (url) => {
       if (url.startsWith('https://nominatim.openstreetmap.org/search')) return Response.json([{ lat: '47.3769', lon: '8.5417', display_name: 'Zurich HB' }]);
-      if (url.startsWith('https://api.open-meteo.com/v1/elevation')) return Response.json({ elevation: [408] });
       return new Response('', { status: 404 });
-    }) as typeof fetch;
+    } });
     try {
       const first = { ...fixtureModel('a.ifc'), schemaVersion: 'IFC4' as const };
       const second = { ...fixtureModel('b.ifc', { idOffset: 1_000_000 }), schemaVersion: 'IFC4' as const };
@@ -272,7 +270,7 @@ describe('Site workspace navigation', () => {
       assert.equal(useViewerStore.getState().georefMutations.get(second.id)?.mapConversion?.eastings, 500000);
     } finally {
       resetMapWebglSupportForTests();
-      globalThis.fetch = originalFetch;
+      tiles.restore();
     }
   });
 

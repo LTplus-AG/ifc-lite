@@ -9,6 +9,7 @@ import { act } from 'react';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { cleanup, render, waitFor } from '@/test/render';
+import { stubTerrainTiles } from '@/test/terrain-tiles';
 import {
   pendingCustomTilesets,
   pendingTerrain,
@@ -249,4 +250,37 @@ test('renders warning output chips when custom basemap or custom tileset URL is 
     'missing custom 3D tileset warning output rendered',
   );
   assert.match(hudHost!.querySelector('output')?.textContent ?? '', /No custom 3D Tiles URL is configured/);
+});
+
+test('the suggested ground height comes from the open terrain and stays the same in every view (#14679)', async () => {
+  const tiles = stubTerrainTiles(545.5, { zoom: 16 });
+  const roof = () => 999;
+  try {
+    // Without an ion token the overlay reaches `ready` without waiting for a terrain provider.
+    useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', cesiumIonToken: '', cesiumTerrainEnabled: false,
+      cesiumTerrainHeight: null, cesiumTerrainSaveHeight: null });
+    // The surface this view shows is a roof, which the suggestion must never read.
+    const push = stubViewers.push.bind(stubViewers);
+    stubViewers.push = (...added) => {
+      for (const viewer of added) {
+        Object.assign(viewer.scene, { sampleHeightSupported: true, sampleHeight: roof, sampleHeightMostDetailed: async () => [{ height: roof() }] });
+        Object.assign(viewer.scene.globe, { getHeight: roof });
+      }
+      return push(...added);
+    };
+    render(<CesiumOverlay mapConversion={TEST_MAP_CONVERSION} projectedCRS={TEST_PROJECTED_CRS} />);
+    const suggestion = () => {
+      const { cesiumTerrainHeight, cesiumTerrainSaveHeight } = useViewerStore.getState();
+      return { cesiumTerrainHeight, cesiumTerrainSaveHeight };
+    };
+    await waitFor(() => suggestion().cesiumTerrainHeight !== null, 'a ground height is suggested');
+    assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
+    act(() => useViewerStore.getState().setCesiumDataSource('custom'));
+    assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 }, 'another view leaves it alone');
+    await waitFor(() => stubViewers.length === 2, 'the other view is built');
+    assert.deepEqual(suggestion(), { cesiumTerrainHeight: 545.5, cesiumTerrainSaveHeight: 545.5 });
+  } finally {
+    Reflect.deleteProperty(stubViewers, 'push');
+    tiles.restore();
+  }
 });

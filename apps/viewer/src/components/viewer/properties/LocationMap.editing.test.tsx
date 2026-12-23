@@ -11,41 +11,35 @@ import { resolve } from '@/i18n/registry.js';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support.js';
 import { reprojectFromLatLon } from '@/lib/geo/reproject.js';
 import { useViewerStore } from '@/store';
+import { stubTerrainTiles } from '@/test/terrain-tiles';
 import { cleanup, click, render, type, waitFor } from '@/test/render.js';
 import { LocationMap, type PickedPosition } from './LocationMap.js';
 
 const CONVERSION: MapConversion = { id: 50, sourceCRS: 10, targetCRS: 51, eastings: 465_000, northings: 5_247_000, orthogonalHeight: 0 };
 const EPSG_32632 = { id: 51, name: 'EPSG:32632', mapUnitScale: 1 } as ProjectedCRS;
 const ZURICH = { lat: 47.3769, lon: 8.5417, displayName: 'Zurich HB, Switzerland' };
-const ELEVATION_M = 408.4;
+const ELEVATION_M = 408.5;
 
-const originalFetch = globalThis.fetch;
+let restoreTiles = () => {};
 const originalState = useViewerStore.getState();
 
 afterEach(() => {
   cleanup();
   resetMapWebglSupportForTests();
-  globalThis.fetch = originalFetch;
+  restoreTiles();
   useViewerStore.setState(originalState, true);
 });
 
-function stubLocationApis(): void {
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+function stubLocationApis(height: number | null = ELEVATION_M): void {
+  restoreTiles = stubTerrainTiles(height, { other: (url) => {
     if (url.startsWith('https://nominatim.openstreetmap.org/search')) {
       return new Response(
         JSON.stringify([{ lat: String(ZURICH.lat), lon: String(ZURICH.lon), display_name: ZURICH.displayName }]),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
-    if (url.startsWith('https://api.open-meteo.com/v1/elevation')) {
-      return new Response(
-        JSON.stringify({ elevation: [ELEVATION_M] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    }
     return new Response('', { status: 404 });
-  }) as typeof fetch;
+  } }).restore;
 }
 
 function findButtonByText(text: string): HTMLButtonElement | undefined {
@@ -117,7 +111,7 @@ describe('LocationMap — editing, search, and picked position bar', () => {
     const applyLabel = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
     await waitFor(() => {
       const btn = findButtonByText(applyLabel);
-      return (ui.textContent?.includes('408.4 m') ?? false) && btn !== undefined && !btn.disabled;
+      return (ui.textContent?.includes('408.5 m') ?? false) && btn !== undefined && !btn.disabled;
     }, 'terrain elevation finishes loading and Apply button enables');
 
     const applyBtn = findButtonByText(applyLabel);
@@ -134,6 +128,40 @@ describe('LocationMap — editing, search, and picked position bar', () => {
       terrainHeight: ELEVATION_M,
     });
     assert.equal(ui.textContent?.includes(resolve('properties.locationMap.newPosition')), false);
+  });
+
+  it('credits the terrain and adds the geoid height only for a model with ellipsoidal heights', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    stubLocationApis();
+    const applied: PickedPosition[] = [];
+    const ui = render(
+      <LocationMap mapConversion={CONVERSION} projectedCRS={EPSG_32632} editable heightsAreEllipsoidal onApplyPosition={(pos) => applied.push(pos)} />,
+    );
+    await searchAndSelect(ui, 'Zurich');
+    const label = resolve('properties.locationMap.applyToEastingsNorthingsHeight');
+    await waitFor(() => findButtonByText(label)?.disabled === false, 'the searched point can be applied');
+    assert.ok(ui.querySelector('a[href="https://mapterhorn.com/attribution"]'), 'the terrain source is credited');
+    assert.ok(ui.textContent?.includes(resolve('properties.georef.groundEllipsoidal')), 'the geoid step is stated');
+    click(findButtonByText(label)!);
+    const added = (applied[0].terrainHeight ?? NaN) - ELEVATION_M;
+    assert.ok(added > 46 && added < 49, `the geoid height in Zurich, about 47 m, is added once: ${added}`);
+  });
+
+  it('offers no height where the terrain has none, and says why', async () => {
+    markMapWebglUnsupported('probe_no_context');
+    stubLocationApis(null);
+    ZURICH.lat += 0.001;
+    const applied: PickedPosition[] = [];
+    const ui = render(
+      <LocationMap mapConversion={CONVERSION} projectedCRS={EPSG_32632} editable onApplyPosition={(pos) => applied.push(pos)} />,
+    );
+    await searchAndSelect(ui, 'Zurich');
+    await waitFor(() => ui.textContent?.includes(resolve('properties.georef.groundNoData')) ?? false, 'the reason is shown');
+    assert.equal(findButtonByText(resolve('properties.locationMap.applyToEastingsNorthingsHeight')), undefined);
+    const apply = findButtonByText(resolve('properties.locationMap.applyToEastingsNorthings'));
+    assert.ok(apply);
+    click(apply);
+    assert.equal(applied[0].terrainHeight, null);
   });
 
   it('clears the picked pin via remove button and when editable turns false', async () => {

@@ -24,10 +24,9 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { createCesiumBridge, type CesiumBridge } from '@/lib/geo/cesium-bridge';
 import {
   computeCesiumPlacement,
-  shouldPreferOrthometricTerrain,
-  shouldApplyGeoidUndulation,
-  orthometricTargetForTerrain,
+  groundInModelFrame,
 } from '@/lib/geo/cesium-placement';
+import { queryGroundHeight } from '@/lib/geo/ground-height';
 import { egm96Undulation } from '@ifc-lite/geo';
 import { bendsAwayFromAnchorPlane } from '@/lib/geo/globe-placement';
 import { holdCameraY, type ViewerHeightFrame } from '@/lib/geo/viewer-up-scale';
@@ -71,9 +70,7 @@ export function useCesiumBridge({
   lengthUnitScale,
   storeyElevations,
 }: UseCesiumBridgeParams): UseCesiumBridgeResult {
-  const terrainEnabled = useViewerStore((s) => s.cesiumTerrainEnabled);
   const heightsAreEllipsoidal = useViewerStore((s) => s.cesiumHeightsAreEllipsoidal);
-  const dataSource = useViewerStore((s) => s.cesiumDataSource);
   const setCesiumTerrainHeight = useViewerStore((s) => s.setCesiumTerrainHeight);
   const setCesiumTerrainSource = useViewerStore((s) => s.setCesiumTerrainSource);
   const setCesiumTerrainSaveHeight = useViewerStore((s) => s.setCesiumTerrainSaveHeight);
@@ -100,7 +97,7 @@ export function useCesiumBridge({
   //
   // Sequence:
   //   1. Build a tentative bridge to recover the model's WGS84 lat/lon.
-  //   2. Query terrain at that lat/lon (sync first, async with retry next).
+  //   2. Read the open terrain's ground height at that lat/lon.
   //   3. Auto-floor the model if its authored base sits below the visible surface.
   //   4. Rebuild the bridge with placementHeight baked into its enuToEcef
   //      origin so model matrix and camera frame share a single altitude.
@@ -116,6 +113,7 @@ export function useCesiumBridge({
     }
 
     let cancelled = false;
+    const terrainRead = new AbortController();
 
     (async () => {
       const Cesium = getCesiumModule();
@@ -137,30 +135,11 @@ export function useCesiumBridge({
         return;
       }
 
-      // Query terrain at the model's location. queryTerrainHeight tries
-      // Cesium's sync sources first (globe.getHeight, scene.sampleHeight),
-      // then Open-Meteo as a fast network fallback that works even with
-      // Google Photorealistic 3D Tiles (where there's no Cesium terrain
-      // provider for getHeight to read). Cached per-session.
-      const preferOrthometricTerrain = shouldPreferOrthometricTerrain(projectedCRS);
-      let terrainSample = null;
-      try {
-        terrainSample = await cameraTentative.queryTerrainHeight(Cesium, viewer, {
-          cacheNamespace: [
-            terrainEnabled ? 'terrain' : 'ellipsoid',
-            dataSource,
-            preferOrthometricTerrain ? 'orthometric' : 'visual-surface',
-          ].join(':'),
-          preferOrthometric: preferOrthometricTerrain,
-          cancellation: {
-            isCancelled: () => cancelled || !lifetime.isLive(viewer),
-            onCancel: (stop) => lifetime.onRetire(stop),
-          },
-        });
-      }
-      catch (err) { console.warn('[CesiumOverlay] terrain query failed:', err); }
+      // The open terrain's ground height, whatever this view shows. It is read
+      // for the suggestion, the clip plane and the camera floor.
+      const { latitude: lat, longitude: lon } = cameraTentative.modelOrigin;
+      const ground = await queryGroundHeight({ lat, lon }, terrainRead.signal);
       if (cancelled || !lifetime.isLive(viewer)) return;
-      const terrainH = terrainSample?.height ?? null;
       const modelTentative = usesSeparateCameraBridge
         ? await createCesiumBridge(
             mapConversion, projectedCRS, coordinateInfo, lengthUnitScale,
@@ -178,16 +157,11 @@ export function useCesiumBridge({
       // (IfcMapConversion.OrthogonalHeight + geometry origin), so they ARE
       // the final bridges. computeCesiumPlacement is still called for the
       // clip-plane Y; placementHeight == ifcOriginHeight.
-      // The model origin is now ellipsoidal (orthometric + geoid N, #1355).
-      // Express an orthometric terrain sample in the same ellipsoidal frame so
-      // the below-terrain clip plane stays consistent; Cesium-sourced terrain
-      // is already ellipsoidal and needs no shift.
-      const terrainHForFrame = (terrainSample?.reference === 'orthometric' && terrainH !== null)
-        ? terrainH + egm96Undulation(modelTentative.modelOrigin.latitude, modelTentative.modelOrigin.longitude)
-        : terrainH;
+      // The model origin is ellipsoidal (orthometric + geoid N, #1355), so the
+      // orthometric ground height gets the same N before it is drawn against it.
+      const terrainHForFrame = ground.ok ? ground.height + egm96Undulation(lat, lon) : null;
       const placement = computeCesiumPlacement({
         coordinateInfo,
-        projectedCRS,
         ifcOriginHeight: modelTentative.modelOrigin.height,
         terrainHeight: terrainHForFrame,
         storeyElevations,
@@ -196,7 +170,6 @@ export function useCesiumBridge({
       const cameraPlacement = usesSeparateCameraBridge
         ? computeCesiumPlacement({
             coordinateInfo,
-            projectedCRS,
             ifcOriginHeight: cameraTentative.modelOrigin.height,
             terrainHeight: terrainHForFrame,
             storeyElevations,
@@ -207,25 +180,10 @@ export function useCesiumBridge({
       // The model bridge is the tentative one — placement == authored origin.
       const bridge = modelTentative;
 
-      if (terrainSample) {
-        setCesiumTerrainHeight(terrainH);
-        setCesiumTerrainSource(
-          `${terrainSample.source}${terrainSample.reference === 'orthometric' ? ' (orthometric)' : ''}`,
-        );
-        // Snap-to-terrain target in the OrthogonalHeight frame: the read path
-        // places the base at OrthogonalHeight + geoid N, so persist the
-        // ellipsoidal terrain altitude (terrainHForFrame) minus the same N that
-        // was actually applied to this model. N mirrors the bridge: the EGM96
-        // undulation, or 0 when heights are flagged ellipsoidal. Keeps the snap
-        // button round-tripping (#1456).
-        const appliedGeoidN = shouldApplyGeoidUndulation(heightsAreEllipsoidal)
-          ? egm96Undulation(modelTentative.modelOrigin.latitude, modelTentative.modelOrigin.longitude)
-          : 0;
-        setCesiumTerrainSaveHeight(
-          terrainHForFrame !== null
-            ? orthometricTargetForTerrain(terrainHForFrame, appliedGeoidN)
-            : null,
-        );
+      setCesiumTerrainSource(ground);
+      if (ground.ok) {
+        setCesiumTerrainHeight(ground.height);
+        setCesiumTerrainSaveHeight(groundInModelFrame(ground.height, { lat, lon }, heightsAreEllipsoidal));
         // terrainClipY stays in viewer-space; it represents the world terrain
         // altitude expressed in the camera bridge's committed frame. Draft
         // placement edits must not move this floor, or the camera will drift.
@@ -235,10 +193,9 @@ export function useCesiumBridge({
         // the Auto threshold of that plane (a small IfcRigidOperation).
         setCesiumTerrainClipY(bendsAwayFromAnchorPlane(bridge.placement) ? null : cameraPlacement.terrainClipY);
       } else {
-        // Failed re-query (offline, API down) — clear stale store fields so
-        // the clip plane doesn't drift relative to the new bridge.
+        // No ground height here: clear stale store fields so the clip plane
+        // doesn't drift relative to the new bridge.
         setCesiumTerrainHeight(null);
-        setCesiumTerrainSource(null);
         setCesiumTerrainSaveHeight(null);
         setCesiumTerrainClipY(null);
       }
@@ -287,12 +244,11 @@ export function useCesiumBridge({
       setBridgeVersion((v) => v + 1);
     })();
 
-    const stop = lifetimeRefStop(viewerLifetimeRef, () => { cancelled = true; });
-    return () => { cancelled = true; stop(); };
-    // terrainEnabled and ionToken intentionally omitted — Effect 1 already
-    // owns those (it destroys/recreates the viewer when they change), and
-    // listing them here would cause a redundant bridge rebuild while the
-    // viewer is being torn down.
+    const cancel = () => { cancelled = true; terrainRead.abort(); };
+    const stop = lifetimeRefStop(viewerLifetimeRef, cancel);
+    return () => { cancel(); stop(); };
+    // The data source, terrain switch and ion token are omitted: Effect 1 owns
+    // them (it recreates the viewer when they change, which moves `status`).
   }, [
     status,
     mapConversion,
@@ -300,9 +256,7 @@ export function useCesiumBridge({
     projectedCRS,
     coordinateInfo,
     lengthUnitScale,
-    terrainEnabled,
     heightsAreEllipsoidal,
-    dataSource,
     storeyElevations,
     setCesiumTerrainHeight,
     setCesiumTerrainSource,

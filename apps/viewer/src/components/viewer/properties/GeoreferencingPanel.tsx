@@ -82,6 +82,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const setGeorefFields = useViewerStore(s => s.setGeorefFields);
   const cesiumEnabled = useViewerStore(s => s.cesiumEnabled);
   const cesiumSourceModelId = useViewerStore(s => s.cesiumSourceModelId);
+  const heightsAreEllipsoidal = useViewerStore(s => s.cesiumHeightsAreEllipsoidal);
   const models = useViewerStore(s => s.models);
   const siteContextModels = useViewerStore(s => s.siteContextModels);
   const loading = useViewerStore(s => s.loading);
@@ -162,7 +163,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
    * no storeys are present), return the IfcMapConversion.OrthogonalHeight
    * value (in map units, rounded to 0.01) that puts the ground floor there,
    * inverting the Cesium read path (RTC offset, Scale x FactorZ) so the
-   * "Set OrthogonalHeight to Cesium terrain elevation" button lands where
+   * "Set OrthogonalHeight to the ground height" button lands where
    * the model is drawn.
    */
   const oHeightForBaseAltitude = useCallback((targetBaseAltitude: number): number => {
@@ -324,6 +325,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         geometryResult={canExportKmz ? geometryResult : null}
         instancedModelRange={instancedModelRange}
         modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
+        heightsAreEllipsoidal={heightsAreEllipsoidal}
         onApplyPosition={editable ? handleApplyPosition : undefined} />
       {showSurroundings && modelId && <SiteContextSection modelId={modelId} editable={editable === true} onConfirmVerticalDatum={handleConfirmVerticalDatum} />}
       {modelId && <GeorefDiagnosis modelId={modelId} editable={editable} mapUnitScale={mergedCRS?.mapUnitScale} shownInPanel={{ doubleGeoref: !!doubleGeoref, scaleMismatch: !!scaleMismatch }} />}

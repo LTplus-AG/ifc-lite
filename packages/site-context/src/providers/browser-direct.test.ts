@@ -9,7 +9,7 @@ import { contextSnapshotFromFootprintIntermediate } from '../footprint-preview.j
 import { readElevationMosaic } from './elevation-mosaic.js';
 import { createElevationGridSampler, readPlanetaryElevationCatalog } from './elevation-planetary.js';
 import { elevationRangeClient } from './elevation-range.js';
-import { prepareTerrainTileSnapshot, readTerrainGround } from './mapterhorn.js';
+import { prepareTerrainTileSnapshot, readTerrainGround, readTerrainHeight } from './mapterhorn.js';
 import { readOvertureFootprints } from './overture.js';
 import type { ElevationCogSource, ElevationWindowGrid } from './elevation-types.js';
 
@@ -125,6 +125,37 @@ describe('Mapterhorn browser-direct terrain', () => {
     // One metre further east or south, a pixel of a missing tile carries weight.
     expect(sample(x + 1, y)).toBeNull();
     expect(sample(x, y - 1)).toBeNull();
+  });
+
+  it('reads one WGS84 point from the finest published tile and says whether it is a detailed model', async () => {
+    const pixels = terrariumPixels(0);
+    for (const [column, row, height] of [[204, 200, 400], [205, 200, 440], [204, 201, 500], [205, 201, 620]]) {
+      pixels.set(terrariumPixels(height).subarray(0, 4), (row * 512 + column) * 4);
+    }
+    const urls: string[] = [];
+    const at = (zoom: number) => readTerrainHeight({
+      lat: 47.37501746853, lon: 9, decodeTile: async () => pixels,
+      fetch: async url => {
+        urls.push(url);
+        return url.includes(`/${zoom}/`) ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 });
+      },
+    });
+    // The same point and pixels as the interpolation above, so 443 m again.
+    const worldwide = await at(12);
+    expect(worldwide?.height).toBeCloseTo(443, 2);
+    expect(worldwide?.detailed).toBe(false);
+    expect(worldwide?.attribution.text).toContain('Mapterhorn');
+    expect(urls.map(url => Number(url.split('/')[3]))).toEqual([17, 16, 15, 14, 13, 12]);
+    expect((await at(14))?.detailed).toBe(true);
+  });
+
+  it('gives no point height where no tile is published, and rejects when the service fails', async () => {
+    const at = (lat: number, status: number) => readTerrainHeight({
+      lat, lon: 8.54, decodeTile: async () => terrariumPixels(100), fetch: async () => new Response(null, { status }),
+    });
+    expect(await at(47.37, 404)).toBeNull();
+    expect(await at(89, 200)).toBeNull();
+    await expect(at(47.37, 503)).rejects.toThrow(/HTTP 503/);
   });
 
   it('rejects when the read is cancelled or times out while a tile is being decoded', async () => {

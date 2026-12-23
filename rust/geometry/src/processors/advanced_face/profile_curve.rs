@@ -8,6 +8,7 @@
 //! segment is refused, and where the edge sampler's segment cap or its probes
 //! leave a bend out, [`Path::follow`] adds the points that are missing.
 
+use super::bspline::power_of_two_under;
 use super::bspline_budget::{curve_visits, note_curve_capped};
 use super::curve_breaks::chord_distance;
 use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve, ChordFit};
@@ -47,19 +48,16 @@ pub(crate) fn sample_bspline_profile_curve(
     let mut points = sample_whole(&parsed, quality, &fit, &mut params);
     // A closed curve that no sample leaves is one point, but its whole domain
     // still lies between that point and itself.
-    if points.len() == 1 {
+    let closed = points.len() == 1;
+    if closed {
         let (first, last) = parsed.domain();
         params = vec![first, last];
         points.push(points[0]);
     }
     let mut path = Path { id: curve.id, tolerance: fit.tolerance, spend: &spend, points: Vec::new() };
     path.follow(&parsed, &params, &points)?;
-    // One point, or a line of no length, is no segment.
-    let empty = match &path.points[..] {
-        [start, end] => (end - start).norm_squared() < tol::SAMPLE_COINCIDENT_SQ,
-        points => points.len() < 2,
-    };
-    if empty { Err(refused(curve.id)) } else { Ok(path.points) }
+    // That point and itself alone are no segment.
+    if path.points.len() < 2 + usize::from(closed) { Err(refused(curve.id)) } else { Ok(path.points) }
 }
 
 fn refused(id: u32) -> Error {
@@ -173,18 +171,24 @@ fn halves(mut after: Piece) -> (Piece, Piece) {
 /// The piece of `curve` from `from` to `to`, inside knot span `span`. It takes
 /// only the knots to compute, so a span too short for f64 to hold a parameter
 /// in it has one like any other.
+///
+/// The weights are taken over the largest in play there: a product with one at
+/// the end of the f64 range overflows.
 fn piece(curve: &BSplineCurve, span: usize, from: f64, to: f64) -> Piece {
-    (0..=curve.degree).map(|ends| blossom(curve, span, |level| if level <= ends { to } else { from })).collect()
+    let scale = curve.weights.as_ref().map_or(1.0, |weights| {
+        power_of_two_under(weights[span - curve.degree..=span].iter().fold(0.0, |most: f64, &weight| most.max(weight)))
+    });
+    (0..=curve.degree).map(|ends| blossom(curve, span, scale, |level| if level <= ends { to } else { from })).collect()
 }
 
 /// The curve's polar form over knot span `span` (Piegl & Tiller, A1.7's
 /// de Boor steps with one argument per level, `at(1..=degree)`), times its
-/// weight.
-fn blossom(curve: &BSplineCurve, span: usize, at: impl Fn(usize) -> f64) -> (Vector3<f64>, f64) {
+/// weight. `scale`: a factor for all weights.
+fn blossom(curve: &BSplineCurve, span: usize, scale: f64, at: impl Fn(usize) -> f64) -> (Vector3<f64>, f64) {
     let (p, knots) = (curve.degree, &curve.knots);
     let mut points: Piece = (span - p..=span)
         .map(|i| {
-            let weight = curve.weights.as_ref().map_or(1.0, |weights| weights[i]);
+            let weight = curve.weights.as_ref().map_or(1.0, |weights| weights[i] * scale);
             (curve.control_points[i].coords * weight, weight)
         })
         .collect();

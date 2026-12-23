@@ -39,23 +39,7 @@ pub(crate) fn parse_rational_weights(bspline: &DecodedEntity) -> Result<Vec<Vec<
                 .map(|v| v.as_float().filter(|w| w.is_finite() && *w > 0.0).ok_or_else(malformed))
                 .collect()
         })
-        .collect::<Result<Vec<Vec<f64>>>>()
-        .map(scaled)
-}
-
-/// `rows` of weights times the power of two that brings the largest next to
-/// 2^500. Only their ratios shape a curve or surface, and a power of two
-/// changes no other bit of it, while sums of huge weights overflow and those
-/// of tiny ones vanish (#14225).
-pub(super) fn scaled<R: AsRef<[Vec<f64>]> + AsMut<[Vec<f64>]>>(mut rows: R) -> R {
-    /// Over 1e420 times lighter than the largest a weight only counts where it
-    /// is alone, at an end or corner. At 0 that would be the origin.
-    const LIGHTEST: f64 = 1e-270;
-    let largest = rows.as_ref().iter().flatten().fold(0.0, |largest: f64, &weight| largest.max(weight));
-    // Biased exponents, as f64 stores them: 1023 is 2^0, and 2046 the largest.
-    let scale = f64::from_bits((2545 - (largest.to_bits() >> 52)).min(2046) << 52);
-    rows.as_mut().iter_mut().flatten().for_each(|weight| *weight = (*weight * scale).max(LIGHTEST));
-    rows
+        .collect()
 }
 
 /// Refuse rational weights whose grid is not the control-point grid: one

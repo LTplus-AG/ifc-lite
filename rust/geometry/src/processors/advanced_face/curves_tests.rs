@@ -124,15 +124,86 @@ fn equal_weights_at_the_end_of_the_f64_range_change_nothing() {
     };
     let plain = curve("1.");
     assert!(plain.len() > 4, "{plain:?}");
-    for weight in ["1.7976931348623157E308", "3.E-320"] {
+    for weight in ["1.7976931348623157E308", "1.E307", "1.E-12", "1.E-300", "3.E-320", "5.E-324"] {
         let points = curve(weight);
         assert_eq!(points.len(), plain.len(), "{weight}: {points:?}");
         assert!(points.iter().zip(&plain).all(|(p, q)| (p - q).norm() < 1e-9), "{weight}: {points:?}");
     }
 }
 
-/// A weight far lighter than the others still holds the curve's end: scaled
-/// down to 0, it put that end at the origin.
+/// #14225: a huge weight in one span leaves the ratios in the other alone.
+#[test]
+fn a_huge_weight_in_the_next_span_changes_nothing_14225() {
+    let points: String = (0..5).map(|i| format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 1, i % 2)).collect();
+    for (light, heavy) in [(1.0, 1e300), (1.0, f64::MAX), (1e-150, 1e300)] {
+        let content = format!(
+            "{points}#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(3,2,3),(0.,1.,2.),\
+.UNSPECIFIED.,({light:E},{:E},{light:E},{heavy:E},{light:E}));\n",
+            2.0 * light
+        );
+        let mut decoder = EntityDecoder::new(&content);
+        let curve = decoder.decode_by_id(10).expect("the curve decodes");
+        let parsed = parse_bspline_curve(&curve, &mut decoder).ok().flatten().expect("the curve reads");
+        for (t, x, y) in [(0.5, 1.0, 2.0 / 3.0), (1.0, 2.0, 0.0)] {
+            let point = parsed.at(t);
+            assert!((point - Point3::new(x, y, 0.0)).norm() < 1e-12, "weights {light:e} and {heavy:e} at {t}: {point:?}");
+        }
+    }
+}
+
+/// #14733: a control point was left out where its basis value is tiny, however
+/// large its weight.
+#[test]
+fn a_heavy_control_point_counts_at_a_tiny_basis_value_14733() {
+    let row = [Point3::origin(), Point3::new(1.0, 2.0, 3.0)];
+    for (t, light, heavy) in [
+        (1e-11, 1.0, 1e20),
+        (1e-11, 1e-20, 1.0),
+        (1e-11, 1e-300, 1e-280),
+        (1e-11, 1e280, 1e300),
+        (1e-11, 1.0, 1e12),
+        (1e-11, 1.0, 160.0),
+        (1e-11, 1.0, 1.0),
+        // Every product is below 1e-200, one with a large weight.
+        (1e-300, 1e-210, 1e90),
+        (1e-300, 1e-215, 1e90),
+        (1e-300, 1e-205, 1e90),
+    ] {
+        // Its share is w t / (1 - t + w t).
+        let ratio = heavy / light;
+        let expected = row[1] * (ratio * t / (1.0 - t + ratio * t));
+        let point = evaluate_bspline_curve(t, 1, &row, Some(&[light, heavy]), &[0.0, 0.0, 1.0, 1.0]);
+        assert!((point - expected).norm() < 1e-14, "weights {light:e} and {heavy:e} at {t:e}: {point:?}, expected {expected:?}");
+    }
+}
+
+/// Ordinary weights are scaled by a power of two and then divided out, which
+/// changes no bit of the plain sum.
+#[test]
+fn ordinary_weights_keep_every_bit_of_the_plain_sum_14225() {
+    let row = [Point3::new(0.1, 0.7, 0.3), Point3::new(1.3, 2.1, -0.4), Point3::new(2.9, -0.2, 0.9)];
+    for weights in [[1.0, 0.707, 1.0], [3.0, 1e-3, 40.0]] {
+        for step in 0..=50 {
+            let t = f64::from(step) / 50.0;
+            let point = evaluate_bspline_curve(t, 2, &row, Some(&weights), &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            // The basis values, one coordinate at a time.
+            let units = [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0), Point3::new(0.0, 0.0, 1.0)];
+            let basis = evaluate_bspline_curve(t, 2, &units, None, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            let (mut sum, mut total) = ([0.0; 3], 0.0);
+            for i in 0..3 {
+                let weighted = basis[i] * weights[i];
+                total += weighted;
+                for (axis, value) in sum.iter_mut().enumerate() {
+                    *value += weighted * row[i][axis];
+                }
+            }
+            assert_eq!([point.x, point.y, point.z], sum.map(|value| value / total), "weights {weights:?} at {t}");
+        }
+    }
+}
+
+/// A weight far lighter than the others still holds the curve's end, where it
+/// is alone.
 #[test]
 fn a_light_weight_beside_a_huge_one_keeps_its_end() {
     for weights in ["(1.E308,1.,1.E-20)", "(1.E308,1.,1.E-10)", "(1.7976931348623157E308,1.,5.E-324)"] {

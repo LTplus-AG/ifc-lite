@@ -210,7 +210,7 @@ pub const TRIM_SPAN_MIN: f64 = 1e-12;
 /// scaled by a domain shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
-/// A B-spline basis value up to this is zero where there are no weights. No unit.
+/// A B-spline basis value or surface weight sum below this is zero. No unit.
 pub const BASIS_EPS: f64 = 1e-10;
 
 /// Knots closer than this are one knot to the curve sampler's corner search.

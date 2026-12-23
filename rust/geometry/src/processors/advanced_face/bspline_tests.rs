@@ -27,7 +27,9 @@ fn bspline_basis_matches_known_quadratic_partition() {
         }
     }
 }
-/// Evaluate a B-spline surface at parameter (u, v).
+/// Evaluate a B-spline surface at parameter (u, v) as before #14341: its basis
+/// table, its cutoff and its weights as the file gives them. A surface with
+/// knot ranges from 1 up and no span below 1e-10 keeps every bit.
 /// When `weights` is `None` this is a standard (non-rational) evaluation.
 /// When `weights` is `Some`, rational (NURBS) normalization is applied.
 fn dense_surface(
@@ -48,16 +50,15 @@ fn dense_surface(
     // still gets a valid value for every `j` a row actually has.
     let n_u = control_points.len();
     let n_v = control_points.iter().map(Vec::len).max().unwrap_or(0);
-    let u_table = bspline_basis_table(u_degree, u, u_knots, n_u);
-    let v_table = bspline_basis_table(v_degree, v, v_knots, n_v);
+    let u_table = two_buffer_basis_table(u_degree, u, u_knots, n_u);
+    let v_table = two_buffer_basis_table(v_degree, v, v_knots, n_v);
 
     for (i, row) in control_points.iter().enumerate() {
         let n_i = u_table.get(i).copied().unwrap_or(0.0);
         for (j, cp) in row.iter().enumerate() {
             let n_j = v_table.get(j).copied().unwrap_or(0.0);
             let basis = n_i * n_j;
-            let cutoff = if weights.is_some() { 0.0 } else { 1e-10 };
-            if basis.abs() > cutoff {
+            if basis.abs() > 1e-10 {
                 let w = weights
                     .and_then(|ws| ws.get(i))
                     .and_then(|row_w| row_w.get(j))
@@ -73,7 +74,7 @@ fn dense_surface(
     }
 
     // Rational normalization: divide by sum of weighted basis functions
-    if weights.is_some() && weight_sum > 0.0 {
+    if weights.is_some() && weight_sum.abs() > 1e-10 {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
@@ -474,51 +475,4 @@ fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
             assert!((a - b).abs() < 1e-5, "scale {scale:e}, value {k}: {a} is not {b}");
         }
     }
-}
-
-/// The point of the bilinear surface over `rows`, one per `weights` row, at `u`
-/// across them and `v` along them, as the file's weights are read.
-fn bilinear(rows: &[Vec<Point3<f64>>], weights: Vec<Vec<f64>>, u: f64, v: f64) -> Point3<f64> {
-    let knots = [0.0, 0.0, 1.0, 1.0];
-    let weights = super::super::bspline_parse::scaled(weights);
-    evaluate_bspline_surface(&surface_basis(1, u, &knots, 2), &surface_basis(1, v, &knots, 2), rows, Some(&weights))
-}
-
-/// #14733: a control point was left out where its basis value is tiny, however
-/// large its weight. A point depends on the ratios of the weights alone.
-#[test]
-fn a_heavy_control_point_counts_at_a_tiny_basis_value_14733() {
-    let (t, knots) = (1e-11, [0.0, 0.0, 1.0, 1.0]);
-    let row = vec![Point3::origin(), Point3::new(1.0, 2.0, 3.0)];
-    let across = [vec![row[0], row[0]], vec![row[1], row[1]]];
-    for (light, heavy) in [(1.0, 1e20), (1e-20, 1.0), (1e-300, 1e-280), (1e280, 1e300), (1.0, 1e12), (1.0, 160.0), (1.0, 1.0)] {
-        // The heavy point's share is w t / (1 - t + w t).
-        let ratio = heavy / light;
-        let expected = row[1] * (ratio * t / (1.0 - t + ratio * t));
-        let [weights] = super::super::bspline_parse::scaled([vec![light, heavy]]);
-        let point = evaluate_bspline_curve(t, 1, &row, Some(&weights), &knots);
-        assert!((point - expected).norm() < 1e-14, "curve, weights {light} and {heavy}: {point:?}, expected {expected:?}");
-        let point = bilinear(&across, vec![vec![light; 2], vec![heavy; 2]], t, 0.25);
-        assert!((point - expected).norm() < 1e-14, "surface, weights {light} and {heavy}: {point:?}, expected {expected:?}");
-    }
-}
-
-/// A cutoff on the terms of the sum made a point jump where one of them passed
-/// it: here from 0 to 0.0016 between two neighbouring `v`.
-#[test]
-fn a_rational_surface_does_not_jump_where_a_term_gets_small_14733() {
-    let at = |x: f64| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)];
-    let x = |v: f64| bilinear(&[at(0.0), at(1e6)], vec![vec![1.0; 2], vec![160.0; 2]], 1e-11, v).x;
-    for v in [0.0, 0.3, 0.6249999999937501, 0.6249999999937502, 0.9, 1.0] {
-        assert!((x(v) - 0.0016).abs() < 1e-11, "x is the same at every v, but {} at {v}", x(v));
-    }
-}
-
-/// The scale is a power of two, so it changes no bit of an ordinary shape.
-#[test]
-fn weights_are_scaled_by_a_power_of_two_14225() {
-    use super::super::bspline_parse::scaled;
-    let by = |power: i32, weights: [f64; 3]| vec![weights.map(|weight| weight * 2f64.powi(power)).to_vec()];
-    assert_eq!(scaled(vec![vec![1.0, 0.707, 3.0]]), by(498, [1.0, 0.707, 3.0]));
-    assert_eq!(scaled(vec![vec![1e-9, 1e-12, 1e9]]), by(470, [1e-9, 1e-12, 1e9]));
 }

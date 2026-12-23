@@ -82,13 +82,14 @@ export class MemoryOpfs {
     };
   }
 
-  host(owner: object, alive?: SignOfLife): OpfsStorageHost {
+  /** The part of the browser's folder that the storage worker uses. */
+  folder(owner: object): FileSystemDirectoryHandle {
     const require = (name: string) => {
       this.requireFolder();
       if (!this.files.has(name)) throw named('NotFoundError', `${name} does not exist`);
     };
-    // The part of the browser's folder that the storage worker uses.
-    const folder = {
+    return {
+      getDirectoryHandle: async () => this.folder(owner),
       getFileHandle: async (name: string, options?: { create?: boolean }) => {
         if (!options?.create) require(name);
         return {
@@ -106,7 +107,10 @@ export class MemoryOpfs {
         this.files.delete(name);
       },
     } as unknown as FileSystemDirectoryHandle;
-    const dir = wrapBrowserDir(folder, alive);
+  }
+
+  host(owner: object, alive?: SignOfLife): OpfsStorageHost {
+    const dir = wrapBrowserDir(this.folder(owner), alive);
     return {
       getKeyDir: async () => dir,
       probeSyncAccessHandle: async () => ({ supported: true }),

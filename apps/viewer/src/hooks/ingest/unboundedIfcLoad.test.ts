@@ -1447,13 +1447,19 @@ for (const [why, storageApi, handles, code, retry, says] of [
   });
 }
 
-it('offers a Retry when the first test of the storage never ends (#14704)', async () => {
+for (const [what, ask] of [
+  ['never ends', ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } }))],
+  ['fails', ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, error: 'busy', name: 'NoModificationAllowedError' } }))],
+  ['has no worker', ({ onerror }) => onerror?.(new ErrorEvent('error', { message: 'not loaded' }))],
+  ['cannot be sent', () => { throw new DOMException('not cloned', 'DataCloneError'); }],
+] satisfies Array<[string, (worker: { onmessage?: (event: MessageEvent) => void; onerror?: (event: ErrorEvent) => void }) => void]>) it(`offers a Retry when the first test of the storage ${what} (#14704)`, async () => {
   withWebGPU();
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 80 * GIB, usage: 0 }) } });
   let asked = 0, stopped = 0;
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
     onmessage?: (event: MessageEvent) => void;
-    postMessage() { asked++; this.onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } })); }
+    onerror?: (event: ErrorEvent) => void;
+    postMessage() { asked++; ask(this); }
     terminate() { stopped++; }
   } });
   setGlobalRendererRef({ current: readyRenderer });

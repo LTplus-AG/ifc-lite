@@ -17,12 +17,11 @@
  */
 
 import { WASM_SOURCE_BYTE_LIMIT } from '@ifc-lite/parser';
-import { isStorageLost } from './opfs-storage-error.js';
 
 export type UnboundedStorageFailureReason =
   | 'opfs-unsupported'
   | 'sync-access-unsupported'
-  | 'storage-unanswered'
+  | 'storage-failed'
   | 'quota-unavailable'
   | 'private-browsing-or-tiny-quota'
   | 'insufficient-disk-quota';
@@ -241,12 +240,9 @@ export async function checkUnboundedStorageSupport(
     try {
       syncOk = await env.probeSyncAccessHandle();
     } catch (error) {
-      // Silence can pass. It does not mean that the browser has no such files.
-      if (isStorageLost(error)) {
-        return { supported: false, reason: 'storage-unanswered', message: (error as Error).message, requiredBytes, availableBytes, quotaBytes, usageBytes };
-      }
-      // swallow-ok: any other probe failure surfaces as sync-access-unsupported below
-      syncOk = false;
+      // An error or silence can pass. Only the answer `false` means that the browser has no such files.
+      const message = error instanceof Error ? error.message : String(error);
+      return { supported: false, reason: 'storage-failed', message, requiredBytes, availableBytes, quotaBytes, usageBytes };
     }
   }
   if (!syncOk) {

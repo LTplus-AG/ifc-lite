@@ -9,7 +9,7 @@ import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
-import { reportSteps, signsOfLife } from './opfs-storage-host.js';
+import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -270,6 +270,39 @@ describe('storage worker while tiles load (#14653)', () => {
       h.flush();
       h.close();
       assert.deepEqual(limits.slice(3), [600_000, 30_000, 600_000]);
+    });
+  });
+
+  describe('the browser itself (#14704)', () => {
+    const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+    afterEach(() => { if (storage) Object.defineProperty(navigator, 'storage', storage); else Reflect.deleteProperty(navigator, 'storage'); });
+    const serve = (getDirectory: () => Promise<FileSystemDirectoryHandle>) => Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory } });
+
+    it('tests its files in two tabs at once and leaves none behind', async () => {
+      const opfs = new MemoryOpfs();
+      serve(async () => opfs.folder({}));
+      const tests = [createBrowserOpfsHost(), createBrowserOpfsHost()].map(host => host.probeSyncAccessHandle());
+      assert.deepEqual(await Promise.all(tests), [{ supported: true }, { supported: true }]);
+      assert.deepEqual([...opfs.files.keys()], []);
+    });
+
+    it('lacks direct file access only when the browser says so', async () => {
+      const opfs = new MemoryOpfs(), probe = () => createBrowserOpfsHost().probeSyncAccessHandle();
+      serve(async () => opfs.folder({}));
+      opfs.onOpen = () => { throw new DOMException('busy', 'UnknownError'); };
+      await assert.rejects(probe(), { name: 'UnknownError' });
+      serve(async () => { throw new DOMException('not in this window', 'SecurityError'); });
+      assert.deepEqual(await probe(), { supported: false, reason: 'not in this window' });
+      serve(async () => ({ getFileHandle: async () => ({}), removeEntry: async () => {} }) as unknown as FileSystemDirectoryHandle);
+      assert.equal((await probe()).supported, false);
+    });
+
+    it('reports each folder on the way to an index', async () => {
+      const opfs = new MemoryOpfs();
+      let signs = 0;
+      serve(async () => opfs.folder({}));
+      await createBrowserOpfsHost(() => { signs++; }).getKeyDir('key', true);
+      assert.equal(signs, 3);
     });
   });
 

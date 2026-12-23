@@ -197,15 +197,19 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorage
     async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
       alive();
       const root = await navigator.storage.getDirectory();
+      alive();
       const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create });
+      alive();
       const dir = await base.getDirectoryHandle(`m_${key}`, { create });
       return wrapBrowserDir(dir, alive);
     },
     async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
+      // Another tab may do the same now, and an open file is locked.
+      const probeName = `_ifc_lite_sync_probe.${crypto.randomUUID()}.tmp`;
+      let root: FileSystemDirectoryHandle | undefined;
       alive(SHORT_LIMIT_MS);
       try {
-        const root = await navigator.storage.getDirectory();
-        const probeName = '_ifc_lite_sync_probe.tmp';
+        root = await navigator.storage.getDirectory();
         const fh = await root.getFileHandle(probeName, { create: true }) as OpfsFileHandleWithSync;
         if (typeof fh.createSyncAccessHandle !== 'function') {
           return { supported: false, reason: 'FileSystemSyncAccessHandle is unavailable in this browser context.' };
@@ -218,11 +222,13 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorage
         } finally {
           h.close();
         }
-        try { await root.removeEntry(probeName); } catch { /* swallow-ok: probe cleanup */ }
         return { supported: true };
       } catch (err) {
-        return { supported: false, reason: err instanceof Error ? err.message : String(err) };
+        // The browser forbids it here, as in a private window. Any other error can pass.
+        if (err instanceof Error && err.name === 'SecurityError') return { supported: false, reason: err.message };
+        throw err;
       } finally {
+        await root?.removeEntry(probeName).catch(() => { /* swallow-ok: probe cleanup */ });
         alive();
       }
     },

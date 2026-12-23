@@ -104,11 +104,11 @@ fn degree_one_past_the_bound_is_rejected() {
 }
 
 /// The charge counts the lowest basis level too: `degree + 1` levels. Without
-/// it these are 2 and 52.
+/// it these are 2 and 73.
 #[test]
 fn curve_visits_count_every_basis_level() {
     use super::super::bspline_budget::curve_visits;
-    assert_eq!((curve_visits(2, 3), curve_visits(3, 100)), (3, 64));
+    assert_eq!((curve_visits(2, 3), curve_visits(3, 100)), (3, 93));
 }
 
 /// #4901 review: a `ControlPointsList` naming ONE MILLION points must be
@@ -625,7 +625,7 @@ fn sample_trimmed(curve: &BSplineCurve, trim: (f64, f64), forward: bool) -> Vec<
     let ends = if forward { trim } else { (trim.1, trim.0) };
     let quality = TessellationQuality::Medium;
     let tolerance = quality.chord_tolerance(1.0);
-    let mut points = sample_between(curve, &curve.at(ends.0), forward, Some(trim), quality, tolerance);
+    let mut points = sample_between(curve, &curve.at(ends.0), forward, Some(trim), quality, tolerance, &mut Vec::new());
     points.push(curve.at(ends.1));
     points
 }

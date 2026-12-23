@@ -30,6 +30,8 @@ use crate::Point3;
 /// More than `cap` candidate corners fall back to the grid before evaluation.
 /// More than `cap` spans fall back to the corners (with the spans they
 /// rob), and past that to the grid alone: the per-edge work bound holds.
+/// That can leave detail out: an edge lives with it, a profile takes it up
+/// again (`profile_curve`).
 pub(super) fn with_knot_breaks(
     grid: &[f64],
     knots: &[f64],
@@ -58,13 +60,15 @@ pub(super) fn with_knot_breaks(
     if candidates.clone().nth(cap).is_some() {
         return grid.to_vec();
     }
-    let mut corners = Vec::new();
+    let (mut corners, mut flat) = (Vec::new(), Vec::new());
     for (knot, a, b) in candidates {
         if bends(knot, a, b) {
             corners.push(knot);
             if corners.len() >= cap {
                 return grid.to_vec();
             }
+        } else {
+            flat.push(knot);
         }
     }
     let mut breaks = skipped_span_ends(&distinct, grid, cap, &bends);
@@ -72,21 +76,24 @@ pub(super) fn with_knot_breaks(
     if breaks.is_empty() {
         return grid.to_vec();
     }
-    settle(grid, breaks, &distinct, cap, &bends)
+    settle(grid, breaks, &flat, &distinct, cap, &bends)
         // Over the cap: the corners, which a chord cuts worst, plus the ends
         // of any span a corner empties.
-        .or_else(|| settle(grid, corners, &distinct, cap, &bends))
+        .or_else(|| settle(grid, corners, &flat, &distinct, cap, &bends))
         .unwrap_or_else(|| grid.to_vec())
 }
 
-/// `grid` with `breaks` joined ([`take_grid_slots`]), plus the bending ends
-/// and middle of any knot span that held a grid parameter and lost it to
-/// them (taking a slot robs at most one span): too short to refine, such a
-/// span would chord whatever the lost sample caught. `None` past `cap` spans.
+/// `grid` with `breaks` joined ([`take_grid_slots`]), plus what bends off the
+/// chords that leaves: a grid parameter that lost its place, a corner that lay
+/// on a chord of the grid (`flat`), and the ends and middle of any knot span
+/// that held a grid parameter and lost it (taking a slot robs at most one
+/// span): too short to refine, such a span would chord whatever the lost
+/// sample caught. `None` past `cap` spans.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn settle(
     grid: &[f64],
     breaks: Vec<f64>,
+    flat: &[f64],
     distinct: &[(f64, usize)],
     cap: usize,
     bends: &impl Fn(f64, f64, f64) -> bool,
@@ -94,15 +101,12 @@ fn settle(
     let mut merged = take_grid_slots(grid, breaks, cap)?;
     let (lo, hi) = (grid[0], grid[grid.len() - 1]);
     let original_len = merged.len();
-    // A displaced grid point exactly on a knot is inside neither adjacent
-    // span. Test it against its replacement chord before restoring spans.
-    // Only displaced slots can trigger an evaluation.
-    for &t in grid {
-        if let Some((a, b)) = chord(t, &merged[..original_len]) {
-            let i = distinct.partition_point(|&(k, _)| k < t);
-            if i < distinct.len() && distinct[i].0 == t && bends(t, a, b) {
-                merged.push(t);
-            }
+    // A displaced grid point may have been the only sample on a bend beside
+    // the break that took its place, and a break bends the chord a flat corner
+    // lay on. Parameters still sampled have no chord and cost no evaluation.
+    for &t in grid.iter().chain(flat) {
+        if chord(t, &merged[..original_len]).is_some_and(|(a, b)| bends(t, a, b)) {
+            merged.push(t);
         }
     }
     for pair in distinct.windows(2) {
@@ -121,10 +125,9 @@ fn settle(
     (merged.len() - 1 <= cap).then_some(merged)
 }
 
-// Share the existing f64 ordering used by B-spline trim and surface cuts.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn order(points: &mut Vec<f64>) {
-    points.sort_by(f64::total_cmp);
+    points.sort_by(|a, b| crate::cmp_f64_nan_last(*a, *b));
     points.dedup();
 }
 

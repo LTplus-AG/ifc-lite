@@ -18,7 +18,8 @@
 
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
-use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh};
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::{BoolFailureReason, GeometryRouter, Mesh, TessellationQuality};
 use std::f64::consts::FRAC_PI_4;
 
 /// The host box `#6`, the shared directions and the identity placement `#4`.
@@ -74,6 +75,10 @@ impl Meshed {
         let mesh = self.result.as_ref().unwrap_or_else(|error| {
             panic!("the item must mesh, not error: {error}; failures {:?}", self.failures)
         });
+        // An open mesh has no volume to compare. Corners are one within a
+        // millimetre; a triangle that collapses at that grid bounds nothing.
+        let ledger = EdgeLedger::build(mesh, VertexKey::GridMul(1.0e3), Degenerate::SkipTriangle);
+        assert!(!ledger.is_empty() && ledger.directed_closed(), "the mesh is not closed; failures {:?}", self.failures);
         mesh_volume(mesh)
     }
 
@@ -93,9 +98,14 @@ impl Meshed {
 
 /// Mesh representation item `#id` of `data` through a fresh router.
 fn mesh_item(data: &str, id: u32) -> Meshed {
+    mesh_item_at(data, id, TessellationQuality::Medium)
+}
+
+fn mesh_item_at(data: &str, id: u32, quality: TessellationQuality) -> Meshed {
     let mut decoder = EntityDecoder::new(data);
     let entity = decoder.decode_by_id(id).expect("the item decodes");
-    let router = GeometryRouter::new();
+    let mut router = GeometryRouter::new();
+    router.set_tessellation_quality(quality);
     let result = router.process_representation_item(&entity, &mut decoder);
     let failures = router.take_csg_failures().into_values().flatten().map(|f| f.reason).collect();
     Meshed { result, failures }
@@ -433,6 +443,104 @@ fn issue_14115_a_bspline_with_a_non_finite_point_refuses_the_profile() {
     ] {
         let error = solid(size, weights).result.expect_err(what).to_string();
         assert!(error.contains("does not describe a profile segment"), "{what}: {error}");
+    }
+}
+
+/// A test point that is not finite between finite samples. Two control points
+/// with huge weights act only on 0.51..0.55, between the samples at 0.5 and
+/// 0.5625, and every point tested there is NaN or infinite: without the
+/// refusal the segment read as the straight line its samples lie on.
+#[test]
+fn issue_14115_a_non_finite_point_between_finite_samples_refuses_the_profile() {
+    let data = format!(
+        "{HOST}#30=IFCCARTESIANPOINTLIST2D(((8.,0.),(8.,8.),(0.,8.),(0.,0.)));\n#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n\
+#32=IFCCARTESIANPOINT((0.,0.));\n#33=IFCCARTESIANPOINT((1.,0.));\n#34=IFCCARTESIANPOINT((2.,0.));\n\
+#35=IFCCARTESIANPOINT((3.,-1000.));\n#36=IFCCARTESIANPOINT((4.,1000.));\n#37=IFCCARTESIANPOINT((5.,0.));\n\
+#38=IFCCARTESIANPOINT((6.,0.));\n#39=IFCCARTESIANPOINT((8.,0.));\n\
+#40=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#32,#33,#34,#35,#36,#37,#38,#39),.UNSPECIFIED.,.F.,.F.,\
+(3,1,1,1,1,1,3),(0.,0.51,0.52,0.53,0.54,0.55,1.),.UNSPECIFIED.,(1.,1.,1.,1.E308,1.E308,1.,1.,1.));\n\
+#41=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n#42=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#40);\n\
+#43=IFCCOMPOSITECURVE((#41,#42),.F.);\n#44=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#43);\n\
+#45=IFCEXTRUDEDAREASOLID(#44,#4,#2,1.);\n"
+    );
+    let error = mesh_item(&data, 45).result.expect_err("a curve with points that are not finite").to_string();
+    assert!(error.contains("does not describe a profile segment"), "{error}");
+}
+
+/// A profile `points - 1` wide and 2 high whose lower side is a B-spline over
+/// control points one apart, each at the `height` of its index, extruded 1.
+fn lower_side_profile(degree: usize, points: usize, quality: TessellationQuality, height: impl Fn(usize) -> f64) -> Meshed {
+    let width = points - 1;
+    let end = height(width);
+    let mut data = format!(
+        "{HOST}#30=IFCCARTESIANPOINTLIST2D((({width}.,{end:.6}),({width}.,2.),(0.,2.),(0.,0.)));\n#31=IFCINDEXEDPOLYCURVE(#30,$,.F.);\n"
+    );
+    for i in 0..points {
+        data += &format!("#{}=IFCCARTESIANPOINT(({i}.,{:.6}));\n", 1000 + i, height(i));
+    }
+    let list = |item: &dyn Fn(usize) -> String, count: usize| (0..count).map(item).collect::<Vec<_>>().join(",");
+    let spans = points - degree;
+    let refs = list(&|i| format!("#{}", 1000 + i), points);
+    let counts = list(&|i| if i == 0 || i == spans { degree + 1 } else { 1 }.to_string(), spans + 1);
+    let knots = list(&|i| format!("{i}."), spans + 1);
+    data += &format!(
+        "#36=IFCBSPLINECURVEWITHKNOTS({degree},({refs}),.UNSPECIFIED.,.F.,.F.,({counts}),({knots}),.UNSPECIFIED.);\n\
+#37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#31);\n#38=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n\
+#39=IFCCOMPOSITECURVE((#37,#38),.F.);\n#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n\
+#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
+    );
+    mesh_item_at(&data, 41, quality)
+}
+
+/// [`lower_side_profile`] at height 0 and 1 in turn.
+fn wave_profile(degree: usize, points: usize, quality: TessellationQuality) -> Meshed {
+    lower_side_profile(degree, points, quality, |i| (i % 2) as f64)
+}
+
+/// An edge's sampler joins at most 128 segments at Medium and 64 at Low. With
+/// more corners it left a uniform grid standing: with 257 points every sample
+/// sat at height 0, so the profile's area came out as 512 instead of 384.
+#[test]
+fn issue_14115_a_bspline_with_more_corners_than_edge_segments_keeps_its_area() {
+    use TessellationQuality::{Low, Medium};
+    // Each zigzag step takes a triangle of area 1/2 off the 2 high rectangle.
+    for (points, quality) in [(100, Medium), (128, Medium), (129, Medium), (130, Medium), (257, Medium), (65, Low), (66, Low), (257, Low)] {
+        let what = format!("{points} points at {quality:?}");
+        wave_profile(1, points, quality).assert_volume(1.5 * (points - 1) as f64, 0.01, &what);
+    }
+}
+
+/// Smooth curves with more bends than those segments can follow. The bends
+/// were found, did not fit and were dropped, or the segments ran out before
+/// them: the first curve read as 9.38. Each bump is one control point at
+/// height 1 among others at 0, and has the area 1 under it, less what the
+/// curve's end cuts off.
+#[test]
+fn issue_14115_a_smooth_bspline_with_more_bends_than_edge_segments_keeps_its_area() {
+    use TessellationQuality::{Low, Medium};
+    for (points, quality, every, under) in
+        [(73, Low, 5, 14.75), (145, Medium, 9, 15.875), (145, Medium, 5, 28.875), (73, Low, 9, 7.875)]
+    {
+        let bumps = lower_side_profile(2, points, quality, |i| if i % every == 1 { 1.0 } else { 0.0 });
+        let what = format!("{points} points at {quality:?}, every {every}th up");
+        bumps.assert_volume(2.0 * (points - 1) as f64 - under, 0.01 * under, &what);
+    }
+}
+
+/// A long gentle arch needs few points, however many knots it has.
+#[test]
+fn issue_14115_a_long_gentle_bspline_reads_with_few_points() {
+    use TessellationQuality::{Low, Medium};
+    // Along a parabola from 0 up to 1 and back, under which 2/3 of the width
+    // lies: it leaves 4/3 of the width below the top at 2.
+    for (points, quality) in [(145, Medium), (146, Medium), (400, Medium), (73, Low), (74, Low), (400, Low)] {
+        let width = (points - 1) as f64;
+        let arch = lower_side_profile(2, points, quality, |i| 4.0 * i as f64 * (width - i as f64) / (width * width));
+        let what = format!("{points} points at {quality:?}");
+        arch.assert_volume(width * 4.0 / 3.0, 0.02 * width, &what);
+        // At most 16 segments and 3 other sides, not one per knot.
+        let corners = arch.result.expect("asserted above").vertex_count();
+        assert!(corners < 400, "{what}: {corners} vertices");
     }
 }
 

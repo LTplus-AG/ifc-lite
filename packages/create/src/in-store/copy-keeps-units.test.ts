@@ -267,18 +267,27 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps a unit wh
   }
 });
 
-it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s keeps the offset of a temperature unit with the name of another one', async how => {
+it.each((Object.keys(HOW) as (keyof typeof HOW)[]).flatMap(how => [
   // A unit called `K` that counts from the freezing point: 20 is 293.15 K.
+  [how, 'K', '1.', '-273.15', 1, 273.15],
+  // 0 K is -459.67 degrees Fahrenheit.
+  [how, 'FAHRENHEIT', '0.5555555555555556', '-459.67', 5 / 9, 459.67 * 5 / 9],
+] as const))('an element %s keeps the offset of the temperature unit %s', async (how, name, factor, offset, siScale, siOffset) => {
+  // The second unit has the same name and size, and no offset.
   const model = await open(FILE.replace('#46,#48));', '#46,#48,#49));').replace('#40=IFCPROPERTYSET(', `#80=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);
-#81=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(1.),#80);
-#82=IFCCONVERSIONBASEDUNITWITHOFFSET(#33,.THERMODYNAMICTEMPERATUREUNIT.,'K',#81,-273.15);
-#49=IFCPROPERTYSINGLEVALUE('Temperature',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),#82);
+#81=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(${factor}),#80);
+#82=IFCCONVERSIONBASEDUNIT(#33,.THERMODYNAMICTEMPERATUREUNIT.,'${name}',#81);
+#83=IFCCONVERSIONBASEDUNITWITHOFFSET(#33,.THERMODYNAMICTEMPERATUREUNIT.,'${name}',#81,${offset});
+#49=IFCPROPERTYSINGLEVALUE('Temperature',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),#83);
 #40=IFCPROPERTYSET(`));
   model.view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
   const copy = HOW[how](model);
   const saved = await parse(new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true }).content);
   for (const id of [WALL, copy]) {
-    expect(extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Temperature'), `#${id}`).toMatchObject({ value: 20, unitSiScale: 1, unitSiOffset: 273.15 });
+    const temperature = extractPropertiesOnDemand(saved, id)[0].properties.find(p => p.name === 'Temperature');
+    expect(temperature?.value, `#${id}`).toBe(20);
+    expect(temperature?.unitSiScale, `#${id}`).toBeCloseTo(siScale, 12);
+    expect(temperature?.unitSiOffset, `#${id}`).toBeCloseTo(siOffset, 9);
   }
 });
 

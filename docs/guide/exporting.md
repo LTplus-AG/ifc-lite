@@ -1883,3 +1883,36 @@ the built WASM runtime; it is deliberately opt-in and does not run during normal
 model loading or ordinary IFC export.
 
 Native export options expose `layer_slicing` (GLB: `with_layer_slicing(true)`); it defaults to false for GLB, OBJ, USD and BOS. Native callers can use `ProcessingRequest::layer_slicing(true)` directly.
+
+## Reading `.xlsx` workbooks
+
+`@ifc-lite/export` provides a bounded OOXML `.xlsx` reader (`readXlsxWorkbook`
+and `selectXlsxHeaderRow`). The Flow nodes
+read workbooks with their own `readXlsxTable`. It inflates only the selected worksheet, preserves cell
+types, dates, shared and rich text, number formats, alignment indentation,
+merged ranges, and sheet visibility state, and refuses files over the configured
+limits with a structured `XlsxReadError`. A limit you pass must be a whole number
+of 0 or more; `undefined` keeps the default.
+
+A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
+date format is read as a number, with a warning. A cell with a time-only format
+gives the time as `value` and the stored number as `rawNumber`, because that
+number can hold a date as well.
+
+Cells and rows without content count against a limit of their own
+(`maxEmptyCells`, 1,000,000 by default), so a sheet with large formatted blank
+areas can still be read. `escapeXlsxCellText` prepares text for a cell of a
+workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
+
+```typescript
+import { readXlsxWorkbook, selectXlsxHeaderRow } from '@ifc-lite/export';
+
+// Reads the first visible sheet. Pass `sheet: 'Name'` for another one.
+const workbook = readXlsxWorkbook(bytes, {
+  visibleOnlyDefault: true,
+  mergeMode: 'master-only',
+});
+console.log(workbook.sheets.map((sheet) => `${sheet.name} (${sheet.state})`));
+const { headers, dataRows } = selectXlsxHeaderRow(workbook);
+console.log(headers, dataRows.length);
+```

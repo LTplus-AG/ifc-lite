@@ -1,0 +1,284 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Bounded OOXML worksheet parser (`<sheetData>`, `<row>`, `<c>`, and
+ * `<mergeCells>`), handling missing or out-of-order row/cell references,
+ * ignoring `<dimension>`, and filling omitted rows inside vertical merges in
+ * `'repeat-master'` mode within the shared row, column, cell, and text limits.
+ */
+
+import { XlsxReadError, type XlsxLimits } from './xlsx-zip.js';
+import {
+  forEachElement,
+  parseAttributes,
+  readTagInner,
+  sanitizeXml,
+} from './xlsx-xml-scan.js';
+import type { SharedStringEntry } from './xlsx-xml.js';
+import type { CellStyleInfo } from './xlsx-styles.js';
+import {
+  EXCEL_MAX_COLS,
+  EXCEL_MAX_ROWS,
+  decodeXlsxCell,
+  emptyCell,
+  parseCellRef,
+  parseMergeRanges,
+  type XlsxCell,
+  type XlsxMergeRange,
+} from './xlsx-cell-decode.js';
+
+export interface XlsxRichRow {
+  /** 1-based worksheet row number. */
+  readonly rowNumber: number;
+  /** Dense cell array `0..maxCol`, each entry carrying its 1-based `col`. */
+  readonly cells: XlsxCell[];
+}
+
+const ROW_ATTRS = new Set(['r']);
+const CELL_ATTRS = new Set(['r', 't', 's']);
+
+function inferRowNumberFromCells(xml: string, start: number, end: number): number | undefined {
+  let found: number | undefined;
+  forEachElement(
+    xml,
+    'c',
+    (el) => {
+      const attrs = parseAttributes(xml, el.attrStart, el.attrEnd, ROW_ATTRS);
+      if (!attrs.r) return;
+      const parsed = parseCellRef(attrs.r);
+      if (parsed) {
+        found = parsed.row;
+        return false;
+      }
+    },
+    { start, end, withBody: false },
+  );
+  return found;
+}
+
+const cellKey = (row: number, col: number): number => row * (EXCEL_MAX_COLS + 1) + col;
+
+/** Merged range per covered cell; `parseMergeRanges` bounds how many there are. */
+function indexMergedCells(merges: readonly XlsxMergeRange[]): Map<number, XlsxMergeRange> {
+  const byCell = new Map<number, XlsxMergeRange>();
+  for (const merge of merges) {
+    for (let row = merge.startRow; row <= merge.endRow; row++) {
+      for (let col = merge.startCol; col <= merge.endCol; col++) {
+        const key = cellKey(row, col);
+        if (!byCell.has(key)) byCell.set(key, merge);
+      }
+    }
+  }
+  return byCell;
+}
+
+export function parseWorksheet(
+  rawXml: string,
+  sharedStrings: readonly SharedStringEntry[],
+  styles: readonly CellStyleInfo[],
+  date1904: boolean,
+  mergeMode: 'master-only' | 'repeat-master',
+  limits: XlsxLimits,
+): { rows: XlsxRichRow[]; merges: XlsxMergeRange[]; warnings: string[] } {
+  const xml = sanitizeXml(rawXml, 'worksheet');
+  const merges = parseMergeRanges(xml, limits);
+  const mergeByCell = indexMergedCells(merges);
+
+  const masterValues = new Map<string, XlsxCell>();
+  const parsedRows = new Map<number, Map<number, XlsxCell>>();
+  const rowMaxCols = new Map<number, number>();
+  const warnings: string[] = [];
+  let runningCells = 0;
+  let contentCells = 0;
+  let emptyCells = 0;
+  let totalText = 0;
+
+  const checkCells = (count: number, rowNumber: number): void => {
+    if (count <= limits.maxCells) return;
+    throw new XlsxReadError(
+      'XLSX_LIMIT_EXCEEDED',
+      `Worksheet exceeds the ${limits.maxCells}-cell limit (row ${rowNumber}).`,
+      { details: { limitKind: 'cells', limit: limits.maxCells, row: rowNumber } },
+    );
+  };
+
+  const setRowCell = (rowNumber: number, colIndex: number, cell: XlsxCell): void => {
+    let rowMap = parsedRows.get(rowNumber);
+    if (!rowMap) {
+      if (parsedRows.size >= limits.maxRows) {
+        throw new XlsxReadError(
+          'XLSX_LIMIT_EXCEEDED',
+          `Worksheet exceeds the ${limits.maxRows}-row limit.`,
+          { details: { limitKind: 'rows', limit: limits.maxRows } },
+        );
+      }
+      rowMap = new Map<number, XlsxCell>();
+      parsedRows.set(rowNumber, rowMap);
+      rowMaxCols.set(rowNumber, -1);
+    }
+    rowMap.set(colIndex, cell);
+    const prevMax = rowMaxCols.get(rowNumber) ?? -1;
+    if (colIndex > prevMax) {
+      const prevWidth = prevMax >= 0 ? prevMax + 1 : 0;
+      const newWidth = colIndex + 1;
+      runningCells += newWidth - prevWidth;
+      checkCells(runningCells, rowNumber);
+      rowMaxCols.set(rowNumber, colIndex);
+    }
+  };
+
+  // Blank cells and rows leave no result, so nothing else bounds the work on them.
+  const countEmpty = (rowNumber: number): void => {
+    if (++emptyCells <= limits.maxEmptyCells) return;
+    throw new XlsxReadError(
+      'XLSX_LIMIT_EXCEEDED',
+      `Worksheet holds more than ${limits.maxEmptyCells} empty cells and rows (row ${rowNumber}). Clear the formatting of unused cells and save the file again.`,
+      { details: { limitKind: 'empty-cells', limit: limits.maxEmptyCells, row: rowNumber } },
+    );
+  };
+
+  const sheetData = readTagInner(xml, 'sheetData');
+  if (sheetData === undefined) {
+    throw new XlsxReadError('INVALID_XLSX', 'Worksheet XML is missing <sheetData>.');
+  }
+  const sheetDataInner = sheetData;
+  let seqRow = 0;
+
+  forEachElement(sheetDataInner, 'row', (rowEl) => {
+    const rowAttrs = parseAttributes(sheetDataInner, rowEl.attrStart, rowEl.attrEnd, ROW_ATTRS);
+    const hasExplicitR = rowAttrs.r !== undefined && rowAttrs.r.trim() !== '';
+    let rowNumber: number;
+    if (hasExplicitR) {
+      rowNumber = Number(rowAttrs.r!.trim());
+    } else if (!rowEl.selfClosing && rowEl.bodyEnd > rowEl.bodyStart) {
+      rowNumber = inferRowNumberFromCells(sheetDataInner, rowEl.bodyStart, rowEl.bodyEnd) ?? seqRow + 1;
+    } else {
+      rowNumber = seqRow + 1;
+    }
+    if (!Number.isInteger(rowNumber) || rowNumber < 1 || rowNumber > EXCEL_MAX_ROWS) {
+      throw new XlsxReadError('INVALID_XLSX', `Invalid worksheet row number "${rowAttrs.r ?? ''}".`);
+    }
+    seqRow = rowNumber;
+    if (rowEl.selfClosing || rowEl.bodyEnd <= rowEl.bodyStart) {
+      countEmpty(rowNumber);
+      return;
+    }
+
+    let nextCol = 0;
+    forEachElement(
+      sheetDataInner,
+      'c',
+      (cellEl) => {
+        const attrs = parseAttributes(sheetDataInner, cellEl.attrStart, cellEl.attrEnd, CELL_ATTRS);
+        let colIndex: number;
+        if (attrs.r && attrs.r.trim() !== '') {
+          const parsedRef = parseCellRef(attrs.r);
+          if (!parsedRef) {
+            throw new XlsxReadError('INVALID_XLSX', `Invalid cell reference "${attrs.r}" at row ${rowNumber}.`);
+          }
+          colIndex = parsedRef.col;
+        } else {
+          colIndex = nextCol;
+        }
+        nextCol = colIndex + 1;
+
+        const colNumber = colIndex + 1;
+        const merge = mergeByCell.get(cellKey(rowNumber, colNumber));
+        const isSlave = merge !== undefined && (rowNumber !== merge.startRow || colNumber !== merge.startCol);
+        if (isSlave) {
+          countEmpty(rowNumber);
+          return;
+        }
+
+        const rawStyle = attrs.s?.trim();
+        const styleIdx = rawStyle !== undefined && rawStyle !== '' ? Number(rawStyle) : -1;
+        const style = Number.isInteger(styleIdx) && styleIdx >= 0 && styleIdx < styles.length ? styles[styleIdx] : undefined;
+        const cell = decodeXlsxCell(
+          attrs.t ?? '',
+          style,
+          sheetDataInner,
+          cellEl.bodyStart,
+          cellEl.bodyEnd,
+          rowNumber,
+          colNumber,
+          sharedStrings,
+          date1904,
+          warnings,
+        );
+
+        if (merge && rowNumber === merge.startRow && colNumber === merge.startCol) {
+          masterValues.set(`${rowNumber}:${colNumber}`, cell);
+        }
+        const beyondColumns = colIndex >= limits.maxColumns;
+        if (cell.kind === 'empty' && (cell.indent === 0 || beyondColumns)) {
+          countEmpty(rowNumber);
+          return;
+        }
+        // Only content counts here: a formatted blank cell far to the right is no reason to refuse.
+        if (beyondColumns) {
+          throw new XlsxReadError(
+            'XLSX_LIMIT_EXCEEDED',
+            `Worksheet row ${rowNumber} exceeds the ${limits.maxColumns}-column limit.`,
+            { details: { limitKind: 'columns', limit: limits.maxColumns, row: rowNumber } },
+          );
+        }
+        // `setRowCell` counts positions; this also counts one position given many times.
+        checkCells(++contentCells, rowNumber);
+        totalText += cell.value.length;
+        if (totalText > limits.maxTextChars) {
+          throw new XlsxReadError(
+            'XLSX_LIMIT_EXCEEDED',
+            `Worksheet text exceeds the ${limits.maxTextChars}-character limit (row ${rowNumber}).`,
+            { details: { limitKind: 'text', limit: limits.maxTextChars, row: rowNumber } },
+          );
+        }
+        setRowCell(rowNumber, colIndex, cell);
+      },
+      { start: rowEl.bodyStart, end: rowEl.bodyEnd },
+    );
+  });
+
+  if (mergeMode === 'repeat-master' && merges.length > 0) {
+    for (const merge of merges) {
+      const master = masterValues.get(`${merge.startRow}:${merge.startCol}`);
+      if (!master || (master.kind === 'empty' && master.indent === 0)) continue;
+      if (merge.endCol > limits.maxColumns) {
+        throw new XlsxReadError(
+          'XLSX_LIMIT_EXCEEDED',
+          `Worksheet row ${merge.startRow} exceeds the ${limits.maxColumns}-column limit.`,
+          { details: { limitKind: 'columns', limit: limits.maxColumns, row: merge.startRow } },
+        );
+      }
+      for (let r = merge.startRow; r <= merge.endRow; r++) {
+        for (let colNum = merge.startCol; colNum <= merge.endCol; colNum++) {
+          if (r === merge.startRow && colNum === merge.startCol) continue;
+          totalText += master.value.length;
+          if (totalText > limits.maxTextChars) {
+            throw new XlsxReadError(
+              'XLSX_LIMIT_EXCEEDED',
+              `Worksheet text exceeds the ${limits.maxTextChars}-character limit (row ${r}).`,
+              { details: { limitKind: 'text', limit: limits.maxTextChars, row: r } },
+            );
+          }
+          setRowCell(r, colNum - 1, { ...master, col: colNum });
+        }
+      }
+    }
+  }
+
+  const rowNumbers = Array.from(parsedRows.keys()).sort((a, b) => a - b);
+  const rows: XlsxRichRow[] = [];
+  for (const rowNumber of rowNumbers) {
+    const rowMap = parsedRows.get(rowNumber)!;
+    const maxCol = rowMaxCols.get(rowNumber) ?? -1;
+    if (maxCol < 0) continue;
+    const width = maxCol + 1;
+    const cells: XlsxCell[] = new Array<XlsxCell>(width);
+    for (let c = 0; c < width; c++) cells[c] = rowMap.get(c) ?? emptyCell(c + 1);
+    rows.push({ rowNumber, cells });
+  }
+
+  return { rows, merges, warnings };
+}

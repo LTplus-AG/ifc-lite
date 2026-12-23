@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Ending the false leap day of 1900 one day late reads 1 March 1900 as 2 March in a workbook with the 1900 date system.",
+  "key": "packages/export/src/xlsx-styles.ts",
+  "mutation": "tests/evidence/xlsx-reader-dates/leap-day.oracle.patch",
+  "test": "packages/export/src/xlsx-reader-files.test.ts"
+}

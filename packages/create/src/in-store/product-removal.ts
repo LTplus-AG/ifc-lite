@@ -3,10 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** #12372: deleting a product alone leaves the records only it used, each invalid on export: its
- * IfcProductDefinitionShape (ShapeOfProduct is SET [1:?]), its IfcLocalPlacement (PlacesObject, IFC2X3), an
- * IfcOpeningElement that voided it, and a material usage whose only association was this product. They are removed
- * with it in one atomic edit, so undo restores every one of them and redo removes them again. */
-import { effectiveReferencers } from '@ifc-lite/export';
+ * IfcProductDefinitionShape (ShapeOfProduct is SET [1:?]), its IfcLocalPlacement (PlacesObject, IFC2X3), the
+ * openings, projections and surface features that belong to it (each needs exactly one host, #14626), and a material
+ * usage whose only association was this product. They are removed with it in one atomic edit, so undo restores every one
+ * of them and redo removes them again. */
+import { effectiveReferencers, HOST_FEATURE_RELATIONS } from '@ifc-lite/export/step-records';
 import { recordCompoundMutation, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { AnchorEntityReader } from './resolve-anchor.js';
@@ -15,33 +16,32 @@ import { retireProductPlacement, retireProductShape } from './product-shape-reti
 
 const PLACEMENT_SLOT = 5;
 const REPRESENTATION_SLOT = 6;
-const VOID_RELATING_SLOT = 4;
-const VOID_OPENING_SLOT = 5;
 const FILL_OPENING_SLOT = 4;
 const FILL_ELEMENT_SLOT = 5;
 const MATERIAL_RELATED_SLOT = 4;
 const MATERIAL_RELATING_SLOT = 5;
 const MATERIAL_USAGES = new Set(['IFCMATERIALLAYERSETUSAGE', 'IFCMATERIALPROFILESETUSAGE']);
 
-/** Placements named by an opening's placement as PlacementRelTo, with the frame they get once the opening's is gone.
- * When nothing but those openings is relative to the deleted host's placement either, they skip it too, so it can retire. */
-function reparentPlan(reader: AnchorEntityReader, openingPlacements: readonly number[], hostPlacement: number | null) {
+/** Placements named by a feature's placement as PlacementRelTo, with the frame they get once the feature's is gone.
+ * When nothing but those features is relative to the deleted host's placement either, they skip it too, so it can retire. */
+function reparentPlan(reader: AnchorEntityReader, featurePlacements: readonly number[], hostPlacement: number | null) {
   const plan: { placementId: number; parent: number | null; frame: NonNullable<ReturnType<typeof axis3d>> }[] = [];
-  if (openingPlacements.length === 0) return plan;
-  const targets = new Set(openingPlacements);
+  // A feature may share its host's placement, which stays while another product is relative to it.
+  const targets = new Set(featurePlacements.filter(id => id !== hostPlacement));
+  if (targets.size === 0) return plan;
   const placements = [...reader.ids('IFCLOCALPLACEMENT')].map(id => ({ id, entity: reader.entity(id) }));
   const relTo = (entity: { attributes: unknown[] } | null | undefined) => refId(entity?.attributes[0]);
   const hostHeld = hostPlacement !== null && placements.some(p => relTo(p.entity) === hostPlacement && !targets.has(p.id));
   const host = hostPlacement === null ? null : reader.entity(hostPlacement);
   for (const { id, entity } of placements) {
-    const openingId = relTo(entity);
-    if (openingId === null || !targets.has(openingId)) continue;
-    const opening = reader.entity(openingId);
-    const outer = axis3d(reader, opening?.attributes[1]);
+    const featureId = relTo(entity);
+    if (featureId === null || !targets.has(featureId) || targets.has(id)) continue;
+    const feature = reader.entity(featureId);
+    const outer = axis3d(reader, feature?.attributes[1]);
     const inner = axis3d(reader, entity?.attributes[1]);
-    // An unreadable frame leaves the placement as it is: the opening's placement then stays.
+    // An unreadable frame leaves the placement as it is: the feature's placement then stays.
     if (!outer || !inner) continue;
-    let frame = composeFrame(outer, inner), parent = relTo(opening);
+    let frame = composeFrame(outer, inner), parent = relTo(feature);
     if (parent !== null && parent === hostPlacement && !hostHeld) {
       const hostFrame = axis3d(reader, host?.attributes[1]);
       if (hostFrame) { frame = composeFrame(hostFrame, frame); parent = relTo(host); }
@@ -53,6 +53,30 @@ function reparentPlan(reader: AnchorEntityReader, openingPlacements: readonly nu
 
 function refs(value: unknown): number[] {
   return (Array.isArray(value) ? value : [value]).map(refId).filter((id): id is number => id !== null);
+}
+
+/** The features (openings, projections, surface features) that lose their host with `productId`, innermost first, and the
+ * relationships that tie them to it. A feature another host still has through the same kind of relationship stays, as in
+ * the Rust delete (`plan/delete/unhost.rs`). */
+function hostedFeatures(reader: AnchorEntityReader, productId: number): { features: number[]; relationships: number[] } {
+  const ties = HOST_FEATURE_RELATIONS.flatMap(({ type, hostAttr, featureAttr }) => [...reader.ids(type)].flatMap(id => {
+    const entity = reader.entity(id);
+    if (!entity) return [];
+    const slot = (name: string) => entity.attributes[entity.names.indexOf(name)];
+    return [{ id, type, host: refId(slot(hostAttr)), features: new Set(refs(slot(featureAttr))) }];
+  }));
+  const relationships: number[] = [];
+  const gone = new Set([productId]);
+  // A Set visits what is added to it on the way, so a feature that hosts another one takes that along.
+  for (const host of gone) for (const tie of ties) {
+    if (tie.host !== host) continue;
+    relationships.push(tie.id);
+    for (const feature of tie.features) {
+      if (!ties.some(other => other.type === tie.type && other.features.has(feature) && !gone.has(other.host ?? -1))) gone.add(feature);
+    }
+  }
+  gone.delete(productId);
+  return { features: [...gone].reverse(), relationships };
 }
 
 /** Removes `productId`, and what only it used; returns every removed id (empty when `productId` was not live).
@@ -76,22 +100,20 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
   if (!entity) return [];
   if (!entity.names.includes('ObjectPlacement')) return draft.removeEntity(productId) ? [productId] : [];
 
-  const voids = [...reader.ids('IFCRELVOIDSELEMENT')].map(id => ({ id, entity: reader.entity(id) }))
-    .filter(rel => rel.entity && refId(rel.entity.attributes[VOID_RELATING_SLOT]) === productId);
-  const openings = voids.map(rel => refId(rel.entity!.attributes[VOID_OPENING_SLOT])).filter((id): id is number => id !== null);
-  const openingSet = new Set(openings);
+  const { features, relationships } = hostedFeatures(reader, productId);
+  const featureSet = new Set(features);
   // A fill relationship goes with the opening it fills, and with the door or window it names as the filling.
   const fills = [...reader.ids('IFCRELFILLSELEMENT')].filter(id => {
     const attributes = reader.entity(id)?.attributes;
-    return openingSet.has(refId(attributes?.[FILL_OPENING_SLOT]) ?? -1) || refId(attributes?.[FILL_ELEMENT_SLOT]) === productId;
+    return featureSet.has(refId(attributes?.[FILL_OPENING_SLOT]) ?? -1) || refId(attributes?.[FILL_ELEMENT_SLOT]) === productId;
   });
-  // An opening goes before its host so the host's placement, which the opening's is relative to, is free to retire.
-  const doomed = [...openings, productId];
+  // A feature goes before its host so the host's placement, which the feature's is relative to, is free to retire.
+  const doomed = [...features, productId];
   const owned = doomed.map(id => {
     const record = reader.entity(id);
     return { id, placement: refId(record?.attributes[PLACEMENT_SLOT]), shape: refId(record?.attributes[REPRESENTATION_SLOT]) };
   });
-  const reparent = reparentPlan(reader, owned.slice(0, openings.length).flatMap(o => o.placement === null ? [] : [o.placement]), owned[owned.length - 1]!.placement);
+  const reparent = reparentPlan(reader, owned.slice(0, features.length).flatMap(o => o.placement === null ? [] : [o.placement]), owned[owned.length - 1]!.placement);
   const gone = new Set(doomed);
   const materialRels = [...reader.ids('IFCRELASSOCIATESMATERIAL')].map(id => ({ id, entity: reader.entity(id) }))
     .filter(rel => rel.entity && refs(rel.entity.attributes[MATERIAL_RELATED_SLOT]).some(id => gone.has(id)));
@@ -99,7 +121,7 @@ function removeProductFromDraft(store: IfcDataStore, draft: StoreEditor, product
   if (!draft.removeEntity(productId)) return [];
   const removed = [productId];
   const drop = (id: number) => { if (draft.removeEntity(id)) removed.push(id); };
-  for (const id of [...fills, ...voids.map(rel => rel.id), ...openings]) drop(id);
+  for (const id of [...fills, ...relationships, ...features]) drop(id);
 
   // A filling placed in the opening keeps its world frame: it is re-parented to the opening placement's parent through
   // fresh records, since the opening's axis placement and its points may be shared.

@@ -90,7 +90,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const [id, name] of dto.state.deletedSets.quantity) { const key = id + ':' + name; if (state.deletedQsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedQsets.add(key); }
   for (const [id, row] of dto.state.detachedSets ?? []) bucket(state.detachedSets, id, detachKey(row), row);
   const positions = dto.state.creationPositions ?? positionsFromListOrder(dto.state.createdEntities.map(row => row.expressId));
-  for (const [id, position] of positions) unique(state.creationPositions, id, position);
+  for (const [id, position] of positions) { unique(state.creationPositions, id, position); state.positionFloor = Math.min(state.positionFloor, Math.floor(position)); }
   for (const row of dto.state.createdEntities) {
     if (state.newEntities.has(row.expressId)) throw new Error('Duplicate overlay snapshot target.');
     state.newEntities.set(row.expressId, row, state.creationPositions.get(row.expressId) ?? row.expressId);

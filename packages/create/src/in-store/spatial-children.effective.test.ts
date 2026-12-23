@@ -126,10 +126,12 @@ describe('in-store authoring over the edited model (#5249)', () => {
 
   it('a containment removed and restored through the API keeps the order of the storey elements (#14449)', async () => {
     const { store, view, editor } = await session();
-    const contain = (id: number) => editor.addEntity('IfcRelContainedInSpatialStructure',
-      [`2RELCONT${String(id).padStart(14, '0')}`, null, null, null, [`#${id}`], '#4']).expressId;
+    // Ids that do not ascend, so the order cannot come from them.
+    const relations = [930, 910, 920];
+    const contain = (id: number, i: number) => view.restoreNewEntity({ expressId: relations[i], type: 'IFCRELCONTAINEDINSPATIALSTRUCTURE',
+      attributes: [`2RELCONT${String(id).padStart(14, '0')}`, null, null, null, [`#${id}`], '#4'] });
     const walls = ['A', 'B', 'C'].map(name => editor.addEntity('IfcWall', [`2WALL${name.padStart(17, '0')}`, null, name, null, null, null, null, null, null]).expressId);
-    const relations = walls.map(contain);
+    walls.forEach(contain);
     const elements = () => buildRelatingChildrenIndex(store, new EntityExtractor(store.source), createOverlayLookup(view),
       'IFCRELCONTAINEDINSPATIALSTRUCTURE', 5, 4).get(4);
     const before = elements();

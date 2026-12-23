@@ -105,20 +105,30 @@ function captureSnapshot(access: ReturnType<typeof cooperativeOverlay>): Overlay
   return cloneMaterializedOverlay(access.capture());
 }
 
-/** Positions for the combined records. The preferred overlay keeps its own, which
- * its undo records refer to. The other records stay before all of them. */
-function mergedPositions(lower: OverlaySnapshot, preferred: OverlaySnapshot): Map<number, number> {
-  const positions = (state: OverlaySnapshot) => [...state.newEntities.keys(), ...state.forgottenCreatedEntities]
-    .map((id): [number, number] => [id, state.creationPositions.get(id) ?? id]);
-  const rows = positions(lower);
-  let floor = Infinity, last = 0;
-  for (const [, position] of positions(preferred)) floor = Math.min(floor, position);
-  for (const [, position] of rows) last = Math.max(last, position);
-  const scale = last < floor ? 1 : floor / (last + 1);
-  return new Map([
-    ...rows.map(([id, position]): [number, number] => [id, position * scale]).filter(([id, position]) => id !== position),
-    ...preferred.creationPositions,
-  ]);
+/** Whole numbers for `ids` in their order, all of them below `floor`. */
+function placeBelow(floor: number, ids: readonly number[]): Array<[id: number, position: number]> {
+  return ids.map((id, index) => [id, floor - ids.length + index]);
+}
+
+/** Positions for the combined added records. The preferred overlay keeps its own, which its undo records
+ * refer to, also for records that are gone. So the other records go below every position it has used. */
+function mergedPositions(lower: OverlaySnapshot, preferred: OverlaySnapshot): Pick<OverlaySnapshot, 'creationPositions' | 'positionFloor'> {
+  const at = (id: number) => lower.creationPositions.get(id) ?? id;
+  const ids = [...lower.newEntities.keys(), ...lower.forgottenCreatedEntities].sort((a, b) => at(a) - at(b));
+  return {
+    creationPositions: new Map([...placeBelow(preferred.positionFloor, ids), ...preferred.creationPositions]),
+    positionFloor: preferred.positionFloor - ids.length,
+  };
+}
+
+/** The same for edited records, whose rows a merge collects anew. */
+function keepEditedPositions(merged: OverlaySnapshot, preferred: OverlaySnapshot): void {
+  const kept = preferred.overriddenEntities, ids = [...merged.overriddenEntities.keys()];
+  const added = ids.filter(id => !kept.has(id));
+  const positions = new Map(placeBelow(merged.positionFloor, added));
+  for (const id of ids) if (kept.has(id)) positions.set(id, kept.positionOf(id));
+  merged.positionFloor -= added.length;
+  merged.overriddenEntities = NewEntityMap.from(new Map(merged.overriddenEntities), positions);
 }
 
 function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): OverlaySnapshot {
@@ -131,7 +141,7 @@ function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): Ove
     if (recorded && !sameOverlayValue(recorded, row)) throw new Error('Conflicting overlay history entries.');
     journal.set(row.id, row);
   }
-  const creationPositions = mergedPositions(other, preferred);
+  const positions = mergedPositions(other, preferred);
   return {
     propertyTargets: mapUnion(other.propertyTargets, preferred.propertyTargets),
     quantityTargets: mapUnion(other.quantityTargets, preferred.quantityTargets),
@@ -148,8 +158,8 @@ function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): Ove
     attributeMutations: mapUnion(other.attributeMutations, preferred.attributeMutations),
     positionalAttrMutations: unionBuckets(other.positionalAttrMutations, preferred.positionalAttrMutations),
     typeMutations: mapUnion(other.typeMutations, preferred.typeMutations),
-    newEntities: NewEntityMap.from(mapUnion(other.newEntities, preferred.newEntities), creationPositions),
-    creationPositions,
+    newEntities: NewEntityMap.from(mapUnion(other.newEntities, preferred.newEntities), positions.creationPositions),
+    ...positions,
     // Rebuild reference candidates from the combined attribute and type rows.
     overriddenEntities: new NewEntityMap(),
     overriddenSourceIds: new Set(),
@@ -202,6 +212,7 @@ export function prepareMutationViewMerge(preferred: MutablePropertyView, others:
   }
 
   const merged = sources.length > 0 ? live.rebuild(snapshot) : original;
+  if (sources.length > 0) keepEditedPositions(merged, original);
   let committed = false;
   return {
     isShadowed(mutation: Mutation): boolean {

@@ -54,6 +54,7 @@ export class MutableOverlayState {
   protected newEntities: NewEntityMap = new NewEntityMap();
   /** Creation positions of added records, live or deleted, that differ from the express id. */
   protected creationPositions: Map<number, number> = new Map();
+  protected positionFloor = 1; // No position is lower, also not in an open undo record. A merge lowers it.
   // Class and possible-reference rows; no geometry payload is copied here.
   protected overriddenEntities: NewEntityMap = new NewEntityMap();
   protected overriddenSourceIds: Set<number> = new Set();
@@ -351,7 +352,7 @@ export class MutableOverlayState {
       positionalAttrMutations: this.positionalAttrMutations,
       typeMutations: this.typeMutations,
       newEntities: this.newEntities,
-      creationPositions: this.creationPositions,
+      creationPositions: this.creationPositions, positionFloor: this.positionFloor,
       overriddenEntities: this.overriddenEntities,
       overriddenSourceIds: this.overriddenSourceIds,
       tombstones: this.tombstones,

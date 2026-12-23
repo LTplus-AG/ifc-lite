@@ -41,7 +41,7 @@ export function cloneMaterializedOverlay(state: OverlaySnapshot): OverlaySnapsho
 
 /** Undo puts an edited record back by its position, so a copy keeps the positions of its
  * source (#14449). Added records do not need this: `creationPositions` holds theirs. */
-function withPositions(copy: Map<number, NewEntity>, source: NewEntityMap): NewEntityMap {
+export function withPositions(copy: Map<number, NewEntity>, source: NewEntityMap): NewEntityMap {
   return NewEntityMap.from(copy, new Map(Array.from(copy.keys(), id => [id, source.positionOf(id)])));
 }
 

@@ -408,7 +408,7 @@ describe('creation positions in saved states (#14449)', () => {
     expectOrder(open({ ...state, later: 1, state: { ...state.state, later: [[1, 2]] } }), range(3));
   });
 
-  it.each([0, -1, null, 'x', 1000])('refuses the position %s', position => {
+  it.each([-(2 ** 60), null, 'x', 1000])('refuses the position %s', position => {
     const state = save(mixedSession());
     expect(() => open({ ...state, state: { ...state.state, creationPositions: [[5, position]] } })).toThrow('Invalid snapshot creation position');
   });

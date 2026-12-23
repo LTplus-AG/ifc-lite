@@ -78,7 +78,8 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
  * `index` in source byte order, Rust's `ModelIndex::order`. `CompactEntityIndex`
  * iterates by ascending express id, which differs when a model's DATA section
  * is not in ascending id order; the merged writers emit, and mint re-stamped
- * GlobalIds, in source order (#12719). An index already in order is returned
+ * GlobalIds, in source order (#12719), and `StepExporter` writes in it through
+ * {@link writtenSourceRecords} (#14624). An index already in order is returned
  * as is. One already sorted for a single drop in offsets (the primary index,
  * then deferred atoms) is merged as two runs without a copy.
  */
@@ -119,6 +120,41 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
       for (const k of order) yield [ids[k], { type: types[k], byteOffset: offsets[k], byteLength: lengths[k] }];
     },
   };
+}
+
+/**
+ * The records of a source `index` that `StepExporter` writes, in source order
+ * ({@link inSourceOrder}): the order readers list an element's property sets in,
+ * so a save must not change it (#14624). Pass the source index, not one with the
+ * session's own records in it: those have no place in the file, and would make an
+ * ordered index look unordered and be sorted.
+ *
+ * A repeated express id keeps the LAST record with that id, the one core's index
+ * resolves it to (#7682, EXPORT-STEP-11; the Rust twin is `step_index::RecordIndex`),
+ * and each record dropped is reported in `warnings`, in the Rust writer's words.
+ * Equal ids are adjacent in the index, in file order, but not in source order, so
+ * they are found before the walk; only their offsets are held.
+ */
+export function* writtenSourceRecords(
+  index: CompleteEntityIndex,
+  isDeleted: (id: number) => boolean,
+  warnings: string[],
+): Generator<[number, ExportEntityRef]> {
+  const superseded = new Set<number>();
+  let heldId = -1, heldOffset = -1;
+  for (const [id, ref] of index) {
+    if (id === heldId && !isDeleted(id)) {
+      superseded.add(heldOffset);
+      warnings.push(
+        `Entity #${id} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
+      );
+    }
+    heldId = id;
+    heldOffset = ref.byteOffset;
+  }
+  for (const entry of inSourceOrder(index)) {
+    if (!superseded.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
+  }
 }
 
 /** Largest EXPRESS id across a (complete) entity index. */

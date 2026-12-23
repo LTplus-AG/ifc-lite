@@ -53,6 +53,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { getCompleteEntityIndex, writtenSourceRecords } from './entity-iteration.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
@@ -152,12 +153,11 @@ export function writeSourceEntityLines(
         : line;
       if (text !== null) pass.entities.push(text);
     };
-    // Extract existing entities from source. The effective index has already
-    // dropped everything the overlay tombstoned, so there is no separate
-    // deleted check to forget here.
-    for (const [expressId, entityRef] of lastRecordPerId(pass.effective, pass.warnings)) {
-      // Skip overlay-only entities — emitted by the overlay-created-entities
-      // block back in `export()`.
+    // Extract existing entities from source, in the order of the file (#14624),
+    // less those the overlay tombstoned. Overlay-created entities are not in this
+    // index: the overlay-created-entities block back in `export()` emits them.
+    const records = writtenSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass.warnings);
+    for (const [expressId, entityRef] of records) {
       // A ref this source cannot address is skipped by the same test rather
       // than decoded: `decodeUtf8` clamps such a range and the empty string
       // it returns used to be pushed into the file as a blank line, leaving
@@ -369,29 +369,4 @@ export function writeSourceEntityLines(
     for (const line of pass.enums.curves.added()) pass.entities.push(line); // #12611: the points the polylines name
     pass.entities.push(...pass.enums.georef.added().map((line) => pass.slotFill.apply(line))); // #12564: IFC2X3 only
   }
-}
-
-/**
- * The entries of `entries` with a repeated express id collapsed to the LAST
- * record with that id, the one core's index resolves it to (#7682,
- * EXPORT-STEP-11; the Rust twin is `step_index::RecordIndex`). The source index
- * is sorted by id with file order kept among equal ids, so repeats are
- * adjacent and the last of a run is the last in the file. Each record dropped
- * is reported in `warnings`, in the Rust writer's words.
- */
-function* lastRecordPerId<T>(entries: Iterable<[number, T]>, warnings: string[]): Generator<[number, T]> {
-  let held: [number, T] | undefined;
-  for (const entry of entries) {
-    if (held !== undefined) {
-      if (held[0] === entry[0]) {
-        warnings.push(
-          `Entity #${held[0]} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
-        );
-      } else {
-        yield held;
-      }
-    }
-    held = entry;
-  }
-  if (held !== undefined) yield held;
 }

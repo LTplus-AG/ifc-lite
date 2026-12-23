@@ -38,6 +38,7 @@ import type { EnumReconciliation } from './schema-converter-enums.js';
 import type { StepCoordinateNormalizationOptions, StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { TypeQuantitySource } from './step-type-owned-quantities.js'; import type { KeptSetGlobalIdOptions, SourceMembers, SourceSetIds } from './step-pset-copy-on-write.js';
 import type { SourceSetText } from './step-property-set-source-text.js';
+import type { SourceQuantityAtom } from './step-property-set-generators.js';
 
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions, KeptSetGlobalIdOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
@@ -358,7 +359,7 @@ export interface ExportPass {
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
   readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: SourceMembers; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
-  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → the source set it replaces (#12656)
+  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; sourceAtoms?: ReadonlyMap<string, readonly SourceQuantityAtom[]> }>; // set → the source set it replaces (#12656); set → its source quantity records, whose Description and unedited Formula are kept
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;

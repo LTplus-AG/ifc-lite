@@ -278,10 +278,32 @@ export function generatePropertySetEntities(
   return { lines, count, generatedTypeOwnedPsetIds };
 }
 
+/**
+ * A quantity record of the source set a regenerated set replaces, as STEP
+ * tokens copied verbatim: its name (decoded, for matching), its `Description`
+ * and its `Formula` (absent in IFC2X3, where quantities have none).
+ */
+export interface SourceQuantityAtom {
+  readonly name: string;
+  readonly description: string;
+  readonly formula?: string | undefined;
+}
+
+/**
+ * What an unedited source quantity keeps when its set is written again: its
+ * raw `Description`, and its raw `Formula` unless the session edited the
+ * quantity, since the formula may no longer describe the new value.
+ */
+export interface KeptQuantityText {
+  readonly description: string;
+  readonly formula?: string | undefined;
+}
+
 /** Canonical scalar quantity serialization shared by ordinary and type-owned writers. */
 export function generateQuantityAtom(
   ctx: PropertySetContext, q: Quantity, effective: EffectiveEntityIndex,
   requireExplicitUnitReference = false,
+  kept?: KeptQuantityText,
 ): { id: number; line: string } {
   const ifcType = quantityTypeToIfcType(q.type);
   // Type-owned writer admission must not silently reinterpret explicit intent (#7355).
@@ -293,8 +315,10 @@ export function generateQuantityAtom(
   }
   const id = ctx.allocateExpressId();
   const unit = unitId !== null ? serializeValue(ref(unitId)) : '$';
-  const formula = getAttributeNamesForSchema(ifcType, ctx.dataStore.schemaVersion).includes('Formula') ? ',$' : '';
-  const line = `#${id}=${ifcType}('${escapeStepString(q.name)}',$,${unit},${toStepReal(q.value)}${formula});`;
+  const hasFormula = getAttributeNamesForSchema(ifcType, ctx.dataStore.schemaVersion).includes('Formula');
+  const formula = hasFormula ? `,${kept?.formula ?? '$'}` : '';
+  const description = kept?.description ?? '$';
+  const line = `#${id}=${ifcType}('${escapeStepString(q.name)}',${description},${unit},${toStepReal(q.value)}${formula});`;
   return { id, line };
 }
 
@@ -311,6 +335,7 @@ export function generateQuantitySetEntities(
   typeOwned = false,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
+  sourceAtoms?: ReadonlyMap<string, readonly SourceQuantityAtom[]>,
 ): { lines: string[]; count: number; generatedSetIds: number[] } {
   const lines: string[] = [];
   const generatedSetIds: number[] = [];
@@ -322,9 +347,18 @@ export function generateQuantitySetEntities(
     // reasoning as `HasProperties` above; see that comment (#5199).
     if (qset.quantities.length === 0) continue;
     const quantityIds: number[] = [];
+    // Source atoms of this set, matched by name in set order: the n-th quantity of a name takes the n-th source atom of it.
+    const atoms = sourceAtoms?.get(qset.name);
+    const seenByName = new Map<string, number>();
 
     for (const q of qset.quantities) {
-      const atom = generateQuantityAtom(ctx, q, effective, typeOwned);
+      const seen = seenByName.get(q.name) ?? 0;
+      seenByName.set(q.name, seen + 1);
+      const source = atoms?.filter((candidate) => candidate.name === q.name)[seen];
+      // An edited quantity keeps its Description but not its Formula, which described the old value (see docs/guide/exporting.md).
+      const edited = ctx.mutationView?.getQuantityMutation?.(entityId, qset.name, q.name) !== undefined;
+      const kept = source && { description: source.description, formula: edited ? undefined : source.formula };
+      const atom = generateQuantityAtom(ctx, q, effective, typeOwned, kept);
       lines.push(atom.line); quantityIds.push(atom.id); count++;
     }
 

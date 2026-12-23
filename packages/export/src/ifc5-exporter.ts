@@ -37,6 +37,7 @@ import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePa
 import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
 import { writeIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { writeSystemMembers } from './ifc5-systems.js';
+import { buildChangesOnlyTombstones, IFCX_TOMBSTONE_SCHEMAS } from './ifc5-tombstones.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import type {
@@ -305,6 +306,10 @@ export class Ifc5Exporter {
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
       for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options, treeIds === null, sourceTree)) nodes.push(place);
     }
+    // A changes-only file states each deletion as a tombstone (#14757). Full exports write none.
+    const tombstones = options.changesOnly ? buildChangesOnlyTombstones(this.dataStore, effective, options.stripPathPrefix) : [];
+    nodes.push(...tombstones);
+
     nodes.push(...appearance.images);
     const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);
     const stepSchemas = options.preserveStep
@@ -323,7 +328,7 @@ export class Ifc5Exporter {
         timestamp: new Date().toISOString(),
       },
       imports,
-      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas },
+      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...georeference.schemas, ...stepSchemas, ...(tombstones.length ? IFCX_TOMBSTONE_SCHEMAS : {}) },
       data: nodes,
     };
 

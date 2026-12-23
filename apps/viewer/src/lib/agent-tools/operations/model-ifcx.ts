@@ -50,6 +50,8 @@ export const ifcxExportOperations = [
           ?? (i.visible_only ? visibility.isolatedLocalIds ?? undefined : undefined),
         onlyKnownProperties: i.only_known_properties, author: 'ifc-lite', stripPathPrefix: roomExportPathPrefix(state, id) },
     });
+    // Deletions are tombstones, so a changes-only file is empty only when no change reached it (#14757).
+    if (i.changes_only && result.stats.nodeCount === 0) throw unavailable('This model has no pending changes to export.');
     current();
     return { artifact: await c.artifacts.create({ data: result.content, filename: modelExportFilename(c.model.name, 'ifcx', i.changes_only ? '_changes' : '_export'), mimeType: 'application/json' }), diagnostics_json: JSON.stringify(result.stats) };
   }),

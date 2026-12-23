@@ -55,4 +55,38 @@ describe('IFC5 effective entity enumeration (#5249)', () => {
     expect(named(source, 'New Wall')).toBeUndefined();
     expect(named(source, 'Retyped Wall')?.attributes?.['bsi::ifc::class']).toMatchObject({ code: 'IfcWall' });
   });
+
+  it('keeps a changes-only tombstone for a deleted entity beside its edit', async () => {
+    const parse = () => new IfcParser().parseColumnar(new TextEncoder().encode(MODEL).buffer);
+    const changesOnly = { changesOnly: true, includeGeometry: false, applyMutations: true, visibleOnly: true, onlyTreeEntities: false };
+
+    // Deletion and edit together: the deletion is a tombstone on the source GlobalId path, the edit is a live node.
+    const store = await parse();
+    const view = new MutablePropertyView(null, 'ifc5-changes-tombstone');
+    new StoreEditor(store, view).setAttribute(30, 'Name', 'Edited Door');
+    view.deleteEntity(20);
+    const both = JSON.parse(new Ifc5Exporter(store, null, view).export(changesOnly).content) as {
+      data: Node[]; schemas: Record<string, unknown>;
+    };
+    const tombstone = both.data.find((node) => node.path === '0GUID00000000000000020');
+    expect(tombstone?.attributes).toEqual({ 'ifclite::deleted': true });
+    expect(named(both.data, 'Deleted Wall')).toBeUndefined();
+    expect(named(both.data, 'Edited Door')?.path).toBe('0GUID00000000000000030');
+    expect(both.schemas['ifclite::deleted']).toBeDefined();
+
+    // Deletion only: the file is not empty and states the deletion.
+    const onlyStore = await parse();
+    const onlyView = new MutablePropertyView(null, 'ifc5-changes-tombstone-only');
+    onlyView.deleteEntity(20);
+    const only = nodes(new Ifc5Exporter(onlyStore, null, onlyView).export(changesOnly).content);
+    expect(only.find((node) => node.path === '0GUID00000000000000020')?.attributes).toEqual({ 'ifclite::deleted': true });
+    expect(only.filter((node) => node.attributes?.['ifclite::deleted'] !== undefined)).toHaveLength(1);
+
+    // A full export writes no tombstone: deletion stays out of it, as before.
+    const fullStore = await parse();
+    const fullView = new MutablePropertyView(null, 'ifc5-full-no-tombstone');
+    fullView.deleteEntity(20);
+    const full = nodes(new Ifc5Exporter(fullStore, null, fullView).export({ onlyTreeEntities: false }).content);
+    expect(full.some((node) => node.attributes?.['ifclite::deleted'] !== undefined)).toBe(false);
+  });
 });

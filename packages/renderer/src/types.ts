@@ -40,7 +40,8 @@ export interface Material {
   /**
    * Opt-in smooth interpolated vertex normals instead of flat derivative normals (e.g. terrain).
    * Such meshes count as pieces of one surface: where two of them touch, no outline is drawn between
-   * them, only at a step or crease.
+   * them, only at a step or crease. Exception: in an HDR render a mesh with a roughness below 0.55
+   * keeps its outline, because reflections need the value the mark would replace.
    */
   smoothNormals?: boolean;
 }

@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createCollabDoc } from '@ifc-lite/collab';
+import { createCollabDoc, createEntity } from '@ifc-lite/collab';
 import { MemoryPersistence } from '../src/persistence.js';
 import { RoomManager } from '../src/room-manager.js';
 import { SnapshotWorker } from '../src/snapshot-worker.js';
@@ -76,6 +76,17 @@ describe('SnapshotWorker', () => {
     });
     const results = await worker.runOnce();
     expect(results.length).toBe(1);
+    await mgr.unloadAll();
+  });
+
+  it('writes a name held as { literal } as plain text (#14568)', async () => {
+    const mgr = new RoomManager({ persistence: new MemoryPersistence() });
+    const room = await mgr.getOrCreate('room-x');
+    createEntity(room.doc, '/m0/0wall', { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': { literal: '#12' } } });
+    const worker = new SnapshotWorker({ roomManager: mgr, outputDir: tmpDir, intervalMs: 60_000, includeIdle: true });
+    const [{ filePath }] = await worker.runOnce();
+    const file = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { data: { path: string; attributes: Record<string, unknown> }[] };
+    expect(file.data.find((node) => node.path === '/m0/0wall')?.attributes['bsi::ifc::prop::Name']).toBe('#12');
     await mgr.unloadAll();
   });
 

@@ -21,6 +21,7 @@ import {
   hasEntity,
   removeChild,
   removeInherit,
+  getAttribute,
   setAttribute,
   setChild,
   setGeometryRef,
@@ -40,6 +41,7 @@ import { decodeNode, mergeNodes, nodesByPath, onlyLostEdges, type DecodedNode } 
 import type { ModelSlotRef } from '../doc/model-slot.js';
 import { clearOverlayTombstones, readOverlayTombstones, resurrectionBlocked, writeOverlayTombstone } from './overlay-tombstones.js';
 import { qualifyNode, writeIfcxFileMeta } from './slot-ifcx.js';
+import { isLiteralText } from './structured-attrs.js';
 import { snapshotToIfcx } from './to-ifcx.js';
 import { setClassifications, setMaterials } from './overlay-entity-attrs.js';
 
@@ -277,6 +279,9 @@ function overlayEntity(doc: Y.Doc, decoded: DecodedNode): void {
   const { path, inflated } = decoded;
 
   for (const [key, value] of Object.entries(inflated.attributes)) {
+    // The layer carries held text as plain text; saying the same text again must not drop the marker (#14568).
+    const held = getAttribute(doc, path, key);
+    if (isLiteralText(held) && held.literal === value) continue;
     setAttribute(doc, path, key, value);
   }
   for (const key of decoded.removedAttributes) deleteAttribute(doc, path, key);

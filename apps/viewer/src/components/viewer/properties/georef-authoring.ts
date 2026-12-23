@@ -75,7 +75,11 @@ function mapZoneOf({ name, projection }: EpsgResult): string | undefined {
   return /\bzone ((?:\d{1,3}[A-Z]{0,2}|[IVX]+)(?: (?:west|east))?)(?![\w.])/.exec(`${name} ${projection ?? ''}`)?.[1];
 }
 
-/** `original` is the CRS the pick replaces: its map zone goes with it, its height reference was chosen separately and stays. */
+/**
+ * The fields an EPSG pick writes. `original` is the CRS it replaces: a datum, projection or map zone the new entry
+ * does not name is emptied, which clears it on export, so nothing of the old CRS is left beside the new name. The
+ * height reference was chosen separately and stays.
+ */
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
   const unit = result.unit.toUpperCase();
   const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
@@ -84,15 +88,11 @@ export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
       : unit === 'FT' || unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
   const values = {
     name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
-    mapProjection: result.projection, mapUnit,
+    mapProjection: result.projection, mapZone: mapZoneOf(result), mapUnit,
   };
-  const fields: Array<{ field: keyof typeof values | 'mapZone'; value: string; oldValue?: string }> =
-    (Object.keys(values) as Array<keyof typeof values>).flatMap(field => {
-      const value = values[field];
-      return value ? [{ field, value, oldValue: original?.[field] }] : [];
-    });
-  // Empty clears the attribute on export.
-  const mapZone = mapZoneOf(result) ?? '';
-  if (mapZone || original?.mapZone) fields.push({ field: 'mapZone', value: mapZone, oldValue: original?.mapZone });
-  return fields;
+  return (Object.keys(values) as Array<keyof typeof values>).flatMap(field => {
+    const oldValue = original?.[field];
+    const value = values[field] || (field !== 'mapUnit' && oldValue ? '' : undefined);
+    return value === undefined ? [] : [{ field, value, oldValue }];
+  });
 }

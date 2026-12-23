@@ -17,8 +17,7 @@
  * (`placement-sweep.test.ts`, which pins all three failure modes). This file
  * pins the WIRING inside the recipient reconstruct, which lives in
  * `lib/collab/room-reconstruct.ts` since #4444 (one model per room slot;
- * `reconstructSlot` hydrates each slot, `reconstruct` clears and sweeps once
- * every slot is in). `room-reconstruct.test.ts` drives it for real, but a
+ * `reconstructSlot` hydrates, clears and sweeps each slot). `room-reconstruct.test.ts` drives it for real, but a
  * test that passes with both calls deleted is still a green suite over a
  * silently reverted room — an extracted unit, fully tested, with a deletable
  * call site — so the text-level gate stays.
@@ -64,9 +63,8 @@ function lineOf(text, index) {
 }
 
 /**
- * The recipient's re-derivation block: `reconstructSlot` (per-slot hydrate)
- * through the end of `reconstruct` (clear + sweep over every slot), up to the
- * live-update debounce that follows it. Delimited by text, so renaming or
+ * The recipient's re-derivation block: `reconstructSlot` (per-slot hydrate,
+ * clear and sweep) up to the live-update debounce that follows it. Delimited by text, so renaming or
  * extracting it fails the gate rather than silently scanning nothing.
  */
 const START = 'const reconstructSlot = async (';

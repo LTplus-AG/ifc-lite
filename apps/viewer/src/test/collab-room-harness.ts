@@ -160,7 +160,7 @@ export function joiner(
   doc: RoomDoc,
   blobStore: collab.BlobStore,
   roomId: string,
-  options: { beforeParse?: (call: number) => Promise<void> } = {},
+  options: { beforeParse?: (call: number) => Promise<void>; reconcile?: RoomReconstructDeps['reconcile'] } = {},
 ) {
   const store = recipientState(roomId);
   const notices: string[] = [];
@@ -186,7 +186,7 @@ export function joiner(
     },
     notify: (m) => notices.push(m),
     applied: () => ({ loc: new Map(), yaw: new Map() }),
-    reconcile: () => {},
+    reconcile: options.reconcile ?? (() => {}),
   };
   return { reconstructor: createRoomReconstructor(deps), store, notices, publishes };
 }

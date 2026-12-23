@@ -178,6 +178,18 @@ describe('elements derived from a wall with a selective detach (#14560)', () => 
       expect(inView(copyId).map(set => set[1])).toEqual([60]);
     });
 
+  it.each((['property', 'quantity'] as const).flatMap(kind => ['', '  '].flatMap(blank => ['position', 'name'].map(by => ({ kind, blank, by })))))(
+    'copies and splits after the detached $kind set lost its GlobalId ("$blank", edited by $by)', async ({ kind, blank, by }) => {
+      const { store, view, editor, inView, save } = await detachedWall(kind, JUNK);
+      if (by === 'name') view.setAttribute(32, 'GlobalId', blank); else editor.setPositionalAttribute(32, 0, blank);
+      const { copyId } = copyProductInStore(createCopyContext(store, editor), 1);
+      cloneElementMetadata(store, view, editor, 1, [2]);
+      const saved = await save();
+      for (const id of [1, 2, copyId]) expect(inFile(saved, kind, id).map(set => set[1])).toEqual([60]);
+      view.setEntityAlias(copyId, 1);
+      expect(inView(copyId).map(set => set[1])).toEqual([60]);
+    });
+
   it('hides the detached property set on a piece that shares a relation listing both sets', async () => {
     const { store, view, editor, inView } = await detachedWall('property', JUNK);
     editor.setPositionalAttribute(13, 5, ['#12', '#32']);

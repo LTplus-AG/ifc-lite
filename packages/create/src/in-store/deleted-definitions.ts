@@ -40,8 +40,9 @@ export function carryDetachedSets(store: IfcDataStore, editor: StoreEditor, targ
   for (const { kind, setName, setGlobalId, setExpressId } of detached) {
     if (kind !== 'pset-deleted' && kind !== 'qset-deleted') continue;
     // A kept set may have taken over the GlobalId since, so select the record by what it is called now.
+    // Replay refuses a blank GlobalId, so a cleared one keeps the selector of the detach.
     const now = setExpressId === undefined ? undefined : read(setExpressId)?.attributes;
-    const name = typeof now?.[2] === 'string' ? now[2] : setName, globalId = typeof now?.[0] === 'string' ? now[0] : setGlobalId;
+    const name = typeof now?.[2] === 'string' ? now[2] : setName, globalId = typeof now?.[0] === 'string' && now[0].trim() ? now[0] : setGlobalId;
     if (name === undefined || (kind === 'pset-deleted' && readOnly.has(name))) continue;
     if (setExpressId !== undefined && listed[kind].some(set => set.name === name && set.globalId === globalId
       && 'expressId' in set && set.expressId !== setExpressId)) continue;

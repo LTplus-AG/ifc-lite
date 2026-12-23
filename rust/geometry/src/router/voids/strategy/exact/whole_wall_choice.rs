@@ -10,7 +10,6 @@
 //! wall could mix openings with and without reveals.
 
 use super::{CutContext, ExactTail};
-use crate::csg::ClippingProcessor;
 use crate::mesh_check::undirected_defect_count;
 use crate::program::openings::execute::Execution;
 use crate::Mesh;
@@ -27,14 +26,14 @@ pub(super) fn run(tail: ExactTail<'_>, context: CutContext<'_>) -> (Mesh, bool) 
     if !state.box_replaced_open_cut || gated.is_empty() {
         return (gated, state.host_mutated);
     }
-    let keeping = ClippingProcessor::keeping_open_results();
+    let keeping = clipper.keeping_open_results();
     let effects = Execution::new(execution.tessellation_quality);
     let (kept, kept_state) = {
         // The first cut must not use up the second one's kernel budget.
         let _budget = crate::kernel::budget::enter_element();
         again.run_passes(CutContext { execution: &effects, clipper: &keeping, ..context })
     };
-    if undirected_defect_count(&kept) >= undirected_defect_count(&gated) {
+    if !less_open(&kept, &gated) {
         return (gated, state.host_mutated);
     }
     clipper.truncate_failures(failures_before);
@@ -43,4 +42,30 @@ pub(super) fn run(tail: ExactTail<'_>, context: CutContext<'_>) -> (Mesh, bool) 
     }
     execution.restore(effects_before, effects.finish());
     (kept, kept_state.host_mutated)
+}
+
+/// A mesh without a usable triangle counts as the most open one, so a second
+/// cut that comes back empty never replaces the wall.
+fn less_open(kept: &Mesh, gated: &Mesh) -> bool {
+    undirected_defect_count(kept) < undirected_defect_count(gated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Point3;
+
+    #[test]
+    fn a_second_cut_without_triangles_never_replaces_the_wall_14533() {
+        let closed = crate::GeometryRouter::make_box_mesh(Point3::origin(), Point3::new(5.0, 0.3, 3.0));
+        let mut open = closed.clone();
+        open.indices.truncate(open.indices.len() - 3);
+        assert!(less_open(&closed, &open), "premise: the less open wall is taken");
+        assert!(!less_open(&open, &open), "a tie keeps the first cut");
+        let mut only_points = closed.clone();
+        only_points.indices.clear();
+        for empty in [Mesh::new(), only_points] {
+            assert!(!less_open(&empty, &open), "an empty second cut would lose the wall");
+        }
+    }
 }

@@ -56,15 +56,35 @@ describe.each([['with a symbol', NAMED], ['that cannot be read', UNREADABLE]])('
   });
 });
 
-it('a recorded undo keeps its own old values, and undoing it brings the edit back', () => {
-  const { view, set, replay, read } = open(NAMED);
-  const edit = set(3, QuantityType.Length, 'cm');
-  replay(edit, 'undo', false);
-  expect(read()).toMatchObject(NAMED);
-  const recorded = view.getMutations().at(-1)!;
-  expect(recorded).toMatchObject({ oldValue: 3, oldUnit: 'cm', newValue: 30, unit: 'mm' });
-  replay(recorded, 'undo');
-  expect(read()).toMatchObject({ value: 3, unit: 'cm' });
+describe.each([['with a symbol', NAMED], ['that cannot be read', UNREADABLE]])('a recorded undo to a unit of the file %s', (_, source) => {
+  it.each([['named another unit', 'cm'], ['removed the unit', null]] as const)('of an edit that %s keeps its own old values', (_name, unit) => {
+    const { view, set, replay, read } = open(source);
+    const edit = set(3, QuantityType.Length, unit), edited = read();
+    replay(edit, 'undo', false);
+    expect(read()).toEqual({ ...source, unit: undefined });
+    const recorded = view.getMutations().at(-1)!;
+    expect(recorded).toMatchObject({ oldValue: 3, oldUnit: unit, newValue: 30, unitFromFile: true });
+    expect(recorded.unit).toBe(source.explicitUnit);
+
+    // The journal alone gives the same quantity to a view that starts from the file.
+    const imported = open(source);
+    imported.view.applyMutations(JSON.parse(JSON.stringify(view.getMutations())));
+    expect(imported.read()).toEqual({ ...source, unit: undefined });
+
+    replay(recorded, 'undo');
+    expect(read()).toEqual(edited);
+    replay(recorded, 'redo');
+    expect(read()).toEqual({ ...source, unit: undefined });
+  });
+});
+
+it('a target that cannot ask for the unit of the file gets its symbol, and is refused a unit without one', () => {
+  for (const [source, unit] of [[NAMED, 'mm'], [UNREADABLE, undefined]] as const) {
+    const edit = open(source).set(3, QuantityType.Length, 'cm'), calls: unknown[][] = [];
+    const undo = () => replayQuantityMutation({ setQuantity: (...args: unknown[]) => calls.push(args) }, edit, 'undo', true);
+    if (unit) undo(); else expect(undo).toThrow('Cannot restore the unit of quantity "Qto_Own.Length" on #1');
+    expect(calls).toEqual(unit ? [[1, SET, 'Length', 30, QuantityType.Length, unit, true]] : []);
+  }
 });
 
 it('undo still restores a unit an edit named or removed, and leaves a quantity without a unit without one', () => {

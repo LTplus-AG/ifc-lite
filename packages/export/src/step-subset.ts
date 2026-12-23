@@ -319,10 +319,10 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
  * the property relations keep their order in the file, which orders the sets of an element (#14588). */
 export function serializeSubset({ keep, rewritten }: Subset, parsed: ParsedStep): string {
   const kept = [...keep].filter((id) => parsed.instances.has(id)).sort((a, b) => a - b);
-  const isRelation = (id: number) => parsed.instances.get(id)!.type === 'IFCRELDEFINESBYPROPERTIES';
-  const relations = [...parsed.instances.keys()].filter((id) => keep.has(id) && isRelation(id));
-  let turn = 0;
-  const lines = kept.map((id) => isRelation(id) ? relations[turn++] : id).map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
+  const relations = new Set<number>();
+  for (const [id, { type }] of parsed.instances) if (type === 'IFCRELDEFINESBYPROPERTIES' && keep.has(id)) relations.add(id);
+  const inFile = relations.values();
+  const lines = kept.map((id) => relations.has(id) ? inFile.next().value! : id).map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
   return parsed.header + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
 }
 

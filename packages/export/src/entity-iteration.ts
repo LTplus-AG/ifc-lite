@@ -133,10 +133,15 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
  */
 export function propertyRelationsInFileOrder(
   records: Iterable<[number, ExportEntityRef]>,
-  index: Pick<EffectiveEntityIndex, 'byType' | 'get' | 'isOverlayCreated'>,
+  index: Pick<EffectiveEntityIndex, 'byType' | 'get' | 'isOverlayCreated' | 'effectiveType'>,
 ): Iterable<[number, ExportEntityRef]> {
   const ids = index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? [];
-  const sourceRef = (id: number) => index.isOverlayCreated(id) ? undefined : index.get(id);
+  // A number the file repeats stays listed here under the type of each of its
+  // records, but only the last record is written, and that one may be a wall.
+  const sourceRef = (id: number) => {
+    const ref = index.isOverlayCreated(id) ? undefined : index.get(id);
+    return ref && index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' ? ref : undefined;
+  };
   // Nearly every file has them in order already, which takes no copy to see.
   let lastId = -1, lastOffset = -1;
   const inOrder = ids.every(id => {

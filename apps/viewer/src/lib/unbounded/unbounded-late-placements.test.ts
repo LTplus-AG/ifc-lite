@@ -295,7 +295,7 @@ describe('placements the scanner cannot follow', { skip }, () => {
   });
 
   it('finds the records of a block that the scanner finds, whatever the text', async () => {
-    const { recordsOf } = await import('./unbounded-late-placements.js');
+    const { scanStepRecordsBytes } = await import('./step-record-decode.js');
     const { UnboundedStreamScanner } = await import('@ifc-lite/wasm');
     await load();
     const inside = ['x', ' ', ';', '\n', ',', '(', ')', '=', '/*', '*/', '\\', '#ID=IFCDIRECTION((1.,0.));', '\n#ID=IFCDIRECTION((1.,0.));', '\n#ID /* c */ =IFCX('];
@@ -321,9 +321,50 @@ describe('placements the scanner cannot follow', { skip }, () => {
       scanner.free();
       const wanted = out.flatMap(({ blockMinIds, blockStartLo, blockLens }) => Array.from(blockMinIds, (blockId, i) =>
         [blockId, text.slice(blockStartLo[i], blockStartLo[i]! + blockLens[i]!)] as const));
-      const mine = [...recordsOf(bytes)].map(([recordId, record]) => [recordId, new TextDecoder().decode(record)] as const);
+      const mine: Array<readonly [number, string]> = [];
+      scanStepRecordsBytes(bytes, {
+        initialInData: true,
+        onSpan(recordId, start, stop) { if (recordId < 2 ** 32) mine.push([recordId, text.slice(start, stop)]); return false; },
+      });
       assert.deepEqual(mine, wanted, JSON.stringify(text));
       found += mine.length;
+    }
+    assert.ok(found > 20_000);
+  });
+
+  it('finds the same records whatever the order they are asked for in', async () => {
+    const { BlockRecords } = await import('./unbounded-late-placements.js');
+    const { scanStepRecordsBytes } = await import('./step-record-decode.js');
+    let seed = 7, found = 0;
+    const next = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    for (let round = 0; round < 20_000; round++) {
+      let id = 0, text = '';
+      for (let n = next(12); n >= 0; n--) {
+        const fake = `#${id + next(6)}=IFCDIRECTION((1.,0.));`;
+        text += [
+          () => `#${id += 1 + next(3)}=IFCLABEL('${['a', "''", '\n' + fake, ';' + fake][next(4)]}');`,
+          () => `#${id += 1 + next(3)}=IFCLABEL($)${["", "'"][next(2)]};`, () => `/*\n${fake}*/`, () => '\r\n',
+          () => '#4294967297=IFCX();', () => `#${Math.max(1, id)}=IFCX('twice');`, () => 'ENDSEC;DATA;', () => `/*'*/`,
+        ][next(8)]!();
+      }
+      // The scanner closes a block where the ids go down.
+      let last = 0, cut = text.length;
+      scanStepRecordsBytes(new TextEncoder().encode(text), {
+        initialInData: true,
+        onSpan(recordId, start) { if (recordId >= 2 ** 32) return false; if (recordId < last) cut = start; last = recordId; return cut < text.length; },
+      });
+      text = text.slice(0, cut);
+      const bytes = new TextEncoder().encode(text), wanted = new Map<number, string>();
+      scanStepRecordsBytes(bytes, {
+        initialInData: true,
+        onSpan(recordId, start, stop) { if (!wanted.has(recordId)) wanted.set(recordId, text.slice(start, stop)); return false; },
+      });
+      const records = new BlockRecords(bytes);
+      for (let k = 0; k < 3 * (id + 2); k++) {
+        const asked = next(id + 3), record = records.get(asked);
+        assert.equal(record && new TextDecoder().decode(record), wanted.get(asked), `#${asked} of ${JSON.stringify(text)}`);
+        if (record) found++;
+      }
     }
     assert.ok(found > 20_000);
   });

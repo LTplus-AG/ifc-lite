@@ -91,8 +91,8 @@ export interface StepScanOptions {
   /** The slice begins at a record or behind one. A quote before its first record then opens no string. */
   initialInData?: boolean;
   onRecord?: (rec: DecodedStepRecord) => boolean | void;
-  /** Where a record begins and ends, its `;` included. Takes the place of `onRecord`, without decoding anything. */
-  onSpan?: (expressId: number, start: number, end: number) => void;
+  /** Where a record begins and ends, its `;` included. Takes the place of `onRecord`, without decoding anything. `true` stops. */
+  onSpan?: (expressId: number, start: number, end: number) => boolean;
 }
 
 export interface StepScanStateResult {
@@ -196,7 +196,7 @@ export function scanStepRecordsBytesWithState(bytes: Uint8Array, opts: StepScanO
         }
         i = end.at + 1;
         if (bytes[p] !== 40 /* ( */ || digits > 10 || idVal === 0 || (opts.targetIds && !opts.targetIds.has(idVal))) continue;
-        if (opts.onSpan) { opts.onSpan(idVal, start, i); continue; }
+        if (opts.onSpan) { if (opts.onSpan(idVal, start, i)) return result(); continue; }
         const upperType = UTF8_DECODER.decode(bytes.subarray(typeStart, typeEnd)).toUpperCase();
         if (opts.targetTypes && !opts.targetTypes.has(upperType)) continue;
         const body = UTF8_DECODER.decode(bytes.subarray(p, end.at));

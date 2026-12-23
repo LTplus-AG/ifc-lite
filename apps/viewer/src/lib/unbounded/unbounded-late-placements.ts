@@ -51,18 +51,45 @@ const LEAF = /^#\d+\s*=\s*IFC(?:CARTESIANPOINT|DIRECTION)\s*\(/i;
 const latin = new TextDecoder('latin1');
 
 /**
- * All records of a block, which begins at one or behind one. A string or a comment can hold text that looks
- * like a record, so the block is read from its start, as the scanner reads the file.
+ * The records of a block, which begins at one or behind one, and whose ids ascend. A string or a comment can hold
+ * text that looks like a record, so the block is read from its start, as the scanner reads the file, but only as far
+ * as the records that are asked for.
  */
-export function recordsOf(block: Uint8Array): Records {
-  const records: Records = new Map();
-  scanStepRecordsBytes(block, {
-    initialInData: true,
-    onSpan(id, start, end) {
-      if (id < 2 ** 32 && !records.has(id)) records.set(id, block.subarray(start, end));
-    },
-  });
-  return records;
+export class BlockRecords {
+  private readonly ids: number[] = [];
+  /** Start and end of each record in `ids`. */
+  private readonly spans: number[] = [];
+  /** The block is read up to here, the end of a record. */
+  private read = 0;
+
+  constructor(private readonly block: Uint8Array) {}
+
+  get(id: number): Uint8Array | undefined {
+    if (this.read < this.block.length && !(this.ids.at(-1)! >= id)) this.readTo(id);
+    let lo = 0, hi = this.ids.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.ids[mid]! < id) lo = mid + 1;
+      else hi = mid;
+    }
+    return this.ids[lo] === id ? this.block.subarray(this.spans[2 * lo], this.spans[2 * lo + 1]) : undefined;
+  }
+
+  private readTo(id: number): void {
+    const from = this.read;
+    this.read = this.block.length;
+    scanStepRecordsBytes(from ? this.block.subarray(from) : this.block, {
+      initialInData: true,
+      onSpan: (found, start, end) => {
+        if (found >= 2 ** 32) return false;
+        this.ids.push(found);
+        this.spans.push(from + start, from + end);
+        if (found < id) return false;
+        this.read = from + end;
+        return true;
+      },
+    });
+  }
 }
 
 function spansOf(index: EntityBlockIndex, id: number): EntityBlockSpan[] {
@@ -76,7 +103,7 @@ function spansOf(index: EntityBlockIndex, id: number): EntityBlockSpan[] {
 
 /** A part of the file in memory, from `start` on, and the records of those of its blocks that were looked at. */
 class Part {
-  private readonly blocks = new Map<number, Records>();
+  private readonly blocks = new Map<number, BlockRecords>();
 
   /** `before` ends where `bytes` begin. */
   constructor(private readonly bytes: Uint8Array, private readonly start: number, private readonly before?: Part) {}
@@ -94,11 +121,11 @@ class Part {
   }
 
   /** The records from `from` to `to`. A record begins at `from`: what stands there is never the inside of a string. */
-  records(from: number, to: number): Records | undefined {
+  records(from: number, to: number): BlockRecords | undefined {
     let records = this.blocks.get(from);
     if (records) return records;
     const block = this.slice(from, to);
-    if (block) this.blocks.set(from, records = recordsOf(block));
+    if (block) this.blocks.set(from, records = new BlockRecords(block));
     return records;
   }
 

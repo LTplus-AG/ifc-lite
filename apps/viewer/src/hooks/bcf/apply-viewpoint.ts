@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import type { BCFViewpoint } from '@ifc-lite/bcf';
 import { extractViewpointState, viewpointFromWorld } from '@ifc-lite/bcf';
 import type { Renderer } from '@ifc-lite/renderer';
@@ -48,7 +49,7 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
   const cuts = viewpointSectionPlanes?.filter((plane) => plane.enabled) ?? [];
   if (cuts.length > MAX_SECTION_PLANES) {
     console.warn(`[useBCF] The viewpoint has ${cuts.length} clipping planes; showing the first ${MAX_SECTION_PLANES}.`);
-    toast.info(`This viewpoint has ${cuts.length} clipping planes; the first ${MAX_SECTION_PLANES} are shown.`);
+    toast.info(translate('notices.bcf.tooManyCuts', { total: cuts.length, shown: MAX_SECTION_PLANES }));
   }
   if (cuts.length > 0) {
     showSectionCuts(useViewerStore.getState, cuts.slice(0, MAX_SECTION_PLANES));
@@ -124,9 +125,7 @@ export function applyNativeBcfViewpoint(viewpoint: BCFViewpoint, renderer: Rende
       // isolation channel off and say why, so the camera and selection
       // the viewpoint DOES carry still land on a visible model.
       setIsolatedEntities(null);
-      toast.info(
-        "Viewpoint visibility not applied: none of its elements are in the loaded model."
-      );
+      toast.info(translate('notices.bcf.visibilityNotApplied'));
     } else {
       // #3338: a viewpoint guid may name a geometry-less assembly whose parts carry the mesh.
       const resolver = useViewerStore.getState().cameraCallbacks.resolveHighlightIds;

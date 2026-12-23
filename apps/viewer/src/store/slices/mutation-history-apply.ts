@@ -10,6 +10,7 @@
  * and commits the stacks in one store update per batch (#5861).
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
@@ -72,7 +73,7 @@ function reportUnreplayable(
   entityId: number,
 ): void {
   console.warn(`${direction}: ${type} on #${entityId} carries no set snapshot; the view was left unchanged`);
-  toast.error(`Could not ${direction} this change: it was recorded without the data needed to reverse it.`);
+  toast.error(translate(direction === 'undo' ? 'notices.edit.undoNotPossible' : 'notices.edit.redoNotPossible'));
 }
 
 /** Apply the inverse of `mutation` to `view` (one undo step, stacks untouched). */

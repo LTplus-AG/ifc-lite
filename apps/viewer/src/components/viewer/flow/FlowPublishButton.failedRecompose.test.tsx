@@ -297,13 +297,13 @@ it('#14632 the draft section keeps its text and can publish again once the other
 
   act(() => openHouse());
   assert.equal(publish().disabled, true);
-  assert.match(section.querySelector('[role="status"]')?.textContent ?? '', CLOSES_MODELS);
+  assert.match(section.querySelector('output')?.textContent ?? '', CLOSES_MODELS);
   act(() => useViewerStore.getState().removeModel('house'));
   await settle(); // the panels read a removal once it is complete
-  assert.equal(section.querySelector('[role="status"]'), null);
+  assert.equal(section.querySelector('output'), null);
   act(() => useViewerStore.setState({ loading: true }));
   assert.equal(publish().disabled, true);
-  assert.match(section.querySelector('[role="status"]')?.textContent ?? '', STILL_LOADING);
+  assert.match(section.querySelector('output')?.textContent ?? '', STILL_LOADING);
   act(() => useViewerStore.setState({ loading: false }));
   assert.equal(publish().disabled, false);
   assert.equal(intent.value, 'Fire pass');

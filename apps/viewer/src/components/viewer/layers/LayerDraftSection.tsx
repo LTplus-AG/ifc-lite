@@ -187,7 +187,7 @@ export function LayerDraftSection() {
               </Button>
             )}
           </div>
-          {blocker && <p role="status" className="text-2xs text-warn">{t(blocker)}</p>}
+          {blocker && <output className="block text-2xs text-warn">{t(blocker)}</output>}
           {pendingCount > 0 && (
             <p className="text-2xs text-muted-foreground">
               {t('layersPanel.draft.localRefNote', { ref: DEFAULT_LOCAL_REF })}

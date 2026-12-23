@@ -24,7 +24,7 @@ import { IfcQuery } from '@ifc-lite/query';
 import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
 import { realignFederationModels } from './ingest/federationRealign.js';
 import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
-import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
+import { bringInStoredModelsToRealign, convergeAfterAdd, hideUntilConverged, showConverged } from './ingest/federationStoredModels.js';
 import { toast } from '../components/ui/toast.js';
 import { acquireFederationLoadSlot, releaseFederationLoadSlot } from './federationLoadGate.js';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
@@ -146,7 +146,7 @@ export function useIfcFederation(
       // builds the spatial index, and registers the model via addModel. loadFile
       // awaits that finalize, so on return the model is already in the map.
       const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt } as const;
-      const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.registered = true; } };
+      const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.registered = true; hideUntilConverged(modelId); } };
       if (source.file) await loadFile(source.file, target, loadOptions);
       else await (loadProcessedModel ?? refuseProcessedModel)({ name: source.name, ...source.processedModel }, target, loadOptions);
 
@@ -155,7 +155,7 @@ export function useIfcFederation(
       // THIS load must have registered it (overlapping reloads can share an
       // explicit id), and it must still be there (a primary load clears it).
       if (!thisAdd.registered || !useViewerStore.getState().models.has(modelId)) return null;
-      convergeFederationRtcFrame();
+      if (!await convergeAfterAdd(modelId, options?.onError)) return null;
       if (options?.failIfSuperseded && loadSessionRef.current !== currentSession) return null; // its caller cleans up (#8566)
       console.log(`[ifc-lite] Added model ${sourceName} (${fileSizeForGateMB.toFixed(1)}MB) in ${(performance.now() - addStart).toFixed(0)}ms`);
       return modelId;
@@ -190,6 +190,7 @@ export function useIfcFederation(
       }
       return null;
     } finally {
+      showConverged(modelId); // also when the load failed after registering the model
       releaseFederationLoadSlot(gateSlot);
     }
   }, [loadFile, loadProcessedModel, setLoading, setError, setProgress]);
@@ -216,6 +217,8 @@ export function useIfcFederation(
    */
   const realignFederation = useCallback(async (): Promise<void> => {
     const realignSession = ++realignSessionRef.current;
+    const reading = bringInStoredModelsToRealign(findReferenceSpatialModel()?.modelId); // no meshes to align until they are read (#14787)
+    if (reading && (!await reading || realignSession !== realignSessionRef.current)) return;
     const state = useViewerStore.getState();
     if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return; }
     const refusal = loadingPlacementRefusal(state.modelPlacement, state.models.keys());

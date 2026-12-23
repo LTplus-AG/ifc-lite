@@ -26,7 +26,7 @@ import { yieldToTimer } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport, subscribeReportPrompt, withdrawErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
-import { convergeFederationRtcFrame } from './federationRtcRebase.js';
+import { convergeAfterAdd, hideUntilConverged, showConverged } from './federationStoredModels.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { FederatedModel } from '@/store/types';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
@@ -214,6 +214,7 @@ export function planReplacedSceneRestore(
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
           : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt }, {
             ...model.options, ...(index === 0 && scene.length > 1 ? { disableOptionalStreaming: true } : {}),
+            ...(index > 0 ? { onModelRegistered: () => hideUntilConverged(model.id) } : {}),
             onLoadError: reopenOffers.onLoadError, supersessionExempt: newer.signal,
           });
         await reopening;
@@ -223,7 +224,9 @@ export function planReplacedSceneRestore(
           if (index === 0) break; // the primary did not come back: no federated models without it
           continue;
         }
-        if (index > 0) convergeFederationRtcFrame(); // then the frame converges, as after any federated add (#4897)
+        // Then the frame converges, as after any federated add (#4897).
+        if (index > 0 && !await convergeAfterAdd(model.id)) continue;
+        if (takenOver()) return;
         // clearAllModels emptied the source tags; revision checks need them back (as realign-loaded-models does).
         if (model.sourceTag) state.setSourceTag(model.id, model.sourceTag);
         if (index === 0) {
@@ -239,6 +242,7 @@ export function planReplacedSceneRestore(
       console.warn('[primaryReplacement] reopening the replaced scene failed:', error);
       if (!takenOver()) restoreFailureUi(reopenOffers.current());
     } finally {
+      for (const model of scene) showConverged(model.id);
       newer.stop();
       reopenOffers.stop();
     }

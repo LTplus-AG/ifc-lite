@@ -32,6 +32,7 @@ import { hasSettledGeometry, isMeshlessLandXml, meshBearingFrame } from '@/lib/r
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
 import type { PreAlignmentSnapshot } from '../../store/index.js';
 import { invalidateSpatialIndex } from '../../utils/loadingUtils.js';
+import { keepsFlatMeshesStored } from '../../lib/geometry-backing/stored-flat-meshes.js';
 import { hasInstancedShards } from '../../store/instancedShardModels.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 
@@ -81,6 +82,24 @@ function adoptMeshlessLandXmlFrame(
   return adopted;
 }
 
+function settledModels(): Array<[string, FederatedModel]> {
+  return [...useViewerStore.getState().models].filter(
+    (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
+  );
+}
+
+/**
+ * The settled models {@link convergeFederationRtcFrame} would move and whose flat meshes are still in their stored
+ * copy. Moving one as it is would shift nothing but its frame record, so its shapes come into memory first (#14787).
+ */
+export function storedModelsToConverge(): FederatedModel[] {
+  const settled = settledModels().map(([, model]) => model);
+  const anchor = chooseSharedRtcOffset(settled);
+  if (!anchor) return [];
+  return settled.filter((model) => keepsFlatMeshesStored(model)
+    && rtcConvergeAction(model.geometryResult!, anchor, () => hasInstancedShards(model.id)) === 'move');
+}
+
 /**
  * Converge every settled federated model onto the federation's RTC anchor
  * (the earliest-loaded settled model with a `wasmRtcOffset`). A no-op while
@@ -89,12 +108,14 @@ function adoptMeshlessLandXmlFrame(
  * GPU-instanced models cannot be moved (see `carriesGpuInstancedGeometry`);
  * they are named in a warning and a toast, and every other model still
  * converges, so at most those models render apart.
+ *
+ * After an add, go through `convergeAfterAdd` (`federationStoredModels.ts`), which brings
+ * reopened models into memory first.
  */
 export function convergeFederationRtcFrame(): void {
-  const models = useViewerStore.getState().models;
-  const settled = [...models].filter(
-    (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
-  );
+  // A model whose shapes are not in memory yet must not get the new frame without them; see `storedModelsToConverge`.
+  const held = new Set(storedModelsToConverge().map((model) => model.id));
+  const settled = settledModels().filter(([id]) => !held.has(id));
   const adopted = adoptMeshlessLandXmlFrame(settled);
   const reframed = new Map([...adopted].filter(([, delta]) => delta.x !== 0 || delta.y !== 0 || delta.z !== 0));
   for (const [modelId, delta] of reframed) modelRotationBaker.rebaseFrame(modelId, delta);

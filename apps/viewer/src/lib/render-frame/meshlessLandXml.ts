@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { isLandXmlSchema } from '@/hooks/ingest/landXmlSemantics';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import type { FederatedModel } from '@/store/types';
 import { sharedRenderFrame } from './sharedRenderFrame';
 
@@ -23,7 +24,7 @@ export function isMeshlessLandXml(model: FederatedModel): boolean {
   return !!model.sourceSchema && isLandXmlSchema(model.sourceSchema) && model.geometryResult?.meshes.length === 0;
 }
 
-/** The frame of the settled models that have meshes. */
+/** The frame of the settled models that have meshes. A reopened model's stay in its stored copy, but the frame it draws in is as real as any (#14787). */
 export function meshBearingFrame(models: Iterable<FederatedModel>): CoordinateInfo | null {
-  return sharedRenderFrame([...models].filter((model) => hasSettledGeometry(model) && !!model.geometryResult?.meshes?.length));
+  return sharedRenderFrame([...models].filter((model) => hasSettledGeometry(model) && (!!model.geometryResult?.meshes?.length || keepsFlatMeshesStored(model))));
 }

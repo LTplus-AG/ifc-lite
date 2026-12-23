@@ -49,7 +49,7 @@ fn a_needle_whose_three_edges_are_open_closes_the_gap() {
     let mut output = mesh(&[[A, B, D], [B, C, D], [C, A, D]]);
     assert_eq!(open_edges(&output), 3);
 
-    close_needle_gaps(&mut output, &[gap]);
+    close_needle_gaps(&mut output, &[gap], 1.0);
 
     assert_eq!((output.triangle_count(), open_edges(&output)), (4, 0));
 }
@@ -74,34 +74,102 @@ fn a_needle_never_adds_an_open_edge() {
     ] {
         let mut output = mesh(&tris);
         let before = open_both_ways(&output);
-        close_needle_gaps(&mut output, &[needle(gap)]);
+        close_needle_gaps(&mut output, &[needle(gap)], 1.0);
         let after = open_both_ways(&output);
         assert!(after[0] <= before[0] && after[1] <= before[1], "{before:?} open edges became {after:?}");
     }
 }
 
+/// `far` to four points on a rim, `widths` apart: three needles side by side, and the
+/// faces that close the solid.
+fn three_in_a_row(far: f64, widths: [f64; 3]) -> (Vec<Needle>, Vec<[[f64; 3]; 3]>) {
+    let [q, r, s] = [widths[0], widths[0] + widths[1], widths[0] + widths[1] + widths[2]].map(|y| [0.0, y, 0.0]);
+    let (p, far, d) = ([0.0; 3], [0.0, 0.0, far], [-0.5 * far, 0.0, 0.5 * far]);
+    (
+        vec![needle([p, far, q]), needle([q, far, r]), needle([r, far, s])],
+        vec![[p, q, d], [q, r, d], [r, s, d], [s, far, d], [far, p, d]],
+    )
+}
+
 /// The last cleanup of an element drops a triangle 100,000 times as long as its
 /// short edge, unless the mesh is closed. Of three needles side by side it would
-/// leave the middle one, with more open edges than without any of them.
+/// leave the middle one, with more open edges than without any of them. The mesh can
+/// be closed here and get an open part before that cleanup.
 #[test]
 fn a_chain_the_last_cleanup_would_break_stays_out() {
-    let far = [0.0, 0.0, 40.0];
-    let [p, q, r, s] = [0.0, 0.3e-3, 0.9e-3, 1.2e-3].map(|y| [0.0, y, 0.0]);
-    let d = [-1.0, 0.0, 20.0];
-    let gaps = [needle([p, far, q]), needle([q, far, r]), needle([r, far, s])];
-    let sides = [[p, q, d], [q, r, d], [r, s, d], [s, far, d], [far, p, d]];
-    let loose = [[5.0, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]];
-    let cleaned = |tris: &[[[f64; 3]; 3]], gaps: &[Needle]| {
-        let mut output = mesh(tris);
-        close_needle_gaps(&mut output, gaps);
+    let (gaps, sides) = three_in_a_row(40.0, [0.3e-3, 0.6e-3, 0.3e-3]);
+    let loose = mesh(&[[[5.0, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]]]);
+    let cleaned = |gaps: &[Needle], loose_first: bool| {
+        let mut output = mesh(&sides);
+        if loose_first {
+            output.merge(&loose);
+        }
+        close_needle_gaps(&mut output, gaps, 1.0);
+        if !loose_first {
+            output.merge(&loose);
+        }
         output.drop_degenerate_triangles_unless_closed();
         (output.triangle_count(), open_both_ways(&output)[0])
     };
+    for loose_first in [true, false] {
+        assert_eq!(cleaned(&[], loose_first), (6, 8));
+        assert_eq!(cleaned(&gaps, loose_first), (6, 8), "the open part comes first: {loose_first}");
+    }
+    // Without the narrow ones at its sides the middle one fits.
+    let (gaps, sides) = three_in_a_row(40.0, [0.6e-3; 3]);
+    let mut output = mesh(&sides);
+    close_needle_gaps(&mut output, &gaps, 1.0);
+    output.merge(&loose);
+    output.drop_degenerate_triangles_unless_closed();
+    assert_eq!((output.triangle_count(), open_both_ways(&output)[0]), (9, 3), "only the open part is open");
+}
 
-    assert_eq!(cleaned(&sides, &gaps), (8, 0), "a mesh that ends up closed keeps all three");
-    let open = [&sides[..], &[loose]].concat();
-    assert_eq!(cleaned(&open, &[]), (6, 8));
-    assert_eq!(cleaned(&open, &gaps), (6, 8), "elsewhere open, it gets none of them");
+/// The source cleanup drops what is lower than its 15.3 um grid. Of three needles
+/// side by side it would leave the middle one, with one open edge more than without
+/// any. It runs in metres, after a file in millimetres is scaled.
+#[test]
+fn a_chain_the_source_cleanup_would_thin_out_stays_out() {
+    for unit in [1.0, 1000.0] {
+        let cleaned = |widths: [f64; 3], put_back: bool| {
+            let (gaps, sides) = three_in_a_row(0.5 * unit, widths.map(|w| w * 1.0e-6 * unit));
+            let mut output = mesh(&sides);
+            if put_back {
+                close_needle_gaps(&mut output, &gaps, 1.0 / unit);
+            }
+            let triangles = output.triangle_count();
+            crate::router::processing::scale_positions(&mut output, 1.0 / unit);
+            output.clean_degenerate_watertight();
+            (triangles, open_both_ways(&output)[0])
+        };
+        let without = cleaned([10.0, 40.0, 10.0], false);
+        assert_eq!(cleaned([10.0, 40.0, 10.0], true), without, "1 m = {unit} units");
+        assert_eq!(cleaned([40.0; 3], true), (8, 0), "1 m = {unit} units");
+    }
+}
+
+/// Beside a triangle that the last cleanup may drop or keep, a needle would be the
+/// third on its edge in one of the two cases.
+#[test]
+fn a_needle_beside_a_triangle_the_last_cleanup_may_drop_stays_out() {
+    let at = |i: f64| [[i, 0.0, 0.0], [i, 0.001, 0.0], [i, 0.0, 40.0], [i - 1.0, 0.0, 20.0]];
+    let (mut tris, mut gaps) = (Vec::new(), Vec::new());
+    for i in [0.0, 10.0] {
+        let [a, b, c, d] = at(i);
+        tris.extend([[a, b, d], [b, c, d], [c, a, d]]);
+        gaps.push(needle([a, c, b]));
+    }
+    let [a, _, c, _] = at(10.0);
+    tris.push([a, c, [10.0002, 0.0, 0.0]]);
+    let mut output = mesh(&tris);
+
+    close_needle_gaps(&mut output, &gaps, 1.0);
+
+    assert_eq!(output.triangle_count(), tris.len() + 1, "only the first solid gets its needle back");
+    let exact = EdgeLedger::build(&output, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+    assert!(exact.edges().all(|(a, b)| {
+        let (one_way, other_way) = exact.directed_uses(a, b);
+        one_way + other_way <= 2
+    }));
 }
 
 /// A needle's own reversed copy in the mesh is no neighbour that waits for it.
@@ -109,7 +177,7 @@ fn a_chain_the_last_cleanup_would_break_stays_out() {
 fn a_needle_beside_its_reversed_copy_stays_out() {
     let mut output = mesh(&[[A, B, C]]);
 
-    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+    close_needle_gaps(&mut output, &[needle([A, C, B])], 1.0);
 
     assert_eq!(output.triangle_count(), 1);
 }
@@ -129,12 +197,12 @@ fn fan(count: usize) -> (Vec<Needle>, Vec<[[f64; 3]; 3]>) {
 fn a_long_chain_goes_back_whole_or_not_at_all() {
     let (needles, sides) = fan(5000);
     let mut output = mesh(&sides);
-    close_needle_gaps(&mut output, &needles);
+    close_needle_gaps(&mut output, &needles, 1.0);
     assert_eq!((output.triangle_count(), open_both_ways(&output)[0]), (10_002, 0));
 
     let mut output = mesh(&sides[..sides.len() - 1]);
     let before = output.indices.clone();
-    close_needle_gaps(&mut output, &needles);
+    close_needle_gaps(&mut output, &needles, 1.0);
     assert_eq!(output.indices, before);
 }
 
@@ -144,7 +212,7 @@ fn a_needle_no_neighbour_waits_for_stays_out() {
     let mut output = mesh(&[[A, C, D], [C, A, D]]);
     let before = output.indices.clone();
 
-    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+    close_needle_gaps(&mut output, &[needle([A, C, B])], 1.0);
 
     assert_eq!(output.indices, before);
 }
@@ -193,7 +261,7 @@ fn added_by_the_1007_needle(by: [f64; 3], faces: fn([[f64; 3]; 5]) -> [[[f64; 3]
     let flap = needle([p, far, q]);
     assert!(tri_is_needle(&flap.0));
     let mut output = mesh(&faces([p, q, far, inner, outer]));
-    close_needle_gaps(&mut output, &[flap]);
+    close_needle_gaps(&mut output, &[flap], 1.0);
     output.triangle_count() - 3
 }
 
@@ -214,16 +282,16 @@ fn issue_1007_a_needle_on_an_edge_two_faces_share_stays_out() {
     }
 }
 
-/// With a face on each of its edges the same needle is no flap: its neighbours lie
-/// along both long sides, and without it the mesh has a gap 6 um wide. It closes
-/// the mesh, or the last cleanup of an element would take it out again.
+/// With a face on each of its edges the same needle is no flap. It is 700,000 times
+/// as long as its short edge, though, so the last cleanup of an element would take it
+/// out again wherever the mesh is not closed.
 #[test]
-fn issue_1007_the_same_needle_closes_a_gap_its_neighbours_leave() {
+fn issue_1007_a_needle_the_last_cleanup_would_drop_stays_out() {
     for by in [AS_MODELLED, NEAR_THE_ORIGIN] {
         let added = added_by_the_1007_needle(by, |[p, q, far, inner, _]| {
             [[far, p, inner], [q, far, inner], [p, q, inner]]
         });
-        assert_eq!(added, 1, "moved by {by:?}");
+        assert_eq!(added, 0, "moved by {by:?}");
     }
 }
 
@@ -232,7 +300,7 @@ fn issue_1007_the_same_needle_closes_a_gap_its_neighbours_leave() {
 fn a_needle_never_becomes_the_third_triangle_on_an_edge() {
     let mut output = mesh(&[[A, B, D], [B, C, D], [C, A, D], [A, C, D]]);
 
-    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+    close_needle_gaps(&mut output, &[needle([A, C, B])], 1.0);
 
     assert_eq!(output.triangle_count(), 4);
 }
@@ -243,11 +311,11 @@ fn neighbouring_needles_close_a_gap_together() {
     let pair = [needle([A, C, E]), needle([E, C, B])];
     let sides = [[A, E, D], [E, B, D], [B, C, D], [C, A, D]];
     let mut output = mesh(&sides);
-    close_needle_gaps(&mut output, &pair);
+    close_needle_gaps(&mut output, &pair, 1.0);
     assert_eq!((output.triangle_count(), open_edges(&output)), (6, 0));
 
     let mut output = mesh(&sides);
-    close_needle_gaps(&mut output, &pair[..1]);
+    close_needle_gaps(&mut output, &pair[..1], 1.0);
     assert_eq!(output.triangle_count(), 4);
 }
 
@@ -263,7 +331,7 @@ fn other_dropped_needles_do_not_keep_the_right_one_out() {
         vec![fits, does_not],
     ] {
         let mut output = mesh(&[[A, B, D], [B, C, D], [C, A, D]]);
-        close_needle_gaps(&mut output, &dropped);
+        close_needle_gaps(&mut output, &dropped, 1.0);
         assert_eq!((output.triangle_count(), open_edges(&output)), (4, 0));
     }
 }
@@ -275,7 +343,7 @@ fn other_dropped_needles_do_not_keep_the_right_one_out() {
 fn needles_that_only_close_each_other_stay_out() {
     let mut output = mesh(&[[A, D, E], [B, E, D], [C, D, E]]);
 
-    close_needle_gaps(&mut output, &[needle([A, C, B]), needle([A, B, C])]);
+    close_needle_gaps(&mut output, &[needle([A, C, B]), needle([A, B, C])], 1.0);
 
     assert_eq!(output.triangle_count(), 3);
 }
@@ -286,7 +354,7 @@ fn a_filled_gap_clears_the_plane_tags() {
     let mut output = tris_to_mesh(&[[A, B, D], [B, C, D], [C, A, D]]);
     assert!(output.plane_tags.is_some());
 
-    close_needle_gaps(&mut output, &[needle([A, C, B])]);
+    close_needle_gaps(&mut output, &[needle([A, C, B])], 1.0);
 
     assert_eq!(output.triangle_count(), 4);
     assert!(output.plane_tags.is_none());
@@ -341,19 +409,19 @@ fn consolidated(bar: Mesh, unit: f64) -> Mesh {
     ClippingProcessor::with_unit_scale(1.0 / unit).consolidate(bar)
 }
 
-/// From about the steel beam's 0.45 mm down to near the kernel's 15.3 um grid, in a
-/// metre file and in a millimetre file. A 0.98 mm riser is above the needle limit in
-/// both and shows what the others are held to. Below the grid only the millimetre file keeps
-/// the face: in metres the conformed result, closed at 0.1 mm, is taken before any
-/// needle is looked at, as on main.
+/// From about the steel beam's 0.45 mm down to 61 um, in a metre file and in a
+/// millimetre file. A 0.98 mm riser is above the needle limit in both and shows what
+/// the others are held to. The one of 30.5 um is over 100,000 times as long as it is
+/// wide: the last cleanup would drop its needles, so they stay out.
 #[test]
 fn a_narrow_face_whose_neighbours_need_it_survives_in_metres_and_millimetres() {
-    let rises = [10, 11, 13, 15, 17].map(|power| 0.5f64.powi(power));
-    for (unit, rises) in [(1.0, &rises[..4]), (1000.0, &rises[..])] {
-        for &rise in rises {
+    for unit in [1.0, 1000.0] {
+        for (power, closed) in [(10, true), (11, true), (13, true), (14, true), (15, false)] {
+            let rise = 0.5f64.powi(power);
             let output = consolidated(stepped_bar(rise, 1, unit), unit);
-            assert!(
+            assert_eq!(
                 strictly_paired_at(&output, MICROMETRES / unit),
+                closed,
                 "a {} um riser, 1 m = {unit} units: {} triangles",
                 rise * 1.0e6,
                 output.triangle_count()
@@ -368,20 +436,6 @@ fn narrow_faces_in_a_row_survive_together() {
     for unit in [1.0, 1000.0] {
         let output = consolidated(stepped_bar(0.5f64.powi(11), 2, unit), unit);
         assert!(strictly_paired_at(&output, MICROMETRES / unit), "1 m = {unit} units");
-    }
-}
-
-/// Known limit: the source cleanup in metres drops triangles lower than
-/// `SNAP_GRID`, 15.3 um, whoever needs them. A riser of 30.5 um stays.
-#[test]
-fn the_source_cleanup_still_opens_a_face_narrower_than_its_grid() {
-    for unit in [1.0, 1000.0] {
-        for (rise, stays) in [(0.5f64.powi(15), true), (0.5f64.powi(17), false)] {
-            let mut output = consolidated(stepped_bar(rise, 1, unit), unit);
-            crate::router::processing::scale_positions(&mut output, 1.0 / unit);
-            output.clean_degenerate_watertight();
-            assert_eq!(strictly_paired_at(&output, MICROMETRES), stays, "{rise} m, 1 m = {unit} units");
-        }
     }
 }
 

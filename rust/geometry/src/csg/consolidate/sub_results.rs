@@ -105,7 +105,7 @@ impl ClippingProcessor {
             mesh, length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
             prism_host, &mut subs,
         );
-        close_needle_gaps(&mut outcome.mesh, &subs.dropped);
+        close_needle_gaps(&mut outcome.mesh, &subs.dropped, length_unit_scale);
         outcome
     }
 }

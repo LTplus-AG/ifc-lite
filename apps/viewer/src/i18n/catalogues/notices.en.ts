@@ -30,6 +30,7 @@ export const noticesEn = {
   'notices.edit.planeReprojected': 'This model was reprojected into another CRS; draw in the anchor model instead.',
   'notices.edit.planeUnreadable': 'The current storey placement is unreadable, non-planar or cyclic.',
   'notices.edit.planeRealigned': 'This model was realigned to the federation and its alignment cannot be recovered.',
+  'notices.edit.planeSection': 'Section workplanes are not supported yet.',
   'notices.edit.reopenForGeometry': 'Reopen this IFC with Edit mode on to load editable geometry.',
   'notices.edit.hostedSchema': 'Openings, doors and windows are authored in IFC2X3, IFC4 and IFC4X3 models only',
   'notices.edit.placementChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',

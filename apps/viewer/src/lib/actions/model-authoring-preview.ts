@@ -19,7 +19,8 @@ import { verifySlabOpeningHost } from './model-authoring-slab-opening';
 import { nativeStairEvidence, sameStairSnapshot } from './model-authoring-stair-lifecycle';
 import { stairPatchInMetres } from './model-authoring-stair-railing-fields';
 import type { ViewerState } from '@/store';
-import { mutationDenial } from '@/store/mutation-permission';
+import { refusalFrom } from '@/lib/refusal';
+import { mutationRefusal } from '@/store/mutation-permission';
 import { stairRailingRefusal } from '@/store/slices/mutation-stair-railing';
 import { materialsOf, typeOf } from '@/lib/commands/modeling/authored-kinds';
 import { copiedProductsInStore, createCopyContext, productStoreyOrigin, liveEntityConforms } from '@ifc-lite/create';
@@ -113,15 +114,15 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       row.resolved.target = row.expressId = existing(ctx, op.target, row);
       const r = reader(ctx, row.modelId!);
       try { verifyReachStoreyFrame(r.dataStore, r.view, row.expressId); }
-      catch (error) { throw new Refusal('unsupported', error instanceof Error ? error.message : String(error)); }
+      catch (error) { throw new Refusal('unsupported', refusalFrom(error)); }
       try { verifyReachExpected(r.dataStore, r.view, r.editor, row.expressId, op); }
-      catch (error) { throw new Refusal('conflict', error instanceof Error ? error.message : String(error)); }
+      catch (error) { throw new Refusal('conflict', refusalFrom(error)); }
       row.before.reach = reachBefore(ctx.state, row.modelId!, row.expressId) ?? undefined;
       if ('wall' in op.boundary) {
         row.resolved.reachBoundary = element(ctx, op.boundary.wall, row);
         if ('id' in row.resolved.reachBoundary) {
           try { verifyReachStoreyFrame(r.dataStore, r.view, row.resolved.reachBoundary.id); }
-          catch (error) { throw new Refusal('unsupported', error instanceof Error ? error.message : String(error)); }
+          catch (error) { throw new Refusal('unsupported', refusalFrom(error)); }
         }
       }
       return;
@@ -130,10 +131,10 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       row.resolved.target = row.expressId = existing(ctx, op.target, row);
       const r = reader(ctx, row.modelId!);
       const refusal = hostedFillRefusal(ctx.state, row.modelId!);
-      if (refusal) throw new Refusal('unsupported', refusal.reason);
+      if (refusal) throw new Refusal('unsupported', refusal);
       if (!uniqueSplitGuid(r.dataStore, r.editor, op.target.globalId)) throw new Refusal('ambiguous-target', 'The native hosted target GlobalId is not unique in its owning model');
       try { row.before.hosted = readExpectedHostedEdit(r.dataStore, r.editor, row.expressId, ctx.batch.units); }
-      catch (error) { throw new Refusal('invalid', error instanceof Error ? error.message : String(error)); }
+      catch (error) { throw new Refusal('invalid', refusalFrom(error)); }
       if (!sameHostedEdit(row.before.hosted, op.expected)) throw new Refusal('conflict', 'The current native hosted binding, position or dimensions differ from the expected state');
       return;
     }
@@ -144,7 +145,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       row.resolved.target = row.expressId = existing(ctx, op.target, row);
       const r = reader(ctx, row.modelId!);
       try { row.before.split = readSplitSnapshot(r.dataStore, r.editor, row.expressId, ctx.batch.units); }
-      catch (error) { throw new Refusal('invalid', error instanceof Error ? error.message : String(error)); }
+      catch (error) { throw new Refusal('invalid', refusalFrom(error)); }
       if (!sameSplitSnapshot(row.before.split, op.expected)) throw new Refusal('conflict', 'The current native split shape, placement or provenance differs from the expected snapshot');
       return;
     }
@@ -175,7 +176,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
     }
     case 'stair.resize': case 'stair.delete': case 'railing.delete': case 'stair.replace': case 'railing.replace': {
       row.resolved.target=row.expressId=existing(ctx,op.target,row);
-      const nativeRefusal=stairRailingRefusal(ctx.state,row.modelId!);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal.reason);
+      const nativeRefusal=stairRailingRefusal(ctx.state,row.modelId!);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal);
       const r=reader(ctx,row.modelId!);
       if(!conforms(r,row.expressId,'IfcStair')&&!conforms(r,row.expressId,'IfcRailing')&&!(op.op==='stair.resize'&&conforms(r,row.expressId,'IfcStairFlight')))throw new Refusal('unsupported','This lifecycle target must be a native stair or railing');
       if(op.op==='stair.resize'){const current=nativeStairEvidence(ctx.state,row.modelId!,row.expressId);if(!current)throw new Refusal('unsupported','The native editor cannot read a supported single stepped flight with known length units');if(!sameStairSnapshot(current,op.expected))throw new Refusal('conflict','The current native stair snapshot differs from expected');const patch=stairPatchInMetres(op.size,ctx.batch.units);if(Object.entries(patch).every(([key,value])=>Math.abs(current[key as keyof typeof patch]!-value)<=1e-9))throw new Refusal('unchanged','Already these stair dimensions');}
@@ -191,7 +192,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       const storey = locate(ctx, op.storey);
       join(row, storey.modelId);
       if(op.op==='curtainWall.create'){const data=ctx.state.models.get(storey.modelId)?.ifcDataStore;if(!data?.source.byteLength||data.sourceKind==='tabular'||String(data.schemaVersion).toUpperCase()==='IFC5')throw new Refusal('unsupported','Curtain walls require a native IFC2X3, IFC4 or IFC4X3 source');}
-      if(op.op==='stair.create'||op.op==='railing.create'){const nativeRefusal=stairRailingRefusal(ctx.state,storey.modelId);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal.reason);}
+      if(op.op==='stair.create'||op.op==='railing.create'){const nativeRefusal=stairRailingRefusal(ctx.state,storey.modelId);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal);}
       const r = reader(ctx, storey.modelId);
       if (!liveEntityConforms(r.dataStore, storey.expressId, 'IfcBuildingStorey', r.view)) throw new Refusal('conflict', `${op.storey.globalId} is not an IfcBuildingStorey`);
       row.resolved.storey = storey.expressId;
@@ -239,7 +240,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
         }
       } catch (error) {
         if (error instanceof Refusal) throw error;
-        throw new Refusal('invalid', error instanceof Error ? error.message : String(error));
+        throw new Refusal('invalid', refusalFrom(error));
       }
       return;
     }
@@ -304,7 +305,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       if ('params' in op) {
         if (row.expressId !== null) { const r = reader(ctx, row.modelId!);
           try { row.before.split = verifySlabOpeningHost(ctx.batch, op, r.dataStore, r.editor, row.expressId, false); }
-          catch (error) { throw new Refusal('invalid', error instanceof Error ? error.message : String(error)); }
+          catch (error) { throw new Refusal('invalid', refusalFrom(error)); }
         }
       }
       return;
@@ -352,12 +353,13 @@ export function previewModelAuthoring(state: ViewerState, batch: ModelAuthoringB
     try {
       resolve(ctx, row);
       if (row.dependsOn.some((i) => ctx.rows[i].status !== 'ready')) throw new Refusal('blocked', 'It needs an element another row creates, which is not ready');
-      const denial = row.modelId ? mutationDenial(state, row.modelId) : null;
+      const denial = row.modelId ? mutationRefusal(state, row.modelId) : null;
       if (denial) throw new Refusal('denied', denial);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       row.status = error.status;
       row.issue = error.message;
+      row.issueMessage = error.refusal.message;
     }
   }
   validateAuthoringDraft(state, batch, ctx.rows, modelId => reader(ctx, modelId));

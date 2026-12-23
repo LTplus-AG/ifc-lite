@@ -12,7 +12,7 @@
  * and `bim.store`'s modelling methods for joins, types and materials.
  */
 
-import { refusal, RefusalError } from '@/lib/refusal';
+import { refusal, refusalFrom, RefusalError, type Refusal } from '@/lib/refusal';
 import { writeReviewedStoreyReassignment } from './model-authoring-storey-reassignment';
 import { writeCurtainWallCreation } from './model-authoring-curtain-wall-native';
 import type { NativeReadState } from './model-authoring-read-target';
@@ -170,8 +170,8 @@ export function dryRunAuthoring(
   rows: readonly DryRunRow[],
   splitScopes?: Parameters<typeof import('@ifc-lite/create').splitElementsInStore>[3],
   readState?: NativeReadState,
-): Map<number, string> {
-  const refusals = new Map<number, string>();
+): Map<number, Refusal> {
+  const refusals = new Map<number, Refusal>();
   if (rows.length === 0) return refusals;
   view.prepareAtomic((draftView) => {
     const editor = new StoreEditor(dataStore, draftView);
@@ -180,7 +180,7 @@ export function dryRunAuthoring(
       try {
         editor.runAtomic((draft) => draftAuthoringOperation(batch, dataStore, modelId, draft, row, refs, splitScopes, readState));
       } catch (error) {
-        refusals.set(row.index, error instanceof Error ? error.message : String(error));
+        refusals.set(row.index, refusalFrom(error));
       }
     }
   });

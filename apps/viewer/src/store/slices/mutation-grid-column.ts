@@ -4,6 +4,7 @@
 
 /** Record the complete grid placement and column graph as one modelling edit
  * (#6232), using the same live target and Undo/Redo path as authored grids. */
+import { editRefusalError } from '@/lib/edit-refusals';
 import { failedEdit, refusalFrom, type FailedEdit } from '@/lib/refusal';
 import {
   addColumnOnGridToStore, applyNewElementTop, resolveSpatialAnchor, type TopConstraint,
@@ -33,7 +34,7 @@ export function addGridColumnIn(
       const column = addColumnOnGridToStore(draft, target.dataStore, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()), params, binding);
       if (top !== undefined) applyNewElementTop(target.dataStore, draft, column.columnId, top, storeyId);
       const height = readAttachedTop({ dataStore: target.dataStore, view: draft.getMutationView(), editor: draft }, column.columnId, 'column');
-      if (height === null) throw new Error('The grid column height cannot be read after fitting its top');
+      if (height === null) throw editRefusalError('editRefusal.gridColumnHeight');
       return { ...column, height };
     });
     if (target.dataStore.spatialHierarchy) {

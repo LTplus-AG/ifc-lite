@@ -28,6 +28,7 @@
  */
 
 import { editRefusalError } from '@/lib/edit-refusals';
+import { RefusalError, shownRefusal } from '@/lib/refusal';
 import { TrimExtendBar } from '@/components/viewer/tools/command/TrimExtendBar';
 import { TrimExtendPlanLayer } from '@/components/viewer/plan/TrimExtendPlanLayer';
 import { TrimExtendScene } from '@/components/viewer/tools/command/TrimExtendScene';
@@ -130,7 +131,7 @@ export const ELEMENT_TRIM_EXTEND: ModelingCommand<TrimExtendGesture> = {
     if (!g.preview) return g;
     // A refusal is said, not committed: nothing to write, nothing to revert.
     if (!g.preview.ok) {
-      notifyCommandRefusal(g.preview.reason);
+      notifyCommandRefusal(shownRefusal(g.preview.refusal));
       return g;
     }
     return { commit: true };
@@ -154,7 +155,7 @@ export const ELEMENT_TRIM_EXTEND: ModelingCommand<TrimExtendGesture> = {
     const live = refreshBoundary(boundary, model);
     if (!target || !live) throw editRefusalError('editRefusal.elementGone');
     const again = previewFor(tx.store, target, live, effectiveMode(g), g.cursor ?? [0, 0]);
-    if (!again.ok) throw new Error(again.reason);
+    if (!again.ok) throw new RefusalError(again.refusal);
     return commitTrimExtend(tx, target, live, again);
   },
   afterCommit(g, _result, ctx) {

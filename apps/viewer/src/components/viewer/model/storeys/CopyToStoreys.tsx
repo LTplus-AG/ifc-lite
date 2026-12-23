@@ -131,7 +131,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
       {onBack && <Button size="sm" variant="ghost" onClick={() => { cancel(); onBack(); }}>{t('storeyManager.copy.back')}</Button>}
       <p className="text-xs font-medium">{t('storeyManager.copy.title')}</p>
     </div>
-    {denial !== null && <output className="text-xs text-muted-foreground">{t('storeyManager.copy.readOnly', { reason: denial })}</output>}
+    {denial !== null && <output className="text-xs text-muted-foreground">{t('storeyManager.copy.readOnly', { reason: t(denial) })}</output>}
     {!selection ? <p className="text-xs">{t('storeyManager.copy.empty')}</p> : <>
       {progress === null && <>
       <Button size="sm" variant="outline" disabled={denial !== null || progress !== null} onClick={() => setPicked(new Set(levels.map(s => s.expressId)))}>{t('storeyManager.copy.all')}</Button>

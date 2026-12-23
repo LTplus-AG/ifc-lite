@@ -31,6 +31,7 @@ export const noticesDe = {
   'notices.edit.planeReprojected': 'Dieses Modell wurde in ein anderes KBS umprojiziert; stattdessen im Ankermodell zeichnen.',
   'notices.edit.planeUnreadable': 'Die aktuelle Platzierung des Geschosses ist nicht lesbar, nicht eben oder zyklisch.',
   'notices.edit.planeRealigned': 'Dieses Modell wurde an der Föderation neu ausgerichtet, und seine Ausrichtung lässt sich nicht wiederherstellen.',
+  'notices.edit.planeSection': 'Arbeitsebenen auf einem Schnitt sind noch nicht möglich.',
   'notices.edit.reopenForGeometry': 'Diese IFC-Datei bei eingeschaltetem Bearbeitungsmodus erneut öffnen, um bearbeitbare Geometrie zu laden.',
   'notices.edit.hostedSchema': 'Öffnungen, Türen und Fenster sind nur in Modellen mit IFC2X3, IFC4 und IFC4X3 möglich',
   'notices.edit.placementChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

@@ -59,7 +59,7 @@ function Row({ row, checked, onToggle }: { row: PreviewRow; checked: boolean; on
       <p className="break-words"><span className="line-through text-muted-foreground">{shown(row.current, t('modelChanges.absent'))}</span>
         {' → '}<span className="font-medium">{shown(after, t('modelChanges.removed'))}</span></p>
       {row.status === 'conflict' && <p className="text-warn">{t('modelChanges.expectedWas', { value: shown(row.change.expected, t('modelChanges.absent')) })}</p>}
-      {row.denial && <p className="text-muted-foreground">{row.denial}</p>}
+      {row.denial && <p className="text-muted-foreground">{shownRefusal({ reason: row.denial, message: row.denialMessage }, t)}</p>}
     </div>
     <div className="flex flex-col items-end gap-1">
       <span className={cn('rounded px-1.5 py-0.5 text-2xs font-medium', status.tone)}>{t(status.key)}</span>

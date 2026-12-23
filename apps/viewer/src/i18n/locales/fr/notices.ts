@@ -31,6 +31,7 @@ export const noticesFr = {
   'notices.edit.planeReprojected': 'Ce modèle a été reprojeté dans un autre SCR ; dessinez plutôt dans le modèle d’ancrage.',
   'notices.edit.planeUnreadable': 'Le placement actuel de l’étage est illisible, non plan ou cyclique.',
   'notices.edit.planeRealigned': 'Ce modèle a été réaligné sur la fédération et son alignement ne peut pas être retrouvé.',
+  'notices.edit.planeSection': 'Les plans de travail sur une coupe ne sont pas encore pris en charge.',
   'notices.edit.reopenForGeometry': 'Rouvrez ce fichier IFC avec le mode Édition activé pour charger une géométrie modifiable.',
   'notices.edit.hostedSchema': 'Les ouvertures, les portes et les fenêtres ne sont possibles que dans les modèles IFC2X3, IFC4 et IFC4X3',
   'notices.edit.placementChain': 'Le placement de l’entité n’est pas une simple chaîne IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

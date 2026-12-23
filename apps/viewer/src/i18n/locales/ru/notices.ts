@@ -31,6 +31,7 @@ export const noticesRu = {
   'notices.edit.planeReprojected': 'Эта модель перепроецирована в другую систему координат; рисуйте в опорной модели.',
   'notices.edit.planeUnreadable': 'Текущее размещение этажа не читается, не является плоским или зациклено.',
   'notices.edit.planeRealigned': 'Эта модель была выровнена по федерации, и восстановить её выравнивание невозможно.',
+  'notices.edit.planeSection': 'Рабочие плоскости на разрезе пока не поддерживаются.',
   'notices.edit.reopenForGeometry': 'Откройте этот файл IFC заново в режиме редактирования, чтобы загрузить редактируемую геометрию.',
   'notices.edit.hostedSchema': 'Проёмы, двери и окна доступны только в моделях IFC2X3, IFC4 и IFC4X3',
   'notices.edit.placementChain': 'Размещение объекта не является простой цепочкой IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

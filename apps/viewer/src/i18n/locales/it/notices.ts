@@ -31,6 +31,7 @@ export const noticesIt = {
   'notices.edit.planeReprojected': 'Questo modello è stato riproiettato in un altro SR; disegnare invece nel modello di ancoraggio.',
   'notices.edit.planeUnreadable': 'Il posizionamento attuale del piano è illeggibile, non planare o ciclico.',
   'notices.edit.planeRealigned': 'Questo modello è stato riallineato alla federazione e il suo allineamento non può essere recuperato.',
+  'notices.edit.planeSection': 'I piani di lavoro su una sezione non sono ancora supportati.',
   'notices.edit.reopenForGeometry': 'Riaprire questo file IFC con la modalità di modifica attiva per caricare una geometria modificabile.',
   'notices.edit.hostedSchema': 'Aperture, porte e finestre sono possibili solo nei modelli IFC2X3, IFC4 e IFC4X3',
   'notices.edit.placementChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

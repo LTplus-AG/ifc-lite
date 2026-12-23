@@ -157,7 +157,7 @@ function createOne(tx: AuthoringTransaction, state: ViewerState, frame: StoreyFr
         Start: local(state, frame, g.start), End: local(state, frame, g.end), Profile: { Type: 'Circle', Radius: g.radiusMetres }, Name: name,
       }), p.id);
       const ifcClass = pipeClass(state, tx.modelId);
-      if (!s.setEntityType(tx.modelId, id, ifcClass.toUpperCase(), null)) throw new Error(`${p.id}: cannot make it ${ifcClass}`);
+      if (!s.setEntityType(tx.modelId, id, ifcClass.toUpperCase(), null)) throw editRefusalError('editRefusal.scan.pipeClass', { id: p.id, ifcClass });
       return id;
     }
   }
@@ -186,10 +186,10 @@ export function createScanElements(request: ScanCreationRequest): ScanCreationOu
         const frame = chooseStorey(state, frames, proposal);
         const expressId = createOne(tx, state, frame, proposal);
         if (!tx.store.createPropertySet(tx.modelId, expressId, SCAN_DETECTION_PSET, provenance(proposal, request.scanName))) {
-          throw new Error(`${proposal.id}: cannot record its provenance`);
+          throw editRefusalError('editRefusal.scan.provenance', { id: proposal.id });
         }
         const globalId = get().mutationViews.get(tx.modelId)?.getNewEntity(expressId)?.attributes[0];
-        if (typeof globalId !== 'string') throw new Error(`${proposal.id}: the created element has no GlobalId`);
+        if (typeof globalId !== 'string') throw editRefusalError('editRefusal.scan.noGlobalId', { id: proposal.id });
         made.push({ proposalId: proposal.id, expressId, storeyId: frame.storeyId, globalId });
       }
       const ids = made.map((m) => m.expressId);

@@ -15,4 +15,4 @@ import { buildStoreyWorkplane } from './workplane.js';
 
 setWorkplaneResolver((s, modelId, spec) => (spec.kind === 'storey'
   ? buildStoreyWorkplane(s, modelId, spec.storeyId, spec.offset)
-  : { refused: 'Section workplanes are not supported yet.' }));
+  : { refused: { reason: 'Section workplanes are not supported yet.', message: { labelKey: 'modelingCommand.noPlane' } } }));

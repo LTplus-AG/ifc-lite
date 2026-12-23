@@ -19,7 +19,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store';
 import { isInlineEditableToken, parseRawStepInput } from './raw-step-format';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { globalIdProblem, modelGlobalIdOwner } from './global-id-check';
 
 /** Match a bare `#N` STEP entity reference. */
@@ -61,7 +61,7 @@ export function RawStepRow({
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TranslationKey | null>(null);
   // Set once a commit or cancel has decided this edit (see file header).
   const settledRef = useRef(false);
 
@@ -100,14 +100,14 @@ export function RawStepRow({
       return;
     }
     const parsed = parseRawStepInput(draft);
-    if ('error' in parsed) {
-      setError(parsed.error);
+    if ('errorKey' in parsed) {
+      setError(parsed.errorKey);
       return;
     }
     // GlobalId is writable here too; it gets the attribute editor's rule.
     const guidProblem = name === 'GlobalId' ? globalIdProblem(parsed.value, entityId, modelGlobalIdOwner(modelId)) : null;
     if (guidProblem) {
-      setError(t(guidProblem));
+      setError(guidProblem);
       return;
     }
     settledRef.current = true;
@@ -274,7 +274,7 @@ export function RawStepRow({
           className="col-span-4 -mt-1 mb-1 ml-9 flex items-center gap-1 text-2xs text-danger"
         >
           <AlertCircle className="h-3 w-3 shrink-0" />
-          <span>{error}</span>
+          <span>{t(error)}</span>
         </p>
       )}
     </div>

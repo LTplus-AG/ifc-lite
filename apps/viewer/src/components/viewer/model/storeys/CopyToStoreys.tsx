@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { notApplied } from '@/lib/storeys/storey-text';
+import { refusalFrom, shownRefusal, RefusalError } from '@/lib/refusal';
 import type { CopyTransform } from '@ifc-lite/create';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { useEffect, useRef, useState } from 'react';
@@ -16,7 +18,7 @@ import { toast } from '@/components/ui/toast';
 import { selectedElements } from '@/lib/commands/modeling/copy-clipboard';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter';
-import { mutationDenial } from '@/store/mutation-permission';
+import { mutationDenialLabel, mutationRefusal } from '@/store/mutation-permission';
 import { copySources } from '@/lib/commands/modeling/copy-elements';
 import { copySourceSummary } from './copy-summary';
 import { loadStoreyToastAction } from './storey-toast';
@@ -28,7 +30,7 @@ import { yieldForPaint } from '@ifc-lite/data';
 export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?: () => void } = {}) {
   const { t } = useTranslation();
   const [selection] = useState(() => selectedElements(useViewerStore.getState()));
-  const denial = useViewerStore(s => selection ? mutationDenial(s, selection.modelId) : null);
+  const denial = useViewerStore(s => selection ? mutationDenialLabel(s, selection.modelId) : null);
   const [levels] = useState(() => selection ? modelStoreys(useViewerStore.getState(), selection.modelId) : []);
   const [rangeStart, setRangeStart] = useState<string>();
   const [rangeEnd, setRangeEnd] = useState<string>();
@@ -77,7 +79,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
     prepared.current = [];
     try {
       const sources = copySources(useViewerStore.getState(), selection.modelId, selection.ids);
-      if ('refusal' in sources) throw new Error(sources.refusal);
+      if ('refusal' in sources) throw new RefusalError(sources.refusal);
       for (const [index, targetStoreyId] of [...picked].entries()) {
       await yieldForPaint();
       if (generation.current !== token) return;
@@ -88,7 +90,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
     }
       setReady(true);
     } catch (error) {
-      toast.error(t('storeyManager.refusal.other', { reason: error instanceof Error ? error.message : String(error) }));
+      toast.error(shownRefusal(notApplied(refusalFrom(error)), t));
       cancel();
     }
   };
@@ -102,11 +104,11 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       if (token !== generation.current) return;
       if (useViewerStore.getState().session?.entry !== entry) { cancel(); return; }
-      const refused = mutationDenial(useViewerStore.getState(), selection.modelId);
-      if (refused) throw new Error(refused);
+      const refused = mutationRefusal(useViewerStore.getState(), selection.modelId);
+      if (refused) throw new RefusalError(refused);
       if (version.current !== useViewerStore.getState().mutationVersion) throw new Error(t('storeyManager.copy.stale'));
       const sources = copySources(useViewerStore.getState(), selection.modelId, selection.ids);
-      if ('refusal' in sources) throw new Error(sources.refusal);
+      if ('refusal' in sources) throw new RefusalError(sources.refusal);
       const copies = createStoreAdapter(useViewerStore).copyElements!(selection.modelId, sources.ids, prepared.current);
       showCopiedStoreys(selection.modelId);
       const state = useViewerStore.getState();
@@ -119,7 +121,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
       cancel();
       onDone?.();
     } catch (error) {
-      toast.error(t('storeyManager.refusal.other', { reason: error instanceof Error ? error.message : String(error) }));
+      toast.error(shownRefusal(notApplied(refusalFrom(error)), t));
       cancel();
     } finally { if (token === generation.current) setBusy(false); }
   };

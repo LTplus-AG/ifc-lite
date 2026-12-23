@@ -10,6 +10,7 @@
  */
 
 import type { ViewerState } from '@/store';
+import type { Refusal } from '@/lib/refusal';
 import type { CommandId, ModelingCommand, Workplane, WorkplaneSpec } from './types.js';
 
 const COMMANDS = new Map<CommandId, ModelingCommand>();
@@ -27,9 +28,9 @@ export function getModelingCommand(id: CommandId): ModelingCommand | undefined {
   return COMMANDS.get(id);
 }
 
-export type WorkplaneResolver = (s: ViewerState, modelId: string, spec: WorkplaneSpec) => Workplane | { refused: string };
+export type WorkplaneResolver = (s: ViewerState, modelId: string, spec: WorkplaneSpec) => Workplane | { refused: Refusal };
 
-let workplaneResolver: WorkplaneResolver = () => ({ refused: 'No workplane resolver is registered.' });
+let workplaneResolver: WorkplaneResolver = () => ({ refused: { reason: 'No workplane resolver is registered.', message: { labelKey: 'modelingCommand.noPlane' } } });
 
 /**
  * The session builds its workplane through this seam, installed with the
@@ -41,7 +42,7 @@ export function setWorkplaneResolver(resolver: WorkplaneResolver): void {
   workplaneResolver = resolver;
 }
 
-export function resolveWorkplane(s: ViewerState, modelId: string, spec: WorkplaneSpec): Workplane | { refused: string } {
+export function resolveWorkplane(s: ViewerState, modelId: string, spec: WorkplaneSpec): Workplane | { refused: Refusal } {
   return workplaneResolver(s, modelId, spec);
 }
 

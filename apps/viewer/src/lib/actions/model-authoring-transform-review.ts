@@ -21,7 +21,7 @@ function transformRoot(ctx: Context, row: AuthoringRow, expressId: number): Tran
   const root = plan.roots.find((candidate) => candidate.expressId === expressId);
   if (!root) throw new Refusal('invalid', 'The element moves with its host; move the host instead');
   const plane = buildStoreyWorkplane(ctx.state, r.modelId, root.storeyId, 0);
-  if (!isWorkplane(plane)) throw new Refusal('unsupported', plane.refused);
+  if (!isWorkplane(plane)) throw new Refusal('unsupported', plane.refused.reason);
   row.before.origin = [...root.origin];
   return root;
 }

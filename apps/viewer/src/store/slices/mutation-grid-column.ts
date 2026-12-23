@@ -4,13 +4,14 @@
 
 /** Record the complete grid placement and column graph as one modelling edit
  * (#6232), using the same live target and Undo/Redo path as authored grids. */
+import { failedEdit, refusalFrom, type FailedEdit } from '@/lib/refusal';
 import {
   addColumnOnGridToStore, applyNewElementTop, resolveSpatialAnchor, type TopConstraint,
   type ColumnInStoreParams, type ProfiledColumnInStoreParams, type GridColumnBinding,
 } from '@ifc-lite/create';
 import { readAttachedTop } from '../../../../../packages/create/src/in-store/storey/storey-attached.js';
 import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 import { completeAuthoredGeometry } from './authoredGeometryCompletion.js';
 
@@ -22,11 +23,11 @@ export function addGridColumnIn(
   binding: GridColumnBinding,
   /** `bim.store`'s top constraint, applied in the same edit as headless does; the Model workspace passes none. */
   top?: TopConstraint | 'auto',
-): { expressId: number } | { error: string } {
-  const denial = mutationDenial(store.getState(), modelId);
-  if (denial) return { error: denial };
+): { expressId: number } | FailedEdit {
+  const denial = mutationRefusal(store.getState(), modelId);
+  if (denial) return failedEdit(denial);
   const target = modelEditTarget(store.getState(), modelId);
-  if (!target) return { error: `No model loaded for id "${modelId}"` };
+  if (!target) return failedEdit(modelUnavailable(modelId));
   try {
     const build = recordModellingEdit(store, modelId, (_methods, draft) => {
       const column = addColumnOnGridToStore(draft, target.dataStore, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()), params, binding);
@@ -42,6 +43,6 @@ export function addGridColumnIn(
     completeAuthoredGeometry(store.getState, modelId, target.dataStore, storeyId, build.columnId, { kind: 'column', params: { ...params, Height: build.height } });
     return { expressId: build.columnId };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+    return failedEdit(refusalFrom(error));
   }
 }

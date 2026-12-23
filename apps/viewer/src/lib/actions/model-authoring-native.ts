@@ -12,6 +12,7 @@
  * and `bim.store`'s modelling methods for joins, types and materials.
  */
 
+import { refusal, RefusalError } from '@/lib/refusal';
 import { writeReviewedStoreyReassignment } from './model-authoring-storey-reassignment';
 import { writeCurtainWallCreation } from './model-authoring-curtain-wall-native';
 import type { NativeReadState } from './model-authoring-read-target';
@@ -38,7 +39,6 @@ import { writeAuthoringReach } from './model-authoring-reach';
 import { sizeInMetres } from './model-authoring-size-params';
 import { addClassificationInDraft } from '@/lib/authoring/associations';
 import { classificationInput } from './model-authoring-classification';
-import { resolveEnglish } from '@/i18n/registry';
 import { authoringCopyTransforms, copyRefs } from './model-authoring-copy';
 import { pointToMetres, toMetres, type AuthoringOp, type AxisParams, type BoxParams, type ModelAuthoringBatch } from './model-authoring';
 
@@ -205,7 +205,7 @@ export function draftAuthoringOperation(batch: ModelAuthoringBatch, dataStore: I
   switch (op.op) {
     case 'classification.add': {
       const outcome = addClassificationInDraft(dataStore, draft, resolved.target!, classificationInput(op, dataStore.schemaVersion));
-      if (!outcome.ok) throw new Error(resolveEnglish(outcome.reasonKey));
+      if (!outcome.ok) throw new RefusalError(refusal(outcome.reasonKey));
       return;
     }
     case 'material.layers':
@@ -240,13 +240,13 @@ export function draftAuthoringOperation(batch: ModelAuthoringBatch, dataStore: I
       return;
     case 'element.resize': {
       const outcome = draftElementSize(dataStore, draft, draftMethods(dataStore, modelId, draft), modelId, resolved.target!, sizeInMetres(op.size, batch.units));
-      if (!outcome.ok) throw new Error(outcome.reason);
+      if (!outcome.ok) throw new RefusalError(outcome);
       return;
     }
     case 'element.profile': {
       const outcome = writeElementProfile({ modelId, dataStore, view: draft.getMutationView(), editor: draft }, resolved.target!, profileInMetres(op.Profile, batch.units),
         (updates) => { for (const update of updates) draft.setPositionalAttribute(update.entityId, update.index, update.value); });
-      if (!outcome.ok) throw new Error(outcome.reason);
+      if (!outcome.ok) throw new RefusalError(outcome);
       return;
     }
     case 'grid.create': case 'column.createOnGrid': {

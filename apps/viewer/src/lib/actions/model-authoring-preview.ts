@@ -130,7 +130,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       row.resolved.target = row.expressId = existing(ctx, op.target, row);
       const r = reader(ctx, row.modelId!);
       const refusal = hostedFillRefusal(ctx.state, row.modelId!);
-      if (refusal) throw new Refusal('unsupported', refusal);
+      if (refusal) throw new Refusal('unsupported', refusal.reason);
       if (!uniqueSplitGuid(r.dataStore, r.editor, op.target.globalId)) throw new Refusal('ambiguous-target', 'The native hosted target GlobalId is not unique in its owning model');
       try { row.before.hosted = readExpectedHostedEdit(r.dataStore, r.editor, row.expressId, ctx.batch.units); }
       catch (error) { throw new Refusal('invalid', error instanceof Error ? error.message : String(error)); }
@@ -175,7 +175,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
     }
     case 'stair.resize': case 'stair.delete': case 'railing.delete': case 'stair.replace': case 'railing.replace': {
       row.resolved.target=row.expressId=existing(ctx,op.target,row);
-      const nativeRefusal=stairRailingRefusal(ctx.state,row.modelId!);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal);
+      const nativeRefusal=stairRailingRefusal(ctx.state,row.modelId!);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal.reason);
       const r=reader(ctx,row.modelId!);
       if(!conforms(r,row.expressId,'IfcStair')&&!conforms(r,row.expressId,'IfcRailing')&&!(op.op==='stair.resize'&&conforms(r,row.expressId,'IfcStairFlight')))throw new Refusal('unsupported','This lifecycle target must be a native stair or railing');
       if(op.op==='stair.resize'){const current=nativeStairEvidence(ctx.state,row.modelId!,row.expressId);if(!current)throw new Refusal('unsupported','The native editor cannot read a supported single stepped flight with known length units');if(!sameStairSnapshot(current,op.expected))throw new Refusal('conflict','The current native stair snapshot differs from expected');const patch=stairPatchInMetres(op.size,ctx.batch.units);if(Object.entries(patch).every(([key,value])=>Math.abs(current[key as keyof typeof patch]!-value)<=1e-9))throw new Refusal('unchanged','Already these stair dimensions');}
@@ -191,7 +191,7 @@ function resolve(ctx: Context, row: AuthoringRow): void {
       const storey = locate(ctx, op.storey);
       join(row, storey.modelId);
       if(op.op==='curtainWall.create'){const data=ctx.state.models.get(storey.modelId)?.ifcDataStore;if(!data?.source.byteLength||data.sourceKind==='tabular'||String(data.schemaVersion).toUpperCase()==='IFC5')throw new Refusal('unsupported','Curtain walls require a native IFC2X3, IFC4 or IFC4X3 source');}
-      if(op.op==='stair.create'||op.op==='railing.create'){const nativeRefusal=stairRailingRefusal(ctx.state,storey.modelId);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal);}
+      if(op.op==='stair.create'||op.op==='railing.create'){const nativeRefusal=stairRailingRefusal(ctx.state,storey.modelId);if(nativeRefusal)throw new Refusal('unsupported',nativeRefusal.reason);}
       const r = reader(ctx, storey.modelId);
       if (!liveEntityConforms(r.dataStore, storey.expressId, 'IfcBuildingStorey', r.view)) throw new Refusal('conflict', `${op.storey.globalId} is not an IfcBuildingStorey`);
       row.resolved.storey = storey.expressId;

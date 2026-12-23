@@ -13,11 +13,12 @@
  * refusal returns before the source is touched.
  */
 
+import { refusalFrom, refused, refusal } from '@/lib/refusal';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
-import { mutationDenial } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { undoStackLengths } from './mutation-batch-tags.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { resolveSplitTarget, splitChainOfKind } from '@/lib/split-target.js';
@@ -57,19 +58,19 @@ export function openSplit<K extends SplitKind>(
   expressId: number,
   kind: K,
 ) {
-  const denial = mutationDenial(get(), modelId);
-  if (denial) return { ok: false as const, reason: denial };
+  const denial = mutationRefusal(get(), modelId);
+  if (denial) return refused(denial);
   const view = get().mutationViews.get(modelId);
   const editor = view ? editorFor(modelId) : null;
   const dataStore = get().models.get(modelId)?.ifcDataStore;
-  if (!view || !editor || !dataStore) return { ok: false as const, reason: `No editable model for id "${modelId}"` };
+  if (!view || !editor || !dataStore) return refused(modelUnavailable(modelId));
   // The Split button's predicate (`readSplitTarget`) — the two cannot disagree.
   const lengthUnitScale = getModelLengthUnitScale(dataStore);
   const gate = splitChainOfKind(resolveSplitTarget(dataStore, view, editor, expressId, lengthUnitScale), kind);
-  if ('reasonKey' in gate) return { ok: false as const, reason: translate(gate.reasonKey) };
+  if ('reasonKey' in gate) return refused(refusal(gate.reasonKey));
   // The live storey (queued containment edits count), as resolveSplitTarget gates on.
   const storeyExpressId = effectiveStoreyId(dataStore, view, expressId);
-  if (storeyExpressId === undefined) return { ok: false as const, reason: translate('splitTool.unavailable.storey') };
+  if (storeyExpressId === undefined) return refused(refusal('splitTool.unavailable.storey'));
   const attrs = readAttributes(dataStore, view, editor, expressId);
   const sourceGuid = typeof attrs?.[0] === 'string' ? attrs[0] : String(expressId);
   const state = get();
@@ -101,7 +102,7 @@ export function splitInViewer(
     get().recordAuthoredElement(modelId, result.storeyId, result.addedId, result.element, { historyRecorded: true });
     return { ok: true as const, left: piece(get, modelId, result.leftId), right: piece(get, modelId, result.rightId), openings: result.openings };
   } catch (error) {
-    return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
+    return refused(refusalFrom(error));
   }
 }
 

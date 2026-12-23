@@ -27,6 +27,7 @@
  * never offered.
  */
 
+import { editRefusalError } from '@/lib/edit-refusals';
 import { TrimExtendBar } from '@/components/viewer/tools/command/TrimExtendBar';
 import { TrimExtendPlanLayer } from '@/components/viewer/plan/TrimExtendPlanLayer';
 import { TrimExtendScene } from '@/components/viewer/tools/command/TrimExtendScene';
@@ -151,7 +152,7 @@ export const ELEMENT_TRIM_EXTEND: ModelingCommand<TrimExtendGesture> = {
     const { modelId, expressId } = preview.target;
     const target = model.targets.find((t) => t.modelId === modelId && t.expressId === expressId);
     const live = refreshBoundary(boundary, model);
-    if (!target || !live) throw new Error('The element or its boundary is no longer there');
+    if (!target || !live) throw editRefusalError('editRefusal.elementGone');
     const again = previewFor(tx.store, target, live, effectiveMode(g), g.cursor ?? [0, 0]);
     if (!again.ok) throw new Error(again.reason);
     return commitTrimExtend(tx, target, live, again);

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Refusal } from '../lib/refusal.js';
 import { areWorkflowModelsReadLocked } from '../lib/flow/run-session.js';
 import { isFeatureEnabled } from '../lib/features/index.js';
 import type { ViewerState } from './index.js';
@@ -158,6 +159,27 @@ export function mutationDenialMessage(reason: MutationDenialReason): string {
     case 'id-space-exhausted': return 'This model does not have enough safe entity IDs for edits in this session';
     case 'unbounded-read-only': return 'This model is open in read-only streaming mode and cannot be edited';
   }
+}
+
+/** The same denial as data: English for scripts and logs, a catalogue key for the interface (#14777). */
+export function mutationRefusal(state: MutationPermissionState, modelId?: string): Refusal | null {
+  const permission = mutationPermission(state, modelId);
+  return permission.allowed ? null : denialRefusal(permission.reason);
+}
+
+export function denialRefusal(reason: MutationDenialReason): Refusal {
+  return { reason: mutationDenialMessage(reason), message: { labelKey: mutationDenialKey(reason) } };
+}
+
+/** The catalogue key of the denial: a stable value for a store selector, resolved on render. */
+export function mutationDenialLabel(state: MutationPermissionState, modelId?: string) {
+  const permission = mutationPermission(state, modelId);
+  return permission.allowed ? null : mutationDenialKey(permission.reason);
+}
+
+/** An action found no editable data behind a model the permission check let through. */
+export function modelUnavailable(modelId: string): Refusal {
+  return { reason: `No model loaded for id "${modelId}"`, message: { labelKey: mutationDenialKey('model-unavailable') } };
 }
 
 export function mutationDenial(state: MutationPermissionState, modelId?: string): string | null {

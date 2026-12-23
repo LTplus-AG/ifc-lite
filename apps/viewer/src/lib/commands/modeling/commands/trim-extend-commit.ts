@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { RefusalError } from '@/lib/refusal';
 import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records';
@@ -17,7 +18,7 @@ export function commitTrimExtend(tx: AuthoringTransaction, target: TrimTarget, b
   const joinsBoundary = plan.joinKind !== null && boundary.kind === 'wall' && boundary.ref !== null;
   if (joinsBoundary) {
     const refusal = wallJoinRefusal(tx.store, target.modelId);
-    if (refusal) throw new Error(refusal);
+    if (refusal) throw new RefusalError(refusal);
   }
   const axis = target.axis;
   if (!axis) throw new Error(translate('trimExtend.refused.wallBody'));

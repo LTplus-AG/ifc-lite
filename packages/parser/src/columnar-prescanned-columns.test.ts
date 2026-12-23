@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { RelationshipType } from '@ifc-lite/data';
 import { IfcParser } from './index.js';
 import { prepareColumnarEntities } from './columnar-entity-preparation.js';
 import { ColumnarParser, extractPropertiesOnDemand, type IfcDataStore } from './columnar-parser.js';
@@ -81,6 +82,33 @@ describe('issue #3985 pre-scanned column preparation', () => {
       { name: 'Pset_Room', properties: [{ name: 'Area', value: 12.5 }] },
     ]);
     expect(store.onDemandPropertyMap?.get(30)).toEqual([40]);
+  });
+
+  it('lists the sets of an element in file order from either index (#14624)', async () => {
+    // Relation #90 stands before #80. A pre-pass index sorted by number must not swap their sets.
+    const lines = [
+      records[0], records[1], records[2],
+      "#42=IFCPROPERTYSET('0000000000000000000042',$,'Pset_Other',$,(#41));",
+      records[3],
+      "#90=IFCRELDEFINESBYPROPERTIES('0000000000000000000090',$,$,$,(#30),#42);",
+      "#80=IFCRELDEFINESBYPROPERTIES('0000000000000000000080',$,$,$,(#30),#40);",
+    ];
+    const model = text.replace(records.join('\n'), () => lines.join('\n'));
+    const rows = lines.map(line => ({ id: Number(line.slice(1, line.indexOf('='))), start: model.indexOf(line), length: line.length }));
+    const buffer = new TextEncoder().encode(model).buffer;
+    const scanned = await new IfcParser().parseColumnar(buffer, { disableWorkerScan: true });
+    expect(scanned.onDemandPropertyMap?.get(30)).toEqual([42, 40]);
+    rows.sort((a, b) => a.id - b.id);
+    const store = await new IfcParser().parseColumnar(buffer, {
+      preScannedEntityIndex: {
+        ids: Uint32Array.from(rows.map(row => row.id)),
+        starts: Uint32Array.from(rows.map(row => row.start)),
+        lengths: Uint32Array.from(rows.map(row => row.length)),
+        oversizedIdCount: 0, malformedRecordCount: 0,
+      },
+    });
+    expect(store.onDemandPropertyMap?.get(30)).toEqual([42, 40]);
+    expect(store.relationships.getRelated(30, RelationshipType.DefinesByProperties, 'inverse')).toEqual([42, 40]);
   });
 
   it('rejects both truncated columns and out-of-bounds record spans', async () => {

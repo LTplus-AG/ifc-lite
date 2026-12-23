@@ -32,7 +32,7 @@ import { resolveEntityRef, useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId.js';
 import { UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '@/store/unboundedStreaming.js';
 import { deferred } from '@/test/race.js';
-import { cleanup, render, settle } from '@/test/render.js';
+import { cleanup, click, render, settle } from '@/test/render.js';
 import { scanTestRenderer } from '@/test/scan-federation.js';
 import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { GEOMETRY_OUTPUT_REVISION } from './geometryCacheKey.js';
@@ -190,7 +190,7 @@ async function load(from: 'the file' | 'the saved index', scan: Promise<'indexed
 }
 
 for (const from of ['the file', 'the saved index'] as const) {
-  it(`lists a model streamed from ${from}, and a click leads back to it (#14655)`, async () => {
+  it(`lists a model streamed from ${from}, and its ids lead back to it (#14655)`, async () => {
     const page = await load(from, Promise.resolve('indexed'));
     await until('the model is indexed', () => state().models.get('harbour')?.geometryLoadState === 'interactive');
     await settle();
@@ -201,6 +201,20 @@ for (const from of ['the file', 'the saved index'] as const) {
       assert.equal(state().toGlobalId('harbour', expressId), expressId, 'tiles draw raw express ids');
       assert.deepEqual(resolveEntityRef(expressId), { modelId: 'harbour', expressId });
       assert.deepEqual(fromGlobalIdFromModels(state().models, expressId), { modelId: 'harbour', expressId });
+    }
+  });
+
+  it(`selects the element of a clicked hierarchy row in a model streamed from ${from} (#14655)`, async () => {
+    const page = await load(from, Promise.resolve('indexed'));
+    await until('the model is indexed', () => state().models.get('harbour')?.geometryLoadState === 'interactive');
+    await settle();
+    for (const { name, expressId } of nodes.slice(0, 3)) {
+      const rows = [...page.querySelectorAll('[role="treeitem"]')].filter((row) => row.textContent?.includes(name));
+      assert.equal(rows.length, 1, `one row for ${name}`);
+      click(rows[0]!);
+      assert.equal(state().selectedEntityId, expressId, `the global id of ${name}`);
+      assert.deepEqual(state().selectedEntity, { modelId: 'harbour', expressId });
+      assert.deepEqual([...page.querySelectorAll('[role="treeitem"][aria-selected="true"]')].map((row) => row.textContent?.includes(name)), [true], `only the row of ${name} is marked`);
     }
   });
 }

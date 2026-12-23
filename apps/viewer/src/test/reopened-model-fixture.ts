@@ -58,9 +58,9 @@ const boxNormals = () => new Float32Array(24).fill(Math.SQRT1_2);
 export const wall = (expressId: number, x: number, color: MeshData['color']): MeshData =>
   ({ expressId, ifcType: 'IfcWall', modelIndex: 0, color, positions: boxPositions(x), normals: boxNormals(), indices: BOX_INDICES.slice(),
     geometryAabb: { min: [x, 0, 0], max: [x + 1, 1, 1] }, geometryVolume: expressId / 2 }); // each element its own volume, so a swapped one shows
-/** Walls 1 and 2 overlap and keep their own mesh; walls 3 and 4 share one instanced shape. Wall 5 has both kinds: its mesh stands alone. */
 /** A room and an opening, which the viewport hides at first. */
 export const roomAndOpening = (): MeshData[] => [{ ...wall(6, 40, [0, 0, 1, 0.3]), ifcType: 'IfcSpace' }, { ...wall(7, 60, [1, 0.5, 0.5, 1]), ifcType: 'IfcOpeningElement' }];
+/** Walls 1 and 2 overlap and keep their own mesh; walls 3 and 4 share one instanced shape. Wall 5 has both kinds: its mesh stands alone. */
 const flatWalls = () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])];
 /** Occurrences as [wall, x, opacity]. Wall 5's is the part of it that touches another wall (1). */
 export const OCCURRENCES: [number, number, number?][] = [[3, 0], [4, 6], [5, -0.5]];

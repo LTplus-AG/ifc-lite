@@ -13,7 +13,8 @@
  */
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { captureEntityViewportFrame } from '@/lib/export/entity-viewport-capture';
-import { useViewerStore } from '@/store';
+import { resolveEntityRef, useViewerStore } from '@/store';
+import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
 import { dataUrlToBytes } from '@/lib/export/download';
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
@@ -50,6 +51,9 @@ export function createSnapshotCapture(signal?: AbortSignal): { capture: Snapshot
 
   const capture: SnapshotCapture = async (ids) => {
     if (ids.length === 0) return undefined;
+    // Its walls and its repeated parts are not where they belong together: no picture rather than one of the wrong place (#14770).
+    const state = useViewerStore.getState();
+    if (ids.some((id) => storedShapeOutOfPlace(state, resolveEntityRef(id).modelId, id))) return undefined;
     const bounds = unionEntityBounds(meshes, [...ids], (id) => combineEntityBounds(storedBounds(id), scene.getInstancedEntityBounds(id)));
     const dataUrl = await captureEntityViewportFrame(renderer, {
       ids: new Set(ids), mode: 'ghost', bounds: bounds ?? undefined, clearColor: SNAPSHOT_CLEAR_COLOR, signal,

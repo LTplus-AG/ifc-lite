@@ -13,9 +13,12 @@ import { resolveObjectURL } from 'node:buffer';
 import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { Renderer } from '@ifc-lite/renderer';
 import * as Cesium from 'cesium';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
+import { AppearancePreviewSession, type AppearancePreviewParts } from '@/lib/appearance/preview';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
@@ -152,4 +155,25 @@ it('#14770 turning a reopened model takes it off the map with a message, and hea
   assert.match(getToasts()[0].message, /“house” was turned/);
   assert.deepEqual(onGlobe(), []);
   assert.deepEqual(await rebuilt('heading 0', () => turn(0)), first);
+});
+
+it('#14770 a building refused during an appearance preview is back on the map once the preview is cancelled', async () => {
+  const scene = await reopen();
+  const first = await rebuilt('opened again', () => root.render(<WorldView />));
+  // The renderer's part of a preview: it draws a replacement and hides the instanced original in the scene alone.
+  const original = scene.retainInstancedOccurrence(3, 0), renderer = getGlobalRenderer();
+  assert.ok(renderer);
+  const drawn = { begin: () => ({}), update: () => original.setSuppressed(true), cancel: () => original.setSuppressed(false) };
+  const session = new AppearancePreviewSession({ ...renderer, getAppearancePreview: () => drawn } as unknown as Renderer);
+  session.stage([{ globalId: 3, modelIndex: 0, parts: [] } as unknown as AppearancePreviewParts]);
+  await act(async () => show({ spaces: true, openings: false }));
+  await until('a message', () => getToasts().length > 0);
+  assert.deepEqual(onGlobe(), [], 'refused, not shown without the window');
+  assert.deepEqual(await rebuilt('cancelled', () => session.cancel()), [...first, 40], 'with the rooms asked for meanwhile');
+
+  const before = installed;
+  session.stage([{ globalId: 3, modelIndex: 0, parts: [] } as unknown as AppearancePreviewParts]);
+  await act(async () => session.cancel());
+  await act(() => new Promise<void>((resolve) => { setTimer(resolve, 100); }));
+  assert.equal(installed, before, 'a building that stayed on the map is not built again');
 });

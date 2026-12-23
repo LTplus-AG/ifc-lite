@@ -26,6 +26,13 @@ export function storedFlatWorldBox(state: State, modelId: string, globalId: numb
   return state.getMutationView(modelId)?.isDeleted(local) ? undefined : getOpfsFlatBounds(store, local);
 }
 
+/** Whether the element's only flat shape is in its model's stored copy, and the model was turned or moved since: no camera can aim at it. */
+export function storedShapeOutOfPlace(state: State, modelId: string, globalId: number): boolean {
+  const model = state.models.get(modelId), store = model?.ifcDataStore;
+  if (!store || !storedShapesDisplaced(state, model) || model.geometryResult?.meshes.some((mesh) => mesh.expressId === globalId)) return false;
+  return getOpfsFlatBounds(store, state.resolveGlobalIdInModel(modelId, globalId)?.expressId ?? globalId) !== undefined;
+}
+
 function toRenderFrame(box: EntityWorldAabb, model: FederatedModel): EntityWorldAabb {
   const { x, y, z } = totalYupOffset(model.geometryResult?.coordinateInfo);
   return { min: [box.min[0] - x, box.min[1] - y, box.min[2] - z], max: [box.max[0] - x, box.max[1] - y, box.max[2] - z] };

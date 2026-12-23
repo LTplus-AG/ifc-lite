@@ -23,7 +23,7 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { lensMaterialNames } from '@ifc-lite/rules';
-import { useViewerStore } from '@/store';
+import { getViewerState } from '@/store/viewerStoreHandle';
 import type { FederatedModel } from '../../store/types.js';
 import type { CompareRef } from './buildFingerprints.js';
 import { isGeometricDataName } from './geometricData.js';
@@ -263,7 +263,7 @@ function materialLabel(store: IfcDataStore, localId: number): string {
 function elementWorldBox(model: FederatedModel | undefined, ref: CompareRef): WorldAabb | null {
   if (!model?.geometryResult) return null;
   const own = meshBounds(model.geometryResult.meshes, ref.globalId, totalYupOffset(model.geometryResult.coordinateInfo));
-  const stored = own ? undefined : storedFlatWorldBox(useViewerStore.getState(), model.id, ref.globalId);
+  const stored = own ? undefined : storedFlatWorldBox(getViewerState(), model.id, ref.globalId);
   return stored ? fromEntityAabb(stored) : own;
 }
 

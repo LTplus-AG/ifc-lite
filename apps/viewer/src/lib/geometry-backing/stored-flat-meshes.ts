@@ -170,6 +170,19 @@ function assertStillBound({ model, meshes, count }: BoundModel): void {
   if (now?.ifcDataStore !== model.ifcDataStore || now.geometryResult?.meshes !== meshes || meshes.length !== count) throw new ModelShapesChangedError(model);
 }
 
+/**
+ * The outcome of `work`, unless a bound model changed or was turned until it was done. A turn rewrites the meshes in
+ * memory in place, so a file written after it would hold them at the new heading and the stored ones at the old.
+ */
+export async function whileBound<T>(bound: StoredBinding | undefined, work: T | Promise<T>): Promise<T> {
+  const result = await work, state = getViewerState();
+  for (const entry of bound?.values() ?? []) {
+    assertStillBound(entry);
+    if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
+  }
+  return result;
+}
+
 /** Read the flat meshes of the bound models. {@link withStoredFlatMeshes} checks them where they are used (#14770). */
 export async function readStoredModels(bound: StoredBinding): Promise<StoredMeshes> {
   const flat = new Map<string, readonly MeshData[]>();

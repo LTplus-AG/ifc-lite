@@ -23,13 +23,14 @@
  * to the not-ready branch, or to the viewer teardown itself via `invalidate`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useViewerStore } from '@/store';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { VisibilityEpochTracker } from '@ifc-lite/renderer';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
 import { ghostExemptSelection } from '@/lib/ghost-selection';
+import { appearancePreviewEnds, subscribeAppearancePreviewEnds } from '@/lib/appearance/preview-end';
 import { cesiumPlacementKey, storedModelsKey, type CesiumModelGLBInput } from '@/lib/geo/cesium-model-glb';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
 import { getCesiumModule } from './cesium-module';
@@ -102,6 +103,8 @@ export function useCesiumModel({
   const placementKey = useMemo(() => cesiumPlacementKey(placement), [placement]);
   // A reopened model's flat shapes are not in `geometryResult`: showing, hiding or turning it changes only this (#14770).
   const storedModels = useViewerStore(storedModelsKey);
+  // A build during an appearance preview is refused, and cancelling the preview changes nothing else here (#14770).
+  const previewEnds = useSyncExternalStore(subscribeAppearancePreviewEnds, appearancePreviewEnds);
   // Hide/isolate, resolved the way Viewport resolves what it hands the
   // renderer, so the map draws the elements the viewport draws (#2578).
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
@@ -235,7 +238,7 @@ export function useCesiumModel({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coordinateInfo reaches the globe through the bridge: useCesiumBridge rebuilds on it and bumps bridgeVersion, and exporting before that would pair the new coordinates with the old bridge.
   }, [status, bridgeVersion, geometryResult, geometryContentVersion, placementKey, visibilityVersion, ghostVersion,
-    typeHidden?.version, storedModels, viewerRef, viewerLifetimeRef, bridgeRef, setCesiumGlbLoaded]);
+    typeHidden?.version, storedModels, previewEnds, viewerRef, viewerLifetimeRef, bridgeRef, setCesiumGlbLoaded]);
 
   // ─── Effect 2d: Update model matrix (instant, no reload) ────────────────
   // When terrain placement or georef changes, just update the

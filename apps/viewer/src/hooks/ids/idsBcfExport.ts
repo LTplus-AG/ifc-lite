@@ -22,7 +22,8 @@ import { collectIdsBcfEntityBounds } from './idsBcfBounds';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { bcfWorldOffset, projectViewpointsToWorld } from '@/hooks/bcf/viewpoint-world-frame';
 import type { FederatedModel } from '@/store';
-import { useViewerStore } from '@/store';
+import { resolveEntityRef, useViewerStore } from '@/store';
+import { storedShapeOutOfPlace } from '@/lib/geometry-backing/stored-flat-evidence';
 import { createPlacedEntityBoundsLookup } from '@/lib/model-placement/selection-bounds';
 import { combineEntityBounds } from '@/lib/visibility/visible-bounds';
 import { completeIdsBcfViewpoints } from './idsBcfViewpoints';
@@ -94,6 +95,7 @@ export async function runIdsBcfExport({
       report, includePassingEntities, models, legacyGeometryResult, toViewerGlobalId,
       (id) => scene?.getEntityBoundingBox(id) ?? combineEntityBounds(storedBounds(id), scene?.getInstancedEntityBounds(id)),
       useViewerStore.getState().cameraCallbacks.resolveHighlightIds,
+      (id) => storedShapeOutOfPlace(useViewerStore.getState(), resolveEntityRef(id).modelId, id),
     );
   }
 

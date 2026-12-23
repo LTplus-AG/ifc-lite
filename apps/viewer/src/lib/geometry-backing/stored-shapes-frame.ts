@@ -8,8 +8,12 @@ import { placementFor } from '@/lib/model-placement/state';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 
-const frameOf = ({ originShift, wasmRtcOffset, originalBounds, shiftedBounds }: CoordinateInfo) =>
-  JSON.stringify([originShift, wasmRtcOffset ?? null, originalBounds, shiftedBounds]);
+/**
+ * What a move to a shared frame (`wasmRtcOffset`) or an alignment to another model (`originalBounds`) rewrites.
+ * Not `shiftedBounds`: an edit while the model is turned measures them again from the meshes in memory alone.
+ */
+const frameOf = ({ originShift, wasmRtcOffset, originalBounds }: CoordinateInfo) =>
+  JSON.stringify([originShift, wasmRtcOffset ?? null, originalBounds]);
 
 /**
  * Whether a reopened model was turned, or moved to a shared frame, after its copy was stored. Both rewrite

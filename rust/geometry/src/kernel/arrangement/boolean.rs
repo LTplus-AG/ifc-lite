@@ -95,10 +95,13 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                     ray_may_hit_aabb(p, exts[m], aabbs[m]) && point_inside(p, meshes[m], exts[m], aabbs[m])
                 };
                 !holds(outer) || {
+                    // A face without area has no way out.
                     let nn = dot3(n, n);
-                    let band = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();
-                    let near = offset_point(c, n, band);
-                    band < step && !meshes[m].iter().any(|t| exact_seg_touches_tri(c, near, t)) && !holds(c)
+                    nn > 0.0 && {
+                        let band = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();
+                        let near = offset_point(c, n, band);
+                        band < step && !holds(c) && !meshes[m].iter().any(|t| exact_seg_touches_tri(c, near, t))
+                    }
                 }
             });
             let mut keep_this = on_boundary;

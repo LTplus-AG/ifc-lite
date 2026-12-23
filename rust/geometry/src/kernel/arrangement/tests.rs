@@ -371,11 +371,40 @@ fn nary_union_keeps_the_gaps_between_three_parts_in_a_row() {
     }
 }
 
+/// #14476: a part in a cavity, beside a loose prism. The way out of one of its faces
+/// ends in the plane of the prism's lower side and within its bounding box, but
+/// beside the triangle, so the face stays.
+#[test]
+fn nary_union_keeps_a_part_in_a_cavity_beside_a_prism() {
+    let g = 1. / 1024.;
+    let at = |p: [f64; 3]| [8192. + p[0] * g, p[1] * g, p[2] * g];
+    let cube = |lo: f64, hi: f64| box_mesh(at([lo; 3]), at([hi; 3]));
+    let a = cube(0., 3.);
+    let mut b = cube(-32., 32.);
+    b.extend(cube(-6., 12.).iter().map(|t| [t[0], t[2], t[1]]));
+    let foot = [[4., 8.], [8., 2.], [8., 8.]];
+    let [low, high] = [1., 1.5].map(|z| foot.map(|[x, y]| at([x, y, z])));
+    b.extend([[low[0], low[2], low[1]], high]);
+    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+        b.extend([[low[i], low[j], high[j]], [low[i], high[j], high[i]]]);
+    }
+    let want = (64f64.powi(3) - 18f64.powi(3) + 6. + 27.) * g.powi(3);
+    for pair in [[&a, &b], [&b, &a]] {
+        let (u, conforming) = super::union_all(&pair.map(Vec::as_slice));
+        assert!(conforming);
+        let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+        assert_eq!(edge_audit(&u), (0, 0), "open and non-manifold edges of {} triangles", u.len());
+        assert!((volume - want).abs() < 1e-12, "volume {volume}, not {want}");
+    }
+}
+
 /// #14476: a segment that only touches a triangle meets it.
 #[test]
 fn a_segment_that_only_touches_a_triangle_meets_it() {
     let t: Tri = [[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]];
     let flipped = [t[0], t[2], t[1]];
+    let views: [fn([f64; 3]) -> [f64; 3]; 4] =
+        [|p| p, |[x, y, z]| [y, z, x], |[x, y, z]| [z, x, y], |[x, y, z]| [x, y, z + x + 2. * y]];
     for (what, q1, q2, meets) in [
         ("through the inside", [1., 1., -1.], [1., 1., 1.], true),
         ("ends on the inside", [1., 1., 1.], [1., 1., 0.], true),
@@ -390,9 +419,42 @@ fn a_segment_that_only_touches_a_triangle_meets_it() {
         ("past the long side", [3., 3., -1.], [3., 3., 1.], false),
         ("starts in the plane beside it", [3., 3., 0.], [3., 3., 1.], false),
         ("in the plane, elsewhere", [5., 5., 0.], [6., 5., 0.], false),
+        ("in the plane, boxes overlap, beside it", [3., 3., 0.], [3.5, 3., 0.], false),
+        ("in the plane, beside it, its line crosses it", [3., 3., 0.], [2.5, 2.5, 0.], false),
+        ("in the plane, up to the long side", [3., 3., 0.], [2., 2., 0.], true),
+        ("in the plane, wholly inside", [1., 1., 0.], [1.5, 1., 0.], true),
+        ("in the plane, past a corner", [3.5, -1., 0.], [5., 1., 0.], false),
+        ("a point inside", [1., 1., 0.], [1., 1., 0.], true),
+        ("a point beside it", [3., 3., 0.], [3., 3., 0.], false),
     ] {
         for (tri, a, b) in [(t, q1, q2), (t, q2, q1), (flipped, q1, q2)] {
-            assert_eq!(super::ray_parity::exact_seg_touches_tri(a, b, &tri), meets, "{what}");
+            // Lying flat, standing in two planes, and on a slope.
+            for view in views {
+                let got = super::ray_parity::exact_seg_touches_tri(view(a), view(b), &tri.map(view));
+                assert_eq!(got, meets, "{what}: {:?}", tri.map(view));
+            }
+        }
+    }
+}
+
+/// #14476: a triangle without area is met where it lies and nowhere else.
+#[test]
+fn a_segment_meets_a_triangle_without_area_only_where_it_lies() {
+    let line: Tri = [[0., 0., 0.], [4., 4., 4.], [2., 2., 2.]];
+    let point: Tri = [[2., 2., 2.]; 3];
+    for (what, t, q1, q2, meets) in [
+        ("across the line", line, [1., 0., 0.], [1., 2., 2.], true),
+        ("along the line", line, [1., 1., 1.], [3., 3., 3.], true),
+        ("past the line, in one plane with it", line, [1., 0., 0.], [3., 2., 2.], false),
+        ("past the line, not in one plane with it", line, [1., 2., 0.], [2., 3., 4.], false),
+        ("stops before the line", line, [3., 1., 1.], [2., 1., 1.], false),
+        ("through the point", point, [1., 1., 1.], [3., 3., 3.], true),
+        ("past the point", point, [1., 1., 2.], [3., 2., 2.], false),
+    ] {
+        for (a, b) in [(q1, q2), (q2, q1)] {
+            for tri in [t, [t[1], t[2], t[0]], [t[1], t[0], t[2]]] {
+                assert_eq!(super::ray_parity::exact_seg_touches_tri(a, b, &tri), meets, "{what}: {tri:?}");
+            }
         }
     }
 }

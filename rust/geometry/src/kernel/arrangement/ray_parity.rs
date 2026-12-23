@@ -25,8 +25,8 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
 
 /// Whether the segment `q1→q2` meets triangle `t` at all: unlike
 /// [`exact_seg_hits_tri`] it also counts an end on `t` and a line through one of
-/// its edges or corners. A segment in the plane of `t` counts as soon as their
-/// bounding boxes meet, which can be one too many and never one too few.
+/// its edges or corners, and a segment in the plane of `t`. Exact, also for a `t`
+/// without area.
 pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     let apart = |k: usize| {
         q1[k].max(q2[k]) < t[0][k].min(t[1][k]).min(t[2][k])
@@ -41,6 +41,29 @@ pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool
         return false;
     }
     !beside([(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| orient3d_explicit(q1, q2, a, b)))
+        && (ends != [Sign::Zero; 2] || !apart_in_plane(q1, q2, t))
+}
+
+/// Whether a line parts the segment `q1→q2` from triangle `t`, both in one plane.
+/// Two convex shapes that don't meet have such a line along a side of one of them;
+/// only two on one line don't, and there the bounding boxes tell. A line that parts
+/// them in one of the three axis views parts them in space, so no view has to be
+/// chosen, and one that shows the plane edge-on just finds none.
+fn apart_in_plane(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+    [(0, 1), (1, 2), (2, 0)].into_iter().any(|(i, j)| {
+        let side = |a: [f64; 3], b: [f64; 3], p: [f64; 3]| {
+            Sign::from_f64(geometry_predicates::orient2d([a[i], a[j]], [b[i], b[j]], [p[i], p[j]]))
+        };
+        let beyond = |a, b, c| {
+            let s = side(a, b, q1);
+            s != Sign::Zero && s == side(a, b, q2) && s != side(a, b, c)
+        };
+        let corners = t.map(|p| side(q1, q2, p));
+        (corners[0] != Sign::Zero && corners == [corners[0]; 3])
+            || beyond(t[0], t[1], t[2])
+            || beyond(t[1], t[2], t[0])
+            || beyond(t[2], t[0], t[1])
+    })
 }
 
 /// The one side of all three edges of `t` on which the line `q1→q2` passes, or

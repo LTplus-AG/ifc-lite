@@ -60,6 +60,12 @@ export interface ViewPdfSource {
   canvasCssHeightPx: number | null;
 }
 
+/** The models the sheet draws, so that one it does not draw is not read and cannot refuse it (#14770); undefined for the legacy single model. */
+export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | undefined {
+  if (state.models.size === 0) return undefined;
+  return [...state.models.values()].filter((model) => model.visible && model.geometryResult).map((model) => model.id);
+}
+
 /** Read the current viewport state into one plain, testable bundle. */
 export function readViewPdfSource(state: ViewerState, context?: ReleasedExportContext): ViewPdfSource {
   const meshes = gatherDrawnMeshes(state, context);

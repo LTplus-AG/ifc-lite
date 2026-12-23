@@ -11,7 +11,7 @@ import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell'
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
-import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { resolveEntityRef, toGlobalIdFromModels, useViewerStore } from '@/store';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport';
 import type { Source } from './types.js';
@@ -124,34 +124,19 @@ export async function collectSources(selected: number[], signal: AbortSignal, mo
     checkCurrent();
     const output: Source[] = [];
     const blockerTypes = new Map<string, boolean>();
+    const ids = { ...state, toGlobalId: (model: string, id: number) => toGlobalIdFromModels(state.models, model, id) };
     for (const [modelId, model] of participants) {
       const store = model.ifcDataStore;
       const resident = model.geometryResult ?? EMPTY_GEOMETRY;
       const edits = state.getMutationView(modelId);
-      const backing = store ? getOpfsAnalysisBacking(store) : null;
-      const cached = backing ? await backing.readMeshes() : null;
+      const stored = await readStoredFlatMeshes(model);
       checkCurrent();
-
-      let geometry: GeometryResult = resident;
-      if (cached) {
-        // Remesh publishes all replacement pieces for an entity; resident meshes supersede OPFS cache per entity.
-        const superseded = new Set<number>();
-        for (const mesh of resident.meshes) {
-          if (!meshIsResident(mesh) || mesh.indices.length || mesh.compact) superseded.add(mesh.expressId);
-        }
-        const flatMeshes: MeshData[] = [];
-        for (const mesh of cached) {
-          const id = toGlobalIdFromModels(state.models, modelId, mesh.expressId);
-          if (superseded.has(id) || edits?.isDeleted(mesh.expressId)) continue;
-          const copy = copyMeshShell(mesh);
-          copy.expressId = id;
-          flatMeshes.push(copy);
-        }
-        for (const mesh of resident.meshes) flatMeshes.push(mesh);
-        geometry = { ...resident, meshes: flatMeshes };
-      }
+      // A re-mesh publishes all replacement pieces of an entity; an emptied mesh in memory replaces nothing.
+      const geometry = stored ? { ...resident, meshes: mergeStoredFlatMeshes(ids, modelId, stored,
+        resident.meshes.filter((mesh) => !meshIsResident(mesh) || mesh.indices.length || mesh.compact)) } : resident;
       const flatCount = geometry.meshes.length;
       const complete = withInstancedMeshes(geometry, instancedModelRangeOf(modelId, state.models), context);
+      assertModelShapesComplete(state, model, complete.meshes, flatCount);
       const receivers = !store ? (selectedIds.size ? selectedIds : null) : selectedIds.size
         ? expandReceivers(store, modelId, state.models, byModel.get(modelId) ?? [])
         : roofReceivers(store, edits, modelId, state.models);

@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, it } from 'node:test';
 import type { DiffEntry } from '@ifc-lite/diff';
+import type { MeshData } from '@ifc-lite/geometry';
 import { initSync } from '@ifc-lite/wasm';
 import type { CompareRef } from '../lib/compare/buildFingerprints.js';
 import { describeChange } from '../lib/compare/describeChange.js';
@@ -21,6 +22,7 @@ import { exportModelIfcx } from '../lib/export/model-ifcx-export.js';
 import { produceNativeGlb } from '../lib/export/native-glb.js';
 import { readViewPdfSource } from '../lib/export/view-pdf/view-pdf-export-source.js';
 import { buildCesiumModelForView } from '../lib/geo/cesium-model-glb.js';
+import { buildKmzForResolvedGeoref } from '../lib/geo/kmz-export.js';
 import { buildPlacedSpatialIndex } from '../lib/model-placement/spatial-index.js';
 import { readModelBounds } from '../sdk/adapters/model-bounds.js';
 import { useViewerStore } from '../store/index.js';
@@ -40,6 +42,29 @@ beforeEach(() => { discardInstancedShards(); useViewerStore.setState({ mutationV
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
 
+/** One mesh as its element, its colour and where its corners are. */
+const shapeOf = ({ expressId, color, positions, origin }: MeshData) =>
+  JSON.stringify([expressId, color.map((c) => Math.round(c * 100)), Array.from(positions, (p, i) => Math.round((p + (origin?.[i % 3] ?? 0)) * 1000))]);
+
+/** The same of every shape in a GLB file. */
+function glbShapes(glb: Uint8Array): string[] {
+  const view = new DataView(glb.buffer, glb.byteOffset), jsonLength = view.getUint32(12, true);
+  const gltf = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength)));
+  const floats = (index: number) => {
+    const { bufferView, byteOffset = 0, count, componentType } = gltf.accessors[index], { byteOffset: start = 0, byteStride = 12 } = gltf.bufferViews[bufferView];
+    assert.equal(componentType, 5126);
+    return Array.from({ length: count * 3 }, (_, i) => view.getFloat32(28 + jsonLength + start + byteOffset + Math.floor(i / 3) * byteStride + (i % 3) * 4, true));
+  };
+  type Node = { mesh?: number; children?: number[]; translation?: number[]; extras?: { expressId?: number } };
+  const walk = ({ mesh, children = [], translation = [0, 0, 0], extras }: Node, at: number[]): string[] => {
+    const origin = at.map((v, i) => v + translation[i]) as [number, number, number];
+    return [...(mesh === undefined ? [] : gltf.meshes[mesh].primitives.map((p: { attributes: { POSITION: number }; material: number }) => shapeOf({
+      expressId: extras?.expressId ?? -1, color: gltf.materials[p.material].pbrMetallicRoughness.baseColorFactor, positions: new Float32Array(floats(p.attributes.POSITION)), origin } as MeshData))),
+    ...children.flatMap((child) => walk(gltf.nodes[child], origin))];
+  };
+  return gltf.scenes[0].nodes.flatMap((node: number) => walk(gltf.nodes[node], [0, 0, 0])).sort();
+}
+
 /** Every exporter, reduced to what its file holds. */
 const EXPORTS: Record<string, () => Promise<unknown>> = {
   async shapes() { // KMZ's input, and the shared step of all the others
@@ -49,12 +74,21 @@ const EXPORTS: Record<string, () => Promise<unknown>> = {
   },
   async ifcx() {
     const { geometryResult, ifcDataStore: dataStore, idOffset, maxExpressId } = model();
-    const { content } = await exportModelIfcx({ modelId: MODEL, geometryResult, idOffset, maxExpressId, models: state().models, dataStore, options: { includeGeometry: true, includeProperties: false } });
-    return (content.match(/"usd::usdgeom::mesh"/g) ?? []).length;
+    const { content } = await exportModelIfcx({ modelId: MODEL, geometryResult, idOffset, maxExpressId, models: state().models, dataStore, options: { includeGeometry: true, includeProperties: false, onlyTreeEntities: false } });
+    const { data } = JSON.parse(content) as { data: { path: string; attributes?: Record<string, unknown> }[] };
+    return data.filter(({ attributes }) => attributes?.['usd::usdgeom::mesh']).map(({ path, attributes }) => [path, attributes?.['usd::usdgeom::mesh'], attributes?.['bsi::ifc::presentation::diffuseColor']]);
   },
   async glb() {
     const { blob } = await produceNativeGlb(MODEL, model(), { visibleOnly: true, includeMetadata: true, lit: true, colorSource: 'shading' });
-    return blob.size;
+    return glbShapes(new Uint8Array(await blob.arrayBuffer()));
+  },
+  async kmz() {
+    let written: unknown;
+    const { geometryResult, idOffset, maxExpressId } = model();
+    await buildKmzForResolvedGeoref({ geometryResult, instancedModelRange: { modelId: MODEL, idOffset, maxExpressId }, name: MODEL, lengthUnitScale: 1, coordinateInfo: geometryResult.coordinateInfo,
+      conversion: { id: 1, sourceCRS: 0, targetCRS: 0, eastings: 500_000, northings: 5_500_000, orthogonalHeight: 0 }, crs: { id: 2, name: 'EPSG:32632' } }, () => ({
+      async init() {}, dispose() {}, exportKmzFromMeshes(meshes) { written = meshes.map(shapeOf).sort(); return new Uint8Array(1); } }));
+    return written;
   },
   async worldView() {
     const { parts } = await buildCesiumModelForView({ geometryResult: model().geometryResult, geometryContentVersion: 0, hiddenIds: null, isolatedIds: null,
@@ -73,6 +107,7 @@ it('#14770 every export writes the same shapes when the file is opened again', a
   await firstOpening();
   const first = await outputs();
   assert.equal((first.shapes as { totalTriangles: number }).totalTriangles, 72, 'three ordinary boxes and three instanced ones');
+  assert.deepEqual(['ifcx', 'glb', 'kmz', 'viewPdf'].map((name) => (first[name] as unknown[]).length), [5, 6, 6, 6], 'IFCX writes one shape per element');
   await reopen();
   assert.deepEqual(await outputs(), first);
   assert.equal(model().geometryResult.meshes.length, 0, 'an export does not keep the shapes in memory');
@@ -112,6 +147,7 @@ it('#14770 boxes, volumes and the spatial index are the same when the file is op
   await firstOpening();
   const first = await read();
   assert.ok(first.boxes[0] && first.boxes[1], 'the ordinary walls have boxes');
+  assert.deepEqual(first.volumes, [[1, 0.5], [2, 1], [5, 2.5]], 'and volumes');
   await reopen();
   assert.deepEqual(await read(), first);
 });

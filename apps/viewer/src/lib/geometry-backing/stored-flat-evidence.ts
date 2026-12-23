@@ -14,13 +14,14 @@ import type { EntityWorldAabb } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { getOpfsAnalysisBacking, getOpfsFlatBounds } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
+import { storedShapesDisplaced } from './stored-shapes-frame';
 
-type State = Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId'>;
+type State = Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId' | 'modelPlacement'>;
 
-/** An element's stored box in the absolute Y-up frame (`MeshData.geometryAabb`'s); undefined when deleted or not stored. */
+/** An element's stored box in the absolute Y-up frame (`MeshData.geometryAabb`'s); undefined when deleted, not stored or out of place. */
 export function storedFlatWorldBox(state: State, modelId: string, globalId: number): EntityWorldAabb | undefined {
-  const store = state.models.get(modelId)?.ifcDataStore;
-  if (!store || !getOpfsAnalysisBacking(store)) return undefined;
+  const model = state.models.get(modelId), store = model?.ifcDataStore;
+  if (!store || !getOpfsAnalysisBacking(store) || storedShapesDisplaced(state, model)) return undefined;
   const local = state.resolveGlobalIdInModel(modelId, globalId)?.expressId ?? globalId;
   return state.getMutationView(modelId)?.isDeleted(local) ? undefined : getOpfsFlatBounds(store, local);
 }
@@ -48,11 +49,11 @@ export function* storedFlatElements(state: State, model: FederatedModel): Iterab
   const backing = model.ifcDataStore ? getOpfsAnalysisBacking(model.ifcDataStore) : undefined;
   if (!backing) return;
   const resident = new Set(model.geometryResult?.meshes.map((mesh) => mesh.expressId));
-  const edits = state.getMutationView(model.id);
+  const edits = state.getMutationView(model.id), displaced = storedShapesDisplaced(state, model);
   for (const { expressId, placementAabb, geometryAabb, geometryVolume } of backing.flatEvidence) {
     const globalId = state.toGlobalId(model.id, expressId);
     if (resident.has(globalId) || edits?.isDeleted(expressId)) continue;
-    const worldBox = placementAabb ?? geometryAabb;
+    const worldBox = displaced ? undefined : placementAabb ?? geometryAabb;
     yield { globalId, worldBox, renderBox: worldBox && toRenderFrame(worldBox, model), volume: geometryVolume };
   }
 }

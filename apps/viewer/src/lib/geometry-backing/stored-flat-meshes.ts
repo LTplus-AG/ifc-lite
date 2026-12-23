@@ -23,14 +23,25 @@ import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
+import { storedShapesDisplaced } from './stored-shapes-frame';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
 
+type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'modelLoad.shapesChanged';
+
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
-  constructor(model: Pick<Model, 'name'>, cause?: unknown) {
-    super(t('modelLoad.shapesUnreadable', { model: model.name }), { cause });
+  constructor(model: Pick<Model, 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
+    super(t(reason, { model: model.name }), { cause });
     this.name = 'ModelShapesUnreadableError';
+  }
+}
+
+/** The model is not the one the shapes were asked for any more: closed, loaded again, or some of it meshed again. */
+export class ModelShapesChangedError extends ModelShapesUnreadableError {
+  constructor(model: Pick<Model, 'name'>) {
+    super(model, undefined, 'modelLoad.shapesChanged');
+    this.name = 'ModelShapesChangedError';
   }
 }
 
@@ -63,11 +74,14 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
 /**
  * `stored` and the meshes in memory as one list in global ids. A re-mesh publishes all pieces
  * of an entity at once, so resident meshes replace that entity's stored ones as a group.
+ * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
  */
 export function mergeStoredFlatMeshes(
-  state: Pick<ViewerState, 'toGlobalId' | 'getMutationView'>, modelId: string,
+  state: Pick<ViewerState, 'toGlobalId' | 'getMutationView' | 'models' | 'modelPlacement'>, modelId: string,
   stored: readonly MeshData[], resident: readonly MeshData[],
 ): MeshData[] {
+  const model = state.models.get(modelId);
+  if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const edited = new Set(resident.map((mesh) => mesh.expressId));
   const edits = state.getMutationView(modelId);
   const merged: MeshData[] = [];
@@ -129,31 +143,42 @@ export function assertModelShapesComplete(
   }
 }
 
-/** The stored flat meshes one export or analysis read, by model id, in local ids. */
-export type StoredMeshes = ReadonlyMap<string, readonly MeshData[]>;
+/** Whether the model draws, and keeps flat meshes in a stored copy. */
+export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visible !== false && keepsFlatMeshesStored(model);
 
-/** Whether any model (of `modelIds`) keeps its flat meshes in a stored copy, so geometry has to be read asynchronously. */
-export function anyFlatMeshesStored(modelIds?: Iterable<string>): boolean {
+interface BoundModel { model: FederatedModel; meshes: readonly MeshData[]; count: number }
+/** The reopened models of one export or analysis as they were when it was asked for, by model id. */
+export type StoredBinding = ReadonlyMap<string, BoundModel>;
+/** The flat meshes read for a {@link StoredBinding}, in local ids. */
+export interface StoredMeshes { readonly bound: StoredBinding; readonly flat: ReadonlyMap<string, readonly MeshData[]> }
+
+/** Fix which reopened models (of `modelIds`) an operation reads, before it waits for anything; undefined when there is none. */
+export function bindStoredModels(modelIds?: Iterable<string>): StoredBinding | undefined {
   const scope = modelIds && new Set(modelIds);
-  return [...getViewerState().models.values()].some((model) => (!scope || scope.has(model.id)) && keepsFlatMeshesStored(model));
+  const bound = new Map<string, BoundModel>();
+  for (const model of getViewerState().models.values()) {
+    if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
+    const meshes = model.geometryResult?.meshes ?? [];
+    bound.set(model.id, { model, meshes, count: meshes.length });
+  }
+  return bound.size ? bound : undefined;
 }
 
-/** Read the flat meshes of every reopened model in scope. Throws unless every shape those models draw can be read (#14770). */
-export async function readStoredModels(modelIds?: Iterable<string>): Promise<StoredMeshes> {
-  const scope = modelIds && new Set(modelIds);
-  const read = new Map<string, readonly MeshData[]>();
-  for (const model of [...getViewerState().models.values()]) {
-    if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
-    const meshes = await readStoredFlatMeshes(model);
-    if (!meshes) continue;
-    // Edits made during the read count: judge the model as it is now.
-    const state = getViewerState(), current = state.models.get(model.id);
-    if (!current?.geometryResult || current.ifcDataStore !== model.ifcDataStore) throw new ModelShapesUnreadableError(model);
-    const merged = mergeStoredFlatMeshes(state, model.id, meshes, current.geometryResult.meshes);
-    assertModelShapesComplete(state, current, merged, merged.length);
-    read.set(model.id, meshes);
+/** Refuse when a bound model was closed, loaded again or partly meshed again: the operation holds shapes of both states. */
+function assertStillBound({ model, meshes, count }: BoundModel): void {
+  const now = getViewerState().models.get(model.id);
+  if (now?.ifcDataStore !== model.ifcDataStore || now.geometryResult?.meshes !== meshes || meshes.length !== count) throw new ModelShapesChangedError(model);
+}
+
+/** Read the flat meshes of the bound models. {@link withStoredFlatMeshes} checks them where they are used (#14770). */
+export async function readStoredModels(bound: StoredBinding): Promise<StoredMeshes> {
+  const flat = new Map<string, readonly MeshData[]>();
+  for (const entry of bound.values()) {
+    assertStillBound(entry);
+    const meshes = await readStoredFlatMeshes(entry.model);
+    if (meshes) flat.set(entry.model.id, meshes);
   }
-  return read;
+  return { bound, flat };
 }
 
 /** Whether an element of the stored copy that was not deleted is missing from `present`. */
@@ -168,17 +193,26 @@ function storedElementAbsent(model: FederatedModel, state: ViewerState, present:
 }
 
 /**
- * `geometry` (of `modelId`, or of every visible model) with the flat meshes that stayed in a stored copy. A caller that
- * did not read them first gets an error, never the partial list; one that already merged them itself gets it unchanged.
+ * `geometry` (of `modelId`, or of every visible model) with the flat meshes that stayed in a stored copy: every shape
+ * those models draw now, or an error. A caller that did not read them first gets an error too, never the partial list;
+ * one that already merged them itself gets it unchanged. Several models: `geometry` holds all their resident meshes.
  */
 export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMeshes | undefined, modelId?: string): GeometryResult {
   const state = getViewerState();
+  for (const entry of stored?.bound.values() ?? []) assertStillBound(entry);
+  if (modelId !== undefined && !state.models.has(modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ name: '' });
   let { meshes } = geometry;
   for (const model of state.models.values()) {
     if (modelId === undefined ? model.visible === false : model.id !== modelId) continue;
     if (!keepsFlatMeshesStored(model)) continue;
-    const read = stored?.get(model.id);
-    if (read) { meshes = mergeStoredFlatMeshes(state, model.id, read, meshes); continue; }
+    const read = stored?.flat.get(model.id);
+    if (read) {
+      // The caller took its list earlier: a mesh the model has replaced since must not reach the file.
+      if (modelId !== undefined && geometry.meshes !== model.geometryResult?.meshes) throw new ModelShapesChangedError(model);
+      meshes = mergeStoredFlatMeshes(state, model.id, read, meshes);
+      assertModelShapesComplete(state, model, meshes, meshes.length);
+      continue;
+    }
     if (storedElementAbsent(model, state, new Set(meshes.map((mesh) => mesh.expressId)))) {
       throw new ModelShapesUnreadableError(model, new Error('The stored meshes were not read before this export'));
     }

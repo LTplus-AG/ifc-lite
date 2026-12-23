@@ -74,6 +74,8 @@ export const pack33It = {
   "unboundedStreaming.error.webgpu": "Lo streaming di modelli IFC di grandi dimensioni richiede la vista 3D WebGPU, che non è disponibile in questo browser. Il modello non è stato aperto.",
   "unboundedStreaming.error.rendererUnavailable": "La vista 3D WebGPU non è riuscita ad avviarsi, quindi questo modello IFC di grandi dimensioni non è stato trasmesso in streaming. Il modello non è stato aperto.",
   "modelLoad.partUnreadable": "Una parte di “{model}” non è stata letta e manca nella vista 3D. Prova ad aprire di nuovo il file.",
+  "modelLoad.shapesChanged": "Il modello è cambiato durante la preparazione del risultato, quindi non c’è un risultato. Riprova.",
+  "modelLoad.shapesDisplaced": "“{model}” è stato ruotato o allineato a un altro modello dopo l’apertura dalla copia salvata in questo browser. Le sue forme sarebbero nel posto sbagliato, quindi non c’è un risultato. Apri di nuovo il file da solo, lascia l’orientamento a 0 e riprova.",
   "modelLoad.shapesUnreadable": "Alcune forme di “{model}” non sono state lette, quindi non c’è un risultato completo. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file e riprova.",
   "newIfc.title": "Revisiona nuovo file IFC",
   "newIfc.scope": "Crea solo un nuovo progetto, Site/Building nativi e i piani forniti. Unità e quote devono essere fornite; non vengono dedotte geometrie di elementi né requisiti di progetto.",

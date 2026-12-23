@@ -40,7 +40,10 @@ export async function exportModelIfcx(input: IfcxModelInput & {
   /** Loaded models, to resolve this model's renderer index: it separates a collab-joined model from one with an overlapping id range. */
   options: Ifc5ExportOptions;
 }) {
+  const write = (geometry: GeometryResult | null | undefined) =>
+    new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options);
+  // A file without geometry needs no shape, so none is read, and one that cannot be read is no reason to refuse it (#14770).
+  if (input.options.includeGeometry === false) return write(null);
   // Released CPU geometry (#10264) is read back first; resident geometry exports as before.
-  return withIfcxModelGeometry(input, (geometry) =>
-    new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options));
+  return withIfcxModelGeometry(input, write);
 }

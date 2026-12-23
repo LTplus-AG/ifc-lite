@@ -150,7 +150,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
   }, []);
 
   // Released CPU geometry (#10264) is read back first; resident geometry reads synchronously.
-  const { source, status: sourceStatus } = useViewPdfSource(open, [models, geometryResult, hiddenEntities, isolatedEntities, typeVisibility, structuralViewMode,
+  const { source, status: sourceStatus, reason: sourceReason } = useViewPdfSource(open, [models, geometryResult, hiddenEntities, isolatedEntities, typeVisibility, structuralViewMode,
     sectionPlane, selectedStoreys, classFilter, projectionMode, mutationVersion, mutationViews]);
 
   const camera = source?.camera ?? null;
@@ -370,7 +370,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
 
       <PdfViewPageNotices
         preview={preview}
-        oversize={oversize} sourceStatus={sourceStatus}
+        oversize={oversize} sourceStatus={sourceStatus} sourceReason={sourceReason}
         projectionMode={camera?.projectionMode ?? null}
         onSwitchToOrthographic={() => setProjectionMode('orthographic')}
         formatMm={formatMm}

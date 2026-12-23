@@ -41,10 +41,9 @@ import { modelIndices } from '@/lib/model-placement/model-indices';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { hasRetainedShapeOnlyModel, type RetainedGeometrySummary } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
-import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { getViewerState } from '@/store/viewerStoreHandle';
-import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
+import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import {
   gpuParametricGeneration,
   gpuParametricGlobalRevision,
@@ -57,7 +56,7 @@ import {
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
-import { anyFlatMeshesStored, readStoredModels, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { bindStoredModels, readStoredModels, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
 import type { MeshData } from '@ifc-lite/geometry';
 import { localIdInParseRange } from '@/store/globalId';
@@ -197,6 +196,7 @@ export function withInstancedMeshes(
   if (!prepared && geometryReleased(geometryResult, modelRange?.modelId ? [modelRange.modelId] : context?.scope)) {
     throw new GeometryUnavailableError('Released geometry must be exported inside withReleasedExportGeometry');
   }
+  if (context?.stored !== 'skip') geometryResult = withStoredFlatMeshes(geometryResult, context?.stored, modelRange?.modelId);
   if (prepared) {
     geometryResult = { ...geometryResult, meshes: geometryResult.meshes.map((mesh) => {
       if (meshIsResident(mesh)) return mesh;
@@ -206,7 +206,6 @@ export function withInstancedMeshes(
       return copy;
     }) };
   }
-  if (context?.stored !== 'skip') geometryResult = withStoredFlatMeshes(geometryResult, context?.stored, modelRange?.modelId);
   geometryResult = placedViewGeometry(geometryResult, undefined, modelRange?.modelId);
   const scene = getGlobalRenderer()?.getScene();
   const live = scene ? liveInstancedMeshes(scene, modelRange, instancedIds) : [];
@@ -322,6 +321,7 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
   residentGeometry?: GeometryResult,
   options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread' }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
+  const bound = options?.stored ? undefined : bindStoredModels(scope);
   const previous = exportTail;
   let finish!: () => void;
   exportTail = new Promise<void>((resolve) => { finish = resolve; });
@@ -385,7 +385,7 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     }
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     // 'skip': the caller reads them itself. 'unread': it should not need them, and fails if it does after all.
-    const stored = options?.stored === 'skip' ? 'skip' : options?.stored !== 'unread' && anyFlatMeshesStored(scope) ? await readStoredModels(scope) : undefined;
+    const stored = options?.stored === 'skip' ? 'skip' : bound && await readStoredModels(bound);
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     if (!geometryReleased(residentGeometry, scope)) return await run({ prepared: null, scope, gpuMeshes, stored });
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');

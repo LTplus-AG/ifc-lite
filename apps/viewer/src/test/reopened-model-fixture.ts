@@ -15,7 +15,7 @@ import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { decodeInstancedShard, encodeInstancedShard, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { encodeSceneSnapshot, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
+import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
@@ -24,6 +24,9 @@ import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCac
 import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
+import { emptyPlacementState } from '../lib/model-placement/state.js';
+import { seedSharedMeshedIds } from '../lib/object-count.js';
+import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
 import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import { encodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
@@ -53,8 +56,11 @@ const boxPositions = (x: number) => new Float32Array([x, 0, 0, x + 1, 0, 0, x + 
 const boxNormals = () => new Float32Array(24).fill(Math.SQRT1_2);
 
 export const wall = (expressId: number, x: number, color: MeshData['color']): MeshData =>
-  ({ expressId, ifcType: 'IfcWall', modelIndex: 0, color, positions: boxPositions(x), normals: boxNormals(), indices: BOX_INDICES.slice() });
+  ({ expressId, ifcType: 'IfcWall', modelIndex: 0, color, positions: boxPositions(x), normals: boxNormals(), indices: BOX_INDICES.slice(),
+    geometryAabb: { min: [x, 0, 0], max: [x + 1, 1, 1] }, geometryVolume: expressId / 2 }); // each element its own volume, so a swapped one shows
 /** Walls 1 and 2 overlap and keep their own mesh; walls 3 and 4 share one instanced shape. Wall 5 has both kinds: its mesh stands alone. */
+/** A room and an opening, which the viewport hides at first. */
+export const roomAndOpening = (): MeshData[] => [{ ...wall(6, 40, [0, 0, 1, 0.3]), ifcType: 'IfcSpace' }, { ...wall(7, 60, [1, 0.5, 0.5, 1]), ifcType: 'IfcOpeningElement' }];
 const flatWalls = () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])];
 /** Occurrences as [wall, x, opacity]. Wall 5's is the part of it that touches another wall (1). */
 export const OCCURRENCES: [number, number, number?][] = [[3, 0], [4, 6], [5, -0.5]];
@@ -95,12 +101,12 @@ function show(scene: Scene): void {
 const newScene = () => { const scene = new Scene(undefined, () => true); scene.setQuantizedBatches(true); return scene; };
 
 function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): void {
-  useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 5, geometryResult }));
+  useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 7, geometryResult }));
 }
 
 let file: File;
 /** Open the model the first time and store its copy, as the writer lays it out. */
-export async function firstOpening(occurrences = OCCURRENCES): Promise<Scene> {
+export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -109,20 +115,23 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 ${[1, 2, 3, 4, 5].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
+#6=IFCSPACE('0666666666666666666666',$,'Room',$,$,$,$,$,$,$,$);
+#7=IFCOPENINGELEMENT('0777777777777777777777',$,'Opening',$,$,$,$,$,.OPENING.);
 /*${' '.repeat(4096)}*/
 ENDSEC;
 END-ISO-10303-21;`;
   file = new File([text], 'house.ifc');
   const buffer = await file.arrayBuffer();
   const store = await new IfcParser().parseColumnar(buffer, { disableWorkerScan: true });
-  const meshes = flatWalls();
+  const meshes = [...flatWalls(), ...more];
+  const shards = occurrences.length ? [shard(occurrences)] : [];
   const scene = newScene();
   let snapshot: SceneSnapshot | undefined;
   scene.captureNextFinalize(captured => { snapshot = captured; });
   scene.clearFlatGeometry();
   scene.queueMeshes(meshes);
   scene.flushPending(device, pipeline, 1000);
-  scene.addInstancedShard(device, decodeInstancedShard(shard(occurrences)), 0);
+  for (const part of shards) scene.addInstancedShard(device, decodeInstancedShard(part), 0);
   await scene.finalizeStreamingAsync(device, pipeline);
   assert.ok(snapshot, 'the finished scene was captured');
   show(scene);
@@ -137,8 +146,8 @@ END-ISO-10303-21;`;
   const stored = await encodeSceneSnapshot({ ...snapshot,
     hostData: { fitBounds: BOUNDS, sceneBounds: BOUNDS, orbitAnchorBounds: null, typeIndex: TypeHiddenIndex.metadataOf(meshes) } }).arrayBuffer();
   disk.files = new Map([
-    ['gpu.bin', encodeOpfsGpuSnapshot(policyKey, new Uint8Array(stored), [shard(occurrences)])],
-    ['meta.bin', encodeOpfsMeta(store, { totalVertices: 24, totalTriangles: 36, meshCount: meshes.length, maxExpressId: 5, coordinateInfo },
+    ['gpu.bin', encodeOpfsGpuSnapshot(policyKey, new Uint8Array(stored), shards)],
+    ['meta.bin', encodeOpfsMeta(store, { totalVertices: 24, totalTriangles: 36, meshCount: meshes.length, maxExpressId: 7, coordinateInfo },
       { meshedExpressIds: new Uint32Array(new Set([...meshes.map(m => m.expressId), ...occurrences.map(([id]) => id)])), analysis: { meshes, instanced: {} } })],
     ['source.bin', encodeOpfsSource(store.source.toTransferable())],
     ['cpu.bin', await encodeOpfsCpuGeometry(meshes, coordinateInfo)],
@@ -156,7 +165,8 @@ END-ISO-10303-21;`;
 export async function reopen(): Promise<Scene> {
   const scene = newScene();
   show(scene);
-  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null });
+  federationRegistry.clear();
+  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
   let geometry: GeometryResult | null = null;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
@@ -189,4 +199,18 @@ export function restoreBrowser(): void {
   endGeometryRestore(MODEL);
   setGlobalRendererRef(null);
   for (const restore of undo.reverse()) restore();
+}
+
+/** Another reopened model beside {@link MODEL}: nothing in memory, `meshes` (local ids) in its stored copy; null: a copy that cannot be read. */
+export function addStoredModel(id: string, meshes: MeshData[] | null, visible = true): void {
+  const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+  assert.ok(store);
+  federationRegistry.registerModel(MODEL, 7);
+  const ifcDataStore = { ...store }, idOffset = federationRegistry.registerModel(id, 7);
+  const geometryResult: GeometryResult = { meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: 0 };
+  seedSharedMeshedIds(geometryResult, new Set((meshes ?? [wall(1, 0, [1, 0, 0, 1])]).map((mesh) => mesh.expressId + idOffset)));
+  setOpfsAnalysisBacking(ifcDataStore, { flatEvidence: meshes ?? [{ expressId: 1 }], coordinateInfo,
+    readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
+  const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
+  useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
 }

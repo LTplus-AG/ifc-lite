@@ -5,8 +5,10 @@
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { isEntityVisible, DEFAULT_GHOST_ALPHA, DEFAULT_MIN_CAST_ALPHA } from '@ifc-lite/renderer';
 import { getGlobalRenderer } from '../../hooks/useBCF.js';
-import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '../../utils/instancedExport.js';
-import { useViewerStore } from '@/store';
+import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '../../utils/instancedExport.js';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
+import { drawsStoredMeshes, keepsFlatMeshesStored } from '../geometry-backing/stored-flat-meshes';
+import { storedShapesDisplaced } from '../geometry-backing/stored-shapes-frame';
 import { hasRetainedGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { modelIndices } from '../model-placement/model-indices';
 import { buildMergedGLB } from './cesium-glb.js';
@@ -23,9 +25,20 @@ export function cesiumPlacementKey(state: PlacementState): string {
   }));
 }
 
+/** The visible models whose flat meshes stay in a stored copy, and whether each is still in place there. */
+export function storedModelsKey(state: Pick<ViewerState, 'models' | 'modelPlacement'>): string {
+  return [...state.models.values()].filter(drawsStoredMeshes)
+    .map((model) => `${model.id}${storedShapesDisplaced(state, model) ? '~' : ''}`).join('|');
+}
+
 /** Everything the world-view GLB is a function of. */
 export interface CesiumModelGLBInput {
+  /** Every mesh in memory, hidden ones too: a reopened model's edited element is recognised by them (#14770). */
   geometryResult: GeometryResult;
+  /** Build this model alone, whatever else is loaded; absent: every visible model. */
+  modelId?: string;
+  /** What the class toggles hide, on top of the two sets below; `version` moves with its content. */
+  typeHidden?: { readonly ids: ReadonlySet<number>; readonly version: number };
   /** Store counter for in-place mesh mutation (a gizmo move rewrites positions
    *  in the SAME arrays, moving no count). */
   geometryContentVersion: number;
@@ -67,7 +80,9 @@ export interface CesiumModelGLBInput {
  *  - An in-place edit (a gizmo move rewrites positions in the SAME arrays)
  *    changes no count at all. `geometryContentVersion` catches that one.
  *  - Hiding or isolating changes which meshes belong in the GLB while every
- *    count above holds still. `visibilityVersion` catches that one.
+ *    count above holds still. `visibilityVersion` catches that one, and the
+ *    class toggles' own version theirs.
+ *  - A reopened model has no flat mesh to count (#14770): {@link storedModelsKey}.
  */
 export function cesiumModelGLBKey(input: CesiumModelGLBInput, globe?: CesiumGlobeBake | null): string {
   const instancedEntities = getGlobalRenderer()?.getScene()?.getInstancedEntityCount() ?? 0;
@@ -78,6 +93,8 @@ export function cesiumModelGLBKey(input: CesiumModelGLBInput, globe?: CesiumGlob
     instancedEntities,
     input.visibilityVersion,
     input.ghostVersion,
+    input.typeHidden?.version ?? 0,
+    storedModelsKey(useViewerStore.getState()),
   ].join(':');
   // An Exact GLB is baked from the georeference, so a georeference change
   // rebuilds it; an Anchor GLB keeps its key and only its matrix moves.
@@ -176,19 +193,24 @@ export function cesiumModelScope(geometryResult: GeometryResult,
   }
   for (const [id, model] of models) {
     if (model.visible === false) continue;
-    if (!model.geometryResult?.meshes.length || hasRetainedGpuParametricBlobs(id)) scope.add(id);
+    if (!model.geometryResult?.meshes.length || hasRetainedGpuParametricBlobs(id) || keepsFlatMeshesStored(model as FederatedModel)) scope.add(id);
   }
   return [...scope];
 }
 
 /** Build the world-view GLB parts, reading back exactly the released models the view shows. */
 export function buildCesiumModelForView(input: CesiumModelGLBInput, globe?: CesiumGlobeBake | null): Promise<{ parts: CesiumModelGLBPart[]; key: string }> {
-  return withReleasedExportGeometry((context) => buildCesiumModelGLBParts(input, globe, context), cesiumModelScope(input.geometryResult));
+  return withReleasedExportGeometry((context) => buildCesiumModelGLBParts(input, globe, context),
+    input.modelId === undefined ? cesiumModelScope(input.geometryResult) : [input.modelId]);
 }
 
 function prepareVisibleMeshes(input: CesiumModelGLBInput, context?: ReleasedExportContext): MeshData[] {
-  const complete = withInstancedMeshes(input.geometryResult, null, context);
-  return filterVisibleMeshes(complete.meshes, input.hiddenIds, input.isolatedIds);
+  const { modelId } = input;
+  const complete = withInstancedMeshes(input.geometryResult, modelId === undefined ? null : instancedModelRangeOf(modelId, useViewerStore.getState().models), context);
+  // Only now: the stored shapes have to be hidden too, and a hidden edited one must have replaced its stored one first.
+  const hidden = input.typeHidden?.ids;
+  const drawn = hidden?.size ? complete.meshes.filter((mesh) => !hidden.has(mesh.expressId)) : complete.meshes;
+  return filterVisibleMeshes(drawn, input.hiddenIds, input.isolatedIds);
 }
 
 /**

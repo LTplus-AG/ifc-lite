@@ -190,7 +190,7 @@ const SPREAD = 0.9;
  * While the camera falls, the land on the lit bit turns from gold to night: first its lamps, which then have the strength
  * of those in the site level, and the ground evenly until that level has taken over, see PORTAL in composer.ts.
  */
-const DRIFT = { lamps: [0.36, 0.52], ground: [0.38, 0.56] } as const;
+const DRIFT = { lamps: [0.36, 0.52], ground: [0.34, 0.46], rim: [0.36, 0.47] } as const;
 
 export async function load(context: LevelContext): Promise<Level> {
   const [source, type, land, lamps] = await Promise.all([
@@ -201,7 +201,7 @@ export async function load(context: LevelContext): Promise<Level> {
   let die = dieTexture(shown);
   const uniforms: Record<string, IUniform> = {
     uDie: { value: die as Texture }, uType: { value: type }, uPixel: { value: 0.001 }, uMode: { value: 0 }, uTime: { value: 0 },
-    uLand: { value: land }, uLamps: { value: lamps }, uDrift: { value: new Vector2() }, uFit: { value: new Vector2(1, 0) },
+    uLand: { value: land }, uLamps: { value: lamps }, uDrift: { value: new Vector3() }, uFit: { value: new Vector2(1, 0) },
   };
   const shader = (vertexShader: string, fragmentShader: string): ShaderMaterial =>
     new ShaderMaterial({ vertexShader, fragmentShader, uniforms });
@@ -278,7 +278,7 @@ export async function load(context: LevelContext): Promise<Level> {
     },
     update({ mode, time, t }: LevelFrame) {
       turn();
-      (uniforms.uDrift.value as Vector2).set(MathUtils.smoothstep(t, ...DRIFT.lamps), MathUtils.smoothstep(t, ...DRIFT.ground));
+      (uniforms.uDrift.value as Vector3).set(MathUtils.smoothstep(t, ...DRIFT.lamps), MathUtils.smoothstep(t, ...DRIFT.ground), MathUtils.smoothstep(t, ...DRIFT.rim));
       uniforms.uMode.value = mode === 'drawing' ? 1 : mode === 'mesh' ? 2 : 0;
       uniforms.uTime.value = time;
     },

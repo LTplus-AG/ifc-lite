@@ -38,8 +38,8 @@ uniform float uPixel;
 uniform int uMode;
 uniform float uTime;
 uniform sampler2D uLand, uLamps;
-/** Lamps and ground of the lit bit. 0: gold like the other blocks, 1: the colours of the site level at night. */
-uniform vec2 uDrift;
+/** Lamps and ground of the lit bit. 0: gold like the other blocks, 1: the colours of the site level at night. z: the lamps near its rim. */
+uniform vec3 uDrift;
 const vec3 SODIUM = vec3(1.0, 0.56, 0.23);
 const vec3 LAMP = vec3(1.0, 0.74, 0.47);
 const vec3 LED = vec3(0.80, 0.90, 1.0);
@@ -112,8 +112,9 @@ vec3 homeland(vec2 p, float pixel) {
   vec2 uv = p + 0.5;
   vec3 land = texture2D(uLand, uv).rgb;
   land *= land * 0.12;
-  vec2 marks = texture2D(uLamps, uv).rg;
-  float lamps = marks.r * marks.r;
+  vec3 marks = texture2D(uLamps, uv).rgb;
+  // Those near the rim come up last, before the site level shows them all.
+  float lamps = marks.r * marks.r + marks.b * marks.b * uDrift.z;
   // As warm as its neighbours while it is one of them. From afar it burns brighter than all, so the eye knows where the
   // fall will end.
   vec3 gold = mix(SODIUM, LAMP, 0.35) * mix(1.5, 7.0, smoothstep(0.006, 0.022, pixel));

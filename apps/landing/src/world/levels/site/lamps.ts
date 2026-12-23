@@ -9,7 +9,7 @@
  * File: little endian, 8 bytes a lamp: x and z as uint16 across +-reach, height as uint16 (quarter metres above
  * -10 km), strength and warmth as uint8.
  */
-import { AdditiveBlending, BufferAttribute, BufferGeometry, Points, ShaderMaterial, type Texture } from 'three';
+import { AdditiveBlending, Box3, BufferAttribute, BufferGeometry, Points, ShaderMaterial, type Texture, Vector4 } from 'three';
 import type { LevelContext } from '../../contract.js';
 import { DAYLIGHT_GLSL, type DaylightUniforms } from './daylight.js';
 import { MIST_GLSL } from './mist.js';
@@ -20,6 +20,8 @@ const VERTEX = /* glsl */ `
 ${DAYLIGHT_GLSL}
 ${MIST_GLSL}
 uniform float spread, pixels, fade, gain, high, rim, space;
+/** Middle and half width of the rectangle the lamps were counted in, as shares of the reach. */
+uniform vec4 counted;
 attribute vec2 glowing;
 varying vec3 vColour;
 void main() {
@@ -33,7 +35,11 @@ void main() {
   // Villages far from the city burn lower, so the eye goes to the lake.
   strength *= mix(1.0, 0.5, smoothstep(4.0, 13.0, length(km.xz)));
   // The two sets of lamps blend into each other, and the outer one thins out before the land ends.
+  // From space the sides of the rectangle would show: there they thin out one by one, as in world/bits/night.py.
+  vec2 aside = abs(position.xz - counted.xy) / counted.zw;
+  float inside = clamp((clamp((1.0 - max(aside.x, aside.y)) / 0.3, 0.0, 1.0) - own * 0.8) / 0.2, 0.0, 1.0);
   strength *= mix(1.0 - smoothstep(rim * 0.62, rim * 0.96, length(km.xz)), 1.0, step(100.0, rim) * smoothstep(230.0, 420.0, eye.y));
+  strength *= mix(1.0, inside, space * step(100.0, rim));
   // Drawn a little towards the eye, so the ground a lamp stands on does not cut it in half.
   vec3 before = km + (eye - km) * min(0.5, 0.05 / far);
   gl_Position = projectionMatrix * viewMatrix * vec4(before / toKm, 1.0);
@@ -93,11 +99,14 @@ export async function createLamps(context: LevelContext, path: string, reach: nu
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(position, 3));
   geometry.setAttribute('glowing', new BufferAttribute(glowing, 2, true));
+  geometry.computeBoundingBox();
+  const { min, max } = geometry.boundingBox ?? new Box3();
   const material = new ShaderMaterial({
     name: 'lamps',
     uniforms: {
       ...uniforms, ...mist,
       spread: { value: reach }, pixels: { value: 1000 }, fade: { value: 1 }, gain: { value: gain }, rim: { value: reach }, space: { value: 1 },
+      counted: { value: new Vector4((min.x + max.x) / 2, (min.z + max.z) / 2, (max.x - min.x) / 2, (max.z - min.z) / 2) },
       // The near set is dense: it keeps less, or the city would be one white spot.
       high: { value: reach > 100 ? 0.8 : 0.16 },
     },

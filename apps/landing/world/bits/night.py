@@ -3,7 +3,8 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Packs land.f32 of night.mjs and the lamps of stop `site` into the two pictures on the lit bit, north up.
 
-land.webp: light, square root of value / LAND. lamps.webp: red the lamps where they really stand, green the mountains without the haze over them, square root as well.
+land.webp: light, square root of value / LAND. lamps.webp: red the lamps where they really stand, green the mountains without the haze over them, blue the lamps
+near the rim that red leaves out, which come up before the site level takes over. Square roots as well.
 """
 import sys
 from pathlib import Path
@@ -51,17 +52,28 @@ round_ = 1 - (aside**2.4).sum(axis=1) ** (1 / 2.4)
 bays = 0.13 * drift(at, 7, 3) + 0.07 * drift(at, 19, 4)
 clear = np.clip((round_ - 0.06 + bays) / FADE, 0, 1) * np.clip((1 - aside.max(axis=1)) / 0.12, 0, 1)
 random = np.random.default_rng(1).random(len(at))
-power *= np.clip((clear - random * 0.8) / 0.2, 0, 1)
+stay = np.clip((clear - random * 0.8) / 0.2, 0, 1)
+# The site level's own way at the sides, with its own dice, see src/world/levels/site/lamps.ts.
+place = (lamps[:, :4].copy().view("<u2") / 65535 * 2 - 1).astype(np.float32)
+own = np.modf(np.sin(place @ np.float32([12.9898, 78.233])) * np.float32(43758.5453))[0] % 1
+later = np.clip((np.clip((1 - aside.max(axis=1)) / 0.3, 0, 1) - own * 0.8) / 0.2, 0, 1)
 
-glow = np.zeros((LAMPS + 16, LAMPS + 16))
-for (x, z), p in zip(at, power):
-    if p <= 0:
-        continue
-    wide = 0.5 + 0.11 * p
-    c, r = round(x), round(z)
-    gx = np.exp(-((np.arange(c - 4, c + 5) - x) ** 2) / (2 * wide * wide))
-    gz = np.exp(-((np.arange(r - 4, r + 5) - z) ** 2) / (2 * wide * wide))
-    glow[r + 4 : r + 13, c + 4 : c + 13] += np.outer(gz, gx) * (0.05 * min(1, p / 0.12) + 0.055 * p * p)
+
+def drawn(powers):
+    """The lamps as small round spots, light added up."""
+    glow = np.zeros((LAMPS + 16, LAMPS + 16))
+    for (x, z), p in zip(at, powers):
+        if p <= 0:
+            continue
+        wide = 0.5 + 0.11 * p
+        c, r = round(x), round(z)
+        gx = np.exp(-((np.arange(c - 4, c + 5) - x) ** 2) / (2 * wide * wide))
+        gz = np.exp(-((np.arange(r - 4, r + 5) - z) ** 2) / (2 * wide * wide))
+        glow[r + 4 : r + 13, c + 4 : c + 13] += np.outer(gz, gx) * (0.05 * min(1, p / 0.12) + 0.055 * p * p)
+    return np.clip(glow[8:-8, 8:-8], 0, 1)
+
+
+inner = drawn(power * stay)
 grey = light.mean(axis=2)
 # The mean over a sixteenth of the ground: what is brighter than that is snow, not haze.
 haze = Image.fromarray(grey.astype(np.float32)).resize((16, 16), Image.BOX).resize((size, size), Image.BICUBIC)
@@ -70,7 +82,7 @@ relief = np.clip(grey / np.asarray(haze) - 0.8, 0, 1.2) / 1.2
 far = np.linspace(-1, 1, size)
 relief *= np.clip((1 - np.maximum(np.abs(far)[None, :], np.abs(far)[:, None])) / 0.12, 0, 1)
 relief = np.asarray(Image.fromarray(relief.astype(np.float32)).resize((LAMPS, LAMPS), Image.LANCZOS))
-both = np.stack([np.clip(glow[8:-8, 8:-8], 0, 1), np.clip(relief, 0, 1), np.zeros_like(relief)], axis=2)
+both = np.stack([inner, np.clip(relief, 0, 1), np.clip(drawn(power * np.maximum(stay, later)) - inner, 0, 1)], axis=2)
 picture = (np.sqrt(both) * 255 + 0.5).astype(np.uint8)
 print("lamps: mean", both.mean((0, 1)))
 Image.fromarray(picture).save(out / "lamps.webp", quality=72, method=6)

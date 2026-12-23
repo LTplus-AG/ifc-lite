@@ -253,6 +253,16 @@ test('shorthand properties and an action in a variable are found', () => {
   assert.deepEqual(notices(`function f(reason) { return { ok: false, reason }; }`, true), []);
 });
 
+test('an action list, a conditional action and a chain of variables are followed', () => {
+  const action = (setup, arg) => notices(`function f() { ${setup}; toast.error(t('a'), ${arg}); }`);
+  assert.deepEqual(action(`const actions = [{ label: 'Retry', onClick }]`, 'actions'), ['Retry']);
+  assert.deepEqual(action(`const undo = canUndo ? { label: 'Undo', onClick } : undefined`, 'undo'), ['Undo']);
+  assert.deepEqual(action(`const undo = canUndo && ({ label: 'Undo', onClick } as Action)`, 'undo'), ['Undo']);
+  assert.deepEqual(action(`const undo = { label: 'Undo', onClick }; const actions = [undo]`, '[...actions]'), ['Undo']);
+  assert.deepEqual(action(`const actions = [{ label: t('b'), onClick }]`, 'actions'), []);
+  assert.deepEqual(action(`const a = b; const b = a`, 'a'), [], 'a cycle ends');
+});
+
 test('translated text, codes, symbols and unrelated variables are not findings', () => {
   assert.deepEqual(notices(`toast.info(t('notices.saved', { mode: 'fast' }))`), []);
   assert.deepEqual(notices(`toast.info(translate(kind === 'undo' ? 'a.undo' : 'a.redo'))`), []);

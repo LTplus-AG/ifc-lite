@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { formatLocaleList } from '@/i18n/intlFormat';
 import { getLocale, resolve as translate } from '@/i18n/registry';
 import { notifyDeviceHealth } from './device-loss-notification.js';
 import type { DeviceRecoveryResult } from '@ifc-lite/renderer';
@@ -68,7 +69,7 @@ export function reportDeviceRecovery(
   if (result.ok) {
     const layers = result.omissions.map((omitted) => translate(`notices.gpu.omitted.${omitted}`));
     notifyDeviceHealth('success', layers.length > 0
-      ? translate('notices.gpu.restoredWithout', { layers: new Intl.ListFormat(getLocale()).format(layers) })
+      ? translate('notices.gpu.restoredWithout', { layers: formatLocaleList(getLocale(), layers) })
       : translate('notices.gpu.restored'));
   } else {
     notifyDeviceHealth('error', translate('notices.gpu.notRecovered'));

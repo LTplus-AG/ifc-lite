@@ -31,7 +31,7 @@ export const noticesIt = {
   'notices.split.distanceUnreadable': '"{text}" non è una distanza leggibile',
   'notices.split.distanceOutOfRange': 'La distanza deve essere compresa tra 0 e {length} m',
   'notices.gpu.uploadStopped': 'Il dispositivo grafico non accetta più nuova geometria, quindi una parte del modello potrebbe non essere visualizzata. Ricarica la pagina per ripristinare la visualizzazione completa.',
-  'notices.gpu.drawingStopped': 'La vista 3D non è stata disegnata più volte e non si aggiorna più. Ricarica la pagina per ripristinare la visualizzazione.',
+  'notices.gpu.drawingStopped': 'Il disegno della vista 3D non è riuscito più volte e la vista non si aggiorna più. Ricarica la pagina per ripristinare la visualizzazione.',
   'notices.gpu.lostRecovering': 'Il dispositivo grafico non è più disponibile e la vista 3D ha smesso di disegnare. Il ripristino automatico è in corso; ricarica la pagina se la vista non ritorna.',
   'notices.gpu.lost': 'Il dispositivo grafico non è più disponibile e la vista 3D ha smesso di disegnare. Ricarica la pagina per ripristinare la visualizzazione.',
   'notices.gpu.restored': 'Dispositivo grafico ripristinato; la vista 3D si sta riavviando.',

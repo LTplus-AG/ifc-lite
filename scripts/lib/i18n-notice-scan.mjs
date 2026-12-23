@@ -107,13 +107,18 @@ function propertyNamed(object, name) {
   return undefined;
 }
 
-/** The object literals `expr` can be, itself or through a variable. */
-function objectsOf(expr) {
+/** The object literals `expr` can be: itself, a branch or element of it, or through variables. */
+function objectsOf(expr, seen = new Set()) {
+  const all = (...parts) => parts.flatMap((part) => objectsOf(part, seen));
   if (ts.isObjectLiteralExpression(expr)) return [expr];
-  if (ts.isArrayLiteralExpression(expr)) return expr.elements.flatMap(objectsOf);
-  if (ts.isConditionalExpression(expr)) return [...objectsOf(expr.whenTrue), ...objectsOf(expr.whenFalse)];
+  if (ts.isArrayLiteralExpression(expr)) return all(...expr.elements);
+  if (ts.isConditionalExpression(expr)) return all(expr.whenTrue, expr.whenFalse);
+  if (ts.isBinaryExpression(expr)) return all(expr.left, expr.right);
+  if (ts.isSpreadElement(expr) || ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
+    return all(expr.expression);
+  }
   const declaration = ts.isIdentifier(expr) ? declarationOf(expr.text, expr) : null;
-  return declaration && ts.isObjectLiteralExpression(declaration) ? [declaration] : [];
+  return declaration && !seen.has(declaration) ? objectsOf(declaration, new Set(seen).add(declaration)) : [];
 }
 
 const isToast = (expr) => (ts.isIdentifier(expr) ? expr : ts.isPropertyAccessExpression(expr) ? expr.name : null)?.text === 'toast';

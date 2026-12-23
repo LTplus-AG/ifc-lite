@@ -38,6 +38,8 @@ import { collectPropertyAndQuantitySetMutations } from './step-property-set-coll
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
+import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
+import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
 /**
@@ -100,6 +102,7 @@ export function collectModifications(
     applyExportClosure(pass, ctx, visible.roots, visible.hiddenProductIds);
   }
 
+  let definedRelations: ReadonlyMap<number, DefinedRelation> | undefined;
   // Process mutations if we have a mutation view
   if (ctx.mutationView && applyMutations) {
     const mutationView = ctx.mutationView;
@@ -156,6 +159,7 @@ export function collectModifications(
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
     const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    definedRelations = relations;
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
     // session deleted has nothing left to relate, and emitting it leaves a
@@ -208,6 +212,13 @@ export function collectModifications(
       pass.inPlaceNominees.attribute.add(entityId);
       if (options.deltaOnly === true) pass.modifications.nominate(entityId, 'attribute');
     }
+  }
+
+  if (pass.schema === 'IFC2X3' && (definedRelations || pass.converting)) {
+    const setContext = ctx.propertySetContext();
+    splitRelationsForIfc2x3(pass, options, setContext,
+      definedRelations ?? buildRelDefinesByPropertiesIndex(setContext, pass.effective).relations,
+      id => !isOmittedFromPassOutput(pass, id));
   }
 
   // Process georeferencing mutations (only when applyMutations is enabled)

@@ -10,6 +10,7 @@
  */
 import { extractGeoreferencingOnDemand, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, inferMapUnitScale } from './effective-georef';
+import { mapUnitName } from './epsg-map-unit';
 
 export type PositionField = 'eastings' | 'northings' | 'orthogonalHeight';
 const POSITION: readonly PositionField[] = ['eastings', 'northings', 'orthogonalHeight'];
@@ -53,10 +54,6 @@ export type GeorefCompletion = { entity: 'projectedCRS' | 'mapConversion'; field
 
 const CRS_FIELDS = ['name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit'] as const;
 const CONVERSION_FIELDS = ['xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'] as const;
-/** Names the exporter writes for the length units a project commonly uses, by metres per unit. */
-const UNIT_NAMES: ReadonlyArray<readonly [number, string]> = [
-  [1, 'METRE'], [0.001, 'MILLIMETRE'], [0.01, 'CENTIMETRE'], [0.1, 'DECIMETRE'], [1000, 'KILOMETRE'], [0.3048, 'FOOT'], [1200 / 3937, 'US SURVEY FOOT'],
-];
 
 /**
  * Everything a pending edit must also carry: the position ({@link positionCompletion}) and, when the file holds its
@@ -85,7 +82,8 @@ export function georefCompletion(
     const bridges = creates && pending?.mapConversion?.scale === undefined && mapMetres !== undefined && Math.abs(mapMetres - metres) > 1e-9;
     return bridges ? [...position, { entity: 'mapConversion', field: 'scale', value: metres / mapMetres }] : position;
   }
-  const mapUnit = file.projectedCRS?.mapUnit ?? UNIT_NAMES.find(([scale]) => Math.abs(scale - metres) <= 1e-9 * scale)?.[1];
+  // A MapUnit label nobody can read leaves the offsets in the project unit, so that is the unit to state.
+  const mapUnit = file.projectedCRS?.mapUnitScale !== undefined ? file.projectedCRS.mapUnit : mapUnitName(metres);
   const source = { ...file.projectedCRS, mapUnit };
   return [
     ...CRS_FIELDS.flatMap((field): GeorefCompletion[] => {

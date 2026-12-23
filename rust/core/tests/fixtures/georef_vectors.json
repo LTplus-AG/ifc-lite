@@ -87,6 +87,9 @@
     "epset_map_unit_label_KILOMETERS_PLURAL",
     "epset_map_unit_label_DECAMETRES_PLURAL",
     "epset_map_unit_label_INCHES_PLURAL",
+    "epset_map_unit_label_CLARKES_LINK",
+    "epset_map_unit_label_SEARS_CHAIN",
+    "epset_map_unit_label_GERMAN_LEGAL_METRE",
     "epset_map_unit_label_US_SURVEY_FOOT_PARENTHESISED",
     "epset_map_unit_label_US_SURVEY_FEET_WORD_ORDER",
     "epset_map_unit_label_SQUARE_METRES_REFUSED",
@@ -851,6 +854,51 @@
         "crsName": "EPSG:2056",
         "mapUnit": "INCHES",
         "mapUnitScale": 0.0254,
+        "eastings": 1000.0,
+        "northings": 2000.0,
+        "orthogonalHeight": 3.0
+      }
+    },
+    {
+      "name": "epset_map_unit_label_CLARKES_LINK",
+      "_note": "A survey unit by the name the EPSG dataset gives it, with the apostrophe doubled in STEP (#14603).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCREAL(2000.),$);\n#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCREAL(3.),$);\n#16=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePSet_MapConversion',$,(#10,#11,#12));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#22=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('Clarke''s link'),$);\n#21=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#22));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:2056",
+        "mapUnit": "Clarke's link",
+        "mapUnitScale": 0.201166195164,
+        "eastings": 1000.0,
+        "northings": 2000.0,
+        "orthogonalHeight": 3.0
+      }
+    },
+    {
+      "name": "epset_map_unit_label_SEARS_CHAIN",
+      "_note": "A survey unit whose name carries a year: the 1922 Sears chain, not the truncated one (#14603).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCREAL(2000.),$);\n#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCREAL(3.),$);\n#16=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePSet_MapConversion',$,(#10,#11,#12));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#22=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('British chain (Sears 1922)'),$);\n#21=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#22));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:2056",
+        "mapUnit": "British chain (Sears 1922)",
+        "mapUnitScale": 20.1167651215526,
+        "eastings": 1000.0,
+        "northings": 2000.0,
+        "orthogonalHeight": 3.0
+      }
+    },
+    {
+      "name": "epset_map_unit_label_GERMAN_LEGAL_METRE",
+      "_note": "Not a metre: 13.6 mm longer per kilometre (#14603).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#10=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(1000.),$);\n#11=IFCPROPERTYSINGLEVALUE('Northings',$,IFCREAL(2000.),$);\n#12=IFCPROPERTYSINGLEVALUE('OrthogonalHeight',$,IFCREAL(3.),$);\n#16=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',$,'ePSet_MapConversion',$,(#10,#11,#12));\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#22=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('German legal metre'),$);\n#21=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#22));\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": "ePSetMapConversion",
+        "crsName": "EPSG:2056",
+        "mapUnit": "German legal metre",
+        "mapUnitScale": 1.0000135965,
         "eastings": 1000.0,
         "northings": 2000.0,
         "orthogonalHeight": 3.0

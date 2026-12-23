@@ -40,6 +40,7 @@ import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
 import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { updateGeoreferencingPropertySets } from './step-georef-property-sets.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
 /**
@@ -226,6 +227,8 @@ export function collectModifications(
     const before = pass.warnings.length;
     applyGeoreferencingMutations(pass, options.georefMutations, ctx.georefContext(options.deltaOnly === true));
     pass.georeferencingWarnings.push(...pass.warnings.slice(before));
+    // Property sets that could not follow are reported in `warnings` alone: the edit itself is written.
+    updateGeoreferencingPropertySets(pass, options.georefMutations, ctx.propertySetContext());
   }
 }
 

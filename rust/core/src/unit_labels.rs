@@ -150,11 +150,43 @@ pub fn is_us_survey_foot_tokens(tokens: &[String]) -> bool {
     }
 }
 
+/// The length units of projected coordinate reference systems in the EPSG
+/// dataset that are neither SI metres nor in
+/// [`get_conversion_based_unit_factor`]: their EPSG name in upper case and the
+/// metres one of them makes (#14603). Each national foot has its own ratio, so
+/// a label must name the nation: `SURVEY FOOT` alone matches nothing here.
+///
+/// Twin of `SURVEY_LENGTH_UNITS` in packages/parser/src/survey-length-units.ts,
+/// pinned by the shared vectors in rust/core/tests/fixtures/georef_vectors.json.
+const SURVEY_LENGTH_UNITS: [(&str, f64); 11] = [
+    ("CLARKE'S FOOT", 0.3047972654),
+    ("CLARKE'S YARD", 0.9143917962),
+    ("CLARKE'S LINK", 0.201166195164),
+    ("INDIAN YARD", 0.914398530744441),
+    ("BRITISH FOOT (SEARS 1922)", 0.304799471538676),
+    ("BRITISH YARD (SEARS 1922)", 0.914398414616029),
+    ("BRITISH CHAIN (SEARS 1922)", 20.1167651215526),
+    ("BRITISH CHAIN (SEARS 1922 TRUNCATED)", 20.116756),
+    ("GOLD COAST FOOT", 0.304799710181509),
+    ("LINK", 0.201168),
+    ("GERMAN LEGAL METRE", 1.0000135965),
+];
+
+/// The EPSG survey unit an already-folded (alphanumeric, upper-cased) label
+/// names, as its canonical name and metres. Shared with the exporters'
+/// map-unit normaliser so the list has one home.
+pub fn survey_length_unit(key: &str) -> Option<(&'static str, f64)> {
+    let folds_to_key = |name: &str| {
+        name.bytes().filter(u8::is_ascii_alphanumeric).eq(key.bytes())
+    };
+    SURVEY_LENGTH_UNITS.iter().copied().find(|(name, _)| folds_to_key(name))
+}
+
 /// Exact lookup of an already-folded (alphanumeric, upper-cased) unit label.
 ///
 /// The accepted set is DERIVED, not hand-written: the conversion-based length
-/// units of the shared table, the glued US-survey foot spellings, and the
-/// METRE/METER base spellings carrying any member of the `IfcSIPrefix`
+/// units of the shared table, the EPSG survey units, the glued US-survey foot
+/// spellings, and the METRE/METER base spellings carrying any member of the `IfcSIPrefix`
 /// EXPRESS enumeration.
 fn resolve_exact_unit_label(key: &str) -> Option<f64> {
     if key.is_empty() {
@@ -173,6 +205,11 @@ fn resolve_exact_unit_label(key: &str) -> Option<f64> {
     // table the native IfcConversionBasedUnit path uses.
     if let Some(factor) = get_conversion_based_unit_factor(key) {
         return Some(factor);
+    }
+
+    // The EPSG survey units, before the SI spelling: GERMAN LEGAL METRE ends in it.
+    if let Some((_, metres)) = survey_length_unit(key) {
+        return Some(metres);
     }
 
     // SI: strip the base-unit spelling, then resolve what remains as an
@@ -204,6 +241,8 @@ fn resolve_exact_unit_label(key: &str) -> Option<f64> {
 ///   sixteen `IfcSIPrefix` members (`MILLIMETRE` ... `GIGAMETER`);
 /// - the conversion-based length units of the shared table (`FOOT`, `FEET`,
 ///   `INCH`, `YARD`, `MILE`);
+/// - the EPSG survey units by their full name (`Clarke's link`,
+///   `British foot (Sears 1922)`, see `SURVEY_LENGTH_UNITS`);
 /// - one English plural suffix on any of the above, stripped once and then
 ///   re-matched exactly: `METRES`, `KILOMETERS`, `MILLIMETRES`, `INCHES`,
 ///   `MILES`;

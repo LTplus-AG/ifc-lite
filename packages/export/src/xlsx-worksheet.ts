@@ -78,7 +78,7 @@ function firstTimeCheck(): (value: number) => boolean {
 }
 
 /** A formula, or a `<v>` or `<is>` with content, in the body of a cell. */
-const CELL_CONTENT = /<(?:[^\s<>/:]+:)?(?:f[\s/>]|(?:v|is)(?:\s[^>]*)?(?<!\/)>(?!\s*<\/))/;
+const CELL_CONTENT = /<(?:[^\s<>/:]+:)?(?:f[\s/>]|(?:v|is)(?:\s[^<>]*)?(?<!\/)>(?!\s*<\/))/;
 
 /** Merged range per covered cell; `parseMergeRanges` bounds how many there are. */
 function indexMergedCells(merges: readonly XlsxMergeRange[]): Map<number, XlsxMergeRange> {

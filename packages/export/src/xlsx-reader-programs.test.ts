@@ -174,6 +174,15 @@ describe('XLSX reader: values that must not get lost', () => {
     for (const body of ['', '<v/>', '<v />', '<v></v>', '<is/>', '<is></is>']) expect(warnings(body), body).toEqual([]);
   });
 
+  it('refuses a broken cell behind a merged one without reading it again and again', () => {
+    const start = performance.now();
+    for (const body of ['<v ', '<is\t', '<x:v ', '<x']) {
+      expect(() => read(`<row r="1"><c r="A1"/><c r="B1">${body.repeat(120_000)}</c></row>`, {},
+        '<mergeCells><mergeCell ref="A1:B1"/></mergeCells>'), body).toThrow(expect.objectContaining({ code: 'INVALID_XLSX' }) as Error);
+    }
+    expect(performance.now() - start).toBeLessThan(4_000);
+  });
+
   it('reports values behind merged cells, which it leaves out', () => {
     const wb = read('<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1" t="inlineStr"><is><t>x</t></is></c><c r="D1"></c></row>', {},
       '<mergeCells><mergeCell ref="A1:D1"/></mergeCells>');
@@ -230,6 +239,10 @@ describe('XLSX reader: number formats and dates', () => {
   it('reads the durations of the Strict form', () => {
     const duration = (text: string): string[] => values(`<row r="1"><c t="d"><v>${text}</v></c></row>`);
     expect(['PT36H0M0.000S', 'P1DT1H', 'PT1.5S', '-PT90M'].flatMap(duration)).toEqual(['36:00:00', '25:00:00', '00:00:01.500', '-01:30:00']);
+    for (const date1904 of [false, true]) {
+      const zero = buildWorkbook([{ name: 'S', xml: '<worksheet><sheetData><row r="1"><c t="d"><v>PT0S</v></c></row></sheetData></worksheet>' }], {}, { date1904 });
+      expect(readXlsxWorkbook(zero).rows[0]!.cells[0]!.value).toBe('00:00:00');
+    }
     for (const text of ['P', 'PT', 'P1DT', 'P1M', 'P1Y', '36H', '1D', `PT${'9'.repeat(400)}H`, 'P2958466D']) expect(() => duration(text), text).toThrow(invalid('Invalid date'));
   });
 

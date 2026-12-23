@@ -17,4 +17,7 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.schedule.message': 'The viewer does not read schedules from files in read-only streaming mode, which it uses for large files. This file may contain {task} records that are not shown here. Generating a schedule from this model is switched off for the same reason.',
   'unboundedStreaming.error.webgpu': 'Streaming large IFC models needs the WebGPU 3D view, which is not available in this browser. The model was not opened.',
   'unboundedStreaming.error.rendererUnavailable': 'The WebGPU 3D view could not start, so this large IFC model could not be streamed. The model was not opened.',
+  'unboundedStreaming.frame.indexing': 'Zooming to elements works once the whole file has been indexed',
+  'unboundedStreaming.frame.noGeometry': 'The selection has no geometry of its own, so there is nothing to zoom to',
+  'unboundedStreaming.frame.failed': 'Could not find where the selection is in the model',
 } as const;

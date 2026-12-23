@@ -311,7 +311,7 @@ export class UnboundedSessionCoordinator {
       if (!this.boundIndex && session.previewBuffer) uploadPreviewTile(layer, session.previewBuffer);
       this.attach(layer, session);
       if (this.signal.aborted || this.layer !== layer || this.renderer.getExternalTileLayer() !== layer) return;
-      if (this.boundIndex && this.meshers) this.bindActiveIndex(layer, this.boundIndex, this.meshers, session.opfs);
+      if (this.boundIndex && this.meshers) this.bindActiveIndex(layer, this.boundIndex, this.meshers, session);
       this.detachedPose = null;
       if (isRemount) restoreCameraPose(next, prevPose, session.boundsMinYup, session.boundsMaxYup);
       next.requestRender();
@@ -325,10 +325,11 @@ export class UnboundedSessionCoordinator {
   }
 
   private bindActiveIndex(
-    layer: UnboundedTileLayer, index: BoundIndexState<SessionCallbacks>, meshers: RecyclingMesherPool, opfs: OpfsStorageClient,
+    layer: UnboundedTileLayer, index: BoundIndexState<SessionCallbacks>, meshers: RecyclingMesherPool,
+    { store, opfs }: Pick<AttachedSession<SessionCallbacks>, 'store' | 'opfs'>,
   ): void {
     bindTileLayerIndex({
-      layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer,
+      layer, renderer: this.renderer, isActiveLayer: () => this.layer === layer, store,
       tiles: index.tiles, boundsMinYup: index.boundsMinYup, boundsMaxYup: index.boundsMaxYup,
       meshers, opfs, signal: this.demand.signal, onWarning: index.callbacks.onWarning, indexProbe: this.indexProbe,
     });
@@ -367,7 +368,7 @@ export class UnboundedSessionCoordinator {
     const liveLayer = this.layer;
     const liveDevice = this.renderer.getGPUDevice();
     if (liveLayer && liveDevice === this.attachedDevice && this.renderer.getExternalTileLayer() === liveLayer) {
-      this.bindActiveIndex(liveLayer, indexState, meshers, opfs);
+      this.bindActiveIndex(liveLayer, indexState, meshers, { store, opfs });
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }

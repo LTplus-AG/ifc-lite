@@ -158,10 +158,17 @@ export function entityLineText(ctx: PropertySetContext, entityId: number): strin
  * callers' name sets carry; the raw text misses names written with a STEP
  * escape, a quote or a backslash).
  */
-export function getPropertySetName(ctx: PropertySetContext, psetId: number): string | null {
-  const { line, name } = currentSetLineOrFallbackName(ctx, psetId);
+export const getPropertySetName = (ctx: PropertySetContext, psetId: number): string | null =>
+  currentSetName(ctx, psetId, /IFCPROPERTYSET\s*\([^,]*,[^,]*,'/gi);
+
+/** The same for a quantity set, session edits included ({@link getElementQuantityName} reads the source only). */
+export const getCurrentQuantitySetName = (ctx: PropertySetContext, qsetId: number): string | null =>
+  currentSetName(ctx, qsetId, /IFCELEMENTQUANTITY\s*\([^,]*,[^,]*,'/gi);
+
+function currentSetName(ctx: PropertySetContext, setId: number, prefix: RegExp): string | null {
+  const { line, name } = currentSetLineOrFallbackName(ctx, setId);
   if (name !== undefined) return name;
-  return line === null ? null : decodedThirdLiteral(line, /IFCPROPERTYSET\s*\([^,]*,[^,]*,'/gi);
+  return line === null ? null : decodedThirdLiteral(line, prefix);
 }
 
 /**

@@ -816,9 +816,18 @@ export rejects this option. Ordinary exports preserve their existing coordinate
 structure and bytes.
 
 An `IfcRelDefinesByProperties` that names several sets becomes one relation per
-set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. In IFC4 and IFC4X3, a
-relation the session created or edited (a copied, mirrored or split element or
-room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
+set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. IFC2X3 also lets only
+one relation name a set, so when an IFC4 or IFC4X3 model is saved as IFC2X3,
+relations to the same set (an element and its copy, for example) are written as
+one relation that lists every element carrying the set. In the order of the
+file, each relation keeps its record and `GlobalId` for the first of its sets
+that no earlier one took; the `Name` and `Description` of a relation that is
+left without a set are dropped with it, with a warning if the session edited
+them. An element's sets can change places when an earlier relation takes over
+one of them. If two sets with the same name swap, an edit by that name can reach
+a different one, and `stats.warnings` names the elements and the set. In IFC4
+and IFC4X3, a relation the session created or edited (a copied, mirrored or
+split element or room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 
 When downgrading IFC4 or IFC4X3 to IFC2X3, MEP occurrences that have a
 native IFC2X3 base use that base: for example, `IfcDuctSegment` becomes
@@ -1656,11 +1665,12 @@ const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except an
-`IfcRelDefinesByProperties` that names several sets: only `StepExporter` splits
-such a relation when an edit reaches one of its sets, writes the list as
+Rust writer derives instead of drawing at random, and except for
+`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
+splits it when an edit reaches one of its sets, and writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation, and gives each set its own relation in IFC2X3. `StepExporter` also keeps
+relation. When `StepExporter` writes IFC2X3, it also joins the relations to one
+set that this export rewrites, including those that name a single set. And it keeps
 every `IfcRelDefinesByProperties` in file order, where the Rust writer sorts them
 by number: in a file whose relations are not in ascending order, that writer can
 change which of two sets with one name comes first. The shared parity fixture

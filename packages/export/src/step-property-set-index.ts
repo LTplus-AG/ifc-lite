@@ -56,7 +56,7 @@ export function buildRelDefinesByPropertiesIndex(ctx: PropertySetContext, effect
 
 /** The relationship as the exporter will write it, including post-create edits
  * and source-backed reference retargets. */
-function writtenRelationLine(ctx: PropertySetContext, relId: number): string | null {
+export function writtenRelationLine(ctx: PropertySetContext, relId: number): string | null {
   try {
     return currentSetLine(ctx, relId);
   } catch {

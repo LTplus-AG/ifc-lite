@@ -190,6 +190,7 @@ on:
       - 'scripts/lib/wasm-export-parity.mjs'
       - 'scripts/lib/license-header.mjs'
       - 'packages/tiles3d/scripts/build-metadata-wasm.mjs'
+      - 'packages/tiles3d/scripts/copy-metadata-wasm.mjs'
       - 'packages/wasm/retained.*'
       - 'packages/wasm/pkg-retained/**'
       - 'packages/wasm/test/retained-browser.test.mjs'

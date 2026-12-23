@@ -344,6 +344,15 @@ test('a geometry change in the first stacked entry still runs under a viewer-onl
   assert.match(result.reason, /rust\/geometry\/src\/foo.rs/);
 });
 
+test('#14816 a batch with only the script that copies the tiles3d context WASM runs the lane', (context) => {
+  const { root, commit } = batchRepo(context);
+  const script = 'packages/tiles3d/scripts/copy-metadata-wasm.mjs';
+  commit(script);
+  const decision = decideBatch(root, eventPaths(realWorkflow(), 'pull_request'), decider, queue);
+  // The whole answer: a failed decision runs the lane too, with another reason.
+  assert.deepEqual(decision, { run: true, reason: `1 of 1 changed file(s) are batch triggers: ${script}` });
+});
+
 test('a linear queue push editing the decision itself runs even before glob matching', (context) => {
   const { commit, decide } = batchRepo(context);
   commit('scripts/lib/native-adapter-batch.mjs');

@@ -1,0 +1,46 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Drops the member rows of a set added in the session that a new set of the
+ * same name replaces. A row left behind counts as the earlier value of a member
+ * added later, and undo then writes the replaced set's value into the new one
+ * (#14667). The replacement's undo snapshot is taken before, with every row.
+ *
+ * While the file shows a set of that name, the rows are edits of the file's
+ * members, and all of them stay.
+ */
+
+import type { PropertyOverlayContext } from './property-overlay-ops.js';
+import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
+import { targetedMutation } from './same-name-set-claims.js';
+import { propertyKey, quantityKey } from './types.js';
+
+export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string): void {
+  const replaced = ctx.newPsets.get(entityId)?.get(psetName);
+  if (!replaced) return;
+  const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName);
+  if (inFile.length && !ctx.deletedPsets.has(`${entityId}:${psetName}`)) return;
+  for (const { name } of replaced.properties) {
+    const key = propertyKey(entityId, psetName, name);
+    const row = targetedMutation(ctx.propertyMutations, ctx.propertyTargets, key, psetName);
+    // A renamed member's row also hides the member it came from.
+    if (!row || row.renamedFrom || row.renameDestination || row.renameRemoval || row.deleteAll) continue;
+    // As `deletePropertySet` left it: a member of the file's deleted set stays deleted.
+    if (inFile.some(set => set.properties.some(property => property.name === name))) ctx.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, name]);
+    else ctx.deletePropertyMutation(entityId, key);
+  }
+}
+
+export function dropReplacedQuantities(ctx: QuantityOverlayContext, entityId: number, qsetName: string): void {
+  const replaced = ctx.newQsets.get(entityId)?.get(qsetName);
+  if (!replaced) return;
+  const inFile = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName);
+  if (inFile.length && !ctx.deletedQsets.has(`${entityId}:${qsetName}`)) return;
+  for (const { name } of replaced.quantities) {
+    const key = quantityKey(entityId, qsetName, name);
+    if (inFile.some(set => set.quantities.some(quantity => quantity.name === name))) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, name]);
+    else ctx.deleteQuantityMutation(entityId, key);
+  }
+}

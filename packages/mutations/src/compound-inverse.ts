@@ -150,6 +150,8 @@ function restoreCollection(target: Map<unknown, unknown> | Set<unknown>, inverse
 export interface CompoundInverse {
   maps: Array<{ field: MapField; entries: Entry[]; keyOrder?: Anchor[] }>;
   sets: Array<{ field: SetField; keyOrder?: Anchor[]; entries: Array<{ key: unknown; present: boolean }> }>;
+  /** Prior positions of records that the edit removed and added again elsewhere (#14449). */
+  places?: Array<{ field: MapField; positions: Array<[id: number, position: number]> }>;
   historyLength: number;
   history: Array<{ index: number; mutation: Mutation; beforeId?: string | null; update?: true }>;
 }
@@ -182,9 +184,33 @@ export function captureCompoundInverse(
   return inverse;
 }
 
+/** The records present before and after the edit that did not keep their position. `ids` holds at least these. */
+export function changedPlaces(old: NewEntityMap, next: NewEntityMap, ids: Iterable<number>): Array<[id: number, position: number]> {
+  const positions: Array<[number, number]> = [];
+  for (const id of ids) {
+    if (old.has(id) && next.has(id) && old.positionOf(id) !== next.positionOf(id)) positions.push([id, old.positionOf(id)]);
+  }
+  return positions;
+}
+
+/** A present record keeps its position when it is set, so take it out first. */
+function restorePlaces(target: NewEntityMap, positions: ReadonlyArray<[id: number, position: number]>): void {
+  for (const [id, position] of positions) {
+    const row = target.get(id);
+    if (!row || target.positionOf(id) === position) continue;
+    target.delete(id);
+    target.set(id, row, position);
+  }
+}
+
 export function restoreCompoundInverse(state: OverlaySnapshot, inverse: CompoundInverse, writtenCount: number): void {
   for (const { field, entries, keyOrder } of inverse.maps) {
     restoreCollection(state[field] as Map<unknown, unknown>, { kind: 'map', entries, keyOrder });
+  }
+  for (const { field, positions } of inverse.places ?? []) {
+    const target = state[field];
+    if (!(target instanceof NewEntityMap)) throw new Error('Overlay collection changed before undo');
+    restorePlaces(target, positions);
   }
   for (const { field, entries, keyOrder } of inverse.sets) {
     restoreCollection(state[field], { kind: 'set', entries, keyOrder });

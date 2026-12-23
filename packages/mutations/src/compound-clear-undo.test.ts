@@ -125,3 +125,71 @@ describe('undo of a compound that clears and creates (#14449)', () => {
     }
   });
 });
+
+/** The order in which the edited records name entity 900. A reopened view builds it from the stored edits. */
+const edited = (view: MutablePropertyView) => view.getAttributeOverrideReferenceCandidates(900);
+
+describe('undo of a compound that clears and puts records back itself (#14449)', () => {
+  /** Runs the edit and its undo in several ways; every way must give the same result. */
+  const ways: Array<[string, (view: MutablePropertyView, edit: (draft: MutablePropertyView) => void) => void]> = [
+    ['live', (view, edit) => {
+      recordCompoundMutation(view, edit);
+      undoRecordedMutationOperations(view, 1, never);
+    }],
+    ['after a state copy', (view, edit) => {
+      recordCompoundMutation(view, edit);
+      view.prepareAtomic(() => {}).commit();
+      undoRecordedMutationOperations(view, 1, never);
+    }],
+    ['inside a transaction', (view, edit) => view.runAtomic(draft => {
+      recordCompoundMutation(draft, edit);
+      undoRecordedMutationOperations(draft, 1, never);
+    })],
+    ['by a prepared transaction inside the compound', (view, edit) => {
+      recordCompoundMutation(view, outer => { outer.prepareAtomic(edit).commit(); });
+      undoRecordedMutationOperations(view, 1, never);
+    }],
+    ['three times', (view, edit) => {
+      for (let round = 0; round < 3; round++) {
+        recordCompoundMutation(view, edit);
+        undoRecordedMutationOperations(view, 1, never);
+      }
+    }],
+  ];
+
+  describe.each(ways)('%s', (_name, run) => {
+    it.each([
+      ['ids in order', [1, 2, 3, 4], [1, 2]],
+      ['ids out of order', MIXED, [7, 5]],
+      ['all records, reversed', MIXED, [...MIXED].reverse()],
+    ])('returns added records to their places: %s', (_case, order, back) => {
+      const view = new MutablePropertyView(null, 'm');
+      for (const id of order) view.restoreNewEntity({ expressId: id, type: WALL, attributes: [`guid${id}`] });
+      run(view, draft => {
+        const rows = back.map(id => structuredClone(draft.getNewEntity(id)!));
+        draft.clear();
+        for (const row of rows) draft.restoreNewEntity(row);
+        draft.createEntity(WALL, ['new']);
+      });
+      for (const result of [view, reopen(view)]) {
+        expect(ids(result)).toEqual(order);
+        expect([...result.getNewEntitiesOfType(WALL)].map(row => row.expressId)).toEqual(order);
+        expect(result.getNewEntities().map(row => row.attributes[0])).toEqual(order.map(id => `guid${id}`));
+      }
+    });
+
+    it.each([
+      ['the same values', '#900'],
+      ['other values', '#901'],
+    ])('returns edited records to their places: %s', (_case, value) => {
+      const view = new MutablePropertyView(null, 'm');
+      for (const id of [502, 503, 504]) view.setAttribute(id, 'Name', '#900');
+      run(view, draft => {
+        draft.clear();
+        for (const id of [504, 502]) draft.setAttribute(id, 'Name', value);
+      });
+      expect(edited(view)).toEqual([502, 503, 504]);
+      expect(edited(reopen(view))).toEqual([502, 503, 504]);
+    });
+  });
+});

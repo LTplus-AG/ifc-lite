@@ -9,13 +9,13 @@ import { KeyOrder, OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { captureCompoundInverse, priorKeyOrder, type CompoundInverse } from './compound-inverse.js';
+import { captureCompoundInverse, changedPlaces, priorKeyOrder, type CompoundInverse } from './compound-inverse.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import type { NewEntity } from './types.js';
 import { EntityOrder } from './entity-order.js';
 import { cloneOverlay } from './clone-overlay.js';
 
-type Change = { before: unknown; after: unknown; removed: boolean; reordered?: boolean; apply(): void };
+type Change = { before: unknown; after: unknown; removed: boolean; reordered?: boolean; readded?: number[]; apply(): void };
 const materializers = new WeakMap<object, () => object>();
 
 function materializeCollection(value: unknown): unknown {
@@ -188,7 +188,8 @@ function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): C
       if (base.has(key)) before.set(key, structuredClone(old!));
       if (has(key)) after.set(key, structuredClone(next!));
     }
-    return { before, after, removed: removed.size > 0, reordered: Boolean(keyOrder || order?.displaced), apply() {
+    return { before, after, removed: removed.size > 0, reordered: Boolean(keyOrder || order?.displaced),
+      ...(baseEntities && { readded: [...removed].filter(key => inserted.has(key)) as number[] }), apply() {
       for (const key of removed) base.delete(key);
       for (const [key, next] of after) {
         if (baseEntities) baseEntities.set(key as number, structuredClone(next) as NewEntity, positionOf(key as number));
@@ -274,6 +275,12 @@ export function sparseOverlay(original: OverlaySnapshot) {
       if (prior) orderChanged = true;
     }
     const inverse: CompoundInverse | undefined = record ? captureCompoundInverse(beforeSmall, afterSmall, orders) : undefined;
+    if (inverse) for (const change of changes) {
+      const base = original[change.key], next = after[change.key];
+      if (!(base instanceof NewEntityMap) || !(next instanceof NewEntityMap)) continue;
+      const positions = changedPlaces(base, next, next === state[change.key] ? change.readded ?? [] : base.keys());
+      if (positions.length) (inverse.places ??= []).push({ field: change.key as 'newEntities' | 'overriddenEntities', positions });
+    }
     if (inverse) for (const { field, entries } of inverse.maps) {
       const base = original[field];
       if (base instanceof NewEntityMap) for (const entry of entries) {

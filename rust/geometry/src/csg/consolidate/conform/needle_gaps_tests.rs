@@ -215,12 +215,13 @@ fn issue_1007_a_needle_on_an_edge_two_faces_share_stays_out() {
 }
 
 /// With a face on each of its edges the same needle is no flap: its neighbours lie
-/// along both long sides, and without it the mesh has a gap 6 um wide.
+/// along both long sides, and without it the mesh has a gap 6 um wide. It closes
+/// the mesh, or the last cleanup of an element would take it out again.
 #[test]
 fn issue_1007_the_same_needle_closes_a_gap_its_neighbours_leave() {
     for by in [AS_MODELLED, NEAR_THE_ORIGIN] {
-        let added = added_by_the_1007_needle(by, |[p, q, far, inner, outer]| {
-            [[far, p, inner], [q, far, outer], [p, q, inner]]
+        let added = added_by_the_1007_needle(by, |[p, q, far, inner, _]| {
+            [[far, p, inner], [q, far, inner], [p, q, inner]]
         });
         assert_eq!(added, 1, "moved by {by:?}");
     }
@@ -293,22 +294,29 @@ fn a_filled_gap_clears_the_plane_tags() {
 
 // ---- whole consolidations ----
 
-/// Exact in f32 in both units, so no rounding moves an end off its grid cell.
+/// These, and every rise that is a power of two, are exact in f32 in both units, so
+/// two faces that meet store the same corners.
 const LENGTH: f64 = 4.5;
+const WIDTH: f64 = 0.125;
 /// Cells per metre of the one-micrometre grid the closure is checked on.
 const MICROMETRES: f64 = 1.0e6;
 
-/// A 4.5 m flat bar, 100 x 50 mm, whose upper side goes up by `rise` metres
+/// A 4.5 m flat bar, 125 x 62.5 mm, whose upper side goes up by `rise` metres
 /// `steps` times on its way across. Every riser, and every tread between two of
 /// them, is a face `rise` wide and as long as the bar: two needles each. `unit` is
 /// how many mesh units make a metre.
 fn stepped_bar(rise: f64, steps: usize, unit: f64) -> Mesh {
-    let mut section = vec![[0.0, 0.0], [0.1, 0.0], [0.1, 0.05]];
+    stepped_bar_of(WIDTH, rise, steps, unit)
+}
+
+fn stepped_bar_of(width: f64, rise: f64, steps: usize, unit: f64) -> Mesh {
+    let half = 0.5 * width;
+    let mut section = vec![[0.0, 0.0], [width, 0.0], [width, half]];
     for step in 0..steps {
-        let (x, y) = (0.05 - step as f64 * rise, 0.05 + step as f64 * rise);
+        let (x, y) = (half - step as f64 * rise, half + step as f64 * rise);
         section.extend([[x, y], [x, y + rise]]);
     }
-    section.push([0.0, 0.05 + steps as f64 * rise]);
+    section.push([0.0, half + steps as f64 * rise]);
     let at = |i: usize, z: f64| [section[i][0] * unit, section[i][1] * unit, z * unit];
     let outline: Vec<Point2<f64>> = section.iter().map(|p| Point2::new(p[0], p[1])).collect();
     let (points, caps) = crate::cdt::triangulate_constrained(&outline, &[]).expect("a simple outline");
@@ -333,14 +341,14 @@ fn consolidated(bar: Mesh, unit: f64) -> Mesh {
     ClippingProcessor::with_unit_scale(1.0 / unit).consolidate(bar)
 }
 
-/// The steel beam's 0.449 mm and down to the kernel's 15.3 um grid, in a metre file
-/// and in a millimetre file. A 0.6 mm riser is above the needle limit in both and
-/// shows what the others are held to. Below the grid only the millimetre file keeps
+/// From about the steel beam's 0.45 mm down to near the kernel's 15.3 um grid, in a
+/// metre file and in a millimetre file. A 0.98 mm riser is above the needle limit in
+/// both and shows what the others are held to. Below the grid only the millimetre file keeps
 /// the face: in metres the conformed result, closed at 0.1 mm, is taken before any
 /// needle is looked at, as on main.
 #[test]
 fn a_narrow_face_whose_neighbours_need_it_survives_in_metres_and_millimetres() {
-    let rises = [600.0e-6, 449.0e-6, 100.0e-6, 16.0e-6, 15.0e-6, 9.0e-6];
+    let rises = [10, 11, 13, 15, 17].map(|power| 0.5f64.powi(power));
     for (unit, rises) in [(1.0, &rises[..4]), (1000.0, &rises[..])] {
         for &rise in rises {
             let output = consolidated(stepped_bar(rise, 1, unit), unit);
@@ -358,21 +366,35 @@ fn a_narrow_face_whose_neighbours_need_it_survives_in_metres_and_millimetres() {
 #[test]
 fn narrow_faces_in_a_row_survive_together() {
     for unit in [1.0, 1000.0] {
-        let output = consolidated(stepped_bar(449.0e-6, 2, unit), unit);
+        let output = consolidated(stepped_bar(0.5f64.powi(11), 2, unit), unit);
         assert!(strictly_paired_at(&output, MICROMETRES / unit), "1 m = {unit} units");
     }
 }
 
 /// Known limit: the source cleanup in metres drops triangles lower than
-/// `SNAP_GRID`, 15.3 um, whoever needs them. A riser just above it stays.
+/// `SNAP_GRID`, 15.3 um, whoever needs them. A riser of 30.5 um stays.
 #[test]
 fn the_source_cleanup_still_opens_a_face_narrower_than_its_grid() {
     for unit in [1.0, 1000.0] {
-        for (rise, stays) in [(16.0e-6, true), (15.0e-6, false)] {
+        for (rise, stays) in [(0.5f64.powi(15), true), (0.5f64.powi(17), false)] {
             let mut output = consolidated(stepped_bar(rise, 1, unit), unit);
             crate::router::processing::scale_positions(&mut output, 1.0 / unit);
             output.clean_degenerate_watertight();
             assert_eq!(strictly_paired_at(&output, MICROMETRES), stays, "{rise} m, 1 m = {unit} units");
+        }
+    }
+}
+
+/// Known limit: every face computes its corners on its own, so two that meet can
+/// store them a rounding step apart, wide faces too. A needle between two such faces
+/// shares no edge with them and stays out. The mesh is then as without needles.
+#[test]
+fn corners_a_rounding_step_apart_keep_a_narrow_face_open() {
+    for unit in [1.0, 1000.0] {
+        for (rise, closed) in [(600.0e-6, true), (449.0e-6, false)] {
+            let output = consolidated(stepped_bar_of(0.1, rise, 1, unit), unit);
+            assert!(open_both_ways(&output)[0] > 0, "{rise} m, 1 m = {unit} units: the corners agree");
+            assert_eq!(strictly_paired_at(&output, MICROMETRES / unit), closed, "{rise} m, 1 m = {unit} units");
         }
     }
 }
@@ -382,6 +404,7 @@ fn the_source_cleanup_still_opens_a_face_narrower_than_its_grid() {
 /// kernel mesh is the cleaner one and is kept, so no needle is dropped there.)
 #[test]
 fn a_narrow_face_survives_a_square_cut_and_an_opening() {
+    const RISE: f64 = 1.0 / 2048.0;
     for unit in [1.0, 1000.0] {
         let clipper = ClippingProcessor::with_unit_scale(1.0 / unit);
         let scaled = |mut tris: Vec<[[f64; 3]; 3]>| {
@@ -395,26 +418,26 @@ fn a_narrow_face_survives_a_square_cut_and_an_opening() {
             let raw = out.clone();
             crate::router::processing::scale_positions(&mut out, 1.0 / unit);
             assert!(is_watertight(&out), "1 m = {unit} units");
-            assert!(riser_area(&out) > 0.95 * 460.0e-6 * 4.4, "{} m2", riser_area(&out));
+            assert!(riser_area(&out) > 0.95 * RISE * 4.375, "{} m2", riser_area(&out));
             (raw, signed_volume(&out))
         };
-        let end = scaled(box_mesh([-1.0, -1.0, 4.4], [1.0, 1.0, 6.0]));
-        let opening = scaled(box_mesh([0.06, -0.1, 1.0], [0.09, 0.2, 2.0]));
+        let end = scaled(box_mesh([-1.0, -1.0, 4.375], [1.0, 1.0, 6.0]));
+        let opening = scaled(box_mesh([0.078125, -0.125, 1.0], [0.109375, 0.25, 2.0]));
 
-        let (shortened, before) = cut(&stepped_bar(460.0e-6, 1, unit), &end);
+        let (shortened, before) = cut(&stepped_bar(RISE, 1, unit), &end);
         let (_, after) = cut(&shortened, &opening);
 
-        assert!((before - after - 0.03 * 0.05).abs() < 5.0e-6, "the opening is {} m3", before - after);
+        assert!((before - after - 0.03125 * 0.0625).abs() < 5.0e-6, "the opening is {} m3", before - after);
     }
 }
 
-/// Area of the faces on the plane x = 50 mm of a mesh in metres.
+/// Area of the faces on the plane x = 62.5 mm of a mesh in metres.
 fn riser_area(mesh: &Mesh) -> f64 {
     let corner = |i: u32| Point3::from([0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k])));
     mesh.indices
         .chunks_exact(3)
         .map(|t| [corner(t[0]), corner(t[1]), corner(t[2])])
-        .filter(|t| t.iter().all(|p| (p.x - 0.05).abs() < 1.0e-4))
+        .filter(|t| t.iter().all(|p| (p.x - 0.5 * WIDTH).abs() < 1.0e-4))
         .map(|t| 0.5 * (t[1] - t[0]).cross(&(t[2] - t[0])).norm())
         .sum()
 }

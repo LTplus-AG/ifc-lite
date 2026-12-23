@@ -5,7 +5,7 @@
 /** #14672: a copy whose set is written again keeps the unit of every member.
  * Compared on the SAVED file: the same value in the same unit. */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -173,4 +173,56 @@ it('a copy whose quantity states a unit of another kind says that it leaves the 
   expect(length(WALL)).toEqual({ name: 'Length', type: QuantityType.Length, value: 30, explicitUnitUnresolved: true });
   expect(length(copy)).toEqual({ name: 'Length', type: QuantityType.Length, value: 30 });
   expect(stats.warnings).toEqual([expect.stringMatching(new RegExp(`could not be written for Qto_Own\\.Length of IfcWall "[^"]*" \\(#${copy}\\)\\. The value was saved without a unit`))]);
+});
+
+/** A foot that is not 0.3048 m, so its name alone would lead to another size. */
+const FOOT = `#80=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#57);
+#81=IFCCONVERSIONBASEDUNIT(#33,.LENGTHUNIT.,'FOOT',#80);
+`;
+
+it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s takes a unit from the set that has the value, not from a detached namesake', async how => {
+  // Both kinds have a second set of the same name: `Length` in millimetres in the first, in that foot in the second.
+  const model = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#86=IFCPROPERTYSET('0PropertySetGlobalId86',$,'Pset_Own',$,(#87,#88));
+#87=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(12.),#81);
+#88=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('second'),$);
+#89=IFCRELDEFINESBYPROPERTIES('0RelPsetGlobalId000089',$,$,$,(#1),#86);
+#76=IFCELEMENTQUANTITY('0QuantitySetGlobalId76',$,'Qto_Own',$,$,(#77,#78));
+#77=IFCQUANTITYLENGTH('Length',$,#81,12.,$);
+#78=IFCQUANTITYCOUNT('Holes',$,$,1.,$);
+#79=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000079',$,$,$,(#1),#76);
+#40=IFCPROPERTYSET(`));
+  const { view } = model;
+  view.deletePropertySet(WALL, 'Pset_Own', { globalId: '0PropertySetGlobalId40' });
+  view.deleteQuantitySet(WALL, 'Qto_Own', { globalId: '0QuantitySetGlobalId50' });
+  view.setProperty(WALL, 'Pset_Own', 'Note', 'changed', PropertyValueType.Label);
+  view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  const copy = HOW[how](model);
+  const { content, stats } = new StepExporter(model.store, view).export({ schema: 'IFC4', applyMutations: true });
+  const saved = await parse(content);
+  for (const id of [WALL, copy]) {
+    const properties = extractPropertiesOnDemand(saved, id).filter(set => set.name === 'Pset_Own').flatMap(set => set.properties);
+    const quantities = extractQuantitiesOnDemand(saved, id).filter(set => set.name === 'Qto_Own').flatMap(set => set.quantities);
+    expect(properties.filter(p => p.name === 'Length'), `property of #${id}`).toMatchObject([{ value: 12, unitSiScale: 0.3048006 }]);
+    expect(quantities.filter(q => q.name === 'Length'), `quantity of #${id}`).toMatchObject([{ value: 12, explicitUnitSiScale: 0.3048006 }]);
+  }
+  expect(stats.warnings).toEqual([]);
+});
+
+it('copying a large set reads each record of the file a few times at most, for all targets together', async () => {
+  const COUNT = 200, TARGETS = 3;
+  const names = Array.from({ length: COUNT }, (_, i) => `Length ${i}`);
+  const { store, view, editor } = await open(FILE.replace('#40=IFCPROPERTYSET(', `${FOOT}#40=IFCPROPERTYSET(`)
+    .replace('(#91,#92,#93,#95,#96,#98)', `(#96,${names.map((_, i) => `#${1000 + i}`).join()})`)
+    .replace('ENDSEC;\nEND-ISO', `${names.map((name, i) => `#${1000 + i}=IFCQUANTITYLENGTH('${name}',$,#81,${i}.,$);\n`).join('')}ENDSEC;\nEND-ISO`));
+  view.setQuantity(WALL, 'Qto_Own', 'Holes', 3, QuantityType.Count);
+  const pieces = Array.from({ length: TARGETS }, (_, i) =>
+    editor.addEntity('IfcWall', [`1NNNNNNNNNNNNNNNNNNNN${i}`, null, 'Piece', null, null, '#63', null, null, '.STANDARD.']).expressId);
+  const reads = vi.spyOn(store.source, 'decodeUtf8');
+  cloneElementMetadata(store, view, editor, WALL, pieces);
+  expect(reads.mock.calls.length).toBeLessThan(10 * COUNT);
+  for (const piece of pieces) {
+    const quantities = view.getQuantitiesForEntity(piece).find(set => set.name === 'Qto_Own')!.quantities;
+    expect(quantities).toHaveLength(COUNT + 1);
+    expect(quantities.filter(q => q.unit === '#81')).toHaveLength(COUNT);
+  }
 });

@@ -50,7 +50,7 @@ import {
   resolveProductIds,
   resolveProductId,
 } from './schedule-serializer-builders.js';
-import { buildLagTime } from './schedule-sequence-lag.js';
+import { buildLagTime, buildTimeLagNumber } from './schedule-sequence-lag.js';
 import { buildWorkCalendar } from './schedule-serializer-calendar-builders.js';
 
 export interface SerializeScheduleOptions {
@@ -70,6 +70,11 @@ export interface SerializeScheduleOptions {
    * without that product link.
    */
   resolveProductExpressId?: (productGlobalId: string) => number | undefined;
+  /**
+   * Set this for an IFC2X3 file, which has no `IfcLagTime`: each lag is then
+   * written as a number in this time unit. `projectTimeUnitSeconds` gives it.
+   */
+  ifc2x3TimeUnitSeconds?: number;
 }
 
 export interface SerializeScheduleResult {
@@ -84,8 +89,8 @@ export interface SerializeScheduleResult {
     taskTimes: number;
     sequences: number;
     lagTimes: number;
-    /** Dependencies written without the lag of the source file, because it could not be read. */
-    lagsNotWritten: number;
+    /** Dependencies whose lag was lost, or lost a part: the source file or the IFC version has no readable form for it. */
+    lagsNotKept: number;
     assignsToControl: number;
     assignsToProcess: number;
     /** IfcRelAssignsToProduct edges (task outputs), one per output product. */
@@ -125,7 +130,7 @@ export function serializeScheduleToStep(
     taskTimes: 0,
     sequences: 0,
     lagTimes: 0,
-    lagsNotWritten: 0,
+    lagsNotKept: 0,
     assignsToControl: 0,
     assignsToProcess: 0,
     assignsToProduct: 0,
@@ -326,21 +331,21 @@ export function serializeScheduleToStep(
     const relatedId = taskExpressIdByGlobalId.get(seq.relatedTaskGlobalId);
     if (relatingId === undefined || relatedId === undefined) continue;
 
-    const lagTime = buildLagTime(nextId, seq);
-    let lagRef = '$';
-    if (lagTime) {
-      lines.push(lagTime);
-      lagRef = `#${nextId++}`;
+    const lag = options.ifc2x3TimeUnitSeconds !== undefined
+      ? buildTimeLagNumber(seq, options.ifc2x3TimeUnitSeconds)
+      : buildLagTime(seq, nextId);
+    if (lag.record) {
+      lines.push(lag.record);
+      nextId += 1;
       stats.lagTimes += 1;
-    } else if (seq.timeLagUnsupported) {
-      stats.lagsNotWritten += 1;
     }
+    if (!lag.kept) stats.lagsNotKept += 1;
     const relId = nextId++;
     const seqGid = ensureGlobalId(seq.globalId, `rel-seq|${seq.relatingTaskGlobalId}|${seq.relatedTaskGlobalId}`);
     const seqType = optEnum(seq.sequenceType ?? 'FINISH_START');
     const userDef = optStr(seq.userDefinedSequenceType);
     lines.push(
-      `#${relId}=IFCRELSEQUENCE('${seqGid}',${owner},$,$,#${relatingId},#${relatedId},${lagRef},${seqType},${userDef});`,
+      `#${relId}=IFCRELSEQUENCE('${seqGid}',${owner},$,$,#${relatingId},#${relatedId},${lag.value},${seqType},${userDef});`,
     );
     stats.sequences += 1;
   }

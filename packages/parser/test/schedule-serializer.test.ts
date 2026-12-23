@@ -259,10 +259,25 @@ describe('serializeScheduleToStep', () => {
     expect(result.stats.lagTimes).toBe(1);
   });
 
-  it('counts a lag it cannot write', () => {
+  it('counts a lag it cannot write, and gives an IFC2X3 file its number', () => {
     const data = makeExtraction();
     data.sequences = [{ ...data.sequences[0]!, timeLagDuration: undefined, timeLagSeconds: undefined, timeLagUnsupported: true }];
-    expect(serializeScheduleToStep(data, { nextId: 1 }).stats).toMatchObject({ sequences: 1, lagTimes: 0, lagsNotWritten: 1 });
+    expect(serializeScheduleToStep(data, { nextId: 1 }).stats).toMatchObject({ sequences: 1, lagTimes: 0, lagsNotKept: 1 });
+    const DAY = 86_400;
+    for (const [lag, unit, value, lagsNotKept] of [
+      [{}, 1, '0.', 0], [{ timeLagUnsupported: true }, 1, '0.', 1],
+      [{ timeLagSeconds: 3600 }, 1, '3600.', 0], [{ timeLagSeconds: -2 * DAY }, DAY, '-2.', 0], [{ timeLagDuration: 'P2D' }, 3600, '48.', 0],
+      [{ timeLagDuration: 'PT5M', timeLagSeconds: 300 }, 1, '300.', 0], [{ timeLagDuration: 'P1M' }, DAY, '30.436875', 1],
+      [{ timeLagRatio: 0.5 }, 1, '0.', 1], [{ timeLagRatio: 0 }, 1, '0.', 0],
+      [{ timeLagDuration: 'P2D', timeLagDurationType: 'ELAPSEDTIME' }, DAY, '2.', 1], [{ timeLagDuration: 'P2D', timeLagDurationType: 'WORKTIME' }, DAY, '2.', 0],
+      [{ timeLagDuration: 'two days' }, 1, '0.', 1],
+    ] as const) {
+      data.sequences = [{ ...makeExtraction().sequences[0]!, timeLagDuration: undefined, timeLagSeconds: undefined, ...lag }];
+      const { lines, stats } = serializeScheduleToStep(data, { nextId: 1, ifc2x3TimeUnitSeconds: unit });
+      expect(lines.join('\n'), JSON.stringify(lag)).not.toContain('IFCLAGTIME');
+      expect(lines.find(line => line.includes('IFCRELSEQUENCE')), JSON.stringify(lag)).toContain(`,${value},.FINISH_START.,$);`);
+      expect(stats, JSON.stringify(lag)).toMatchObject({ lagTimes: 0, lagsNotKept });
+    }
   });
 
   it('emits IFCLAGTIME for an explicit timeLagSeconds: 0 (item 5, #1963 second round)', () => {

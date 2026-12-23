@@ -43,7 +43,7 @@ import {
   sequenceTypeFromString,
   extractTaskTime,
 } from './schedule-types.js';
-import { extractSequenceLag } from './schedule-sequence-lag.js';
+import { extractSequenceLag, projectTimeUnitSeconds } from './schedule-sequence-lag.js';
 import type {
   SequenceTypeEnum,
   TaskDurationType,
@@ -361,6 +361,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
 
   // Pass 6: IfcRelSequence — dependency edges between tasks.
   const sequences: ScheduleSequenceInfo[] = [];
+  const timeUnitSeconds = schemaIs2x3 && relSeqIds.length > 0 ? projectTimeUnitSeconds(store) : undefined;
   for (const relId of relSeqIds) {
     const entity = reader.get(relId);
     if (!entity) continue;
@@ -377,7 +378,7 @@ export function extractScheduleOnDemand(store: IfcDataStore, options?: { overlay
       relatedTaskGlobalId: related.globalId,
       sequenceType: sequenceTypeFromString(asEnum(a[REL_SEQUENCE_ATTR.SequenceType])),
       userDefinedSequenceType: asString(a[REL_SEQUENCE_ATTR.UserDefinedSequenceType]),
-      ...extractSequenceLag(reader, a[REL_SEQUENCE_ATTR.TimeLag]),
+      ...extractSequenceLag(reader, a[REL_SEQUENCE_ATTR.TimeLag], timeUnitSeconds),
     });
   }
 

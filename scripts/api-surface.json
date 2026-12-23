@@ -10274,6 +10274,7 @@
     "parseSourceHeader: function",
     "parseStepValue: function",
     "positionalMetadataValue: function",
+    "projectTimeUnitSeconds: function",
     "propertyDefinitionRefsOfValue: function",
     "propertyDefinitionsInModel: function",
     "quantitySiScale: function",

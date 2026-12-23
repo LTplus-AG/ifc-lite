@@ -17,6 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spliceScheduleIntoExport } from './export-schedule-splice.js';
 import { IfcParser, extractScheduleOnDemand, type ScheduleExtraction, type IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 
 const SAMPLE_STEP = `ISO-10303-21;
@@ -155,34 +156,78 @@ test('unattributed edited empty schedule strips only in single-model sessions', 
   }
 });
 
-test('an edited schedule keeps the lags of the source file, and says when it cannot', async () => {
-  const task = (id: number, name: string) => `#${id}=IFCTASK('0Task000000000000000${id}',#10,'${name}',$,$,$,$,$,$,.F.,$,$,$);`;
-  const link = (id: number, from: number, to: number, lag: string) => `#${id}=IFCRELSEQUENCE('0Link000000000000000${id}',#10,$,$,#${from},#${to},${lag},.FINISH_START.,$);`;
-  const source = (lastLag: string) => SAMPLE_STEP.replace('#11=IFCWALL', [
+/** Four tasks in a row; `lags` are the values of `TimeLag` between them. */
+function lagStep(schema: 'IFC2X3' | 'IFC4' | 'IFC4X3', lags: [string, string, string]): string {
+  const taskTail = schema === 'IFC2X3' ? "$,$,'T',$,$,.F.,$" : '$,$,$,$,$,$,.F.,$,$,$';
+  const task = (id: number, name: string) => `#${id}=IFCTASK('0Task000000000000000${id}',#10,'${name}',${taskTail});`;
+  const link = (id: number, from: number, lag: string) => `#${id}=IFCRELSEQUENCE('0Link000000000000000${id}',#10,$,$,#${from},#${from + 1},${lag},.FINISH_START.,$);`;
+  return SAMPLE_STEP.replace("(('IFC4'))", `(('${schema}'))`).replace('(#2),#3', '(#2),$').replace('#11=IFCWALL', [
     task(20, 'Excavate'), task(21, 'Pour'), task(22, 'Cure'), task(23, 'Strip'),
-    '#30=IFCLAGTIME($,$,$,IFCRATIOMEASURE(0.5),.WORKTIME.);',
-    "#31=IFCLAGTIME($,$,$,IFCDURATION('P2D'),.ELAPSEDTIME.);",
-    link(40, 20, 21, '#30'), link(41, 21, 22, '#31'), link(42, 22, 23, lastLag), '#11=IFCWALL',
+    ...(schema === 'IFC2X3' ? [] : ['#30=IFCLAGTIME($,$,$,IFCRATIOMEASURE(0.5),.WORKTIME.);', "#31=IFCLAGTIME($,$,$,IFCDURATION('P2D'),.ELAPSEDTIME.);"]),
+    ...lags.map((lag, n) => link(40 + n, 20 + n, lag)), '#11=IFCWALL',
   ].join('\n'));
-  const parse = (step: string) => new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
-  const exportEdited = async (step: string): Promise<string> => {
-    const store = await parse(step);
-    const schedule = extractScheduleOnDemand(store);
-    schedule.tasks[0]!.name = 'Excavate, phase 1';
-    return spliceScheduleIntoExport({ content: step }, 'm', store, { scheduleData: schedule, scheduleIsEdited: true, scheduleSourceModelId: 'm' }).content as string;
-  };
-  for (const item of getToasts()) dismiss(item.id);
+}
 
-  const content = await exportEdited(source('$'));
-  assert.match(content, /'Excavate, phase 1'/);
-  const again = extractScheduleOnDemand(await parse(content)).sequences;
-  assert.deepEqual(again.map(({ timeLagRatio, timeLagDuration, timeLagDurationType }) => [timeLagRatio, timeLagDuration, timeLagDurationType]), [
-    [0.5, undefined, 'WORKTIME'], [undefined, 'P2D', 'ELAPSEDTIME'], [undefined, undefined, undefined],
-  ]);
-  assert.deepEqual(getToasts(), []);
+const parseStep = (step: string) => new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
+const clearToasts = (): void => { for (const item of getToasts()) dismiss(item.id); };
+/** The lags as the file gives them, whatever the record numbers are. */
+const writtenLags = (step: string): string[] => [...step.matchAll(/=IFCRELSEQUENCE\((?:[^,]*,){6}([^,]*),/g)]
+  .map(([, lag]) => (lag!.startsWith('#') ? new RegExp(`${lag}=IFCLAGTIME\\(\\$,\\$,\\$,(.*)\\);`).exec(step)![1]! : lag!));
 
-  // The number is how IFC2X3 gives a lag.
-  await exportEdited(source('3600.'));
-  assert.deepEqual(getToasts().map((item) => item.message), ['1 dependency was exported without its lag, because the lag in the source file could not be read']);
-  for (const item of getToasts()) dismiss(item.id);
+for (const [schema, lags, expected, notice] of [
+  ['IFC4', ['#30', '#31', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', "IFCDURATION('P2D'),.ELAPSEDTIME.", '$'], undefined],
+  ['IFC4X3', ['#30', '#31', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', "IFCDURATION('P2D'),.ELAPSEDTIME.", '$'], undefined],
+  ['IFC2X3', ['3600.', '-7200.5', '0.'], ['3600.', '-7200.5', '0.'], undefined],
+  // A number is no lag in IFC4.
+  ['IFC4', ['#30', '3600.', '$'], ['IFCRATIOMEASURE(0.5),.WORKTIME.', '$', '$'], /^The lag of 1 dependency /],
+] as const) {
+  test(`an edit keeps the lags of an ${schema} file${notice ? ', or says that it cannot' : ''}, also after undo and redo`, async () => {
+    const step = lagStep(schema, [...lags]);
+    const store = await parseStep(step);
+    const original = useViewerStore.getState();
+    clearToasts();
+    try {
+      useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store });
+      useViewerStore.getState().setScheduleData(extractScheduleOnDemand(store));
+      const exported = (): string => {
+        const { scheduleData, scheduleIsEdited } = useViewerStore.getState();
+        return spliceScheduleIntoExport({ content: step }, 'm', store, { scheduleData, scheduleIsEdited, scheduleSourceModelId: 'm' }).content as string;
+      };
+      const rename = (name: string): void => useViewerStore.getState().updateTask('0Task00000000000000020', { name });
+      const check = async (name: string): Promise<void> => {
+        const content = exported();
+        assert.deepEqual(writtenLags(content), [...expected]);
+        const reopened = extractScheduleOnDemand(await parseStep(content));
+        assert.equal(reopened.tasks[0]!.name, name);
+        assert.deepEqual(reopened.sequences.map((s) => [s.timeLagSeconds, s.timeLagRatio, s.timeLagDurationType]),
+          extractScheduleOnDemand(store).sequences.map((s) => [s.timeLagSeconds, s.timeLagRatio, s.timeLagDurationType]));
+      };
+      rename('Excavate, phase 1');
+      rename('Excavate, phase 2');
+      await check('Excavate, phase 2');
+      useViewerStore.getState().undoScheduleEdit();
+      await check('Excavate, phase 1');
+      useViewerStore.getState().undoScheduleEdit();
+      assert.equal(exported(), step, 'a schedule without edits is left alone');
+      useViewerStore.getState().redoScheduleEdit();
+      await check('Excavate, phase 1');
+      if (notice) assert.match(getToasts()[0]!.message, notice);
+      else assert.deepEqual(getToasts(), []);
+    } finally {
+      useViewerStore.setState(original, true);
+      clearToasts();
+    }
+  });
+}
+
+test('an IFC4 schedule written as IFC2X3 reports each lag that has no form there', async () => {
+  const store = await parseStep(lagStep('IFC4', ['#30', '#31', '$']));
+  const target = lagStep('IFC2X3', ['0.', '0.', '0.']);
+  clearToasts();
+  const { content } = spliceScheduleIntoExport({ content: target }, 'm', store, {
+    scheduleData: extractScheduleOnDemand(store), scheduleIsEdited: true, scheduleSourceModelId: 'm',
+  });
+  assert.deepEqual(writtenLags(content as string), ['0.', '172800.', '0.']);
+  assert.deepEqual(getToasts().map((item) => item.message), ['The lag of 2 dependencies could not be exported as it is in the schedule, because the file has no form for it or the lag could not be read']);
+  clearToasts();
 });

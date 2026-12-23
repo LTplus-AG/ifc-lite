@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
+import { projectTimeUnitSeconds, serializeScheduleToStep, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
 import { MAX_EXPRESS_ID } from './export-schedule-step-resync.js';
@@ -65,7 +65,7 @@ export function injectScheduleIntoStep(
   // ── Rewrite path: strip + re-emit the full schedule ─────────────
   if (edited) {
     const stripped = stripScheduleEntities(stepContent);
-    return serializeAndSpliceSchedule(stripped, scheduleData, resolveProduct);
+    return serializeAndSpliceSchedule(stripped, scheduleData, resolveProduct, ifcDataStore);
   }
 
   // ── Append-only path: only generated tasks (legacy behaviour) ───
@@ -90,19 +90,27 @@ export function injectScheduleIntoStep(
     workCalendars: generatedWorkCalendars,
   };
 
-  return serializeAndSpliceSchedule(stepContent, partitioned, resolveProduct);
+  return serializeAndSpliceSchedule(stepContent, partitioned, resolveProduct, ifcDataStore);
+}
+
+/** The schema of the file that is written, which can differ from that of the open model. */
+function isIfc2x3(stepContent: string): boolean {
+  const header = stepContent.slice(0, stepContent.indexOf('ENDSEC;'));
+  return /FILE_SCHEMA\s*\(\s*\(\s*'IFC2X3/i.test(header);
 }
 
 function serializeAndSpliceSchedule(
   stepContent: string,
   scheduleData: ScheduleExtraction,
   resolveProduct: (gid: string) => number | undefined,
+  ifcDataStore: IfcDataStore,
 ): string {
   const { maxId, ownerHistoryId } = scheduleSourceIds(stepContent);
   const result = serializeScheduleToStep(scheduleData, {
     nextId: maxId + 1,
     ownerHistoryId,
     resolveProductExpressId: resolveProduct,
+    ...(isIfc2x3(stepContent) ? { ifc2x3TimeUnitSeconds: projectTimeUnitSeconds(ifcDataStore) } : {}),
   });
   if (result.lines.length === 0) return stepContent;
   if (result.nextId - 1 > MAX_EXPRESS_ID) {
@@ -110,8 +118,8 @@ function serializeAndSpliceSchedule(
       `Cannot export the schedule: emitting ${result.nextId - 1 - maxId} record(s) after #${maxId} would exceed the maximum u32 express ID (${MAX_EXPRESS_ID}).`,
     );
   }
-  if (result.stats.lagsNotWritten > 0) {
-    toast.info(translate('notices.export.lostLags', { count: result.stats.lagsNotWritten }));
+  if (result.stats.lagsNotKept > 0) {
+    toast.info(translate('notices.export.lostLags', { count: result.stats.lagsNotKept }));
   }
   return spliceBeforeEndSec(stepContent, result.lines);
 }

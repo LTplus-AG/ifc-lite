@@ -4,7 +4,7 @@
 
 /**
  * Coordinate system edits, from the panel to the reopened file: an EPSG pick
- * does not keep the map zone of the CRS it replaces, and an edit the exporter
+ * does not keep the zone, projection or datum of the CRS it replaces, and an edit the exporter
  * cannot write on an IfcGeographicCRS is refused instead of lost on export.
  */
 
@@ -20,7 +20,7 @@ import { getToasts } from '@/components/ui/toast-store';
 import { useViewerStore } from '@/store';
 import { markMapWebglUnsupported, resetMapWebglSupportForTests } from '@/lib/geo/map-webgl-support';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
-import { saveGeorefField } from './georef-authoring';
+import { epsgFields, saveGeorefField } from './georef-authoring';
 
 const initial = useViewerStore.getState();
 afterEach(async () => {
@@ -82,6 +82,28 @@ it('picking a CRS without a zone writes no zone edit when there was none', async
   await open(UTM32.replace("'32N'", '$'));
   await pick('2056');
   assert.equal('mapZone' in (pending()?.projectedCRS ?? {}), false);
+});
+
+for (const code of ['4326', '2154']) {
+  it(`picking EPSG:${code}, listed without a projection, leaves no old projection or zone in the file`, async () => {
+    const { data } = await open(UTM32);
+    await pick(code);
+    const line = /IFCPROJECTEDCRS\(.*\);/.exec(await exportText('m', data))?.[0] ?? '';
+    // Name, Description, GeodeticDatum, VerticalDatum, MapProjection, MapZone, MapUnit
+    assert.match(line, new RegExp(`^IFCPROJECTEDCRS\\('EPSG:${code}','[^']*','[^']*','EPSG:5728',\\$,\\$,`));
+    assert.doesNotMatch(line, /UTM|32N/);
+    useViewerStore.getState().undo('m');
+    const undone = await reopened(data);
+    assert.deepEqual([undone?.name, undone?.mapProjection, undone?.mapZone, undone?.geodeticDatum], ['EPSG:32632', 'UTM', '32N', 'WGS84']);
+  });
+}
+
+it('an entry without a datum clears the old one in the file, and nothing is written where the old CRS had none', async () => {
+  const { data } = await open(UTM32);
+  const entry = { code: '9999', name: 'Site grid', area: '', unit: 'metre' };
+  useViewerStore.getState().setGeorefFields('m', 'projectedCRS', epsgFields(entry, extractGeoreferencingOnDemand(data)?.projectedCRS), undefined, { keepPlace: true });
+  assert.match(await exportText('m', data), /IFCPROJECTEDCRS\('EPSG:9999','Site grid',\$,'EPSG:5728',\$,\$,/);
+  assert.deepEqual(epsgFields(entry, { id: 1, name: 'EPSG:2056' }).map(({ field }) => field), ['name', 'description', 'mapUnit']);
 });
 
 // IfcGeographicCRS has no VerticalDatum, and the exporter writes CRS edits to an IfcProjectedCRS only.

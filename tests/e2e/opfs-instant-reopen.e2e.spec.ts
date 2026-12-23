@@ -128,9 +128,10 @@ async function holdFinalize(page: Page): Promise<void> {
  * not cost the load its saved scene (#14580). They come from one of two places, and the finalize is released once at the
  * first that has any:
  * - A pick on a small model copies the meshes before it reads its result back with `mapAsync`, and most copies are freed
- *   once it is done. So the page looks in that call, armed before the click, and releases before the pick can go on.
+ *   once it is done. The poll below can see them while the pick still waits for its pipelines. If it comes too late, the
+ *   page has looked in that `mapAsync` call, armed before the click, and released before the pick could go on.
  * - A pick on a larger model copies nothing. The highlight of the element it selected does, in a later frame, and keeps
- *   its copies while the element stays selected, so looking from here cannot miss them.
+ *   its copies while the element stays selected, so the poll cannot miss them.
  */
 async function finalizeAfterClick(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => (globalThis as unknown as E2EWindow).__e2e_finalize_hold__!.held()),
@@ -162,7 +163,7 @@ async function finalizeAfterClick(page: Page): Promise<void> {
       return result;
     };
     g.__e2e_finalize_after_click__ = () => {
-      releaseOnCopies('by the test');
+      releaseOnCopies('by the poll');
       return released ? 'finalize released'
         : found > 0 ? `finalize never released, although the click left ${found} bytes of mesh copies`
           : `the click left no mesh copies (${readBacks} GPU read-backs, selected ${selected()})`;

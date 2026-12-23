@@ -113,7 +113,14 @@ function objectsOf(expr, seen = new Set()) {
   if (ts.isObjectLiteralExpression(expr)) return [expr];
   if (ts.isArrayLiteralExpression(expr)) return all(...expr.elements);
   if (ts.isConditionalExpression(expr)) return all(expr.whenTrue, expr.whenFalse);
-  if (ts.isBinaryExpression(expr)) return all(expr.left, expr.right);
+  if (ts.isBinaryExpression(expr)) {
+    switch (expr.operatorToken.kind) {
+      case ts.SyntaxKind.AmpersandAmpersandToken: return all(expr.right);
+      case ts.SyntaxKind.BarBarToken:
+      case ts.SyntaxKind.QuestionQuestionToken: return all(expr.left, expr.right);
+      default: return [];
+    }
+  }
   if (ts.isSpreadElement(expr) || ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr)) {
     return all(expr.expression);
   }

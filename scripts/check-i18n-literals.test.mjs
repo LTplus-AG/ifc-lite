@@ -260,6 +260,10 @@ test('an action list, a conditional action and a chain of variables are followed
   assert.deepEqual(action(`const undo = canUndo && ({ label: 'Undo', onClick } as Action)`, 'undo'), ['Undo']);
   assert.deepEqual(action(`const undo = { label: 'Undo', onClick }; const actions = [undo]`, '[...actions]'), ['Undo']);
   assert.deepEqual(action(`const actions = [{ label: t('b'), onClick }]`, 'actions'), []);
+  assert.deepEqual(action(`const undo = given ?? { label: 'Undo', onClick }`, 'undo'), ['Undo']);
+  assert.deepEqual(action(`const undo = { label: 'Undo', onClick } || given`, 'undo'), ['Undo']);
+  const guarded = `const item = enabled ? { label: 'Internal metadata' } : undefined; const a = item && { label: t('undo'), onClick }`;
+  assert.deepEqual(action(guarded, 'a'), [], 'the left side of && is only a condition');
   assert.deepEqual(action(`const a = b; const b = a`, 'a'), [], 'a cycle ends');
 });
 

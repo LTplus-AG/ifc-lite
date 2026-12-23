@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
+import { changeSetToOps } from './change-set-to-ops.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 
@@ -70,6 +71,25 @@ describe('deleting a quantity the session added (#14826)', () => {
     view.deleteQuantitySet(ID, SET);
     expect(view.deleteQuantity(ID, SET, 'Added')).toBeNull();
     expect(read(view)).toEqual([]);
+  });
+});
+
+describe('deleting an added quantity after its set was deleted', () => {
+  const publish = (view: MutablePropertyView) => changeSetToOps(
+    { id: 'c', name: 'c', createdAt: 0, applied: false, mutations: view.getMutations() }, { globalIdOf: () => 'wall' }).ops;
+  const DELETED = [{ op: 'tombstone-component', entity: 'wall', componentKey: `qset:${SET}` }];
+
+  it.each(['the row went with the set', 'a session saved before kept the row'])('does nothing, and the layer deletes the whole set: %s', (row) => {
+    const view = open();
+    view.setQuantity(ID, SET, 'Added', 1);
+    const { before } = view.deleteQuantitySet(ID, SET).setOverlay!;
+    if (row === 'a session saved before kept the row') {
+      view.restoreSetOverlay({ ...before, masked: true });
+      expect(view.getQuantityMutation(ID, SET, 'Added')?.operation).toBe('SET');
+    }
+    expect(publish(view)).toEqual(DELETED);
+    expect(view.deleteQuantity(ID, SET, 'Added')).toBeNull();
+    expect(publish(view)).toEqual(DELETED);
   });
 });
 

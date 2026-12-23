@@ -300,7 +300,9 @@ export function deleteQuantityOverlay(
     quantName,
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
-    addedInSession: () => ctx.quantityMutations.get(quantityKey(entityId, qsetName, quantName))?.operation === 'SET'
+    // The row of a deleted set is hidden: recording its deletion would replace the set's deletion in a published layer.
+    addedInSession: () => !ctx.deletedQsets.has(`${entityId}:${qsetName}`)
+      && ctx.quantityMutations.get(quantityKey(entityId, qsetName, quantName))?.operation === 'SET'
       && !hasColonName(ctx, entityId, qsetName, quantName),
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => { ctx.deleteQuantityMutation(entityId, key); },

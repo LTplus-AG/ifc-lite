@@ -20,10 +20,12 @@ import { unexportedEdits } from '@/lib/export/unexported-edits.js';
 import { resetFeaturesForTest } from '@/lib/features';
 import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { StepExporter } from '@/lib/export/step-export-runtime';
 import { useViewerStore } from '@/store';
 import { ExportChangesButton } from './ExportChangesButton.js';
 
 const NOTE = 'Georeferencing edits are not part of an IFCX file.';
+const NOT_WRITTEN = 'These georeferencing edits cannot be written to the file.';
 const initial = useViewerStore.getState();
 const createObjectURL = URL.createObjectURL;
 const store = () => useViewerStore.getState();
@@ -50,7 +52,7 @@ afterEach(() => {
 
 async function open(...schemas: Array<'IFC4' | 'IFC5'>): Promise<void> {
   const bytes = new TextEncoder().encode(OTHER);
-  seed(await Promise.all(schemas.map(async (schemaVersion, i) => model('AB'[i], await parseStep(bytes), { schemaVersion }))));
+  seed(await Promise.all(schemas.map(async (schemaVersion, i) => model('ABC'[i], await parseStep(bytes), { schemaVersion }))));
 }
 const editGeoref = (id: string): void => act(() => {
   store().setGeorefFields(id, 'projectedCRS', [{ field: 'name', value: 'EPSG:2056' }]);
@@ -131,6 +133,74 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     act(() => { store().undo('A'); });
     assert.equal(unexportedEdits().count, 0);
   });
+
+  const CONVERSION = OTHER.replace('#40=', "#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);\n#36=IFCMAPCONVERSION(#20,#35,2600000.,1200000.,400.,-1.,$,$);\n#40=");
+  const openConversion = async (schemaVersion: 'IFC4' | 'IFC5'): Promise<void> =>
+    seed([model('A', await parseStep(new TextEncoder().encode(CONVERSION)), { schemaVersion })]);
+
+  it('an ordinate that completes the rotation of an IFC5 model counts as an edit to lose', async () => {
+    await openConversion('IFC5');
+    act(() => { store().setGeorefField('A', 'mapConversion', 'xAxisOrdinate', 0); });
+    assert.equal(unexportedEdits().count, 1);
+    review();
+    assert.ok(shell().includes(NOTE));
+  });
+
+  const editFactors = (): void => act(() => {
+    store().setGeorefFields('A', 'mapConversion', ['factorX', 'factorY', 'factorZ'].map(field => ({ field, value: 2 })));
+  });
+
+  it('factors an IFC4 file cannot hold count as edits to lose, and the review says why there is no file', async () => {
+    await openConversion('IFC4');
+    editFactors();
+    assert.equal(unexportedEdits().count, 1);
+    assert.doesNotMatch(review(), /\d/);
+    assert.ok(shell().includes(NOT_WRITTEN));
+    assert.equal(confirm().disabled, true);
+    const result = await operation();
+    assert.ok(result.isError && result.text.includes(NOT_WRITTEN), result.text);
+  });
+
+  it('factors beside another edit of an IFC4 model: only that one is counted, and the result says what is missing', async () => {
+    await openConversion('IFC4');
+    editFactors();
+    editWall('A');
+    assert.match(review(), /1$/);
+    const result = await run();
+    assert.match(result, /^info: Exported A\.ifc \(1 change\)/);
+    assert.ok(result.includes(NOT_WRITTEN));
+    assert.doesNotMatch(await written[0].text(), /IFCMAPCONVERSIONSCALED/);
+  });
+
+  for (const schemas of [['IFC5', 'IFC4'], ['IFC4', 'IFC5']] as const) {
+    it(`a failed IFC4 export beside an IFC5 model without a file names both reasons (${schemas.join(', ')})`, async () => {
+      mock.method(StepExporter.prototype, 'exportAsync', async () => { throw new Error('Disk is full'); });
+      mock.method(console, 'error', () => {});
+      await open(...schemas);
+      editGeoref('A');
+      editGeoref('B');
+      review();
+      const result = await run();
+      assert.match(result, /^error: .*Disk is full/);
+      assert.ok(result.includes(NOTE), result);
+    });
+
+    it(`a partial success names the failure and the omission (${schemas.join(', ')})`, async () => {
+      const original = StepExporter.prototype.exportAsync;
+      let calls = 0;
+      mock.method(StepExporter.prototype, 'exportAsync', async function (this: StepExporter, ...args: Parameters<typeof original>) {
+        if (calls++ === 0) throw new Error('Disk is full');
+        return original.apply(this, args);
+      });
+      mock.method(console, 'error', () => {});
+      await open(...schemas, 'IFC4');
+      for (const id of 'ABC') editGeoref(id);
+      review();
+      const result = await run();
+      assert.match(result, /^info: Exported 1 of 3 models .*Disk is full/);
+      assert.ok(result.includes(NOTE), result);
+    });
+  }
 
   it('an undone edit of a coordinate the IFC4 file lacks still counts, because the export writes the 0', async () => {
     const source = OTHER.replace('#40=', "#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);\n#36=IFCMAPCONVERSION(#20,#35,2600000.,$,400.,1.,0.,0.001);\n#40=");

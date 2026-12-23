@@ -9,6 +9,7 @@ import { editableMember } from './base-property-sets.js';
 import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, withFileUnit } from './property-history-before.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
+import { dropReplacedProperties } from './replaced-set-members.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
 import { generateMutationId, propertyKey, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
 
@@ -313,6 +314,7 @@ export function createPropertySetOverlay(
     return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name });
   });
   const before = ctx.captureSetOverlay('property', entityId, psetName);
+  if (!rename) dropReplacedProperties(ctx, entityId, psetName);
   // Mask a vacated base row only after capturing the original destination.
   if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);
 

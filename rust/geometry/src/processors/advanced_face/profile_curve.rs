@@ -54,9 +54,15 @@ pub(crate) fn sample_bspline_profile_curve(
     }
     let mut path = Path { id: curve.id, tolerance: fit.tolerance, spend: &spend, points: Vec::new() };
     path.follow(&parsed, &params, &points)?;
-    // Two ends no further apart than f64 rounds there are one point.
-    let on_one_point = |start: &Point3<f64>, end: &Point3<f64>| (end - start).norm() <= 4.0 * f64::EPSILON * start.coords.amax();
-    if matches!(&path.points[..], [start, end] if on_one_point(start, end)) { Err(refused(curve.id)) } else { Ok(path.points) }
+    // Points no further apart than f64 rounds there are one point, no segment.
+    let on_the_first = |point: &Point3<f64>| {
+        let start = &path.points[0];
+        (point - start).norm() <= 4.0 * f64::EPSILON * start.coords.amax()
+    };
+    if path.points.iter().all(on_the_first) {
+        return Err(refused(curve.id));
+    }
+    Ok(path.points)
 }
 
 fn refused(id: u32) -> Error {

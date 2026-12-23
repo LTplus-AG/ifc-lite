@@ -7,6 +7,7 @@ import { expandTypeNamesToDescendants, getAggregatedChildren, yieldForPaint } fr
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { decodeCompactPositionsIndices } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
 import { resolveEntityPredefinedType } from '@ifc-lite/rules';
@@ -95,6 +96,8 @@ function copyTriangles(parts: MeshData[], checkCurrent: () => void): Float32Arra
 
 /** Snapshot placed geometry independent of renderer visibility and section controls. */
 export async function collectSources(selected: number[], signal: AbortSignal, modelIds?: string[]): Promise<Source[]> {
+  const settling = storedModelChangesSettled(); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+  if (settling) await settling;
   const state = useViewerStore.getState();
   const wanted = new Set(
     modelIds ?? [...state.models.keys()].filter(id => !state.siteContextModels.has(id)),

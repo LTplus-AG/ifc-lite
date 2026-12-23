@@ -25,6 +25,7 @@ import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snaps
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
 import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
@@ -98,6 +99,8 @@ export async function buildClashCatalog(
   signal?: AbortSignal,
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
+  const settling = storedModelChangesSettled(); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+  if (settling) await settling;
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read

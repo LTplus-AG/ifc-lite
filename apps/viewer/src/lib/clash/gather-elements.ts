@@ -4,6 +4,7 @@
 
 import { useViewerStore } from '@/store';
 import { assertModelShapesComplete, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
@@ -17,6 +18,8 @@ import { rememberDetectedLift } from './level-shift';
 export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
+    const settling = storedModelChangesSettled(); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
+    if (settling) await settling;
     const state = useViewerStore.getState();
     const elements: ClashElement[] = [];
     const exclusions: ExclusionSet = new Set<string>();

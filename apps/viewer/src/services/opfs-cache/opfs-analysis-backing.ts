@@ -6,9 +6,16 @@ import type { CoordinateInfo, EntityWorldAabb, MeshData } from '@ifc-lite/geomet
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AnalysisEvidence } from './opfs-analysis-evidence.js';
 
+export interface StoredReadOptions {
+  /** Ends the read with the signal's reason. The stored copy stays: nothing was wrong with it. */
+  signal?: AbortSignal;
+  /** The share of the meshes decoded so far, 0 to 1. */
+  onProgress?: (share: number) => void;
+}
+
 export interface OpfsAnalysisBacking {
   flatEvidence: AnalysisEvidence['flat'];
-  readMeshes(): Promise<MeshData[]>;
+  readMeshes(options?: StoredReadOptions): Promise<MeshData[]>;
   /** The frame the stored meshes are in. */
   coordinateInfo?: CoordinateInfo;
 }
@@ -18,6 +25,7 @@ export interface OpfsAnalysisBacking {
 interface AnalysisState {
   backing: OpfsAnalysisBacking;
   bounds?: Map<number, EntityWorldAabb | undefined>;
+  replaced?: Set<number>;
 }
 const byStore = new WeakMap<IfcDataStore, AnalysisState>();
 
@@ -27,6 +35,24 @@ export function setOpfsAnalysisBacking(store: IfcDataStore, backing: OpfsAnalysi
 
 export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking | undefined {
   return byStore.get(store)?.backing;
+}
+
+/** The model has its flat meshes in memory now (#14787): the stored ones must not be read beside them again. */
+export function deleteOpfsAnalysisBacking(store: IfcDataStore): void {
+  byStore.delete(store);
+}
+
+/** These elements (global ids) were meshed again since the reopening, possibly to nothing: their stored meshes are out of date. */
+export function noteStoredMeshesReplaced(store: IfcDataStore, globalIds: Iterable<number>): void {
+  const entry = byStore.get(store);
+  if (!entry) return;
+  entry.replaced ??= new Set();
+  for (const id of globalIds) entry.replaced.add(id);
+}
+
+/** Global ids whose stored meshes are out of date. */
+export function storedMeshesReplaced(store: IfcDataStore): ReadonlySet<number> | undefined {
+  return byStore.get(store)?.replaced;
 }
 
 /** Build the flat lookup on demand. Presence is useful even for pieces without bounds. */

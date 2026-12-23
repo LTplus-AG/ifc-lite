@@ -72,7 +72,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>() };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), deleted: [] as string[] };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -80,6 +80,7 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+    if (request.kind === 'deleteEntry') disk.deleted.push(request.key);
     if (request.kind === 'readFiles') {
       for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
       send({ kind: 'done', id, ok: true });
@@ -108,7 +109,7 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
 }
 
 let file: File;
-/** Open the model the first time and store its copy, as the writer lays it out. */
+/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. */
 export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;

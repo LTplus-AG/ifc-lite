@@ -19,7 +19,8 @@ import { captureCameraFit, type Bounds, type CameraFitSnapshot } from './streami
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
 import { clearSnapshotTypeIndex } from './snapshot-type-index.js';
-import { useViewerStore } from '@/store';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
+import { useViewerStore, type FederatedModel } from '@/store';
 
 /** The framing a snapshot was finalized under. */
 export interface SnapshotCameraFit {
@@ -35,6 +36,8 @@ interface DirectSnapshotOwner {
   typeToken: object;
   registeredInStore: boolean;
   initialGen: number;
+  /** The parsed file whose flat meshes the picture stands in for, once the store has it. */
+  storedFor: FederatedModel['ifcDataStore'] | undefined;
   renderer: Renderer | null;
   fittedViews: WeakSet<MutableRefObject<boolean>>;
   unsubscribe: () => void;
@@ -163,7 +166,9 @@ export function hasActiveDirectSnapshotOwner(): boolean {
 /**
  * Bind a committed GPU-only OPFS snapshot to its owning `modelId`: toggles GPU
  * visibility on `model.visible` changes and clears `typeToken` + GPU buffers
- * automatically on `removeModel(modelId)` or `clearAllModels()`.
+ * automatically on `removeModel(modelId)` or `clearAllModels()`. Once the model
+ * has its meshes in memory (`stored-model-residency.ts`), the picture only stays
+ * until the scene is built from them (#14787).
  */
 export function registerDirectSnapshotOwner(params: {
   modelId: string;
@@ -189,6 +194,7 @@ export function registerDirectSnapshotOwner(params: {
     typeToken: params.typeToken,
     registeredInStore,
     initialGen: initialState.analysisRunGeneration,
+    storedFor: undefined,
     renderer: ownerRenderer,
     fittedViews: new WeakSet(),
     unsubscribe: () => {},
@@ -215,6 +221,12 @@ export function registerDirectSnapshotOwner(params: {
       const renderer = getGlobalRenderer();
       if (renderer?.getScene().setDirectSnapshotHidden?.(!model.visible)) {
         renderer.requestRender();
+      }
+      const store = model.ifcDataStore;
+      if (keepsFlatMeshesStored(model)) owner.storedFor = store;
+      else if (store && owner.storedFor === store) {
+        renderer?.getScene().retireDirectSnapshot?.();
+        clearDirectSnapshotOwner({ modelId: owner.modelId, keepGpu: true });
       }
     } else if (
       owner.registeredInStore

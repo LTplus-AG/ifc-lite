@@ -18,7 +18,7 @@ import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
-import { instancedShardModelEpoch, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
+import { instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
   clearDirectSnapshotOwner,
   fitCameraToSnapshot,
@@ -260,7 +260,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
     if (isStale()) return 'stale';
     const owned = supply ?? instancedShardSupplyToken(modelId);
-    const supplyMoved = () => instancedShardModelEpoch(modelId) !== owned.epoch;
+    const supplyMoved = () => instancedShardModelRemoved(modelId, owned);
     const snapshotTypeToken = typeToken = {};
     // Waits for a viewport commit after beginLoad's store reset: the render it triggers is on the critical path.
     const typeOk = await trace.span('cache.typeIndexAck', () => installSnapshotTypeIndex(snapshotTypeToken, host.typeIndex));

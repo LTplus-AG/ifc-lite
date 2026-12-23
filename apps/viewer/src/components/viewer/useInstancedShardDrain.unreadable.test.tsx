@@ -5,7 +5,8 @@
 /**
  * A shard that cannot be read used to be dropped with the console line of a
  * failed upload ("device lost?"), so nobody learned that part of the model was
- * missing. The user is told now, once per load.
+ * missing. The user is told now, once per load, and equally when the upload of a
+ * part fails (#14581): its elements are in no flat mesh, so nothing draws them.
  */
 import '@/test/setup-dom.js';
 import { afterEach, it, mock } from 'node:test';
@@ -86,11 +87,14 @@ it('still takes the later parts of a load after one that could not be read, but 
   assert.equal(instancedShardDrops().superseded, before.superseded + 1);
 });
 
-it('keeps a failed upload apart: no message about the data', async () => {
+it('#14581 tells the user when the upload of a part failed, once per load, and draws the rest', async () => {
   const warn = mock.method(console, 'warn', () => {});
   const scene = mount();
-  mock.method(scene, 'addInstancedShard', () => { throw new Error('the device is gone'); });
-  await load([buildShardBytes(31)]);
-  assert.deepEqual(messages(), []);
+  const upload = mock.method(scene, 'addInstancedShard', () => { throw new Error('the device is gone'); });
+  await load([buildShardBytes(31), buildShardBytes(32)]);
+  upload.mock.restore();
+  await load([buildShardBytes(33)]);
+  assert.equal(scene.getInstancedEntityBounds(33)?.max.x, 1, 'the next part is drawn');
+  assert.deepEqual(messages(), ['Part of “m” could not be read and is missing from the 3D view. Try opening the file again.']);
   assert.ok(warn.mock.calls.some((call) => String(call.arguments[0]).includes('upload failed')));
 });

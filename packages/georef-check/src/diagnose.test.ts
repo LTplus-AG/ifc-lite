@@ -176,6 +176,21 @@ describe('CRS', () => {
     expect(has(f, 'VERTICAL_DATUM_MISSING')).toBe(true);
     expect(has(f, 'VERTICAL_DATUM_MISSING', { crsCatalog: { lookup: (code) => ({ code, kind: 'compound' }) } })).toBe(false);
   });
+  it('a code missing from the EPSG register is reported only by a catalogue that is a copy of the register', () => {
+    const named = (name: string, wellKnownText?: string) => {
+      const f = facts();
+      if (f.entities?.crs) f.entities.crs = { ...f.entities.crs, name, wellKnownText };
+      return f;
+    };
+    const lookup = (code: number) => (code === 2056 ? { code } : undefined);
+    const register = { crsCatalog: { isRegister: true, lookup } };
+    const finding = run(named('EPSG:999999'), register).findings.find((x) => x.code === 'CRS_CODE_NOT_LISTED');
+    expect(finding).toMatchObject({ severity: 'warning', evidence: { epsg: 999999 } });
+    expect(has(named('EPSG:2056'), 'CRS_CODE_NOT_LISTED', register)).toBe(false);
+    expect(has(named('EPSG:999999'), 'CRS_CODE_NOT_LISTED', { crsCatalog: { lookup } })).toBe(false);
+    expect(has(named('EPSG:999999'), 'CRS_CODE_NOT_LISTED')).toBe(false);
+    expect(has(named('EPSG:999999', 'PROJCS["Site grid"]'), 'CRS_CODE_NOT_LISTED', register)).toBe(false);
+  });
   it('the EPSG code is read from a WKT when the Name is a label', () => {
     const f = facts();
     if (f.entities?.crs) f.entities.crs = { ...f.entities.crs, name: 'CH1903+ / LV95', wellKnownText: 'PROJCS["CH1903+ / LV95",GEOGCS["CH1903+",AUTHORITY["EPSG","4150"]],AUTHORITY["EPSG","2056"]]' };

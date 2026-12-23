@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/select';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -132,7 +133,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md overflow-hidden">
+      <DialogContent scrollBody className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Crosshair className="h-4 w-4" />
@@ -143,7 +144,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4 py-1 max-h-dialog-body overflow-y-auto pr-1">
+        <DialogBody className="grid auto-rows-max grid-cols-1 gap-4 py-1 pr-1">
           {/* Which findings: pinned at open, so a later filter change cannot alter this export. */}
           <ScopeControl
             value={scope}
@@ -249,7 +250,7 @@ export function ClashBcfExportDialog({ open, onOpenChange: setOpen, scope, onSco
               onCheckedChange={(v) => setConfig((p) => ({ ...p, includeSnapshots: v }))}
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter className="items-center">
           {progress && (

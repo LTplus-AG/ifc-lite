@@ -43,7 +43,8 @@ use std::sync::Arc;
 ///   `local_frame_enabled` in `rust/geometry/src/router/transforms/mod.rs` is
 ///   opt-in on native via `IFC_LITE_LOCAL_FRAME`, and a deployment that sets
 ///   it has emitted non-zero origins here since #1841. On v6 the column
-///   carries real values wherever a shape is shared, on every deployment, so
+///   carries real values wherever a shape is shared, and in either layout for
+///   every mesh 1 km or more from the frame origin, on every deployment, so
 ///   reading it is MANDATORY rather than merely recommended.
 /// - `rot0..rot8` are absent on a v5 blob. Absent means identity, which is
 ///   exactly v5's behaviour; a v6 writer always emits them, identity included.

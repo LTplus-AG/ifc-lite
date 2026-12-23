@@ -16,7 +16,8 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
 import { noteInstancedShardModel } from '../store/instancedShardModels.js';
-import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelEpoch, instancedShardSupplyCurrent, instancedShardSupplyToken, unattestInstancedShards } from '../store/instancedShardQueue.js';
+import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyCurrent, instancedShardSupplyToken, unattestInstancedShards } from '../store/instancedShardQueue.js';
+import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
 import { userMovedCamera } from '../components/viewer/streamingBounds.js';
 import { peekAuthoritativeScoutFit } from './ingest/earlyScoutSlot.js';
@@ -165,14 +166,14 @@ export function commitOpfsSceneSnapshot(
 
 /**
  * A committed adoption's shards, attested to the geometry backing only when every one reached
- * the scene. Otherwise nothing is attested and the model's instancing fails closed: a backing
- * must never hold an occurrence the scene does not draw.
+ * the scene. Otherwise the user is told, nothing is attested and the model's instancing fails
+ * closed: a backing must never hold an occurrence the scene does not draw.
  */
 export function attestAdoptedShards(modelId: string, adopted: Pick<AdoptedSceneSnapshot, 'shards' | 'shardsUploaded'>,
   token: Parameters<typeof instancedShardSupplyCurrent>[1],
   store: Pick<StoreApi<{ models: ReadonlyMap<string, { idOffset?: number }> }>, 'getState' | 'subscribe'> = useViewerStore): void {
-  if (!adopted.shardsUploaded) return;
   const announce = () => {
+    if (!adopted.shardsUploaded) { if (instancedShardSupplyCurrent(modelId, token)) tellPartMissing(modelId); return; }
     announceAdoptedInstancedShards(modelId, adopted.shards, token);
     completeInstancedShardSupply(modelId, adopted.shards.length, token);
   };
@@ -276,7 +277,7 @@ export async function publishAdoptedSceneMeshes(
   const shardGeneration = adopted.supply; // captured when adoption began: a reset or discard since supersedes the requeue below
   const chunks = await Promise.all(open.chunks.map((_, i) => trace.span('cache.chunkDecode', () => open.readChunk(i), { chunk: i })));
   // Superseded by a discard of THIS model only; a full clear (#9628) keeps the hit live, and its shards are refused by the token below.
-  if (isStale?.() || instancedShardModelEpoch(modelId) !== shardGeneration.epoch) {
+  if (isStale?.() || instancedShardModelRemoved(modelId, shardGeneration)) {
     clearSnapshotTypeIndex(adopted.typeToken);
     return null;
   }

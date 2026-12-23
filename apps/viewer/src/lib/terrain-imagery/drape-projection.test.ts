@@ -12,6 +12,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import proj4 from 'proj4';
 import { drapeProjection, drapeUv, groundSampleDistance, uvCovered, type DrapeProjection } from './drape-projection.js';
+import { registerLocale, setLocale } from '@/i18n/registry';
+import de from '@/i18n/locales/de';
 import { geoTiffAffine, geoTiffCrs, parseWorldFile, type GeoRasterPlacement } from './georaster.js';
 import { FEATURE, ORTHO, orthoWorldFile } from './synthetic-orthophoto.fixture.js';
 
@@ -192,5 +194,25 @@ describe('the coordinate-order trap (#5942, spec §15.3)', () => {
     const pixel = pixelOf(projection, read.easting, read.northing);
     assert.deepEqual(pixel, [79, 29]);
     assert.notDeepEqual(pixel, marked);
+  });
+});
+
+describe('refusals in the chosen language (#14151)', () => {
+  it('gives every reason a planar mapping can fail for in German', () => {
+    const affine = { a: 0.5, b: 0, c: 2_600_000, d: 0, e: -0.5, f: 1_200_100 };
+    const reason = (placement: GeoRasterPlacement, transform?: (x: number, y: number) => [number, number]) => {
+      const result = drapeProjection(placement, 'EPSG:2056', transform);
+      return result.ok ? 'accepted' : result.reason;
+    };
+    registerLocale('de', de);
+    setLocale('de');
+    try {
+      assert.equal(reason(placed(affine, 0, 10)), 'Das Bild hat keine Pixel.');
+      assert.equal(reason(placed(affine, 10, 10), () => [NaN, NaN]), 'Der Bildpunkt (0, 0) lässt sich nicht nach EPSG:2056 umrechnen.');
+      assert.equal(reason(placed(affine, 10, 10), () => [0, 0]), 'Das Bild hat in EPSG:2056 keine brauchbare Lage.');
+      assert.match(reason(placed({ ...affine, b: 0.5 }, 10, 10)), /^Das Bild passt in EPSG:2056 nicht auf ein halbes Pixel genau auf eine Ebene: Die Abweichung beträgt \d+\.\d\d px/);
+    } finally {
+      setLocale('en');
+    }
   });
 });

@@ -138,6 +138,7 @@ What each finding means and what to do. Codes are stable; `--json` carries them 
 | `LV03_LV95_MIX` | error | LV95 declared with LV03 numbers (or the reverse). `fix` declares the grid the numbers are in once you restate the CRS fields that belonged to the other grid; shifting the numbers instead is for review (the grids also differ locally by up to 1.6 m). |
 | `OUTSIDE_CRS_AREA` | error | The map position is outside where the EPSG code is used. Check the code, the unit and the order of Eastings and Northings; `fix` offers a swap or a rescale when one lands inside. |
 | `CRS_NOT_RESOLVABLE` | warning / info | The CRS Name is not an EPSG code. Write it as `EPSG:<code>`. |
+| `CRS_CODE_NOT_LISTED` | warning | The CRS Name is an EPSG code missing from the bundled copy of the register: mistyped, withdrawn or very new. Check it, and correct it with `--value ProjectedCRS.Name=EPSG:…`. |
 | `OPERATION_WITHOUT_CRS` | error | A map conversion onto a CRS with no name. Supply `ProjectedCRS.Name`. |
 | `MAP_UNIT_MISSING` | warning / info | No MapUnit; readers disagree on the unit. `fix` sets it when the CRS unit is known. |
 | `VERTICAL_DATUM_MISSING` | info | No height system. Supply `ProjectedCRS.VerticalDatum` (an EPSG vertical CRS code). |

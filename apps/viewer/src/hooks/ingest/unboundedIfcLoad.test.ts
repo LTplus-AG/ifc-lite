@@ -365,16 +365,16 @@ it('returns fallback without error or scene replacement when optional <2 GiB str
   }
 });
 
-async function makeWarmFixture(name: string, maxId = 1) {
+async function makeWarmFixture(name: string, maxId = 1, records = '') {
   const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
   const { serializeTilesMeta } = await import('../../lib/unbounded/tile-codec.js');
   const { serializeSpatialTree } = await import('../../lib/unbounded/unbounded-spatial-tree.js');
   const { streamingFileKey } = await import('../../lib/unbounded/unbounded-warm-index.js');
   const { UNBOUNDED_MANIFEST_VERSION } = await import('../../lib/unbounded/opfs-storage-host.js');
-  const file = new File([new Uint8Array(104)], name, { lastModified: 0 });
+  const file = new File([new Uint8Array(55), records.padEnd(49, ' ')], name, { lastModified: 0 });
   const fingerprint = await streamingFileKey(file);
   const blockIndex = new EntityBlockIndex(64);
-  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(20));
+  blockIndex.appendBatch(Uint32Array.of(1), Uint32Array.of(maxId), Uint32Array.of(55), Uint32Array.of(0), Uint32Array.of(Math.max(20, records.length)));
   const blocks = blockIndex.finalize();
   const empty = { count: 0, fences: [] };
   const manifest: UnboundedManifest = {
@@ -1254,13 +1254,17 @@ for (const [unit, lengthScale, elevations] of [
       await withFakeGpuGlobals(async (device) => {
         const { UnboundedSessionCoordinator } = await import('../../lib/unbounded/unbounded-coordinator.js');
         const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
-        const { file, blocks, warmPayload } = await makeWarmFixture(`${unit}-${open}.ifc`);
+        const { file, blocks, warmPayload } = await makeWarmFixture(`${unit}-${open}.ifc`, 33, [
+          "#21=IFCBUILDINGSTOREY('',$,'Placed',$,$,#31,$,$,.ELEMENT.,$);",
+          `#31=IFCLOCALPLACEMENT($,#32);#32=IFCAXIS2PLACEMENT3D(#33,$,$);#33=IFCCARTESIANPOINT((0.,0.,${elevations[2] * 2}));`,
+        ].join(''));
         // The scan reports, and the saved tree holds, the file's own numbers.
         const spatialTree = { nodes: [
           { expressId: 1, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'Project', parentId: 0, containedCount: 0 },
           ...elevations.map((elevation, i) => (
             { expressId: 10 + i, kind: tree.SPATIAL_STOREY, elevation, name: `Level ${i}`, parentId: 1, containedCount: 0 })),
           { expressId: 20, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'No elevation', parentId: 1, containedCount: 0 },
+          { expressId: 21, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'Height from its placement', parentId: 1, containedCount: 0 },
         ] };
         serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree: tree.serializeSpatialTree(spatialTree), nodes: spatialTree.nodes });
         const { renderer } = makeStubRenderer(device);
@@ -1278,10 +1282,11 @@ for (const [unit, lengthScale, elevations] of [
           const hierarchy = store.spatialHierarchy;
           assert.ok(hierarchy);
           const rounded = (values: Iterable<readonly [number, number]>) => [...values].map(([id, m]) => [id, Number(m.toFixed(6))]);
-          assert.deepEqual(rounded(hierarchy.storeyElevations), [[10, 0], [11, 3.5], [12, 55.7]]);
-          assert.deepEqual(rounded(hierarchy.storeyHeights), [[10, 3.5], [11, 52.2]]);
-          assert.deepEqual(hierarchy.project.children.map((storey) => storey.elevation?.toFixed(3)), ['0.000', '3.500', '55.700', undefined]);
+          assert.deepEqual(rounded(hierarchy.storeyElevations), [[10, 0], [11, 3.5], [12, 55.7], [21, 111.4]]);
+          assert.deepEqual(rounded(hierarchy.storeyHeights), [[10, 3.5], [11, 52.2], [12, 55.7]]);
+          assert.deepEqual(hierarchy.project.children.map((storey) => storey.elevation?.toFixed(3)), ['0.000', '3.500', '55.700', undefined, '111.400']);
           assert.equal(hierarchy.getStoreyByElevation(55.9), 12);
+          assert.equal(hierarchy.getStoreyByElevation(111.4), 21);
         } finally {
           coordinator.dispose();
         }

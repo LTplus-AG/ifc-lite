@@ -116,12 +116,14 @@ export function ComparePanel({ onClose }: ComparePanelProps) {
       clearCompare();
     }
     if (ids.length === 0) return;
-    const base = baseModelId && ids.includes(baseModelId) ? baseModelId : ids[0];
+    // A side whose model is still loaded keeps it; only the other side is
+    // refilled, or left open until a second model arrives (#14576).
+    const kept = (id: string | null) => (id && !removed(id) ? id : null);
+    const keptHead = kept(headModelId);
+    const base = kept(baseModelId) ?? ids.find((id) => id !== keptHead) ?? null;
+    const head = keptHead && keptHead !== base ? keptHead : ids.find((id) => id !== base) ?? null;
     if (base !== baseModelId) setBaseModelId(base);
-    if (ids.length > 1 && (!headModelId || !ids.includes(headModelId) || headModelId === base)) {
-      const other = ids.find((id) => id !== base);
-      if (other) setHeadModelId(other);
-    }
+    if (head !== headModelId) setHeadModelId(head);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modelList]);
 

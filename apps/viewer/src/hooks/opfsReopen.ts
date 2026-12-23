@@ -18,7 +18,7 @@ import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
-import { instancedShardModelEpoch, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
+import { instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
   clearDirectSnapshotOwner,
   fitCameraToSnapshot,
@@ -253,7 +253,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
     if (isStale()) return 'stale';
     const supply = instancedShardSupplyToken(modelId);
-    const supplyMoved = () => instancedShardModelEpoch(modelId) !== supply.epoch;
+    const supplyMoved = () => instancedShardModelRemoved(modelId, supply);
     typeToken = {};
     const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
     if (!typeOk || isStale() || supplyMoved() || rendererChanged()) {

@@ -19,6 +19,7 @@
  * trap again.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { GeoRasterPlacement, Parsed } from './georaster.js';
 
 /** Half the EPSG:3857 world width, metres. */
@@ -95,7 +96,7 @@ export function wmsRequest(
   const [minX, minY, maxX, maxY] = bounds;
   const width = Math.ceil((maxX - minX) / spec.resolution);
   const height = Math.ceil((maxY - minY) / spec.resolution);
-  if (!(width > 0 && height > 0)) return { ok: false, reason: 'The terrain has no plan extent to request imagery for.' };
+  if (!(width > 0 && height > 0)) return { ok: false, reason: translate('terrainImagery.failure.noExtent') };
   if (width > MAX_WMS_PIXELS_PER_SIDE || height > MAX_WMS_PIXELS_PER_SIDE) {
     return { ok: false, reason: `${width} × ${height} px at ${spec.resolution} per pixel exceeds ${MAX_WMS_PIXELS_PER_SIDE} px per side; choose a coarser resolution.` };
   }

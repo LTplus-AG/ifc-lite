@@ -73,7 +73,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     }
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
-    carryDetachedSets(store, view, target, changes);
+    carryDetachedSets(store, editor, target, changes);
     for (const { kind, setName, setGlobalId } of changes) {
       if (setName === undefined || setGlobalId !== undefined) continue;
       if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));

@@ -21,9 +21,10 @@
  * Every relation this export writes or rewrites spells several sets as the
  * typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14588): one the session
  * created (copy, split, rooms) holds them as a plain list. IFC2X3 has no such
- * set, so there each set of a relation gets a relation of its own, for all the
- * elements of that relation that carry it. Two relations of the session that
- * name the same set, as a copy and its source do, still both name it.
+ * set and lets one relation at most name a set
+ * (`IfcPropertySetDefinition.PropertyDefinitionOf` is `SET [0:1]`), so there
+ * every relation names one set, and relations that name the same one, as a copy
+ * and its source do, become one ({@link splitRelationsForIfc2x3}, #14635).
  */
 
 import { deterministicGlobalId } from '@ifc-lite/parser';
@@ -32,6 +33,7 @@ import { readLeadingGuid } from './merged-guid.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
+import { writtenRelationLine } from './step-property-set-index.js';
 import { typedPropertyDefinitions, withPropertyDefinitions } from './step-reference-list-slot.js';
 
 const RELATED_OBJECTS = 4;
@@ -51,10 +53,31 @@ export interface RelationPart extends DefinedRelation {
 export interface RelationSplit {
   /** The related objects the relation's own line gives up. */
   readonly leaving: ReadonlySet<number>;
+  /** The whole list its line names instead, when it takes over elements of other relations or listed one twice (#14635); else `null`. */
+  readonly related: readonly number[] | null;
   /** The sets its own line keeps, or `null` when it keeps them all. */
   readonly setIds: readonly number[] | null;
   /** The relations written beside it. */
   readonly parts: readonly RelationPart[];
+}
+
+/** The sets of `relation` this export writes. One naming nothing else keeps its line for the output filter to judge. */
+function liveSets(relation: DefinedRelation, survives: (id: number) => boolean): readonly number[] {
+  const all = [...new Set(relation.setIds)];
+  const written = all.filter(survives);
+  return written.length > 0 ? written : all;
+}
+
+/** One group per set of `relation`: the surviving elements still on it. A set with none has no group. */
+function groupsBySet(
+  relation: DefinedRelation,
+  detached: ReadonlyMap<number, ReadonlySet<number>>,
+  survives: (id: number) => boolean,
+): DefinedRelation[] {
+  const related = [...new Set(relation.related)].filter(survives);
+  return liveSets(relation, survives)
+    .map(setId => ({ related: related.filter(id => !detached.get(setId)?.has(id)), setIds: [setId] }))
+    .filter(group => group.related.length > 0);
 }
 
 /**
@@ -69,22 +92,18 @@ export function splitRelation(
   mintGlobalId: (part: DefinedRelation) => string,
   bySet = false,
 ): RelationSplit | null {
-  const all = [...new Set(relation.setIds)];
-  // A set that is not written is no reason to split; a relation naming nothing else keeps its line for the output filter to judge.
-  const written = all.filter(survives);
-  const live = written.length > 0 ? written : all;
   if (bySet) {
-    const related = [...new Set(relation.related)];
-    const [own, ...rest] = live
-      .map(setId => ({ related: related.filter(id => survives(id) && !detached.get(setId)?.has(id)), setIds: [setId] }))
-      .filter(group => group.related.length > 0);
+    const [own, ...rest] = groupsBySet(relation, detached, survives);
     if (own === undefined) return null;
     return {
       leaving: detached.get(own.setIds[0]) ?? new Set(),
+      related: null,
       setIds: own.setIds,
       parts: rest.map(part => ({ ...part, globalId: mintGlobalId(part) })),
     };
   }
+  // A set that is not written is no reason to split.
+  const live = liveSets(relation, survives);
   // The surviving elements by the sets they lost; those that lost none come first.
   const untouched: DefinedRelation & { related: number[] } = { related: [], setIds: live };
   const edited = new Map<string, DefinedRelation & { related: number[] }>();
@@ -103,6 +122,7 @@ export function splitRelation(
   for (const id of own.related) leaving.delete(id);
   return {
     leaving,
+    related: null,
     setIds: own === untouched ? null : own.setIds,
     parts: rest.map(part => ({ ...part, globalId: mintGlobalId(part) })),
   };
@@ -146,9 +166,21 @@ export function splitRelationIds(
 }
 
 /**
- * Give each set of a relation written to IFC2X3 a relation of its own (#14588).
- * A record that no edit and no conversion touches stays as the file has it; a
- * list that names one set only is put right by {@link narrowSplitRelation}.
+ * Settle the relations written to IFC2X3 so that each names one set (#14588)
+ * and each set is named by one of them, for every element that carries it
+ * (#14635). Runs after the edits are settled: an element taken off a set is
+ * already out of the relation it left, so it does not come back here.
+ *
+ * Which relation names a set is fixed: in order of record number, each relation
+ * takes the first of its sets that no earlier one took, and keeps its record
+ * and GlobalId for it. A source record has a lower number than any the session
+ * created. A relation left without a set is not written. A set left without a
+ * relation gets a new one beside the first that named it.
+ *
+ * Only relations this export rewrites take part. One that no edit and no
+ * conversion touches stays as the file has it, and a delta writes no source
+ * relation, so there only the created ones come together. A list that names one
+ * set only is put right by {@link narrowSplitRelation}.
  */
 export function splitRelationsForIfc2x3(
   pass: ExportPass,
@@ -158,15 +190,77 @@ export function splitRelationsForIfc2x3(
   survives: (id: number) => boolean,
 ): void {
   if (pass.schema !== 'IFC2X3') return;
+  const rewritten = [...relations].filter(([relId]) => !pass.skipRelationshipIds.has(relId) && survives(relId)
+    && (pass.isOverlayCreated(relId) || (options.deltaOnly !== true
+      && (pass.converting || pass.relationSplits.has(relId) || pass.effective.hasSourceMutation?.(relId) === true))));
+  // A relation names each set once (`buildRelDefinesByPropertiesIndex`), so a second sighting is a second relation.
+  const seen = new Set<number>(), shared = new Set<number>();
+  for (const [, { setIds }] of rewritten) for (const setId of setIds) (seen.has(setId) ? shared : seen).add(setId);
+  const involved = rewritten
+    .filter(([, { related, setIds }]) => setIds.length > 1 || setIds.some(id => shared.has(id)) || new Set(related).size < related.length)
+    .sort(([a], [b]) => a - b);
+
+  /** Set → the elements that carry it, and the first relation naming it. */
+  const carried = new Map<number, { readonly related: Set<number>; readonly first: number }>();
+  /** Relation → the set its own line names; and every set so named. */
+  const setOf = new Map<number, number>(), takenSets = new Set<number>();
+  const settled: Array<[number, DefinedRelation]> = [];
+  for (const [relId, relation] of involved) {
+    // Nothing to write, or a line the output filter withholds for another reason, such as a deleted
+    // OwnerHistory: it must not take the elements of a relation that is written.
+    if (!relation.setIds.some(survives)) continue;
+    const split = pass.relationSplits.get(relId);
+    const groups: readonly DefinedRelation[] = split
+      ? [{ related: relation.related.filter(id => survives(id) && !split.leaving.has(id)), setIds: split.setIds ?? relation.setIds }, ...split.parts]
+      : groupsBySet(relation, new Map(), survives);
+    if (groups.length === 0) continue;
+    if (relation.setIds.some(id => shared.has(id)) && !isWritten(ctx, relId, survives)) continue;
+    pass.relationSplits.delete(relId);
+    settled.push([relId, relation]);
+    for (const { related, setIds: [setId] } of groups) {
+      let carriers = carried.get(setId);
+      if (!carriers) carried.set(setId, carriers = { related: new Set(), first: relId });
+      for (const id of related) carriers.related.add(id);
+      if (setOf.has(relId) || takenSets.has(setId)) continue;
+      setOf.set(relId, setId);
+      takenSets.add(setId);
+    }
+  }
+
+  const added = new Map<number, DefinedRelation[]>();
+  for (const [setId, { related, first }] of carried) {
+    if (takenSets.has(setId)) continue;
+    const part = { related: [...related], setIds: [setId] };
+    const parts = added.get(first);
+    if (parts) parts.push(part);
+    else added.set(first, [part]);
+  }
   const mint = splitRelationIds(pass, ctx, relations);
-  for (const [relId, relation] of relations) {
-    if (relation.setIds.length < 2 || pass.relationSplits.has(relId) || pass.skipRelationshipIds.has(relId)) continue;
-    const rewritten = pass.isOverlayCreated(relId)
-      || (options.deltaOnly !== true && (pass.converting || pass.effective.hasSourceMutation?.(relId) === true));
-    const split = rewritten ? splitRelation(relation, new Map(), survives, part => mint(relId, part), true) : null;
-    if (split) pass.relationSplits.set(relId, split);
+  for (const [relId, relation] of settled) {
+    const setId = setOf.get(relId);
+    const carriers = setId === undefined ? undefined : carried.get(setId)?.related;
+    if (setId === undefined || carriers === undefined) {
+      pass.skipRelationshipIds.add(relId);
+      continue;
+    }
+    const listed = new Set(relation.related);
+    const listIsComplete = listed.size === relation.related.length && [...carriers].every(id => listed.has(id));
+    pass.relationSplits.set(relId, {
+      leaving: new Set([...listed].filter(id => !carriers.has(id))),
+      related: listIsComplete ? null : [...carriers],
+      setIds: [setId],
+      parts: (added.get(relId) ?? []).map(part => ({ ...part, globalId: mint(relId, part) })),
+    });
   }
 }
+
+/** Whether the output filter lets the relation's line through. */
+function isWritten(ctx: PropertySetContext, relId: number, survives: (id: number) => boolean): boolean {
+  const line = writtenRelationLine(ctx, relId);
+  return line !== null && filterHiddenRefsFromRelationshipLine(line, id => !survives(id)) !== null;
+}
+
+const referenceList = (ids: readonly number[]): string => `(${ids.map(id => `#${id}`).join(',')})`;
 
 /** The line of a relation this export rewrites: several sets in the typed form, each once, and a lone one as a reference (#14588). */
 function withTypedDefinitions(line: string): string {
@@ -184,7 +278,8 @@ export function narrowSplitRelation(pass: ExportPass, relId: number, line: strin
   const split = pass.relationSplits.get(relId);
   // IFC2X3 has no list at all, not even of one set, so a conversion to it rewrites every relation.
   if (!split) return rewritten || (pass.converting && pass.schema === 'IFC2X3') ? withTypedDefinitions(line) : line;
-  const narrowed = split.leaving.size === 0 ? line : filterHiddenRefsFromRelationshipLine(line, id => split.leaving.has(id));
+  const narrowed = split.related !== null ? replaceStepArgument(line, RELATED_OBJECTS, referenceList(split.related))
+    : split.leaving.size === 0 ? line : filterHiddenRefsFromRelationshipLine(line, id => split.leaving.has(id));
   if (narrowed === null) return null;
   if (split.setIds === null) return withTypedDefinitions(narrowed);
   const definition = readStepSlots(narrowed)?.slots[RELATING_PROPERTY_DEFINITION];
@@ -210,7 +305,7 @@ export function splitRelationLines(
   for (const { globalId, related, setIds } of parts) {
     const args = [...slots];
     args[0] = `'${globalId}'`;
-    args[RELATED_OBJECTS] = `(${related.map(id => `#${id}`).join(',')})`;
+    args[RELATED_OBJECTS] = referenceList(related);
     args[RELATING_PROPERTY_DEFINITION] = withPropertyDefinitions(args[RELATING_PROPERTY_DEFINITION], setIds);
     const part = filterHiddenRefsFromRelationshipLine(`#${allocateExpressId()}=IFCRELDEFINESBYPROPERTIES(${args.join(',')});`, isOmittedFromOutput);
     if (part !== null) lines.push(part);

@@ -816,7 +816,13 @@ export rejects this option. Ordinary exports preserve their existing coordinate
 structure and bytes.
 
 An `IfcRelDefinesByProperties` that names several sets becomes one relation per
-set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. In IFC4 and IFC4X3, a
+set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. IFC2X3 also lets only
+one relation name a set, so when an IFC4 or IFC4X3 model is saved as IFC2X3,
+relations to the same set (an element and its copy, for example) are written as
+one relation that lists every element carrying the set. In order of record
+number, each relation keeps its record and `GlobalId` for the first of its sets
+that no earlier one took; the `Name` and `Description` of a relation that is
+left without a set are dropped with it. In IFC4 and IFC4X3, a
 relation the session created or edited (a copied, mirrored or split element or
 room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 
@@ -1660,7 +1666,7 @@ Rust writer derives instead of drawing at random, and except an
 `IfcRelDefinesByProperties` that names several sets: only `StepExporter` splits
 such a relation when an edit reaches one of its sets, writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation, and gives each set its own relation in IFC2X3. The shared parity fixture
+relation, and gives each set exactly one relation in IFC2X3. The shared parity fixture
 `rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
 sides. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with

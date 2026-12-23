@@ -9,6 +9,7 @@ import { posthog } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
+import { epsgMapUnit } from '@/lib/geo/epsg-map-unit';
 import type { EpsgResult } from './epsg-lookup-results';
 import { isGeographicCrsRecord } from './georef-notices';
 
@@ -81,14 +82,9 @@ function mapZoneOf({ name, projection }: EpsgResult): string | undefined {
  * height reference was chosen separately and stays.
  */
 export function epsgFields(result: EpsgResult, original?: ProjectedCRS) {
-  const unit = result.unit.toUpperCase();
-  const mapUnit = unit.includes('US') && (unit.includes('SURVEY') || unit.includes('FTUS'))
-    ? 'US SURVEY FOOT'
-    : unit === 'M' || unit.includes('METRE') || unit.includes('METER') ? 'METRE'
-      : unit === 'FT' || unit.includes('FOOT') || unit.includes('FEET') ? 'FOOT' : result.unit;
   const values = {
     name: `EPSG:${result.code}`, description: result.name, geodeticDatum: result.datum,
-    mapProjection: result.projection, mapZone: mapZoneOf(result), mapUnit,
+    mapProjection: result.projection, mapZone: mapZoneOf(result), mapUnit: epsgMapUnit(result.unit),
   };
   return (Object.keys(values) as Array<keyof typeof values>).flatMap(field => {
     const oldValue = original?.[field];

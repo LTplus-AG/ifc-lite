@@ -1203,8 +1203,8 @@ describe('IfcProjectedCRS.MapUnit carries the unit that was asked for (#3274)', 
 
   it('refuses a unit it cannot express rather than calling it metres', () => {
     // `IfcProjectedCRS.MapUnit` is `OPTIONAL IfcNamedUnit`, so `$` is valid;
-    // `.METRE.` for an inch is not merely lossy, it is false.
-    for (const unit of ['INCH', 'YARD', 'VENDOR UNIT']) {
+    // `.METRE.` for a unit of another length is not merely lossy, it is false.
+    for (const unit of ['DEGREE', 'US SURVEY MILE', 'VENDOR UNIT']) {
       const result = exportWithMapUnit(unit);
       const content = decode(result.content);
       expect(crsMapUnitLine(content), `${unit} MapUnit`).toBe('$');
@@ -1244,6 +1244,20 @@ describe('IfcProjectedCRS.MapUnit carries the unit that was asked for (#3274)', 
     const survey = decode(exportWithMapUnit('US SURVEY FOOT').content);
     expect(crsMapUnitLine(survey)).toMatch(/IFCCONVERSIONBASEDUNIT\(#\d+,\.LENGTHUNIT\.,'US SURVEY FOOT',#\d+\);$/);
     expect(survey).not.toContain('IFCLENGTHMEASURE(0.3048)');
+  });
+
+  it('writes the inch and the EPSG survey units with their own name and exact ratio (#14603)', () => {
+    for (const [unit, name, factor] of [
+      ['INCH', 'INCH', '0.0254'], ['YARD', 'YARD', '0.9144'], ['link', 'LINK', '0.201168'],
+      ["Clarke's link", "CLARKE''S LINK", '0.201166195164'], ['Gold Coast foot', 'GOLD COAST FOOT', '0.304799710181509'],
+      ['German legal metre', 'GERMAN LEGAL METRE', '1.0000135965'],
+    ]) {
+      const result = exportWithMapUnit(unit);
+      const content = decode(result.content);
+      expect(crsMapUnitLine(content), unit).toContain(`,.LENGTHUNIT.,'${name}',`);
+      expect(content, unit).toContain(`IFCLENGTHMEASURE(${factor})`);
+      expect(result.stats.warnings, unit).toEqual([]);
+    }
   });
 
   it('normalizeMapUnitName reads the whole name, not a substring of it', () => {

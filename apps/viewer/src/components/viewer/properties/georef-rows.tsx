@@ -215,7 +215,7 @@ export function GeorefRow({ label, value, defaultValue, suffix, isComputed, isNu
                     className="flex-1 text-xs font-mono px-1.5 py-1 border border-input bg-card text-foreground outline-none focus:ring-1 focus:ring-ring"
                   >
                     <option value="">{t('properties.georef.selectPlaceholder')}</option>
-                    {hint.suggestions?.map(s => <option key={s} value={s}>{s}</option>)}
+                    {[...new Set([...(hint.suggestions ?? []), ...(typeof value === 'string' && value ? [value] : [])])].map(s => <option key={s} value={s}>{s}</option>)}
                   </select>
                 ) : (
                   <Input

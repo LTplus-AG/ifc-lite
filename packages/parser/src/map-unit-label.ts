@@ -13,12 +13,8 @@
  * the shared vectors in rust/core/tests/fixtures/georef_vectors.json.
  */
 
+import { SURVEY_LENGTH_UNITS, foldUnitLabel } from './survey-length-units.js';
 import { CONVERSION_BASED_UNIT_FACTORS, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
-
-/** Fold a free-text unit label to its alphanumerics, upper-cased. */
-function foldUnitLabel(label: string): string {
-  return label.toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
 
 /** Split a free-text unit label into upper-cased alphanumeric tokens. */
 function tokenizeUnitLabel(label: string): string[] {
@@ -32,7 +28,8 @@ const US_SURVEY_FOOT_SCALE = 1200 / 3937;
  * Exact-match table for an `ePSet_ProjectedCRS.MapUnit` free-text label,
  * DERIVED rather than hand-written: every member of the `IfcSIPrefix` EXPRESS
  * enumeration crossed with the METRE/METER spellings, the unprefixed base,
- * and the conversion-based length units from the shared table.
+ * the conversion-based length units from the shared table, and the EPSG
+ * survey units.
  *
  * A `Map` rather than an object literal so a label like `CONSTRUCTOR` cannot
  * resolve through `Object.prototype`.
@@ -48,6 +45,7 @@ const MAP_UNIT_LABEL_SCALE: Map<string, number> = (() => {
   for (const [name, factor] of Object.entries(CONVERSION_BASED_UNIT_FACTORS)) {
     table.set(foldUnitLabel(name), factor);
   }
+  for (const [name, metres] of SURVEY_LENGTH_UNITS) table.set(foldUnitLabel(name), metres);
   // The US survey foot is a different ratio from the international foot
   // (1200/3937 vs 0.3048) and is spelled several ways in the wild. These are
   // the accepted spellings, matched exactly rather than sniffed for.
@@ -93,6 +91,8 @@ function isUsSurveyFootTokens(tokens: string[]): boolean {
  *   sixteen `IfcSIPrefix` members (`MILLIMETRE` … `GIGAMETER`);
  * - the conversion-based length units of the shared table (`FOOT`, `FEET`,
  *   `INCH`, `YARD`, `MILE`);
+ * - the EPSG survey units by their full name (`Clarke's link`,
+ *   `British foot (Sears 1922)`, see `survey-length-units.ts`);
  * - one English plural suffix on any of the above, stripped once and then
  *   re-matched exactly: `METRES`, `KILOMETERS`, `MILLIMETRES`, `INCHES`,
  *   `MILES`;

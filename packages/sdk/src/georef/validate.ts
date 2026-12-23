@@ -41,7 +41,7 @@ export function requireMapUnit(value: unknown, path = 'ProjectedCRS.MapUnit'): s
   if (!isExpressibleMapUnit(unit)) {
     throw new GeoreferencingError(
       'INVALID_INPUT',
-      `${path} ${JSON.stringify(unit)} is not a length unit ifc-lite can write: use METRE (with any SI prefix, e.g. MILLIMETRE), FOOT or US SURVEY FOOT.`,
+      `${path} ${JSON.stringify(unit)} is not a length unit ifc-lite can write: use METRE (with any SI prefix, e.g. MILLIMETRE), INCH, FOOT, YARD, MILE, US SURVEY FOOT or a survey unit by its EPSG name (e.g. CLARKE'S LINK).`,
       [path],
     );
   }

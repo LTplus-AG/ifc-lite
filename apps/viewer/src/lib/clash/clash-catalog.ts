@@ -30,7 +30,7 @@ import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportCon
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
-import { ClashRunInterruptedError } from './one-storey-height';
+import { ClashRunInterruptedError, sameShapes } from './one-storey-height';
 import { CompactStepExclusions } from './clash-compact-exclusions';
 import {
   absorbF32WorldBounds,
@@ -167,7 +167,7 @@ async function buildClashCatalogInner(
   const checkFrameCurrent = () => {
     if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
     const cur = useViewerStore.getState();
-    if (cur.modelPlacement.revision !== startPlacementRev || cur.models !== startModels) {
+    if (cur.modelPlacement.revision !== startPlacementRev || !sameShapes(startModels, cur.models)) {
       throw new ClashRunInterruptedError('modelsChanged');
     }
   };

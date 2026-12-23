@@ -53,6 +53,10 @@ const shown = ({ view }: Session, ids: number[]) => ids.map(id => [
   ...view.getForEntity(id).map(set => [set.name, set.properties.map(p => [p.name, p.value])]),
   ...view.getQuantitiesForEntity(id).filter(set => set.name === QTO).map(set => [set.name, set.quantities.map(q => [q.name, q.value])]),
 ]);
+/** The property sets alone, in a fixed order: a save writes new sets where it likes, and
+ * a session lists no unedited quantity set of a copy, which its file does have. */
+const properties = (sets: ReturnType<typeof shown>) => sets.map(element => element.filter(([name]) => name !== QTO)
+  .map(set => JSON.stringify(set)).sort());
 async function replay(s: Session, file: Uint8Array): Promise<Session> {
   const fresh = await open(file);
   for (const entity of s.view.getNewEntities()) fresh.view.restoreNewEntity(structuredClone(entity));
@@ -73,7 +77,11 @@ const EDITS: Record<string, (view: MutablePropertyView) => void> = {
 };
 const FILES = ['one set', 'a predefined set of the same name', 'two sets and a predefined set of the same name'];
 
-it.each(FILES.flatMap(file => Object.keys(EDITS).map(edit => [edit, file] as const)))('%s, then a copy, on an element with %s', async (edit, name) => {
+// Renaming a member that two sets of one name have is refused as ambiguous.
+const CASES = FILES.flatMap(file => Object.keys(EDITS).map(edit => [edit, file] as const))
+  .filter(([edit, file]) => edit !== 'renamed property' || !file.startsWith('two sets'));
+
+it.each(CASES)('%s, then a copy, on an element with %s', async (edit, name) => {
   const s = await open(files[name]);
   EDITS[edit](s.view);
   const ids = [wall, copy(s)], expected = shown(s, ids);
@@ -81,7 +89,9 @@ it.each(FILES.flatMap(file => Object.keys(EDITS).map(edit => [edit, file] as con
   expect(shown(replayed, ids)).toEqual(expected);
   // The replayed view journals the same state, so a second replay agrees too.
   expect(shown(await replay(replayed, files[name]), ids)).toEqual(expected);
-  for (const session of [s, replayed]) expect(shown(await open(session.save()), ids)).toEqual(expected);
+  const inFile = shown(await open(s.save()), ids);
+  expect(shown(await open(replayed.save()), ids)).toEqual(inFile);
+  expect(properties(inFile)).toEqual(properties(expected));
 });
 
 it('an element deleted and restored keeps its edits, and a deleted one stays deleted', async () => {

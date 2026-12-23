@@ -3,10 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! WallLocalFrame (stage B, first): cut a plan-rotated wall in its own
-//! axis-aligned, origin-centred frame, retrying once on snapped operands when
-//! the first cut comes back open or an opening only touches the host. The
-//! frame recursion runs the frame-local chain again with
-//! `allow_local_frame: false` (#3641).
+//! axis-aligned, origin-centred frame, on snapped operands when two openings
+//! almost meet, and retrying once on them when the first cut comes back open or
+//! an opening only touches the host. The frame recursion runs the frame-local
+//! chain again with `allow_local_frame: false` (#3641).
 
 use super::super::flush::recess_face_tol;
 use super::super::frame_snap;
@@ -22,6 +22,14 @@ use crate::mesh_check::triangle_shape;
 use crate::program::openings::execute::Execution;
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 use nalgebra::Matrix3;
+
+/// Relative volume by which snapping alone may leave more wall: it moves faces
+/// by micrometres.
+const SAME_VOLUME: f64 = 1.0e-4;
+
+#[cfg(test)]
+#[path = "touching_openings_tests.rs"]
+mod touching_openings_tests;
 
 impl Execution {
     /// Cut a plan-rotated wall's openings in the wall's own axis-aligned,
@@ -104,6 +112,46 @@ impl Execution {
         let frame_relative = host_world_bounds != ((mn.x, mn.y, mn.z), (mx.x, mx.y, mx.z));
         let frame = Matrix3::from_columns(&axes);
         let center_point = Point3::from(center);
+        // The cut as it is emitted, rotated back, when it is closed. For a
+        // frame-relative host the closure is judged on that emitted mesh, after
+        // the degenerate-triangle hygiene. Stored that way, a cut can be closed
+        // on the frame's grid only through µm slivers that hygiene then drops
+        // (#5739). The world frame's test is unchanged, so its output is too.
+        let closed_emitted = |cut: &Mesh| {
+            if frame_relative {
+                let emitted = rotate_mesh_from_frame(cut, &frame, &center_point);
+                frame_snap::closed_as_emitted(&emitted).then_some(emitted)
+            } else {
+                frame_snap::closed_and_consistently_wound(cut)
+                    .then(|| rotate_mesh_from_frame(cut, &frame, &center_point))
+            }
+        };
+        let cut_snapped = |mut host: Mesh, only: Option<&[usize]>| {
+            let mut openings = local_ctx.openings.clone();
+            frame_snap::snap_to_frame_planes(&mut host, &mut openings, only, snap_tolerance);
+            let merged_openings = GeometryRouter::merge_rectangular_openings(&openings);
+            let ctx = VoidContext { merged_openings, openings, param: None, bool2d: None };
+            self.cut_in_frame(host, &ctx, element_id, host_world_bounds, false)
+        };
+        // Openings authored face to face that storage moved apart are cut
+        // snapped first. Cut as stored, the wall between the two faces can stay
+        // as a sheet across the opening, and that cut is closed, so the closure
+        // test below never sends it to the retry. A snapped cut that is open or
+        // lost an opening is dropped, and its exact work is not counted: the
+        // cut as stored gets the budget it would have had alone.
+        let mut snapped_is_open = false;
+        let snapped = frame_snap::openings_nearly_touch(&local_ctx.openings, snap_tolerance).then(|| {
+            let budget = crate::kernel::budget::snapshot_counters();
+            let cut = cut_snapped(host_local.clone(), None);
+            #[cfg(test)]
+            let cut = touching_openings_tests::tamper(self, &host_local, cut);
+            crate::kernel::budget::restore_counters(budget);
+            let effects = self.split_off(diag_before);
+            let emitted = closed_emitted(&cut);
+            snapped_is_open = emitted.is_none();
+            let volume = frame_snap::enclosed_volume(&cut);
+            emitted.filter(|_| !effects.lost_a_cut()).map(|emitted| (emitted, volume, effects))
+        }).flatten();
         let result_local = self
             .cut_in_frame(host_local, &local_ctx, element_id, host_world_bounds, false);
         // Rotation-only positions retain the far centre in `Mesh::origin`.
@@ -125,59 +173,42 @@ impl Execution {
         // it was authored on, and the cut is closed with the chips in it. That
         // retry must also come back with fewer slivers, by the census measure:
         // snapping a cut that was clean only moves its faces.
-        //
-        // For a frame-relative host the closure is judged on the cut as it will
-        // be emitted: rotated back and after the degenerate-triangle hygiene.
-        // Stored that way, a cut can be closed on the frame's grid only through
-        // µm slivers that hygiene then drops (#5739). The world frame's test is
-        // unchanged, so its output is too.
         let closed = if frame_relative {
             frame_snap::closed_as_emitted(&result)
         } else {
             frame_snap::closed_and_consistently_wound(&result_local)
         };
+        // The snapped cut must remove at least what the cut as stored removes: a
+        // whole host is closed too. An open or damaged cut is no measure.
+        if let Some((emitted, volume, effects)) = snapped {
+            let stored_failed =
+                (!closed && !result_local.positions.is_empty()) || self.lost_a_cut_since(diag_before);
+            if stored_failed || volume <= frame_snap::enclosed_volume(&result_local) * (1.0 + SAME_VOLUME) {
+                self.restore(diag_before, effects);
+                return Some(emitted);
+            }
+        }
         // Slivers of a closed cut by an opening that only touches the host:
         // `Some` when that cut is retried too.
         let first_slivers =
             (closed && !touching.is_empty()).then(|| triangle_shape(&result_local).slivers).filter(|&n| n > 0);
-        if !result_local.positions.is_empty() && (!closed || first_slivers.is_some()) {
+        if !result_local.positions.is_empty() && ((!closed && !snapped_is_open) || first_slivers.is_some()) {
             let first_volume = frame_snap::enclosed_volume(&result_local);
             // Only the kept run may leave a diagnostics record.
             let diag_first = self.split_off(diag_before);
             // Rebuilt rather than kept from above: the clean path pays nothing.
-            let mut host_snapped = mesh_to_frame(mesh, &axes, center);
-            let mut openings_snapped = local_ctx.openings.clone();
+            let host = mesh_to_frame(mesh, &axes, center);
             // A closed cut snaps only the openings that touch, so the snap
             // cannot close a thin slot elsewhere in the host. An open cut's
-            // retry snaps them all, as it always has.
+            // retry snaps them all, as it always has, unless that very cut
+            // was made above and came back open.
             let only = first_slivers.is_some().then_some(touching.as_slice());
-            frame_snap::snap_to_frame_planes(&mut host_snapped, &mut openings_snapped, only, snap_tolerance);
-            let snapped_ctx = VoidContext {
-                merged_openings: GeometryRouter::merge_rectangular_openings(&openings_snapped),
-                openings: openings_snapped,
-                param: None,
-                bool2d: None,
-            };
-            let retry = self.cut_in_frame(
-                host_snapped,
-                &snapped_ctx,
-                element_id,
-                host_world_bounds,
-                false,
-            );
+            let retry = cut_snapped(host, only);
             let retry_volume = frame_snap::enclosed_volume(&retry);
             let same_cut = (retry_volume - first_volume).abs()
                 <= 1.0e-3 * first_volume.abs().max(retry_volume.abs());
             let fewer_slivers = || first_slivers.is_none_or(|n| triangle_shape(&retry).slivers < n);
-            let accepted = if !same_cut || !fewer_slivers() {
-                None
-            } else if frame_relative {
-                let emitted = rotate_mesh_from_frame(&retry, &frame, &center_point);
-                frame_snap::closed_as_emitted(&emitted).then_some(emitted)
-            } else {
-                frame_snap::closed_and_consistently_wound(&retry)
-                    .then(|| rotate_mesh_from_frame(&retry, &frame, &center_point))
-            };
+            let accepted = if same_cut && fewer_slivers() { closed_emitted(&retry) } else { None };
             if let Some(emitted) = accepted {
                 result = emitted;
             } else {

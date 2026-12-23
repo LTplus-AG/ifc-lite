@@ -69,6 +69,15 @@ impl Execution {
         effects.append(kept);
     }
 
+    /// Whether a cut was refused, damaged or left out since `mark`.
+    pub(crate) fn lost_a_cut_since(&self, mark: usize) -> bool {
+        let mut effects = self.effects.borrow_mut();
+        let recent = effects.split_off(mark);
+        let lost = recent.lost_a_cut();
+        effects.append(recent);
+        lost
+    }
+
     pub(crate) fn capture_failures<'a>(
         &'a self,
         clipper: &'a ClippingProcessor,
@@ -90,7 +99,6 @@ impl Execution {
     }
 
     pub(crate) fn record_incomplete_cut(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.push(Effect::IncompleteCut);
     }
 

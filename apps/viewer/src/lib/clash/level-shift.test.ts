@@ -12,17 +12,19 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import type { StoreApi } from 'zustand';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { seedCoincidentWalls } from '@/test/clash-run-fixture';
 import { geometryBackingCommand } from '@/lib/geometry-backing/backing-debug-hook';
 import type { TapState } from '@/lib/geometry-backing/store-backing-tap';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { buildClashCatalog } from './clash-catalog';
-import { carryDetectedLift, levelShiftSince, settleDetectedLift } from './level-shift';
+import { carryDetectedLift, levelShiftSince, rememberDetectedLift, settleDetectedLift } from './level-shift';
 
 const LIFT = 7;
 const wall = (ref: number) => ({ model: 'A', key: `wall-${ref}`, ref, tag: 'IfcWall' });
@@ -67,6 +69,7 @@ for (const source of ['memory', 'storage'] as const) {
     assert.ok(Math.abs(found - (source === 'memory' ? LIFT : 0)) < 1e-3, `setup: the catalog found wall 1 at ${found}`);
 
     const result = {};
+    assert.ok(settleDetectedLift(catalog.federationIdentity, useViewerStore.getState()));
     carryDetectedLift(catalog.federationIdentity, result);
     const shownAt = () => found + levelShiftSince(result, useViewerStore.getState())(wall(1));
     assert.ok(Math.abs(shownAt() - LIFT) < 1e-3, `in Exploded: ${shownAt()}`);
@@ -90,3 +93,25 @@ for (const [what, moves, shift] of [['did not move', [], LIFT], ['moved', [3], 0
     assert.equal(levelShiftSince(result, useViewerStore.getState())(wall(1)), shift);
   });
 }
+
+it('a published result does not keep the store or the meshes of its models', async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const run = {}, result = {}; // the run's identity stays in memory too: it is what the result is checked against
+  const held = (() => {
+    const store = {} as NonNullable<FederatedModel['ifcDataStore']>, mesh = {};
+    const state = {
+      models: new Map([['A', { ifcDataStore: store } as FederatedModel]]),
+      appliedEntityLevelOffsets: new Map([['A', { store, offsets: new Map([[1, LIFT]]), geometryRefs: new Map([[1, mesh]]) }]]),
+    };
+    rememberDetectedLift(run, state);
+    assert.ok(settleDetectedLift(run, state));
+    carryDetectedLift(run, result);
+    return { store: new WeakRef<object>(store), mesh: new WeakRef<object>(mesh) };
+  })();
+  for (let i = 0; i < 10 && (held.store.deref() || held.mesh.deref()); i++) { await new Promise((r) => setTimeout(r, 0)); gc(); }
+  assert.equal(held.store.deref(), undefined, 'the store is let go');
+  assert.equal(held.mesh.deref(), undefined, 'the mesh is let go');
+  assert.equal(levelShiftSince(result, useViewerStore.getState())(wall(1)), -LIFT, 'the lift is still known');
+  assert.ok(run);
+});

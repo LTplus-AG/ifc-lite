@@ -550,6 +550,14 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     });
   }
 
+  /** Explode the storeys inside a run: the meshes have moved by 7 m when this returns. */
+  function explodeNow(): void {
+    const lowest = () => heights(useViewerStore.getState().models.get('A')!.geometryResult!.meshes[0].positions)[0];
+    flushSync(() => useViewerStore.setState({ levelDisplayMode: 'exploded' }));
+    for (let i = 0; i < 5 && lowest() === 0; i++) flushSync(() => {});
+    assert.equal(lowest(), 7, 'setup: the meshes moved');
+  }
+
   // The engine then measures the gap between B and C at their new height: no difference is left to apply.
   it('frames a clearance finding where it is shown when the storeys are exploded while the run is going', async () => {
     const lift = createRoot(document.createElement('div'));
@@ -558,14 +566,11 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
       await seed({ body: STOREY_BODY });
       await act(async () => { lift.render(<StoreyLift />); });
       await act(async () => { useViewerStore.setState({ explodedGap: 10 }); });
-      const lowest = () => heights(useViewerStore.getState().models.get('A')!.geometryResult!.meshes[0].positions)[0];
       let movedDuringRun = false;
       stop = useViewerStore.subscribe((s) => {
         if (movedDuringRun || !s.clashRunning || s.clashProgress?.phase !== 'narrow') return;
         movedDuringRun = true;
-        flushSync(() => useViewerStore.setState({ levelDisplayMode: 'exploded' }));
-        for (let i = 0; i < 5 && lowest() === 0; i++) flushSync(() => {});
-        assert.equal(lowest(), 7, 'setup: the meshes moved before the engine measured the pair');
+        explodeNow();
       });
       await act(async () => { await api!.run([{ ...ALL_RULE, mode: 'clearance', clearance: 2 }]); });
       assert.ok(movedDuringRun, 'setup: the storeys moved during the run');
@@ -576,6 +581,32 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
       assert.ok((min + max) / 2 >= 7 && (min + max) / 2 <= 8, `the camera frames ${min} to ${max}, the pair is at 7 to 8`);
     } finally {
       stop();
+      await act(async () => lift.unmount());
+    }
+  });
+
+  // Two edited walls in memory, the rest in the browser cache: the scan reads the walls after the cache answered.
+  it('frames a duplicate where it is shown when the storeys are exploded while the scan reads the cache', async () => {
+    const lift = createRoot(document.createElement('div'));
+    try {
+      await seed({ body: STOREY_BODY });
+      const model = useViewerStore.getState().models.get('A')!;
+      let reads = 0;
+      setOpfsAnalysisBacking(model.ifcDataStore!, {
+        flatEvidence: [{ expressId: WALL_C }],
+        readMeshes: async () => { if (reads++ === 0) explodeNow(); return [boxMesh(WALL_C, 3)]; },
+      });
+      const meshes = [boxMesh(1, 0), boxMesh(2, 0)];
+      await act(async () => { useViewerStore.setState({ explodedGap: 10, models: new Map([['A', { ...model, geometryResult: { ...model.geometryResult!, meshes } }]]) }); });
+      await act(async () => { lift.render(<StoreyLift />); });
+      await act(async () => { await api!.runDuplicates(); });
+      assert.equal(reads, 1, 'setup: the storeys moved during the read');
+      const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
+      assert.equal(clashElementCache.current.size, 0, 'no copies are kept from a scan that saw two heights');
+      const [min, max] = await framedHeights(clash);
+      assert.deepEqual(pairHeights(clash), [7, 8]);
+      assert.ok(Math.abs((min + max) / 2 - 7.5) < 1e-6, `the camera frames ${min} to ${max}, the pair is at 7 to 8`);
+    } finally {
       await act(async () => lift.unmount());
     }
   });

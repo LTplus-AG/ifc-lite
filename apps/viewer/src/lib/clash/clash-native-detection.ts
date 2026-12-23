@@ -342,12 +342,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
+      // Gathering waits for cached geometry, so the storeys can move in between here too.
+      const oneHeight = settleDetectedLift(federationIdentity, useViewerStore.getState());
       const res = findDuplicates(elements, {
         exclusions,
         positionTolerance: state.clashDuplicateTolerance,
       });
       if (!publishClashResult(federationIdentity, res, owns, stamp, { kind: 'duplicates' }, { exclusions, tagInputs: null, presets: [], rules: [], elementTypes: elements })) return;
-      keepClashElements(res, elements);
+      if (oneHeight) keepClashElements(res, elements);
+      else elementsByIdentity.current = new Map();
       const sets = groupDuplicateSets(res);
       state.setClashGroups(sets);
       state.setClashSelectedId(null);

@@ -679,14 +679,15 @@ fn issue_14115_a_bend_between_neighbouring_floats_is_kept() {
         let line = closed_by_polyline(2, &["(0.,0.)", "(1.,0.)", "(2.,0.)"], ends, None, back);
         line.assert_volume(4.0, 1e-6, ends);
     }
-    // A closed curve over such a span: no sample leaves its start.
+    // A closed curve over such a span: no sample leaves its start. The area
+    // is 15, less 0.06 where round outlines are simplified by up to 10 mm.
     let data = format!(
-        "{HOST}#30=IFCCARTESIANPOINT((0.,0.));\n#31=IFCCARTESIANPOINT((1.,0.));\n#32=IFCCARTESIANPOINT((0.,1.));\n\
+        "{HOST}#30=IFCCARTESIANPOINT((0.,0.));\n#31=IFCCARTESIANPOINT((10.,0.));\n#32=IFCCARTESIANPOINT((0.,10.));\n\
 #36=IFCBSPLINECURVEWITHKNOTS(3,(#30,#31,#32,#30),.UNSPECIFIED.,.T.,.F.,(4,4),(1.,1.0000000000000002),.UNSPECIFIED.);\n\
 #37=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#36);\n#39=IFCCOMPOSITECURVE((#37),.F.);\n\
 #40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#39);\n#41=IFCEXTRUDEDAREASOLID(#40,#4,#2,1.);\n"
     );
-    mesh_item(&data, 41).assert_volume(0.15, 0.001, "a loop");
+    mesh_item(&data, 41).assert_volume(15.0, 0.1, "a loop");
     // A corner whose double knot was rounded into two: two parabolas, each
     // 2/3 below y = 0, under a rectangle 4 wide and 2 high.
     let split = closed_by_polyline(

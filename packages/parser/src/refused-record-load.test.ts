@@ -24,6 +24,8 @@ const step = (extra: number) => `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\
 #23=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT8',$,$,$,#1,(#10)${pad(extra)});
 ENDSEC;\nEND-ISO-10303-21;\n`;
 const WIDE = [11, 12, 13, 14, 24, 21, 22, 23];
+/** The one container among them, which keeps its row. */
+const STOREY = 12;
 
 const load = (text: string, deferPropertyAtomIndex = false) => new IfcParser().parseColumnar(
   new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true, deferPropertyAtomIndex });
@@ -44,13 +46,31 @@ describe('a record too wide to build, when a file loads (#14546)', () => {
     const refusals = spyOnRefusals();
     const store = await load(step(260), deferred);
     expect(refusals()).toEqual(WIDE);
-    for (const id of WIDE) {
+    for (const id of WIDE.filter((wide) => wide !== STOREY)) {
       expect(store.entities.getGlobalId(id), `#${id}`).toBe('');
       expect(store.entities.getTypeName(id), `#${id}`).toBe('Unknown');
     }
+    expect(store.entities.getTypeName(STOREY)).toBe('IfcBuildingStorey');
     expect(store.entities.getName(10)).toBe('Good');
     // An export writes the file's records back from the id index.
     expect(store.entityIndex.byId.has(11)).toBe(true);
+  });
+
+  // Without the container's row, the valid records under it left the hierarchy.
+  it.each([1, 2, 3])('keeps what is under a refused container in the hierarchy (#%i)', async (wide) => {
+    const refusals = spyOnRefusals();
+    const tail = (id: number) => pad(id === wide ? 260 : 0);
+    const store = await load(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;
+#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,$,$${tail(1)});
+#2=IFCBUILDING('0aBcDeFgHiJkLmNoPqRsT1',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$${tail(2)});
+#3=IFCBUILDINGSTOREY('0aBcDeFgHiJkLmNoPqRsT2',$,'S',$,$,$,$,$,.ELEMENT.,3.${tail(3)});
+#10=IFCWALL('0aBcDeFgHiJkLmNoPqRsT3',$,'Good',$,$,$,$,$,$);
+#20=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT4',$,$,$,#1,(#2));
+#21=IFCRELAGGREGATES('0aBcDeFgHiJkLmNoPqRsT5',$,$,$,#2,(#3));
+#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('0aBcDeFgHiJkLmNoPqRsT6',$,$,$,(#10),#3);
+ENDSEC;\nEND-ISO-10303-21;\n`);
+    expect(refusals()).toEqual([wide]);
+    expect([...store.spatialHierarchy!.elementToStorey]).toEqual([[10, 3]]);
   });
 
   // The length unit is read from the id index again, after the check at load.

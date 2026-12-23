@@ -57,10 +57,11 @@ export async function prepareColumnarEntities(
   /** `ParseOptions.lazyIndexes`: back `byType` with a `LazyByTypeMap` over the primary columns. */
   lazyIndexes = false,
   /** The bytes `input` points into. A record too wide to build is refused from
-   * them (#14546): it enters no bucket, so it is no row of the entity table and
-   * gives no edge. It stays in the id index: that lists the file's records, and
-   * an export writes them back from it. Read only in the loop below, never in a
-   * closure: the returned ones outlive the load and would keep the file (#2183). */
+   * them (#14546): unless it is a spatial container, it enters no bucket, so it
+   * is no row of the entity table and gives no edge. It stays in the id index:
+   * that lists the file's records, and an export writes them back from it. Read
+   * only in the loop below, never in a closure: the returned ones outlive the
+   * load and would keep the file (#2183). */
   source?: Uint8Array | IfcSourceBytes,
 ) {
   assertRootDerivationIsLive();
@@ -289,7 +290,9 @@ export async function prepareColumnarEntities(
     // the geometry pass counts what it refuses.
     if (cat === CAT_SKIP) continue;
     const ref = refAt(i);
-    if (source !== undefined && refuseTooWideAtLoad(source, ref)) continue;
+    // A refused container is reported and keeps its row: without one, the valid
+    // records under it would drop out of the spatial hierarchy.
+    if (source !== undefined && refuseTooWideAtLoad(source, ref) && cat !== CAT_SPATIAL) continue;
     if (cat === CAT_PROPERTY_ENTITY) {
       if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
       else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);

@@ -303,6 +303,8 @@ export const pack46It = {
   "viewerShell.staleDeployment.notice": "È disponibile una nuova versione del visualizzatore: ricarica per continuare.",
   "viewerShell.staleDeployment.offline": "Sei offline. Riconnettiti per continuare.",
   "viewerShell.staleDeployment.reconnected": "Connessione ripristinata. Ricarica la pagina per continuare.",
+  "viewerShell.staleDeployment.unsaved": "Le modifiche non salvate andranno perse.",
+  "viewerShell.missingFile.message": "Questa funzione non è disponibile al momento: non è stato possibile caricare un file necessario. Tutto ciò che è aperto resta aperto. Riprova più tardi.",
   "viewerShell.staleDeployment.reopenPrompt": "Il visualizzatore è stato aggiornato a una nuova versione e ricaricato. Apri di nuovo {files} per continuare.",
   "viewerShell.staleDeployment.reopenAction": "Apri file…",
   "viewerShell.hostConfig.errorTitle": "Il visualizzatore non si è avviato",

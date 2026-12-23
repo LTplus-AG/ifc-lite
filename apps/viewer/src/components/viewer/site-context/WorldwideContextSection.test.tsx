@@ -11,6 +11,8 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, before, test } from 'node:test';
 import { act } from 'react';
 import { configureCrsLoaders } from '@ifc-lite/geo';
@@ -19,6 +21,8 @@ import type { SiteContextIssue } from '@ifc-lite/site-context';
 import { removeFederatedModel } from '@/hooks/ingest/federationRemove';
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { resolve } from '@/i18n/registry';
+import { installWasmVersionSkewRecovery } from '@/lib/wasm-version-skew';
+import { installChunkVersionSkewRecovery } from '@/lib/chunk-version-skew';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
 import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from '@/lib/site-context/worldwide-context-plan';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -662,4 +666,53 @@ test('a position that cannot be worked out is explained, and Try again picks it 
   assert.deepEqual(alerts(root), []);
   await loadAll(root);
   assert.deepEqual(contextKinds(), ['terrain', 'buildings']);
+});
+
+test('#14702 the context engine is missing from the site: the pad says so each time, nothing reloads, all layers stay', async (t) => {
+  const reload = t.mock.method(window.location, 'reload', () => {});
+  // The tab's own version is the live one, as on the site that lacked the file.
+  const entry = document.createElement('script');
+  entry.setAttribute('type', 'module');
+  entry.setAttribute('src', '/assets/main-aaaa.js');
+  document.head.append(entry);
+  t.after(() => entry.remove());
+  t.mock.method(globalThis, 'fetch', async () => new Response(document.head.innerHTML));
+  // Node reads the engine from disk where a browser fetches it. This is what the engine says for a 404,
+  // and Vite, which wraps its lazy import and start together, announces it before the caller hears of it.
+  const readFile = fs.promises.readFile;
+  t.mock.method(fs.promises, 'readFile', (async (path: Parameters<typeof readFile>[0], ...rest: unknown[]) => {
+    if (String(path).endsWith('ifc_lite_context_bg.wasm')) {
+      const missing = new Error("failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/ifc_lite_context_bg-DGIhe_QG.wasm'");
+      window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: missing }));
+      throw missing;
+    }
+    return Reflect.apply(readFile, fs.promises, [path, ...rest]);
+  }) as typeof readFile);
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  installWasmVersionSkewRecovery();
+  installChunkVersionSkewRecovery();
+
+  const { root } = await openReady(await projectAt(TOKYO));
+  await loadAll(root);
+  const terrain = [...state().siteContextModels].find(([, record]) => record.kind === 'terrain')?.[0];
+  assert.ok(terrain);
+  state().updateModel(terrain, { geometryResult: {
+    meshes: [{
+      expressId: 1, color: [1, 1, 1, 1], indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      positions: new Float32Array([-50, 3, -50, 50, 3, -50, 50, 3, 50, -50, 3, 50]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    }],
+    totalVertices: 4, totalTriangles: 2, coordinateInfo: COORDINATES,
+  } });
+  const before = scene();
+  for (const click_ of ['first', 'second']) {
+    await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the pad can be cut');
+    click(button(root, 'siteContext.worldwide.cutPad')!);
+    await waitFor(() => alerts(root).includes(resolve('viewerShell.missingFile.message')), `the ${click_} click is answered`);
+    await settle();
+    assert.equal(reload.mock.callCount(), 0);
+    assert.equal(root.textContent?.includes('failed to fetch Wasm'), false, 'no raw engine text');
+    assert.deepEqual(scene(), before);
+  }
 });

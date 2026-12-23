@@ -32,11 +32,14 @@ export function loadFailureReporter(
   activity: { fail(message: string): string },
   retryThisLoad: (() => void) | null,
   onLoadError: ((message: string) => void) | undefined,
+  /** Surroundings report in their own panel: the card would say the model failed while it is open (#14702). */
+  surroundings = false,
 ): LoadFailureReporter {
   return (message, code, retry = retryThisLoad) => {
     const rawSimd = code !== 'wasm_simd_unsupported' && classifyLoadError(message) === 'wasm_simd_unsupported';
     const noSimd = rawSimd || code === 'wasm_simd_unsupported';
     const shown = activity.fail(rawSimd ? formatLoadError(message) : message);
+    if (surroundings) { onLoadError?.(shown); return; }
     reportLoadFailure(shown, noSimd ? 'wasm_simd_unsupported' : code, noSimd ? null : retry, onLoadError, file);
   };
 }

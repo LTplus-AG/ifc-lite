@@ -173,6 +173,8 @@ export const pack46Ru = {
   "viewerShell.staleDeployment.notice": "Доступна новая версия просмотрщика — перезагрузите для продолжения.",
   "viewerShell.staleDeployment.offline": "Нет подключения к интернету. Восстановите подключение, чтобы продолжить.",
   "viewerShell.staleDeployment.reconnected": "Подключение восстановлено. Перезагрузите страницу, чтобы продолжить.",
+  "viewerShell.staleDeployment.unsaved": "Несохранённые изменения будут потеряны.",
+  "viewerShell.missingFile.message": "Эта функция сейчас недоступна: не удалось загрузить нужный файл. Всё, что открыто, останется открытым. Повторите попытку позже.",
   "viewerShell.staleDeployment.reopenPrompt": "Программа просмотра обновилась до новой версии и перезагрузилась. Откройте {files} снова, чтобы продолжить.",
   "viewerShell.staleDeployment.reopenAction": "Открыть файл…",
   "viewerShell.hostConfig.errorTitle": "Не удалось запустить средство просмотра",

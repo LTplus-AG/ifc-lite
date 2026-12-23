@@ -307,7 +307,7 @@ export const propertiesIt = {
   "properties.locationMap.searchPlaceholder": "Cerca un luogo...",
   "properties.locationMap.resolvingCoordinates": "Risoluzione delle coordinate...",
   "properties.locationMap.unavailableOnDevice": "Anteprima della mappa non disponibile su questo dispositivo",
-  "properties.locationMap.mapLoadFailed": "Impossibile caricare il componente mappa. Controlla la connessione e ricarica la pagina.",
+  "properties.locationMap.mapLoadFailed": "Impossibile caricare il componente mappa. Controlla la connessione e riprova più tardi.",
   "properties.locationMap.graphicsUnavailable": "Il browser non ha potuto fornire la grafica per la mappa. Coordinate, ricerca e link sotto continuano a funzionare; ricaricare la pagina potrebbe ripristinarla.",
   "properties.locationMap.clickToPlacePin": "Fai clic sulla mappa per impostare l'origine",
   "properties.locationMap.newPosition": "Nuova origine",

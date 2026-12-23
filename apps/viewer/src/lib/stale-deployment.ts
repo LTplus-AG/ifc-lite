@@ -4,16 +4,17 @@
 
 /**
  * One answer to "is this tab running an out-of-date deployment?", and one
- * persistent "reload to continue" notice for when it is (#5609).
+ * persistent "reload to continue" notice for when it is (#5609). The same place
+ * holds the notice for a file that is missing from the version that is live,
+ * where a reload cannot help (#14702); ./missing-file.ts decides which it is.
  *
  * A tab left open across a deploy loses its content-hashed assets three ways:
  * a lazy JS/CSS chunk (./chunk-version-skew.ts), the engine binary, and the
- * geometry worker script (both ./wasm-version-skew.ts). Each sibling reloads
- * the tab once, debounced. When that reload is refused (already spent in this
- * window, or storage blocked so it cannot be bounded), the failure used to reach
- * the user as a long, generic load error. The code already knew the cause, so
- * the user gets the next step instead: {@link reportStaleDeployment} raises the
- * notice `StaleDeploymentNotice` renders.
+ * geometry worker script (both ./wasm-version-skew.ts). With nothing open, each
+ * sibling reloads the tab once, debounced. When something is open, or that reload
+ * is refused (already spent in this window, or storage blocked so it cannot be
+ * bounded), the user gets the next step instead: {@link reportStaleDeployment}
+ * raises the notice `StaleDeploymentNotice` renders.
  *
  * No new matchers here: the predicate is the union of the ones the three
  * recovery paths already use, so detection cannot drift between them.
@@ -22,7 +23,7 @@
 import { isWasmAssetUnavailableError, isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 import { isChunkLoadError } from './chunk-load-error.js';
 
-/** True when `err` means an asset of this deployment is gone, not that the model or code is broken. */
+/** True when `err` means a file of the app could not be loaded, not that the model or code is broken. */
 export function isStaleDeploymentError(err: unknown): boolean {
   return isChunkLoadError(err) || isWorkerScriptSkewMessage(err) || isWasmAssetUnavailableError(err);
 }
@@ -30,6 +31,7 @@ export function isStaleDeploymentError(err: unknown): boolean {
 // Module memory, never storage: a reload is the fix, and it must land clean.
 let reported = false;
 let offlineChunkFailure = false;
+let missingFile = false;
 const listeners = new Set<() => void>();
 
 /** Raise the reload notice. Idempotent; the notice stays up until the page reloads. */
@@ -45,28 +47,30 @@ export function reportOfflineChunkFailure(): void {
   notifyListeners();
 }
 
+/** A file is missing and no newer version is known: say so. Shown again for every failure after the user closed it. */
+export function reportMissingFile(): void {
+  if (missingFile) return;
+  missingFile = true;
+  notifyListeners();
+}
+
+export function dismissMissingFile(): void {
+  if (!missingFile) return;
+  missingFile = false;
+  notifyListeners();
+}
+
 function notifyListeners(): void {
   for (const listener of listeners) listener();
 }
 
-export function getDeploymentNotice(): 'offline' | 'stale' | 'reconnected' | null {
+export type DeploymentNotice = 'offline' | 'stale' | 'missing' | 'reconnected';
+
+export function getDeploymentNotice(): DeploymentNotice | null {
   if (offlineChunkFailure && typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
   if (reported) return 'stale';
+  if (missingFile) return 'missing';
   return offlineChunkFailure ? 'reconnected' : null;
-}
-
-/**
- * Load-failure routing for the model loader: a stale deployment raises the
- * notice and returns `true`, so the caller skips its generic error text.
- */
-export function surfaceStaleDeployment(err: unknown): boolean {
-  if (!isStaleDeploymentError(err)) return false;
-  if (isChunkLoadError(err) && typeof navigator !== 'undefined' && navigator.onLine === false) {
-    reportOfflineChunkFailure();
-  } else {
-    reportStaleDeployment();
-  }
-  return true;
 }
 
 export function isStaleDeploymentReported(): boolean {
@@ -93,4 +97,5 @@ export function subscribeStaleDeployment(listener: () => void): () => void {
 export function __resetStaleDeploymentForTests(): void {
   reported = false;
   offlineChunkFailure = false;
+  missingFile = false;
 }

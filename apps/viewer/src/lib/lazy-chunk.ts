@@ -38,8 +38,14 @@ export function captureUnavailableChunk(error: unknown, label?: string): void {
 
 function unavailable(err: unknown): () => null {
   let reported = false;
+  let shown = false;
   return function ChunkUnavailable() {
     const hasBoundary = useContext(ChunkBoundaryContext);
+    useEffect(() => {
+      // React keeps the failed import, so opening this again loads nothing: say so again.
+      if (shown) recoverChunkLoad();
+      shown = true;
+    }, []);
     useEffect(() => {
       if (reported || hasBoundary) return;
       reported = true;

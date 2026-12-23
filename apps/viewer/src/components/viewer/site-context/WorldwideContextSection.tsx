@@ -19,6 +19,7 @@ import { SITE_CONTEXT_RADII, siteContextCategoryFor, type SiteContextRadius } fr
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
+import { describeMissingFile } from '@/lib/missing-file';
 import { cutAnchorFootprintFromTerrain } from '@/lib/site-context/cut-terrain-footprint';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
 import {
@@ -110,7 +111,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
     try {
       await cutAnchorFootprintFromTerrain(modelId);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(describeMissingFile(failure) ?? (failure instanceof Error ? failure.message : String(failure)));
     } finally {
       setCutting(false);
     }

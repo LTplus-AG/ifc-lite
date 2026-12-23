@@ -23,7 +23,7 @@ import { posthog } from '../../lib/analytics.js';
 import { importOptionalChunk } from '../../lib/chunk-version-skew.js';
 import { classifyLoadError, errorCaptureProps } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
+import { surfaceStaleDeployment } from '../../lib/missing-file.js';
 import { serverUploadsEnabled } from '../../lib/processing-server.js';
 import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../../utils/acquireFileBuffer.js';
@@ -350,7 +350,9 @@ export async function settleLoadFailure(ctx: LoadFailureContext, err: unknown): 
     loadState: 'error',
     loadError: friendly,
   });
-  if (file && surfaceStaleDeployment(err) && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
+  const announced = await surfaceStaleDeployment(err);
+  if (isStale()) return;
+  if (file && announced && !options?.ifcxOverlays) noteStaleDeploymentLoadFailure(file); // resumed after the reload; a composition is not, so it gets the card
   else showLoadError(friendly, kind);
   // Flat, and enough to identify the failure WITHOUT a stack: a fetch
   // rejection ("Load failed" / "Failed to fetch") carries no frames of

@@ -300,7 +300,7 @@ export const propertiesDe = {
   "properties.locationMap.searchPlaceholder": "Ort suchen…",
   "properties.locationMap.resolvingCoordinates": "Koordinaten werden ermittelt…",
   "properties.locationMap.unavailableOnDevice": "Kartenvorschau auf diesem Gerät nicht verfügbar",
-  "properties.locationMap.mapLoadFailed": "Die Kartenkomponente konnte nicht geladen werden. Verbindung prüfen und die Seite neu laden.",
+  "properties.locationMap.mapLoadFailed": "Die Kartenkomponente konnte nicht geladen werden. Verbindung prüfen und später erneut versuchen.",
   "properties.locationMap.graphicsUnavailable": "Der Browser konnte keine Grafik für die Karte bereitstellen. Koordinaten, Suche und die Links unten funktionieren weiterhin; Neuladen kann die Darstellung wiederherstellen.",
   "properties.locationMap.clickToPlacePin": "Karte anklicken, um den Ursprung zu setzen",
   "properties.locationMap.newPosition": "Neuer Ursprung",

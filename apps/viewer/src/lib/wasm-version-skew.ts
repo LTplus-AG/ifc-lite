@@ -3,16 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Recover from "deployment skew": a tab that has been open across a production
+ * Recover from a missing engine binary or worker script. The usual cause is
+ * "deployment skew": a tab that has been open across a production
  * deploy holds JS referencing a content-hashed `ifc-lite_bg-<hash>.wasm` that
  * the new deploy rotated away. The lazy fetch 404s (served as `text/plain`), so
  * `WebAssembly.instantiateStreaming` throws
  * `unsupported MIME type 'text/plain' … expected 'application/wasm'` and the
  * engine never initializes (issue #1363).
  *
- * The asset is gone for good, so a same-URL retry can't help — the only fix is
+ * That asset is gone for good, so a same-URL retry can't help — the only fix is
  * to reload the document so the browser pulls the current deployment's HTML and
- * its fresh asset URLs. The `@ifc-lite/geometry` engine broadcasts
+ * its fresh asset URLs. A live version that lacks the file looks the same and is
+ * not fixed by a reload, so ./missing-file.ts checks first, and never reloads
+ * over open work (#14702). The `@ifc-lite/geometry` engine broadcasts
  * {@link WASM_ASSET_UNAVAILABLE_EVENT} when it hits this; we also watch the
  * global error channels as a backstop for any wasm asset (parser, direct
  * imports) that bubbles unhandled.
@@ -28,6 +31,8 @@ import {
   WASM_ASSET_UNAVAILABLE_EVENT,
 } from '@ifc-lite/geometry';
 import { reloadKeepingOpenModels } from './reload-resume.js';
+import { lastLiveVersion } from './live-version.js';
+import { recoverMissingFile } from './missing-file.js';
 import { reportStaleDeployment } from './stale-deployment.js';
 
 /** sessionStorage key holding the epoch-ms of the last skew-triggered reload. */
@@ -90,7 +95,8 @@ const defaultDeps: VersionSkewDeps = {
 
 /**
  * If `err` carries the stale-deployment WASM signature, reload the page once
- * (debounced per tab). Returns `true` when a reload was triggered. Exposed with
+ * (debounced per tab). Production calls it only once ./missing-file.ts found a
+ * newer version live and nothing open. Returns `true` when a reload was triggered. Exposed with
  * injectable deps for unit testing; production callers omit `deps`.
  */
 export function recoverFromWasmVersionSkew(
@@ -123,6 +129,15 @@ function attemptBoundedReload(deps: VersionSkewDeps): boolean {
   return true;
 }
 
+function recoverIfWasmMissing(err: unknown): void {
+  if (isWasmAssetUnavailableError(err)) recoverOrAsk(() => recoverFromWasmVersionSkew(err));
+}
+
+/** Reload refused (already spent in this window, or storage blocked): the notice asks the user instead (#5609). */
+function recoverOrAsk(attemptReload: () => boolean): void {
+  void recoverMissingFile({ reload: () => { if (!attemptReload()) reportStaleDeployment(); } });
+}
+
 let installed = false;
 
 /**
@@ -138,23 +153,17 @@ export function installWasmVersionSkewRecovery(): void {
   // letting it bubble to the global handlers below.
   window.addEventListener(WASM_ASSET_UNAVAILABLE_EVENT, (event) => {
     const detail = (event as CustomEvent<{ message?: string; kind?: string }>).detail;
-    // Reload refused (already spent in this window, or storage blocked): the
-    // user reloads instead, prompted by the stale-deployment notice (#5609).
-    if (detail?.kind === 'worker-script') {
-      if (!recoverFromWorkerScriptSkew()) reportStaleDeployment();
-      return;
-    }
-    const message = detail?.message ?? '';
-    if (!recoverFromWasmVersionSkew(message) && isWasmAssetUnavailableError(message)) reportStaleDeployment();
+    if (detail?.kind === 'worker-script') recoverOrAsk(() => recoverFromWorkerScriptSkew());
+    else recoverIfWasmMissing(detail?.message ?? '');
   });
 
   // Backstop for any wasm asset error that bubbles unhandled — parser wasm,
   // direct `@ifc-lite/wasm` imports, third-party wasm, etc.
   window.addEventListener('unhandledrejection', (event) => {
-    recoverFromWasmVersionSkew(event.reason);
+    recoverIfWasmMissing(event.reason);
   });
   window.addEventListener('error', (event) => {
-    recoverFromWasmVersionSkew(event.error ?? event.message);
+    recoverIfWasmMissing(event.error ?? event.message);
   });
 }
 
@@ -212,14 +221,15 @@ export interface SkewNoiseDeps {
   now: () => number;
   read: (key: string) => string | null;
   write: (key: string, value: string) => void;
-  /** Has a skew-recovery reload already run recently? See recentlyReloaded. */
+  /** Has a skew-recovery reload already run recently, or is there nothing to reload onto? */
   hasRecentReload: (now: number) => boolean;
 }
 
 const defaultNoiseDeps: SkewNoiseDeps = {
   now: () => Date.now(),
   read: (key) => safeStorageGet(key, 'sessionStorage'),
-  hasRecentReload: recentlyReloaded,
+  // The live version itself lacks the file: no reload is coming, so nothing recovers.
+  hasRecentReload: (now) => recentlyReloaded(now) || lastLiveVersion() === 'same',
   write: (key, value) => { safeStorageSet(key, value, 'sessionStorage'); },
 };
 

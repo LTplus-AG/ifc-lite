@@ -61,7 +61,8 @@
  * shape every call site already handles - a React error boundary for `lazy`, a
  * `catch` at the await sites.
  *
- * The reload is still ours, and still bounded: debounced per tab, and refused
+ * The reload is still ours: only onto a newer version and only with nothing open
+ * (./missing-file.ts, #14702), and still bounded: debounced per tab, and refused
  * outright when the attempt cannot be recorded (a permanently-missing chunk
  * would otherwise reload forever). What the rejection costs us is telemetry
  * noise from an outcome the user never sees - handled by
@@ -70,6 +71,7 @@
  */
 import { reloadKeepingOpenModels } from './reload-resume.js';
 import { isCssPreloadFailure } from './chunk-load-error.js';
+import { recoverMissingFile } from './missing-file.js';
 import { reportOfflineChunkFailure, reportStaleDeployment } from './stale-deployment.js';
 
 /**
@@ -181,8 +183,9 @@ export type ChunkSkewOutcome =
   | 'reloaded';
 
 /**
- * Decide what to do with one `vite:preloadError`. Exported with injectable deps
- * so the policy is unit-testable without a real `window`.
+ * Spend the reload budget on one `vite:preloadError`, once a newer version is known
+ * to be live and nothing is open. Exported with injectable deps so the policy is
+ * unit-testable without a real `window`.
  */
 export function handlePreloadError(
   event: VitePreloadErrorEvent,
@@ -194,14 +197,25 @@ export function handlePreloadError(
   // resolves to, not about whether we reload.
   const css = isCssPreloadFailure(event.payload);
   if (css) event.preventDefault();
-  return recoverChunkLoad(deps, !css);
+  return reloadWithinBudget(deps, !css);
+}
+
+/** The check that decides whether a reload follows. */
+let deciding: Promise<unknown> | null = null;
+
+/** A lazy chunk did not load. Reloads, asks, or says it is unavailable (./missing-file.ts). */
+export function recoverChunkLoad(): void {
+  decideReload(true, () => { reloadWithinBudget(defaultDeps, true); });
+}
+
+function decideReload(needsNotice: boolean, reload: () => void): void {
+  const decision = recoverMissingFile({ reload, silent: !needsNotice })
+    .finally(() => { if (deciding === decision) deciding = null; });
+  deciding = decision;
 }
 
 /** Apply the same reload budget to Vite events and recognized lazy rejections. */
-export function recoverChunkLoad(
-  deps: ChunkSkewDeps = defaultDeps,
-  needsNotice = true,
-): ChunkSkewOutcome {
+function reloadWithinBudget(deps: ChunkSkewDeps, needsNotice: boolean): ChunkSkewOutcome {
   const now = deps.now();
   if (isOffline()) {
     if (needsNotice) deps.reportRefused('offline');
@@ -292,8 +306,12 @@ function isWithinReloadWindow(now: number, since: number | null): boolean {
   return elapsed >= 0 && elapsed < RELOAD_SUPPRESSION_WINDOW_MS;
 }
 
-/** Run only if the tab remains open long enough for reload suppression to expire. */
+/** Run only if the tab remains open: no reload was decided, or its suppression window expired. */
 export function afterChunkReloadWindow(callback: () => void): void {
+  if (deciding) {
+    void deciding.then(() => afterChunkReloadWindow(callback));
+    return;
+  }
   const now = Date.now();
   const since = reloadPendingSince;
   if (since !== null && isWithinReloadWindow(now, since)) {
@@ -336,15 +354,19 @@ export function installChunkVersionSkewRecovery(): void {
   installed = true;
   window.addEventListener('vite:preloadError', (event) => {
     const failure = event as VitePreloadErrorEvent;
-    if (optionalImports && !isCssPreloadFailure(failure.payload)) {
+    const css = isCssPreloadFailure(failure.payload);
+    // Now, not after the check below: Vite reads it as soon as this returns.
+    if (css) event.preventDefault();
+    const recover = () => decideReload(!css, () => { handlePreloadError(failure); });
+    if (optionalImports && !css) {
       // Vite dispatches before rejecting the import. Give the optional caller's
       // catch a turn to claim this exact error without swallowing Vite's rejection.
       setTimeout(() => {
-        if (!handledOptionalFailures.has(failure.payload)) handlePreloadError(failure);
+        if (!handledOptionalFailures.has(failure.payload)) recover();
       }, 0);
       return;
     }
-    handlePreloadError(failure);
+    recover();
   });
 }
 
@@ -352,6 +374,7 @@ export function installChunkVersionSkewRecovery(): void {
 export function __resetChunkVersionSkewForTests(): void {
   installed = false;
   reloadPendingSince = null;
+  deciding = null;
 }
 
 /**

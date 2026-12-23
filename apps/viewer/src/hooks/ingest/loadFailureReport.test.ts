@@ -58,6 +58,14 @@ describe('loadFailureReporter Retry', () => {
   });
 });
 
+it('#14702 failed surroundings tell their caller, never that the open model could not be loaded', () => {
+  const told: string[] = [];
+  loadFailureReporter(undefined, activity, () => {}, (message) => told.push(message), true)('no buildings', 'wasm_engine_load');
+  assert.deepEqual(told, ['no buildings']);
+  assert.equal(useViewerStore.getState().error, null);
+  assert.equal(useViewerStore.getState().lastLoadRetry, null);
+});
+
 describe('failedPlaceholderDiscard and planReplacedSceneRestore with prepared sources', () => {
   it('removes an empty failed primary placeholder whose sourceFile was replaced by preparation', () => {
     const original = new File(['{}'], 'city.json');

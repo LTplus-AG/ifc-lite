@@ -19,7 +19,7 @@ import { posthog } from '../../lib/analytics.js';
 import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../../lib/load-errors.js';
 import { formatLoadError } from '../../lib/load-error-message.js';
 import { notifyResourceRetry, resolveResourceRetryTier } from '../../lib/resource-retry.js';
-import { surfaceStaleDeployment } from '../../lib/stale-deployment.js';
+import { surfaceStaleDeployment } from '../../lib/missing-file.js';
 import { handOffToRetry, type createModelLoadActivity } from '../modelLoadCanceller.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
@@ -373,7 +373,9 @@ export async function settleGeometryStreamFailure(ctx: GeometryStreamFailureCont
   stream.state.keepDrawnInstances();
   // Terminal, like the outer catch: a model left 'streaming-geometry' reads as still loading (and resumable).
   updateModel(modelId, { loadState: 'error', loadError: geometryError });
-  if (surfaceStaleDeployment(err)) noteStaleDeploymentLoadFailure(file); // resumed after the reload
+  const announced = await surfaceStaleDeployment(err);
+  if (isStale()) return;
+  if (announced) noteStaleDeploymentLoadFailure(file); // resumed after the reload
   else showLoadError(geometryError, kind, kernelFailure?.retry);
   activity.error = geometryError;
   // Flat properties: posthog-js spreads this object onto the event, so a

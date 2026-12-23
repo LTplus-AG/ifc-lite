@@ -170,7 +170,8 @@ void main() {
   float far = length(ray);
   ray /= far;
   vec3 n = normalize(vNormal);
-  float h = vAt.y - ${f(FLOOR)};
+  // Of a side seen edge-on the middle of a pixel can lie far outside, below the floor, where the light at its foot would have no end.
+  float h = max(vAt.y - ${f(FLOOR)}, 0.0);
   float lit = vBlock.y;
   vec3 colour;
   float pixel = far * uPixel / max(-ray.y, 0.2);

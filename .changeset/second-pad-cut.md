@@ -2,4 +2,4 @@
 "@ifc-lite/viewer": patch
 ---
 
-Cut building pad works any number of times on detailed terrain. Each cut starts from the uncut ground, so after moving the model the old hole closes and the new one is under the model; pads cut for other open models stay. One exception: if the terrain was switched to the Topo style after a cut, the hole from before the switch stays. If a pad cannot be cut, the message says what to do.
+Cut building pad works again after the first cut on detailed terrain. Only the ground near the pad is worked on now; before, one cut made the whole terrain about six times larger, and the next cut was refused. A pad that was cut earlier stays open after the model has moved, as before; load the terrain again to close it. If a pad cannot be cut, the message says what to do.

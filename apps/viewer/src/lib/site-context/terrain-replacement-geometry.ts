@@ -5,10 +5,9 @@ import { clipContextTerrain } from '@ifc-lite/tiles3d';
 import type { MeshData } from '@ifc-lite/geometry';
 
 export type TerrainTriangle = [[number, number], [number, number], [number, number]];
-/** Vertices sent to the clipper in one call, over all meshes. */
+/** Vertices sent to the clipper, over all meshes. */
 const MAX_INPUT_VERTICES = 20_000;
 const MAX_TRIANGLES = 2048;
-/** Vertices of the finished meshes together, over all meshes. */
 const MAX_OUTPUT_VERTICES = 100_000;
 export function terrainTriangles(meshes: readonly MeshData[], translation: readonly number[]): TerrainTriangle[] {
   if (meshes.reduce((n, m) => n + m.indices.length / 3, 0) > MAX_TRIANGLES) throw new Error('Terrain replacement triangle budget exceeded');
@@ -24,11 +23,27 @@ export function terrainTriangles(meshes: readonly MeshData[], translation: reado
 interface ClipPart {
   mesh: MeshData;
   offset: number[];
-  /** Triangles clear of the coverage, still on the mesh's own vertices. */
-  kept: number[];
-  /** Triangles the clipper has to look at, on their own compact vertex list. */
-  vertices: number[][];
-  indices: number[];
+  /** Triangles clear of the coverage, and the source vertices they use. */
+  kept: { from: number[]; indices: number[] };
+  /** Triangles the clipper has to look at, and the source vertices they use. */
+  sent: { from: number[]; indices: number[] };
+}
+
+/** Collects triangles on a vertex list of their own that has each source vertex once. */
+function collector() {
+  const from: number[] = [];
+  const indices: number[] = [];
+  const at = new Map<number, number>();
+  const add = (vertex: number) => {
+    let index = at.get(vertex);
+    if (index === undefined) {
+      index = from.length;
+      at.set(vertex, index);
+      from.push(vertex);
+    }
+    indices.push(index);
+  };
+  return { from, indices, add };
 }
 
 /** Separate the triangles that can meet the coverage from those that cannot.
@@ -37,40 +52,31 @@ interface ClipPart {
 function clipPart(mesh: MeshData, bounds: readonly number[], translation: readonly number[]): ClipPart {
   const [minX, minZ, maxX, maxZ] = bounds;
   const { positions, normals, uvs } = mesh;
+  const finite = (i: number) => Number.isFinite(positions[i * 3] + positions[i * 3 + 1] + positions[i * 3 + 2]
+    + normals[i * 3] + normals[i * 3 + 1] + normals[i * 3 + 2] + (uvs ? uvs[i * 2] + uvs[i * 2 + 1] : 0));
   const offset = [0, 1, 2].map(axis => (mesh.origin?.[axis] ?? 0) + translation[axis]);
-  const kept: number[] = [];
-  const vertices: number[][] = [];
-  const indices: number[] = [];
-  const sent = new Map<number, number>();
+  const kept = collector();
+  const sent = collector();
   for (let t = 0; t < mesh.indices.length; t += 3) {
     const a = mesh.indices[t], b = mesh.indices[t + 1], c = mesh.indices[t + 2];
     const ax = positions[a * 3] + offset[0], az = positions[a * 3 + 2] + offset[2];
     const bx = positions[b * 3] + offset[0], bz = positions[b * 3 + 2] + offset[2];
     const cx = positions[c * 3] + offset[0], cz = positions[c * 3 + 2] + offset[2];
-    if ((ax <= minX && bx <= minX && cx <= minX) || (ax >= maxX && bx >= maxX && cx >= maxX)
-      || (az <= minZ && bz <= minZ && cz <= minZ) || (az >= maxZ && bz >= maxZ && cz >= maxZ)) {
-      kept.push(a, b, c);
-      continue;
-    }
-    for (const i of [a, b, c]) {
-      let at = sent.get(i);
-      if (at === undefined) {
-        at = vertices.length;
-        sent.set(i, at);
-        vertices.push([positions[i * 3] + offset[0], positions[i * 3 + 1] + offset[1], positions[i * 3 + 2] + offset[2],
-          normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2], ...(uvs ? [uvs[i * 2], uvs[i * 2 + 1]] : [])]);
-      }
-      indices.push(at);
-    }
+    const clear = (ax <= minX && bx <= minX && cx <= minX) || (ax >= maxX && bx >= maxX && cx >= maxX)
+      || (az <= minZ && bz <= minZ && cz <= minZ) || (az >= maxZ && bz >= maxZ && cz >= maxZ);
+    // The clipper refuses values that are not finite, so it has to see them wherever they are.
+    const { add } = clear && finite(a) && finite(b) && finite(c) ? kept : sent;
+    add(a); add(b); add(c);
   }
-  return { mesh, offset, kept, vertices, indices };
+  return { mesh, offset, kept, sent };
 }
 
 /** Actual decoded triangles, including their holes, drive subtraction. No
  * dataset extent is a replacement mask. Original buffers remain referenced.
  *
- * Every result mesh starts with the vertices of its source mesh, in order and
- * unchanged; the vertices a cut adds follow them. */
+ * Triangles clear of the coverage keep their shared vertices, and vertices that are no
+ * longer used are dropped. So neither the clipper's input nor the result has more vertices
+ * than with the whole surface sent. */
 export async function subtractTerrain(meshes: readonly MeshData[], coverage: TerrainTriangle[], translation: readonly number[]): Promise<MeshData[]> {
   if (coverage.length > MAX_TRIANGLES) throw new Error('Terrain replacement input budget exceeded');
   const bounds = [Infinity, Infinity, -Infinity, -Infinity];
@@ -83,40 +89,44 @@ export async function subtractTerrain(meshes: readonly MeshData[], coverage: Ter
   let verticesUsed = 0;
   for (const mesh of meshes) {
     if (mesh.entityIds || mesh.textureRef) throw new Error('Terrain replacement does not support merged or textured vertex channels');
-    verticesUsed += mesh.positions.length / 3;
-    if (verticesUsed > MAX_OUTPUT_VERTICES) throw new Error('Terrain replacement output budget exceeded');
     const part = clipPart(mesh, bounds, translation);
-    sentVertices += part.vertices.length;
+    sentVertices += part.sent.from.length;
     if (sentVertices > MAX_INPUT_VERTICES) throw new Error('Terrain replacement input budget exceeded');
+    verticesUsed += part.kept.from.length;
+    if (verticesUsed > MAX_OUTPUT_VERTICES) throw new Error('Terrain replacement output budget exceeded');
     parts.push(part);
   }
   const out: MeshData[] = [];
-  for (const { mesh, offset, kept, vertices, indices } of parts) {
-    const result = indices.length
-      ? JSON.parse(await clipContextTerrain(JSON.stringify({ vertices, indices, coverage }))) as { vertices: number[][]; indices: number[] }
+  for (const { mesh, offset, kept, sent } of parts) {
+    const vertices = sent.from.map(i => [mesh.positions[i * 3] + offset[0], mesh.positions[i * 3 + 1] + offset[1], mesh.positions[i * 3 + 2] + offset[2],
+      mesh.normals[i * 3], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2], ...(mesh.uvs ? [mesh.uvs[i * 2], mesh.uvs[i * 2 + 1]] : [])]);
+    const result = vertices.length
+      ? JSON.parse(await clipContextTerrain(JSON.stringify({ vertices, indices: sent.indices, coverage }))) as { vertices: number[][]; indices: number[] }
       : { vertices: [], indices: [] };
     verticesUsed += result.vertices.length;
     if (verticesUsed > MAX_OUTPUT_VERTICES) throw new Error('Terrain replacement output budget exceeded');
-    const sourceVertices = mesh.positions.length / 3;
-    const count = sourceVertices + result.vertices.length;
+    const first = kept.from.length;
+    const count = first + result.vertices.length;
     const positions = new Float32Array(count * 3);
     const normals = new Float32Array(count * 3);
     const uvs = mesh.uvs ? new Float32Array(count * 2) : undefined;
-    positions.set(mesh.positions);
-    normals.set(mesh.normals);
-    if (mesh.uvs) uvs?.set(mesh.uvs);
+    kept.from.forEach((from, at) => {
+      positions.set(mesh.positions.subarray(from * 3, from * 3 + 3), at * 3);
+      normals.set(mesh.normals.subarray(from * 3, from * 3 + 3), at * 3);
+      if (mesh.uvs) uvs?.set(mesh.uvs.subarray(from * 2, from * 2 + 2), at * 2);
+    });
     result.vertices.forEach((p, i) => {
-      const at = sourceVertices + i;
+      const at = first + i;
       positions.set([p[0] - offset[0], p[1] - offset[1], p[2] - offset[2]], at * 3);
       const length = Math.hypot(p[3], p[4], p[5]) || 1;
       normals.set([p[3] / length, p[4] / length, p[5] / length], at * 3);
       uvs?.set([p[6], p[7]], at * 2);
     });
-    const nextIndices = new Uint32Array(kept.length + result.indices.length);
-    nextIndices.set(kept);
-    nextIndices.set(result.indices.map(i => i + sourceVertices), kept.length);
+    const indices = new Uint32Array(kept.indices.length + result.indices.length);
+    indices.set(kept.indices);
+    indices.set(result.indices.map(i => i + first), kept.indices.length);
     const { appearanceSource: _appearance, ...retained } = mesh;
-    out.push({ ...retained, positions, normals, indices: nextIndices, ...(uvs ? { uvs } : {}) });
+    out.push({ ...retained, positions, normals, indices, ...(uvs ? { uvs } : {}) });
   }
   return out;
 }

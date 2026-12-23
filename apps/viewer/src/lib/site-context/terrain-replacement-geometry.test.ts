@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MeshData } from '@ifc-lite/geometry';
-import { subtractTerrain, terrainTriangles } from './terrain-replacement-geometry';
+import { subtractTerrain, terrainTriangles, type TerrainTriangle } from './terrain-replacement-geometry';
 function square(): MeshData {
   return { expressId: 1, positions: new Float32Array([0, 0, 0, 2, 2, 0, 2, 4, 2, 0, 2, 2]),
     normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2, 0, 2, 3]), color: [1, 1, 1, 1] };
@@ -35,18 +35,54 @@ test('mesh origins and scene placement translations share one clipping frame', a
   assert.equal(clipped.indices.length, 0);
 });
 test('oversized decoded surfaces refuse before dispatch instead of truncating replacement', async () => {
-  // Every triangle of the first is under the coverage, on 20,001 vertices of its own. The second is too large to keep.
-  const everywhere: Parameters<typeof subtractTerrain>[1] = [[[-1, -1], [9, -1], [-1, 9]]];
+  // Every triangle of the first is under the coverage, on 20,001 vertices of its own. The second is clear of it and too large to keep.
+  const everywhere: TerrainTriangle[] = [[[-1, -1], [9, -1], [-1, 9]]];
   const separate = { ...square(), positions: new Float32Array(60_003).map((_, i) => [0, 0, 0, 2, 0, 0, 0, 0, 2][i % 9]!),
     normals: new Float32Array(60_003), indices: Uint32Array.from({ length: 20_001 }, (_, i) => i) };
   await assert.rejects(subtractTerrain([separate], everywhere, [0, 0, 0]), /input budget/);
-  await assert.rejects(subtractTerrain([{ ...square(), positions: new Float32Array(300_003) }], [], [0, 0, 0]), /output budget/);
+  const large = { ...square(), positions: new Float32Array(300_009), normals: new Float32Array(300_009), indices: Uint32Array.from({ length: 100_002 }, (_, i) => i) };
+  await assert.rejects(subtractTerrain([large], [], [0, 0, 0]), /output budget/);
 });
-test('triangles clear of the coverage keep their shared vertices, and the source vertices lead the result (#14742)', async () => {
+test('triangles clear of the coverage keep their shared vertices, and unused vertices are dropped (#14742)', async () => {
   const original = square();
   const [untouched] = await subtractTerrain([original], [[[5, 5], [6, 5], [5, 6]]], [0, 0, 0]);
   assert.deepEqual([untouched.positions, untouched.normals, untouched.indices], [original.positions, original.normals, original.indices]);
   assert.notEqual(untouched.positions, original.positions);
-  const [clipped] = await subtractTerrain([original], [[[0, 0], [2, 0], [0, 2]]], [0, 0, 0]);
-  assert.deepEqual(clipped.positions.slice(0, original.positions.length), original.positions);
+  const [gone] = await subtractTerrain([original], [[[-1, -1], [9, -1], [-1, 9]]], [0, 0, 0]);
+  assert.deepEqual([gone.positions.length, gone.normals.length, gone.indices.length], [0, 0, 0]);
 });
+test('a value that is not finite is refused wherever it is in the mesh (#14742)', async () => {
+  const farAway: TerrainTriangle[] = [[[50, 50], [60, 50], [50, 60]]];
+  const uvs = new Float32Array(8);
+  await subtractTerrain([{ ...square(), uvs }], farAway, [0, 0, 0]);
+  for (const channel of ['positions', 'normals', 'uvs'] as const) for (const value of [Number.NaN, Infinity]) {
+    const mesh = { ...square(), uvs };
+    mesh[channel] = mesh[channel].slice();
+    mesh[channel][1] = value;
+    await assert.rejects(subtractTerrain([mesh], farAway, [0, 0, 0]), `${channel} ${value}`);
+  }
+});
+/** A square of 128 x 128 cells with shared vertices: 16,641 of them, or 98,304 if every triangle had its own. */
+function grid(): MeshData {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let z = 0; z <= 128; z += 1) for (let x = 0; x <= 128; x += 1) {
+    const i = positions.length / 3;
+    positions.push(x, 0, z);
+    if (x < 128 && z < 128) indices.push(i, i + 1, i + 130, i, i + 130, i + 129);
+  }
+  return { expressId: 1, positions: new Float32Array(positions), normals: new Float32Array(positions.map((_, i) => (i % 3 === 1 ? 1 : 0))),
+    indices: new Uint32Array(indices), color: [1, 1, 1, 1] };
+}
+const corner = (at: number): TerrainTriangle[] => [[[at, at], [at + 1, at], [at + 1, at + 1]], [[at, at], [at + 1, at + 1], [at, at + 1]]];
+// Compatibility: these were cut before #14742 as well. The bounds of the coverage hold every triangle, so all come back on vertices of their own.
+for (const [name, coverage, removed] of [
+  ['in two opposite corners', [...corner(0), ...corner(127)], 2],
+  ['that is a sliver from corner to corner', [[[0, 0], [128, 127.5], [128, 128]]], 32],
+] as [string, TerrainTriangle[], number][]) {
+  test(`coverage ${name} is cut without going over the output limit (#14742)`, async () => {
+    const [clipped] = await subtractTerrain([grid()], coverage, [0, 0, 0]);
+    assert.ok(Math.abs(area(clipped) - (128 * 128 - removed)) < 0.01, `area ${area(clipped)}`);
+    assert.ok(clipped.positions.length / 3 <= 100_000);
+  });
+}

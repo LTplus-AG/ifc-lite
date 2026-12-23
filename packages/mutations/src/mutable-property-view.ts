@@ -60,6 +60,7 @@ export class MutablePropertyView extends MutableOverlayState {
       modelId,
       transact: (edit, record) => runSparseAtomic(this, edit, record),
       capture: () => this.overlayState(),
+      hasGlobalId: id => this.hasGlobalId(id),
       rebuild: snapshot => {
         const draft = this.detachedReadView(snapshot);
         draft.configureExpressIdAllocator(() => this.expressIdFloor());
@@ -387,8 +388,7 @@ export class MutablePropertyView extends MutableOverlayState {
       deleteQuantityMutation: (id, k) => this.deleteQuantityMutation(id, k),
       setAttributeMutation: (id, k, m) => this.setAttributeMutation(id, k, m),
       deleteAttributeMutation: (id, k) => this.deleteAttributeMutation(id, k),
-      markOverlayChanged: (id, shapeless) => this.markOverlayChanged(id, shapeless),
-      markAttributeChanged: (id, attribute) => this.markAttributeChanged(id, attribute),
+      markOverlayChanged: (id, shapeless) => this.markOverlayChanged(id, shapeless), markAttributeChanged: (id, attribute) => this.markAttributeChanged(id, attribute),
       indexAttributeOverride: id => this.indexAttributeOverride(id),
       captureSetOverlay: (kind, id, name) => this.captureSetOverlay(kind, id, name),
       stampSetOverlay: (m, b) => this.stampSetOverlay(m, b),

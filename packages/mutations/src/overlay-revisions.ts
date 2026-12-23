@@ -1,7 +1,9 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { overlayChanged, subscribeOverlayChanges } from './overlay-change-tracker.js';
+import { sameOverlayValue } from './overlay-value-equality.js';
 
 /**
  * The only edits that leave {@link OverlayRevisions.getShapeRevision} alone (#14770): properties, quantities, an
@@ -14,6 +16,34 @@ type SetKind = 'property' | 'quantity';
 const LABELS: ReadonlySet<string | number> = new Set(['Name', 'Description']);
 /** Where every entity that has a GlobalId keeps its Name and Description. */
 const LABEL_POSITIONS: ReadonlySet<string | number> = new Set([2, 3]);
+
+const isLabel = (entityId: number, attribute: string | number, hasGlobalId: (id: number) => boolean): boolean =>
+  LABELS.has(attribute) || (LABEL_POSITIONS.has(attribute) && hasGlobalId(entityId));
+
+/** Where an overlay keeps its shapeless edits, and what does not say anything on its own: indexes of rows that are
+ * looked at themselves, the journal and the next free id. A collection that is not named here counts. */
+const SHAPELESS_ROWS: ReadonlySet<string> = new Set<keyof OverlaySnapshot>([
+  'propertyTargets', 'propertyMutations', 'propertyKeysByEntity', 'newPsets', 'deletedPsets',
+  'quantityTargets', 'quantityMutations', 'quantityKeysByEntity', 'newQsets', 'deletedQsets', 'detachedSets',
+  'attributeKeysByEntity', 'overriddenEntities', 'overriddenSourceIds', 'mutationHistory', 'nextAllocatedId',
+]);
+
+function changedKeys<K, V>(before: ReadonlyMap<K, V> | undefined, after: ReadonlyMap<K, V> | undefined): K[] {
+  return [...new Set([...before?.keys() ?? [], ...after?.keys() ?? []])].filter((key) => !sameOverlayValue(before?.get(key), after?.get(key)));
+}
+
+/** Whether a transaction left every row alone that can change a shape. Its rows are compared because a caller can write
+ * into a draft's records directly, which no writer reports. */
+export function onlyShapelessRows(before: OverlaySnapshot, after: OverlaySnapshot, hasGlobalId: (id: number) => boolean): boolean {
+  const rows = new Map(Object.entries(before)), next = new Map(Object.entries(after));
+  return changedKeys<string, unknown>(rows, next).every((field) => {
+    if (SHAPELESS_ROWS.has(field)) return true;
+    if (field === 'attributeMutations') return changedKeys(before.attributeMutations, after.attributeMutations).every((key) =>
+      LABELS.has((after.attributeMutations.get(key) ?? before.attributeMutations.get(key))?.attribute ?? ''));
+    return field === 'positionalAttrMutations' && changedKeys(before.positionalAttrMutations, after.positionalAttrMutations).every((id) =>
+      changedKeys(before.positionalAttrMutations.get(id), after.positionalAttrMutations.get(id)).every((index) => isLabel(id, index, hasGlobalId)));
+  });
+}
 
 /** Counters of the edits of one overlay. They only go up, also on undo, redo and clear. */
 export class OverlayRevisions {
@@ -38,8 +68,7 @@ export class OverlayRevisions {
 
   /** An attribute was written or removed, by name or by position. */
   protected markAttributeChanged(entityId: number, attribute: string | number): void {
-    const label = LABELS.has(attribute) || (LABEL_POSITIONS.has(attribute) && this.hasGlobalId(entityId));
-    this.markOverlayChanged(entityId, label ? 'label' : undefined);
+    this.markOverlayChanged(entityId, isLabel(entityId, attribute, id => this.hasGlobalId(id)) ? 'label' : undefined);
   }
 
   /** Whether the entity is known to have a GlobalId; only then is it known which attributes its first positions are. */

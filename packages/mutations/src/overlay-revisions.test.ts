@@ -30,6 +30,8 @@ const SHAPELESS: Record<string, Edit> = {
   'name written by position': (view) => view.setPositionalAttribute(1, 2, 'New'),
   'description removed by position': (view) => view.removePositionalMutation(1, 3),
   'session history': (view) => recordSessionMutation(view, 1, 'room layout'),
+  'transaction that only reads a created record': (view) => view.runAtomic((draft) => { draft.getNewEntity(901)!.attributes.slice(); draft.setQuantity(1, 'Qto', 'Length', 2); }),
+  'transaction of names': (view) => view.runAtomic((draft) => { draft.setAttribute(1, 'Name', 'New'); draft.setPositionalAttribute(1, 2, 'New'); draft.getPositionalMutationsForEntity(1)!.set(3, 'New'); }),
   'transaction of properties': (view) => view.runAtomic((draft) => { draft.setProperty(1, 'Pset', 'A', 1); draft.setProperty(1, 'Pset', 'B', 1); }),
 };
 const SHAPES: Record<string, Edit> = {
@@ -44,6 +46,12 @@ const SHAPES: Record<string, Edit> = {
   'third value of a record without a GlobalId': (view) => view.setPositionalAttribute(900, 2, 5),
   'alias': (view) => view.setEntityAlias(4, 1),
   'edits cleared': (view) => view.clear(),
+  // A caller can write into a draft's records; no writer reports that.
+  'transaction that moves a created point': (view) => view.runAtomic((draft) => { draft.getNewEntity(901)!.attributes[0] = [10, 0, 0]; }),
+  'transaction that moves a created point inside its array': (view) => view.runAtomic((draft) => { (draft.getNewEntity(901)!.attributes[0] as number[])[0] = 10; }),
+  'transaction with a property and a moved point': (view) => view.runAtomic((draft) => {
+    draft.setProperty(1, 'Pset', 'A', 1); draft.getNewEntity(901)!.attributes[0] = [10, 0, 0]; }),
+  'transaction that writes a position directly': (view) => view.runAtomic((draft) => { draft.getPositionalMutationsForEntity(1)!.set(6, null); }),
   'transaction with one deletion': (view) => view.runAtomic((draft) => { draft.setProperty(1, 'Pset', 'A', 1); draft.deleteEntity(1); }),
 };
 /** What the edits above take back or change. */
@@ -56,6 +64,7 @@ function prepared(): MutablePropertyView {
   view.setPositionalAttribute(1, 5, null);
   view.deleteEntity(2);
   view.setEntityType(3, 'IfcSlab');
+  expect(view.createEntity('IfcCartesianPoint', [[0, 0, 0]]).expressId).toBe(901);
   return view;
 }
 

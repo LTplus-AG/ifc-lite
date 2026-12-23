@@ -12,6 +12,7 @@ interface OverlayAccess {
   readonly modelId: string;
   transact<T>(edit: (draft: MutablePropertyView) => T, record: boolean): { result: T; inverse?: CompoundInverse; written: string[] };
   capture(): OverlaySnapshot;
+  hasGlobalId(id: number): boolean;
   rebuild(snapshot: OverlaySnapshot): OverlaySnapshot;
   matches(snapshot: OverlaySnapshot): boolean;
   draft(snapshot: OverlaySnapshot): MutablePropertyView;

@@ -183,10 +183,9 @@ it('#14770 an export refuses when the model changes between the click and the fi
       // Another export is still running, so this one waits with the shapes it was given.
       let finish = () => {};
       const running = withReleasedExportGeometry(() => new Promise<void>((resolve) => { finish = resolve; }), []);
-      const waiting = READERS[name]();
-      const refused = assert.rejects(waiting, /The model changed while the result was being prepared/, `${name}: ${what}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
-      change();
+      const refused = assert.rejects(READERS[name](), /The model changed while the result was being prepared/, `${name}: ${what}`);
+      change(); // in the same step as the click: the model is bound when the export is asked for
       finish();
       await Promise.all([running, refused]);
     }

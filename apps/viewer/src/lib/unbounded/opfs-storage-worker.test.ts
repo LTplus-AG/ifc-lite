@@ -1,0 +1,149 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import assert from 'node:assert/strict';
+import { afterEach, describe, it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
+import { streamTiles } from '../../test/streamed-tiles.js';
+import { OpfsStorageClient } from './opfs-storage-client.js';
+
+const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+afterEach(() => {
+  if (worker) Object.defineProperty(globalThis, 'Worker', worker);
+  else Reflect.deleteProperty(globalThis, 'Worker');
+});
+
+/** Every request answered or stuck: nothing here waits for a timer. */
+async function settled() { for (let i = 0; i < 400; i++) await setImmediate(); }
+
+function tab(opfs: MemoryOpfs) {
+  const storage = new MemoryStorageWorker(opfs);
+  return { storage, client: new OpfsStorageClient(undefined, storage) };
+}
+const reopen = (client: OpfsStorageClient) => client.checkWarm(STREAMED.key, STREAMED.fileSize, STREAMED.lastModified);
+const tile = (byte: number, size = 4) => new Uint8Array(size).fill(byte).buffer;
+
+describe('storage worker while tiles load (#14653)', () => {
+  it('keeps loading tiles when the browser never answers another open of manifest.json', async () => {
+    const opfs = new MemoryOpfs();
+    const { client } = tab(opfs);
+    await indexStreamed(client, 300);
+    let opens = 0;
+    opfs.onOpen = name => (name === 'manifest.json' && ++opens === 10 ? new Promise(() => {}) : undefined);
+    const view = streamTiles(client, 300);
+    view.lookAt(0);
+    await settled();
+    const home = new Set(view.shown);
+    assert.ok(home.size > 10, `only ${home.size} tiles in the first view`);
+    view.lookAt(2990);
+    await settled();
+    assert.ok([...view.shown].some(id => !home.has(id)), 'no tile loaded after the camera moved');
+    assert.deepEqual(view.warnings, []);
+    view.stop();
+  });
+
+  it('serves every saved tile after the tab was closed without a goodbye', async () => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs);
+    await indexStreamed(first.client, 3);
+    for (const id of [1, 2, 3]) assert.equal(await first.client.writeCachedTile(id, tile(id), true), true);
+    first.client.dispose();
+    const second = tab(opfs);
+    assert.equal((await reopen(second.client)).hit, true);
+    for (const id of [1, 2, 3]) assert.deepEqual(await second.client.readCachedTile(id), tile(id));
+  });
+
+  it('never trusts a tile list that was cut off while it was saved', async () => {
+    const opfs = new MemoryOpfs();
+    const { client } = tab(opfs);
+    await indexStreamed(client, 3);
+    assert.equal(await client.writeCachedTile(1, tile(1), true), true);
+    // What a crash can leave behind: the files after each step of the next save, and the new list cut anywhere.
+    const crashes: Map<string, Uint8Array>[] = [];
+    opfs.onChange = () => { crashes.push(new Map(opfs.files)); };
+    assert.equal(await client.writeCachedTile(2, tile(2), true), true);
+    opfs.onChange = undefined;
+    client.dispose();
+    const list = opfs.files.get('manifest.json')!;
+    for (let end = 0; end < list.byteLength; end += 7) crashes.push(new Map(opfs.files).set('manifest.json', list.subarray(0, end)));
+    const zeros = list.slice().fill(0, list.byteLength >> 1);
+    crashes.push(new Map(opfs.files).set('manifest.json', zeros));
+    let hits = 0;
+    for (const files of crashes) {
+      const disk = new MemoryOpfs();
+      for (const [name, bytes] of files) disk.files.set(name, bytes);
+      const after = tab(disk);
+      if ((await reopen(after.client)).hit) {
+        hits++;
+        assert.deepEqual(await after.client.readCachedTile(1), tile(1));
+        const second = await after.client.readCachedTile(2);
+        assert.ok(second === null || Buffer.from(second).equals(Buffer.from(tile(2))), 'a tile that is not on disk was served');
+      } else {
+        assert.ok(!Buffer.from(files.get('manifest.json')!).equals(Buffer.from(list)), 'a complete list must be served');
+        // The file is indexed again, so the damaged list goes away.
+        await indexStreamed(after.client, 3);
+      }
+      after.client.dispose();
+    }
+    assert.ok(hits >= 2 && hits < crashes.length, `${hits} of ${crashes.length} were served`);
+  });
+
+  it('leaves no old bytes behind when the tile list gets shorter', async () => {
+    const opfs = new MemoryOpfs();
+    const { client } = tab(opfs);
+    await indexStreamed(client, 400);
+    // Out of space: the oldest tiles go, and their entries leave the list.
+    opfs.segmentQuota = 1000;
+    let longest = 0, shorter = 0;
+    for (let id = 1; id <= 400; id++) {
+      assert.equal(await client.writeCachedTile(id, tile(id % 256, 40), true), true);
+      const size = opfs.files.get('manifest.json')!.byteLength;
+      longest = Math.max(longest, size);
+      if (size < longest) {
+        shorter++;
+        assert.doesNotThrow(() => JSON.parse(new TextDecoder().decode(opfs.files.get('manifest.json'))), `list after tile ${id}`);
+      }
+    }
+    assert.ok(shorter > 0, 'the list never got shorter');
+    client.dispose();
+    const next = tab(opfs);
+    assert.equal((await reopen(next.client)).hit, true);
+    assert.deepEqual(await next.client.readCachedTile(400), tile(400 % 256, 40));
+    assert.equal(await next.client.readCachedTile(1), null);
+  });
+
+  it('opens the tile list once while an index is published, and leaves no list behind if that fails', async () => {
+    const opfs = new MemoryOpfs();
+    let opens = 0;
+    opfs.onOpen = name => { if (name === 'manifest.json') opens++; };
+    const first = tab(opfs);
+    await indexStreamed(first.client, 3);
+    // No moment between publishing and keeping it open in which another tab could take it.
+    assert.equal(opens, 1);
+    first.client.dispose();
+    opfs.onOpen = name => { if (name === 'manifest.json') throw new Error('no handle left'); };
+    const second = tab(opfs);
+    await assert.rejects(indexStreamed(second.client, 3), /no handle left/);
+    second.client.dispose();
+    opfs.onOpen = undefined;
+    assert.equal((await reopen(tab(opfs).client)).hit, false);
+  });
+
+  it('leaves the first tab and its saved tiles alone when a second tab opens the same file', async () => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), second = tab(opfs);
+    await indexStreamed(first.client, 3);
+    await first.client.writeCachedTile(1, tile(1), true);
+    assert.equal((await reopen(second.client)).hit, false);
+    await assert.rejects(second.client.beginCold(STREAMED.key), /locked/);
+    second.client.dispose();
+    assert.equal(await first.client.writeCachedTile(2, tile(2), true), true);
+    first.client.dispose();
+    const third = tab(opfs);
+    assert.equal((await reopen(third.client)).hit, true);
+    assert.deepEqual(await third.client.readCachedTile(1), tile(1));
+    assert.deepEqual(await third.client.readCachedTile(2), tile(2));
+  });
+});

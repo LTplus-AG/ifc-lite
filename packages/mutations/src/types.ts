@@ -96,16 +96,10 @@ export interface Mutation {
    * `CREATE_QUANTITY`, `DELETE_QUANTITY_SET`, `DELETE_QUANTITY`). These edits
    * rewrite several overlay rows at once and carry no per-row old value, so
    * undo restores `before` and redo restores `after` via
-   * `MutablePropertyView.restoreSetOverlay` (#5965).
-   *
-   * An edit replayed onto a set with another state also keeps both sides as
-   * first recorded, in `recorded`. A further replay reads those, because its own
-   * sides do not tell what the edit wrote from what the set already had (#14584).
+   * `MutablePropertyView.restoreSetOverlay` (#5965). An edit replayed onto other
+   * content keeps both sides as first recorded, for a further replay (#14584).
    */
-  setOverlay?: {
-    before: SetOverlaySnapshot; after: SetOverlaySnapshot;
-    recorded?: { before: SetOverlaySnapshot; after: SetOverlaySnapshot };
-  };
+  setOverlay?: Record<'before' | 'after', SetOverlaySnapshot> & { recorded?: Record<'before' | 'after', SetOverlaySnapshot> };
 }
 
 /**

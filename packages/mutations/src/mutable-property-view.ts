@@ -339,8 +339,9 @@ export class MutablePropertyView extends MutableOverlayState {
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
         (mutation, qsetName, quantName, retainHistory) => {
+          const record: Mutation = { ...mutation }, before = draft.captureSetOverlay('quantity', mutation.entityId, qsetName);
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
-          if (retainHistory) draft.mutationHistory.push(mutation);
+          if (retainHistory) { draft.stampSetOverlay(record, before); draft.mutationHistory.push(record); } // undo needs this view's set, not the sender's
         },
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),

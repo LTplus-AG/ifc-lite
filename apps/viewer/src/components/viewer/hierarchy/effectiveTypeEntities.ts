@@ -8,6 +8,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations.js';
 import { effectiveTreeType } from './treeOverlay.js';
 import { entityOwnership } from '@/utils/entity-ownership';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 export interface EffectiveTypeEntity {
   expressId: number;
@@ -27,8 +28,8 @@ export function effectiveTreeEntityName(
   const editedName = view?.getAttributeMutationsForEntity(expressId)
     .find((mutation) => mutation.name === 'Name')?.value;
   const positionalName = view?.getPositionalMutationsForEntity(expressId)?.get(2);
-  const effectiveName = positionalName !== undefined ? positionalName
-    : editedName !== undefined ? editedName : authoredName;
+  const effectiveName = authoredText(positionalName !== undefined ? positionalName
+    : editedName !== undefined ? editedName : authoredName);
   return typeof effectiveName === 'string' && effectiveName.length > 0
     ? effectiveName : fallback;
 }

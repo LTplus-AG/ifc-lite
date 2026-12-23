@@ -17,11 +17,16 @@ export function* sourceAssociationCandidates(store: IfcDataStore, view: MutableP
     if (!view?.isDeleted(entity.expressId) && types.includes(type.toUpperCase())) yield { expressId: entity.expressId, type };
   }
   if (!view) return;
+  for (const candidate of sessionAssociationCandidates(store, view, id, types)) if (!seen.has(candidate.expressId)) yield candidate;
+}
+
+/** The part of {@link sourceAssociationCandidates} the session created or edited, without a walk over the file's own relations. */
+export function* sessionAssociationCandidates(store: IfcDataStore, view: MutablePropertyView, id: number, types: readonly string[]) {
   const candidates = new Set(Array.from(view.getNewEntitiesReferencing?.(id)
     ?? view.readNewEntities?.() ?? view.getNewEntities(), e => e.expressId));
   for (const entityId of view.getAttributeOverrideEntityIds(types, id)) candidates.add(entityId);
   for (const expressId of candidates) {
-    if (seen.has(expressId) || view.isDeleted(expressId)) continue;
+    if (view.isDeleted(expressId)) continue;
     const type = view.getEntityTypeMutation(expressId)?.newType ?? view.getNewEntity(expressId)?.type ?? store.getEntity(expressId)?.type;
     if (type && types.includes(type.toUpperCase())) yield { expressId, type };
   }

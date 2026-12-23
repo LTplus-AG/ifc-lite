@@ -12,14 +12,14 @@ import {
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { entityOwnership, ownedAggregationRelationships } from '../utils/entity-ownership.js';
 import { getLegacySourceMutationView } from '../sdk/adapters/model-compat.js';
-import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EntityRef } from './types.js';
 import { entityRefToString, stringToEntityRef } from './types.js';
 import type { ViewerState } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
 import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveContextType } from '../components/viewer/EntityContextMenu.effective-selection.js';
-import { effectiveSpatialMembers } from '../lib/effective-spatial-members.js';
+import { effectiveSpatialMembers, originalType } from '../lib/effective-spatial-members.js';
 import { effectiveSpatialChildren, sessionSpatialStructure } from '../lib/effective-spatial-children.js';
 
 type ViewerStateSnapshot = ViewerState;
@@ -95,13 +95,6 @@ export function spatialSubtreeRelationships(
       // A container in the file but outside its project tree counts once the session attaches it (#14441).
       || [...sessionSpatialStructure(store, view).values()].some(children => children.includes(id))),
   };
-}
-
-/** The class an entity was parsed or created with, whatever it was retyped to. */
-function originalType(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): string {
-  // @raw-entity-enumeration-ok the parsed class of one entity: `getTypeName` reports a retype made in the app
-  const type = view?.getNewEntity(expressId)?.type ?? store.entityIndex?.byId?.get(expressId)?.type ?? store.entities.getTypeName(expressId);
-  return normalizeIfcTypeName(type ?? '');
 }
 
 /**
@@ -264,7 +257,7 @@ export function collectIfcBuildingStoreyElementsWithIfcSpace(
 }
 
 /**
- * What a storey stands for in the eye and in the basket: the set its isolation
+ * What a storey or room stands for in the eye, and a storey in the basket: the set its isolation
  * uses, with rooms, their contents and assembly parts (#14441). A storey that a
  * partial source keeps out of the project tree has only its direct members.
  */
@@ -275,10 +268,13 @@ export function storeyContents(store: IfcDataStore, view: MutablePropertyView | 
   return subtree && view?.hasPendingChanges() ? contents : [...new Set([...effectiveSpatialMembers(store, view, storeyId), ...contents])];
 }
 
+/** `withContainers` also lists every container of the subtree, the start included:
+ *  a site's terrain is drawn under the site's own id (#14563). */
 export function collectSpatialSubtreeElementsWithIfcSpace(
   hierarchy: SpatialHierarchy | undefined,
   expressId: number,
-  relationships?: SpatialSubtreeRelationships
+  relationships?: SpatialSubtreeRelationships,
+  withContainers = false,
 ): number[] | null {
   if (!hierarchy?.project) return null;
 
@@ -315,7 +311,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id)) add(id);
+    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id))) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

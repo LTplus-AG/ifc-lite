@@ -29,12 +29,18 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'flushManifest' }
   | { id: number; kind: 'close' };
 
-/** Serialize worker RPC commands through completion so overlapping opens and closes never race. */
+/**
+ * Serialize worker RPC commands through completion so overlapping opens and closes never race.
+ *
+ * `'unreadable'` stands for a request the browser could not deserialize. The client numbers its requests without gaps,
+ * so its id is the next one, and it gets its error reply in turn like any other failed request.
+ */
 export function createSerializedOpfsDispatcher(
   controller: OpfsStorageController,
   post: (msg: Record<string, unknown>, transfers?: Transferable[]) => void,
-): (msg: OpfsWorkerRequest) => Promise<void> {
+): (msg: OpfsWorkerRequest | 'unreadable') => Promise<void> {
   let chain: Promise<void> = Promise.resolve();
+  let lastId = 0;
   const dispatchOne = async (msg: OpfsWorkerRequest): Promise<void> => {
     const { id } = msg;
     try {
@@ -71,8 +77,11 @@ export function createSerializedOpfsDispatcher(
       post({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   };
-  return (msg: OpfsWorkerRequest) => {
-    const next = chain.then(() => dispatchOne(msg));
+  return (msg) => {
+    const id = lastId = msg === 'unreadable' ? lastId + 1 : msg.id;
+    const next = chain.then(() => (msg === 'unreadable'
+      ? post({ id, ok: false, error: 'The OPFS worker could not read a request' })
+      : dispatchOne(msg)));
     chain = next.catch(() => { /* swallow-ok: dispatchOne reports errors via post */ });
     return next;
   };

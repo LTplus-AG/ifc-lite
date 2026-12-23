@@ -115,6 +115,8 @@ export interface ModelFinalizerContext {
   activity: ReturnType<typeof createModelLoadActivity>;
   isStale(): boolean;
   isCurrent(): boolean;
+  /** Ends an add with a message once the scene holds a streamed model, which may show only while the add loads. */
+  refusedBesideStreamed(): boolean;
   setProgress: ViewerState['setProgress'];
   registerModelOffset: ViewerState['registerModelOffset'];
   updateModel: ViewerState['updateModel'];
@@ -122,7 +124,7 @@ export interface ModelFinalizerContext {
 }
 
 export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel {
-  const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live } = ctx;
+  const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, refusedBesideStreamed, setProgress, registerModelOffset, updateModel, live } = ctx;
   return async (dataStore, geometryResult, schemaVersion, patch, instancedShards = [], gpuParametricBlobs = []) => {
     // A complete model carries its identity (#7022); the pass ran beside the load.
     const sourceContentHash = await trace.span('finalize.identityWait', () => live.placementIdentity);
@@ -165,6 +167,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       if (!spatialFinalize) return;
       const { preAlignment, federationAlignmentStatus, alignmentReference, landXmlAssumptionsApplied, ifcSharedVerticalDatumAssumed } = spatialFinalize;
 
+      if (refusedBesideStreamed()) return; // no await from here to `addModel`, so nothing can start streaming in between
       // Federation registry: transform expressIds to globally-unique ids.
       const maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
       const idOffset = registerModelOffset(modelId, maxExpressId);

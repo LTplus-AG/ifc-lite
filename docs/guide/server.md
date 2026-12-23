@@ -694,9 +694,26 @@ The server uses Apache Parquet for efficient binary serialization.
 [mesh_table][vertex_table][index_table]
 ```
 
-- **Mesh Table**: express_id, ifc_type, vertex/index offsets, RGBA color
+- **Mesh Table**: express_id, ifc_type, vertex/index offsets, RGBA color, origin_x/y/z (Float64)
 - **Vertex Table**: x, y, z (Float32), nx, ny, nz (Float32)
 - **Index Table**: i0, i1, i2 (Uint32 triangle indices)
+
+#### Reading a vertex
+
+```text
+vertex = origin + position
+```
+
+Add the two in f64. Both are Y-up metres, and the sum is in the frame
+`mesh_coordinate_space` names. A mesh whose bounding-box centre lies 1 km or
+more from the origin of that frame, on any axis, carries its place in `origin`
+and holds positions relative to it: 50 km out an f32 position is only good to
+4 mm. Meshes nearer than that usually have a zero origin, but not always, so add
+it for every mesh. JSON meshes carry it as `origin: [x, y, z]` and leave the
+field out when it is zero; the Parquet mesh table always has the columns.
+`@ifc-lite/server-client` hands it on as `MeshData.origin` and does not add it to
+`positions`. The optimized and shared-shape layouts also turn the position:
+`origin + R * position`.
 
 #### Shared-shape layout (opt-in)
 
@@ -728,9 +745,9 @@ byte for byte.
 
 Two further consequences:
 
-- **`origin_x/y/z` must be read.** On the default layout from a stock server it
-  is zero on every row, so a decoder could ignore it and be accidentally right.
-  Under `shared-shapes` it carries the placement.
+- **`origin_x/y/z` must be read**, as on the default layout. There it is zero for
+  most meshes, so a decoder that ignores it goes wrong only on meshes 1 km or
+  more out. Under `shared-shapes` it carries the placement of every shared shape.
 - **Send the same parameter to `/cache/check/{hash}` and
   `/cache/geometry/{hash}`.** The two layouts are cached separately
   (`-parquet-v12` / `-parquet-v13`) and never cross-serve, so a check that omits

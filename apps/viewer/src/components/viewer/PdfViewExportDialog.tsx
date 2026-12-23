@@ -306,7 +306,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
       icon={<FileText className="h-5 w-5" />}
       title={t('sheetsPdf.pdfView.dialogTitle')}
       description={t('sheetsPdf.pdfView.dialogDescription')}
-      contentClassName="sm:max-w-md overflow-hidden"
+      contentClassName="sm:max-w-md"
       cancelLabel={t('common.cancel')}
       exportLabel={t('sheetsPdf.pdfView.exportButton')}
       exportingLabel={phase ? `${phase}...` : t('sheetsPdf.pdfView.exportingLabel')}
@@ -343,7 +343,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
           <Label className="w-24" htmlFor="pdf-view-custom-scale">
             1 :
           </Label>
-          <div className="flex flex-1 flex-col gap-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <Input
               id="pdf-view-custom-scale"
               type="number"

@@ -66,8 +66,8 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
     }
     if (err instanceof Error && err.message === 'overlay-only-ifcx') {
       console.warn(`[useIfc] IFCX file "${file.name}" has no geometry - this appears to be an overlay file that adds properties to a base model.`);
-      console.warn('[useIfc] To use this file, load it together with a base IFCX file (select both files at once).');
-      showLoadError(`"${file.name}" is an overlay file with no geometry. Please load it together with a base IFCX file (select all files at once).`, 'ifcx_overlay_only');
+      console.warn('[useIfc] To use this file, open its base IFCX file, then add this one to it.');
+      showLoadError(`"${file.name}" is an overlay file with no geometry and needs its base file. Use Open with the base IFCX file, which closes the models that are open now, then Add model with this file.`, 'ifcx_overlay_only');
       updateModel(modelId, { loadState: 'error', loadError: 'overlay-only-ifcx' });
       settleLoadUi();
       return;

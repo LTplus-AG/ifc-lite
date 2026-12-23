@@ -21,7 +21,7 @@ export const pack30Fr = {
   'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.infoTooltip': 'Informations (?)',
   'ribbon.expand': 'Développer le ruban',
-  'ribbon.scrollStart': 'Faire défiler le ruban vers le début',
+  'ribbon.scrollStart': 'Afficher les commandes précédentes',
   'ribbon.scrollEnd': 'Afficher plus de commandes',
   'ribbon.collapse': 'Réduire le ruban',
   'ribbon.notice.message': 'Le ruban conserve les mêmes commandes, regroupées par tâche.',

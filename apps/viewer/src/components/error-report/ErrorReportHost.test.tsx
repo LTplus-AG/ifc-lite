@@ -47,3 +47,15 @@ for (const context of [
   assert.ok(ui.textContent?.includes('Your chance to help IFClite'));
   assert.ok([...ui.querySelectorAll('button')].some(button => button.textContent === 'Help improve IFClite'));
 });
+
+test('the invitation and the recent-report button start above the data credits', () => {
+  rememberReport('managed-report');
+  completeReport('managed-report');
+  dismissErrorReport();
+  const ui = render(<ErrorReportHost />);
+  const recent = ui.querySelector('button');
+  assert.ok(recent?.classList.contains('bottom-(--window-message-bottom)'), 'the recent-report button is placed from the credits, not at a fixed height');
+  act(() => offerErrorReport({ errorCode: 'gpu_device_lost' }, true));
+  const invitation = ui.querySelector('aside');
+  assert.ok(invitation?.classList.contains('bottom-(--window-message-bottom)'), 'the invitation is placed from the credits, not at a fixed height');
+});

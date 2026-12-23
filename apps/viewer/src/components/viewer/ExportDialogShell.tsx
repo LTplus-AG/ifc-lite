@@ -48,6 +48,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -92,7 +93,7 @@ export interface ExportDialogShellProps {
   icon: ReactNode;
   title: string;
   description: ReactNode;
-  /** Overrides `DialogContent`'s default `sm:max-w-lg overflow-hidden`. */
+  /** Overrides `DialogContent`'s default `sm:max-w-lg`. */
   contentClassName?: string;
   cancelLabel: string;
   exportLabel: string;
@@ -134,6 +135,9 @@ export interface ExportDialogShellProps {
   /** Close on a successful export instead of showing the result Alert (see file header). */
   closeOnSuccess?: boolean;
 }
+
+/** A result, its warnings and its details land below the options; in a short window that is out of sight. */
+const revealResult = (block: HTMLDivElement | null) => block?.scrollIntoView?.({ block: 'nearest' });
 
 export function ExportDialogShell({
   trigger,
@@ -240,7 +244,7 @@ export function ExportDialogShell({
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
 
-      <div className={optionsClassName ?? 'grid gap-4 py-4 max-h-[70vh] overflow-y-auto'}>
+      <DialogBody className={optionsClassName ?? 'grid auto-rows-max grid-cols-1 gap-4 py-4'}>
         {content}
 
         <CaptureExportNotice />
@@ -253,17 +257,19 @@ export function ExportDialogShell({
         )}
 
         {result && (
-          <Alert variant={result.success ? 'default' : 'destructive'}>
-            {result.success ? <Check className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
-            {(result.success ? successTitle : errorTitle) && (
-              <AlertTitle>{result.success ? successTitle : errorTitle}</AlertTitle>
-            )}
-            <AlertDescription>{result.message}</AlertDescription>
-          </Alert>
+          <div ref={revealResult} className="grid grid-cols-1 gap-4">
+            <Alert variant={result.success ? 'default' : 'destructive'}>
+              {result.success ? <Check className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
+              {(result.success ? successTitle : errorTitle) && (
+                <AlertTitle>{result.success ? successTitle : errorTitle}</AlertTitle>
+              )}
+              <AlertDescription>{result.message}</AlertDescription>
+            </Alert>
+            {result.warnings?.length ? <ExportWarningDetails warnings={result.warnings} limit={result.warningLimit} /> : null}
+            {resultDetails}
+          </div>
         )}
-        {result?.warnings?.length ? <ExportWarningDetails warnings={result.warnings} limit={result.warningLimit} /> : null}
-        {resultDetails}
-      </div>
+      </DialogBody>
 
       <DialogFooter className={splitPreview ? 'px-5 pb-4 pt-3 border-t sm:items-center gap-2' : undefined}>
         {leading}
@@ -293,13 +299,14 @@ export function ExportDialogShell({
       <DialogContent
         data-export-dialog-shell
         hideCloseButton={splitPreview}
+        scrollBody={!splitPreview}
         onInteractOutside={splitPreview ? (event) => event.preventDefault() : undefined}
-        className={contentClassName ?? 'sm:max-w-lg overflow-hidden'}
+        className={contentClassName ?? 'sm:max-w-lg'}
       >
         {splitPreview ? (
           <>
             <div className="pointer-events-auto flex flex-col min-h-0 rounded-lg border bg-background shadow-lg">{panel}</div>
-            <div className="relative pointer-events-none min-h-0">{previewPane}</div>
+            <div className="relative pointer-events-none min-h-0 max-md:hidden">{previewPane}</div>
           </>
         ) : panel}
       </DialogContent>

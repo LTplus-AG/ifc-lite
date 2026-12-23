@@ -13,9 +13,8 @@ import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled, subscribeFeatureSelection } from '@/lib/features';
 import { getIfcLengthUnitScale, mergeProjectedCRS, supportsStandardGeoreferencing } from '@/lib/geo/effective-georef';
-import { posthog } from '@/lib/analytics';
 import { isReadOnlyCoordinateOperation } from '@/components/viewer/properties/georef-notices';
-import { isVerticalDatumTarget, saveGeorefField } from '@/components/viewer/properties/georef-authoring';
+import { declareVerticalDatum, isVerticalDatumTarget } from '@/components/viewer/properties/georef-authoring';
 import { useSiteWorkspaceRequest, type SiteWorkspaceTab } from '@/lib/site-workspace/navigation';
 import { SiteWorkspaceLocation } from './SiteWorkspaceLocation';
 import { MapDisplayPanel } from './MapDisplayPanel';
@@ -101,12 +100,7 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     && isVerticalDatumTarget(hostModelId, siteContextModels);
   const handleConfirmVerticalDatum = useCallback((verticalCrs: string) => {
     if (!hostModelId || !georefEditable || !mergedCRS) return;
-    const wasEditing = useViewerStore.getState().editEnabled;
-    if (saveGeorefField(hostModelId, t, 'projectedCRS', 'verticalDatum', verticalCrs, mergedCRS.verticalDatum)) {
-      posthog.capture('georeference_set', { method: 'crs_field', entity: 'projectedCRS', field: 'verticalDatum' });
-      // The write needs the Model workspace, but one declaration is no request to start modelling.
-      if (!wasEditing) useViewerStore.getState().exitModelWorkspace();
-    }
+    declareVerticalDatum(hostModelId, t, verticalCrs, mergedCRS.verticalDatum);
   }, [georefEditable, hostModelId, mergedCRS, t]);
 
   const selectHost = (modelId: string) => {

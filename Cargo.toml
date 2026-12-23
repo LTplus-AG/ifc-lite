@@ -4,29 +4,29 @@ members = ["rust/context", "rust/city-model", "rust/solar", "rust/imported-geome
 resolver = "2"
 
 [workspace.package]
-version = "37.0.0"
+version = "38.0.0"
 edition = "2021"
 authors = ["IFC-Lite Contributors"]
 license = "MPL-2.0"
 repository = "https://github.com/LTplus-AG/ifc-lite"
 
 [workspace.dependencies]
-ifc-lite-city-model = { version = "37.0.0", path = "rust/city-model" }
-ifc-lite-core = { version = "37.0.0", path = "rust/core" }
-ifc-lite-diff = { version = "37.0.0", path = "rust/diff" }
+ifc-lite-city-model = { version = "38.0.0", path = "rust/city-model" }
+ifc-lite-core = { version = "38.0.0", path = "rust/core" }
+ifc-lite-diff = { version = "38.0.0", path = "rust/diff" }
 # `default-features = false`: geometry's default set is empty, and the members that
 # spelled it out (processing, wasm, server) said so to keep it that way.
-ifc-lite-geometry = { version = "37.0.0", path = "rust/geometry", default-features = false }
+ifc-lite-geometry = { version = "38.0.0", path = "rust/geometry", default-features = false }
 # `default-features = false`: processing's `ifczip` default pulls in `zip`, whose
 # deflate backend switches `flate2` to zlib-rs for every crate in the build. Its
 # other default, `native-result-cache`, has no user outside processing. Members
 # that need a default feature name it (the server: `ifczip`).
-ifc-lite-processing = { version = "37.0.0", path = "rust/processing", default-features = false }
-ifc-lite-clash = { version = "37.0.0", path = "rust/clash" }
-ifc-lite-export = { version = "37.0.0", path = "rust/export", default-features = false }
-ifc-lite-wasm = { version = "37.0.0", path = "rust/wasm-bindings" }
-ifc-lite-landxml = { version = "37.0.0", path = "rust/landxml" }
-ifc-lite-ifcx-kernel = { version = "37.0.0", path = "rust/ifcx-kernel" }
+ifc-lite-processing = { version = "38.0.0", path = "rust/processing", default-features = false }
+ifc-lite-clash = { version = "38.0.0", path = "rust/clash" }
+ifc-lite-export = { version = "38.0.0", path = "rust/export", default-features = false }
+ifc-lite-wasm = { version = "38.0.0", path = "rust/wasm-bindings" }
+ifc-lite-landxml = { version = "38.0.0", path = "rust/landxml" }
+ifc-lite-ifcx-kernel = { version = "38.0.0", path = "rust/ifcx-kernel" }
 # The ifcx-param evaluator, a registry crate (LTplus-AG/ifcx-param), one exact version for the
 # workspace: a 0.x minor may break the API, and the kernel pins move with it.
 ifcx-param = "=0.5.0"

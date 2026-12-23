@@ -254,6 +254,9 @@ finalizePrepassStylesFromSource(
 ): any;
 ```
 
+`definesByTypeSpans` lists the `IfcRelDefinesByType` records as `[id, start, length]` triples; without it, an
+element whose material is assigned only to its type keeps the default colour.
+
 Call `setSourceBytes` before these methods and `setEntityIndex` before resolving
 or finalizing styles. They use the same scanner and style processing as the
 byte-taking methods, with identical arguments after omitting the source bytes.

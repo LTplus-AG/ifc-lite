@@ -18,6 +18,7 @@ import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
 import { resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
+import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 
@@ -219,12 +220,7 @@ function collectSourceAssociations(
   // not replayed onto the duplicate, one created this session (a type binding,
   // a material) is, and a queued edit to a relationship is what gets copied.
   const view = editor?.getMutationView() ?? null;
-  const deletedProperties = new Set<string>(), deletedQuantities = new Set<string>();
-  for (const change of view?.getEffectiveChanges(sourceId) ?? []) {
-    if (change.entityId !== sourceId || change.setName === undefined) continue;
-    if (change.kind === 'pset-deleted') deletedProperties.add(change.setName);
-    if (change.kind === 'qset-deleted') deletedQuantities.add(change.setName);
-  }
+  const isDeleted = deletedDefinitions(view, sourceId);
 
   const read = editor
     ? createStyleEntityReader(store, editor)
@@ -248,9 +244,7 @@ function collectSourceAssociations(
         // Logical deletion does not rewrite the raw relationship until export.
         // A copy inherits the effective source, not its deleted saved sets (#9296).
         const definition = read(id);
-        const name = definition?.attributes[2];
-        return typeof name !== 'string' || !(definition?.type.toUpperCase() === 'IFCELEMENTQUANTITY'
-          ? deletedQuantities : deletedProperties).has(name);
+        return !definition || !isDeleted(id, definition.type, definition.attributes);
       })
       : [asRef(relatingValue(store, relId, entity.attributes[5], view))].filter((id): id is number => id !== null);
     const relatingExpressId = relatingExpressIds[0];

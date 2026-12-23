@@ -11,7 +11,7 @@
  * opened sync handles cleanly if any handle open or warm restore throws.
  */
 
-import { GEOMETRY_OUTPUT_REVISION } from '../../hooks/geometryCacheKey.js';
+import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';

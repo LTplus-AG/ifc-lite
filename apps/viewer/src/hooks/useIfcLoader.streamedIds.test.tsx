@@ -4,7 +4,8 @@
 
 /**
  * A streamed first model owns no id range: it is alone in the scene, and its store reads ids from
- * disk instead of listing them. The end of its load must not mistake it for a failed one (#14655).
+ * disk instead of listing them. The end of its load must not mistake it for a failed one (#14655),
+ * and a model added while the file is not yet known to stream must not join it (#14656).
  *
  * The real `loadFile`, streaming session and hierarchy panel. The workers and the GPU are stand-ins.
  */
@@ -29,7 +30,11 @@ import { streamingFileKey } from '@/lib/unbounded/unbounded-warm-index.js';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId.js';
+import { UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '@/store/unboundedStreaming.js';
+import { deferred } from '@/test/race.js';
 import { cleanup, render, settle } from '@/test/render.js';
+import { scanTestRenderer } from '@/test/scan-federation.js';
+import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { GEOMETRY_OUTPUT_REVISION } from './geometryCacheKey.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -69,13 +74,22 @@ async function savedIndex(file: File) {
   return { manifest, blocksBuf: serializeBlocksToBuffer(blocks()), tilesMetaBuf: serializeTilesMeta(tiles), spatialTreeBuf: serializeSpatialTree({ nodes }) };
 }
 
-/** Every worker of the session: storage, scan and mesher. The scan waits for `scan`. */
-function installWorkers(saved: object | null, scan: Promise<'indexed' | 'broken'>) {
+/** Every worker of the session: storage, scan and mesher. The scan waits for `scan`. A point cloud's decoder has its two points once `points` is there. */
+function installWorkers(saved: object | null, scan: Promise<'indexed' | 'broken'>, points: Promise<void> = Promise.resolve()) {
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
     onmessage?: (event: MessageEvent) => void;
+    onerror?: (event: Event) => void;
+    decoded = false;
+    constructor(url: string | URL, options?: WorkerOptions) {
+      // Any other worker reports itself unavailable, which its callers handle.
+      if (!/unbounded|opfs/.test(`${url}`) && options?.name !== 'ifclite-pointcloud-decode') this.postMessage = () => queueMicrotask(() => this.onerror?.(Object.assign(new Event('error'), { message: 'unavailable in node' })));
+    }
+    addEventListener(type: string, listener: (event: Event) => void) { if (type === 'message') this.onmessage = listener; else if (type === 'error') this.onerror = listener; }
+    removeEventListener() {}
     terminate() {}
-    postMessage({ id, kind }: { id?: number; kind?: string }) {
+    postMessage({ id, kind, requestId }: { id?: number; kind?: string; requestId?: number }) {
       const answer = (data: object) => queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
+      const bbox = { min: [0, 0, 0], max: [1, 1, 1] };
       if (kind === 'checkWarm') answer({ id, ok: true, hit: !!saved, ...saved });
       else if (kind === 'scout') answer({ kind: 'scoutDone', scout: {
         schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
@@ -93,6 +107,11 @@ function installWorkers(saved: object | null, scan: Promise<'indexed' | 'broken'
           blocks: blocks(), knownRepMapIds: none, stripeHashes, tiles, spatialTree: { nodes },
           boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1], totalEntities: 5, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
         } });
+      });
+      else if (kind === 'open' || kind === 'reopen') answer({ kind: 'opened', requestId, sourceId: 1, info: { totalPointCount: 2, bbox, hasColor: false, hasClassification: false, hasIntensity: false } });
+      else if (kind === 'next') void points.then(() => {
+        answer({ kind: 'chunk', requestId, sourceId: 1, chunk: this.decoded ? null : { positions: new Float32Array([0, 0, 0, 1, 1, 1]).buffer, pointCount: 2, normalState: 'absent', bbox } });
+        this.decoded = true;
       });
       else if (id !== undefined) answer({ id, ok: true, supported: true, buffer: null });
     }
@@ -123,6 +142,9 @@ function replace(target: object, key: string, value: unknown) {
 const previousRenderer = getGlobalRenderer();
 let api: ReturnType<typeof useIfcLoader>;
 function Probe() { api = useIfcLoader(); return null; }
+/** Another component's loader, which the first one's checks do not reach. */
+let panel: ReturnType<typeof useIfcLoader>;
+function Panel() { panel = useIfcLoader(); return null; }
 
 beforeEach(() => {
   for (const level of ['log', 'warn', 'error'] as const) mock.method(console, level, () => undefined);
@@ -194,4 +216,87 @@ it('leaves a streamed model whose index breaks alone in the scene, without a ran
   await act(async () => { await api.loadFile(new File(['ISO-10303-21;'], 'added.ifc'), { kind: 'federated', modelId: 'added' }, { onLoadError: (message) => refused.push(message) }); });
   assert.equal(refused.length, 1);
   assert.deepEqual([...state().models.keys()], ['harbour'], 'so no other model can take its ids');
+});
+
+/** Opens the streamed file, but holds it before the scene shows that it streams. */
+async function openHeld(): Promise<{ release(): Promise<void> }> {
+  const quota = deferred();
+  replace(navigator, 'storage', { getDirectory: async () => ({}), estimate: async () => { await quota.promise; return { quota: 2 ** 34, usage: 0 }; }, persist: async () => true });
+  render(<><Probe /><Panel /></>);
+  const errors: string[] = [];
+  const opening = api.loadFile(new File([step], 'harbour.ifc', { lastModified: 0 }), { kind: 'primary', modelId: 'harbour' }, { onLoadError: (message) => errors.push(message) });
+  return {
+    async release() {
+      assert.equal(state().models.get('harbour')?.isUnboundedStreaming ?? false, false, 'the add started before the file was known to stream');
+      quota.resolve();
+      await act(async () => { await opening; });
+      assert.deepEqual(errors, []);
+      assert.equal(state().models.get('harbour')?.isUnboundedStreaming, true);
+    },
+  };
+}
+
+function add(file: File): { ended: Promise<void>; refused: string[] } {
+  const refused: string[] = [];
+  return { refused, ended: panel.loadFile(file, { kind: 'federated', modelId: 'added' }, { onLoadError: (message) => refused.push(message) }) };
+}
+
+function assertAlone(refused: string[]): void {
+  assert.deepEqual([...state().models.keys()], ['harbour']);
+  assert.deepEqual(refused, [UNBOUNDED_FEDERATION_REFUSAL_MESSAGE]);
+  assert.equal(state().error, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE);
+  assert.equal(state().loading, false);
+  assert.equal(federationRegistry.hasModel('added'), false);
+  assert.deepEqual(resolveEntityRef(WALL), { modelId: 'harbour', expressId: WALL });
+}
+
+it('refuses a model whose load began before the file was known to stream (#14656)', async () => {
+  installWorkers(null, Promise.resolve('indexed'));
+  const harbour = await openHeld();
+  const file = new File([buildTriangleGlb(43)], 'added.glb'), reading = deferred(), read = deferred();
+  const arrayBuffer = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => { reading.resolve(); await read.promise; return arrayBuffer(); };
+  const { ended, refused } = add(file);
+  await reading.promise;
+  await harbour.release();
+  await act(async () => { read.resolve(); await ended; });
+  assertAlone(refused);
+});
+
+it('takes a refused scan off the screen (#14656)', async () => {
+  const chunk = deferred();
+  installWorkers(null, Promise.resolve('indexed'), chunk.promise);
+  const { renderer } = scanTestRenderer();
+  setGlobalRendererRef({ current: Object.assign(renderer, rendererStub(), { whenReady: async () => {} }) });
+  const harbour = await openHeld();
+  const { ended, refused } = add(new File(['0 0 0\n1 1 1\n'], 'site.xyz'));
+  await until(`the scan is streaming: ${state().error}`, () => renderer.getPointCloudAssetCount() === 1);
+  await harbour.release();
+  assert.equal(renderer.getPointCloudAssetCount(), 1, 'the scan is still there');
+  await act(async () => { chunk.resolve(); await ended; });
+  assertAlone(refused);
+  assert.equal(renderer.getPointCloudAssetCount(), 0);
+  assert.equal(state().pointCloudAssetCount, 0);
+});
+
+it('refuses a LandXML file before it takes ids or draws (#14656)', async () => {
+  installWorkers(null, Promise.resolve('indexed'));
+  const harbour = await openHeld();
+  const phases = new Set<string | undefined>(), stop = useViewerStore.subscribe((now) => phases.add(now.progress?.phase));
+  try {
+    // Long enough that its fingerprint also reads past the start, which only happens once the load is under way.
+    const file = new File([`<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">${' '.repeat(2 ** 20)}</LandXML>`], 'survey.xml');
+    const reading = deferred(), read = deferred(), slice = file.slice.bind(file);
+    file.slice = (start = 0, ...rest) => {
+      const part = slice(start, ...rest);
+      if (start > 0) { const bytes = part.arrayBuffer.bind(part); part.arrayBuffer = async () => { reading.resolve(); await read.promise; return bytes(); }; }
+      return part;
+    };
+    const { ended, refused } = add(file);
+    await reading.promise;
+    await harbour.release();
+    await act(async () => { read.resolve(); await ended; });
+    assertAlone(refused);
+    assert.equal(phases.has('Parsing LandXML TIN surfaces'), false);
+  } finally { stop(); }
 });

@@ -280,9 +280,9 @@ pub(super) fn tessellate_bspline_surface(
 /// de Boor sum runs in homogeneous coordinates, `sum(N_i w_i P_i) / sum(N_i
 /// w_i)` (Piegl & Tiller eq. 4.9), as `evaluate_bspline_surface` does (#7750).
 /// Every control point in play counts then, however small its basis value: a
-/// heavy one can decide there (#14733). The products are scaled by the largest
-/// of them, so weights at the end of the f64 range neither overflow nor vanish,
-/// and one elsewhere on the curve has no say (#14225).
+/// heavy one can decide there (#14733). Where the largest product `N_i w_i` is
+/// near an end of the f64 range, all take one power of two, so their sum neither
+/// overflows nor vanishes. A weight elsewhere on the curve has no say (#14225).
 pub(super) fn evaluate_bspline_curve(
     t: f64,
     degree: usize,
@@ -290,32 +290,30 @@ pub(super) fn evaluate_bspline_curve(
     weights: Option<&[f64]>,
     knots: &[f64],
 ) -> Point3<f64> {
-    /// Products below this can be 0 or lose digits. The basis values then take
-    /// 2^600, about 4e180, first: every product stays below 1e-19, that of a
-    /// heavy weight with a tiny basis value too.
+    /// Products below this can be 0 or lose digits, and sums of those above
+    /// its inverse can overflow. The basis values then take 2^600, about
+    /// 4e180, or its inverse before the weights: a product stays below 1e-19
+    /// or 1e128, that of a heavy weight with a tiny basis value too.
     const TINY: f64 = 1e-200;
     let mut result = Point3::new(0.0, 0.0, 0.0);
     let mut weight_sum = 0.0;
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
-    let mut cutoff = tol::BASIS_EPS;
-    let (mut lift, mut scale) = (1.0, 1.0);
+    let (mut cutoff, mut scale) = (tol::BASIS_EPS, 1.0);
     if let Some(weights) = weights {
-        let largest = |lift: f64| {
-            table.iter().zip(weights).fold(0.0, |most: f64, (basis, weight)| most.max(basis.abs() * lift * weight))
-        };
-        let mut most = largest(lift);
-        if most < TINY {
-            lift = 2f64.powi(600);
-            most = largest(lift);
+        cutoff = 0.0;
+        let largest = table.iter().zip(weights).fold(0.0, |largest: f64, (basis, weight)| largest.max(basis.abs() * weight));
+        if largest < TINY {
+            scale = 2f64.powi(600);
+        } else if largest > 1.0 / TINY {
+            scale = 2f64.powi(-600);
         }
-        (cutoff, scale) = (0.0, power_of_two_under(most));
     }
     for (i, cp) in control_points.iter().enumerate() {
         let basis = table.get(i).copied().unwrap_or(0.0);
         if basis.abs() > cutoff {
-            let weighted = basis * lift * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0) * scale;
+            let weighted = basis * scale * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
             result.x += weighted * cp.x;
             result.y += weighted * cp.y;
             result.z += weighted * cp.z;
@@ -330,13 +328,6 @@ pub(super) fn evaluate_bspline_curve(
         result.z /= weight_sum;
     }
     result
-}
-
-/// The power of two that brings a finite `value >= 0` next to 1, as far as f64
-/// has one. Multiplying by it changes no other bit.
-pub(super) fn power_of_two_under(value: f64) -> f64 {
-    // Biased exponents, as f64 stores them: 1023 is 2^0, 1 and 2046 the ends.
-    f64::from_bits(2046u64.saturating_sub(value.to_bits() >> 52).max(1) << 52)
 }
 
 #[cfg(test)]

@@ -625,8 +625,8 @@ fn issue_14115_a_heavy_last_control_point_does_not_cross_the_outline() {
     heavy.assert_volume(1.4297, 0.001, "the outline as written");
 }
 
-/// A profile curve whose weights within one knot span are further apart than
-/// f64 resolves is refused, not drawn as something else, and that is reported:
+/// A profile curve whose weights in one knot span are so far apart that f64
+/// cannot compute its shape is refused, not drawn as something else, and that is reported:
 /// the item is an error, and a cutter is on record with its host whole.
 #[test]
 fn issue_14115_a_bspline_profile_with_weights_beyond_f64_is_refused_on_record() {
@@ -651,6 +651,16 @@ fn issue_14115_a_very_short_bspline_segment_is_read() {
         1, &["(0.,0.)", "(5.E-7,0.)"], "(2,2),(0.,1.)", None, "(5.E-7,0.),(2.,0.),(2.,2.),(0.,2.),(0.,0.)",
     );
     short.assert_volume(4.0, 1e-3, "a square with a short segment");
+}
+
+/// A curve on one point is no segment, also where rounding moves it.
+#[test]
+fn issue_14115_a_bspline_segment_on_one_point_is_refused() {
+    for weights in [None, Some("(3.,1.)")] {
+        let back = "(12000000.2,0.),(12000002.2,0.),(12000002.2,2.),(12000000.2,2.),(12000000.2,0.)";
+        let point = closed_by_polyline(1, &["(12000000.2,0.)", "(12000000.2,0.)"], "(2,2),(0.,1.)", weights, back);
+        assert!(point.result.is_err(), "{weights:?}: {:?}", point.failures);
+    }
 }
 
 /// Between knots that are neighbours in f64 there is no parameter to sample.

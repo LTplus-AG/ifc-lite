@@ -6,7 +6,8 @@
 use super::{
     buckets::Buckets,
     complete_conformed_candidate,
-    conform::{build_seam_map, conform_plans, count_open_boundary_edges_at, dropped_needles, emit_plans},
+    conform::{build_seam_map, close_needle_gaps, conform_plans, count_open_boundary_edges_at, dropped_needles, emit_plans,
+        emit_plans_noting_dropped, PlanBucket},
     count_open_boundary_edges, count_spike_triangles,
     plans::Planned,
     source_boundary,
@@ -36,7 +37,7 @@ use nalgebra::Vector3;
 // bucket's kept corners unconditionally cost +61% geometry time on
 // ISSUE_129 (1014 -> 1634 ms) for a map that ~85% of hosts never consult.
 pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &supported_cells::Supported) -> Option<Mesh> {
-    let Planned { plans, supported_bids, retained_cells, dropped } = planned;
+    let Planned { plans, supported_bids, retained_cells, dropped, metres } = planned;
     let (mut output, base_complete) = emit_plans(plans, false);
     supported_cells::append_mesh(&mut output, retained_cells);
     // A region that failed to triangulate is skipped, so an incomplete baseline
@@ -59,11 +60,7 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
             // the remainder still balances — so a watertight-LOOKING candidate
             // can be missing a whole surface. Reject unless every region landed.
             let raw_conformed = plans.iter().any(|plan| plan.raw_conformed.is_some());
-            let (mut candidate, complete) = emit_plans(plans, true);
-            supported_cells::append_mesh(&mut candidate, retained_cells);
-            if let Some(candidate) =
-                complete_conformed_candidate(candidate, complete, raw_conformed)
-            {
+            if let Some(candidate) = conformed_candidate(plans, retained_cells, raw_conformed, *metres) {
                 output = candidate;
                 accepted = true;
             } else if raw_conformed {
@@ -74,11 +71,7 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
                 for plan in plans.iter_mut() {
                     plan.raw_conformed = None;
                 }
-                let (mut candidate, complete) = emit_plans(plans, true);
-                supported_cells::append_mesh(&mut candidate, retained_cells);
-                if let Some(candidate) =
-                    complete_conformed_candidate(candidate, complete, false)
-                {
+                if let Some(candidate) = conformed_candidate(plans, retained_cells, false, *metres) {
                     output = candidate;
                     accepted = true;
                 }
@@ -107,6 +100,23 @@ pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &support
         }
     }
     Some(output)
+}
+
+/// Emit the conformed plans and judge them at the closed-host bar. A narrow face
+/// the needle filter drops keeps the result open however well its seams conform,
+/// so an open result is judged once more with those needles put back (#14657).
+fn conformed_candidate(plans: &mut [PlanBucket], retained_cells: &Mesh, require_exact: bool, metres: f64) -> Option<Mesh> {
+    let mut dropped = Vec::new();
+    let (mut candidate, complete) = emit_plans_noting_dropped(plans, true, &mut dropped);
+    supported_cells::append_mesh(&mut candidate, retained_cells);
+    if dropped.is_empty() {
+        return complete_conformed_candidate(candidate, complete, require_exact);
+    }
+    let without = complete_conformed_candidate(candidate.clone(), complete, require_exact);
+    without.or_else(|| {
+        close_needle_gaps(&mut candidate, &dropped, metres);
+        complete_conformed_candidate(candidate, complete, require_exact)
+    })
 }
 
 // WATERTIGHTNESS GUARD (curved / opening-dense wall hairline cracks). The

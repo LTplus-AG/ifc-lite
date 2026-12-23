@@ -550,6 +550,29 @@ fn a_narrow_face_survives_a_square_cut_and_an_opening() {
     }
 }
 
+/// The same two cuts, held to every edge pairing. After the second one the seams of
+/// the wide faces need conforming, and the riser's needles must not stop that (#14657).
+#[test]
+fn a_second_cut_closes_its_seams_beside_a_narrow_face() {
+    for unit in [1.0, 1000.0] {
+        let clipper = ClippingProcessor::with_unit_scale(1.0 / unit);
+        let cutter = |min: [f64; 3], max: [f64; 3], slope: f64| {
+            let at = |p: [f64; 3]| [p[0] * unit, p[1] * unit, (p[2] + slope * p[0]) * unit];
+            let tris: Vec<_> = box_mesh(min, max).into_iter().map(|t| t.map(at)).collect();
+            tris_to_mesh(&tris)
+        };
+        let mut bar = stepped_bar(460.0e-6, 1, unit);
+        for (name, box_) in [
+            ("the sloped end", cutter([-1.0, -1.0, 4.4], [1.0, 1.0, 6.0], 0.2)),
+            ("the opening", cutter([0.06, -0.1, 1.0], [0.09, 0.2, 2.0], 0.0)),
+        ] {
+            bar = clipper.subtract_mesh(&bar, &box_).into_mesh().expect("the cutter meets the bar");
+            let open = count_open_boundary_edges_at(&bar, MICROMETRES / unit);
+            assert_eq!(open, 0, "open edges after {name}, 1 m = {unit} units");
+        }
+    }
+}
+
 /// Area of the faces on the plane x = 62.5 mm of a mesh in metres.
 fn riser_area(mesh: &Mesh) -> f64 {
     let corner = |i: u32| Point3::from([0, 1, 2].map(|k| f64::from(mesh.positions[i as usize * 3 + k])));

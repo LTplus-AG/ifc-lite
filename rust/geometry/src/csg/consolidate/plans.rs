@@ -35,6 +35,8 @@ pub(super) struct Planned {
     pub retained_cells: Mesh,
     /// The needles a torn, unconformed emission left out.
     pub dropped: Vec<Needle>,
+    /// The length of one mesh unit.
+    pub metres: f64,
 }
 
 // Step 2 — three phases over the SAME bucket map.
@@ -147,7 +149,7 @@ pub(super) fn build_with_cache(
         }
         plans.push(plan);
     }
-    Planned { plans, supported_bids, retained_cells, dropped: Vec::new() }
+    Planned { plans, supported_bids, retained_cells, dropped: Vec::new(), metres: length_unit_scale }
 }
 
 #[cfg(test)]

@@ -26,6 +26,15 @@ pub(in crate::csg::consolidate) fn emit_plans(
     plans: &mut [PlanBucket],
     conformed: bool,
 ) -> (Mesh, bool) {
+    emit_plans_noting_dropped(plans, conformed, &mut Vec::new())
+}
+
+/// [`emit_plans`], adding the needles its regions leave out to `dropped`.
+pub(in crate::csg::consolidate) fn emit_plans_noting_dropped(
+    plans: &mut [PlanBucket],
+    conformed: bool,
+    dropped: &mut Vec<Needle>,
+) -> (Mesh, bool) {
     let mut complete = true;
     use crate::triangulation::{
         triangulate_polygon_with_holes_refined_bounded, EARCUT_FALLBACK_MAX_VERTICES,
@@ -65,14 +74,14 @@ pub(in crate::csg::consolidate) fn emit_plans(
             // second emit a +61% geometry regression on ISSUE_129.
             if !conformed {
                 if let Some(cached) = &region.cached {
-                    emit_region(&mut output, basis, &cached.0, &cached.1);
+                    emit_region(&mut output, basis, &cached.0, &cached.1, dropped);
                     continue;
                 }
             }
             if conformed && !region.changed {
                 match &region.cached {
                     Some(cached) => {
-                        emit_region(&mut output, basis, &cached.0, &cached.1);
+                        emit_region(&mut output, basis, &cached.0, &cached.1, dropped);
                         continue;
                     }
                     None => {
@@ -99,10 +108,10 @@ pub(in crate::csg::consolidate) fn emit_plans(
             if !conformed {
                 region.cached = Some(std::rc::Rc::new((all_2d, indices)));
                 let cached = region.cached.as_ref().expect("just stored");
-                emit_region(&mut output, basis, &cached.0, &cached.1);
+                emit_region(&mut output, basis, &cached.0, &cached.1, dropped);
                 continue;
             }
-            emit_region(&mut output, basis, &all_2d, &indices);
+            emit_region(&mut output, basis, &all_2d, &indices, dropped);
         }
     }
     (output, complete)
@@ -144,6 +153,7 @@ fn emit_region(
     basis: Basis,
     all_2d: &[nalgebra::Point2<f64>],
     indices: &[usize],
+    dropped: &mut Vec<Needle>,
 ) {
     let normal = basis.3;
     let verts_3d = lift(basis, all_2d);
@@ -155,6 +165,7 @@ fn emit_region(
     for tri in indices.chunks_exact(3) {
         let v = [verts_3d[tri[0]], verts_3d[tri[1]], verts_3d[tri[2]]];
         if is_dropped(tri, &v, indices, &mut edge_uses) {
+            dropped.push((v, normal));
             continue;
         }
         output.add_triangle(
@@ -236,7 +247,7 @@ mod tests {
         let points: Vec<Point2<f64>> = points.iter().map(|p| Point2::new(p[0], p[1])).collect();
         let basis = (Point3::origin(), Vector3::x(), Vector3::y(), Vector3::z());
         let mut mesh = Mesh::new();
-        emit_region(&mut mesh, basis, &points, indices);
+        emit_region(&mut mesh, basis, &points, indices, &mut Vec::new());
         mesh
     }
 

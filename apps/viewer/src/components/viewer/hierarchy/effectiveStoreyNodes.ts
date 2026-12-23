@@ -56,7 +56,7 @@ function rebuildSpatialProject(
   const created = (expressId: number): SpatialNode => ({
     expressId, type: IfcTypeEnumFromString(effectiveContextType(store, view, expressId)),
     name: live.get(expressId)?.Name ?? effectiveTreeEntityName(store, view, expressId, ''),
-    children: [], elements: contained(expressId),
+    children: [], elements: effectiveSpatialMembers(store, view, expressId),
   });
 
   // A retyped container shows its new class if that is a Site, Building, storey

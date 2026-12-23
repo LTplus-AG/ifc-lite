@@ -23,7 +23,7 @@ async function finalize(patch: FinalizePatch, geometry = emptyGeometry()) {
   const activity = { published: false } as ModelFinalizerContext['activity'];
   await createModelFinalizer({
     modelId: 'm', fileName: 'm.ifc', target: { kind: 'primary' }, file: undefined, processedModel: undefined, options: undefined,
-    trace: NOOP_LOAD_TRACE, activity, isStale: () => false, isCurrent: () => true, setProgress() {},
+    trace: NOOP_LOAD_TRACE, activity, isStale: () => false, isCurrent: () => true, refusedBesideStreamed: () => false, setProgress() {},
     registerModelOffset: (_id, max) => { log.push(`offset ${max}`); return 0; },
     updateModel: () => { log.push('model'); },
     live: {

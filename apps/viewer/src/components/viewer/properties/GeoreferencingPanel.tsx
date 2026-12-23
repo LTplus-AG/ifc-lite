@@ -44,7 +44,7 @@ import { SiteContextSection } from '../site-context/SiteContextSection';
 import { FloodCheckSection } from '../site-context/FloodCheckSection';
 import { CrsAssumedBadge } from './crs-assumed-badge';
 import { VisualPlacement } from './VisualPlacement';
-import { beginGeorefEdit, epsgFields, isVerticalDatumTarget, saveGeorefField } from './georef-authoring';
+import { beginGeorefEdit, declareVerticalDatum, epsgFields, isVerticalDatumTarget, saveGeorefField } from './georef-authoring';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
@@ -193,14 +193,14 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
     if (await reloadModelsForAlignment(addModel, { t, locale })) setShowReloadPrompt(false);
   }, [addModel, locale, t]);
 
-  const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number, reloadAlignment = true) => {
+  const handleSave = useCallback((entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number) => {
     if (!modelId || !setGeorefField) return;
     const oldValue = entity === 'projectedCRS'
       ? mergedCRS?.[field as keyof ProjectedCRS]
       : mergedConversion?.[field as keyof MapConversion];
     if (!saveGeorefField(modelId, t, entity, field, value, oldValue as string | number | undefined)) return;
     posthog.capture('georeference_set', { method: 'crs_field', entity, field });
-    if (reloadAlignment) requestAlignmentReload();
+    requestAlignmentReload();
   }, [t, modelId, setGeorefField, mergedCRS, mergedConversion, requestAlignmentReload]);
 
   // Handle angle edit: compute and set both XAxisAbscissa and XAxisOrdinate
@@ -271,7 +271,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const editable = enableEditing && !!modelId && canUseStandardGeoreferencing && !isReadOnlyCoordinateOperation(georef);
   const canConfirmVerticalDatum = !!mergedCRS && editable && !!modelId && isVerticalDatumTarget(modelId, siteContextModels);
   const handleConfirmVerticalDatum = canConfirmVerticalDatum
-    ? (verticalCrs: string) => handleSave('projectedCRS', 'verticalDatum', verticalCrs, false)
+    ? (verticalCrs: string) => { declareVerticalDatum(modelId, t, verticalCrs, mergedCRS.verticalDatum); }
     : undefined;
 
   // No georeferencing: the add row (or why it cannot be added) and the sections that need it (#10603).

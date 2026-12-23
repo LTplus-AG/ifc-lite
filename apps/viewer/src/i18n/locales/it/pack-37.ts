@@ -21,7 +21,7 @@ export const pack37It = {
   'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.infoTooltip': 'Informazioni (?)',
   'ribbon.expand': 'Espandi la barra multifunzione',
-  'ribbon.scrollStart': 'Scorri la barra multifunzione all’inizio',
+  'ribbon.scrollStart': 'Mostra i comandi precedenti',
   'ribbon.scrollEnd': 'Mostra altri comandi',
   'ribbon.collapse': 'Comprimi la barra multifunzione',
   'ribbon.notice.message': 'La barra multifunzione mantiene gli stessi comandi, raggruppati per attività.',

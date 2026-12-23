@@ -128,11 +128,11 @@
   [data-scroll-fade="both"] {
     mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
   }
-  /* The ribbon band's edge buttons (`RibbonBand.tsx`): each shows while its
+  /* A scroll strip's edge buttons (`ui/scroll-strip.tsx`): each shows while its
      edge hides commands. Important: they rest `hidden`, a utility, which
      would otherwise win over this component layer. */
-  .ribbon-band-frame:has(> [data-scroll-fade="start"], > [data-scroll-fade="both"]) > [data-ribbon-scroll="start"],
-  .ribbon-band-frame:has(> [data-scroll-fade="end"], > [data-scroll-fade="both"]) > [data-ribbon-scroll="end"] {
+  .scroll-strip-frame:has(> [data-scroll-fade="start"], > [data-scroll-fade="both"]) > [data-scroll-button="start"],
+  .scroll-strip-frame:has(> [data-scroll-fade="end"], > [data-scroll-fade="both"]) > [data-scroll-button="end"] {
     display: flex !important;
   }
 
@@ -410,6 +410,13 @@
   --z-chrome: 50;
   --z-modal: 60;
   --z-command-palette: 80;
+
+  /* How far the data credits reach up from the viewport's and the window's bottom edge. Set while they show. */
+  --viewport-credits-height: 0px;
+  --window-credits-height: 0px;
+  /* Where messages start, above the credits: from the viewport's bottom edge, and from the window's. */
+  --viewport-message-bottom: calc(var(--viewport-credits-height) + 1rem);
+  --window-message-bottom: max(3rem, calc(var(--window-credits-height) + 1rem));
 }
 
 :root.dark,

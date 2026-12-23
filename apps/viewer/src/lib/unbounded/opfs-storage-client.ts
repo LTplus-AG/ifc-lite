@@ -71,6 +71,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
         this.worker.postMessage({ ...command, id }, transfers);
       } catch (error) {
         this.pending.delete(id);
+        this.nextId = id; // Not sent. The worker counts on ids without gaps to name a request it cannot read.
         reject(error);
       }
     });

@@ -252,7 +252,7 @@ test('GanttPanel, GanttToolbar, and GanttTimeline use HiddenFileInput, Input ran
   const toolbarHtml = container.innerHTML;
   assert.doesNotMatch(toolbarHtml, /\bamber-|#0ea5e9|rgba\(/);
   assert.doesNotMatch(toolbarHtml, /\b(?:min-w-\[240px\]|w-\[180px\]|w-\[110px\]|w-\[90px\])\b/);
-  assert.ok(container.querySelector('.min-w-60'));
+  assert.ok(container.querySelector('.min-w-48'));
   assert.ok(container.querySelector('.w-45'));
   assert.ok(container.querySelector('.w-27\\.5'));
   assert.ok(container.querySelector('.w-22\\.5'));

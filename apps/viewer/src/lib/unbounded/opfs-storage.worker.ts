@@ -29,3 +29,5 @@ const dispatch = createSerializedOpfsDispatcher(controller, postWorkerMessage);
 self.onmessage = (ev: MessageEvent<OpfsWorkerRequest>) => {
   void dispatch(ev.data);
 };
+// Without a reply the request would stay open for good (#14653).
+self.onmessageerror = () => { void dispatch('unreadable'); };

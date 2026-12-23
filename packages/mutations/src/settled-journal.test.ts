@@ -441,12 +441,11 @@ describe('random edits, undos and redos (#14640)', () => {
       v => v.setProperty(id, pset, name, amount, valueType, unit, false, dataType),
       v => v.setProperty(id, pset, name, amount, valueType, unit, false, dataType),
       v => v.deleteProperty(id, pset, name),
-      // Replacing an added set keeps rows of the old one, which the undo of a later edit then shows.
-      v => { if (!v.getPropertyMutationsForSet(id, pset).length) v.createPropertySet(id, pset, [{ name, value: amount, type: valueType, unit: unit ?? undefined, dataType }, { name: 'B', value: 'b', type: Label }]); },
+      v => v.createPropertySet(id, pset, [{ name, value: amount, type: valueType, unit: unit ?? undefined, dataType }, { name: 'B', value: 'b', type: Label }]),
       v => v.deletePropertySet(id, pset),
       v => v.setQuantity(id, qset, quantity, size, type),
       v => v.deleteQuantity(id, qset, quantity),
-      v => { if (!['Long', 'Wide', 'A'].some(name => v.getQuantityMutation(id, qset, name))) v.createQuantitySet(id, qset, [{ name: quantity, value: size, quantityType: type }]); },
+      v => v.createQuantitySet(id, qset, [{ name: quantity, value: size, quantityType: type }]),
       v => v.deleteQuantitySet(id, qset),
       v => { // A rename that cannot be done throws and changes nothing.
         const whole = random() < 0.3, set = pick([PSET, 'Pset_New', 'Pset_B']), member = pick(['Note', 'Gap', 'A', 'Remark']);

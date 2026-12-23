@@ -25,6 +25,8 @@ async function described(file: Uint8Array, id: number) {
   const { store, editor } = await open(file);
   return readSplitSource(store, editor, id)?.identity;
 }
+/** The record of `id` as the file holds it. */
+const recordText = (file: Uint8Array, id: number) => new TextDecoder().decode(file).split('\n').find(line => line.startsWith(`#${id}=`));
 
 const linear: ElementSplitCut = { kind: 'linear', distance: 2 }, area: ElementSplitCut = { kind: 'slab', a: [2, -10], b: [2, 10] };
 const saved = { Name: 'File name', Description: 'File text', ObjectType: 'File type' };
@@ -60,4 +62,45 @@ it.each(elements)('a split $element.kind carries the unedited attributes from th
   const { store, editor, id, save } = await savedElement(element);
   const { addedId } = splitElementInStore(store, editor, id, cut);
   expect(await described(save(), addedId)).toEqual({ ...saved, [eighth]: 'F-1' });
+});
+
+// The writer reads these as a reference, an enumeration, a derived value and no value (#9876).
+const tokenLike = ['#12', '.A.', '*', '$'];
+const labelled = elements.filter(({ element }) => element.kind === 'wall' || element.kind === 'space');
+const tokenCases = labelled.flatMap(row => tokenLike.map(text => ({ ...row, kind: row.element.kind, text })));
+
+it.each(tokenCases)('a split $kind keeps the text $text from the file as text, also when the new piece is split again', async ({ element, cut, eighth, text }) => {
+  const texts = { Name: text, Description: text, ObjectType: text, [eighth]: text };
+  const { store, editor, id, save } = await savedElement({ ...element, params: { ...element.params, ...texts } } as OrdinaryInStoreElement);
+  const first = splitElementInStore(store, editor, id, cut).addedId;
+  const second = splitElementInStore(store, editor, first, cut.kind === 'slab' ? { kind: 'slab', a: [-10, 3], b: [20, 3] } : { ...cut, distance: 1 }).addedId;
+  const file = save();
+  for (const piece of [id, first, second]) {
+    expect(await described(file, piece)).toEqual(texts);
+    // Read back, a bare `*` or `.A.` looks like the text; the record tells them apart.
+    expect(recordText(file, piece)).toContain(`,'${text}','${text}','${text}',#`);
+  }
+});
+
+// `$` as an edit clears the attribute, so it is no text to carry; the next test covers it.
+it.each(tokenCases.filter(({ text }) => text !== '$'))('a split $kind carries the text $text typed in the session as text', async ({ element, cut, eighth, text }) => {
+  const { store, view, editor, id, save } = await savedElement(element);
+  const texts = { Name: text, Description: text, ObjectType: text, [eighth]: text };
+  for (const [name, value] of Object.entries(texts)) view.setAttribute(id, name, value);
+  const first = splitElementInStore(store, editor, id, cut).addedId;
+  const second = splitElementInStore(store, editor, first, cut.kind === 'slab' ? { kind: 'slab', a: [-10, 3], b: [20, 3] } : { ...cut, distance: 1 }).addedId;
+  const file = save();
+  for (const piece of [first, second]) {
+    expect(await described(file, piece)).toEqual(texts);
+    expect(recordText(file, piece)).toContain(`,'${text}','${text}','${text}',#`);
+  }
+});
+
+it.each(labelled)('a split $element.kind leaves an attribute cleared in the session empty on the new piece', async ({ element, cut, eighth }) => {
+  const { store, view, editor, id, save } = await savedElement(element);
+  for (const name of ['Description', eighth]) view.setAttribute(id, name, '$');
+  editor.setPositionalAttribute(id, 4, '$');
+  const { addedId } = splitElementInStore(store, editor, id, cut);
+  const file = save();
+  for (const piece of [id, addedId]) expect(await described(file, piece)).toEqual({ Name: saved.Name });
 });

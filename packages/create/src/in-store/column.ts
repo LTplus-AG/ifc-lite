@@ -20,7 +20,7 @@ import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertFinitePoint3 } from '../ifc-creator-math.js';
 import { toNativeLength, toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { assertPositiveFinite, emitLocalPlacement, emitRectangleProfile, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { assertPositiveFinite, emitLocalPlacement, emitRectangleProfile, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 import { assertProfileSectionAuthorable, emitProfileSection, type ProfileSection } from './profile.js';
 
 /** A column's RefDirection: horizontal and unit length (it must be orthogonal to Axis +Z). */
@@ -169,12 +169,12 @@ export function addColumnToStore(
   const columnAttrs: Array<unknown> = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(ownerHistoryId),
-    params.Name ?? 'Column',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Column'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
-    params.Tag ?? null,
+    stepText(params.Tag),
   ];
   if ((anchor.schema ?? 'IFC4') !== 'IFC2X3') {
     columnAttrs.push('.COLUMN.');

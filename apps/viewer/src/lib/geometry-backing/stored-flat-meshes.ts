@@ -18,6 +18,7 @@ import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
@@ -171,14 +172,16 @@ function assertStillBound({ model, meshes, count }: BoundModel): void {
 }
 
 /**
- * The outcome of `work`, unless a bound model changed or was turned until it was done. A turn rewrites the meshes in
- * memory in place, so a file written after it would hold them at the new heading and the stored ones at the old.
+ * The outcome of `work`, unless a bound model changed, or was turned or moved until it was done. A turn rewrites the
+ * meshes in memory in place, so a file written after it would hold them at the new heading and the stored ones at the old.
  */
-export async function whileBound<T>(bound: StoredBinding | undefined, work: T | Promise<T>): Promise<T> {
-  const result = await work, state = getViewerState();
+export async function whileBound<T>(bound: StoredBinding | undefined, work: () => T | Promise<T>): Promise<T> {
+  const places = placementSnapshot(getViewerState(), bound?.keys() ?? [], false);
+  const result = await work(), state = getViewerState();
   for (const entry of bound?.values() ?? []) {
     assertStillBound(entry);
     if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
+    if (!placementSnapshotIsCurrent(places, state)) throw new ModelShapesChangedError(entry.model);
   }
   return result;
 }

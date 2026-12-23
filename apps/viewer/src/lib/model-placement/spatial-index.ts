@@ -12,6 +12,7 @@ import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence'
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import type { FederatedModel } from '@/store/types';
 import { displayedTranslation } from './state';
+import { suppressedInstanceBoxes } from './suppressed-boxes';
 import { equalTranslation, toRenderTranslation } from './translation';
 import { modelLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { afterSceneSettled } from '@/lib/scene-settled';
@@ -47,7 +48,7 @@ export function buildPlacedSpatialIndex(asked: ViewerState, modelId: string): Pr
     // Instanced and GPU-tessellated entities go in as the scene's world boxes; only those it cannot answer for are materialized.
     const instanced = instancedEntityBoxes(range);
     const geometry = withInstancedMeshes(geometryResult, range, context, instanced?.fallbackIds);
-    return buildSpatialIndexForModel(geometry.meshes, modelId, ifcDataStore, 'placed', [...instanced?.boxes ?? [], ...storedBoxes(state, model)]);
+    return buildSpatialIndexForModel(geometry.meshes, modelId, ifcDataStore, 'placed', [...instanced?.boxes ?? [], ...suppressedInstanceBoxes(range), ...storedBoxes(state, model)]);
     });
   }, [modelId], undefined, { includeGpuTessellated: false, stored: 'skip' });
 }

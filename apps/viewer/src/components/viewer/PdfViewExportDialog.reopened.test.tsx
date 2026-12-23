@@ -1,0 +1,116 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #14770: a view PDF is a drawing of the model as it is now, or none: not of one turned, moved or replaced meanwhile. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
+import type { Renderer } from '@ifc-lite/renderer';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { getGlobalRenderer, setGlobalCanvasRef, setGlobalRendererRef } from '@/lib/renderer-ref';
+import { useViewerStore } from '@/store';
+import { discardInstancedShards } from '@/store/instancedShardQueue';
+import { firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
+import { PdfViewExportDialog } from './PdfViewExportDialog';
+
+const state = () => useViewerStore.getState();
+const place = (x: number, angle = 0) => {
+  useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(), new Map([[MODEL, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
+  const geometry = state().models.get(MODEL)?.geometryResult;
+  if (geometry) modelRotationBaker.reconcile(new Map([[MODEL, { geometry, rotation: { angle, pivot: [0, 0, 0] } }]]));
+};
+const camera = {
+  getPosition: () => ({ x: 5, y: 5, z: 50 }), getTarget: () => ({ x: 5, y: 0, z: 0 }), getUp: () => ({ x: 0, y: 1, z: 0 }),
+  getProjectionMode: () => 'orthographic', getOrthoSize: () => 20, getDistance: () => 50, getFOV: () => 1, getSceneBounds: () => null,
+};
+
+let root: Root, saved = 0, during = () => {};
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC';
+/** The shaded sheet's picture; making it is the moment the model can change in. */
+class Picture {
+  constructor(readonly width: number, readonly height: number) {}
+  getContext() { return { createImageData: () => ({ data: new Uint8ClampedArray(this.width * this.height * 4) }), putImageData() {} }; }
+  async convertToBlob() { during(); return new Blob([Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0))], { type: 'image/png' }); }
+}
+const offscreen = Object.getOwnPropertyDescriptor(globalThis, 'OffscreenCanvas');
+before(() => { installBrowser(); Object.defineProperty(globalThis, 'OffscreenCanvas', { configurable: true, value: Picture }); });
+after(() => {
+  if (offscreen) Object.defineProperty(globalThis, 'OffscreenCanvas', offscreen); else Reflect.deleteProperty(globalThis, 'OffscreenCanvas');
+  mock.restoreAll(); setGlobalCanvasRef({ current: null }); restoreBrowser();
+});
+beforeEach(() => {
+  discardInstancedShards();
+  modelRotationBaker.clear();
+  for (const { id } of getToasts()) dismiss(id);
+  useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() });
+  saved = 0;
+  during = () => {};
+  mock.method(URL, 'createObjectURL', () => { saved++; return 'blob:pdf'; });
+  mock.method(URL, 'revokeObjectURL', () => {});
+  const canvas = document.createElement('canvas');
+  Object.defineProperty(canvas, 'clientHeight', { value: 500 });
+  setGlobalCanvasRef({ current: canvas });
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(() => act(async () => root.unmount()));
+
+const button = (text: RegExp) => [...document.querySelectorAll('button')].find((found) => text.test(found.textContent ?? ''));
+const until = async (what: string, done: () => boolean) => {
+  for (let i = 0; i < 600 && !done(); i++) await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 10); }));
+  assert.ok(done(), `${what}; ${document.body.textContent}; ${getToasts().map(({ message }) => message)}`);
+};
+const exportButton = () => button(/^Export$/);
+/** Open the dialog on the reopened model and wait until it can export. */
+async function dialog(): Promise<void> {
+  setGlobalRendererRef({ current: { ...getGlobalRenderer(), getCamera: () => camera } as unknown as Renderer });
+  await act(async () => root.render(<PdfViewExportDialog surface="ribbon" trigger={<button type="button">Open PDF</button>} />));
+  await act(async () => button(/^Open PDF$/)!.click());
+  await until('the dialog can export', () => exportButton()?.disabled === false);
+}
+
+const CHANGES: Record<string, () => void> = {
+  turned: () => place(0, Math.PI / 2),
+  moved: () => place(50),
+  removed: () => useViewerStore.setState({ models: new Map() }),
+  'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); },
+};
+for (const [reopened, open] of [['reopened', reopen], ['newly opened', async () => {}]] as const) {
+  it(`#14770 the view PDF of a ${reopened} model is not saved when the model changes while it is made`, async () => {
+    for (const [what, change] of Object.entries(CHANGES)) {
+      await firstOpening();
+      await open();
+      place(0);
+      await dialog();
+      const before = saved;
+      during = change;
+      await act(async () => { exportButton()!.click(); });
+      await until(`${what}: a message`, () => getToasts().length > 0);
+      assert.match(getToasts()[0].message, /The model changed while/, what);
+      assert.equal(saved, before, `${what}: nothing saved`);
+      during = () => {};
+      for (const { id } of getToasts()) dismiss(id);
+      await act(async () => root.unmount());
+      root = createRoot(document.body.appendChild(document.createElement('div')));
+    }
+  });
+}
+
+it('#14770 the dialog reads a reopened model again when it is turned while the dialog is open', async () => {
+  await firstOpening();
+  await reopen();
+  await dialog();
+  await act(async () => place(0, Math.PI / 2));
+  await until('it says why there is nothing to export', () => /“house” was turned/.test(document.body.textContent ?? ''));
+  assert.equal(exportButton()?.disabled, true);
+  await act(async () => place(0));
+  await until('heading 0', () => exportButton()?.disabled === false);
+  const before = saved;
+  await act(async () => { exportButton()!.click(); });
+  await until('saved', () => saved > before);
+});

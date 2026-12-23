@@ -230,19 +230,21 @@ export async function buildKmzForResolvedGeoref(
     withInstancedMeshes(input.geometryResult, input.instancedModelRange, context).meshes as MeshData[], scope, input.geometryResult);
   if (!meshes.length) return 'no-geometry';
   const { conversion, crs, coordinateInfo, lengthUnitScale } = input;
-  const latLon = await reprojectToLatLon(conversion, crs, coordinateInfo, lengthUnitScale);
-  if (!latLon) return 'unprojectable';
-  const heading = resolveKmzHeading(conversion, crs, lengthUnitScale, coordinateInfo);
-  const opts = {
-    latLon,
-    altitude: resolveKmzAltitude(conversion, crs, lengthUnitScale, coordinateInfo),
-    xAxisAbscissa: heading.xAxisAbscissa,
-    xAxisOrdinate: heading.xAxisOrdinate,
-    meshes,
-    name: input.name,
-    altitudeMode: input.altitudeMode,
-  };
-  return whileBound(bound, createProcessor ? buildKmz(opts, createProcessor) : buildKmz(opts));
+  return whileBound(bound, async () => {
+    const latLon = await reprojectToLatLon(conversion, crs, coordinateInfo, lengthUnitScale);
+    if (!latLon) return 'unprojectable';
+    const heading = resolveKmzHeading(conversion, crs, lengthUnitScale, coordinateInfo);
+    const opts = {
+      latLon,
+      altitude: resolveKmzAltitude(conversion, crs, lengthUnitScale, coordinateInfo),
+      xAxisAbscissa: heading.xAxisAbscissa,
+      xAxisOrdinate: heading.xAxisOrdinate,
+      meshes,
+      name: input.name,
+      altitudeMode: input.altitudeMode,
+    };
+    return createProcessor ? buildKmz(opts, createProcessor) : buildKmz(opts);
+  });
 }
 
 /**

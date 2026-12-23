@@ -65,7 +65,7 @@ import { downloadBlob } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { formatScaleFactorLabel, formatSheetScaleLabel } from '@ifc-lite/drawing-2d';
 import { collectViewMeshes } from '@/lib/export/view-pdf/collect-view-meshes';
-import { readViewZoom } from '@/lib/export/view-pdf/view-pdf-export-source';
+import { assertViewPdfSourceCurrent, readViewZoom } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { resolveKeptHalfSpace } from '@/lib/export/view-pdf/view-section-plane';
 import {
   estimateViewPdfLayout,
@@ -105,7 +105,6 @@ interface PdfViewExportDialogProps {
 
 /** The drafting scales offered as presets, coarsest detail last. */
 const SCALE_PRESETS = [10, 20, 50, 100, 200, 500] as const;
-
 
 export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfViewExportDialogProps) {
   const { t } = useTranslation();
@@ -239,6 +238,7 @@ export function PdfViewExportDialog({ surface, trigger, exportViewPdf }: PdfView
         const { produceNativeViewPdf } = await import('@/lib/export/native-view-pdf');
         const { result, blob } = await produceNativeViewPdf(pdfInput);
         if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
+        assertViewPdfSourceCurrent(source, useViewerStore.getState());
         downloadBlob(blob, result.filename); return result;
       });
       const result = await runExport({

@@ -321,7 +321,7 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
   residentGeometry?: GeometryResult,
   options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread' }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
-  const bound = options?.stored ? undefined : bindStoredModels(scope);
+  const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope); // 'unread' still refuses a model that changed
   const previous = exportTail;
   let finish!: () => void;
   exportTail = new Promise<void>((resolve) => { finish = resolve; });
@@ -385,15 +385,15 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     }
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     // 'skip': the caller reads them itself. 'unread': it should not need them, and fails if it does after all.
-    const stored = options?.stored === 'skip' ? 'skip' : bound && await readStoredModels(bound);
+    const stored = options?.stored === 'skip' ? 'skip' : options?.stored !== 'unread' && bound ? await readStoredModels(bound) : undefined;
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-    if (!geometryReleased(residentGeometry, scope)) return await whileBound(bound, run({ prepared: null, scope, gpuMeshes, stored }));
+    if (!geometryReleased(residentGeometry, scope)) return await whileBound(bound, () => run({ prepared: null, scope, gpuMeshes, stored }));
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     const prepared = await prepareReleasedExport(getViewerState(), scene, scope);
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     if (gpuSnap) assertGpuSnapshotCurrent(gpuSnap);
-    return await whileBound(bound, run({ prepared, scope, gpuMeshes, stored }));
+    return await whileBound(bound, () => run({ prepared, scope, gpuMeshes, stored }));
   } finally {
     finish();
   }

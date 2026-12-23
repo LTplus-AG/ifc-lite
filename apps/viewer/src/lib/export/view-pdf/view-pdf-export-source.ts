@@ -34,6 +34,8 @@ import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/stru
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { computeIsolationFilterSet } from '@/store/basketVisibleSet';
 import { clippingSectionPlanes } from '@/store/section-active';
@@ -56,6 +58,8 @@ export interface ViewPdfSource {
   extraSections: ViewSectionResolveInput[];
   /** True when the user HAS a cut enabled, even if `section` could not resolve. */
   sectionEnabled: boolean;
+  /** The drawn models as they were read, for {@link assertViewPdfSourceCurrent}. */
+  drawn: DrawnState;
   /** Viewport height in CSS pixels, for the "as displayed" scale. `null` when unknown. */
   canvasCssHeightPx: number | null;
 }
@@ -64,6 +68,35 @@ export interface ViewPdfSource {
 export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | undefined {
   if (state.models.size === 0) return undefined;
   return [...state.models.values()].filter((model) => model.visible && model.geometryResult).map((model) => model.id);
+}
+
+interface DrawnState {
+  models: readonly { id: string; name: string; meshes: readonly MeshData[] | undefined; count: number }[];
+  places: ReturnType<typeof placementSnapshot>;
+  content: number;
+}
+
+function drawnState(state: ViewerState): DrawnState {
+  const ids = viewPdfModelIds(state) ?? [];
+  return {
+    models: ids.flatMap((id) => {
+      const model = state.models.get(id), meshes = model?.geometryResult?.meshes;
+      return model ? [{ id, name: model.name, meshes, count: meshes?.length ?? 0 }] : [];
+    }),
+    places: placementSnapshot(state, ids, false), content: state.geometryContentVersion,
+  };
+}
+
+/**
+ * Refuse a sheet whose models were closed, loaded again, edited, turned or moved since the source was read (#14770):
+ * it would show them as they were, or half of each, because a turn rewrites the meshes the sheet is drawn from.
+ */
+export function assertViewPdfSourceCurrent({ drawn }: ViewPdfSource, state: ViewerState): void {
+  const sound = placementSnapshotIsCurrent(drawn.places, state) && drawn.content === state.geometryContentVersion;
+  for (const { id, name, meshes, count } of drawn.models) {
+    const now = state.models.get(id)?.geometryResult?.meshes;
+    if (!sound || now !== meshes || (now?.length ?? 0) !== count) throw new ModelShapesChangedError({ name });
+  }
 }
 
 /** Read the current viewport state into one plain, testable bundle. */
@@ -91,6 +124,7 @@ export function readViewPdfSource(state: ViewerState, context?: ReleasedExportCo
       modelVisibility: null,
     },
     camera,
+    drawn: drawnState(state),
     section: resolveSectionInput(state),
     // The box clips the sheet like a plane does, by its six faces (#7545).
     extraSections: [...resolveExtraSectionInputs(state), ...resolveBoxSectionInputs(state)],

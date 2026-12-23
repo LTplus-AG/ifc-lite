@@ -10,8 +10,9 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { after, before, beforeEach, it } from 'node:test';
+import { after, before, beforeEach, it, mock } from 'node:test';
 import type { BCFProject } from '@ifc-lite/bcf';
+import { GeometryProcessor } from '@ifc-lite/geometry';
 import type { ValidationReport } from '@ifc-lite/ids';
 import type { Renderer } from '@ifc-lite/renderer';
 import { initSync } from '@ifc-lite/wasm';
@@ -183,3 +184,42 @@ for (const [name, write] of Object.entries(FILES)) {
     await assert.rejects(write(), DISPLACED);
   });
 }
+
+/** What can happen to the model while its source file loads. */
+const CHANGES: Record<string, () => void> = {
+  removed: () => useViewerStore.setState({ models: new Map() }),
+  replaced: () => useViewerStore.setState({ models: new Map([[MODEL, { ...model(), ifcDataStore: { ...model().ifcDataStore }, geometryResult: { ...model().geometryResult, meshes: [] } }]]) }),
+  turned: () => place(0, Math.PI / 2),
+  moved: () => place(50),
+};
+for (const [what, change] of Object.entries(CHANGES)) {
+  it(`#14770 a GLB made from the source file is refused when the model is ${what} while the file loads`, async (t) => {
+    t.after(() => mock.restoreAll());
+    mock.method(GeometryProcessor.prototype, 'exportGlb', () => new Uint8Array(1));
+    await firstOpening();
+    await reopen();
+    let during = () => {};
+    const sourceFile = Object.assign(new File(['ISO-10303-21;'], 'house.ifc'), { arrayBuffer: async () => { during(); return new ArrayBuffer(8); } });
+    useViewerStore.setState({ mergeLayers: false, models: new Map([[MODEL, { ...model(), sourceFile }]]) });
+    const write = () => produceNativeGlb(MODEL, model(), { visibleOnly: false, includeMetadata: true, lit: true, colorSource: 'rendering' });
+    const unchanged = await write();
+    assert.deepEqual([unchanged.fromSourceBytes, unchanged.blob.size], [true, 1]);
+    during = change;
+    await assert.rejects(write(), what === 'turned' ? DISPLACED : /The model changed while/);
+  });
+}
+
+it('#14770 an index built during an appearance preview has the element the preview replaces, also once it is cancelled', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const preview = scene.retainInstancedOccurrence(4, 0);
+  const found = () => [...model().ifcDataStore.spatialIndex?.queryAABB({ min: [6.1, 0.1, -0.9], max: [6.9, 0.9, 0.9] }) ?? []];
+  assert.equal(await buildPlacedSpatialIndex(state(), MODEL), true);
+  assert.deepEqual(found(), [4], 'without a preview');
+  preview.setSuppressed(true);
+  assert.equal(await buildPlacedSpatialIndex(state(), MODEL), true);
+  assert.deepEqual(found(), [4], 'its box is where the element is');
+  preview.setSuppressed(false);
+  preview.release();
+  assert.deepEqual(found(), [4]);
+});

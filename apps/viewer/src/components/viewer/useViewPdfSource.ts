@@ -36,6 +36,8 @@ interface ViewPdfSourceResult { source: ViewPdfSource | null; status: ViewPdfSou
 /** `triggers` are invalidation keys only; the values are read from the store. */
 export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): ViewPdfSourceResult {
   const revision = useReleasedGeometryRevision();
+  // A turn or a move changes what the sheet shows, and a turn rewrites the meshes already read in place (#14770).
+  const placement = useViewerStore((s) => s.modelPlacement), content = useViewerStore((s) => s.geometryContentVersion);
   const gpuRevision = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
   const hasGpuBatches = Boolean(getGlobalRenderer()?.getScene()?.hasGpuTessellatedBatches?.());
   const gpuPending = hasPendingGpuParametricBlobs();
@@ -44,13 +46,13 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): V
   const resident = useMemo(
     () => (open && !gpuPending && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidation triggers, values read from getState().
-    [open, revision, gpuRevision, gpuPending, needsAsyncReadback, ...triggers],
+    [open, revision, placement, content, gpuRevision, gpuPending, needsAsyncReadback, ...triggers],
   );
   // A token per request, minted during render: a source read for an older request (a previous
   // visibility, backing or view revision) is never returned, not even for the render before its
   // effect runs. Until the current request's source arrives the dialog sees `loading`.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- same invalidation triggers as the resident source.
-  const request = useMemo(() => ({}), [open, revision, gpuRevision, gpuPending, needsAsyncReadback, ...triggers]);
+  const request = useMemo(() => ({}), [open, revision, placement, content, gpuRevision, gpuPending, needsAsyncReadback, ...triggers]);
   const [released, setReleased] = useState<ViewPdfSourceResult & { request: object }>();
   const shouldRead = open && !gpuPending && needsAsyncReadback;
   // Drop the previous mesh buffers as soon as the dialog closes or the view changes.

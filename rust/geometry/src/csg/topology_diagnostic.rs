@@ -120,11 +120,12 @@ impl ClippingProcessor {
         false
     }
 
-    /// A processor whose topology gate records an open result and returns it.
-    /// The void router compares a wall cut this way with its box cuts (#14533).
+    /// This processor's settings with no failures yet, and a topology gate that
+    /// records an open result and returns it. The void router compares a wall
+    /// cut this way with its box cuts (#14533).
     #[cfg(feature = "csg_topology_gate")]
-    pub(crate) fn keeping_open_results() -> Self {
-        Self { keep_open_results: true, ..Self::new() }
+    pub(crate) fn keeping_open_results(&self) -> Self {
+        Self { epsilon: self.epsilon, keep_open_results: true, ..Self::with_unit_scale(self.length_unit_scale) }
     }
 
     /// Whether the topology gate alone refused a result since `since` (a prior

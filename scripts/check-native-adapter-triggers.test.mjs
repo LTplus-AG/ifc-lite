@@ -742,6 +742,28 @@ test('a WASM handover that names its bundles instead of taking every one is repo
   assert.ok(audit(root).some((f) => f.includes('na-wasm must hand over every bundle build-wasm.sh writes')));
 });
 
+test('every job that takes the engine from na-wasm also takes the tiles3d context WASM', (context) => {
+  const unsent = copyTree(context);
+  inJob(unsent, 'na-wasm', 'name: na-split-context-wasm', 'name: na-split-other');
+  assert.ok(audit(unsent).some((f) => f.includes('na-wasm must hand over the tiles3d context WASM')));
+  for (const id of ['na-viewer', 'na-cli-parity']) {
+    const root = copyTree(context);
+    inJob(root, id, 'name: na-split-context-wasm', 'name: na-split-other');
+    assert.ok(audit(root).some((f) => f.includes(`split job ${id} takes na-wasm's engine`)), id);
+  }
+});
+
+test('na-wasm fails when the committed context glue is not the one it generated', (context) => {
+  const reported = (root) => audit(root).some((f) => f.includes('na-wasm must compare the committed context glue'));
+  const step = '        run: git diff --exit-code -- packages/tiles3d/src/metadata-wasm\n';
+  const missing = copyTree(context);
+  inJob(missing, 'na-wasm', step, '        run: true\n');
+  assert.ok(reported(missing));
+  const tolerated = copyTree(context);
+  inJob(tolerated, 'na-wasm', step, `        continue-on-error: true\n${step}`);
+  assert.ok(reported(tolerated));
+});
+
 test('browser-corpus still receives the engine and the CLI dist it downloads', (context) => {
   const root = copyTree(context);
   inJob(root, 'na-viewer', '          name: cli-dist\n', '          name: na-split-cli-dist\n');

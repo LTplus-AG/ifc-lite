@@ -208,6 +208,26 @@ it('a primary without large coordinates leaves the added model its own frame, as
   assertPlaced(LOCAL, NEIGHBOUR);
 });
 
+it('a model added while the primary shows its preview is meshed against the final offset, not the preview\'s', async () => {
+  const frame = deferred(), end = deferred();
+  const primary = scene('primary', SITE, 'instanced', { frame, end }), added = scene('added', NEIGHBOUR, 'instanced');
+  await act(async () => {
+    const opening = openPrimary();
+    await ends(primary.opened.promise);
+    const none = { x: 0, y: 0, z: 0 };
+    state().setGeometryResult({ meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo: { originShift: none, originalBounds: { min: none, max: none },
+      shiftedBounds: { min: none, max: none }, hasLargeCoordinates: false, wasmRtcOffset: { x: SITE[0] - 22, y: SITE[1] - 5, z: SITE[2] } } });
+    assert.ok(state().models.get(PRIMARY)?.geometryResult);
+    const adding = addIfc();
+    await giveTime();
+    frame.resolve();
+    await ends(added.meshed.promise);
+    end.resolve();
+    await ends(Promise.all([opening, adding]));
+  });
+  assertPlaced(SITE, NEIGHBOUR);
+});
+
 it('a model added while its scene is being replaced ignores the old scene\'s frame', async () => {
   scene('old', [500_000, 200_000, 0], 'instanced');
   await act(async () => { await ends(toolbar.loadFile(ifc('old'), { kind: 'primary', modelId: `old-${test}` })); });

@@ -71,7 +71,9 @@ export async function sharedRtcOffsetForAdd(models: () => Iterable<FrameCandidat
     if (!await waitForPrimaryInitialization(frame, signal)) return null;
   }
   if (signal.aborted) return null;
-  return { rtcOffset: chooseSharedRtcOffset(models()) ?? [...unregisteredPrimaries].find(({ rtcOffset }) => rtcOffset)?.rtcOffset };
+  // What a loading primary has in the store may still be its preview, whose offset comes from the start of the file alone.
+  const loading = [...unregisteredPrimaries].at(-1);
+  return { rtcOffset: loading ? loading.rtcOffset : chooseSharedRtcOffset(models()) };
 }
 
 /**

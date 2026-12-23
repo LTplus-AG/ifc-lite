@@ -11,7 +11,8 @@
  * knows once its pre-pass reports it.
  *
  * The first load is held at exactly that report: its pre-pass worker's messages are kept back until
- * the test lets them through. No step waits for a fixed time. Positions are read from the scene the
+ * the test lets them through. By then the viewer shows a preview made from the start of the file, whose
+ * offset is another one: it comes from fewer elements than the final one. No step waits for a fixed time. Positions are read from the scene the
  * renderer draws, not from the store.
  */
 
@@ -23,6 +24,8 @@ const SITE: Point = [2_600_000, 1_200_000, 400];
 const NEIGHBOUR: Point = [2_600_500, 1_199_700, 410]; // 500 m east, 300 m south, 10 m up
 /** Enough to pass 2 MiB: smaller files are meshed without the worker pool, which is what instances. */
 const DOORS = 7500;
+/** Doors before a gap longer than what the preview reads. The final offset is the median of the first 50, the preview's of these. */
+const PREVIEWED_DOORS = 20, GAP_BYTES = 2 * 1024 * 1024;
 const LOAD_TIMEOUT_MS = 120_000;
 
 interface SceneOwner { instance: boolean; flat: unknown[] | null; corners: number[] }
@@ -34,7 +37,7 @@ type ViewerWindow = typeof globalThis & {
   __heldPrimary?: Held;
 };
 
-/** Doors that all map one box, on a 100-wide grid from `at`. Returns the first and last door's id. */
+/** Doors that all map one box, on a 100-wide grid from `at`, with a gap after the first ones. Returns the first and last door's id. */
 function doorsAt(at: Point, name: string): { text: string; first: number; last: number } {
   const lines = [
     'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
@@ -53,6 +56,7 @@ function doorsAt(at: Point, name: string): { text: string; first: number; last: 
   const doors: number[] = [];
   let id = 25;
   for (let i = 0; i < DOORS; i++, id += 7) {
+    if (i === PREVIEWED_DOORS) lines.push('\n'.repeat(GAP_BYTES));
     const x = at[0] + (i % 100) * 1.5, y = at[1] + Math.floor(i / 100) * 2.5;
     lines.push(`#${id}=IFCMAPPEDITEM(#16,#17);`, `#${id + 1}=IFCSHAPEREPRESENTATION(#5,'Body','MappedRepresentation',(#${id}));`,
       `#${id + 2}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 1}));`, `#${id + 3}=IFCCARTESIANPOINT((${x.toFixed(1)},${y.toFixed(1)},${at[2].toFixed(1)}));`,
@@ -154,6 +158,10 @@ for (const order of ['after the first one', 'while the first one is still loadin
     await page.locator('#file-input-open').setInputFiles(primary.path);
     if (parallel) {
       await page.waitForFunction(() => (globalThis as ViewerWindow).__heldPrimary!.held, null, { timeout: LOAD_TIMEOUT_MS });
+      await page.waitForFunction(() => {
+        const [model] = (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().models.values();
+        return Boolean(model?.geometryResult?.coordinateInfo?.wasmRtcOffset);
+      }, null, { timeout: LOAD_TIMEOUT_MS });
       const added$ = page.waitForEvent('console', { predicate: (message) => message.text().startsWith('[useIfc] Stream complete for added.ifc'), timeout: LOAD_TIMEOUT_MS });
       await page.locator('#file-input-add').setInputFiles(added.path);
       await page.waitForFunction(() => (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().loadingFileName === 'added.ifc', null, { timeout: LOAD_TIMEOUT_MS });
@@ -161,11 +169,14 @@ for (const order of ['after the first one', 'while the first one is still loadin
         const [model] = (globalThis as ViewerWindow).__ifc_lite_viewer_store__!.getState().models.values();
         return { name: model.name, loadState: model.loadState, frame: model.geometryResult?.coordinateInfo?.wasmRtcOffset ?? null };
       });
-      expect(await first(), 'the add started before the first model had a frame').toEqual({ name: 'primary.ifc', loadState: 'streaming-geometry', frame: null });
+      const preview = await first();
+      expect(preview, 'the add started while the first model showed its preview').toMatchObject({ name: 'primary.ifc', loadState: 'streaming-geometry' });
       await page.evaluate(() => (globalThis as ViewerWindow).__heldPrimary!.release('frame'));
       await added$; // meshed whole while the first model, its frame aside, is still held
       expect(await first()).toMatchObject({ name: 'primary.ifc', loadState: 'streaming-geometry' });
       await page.evaluate(() => (globalThis as ViewerWindow).__heldPrimary!.release('all'));
+      await settled(page, doors);
+      expect((await drawn(page, 'primary.ifc', primary.first)).offset, 'the preview had another offset').not.toEqual(preview.frame);
     } else {
       await settled(page, { 'primary.ifc': doors['primary.ifc'] });
       await page.locator('#file-input-add').setInputFiles(added.path);

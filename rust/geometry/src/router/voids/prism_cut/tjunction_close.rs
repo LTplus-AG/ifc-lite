@@ -13,6 +13,7 @@
 //! at the open-edge endpoints that lie on it, which makes the two subdivisions
 //! agree. For a world-frame material interface (#11604), keep the original
 //! positions and require balanced edges at f32 precision and on the 1 mm grid.
+//! A cut whose only defect is such a split is closed the same way (#14552).
 
 use super::super::frame_snap::closed_and_consistently_wound;
 use super::super::geom::mesh_signed_volume;
@@ -25,10 +26,31 @@ const LATTICE: VertexKey = VertexKey::GridMul(1.0e4);
 
 /// Split hairline seams when the boundary checks for the host frame pass.
 pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
-    if host.origin == [0.0; 3] {
-        return close_material_seams(cut, host);
+    let closed = if host.origin == [0.0; 3] {
+        close_material_seams(cut, host)
+    } else {
+        close_welded_seams(cut, host)
+    };
+    closed.or_else(|| close_split_seams(cut, host))
+}
+
+/// A cut with no surplus edge use, whose faces only split shared lines at
+/// different points: give both sides the same points (#14552). Consolidation
+/// can leave this around round openings. Accepted only if every edge is then
+/// paired, at f32 precision and on the audit lattice.
+fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
+    let ledgers = |mesh: &Mesh| {
+        [VertexKey::BitsZeroFolded, LATTICE].map(|key| EdgeLedger::build(mesh, key, Degenerate::SkipTriangle))
+    };
+    if !ledgers(cut).iter().all(|ledger| ledger.multiplicity_defects().is_clean()) {
+        return None;
     }
-    close_welded_seams(cut, host)
+    let mut closed = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, VertexKey::BitsZeroFolded, None)?;
+    // Two of the points can lie closer together than the kernel's grid.
+    if closed.needs_degenerate_cleanup() {
+        closed = super::stored_seam::collapse_short_edge(closed, host)?;
+    }
+    ledgers(&closed).iter().all(EdgeLedger::strictly_paired).then_some(closed)
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
@@ -252,5 +274,23 @@ mod tests {
         let mut cut = t_junction_tetrahedron(0.0);
         cut.indices.truncate(cut.indices.len() - 3);
         assert!(close_welded_seams(&cut, &cut).is_none(), "a hole is not a seam");
+        assert!(close_split_seams(&cut, &cut).is_none(), "a hole is not a seam");
+    }
+
+    #[test]
+    fn a_split_edge_of_a_single_body_in_world_coordinates_is_closed_14552() {
+        let cut = t_junction_tetrahedron(3.0);
+        assert!(close_material_seams(&cut, &cut).is_none(), "premise: not a seam between two bodies");
+        let closed = close_seams(&cut, &cut).expect("the split edge closes");
+        assert!(closed_and_consistently_wound(&closed));
+        assert_eq!(closed.positions[..cut.positions.len()], cut.positions, "no vertex moves");
+        assert_eq!(closed.triangle_count(), cut.triangle_count() + 1);
+    }
+
+    #[test]
+    fn a_split_edge_beside_a_doubled_face_is_left_alone_14552() {
+        let mut cut = t_junction_tetrahedron(0.0);
+        cut.indices.extend_from_within(9..12);
+        assert!(close_split_seams(&cut, &cut).is_none(), "a doubled face is not a split seam");
     }
 }

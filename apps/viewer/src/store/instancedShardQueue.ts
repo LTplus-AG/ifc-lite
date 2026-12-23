@@ -154,10 +154,10 @@ export function drainInstancedShards(
  * takes the id next, nor fall back to another model's index).
  */
 export function discardInstancedShards(modelId?: string): void {
-  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); incompleteLoads.clear(); }
+  if (modelId === undefined) { generation++; forgetInstancedShardsBeforeReset(); incompleteLoads.clear(); storedOccurrences.clear(); }
   // A model-scoped discard ends that model's supply even when nothing was queued: a load
   // still running for it must not feed the next supply (`instancedShardSupplyToken`).
-  else { bumpModelEpoch(modelId); modelDiscards.set(modelId, discardsOf(modelId) + 1); }
+  else { storedOccurrences.delete(loadKey(modelId, instancedShardSupplyToken(modelId))); bumpModelEpoch(modelId); modelDiscards.set(modelId, discardsOf(modelId) + 1); }
   const covers = (shard: PendingInstancedShard) => modelId === undefined || shard.modelId === modelId;
   const dropped = pending.filter(covers);
   // Taken by a running drain but not settled: it is not in `pending`, yet it never reached the scene.
@@ -201,6 +201,27 @@ export function markInstancedPartMissing(modelId: string): boolean {
   if (incompleteLoads.has(key)) return false;
   incompleteLoads.add(key);
   return true;
+}
+
+/** Whether a part of `modelId`'s current load was lost ({@link markInstancedPartMissing}): no reader can have all its shapes. */
+export function instancedPartMissing(modelId: string): boolean {
+  return incompleteLoads.has(loadKey(modelId, instancedShardSupplyToken(modelId)));
+}
+
+/** Per load: the elements its stored copy gave instanced shapes in the scene. One number per occurrence, so an opening only copies them. */
+const storedOccurrences = new Map<string, Uint32Array>();
+/** `drawn` tells whether the scene took an element's occurrences: it leaves see-through ones to the flat mesh that comes with them. */
+export function noteStoredOccurrences(modelId: string, shards: readonly { readonly instances: readonly { readonly entityId: number }[] }[], drawn: (id: number) => boolean): void {
+  const owners = new Uint32Array(shards.reduce((n, { instances }) => n + instances.length, 0));
+  let count = 0;
+  for (const { instances } of shards) for (const { entityId } of instances) if (drawn(entityId)) owners[count++] = entityId;
+  storedOccurrences.set(loadKey(modelId, instancedShardSupplyToken(modelId)), owners.slice(0, count));
+}
+/** The stored scene of load `from` was withdrawn, so what it gave no longer counts. A later load of the same model keeps its own. */
+export function forgetStoredOccurrences(modelId: string, from: Pick<InstancedShardSupplyToken, 'generation' | 'discards'>): void { storedOccurrences.delete(loadKey(modelId, from)); }
+/** The elements that must still have instanced shapes in the scene, unless edited since, when `modelId` was opened from its stored copy. */
+export function storedOccurrenceOwners(modelId: string): ReadonlySet<number> {
+  return new Set(storedOccurrences.get(loadKey(modelId, instancedShardSupplyToken(modelId))));
 }
 
 /** Captured by a producer when its load begins: the queue generation, the model's epoch and its discards. */

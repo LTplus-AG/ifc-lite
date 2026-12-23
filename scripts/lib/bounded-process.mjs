@@ -20,14 +20,14 @@ if (isMainEntry(import.meta.url)) {
   const timeout = Number(milliseconds);
   if (!Number.isSafeInteger(timeout) || timeout <= 0 || !bin) throw new Error('Expected positive timeout, binary and arguments');
   const child = spawn(bin, args, { detached: process.platform !== 'win32', stdio: 'inherit' });
-  const kill = () => {
+  const kill = (nothingLeft = ['ESRCH']) => {
     if (!child.pid) return;
     if (process.platform === 'win32') {
       const result = spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']);
       if (result.error) console.error(result.error.message);
     } else {
       try { process.kill(-child.pid, 'SIGKILL'); }
-      catch (error) { if (error.code !== 'ESRCH') throw error; }
+      catch (error) { if (!nothingLeft.includes(error.code)) throw error; }
     }
   };
   let expired = false;
@@ -36,7 +36,10 @@ if (isMainEntry(import.meta.url)) {
   child.on('error', (error) => { clearTimeout(timer); console.error(error.message); process.exitCode = 127; });
   child.on('close', (code) => {
     clearTimeout(timer);
-    kill(); // Retire any descendants left behind by a runner which exited first.
+    // Retire any descendants left behind by a runner which exited first. macOS
+    // answers EPERM when all that is left of the group has ended but is not yet
+    // reaped; that must not replace the runner's own exit code (#14652).
+    kill(process.platform === 'darwin' ? ['ESRCH', 'EPERM'] : undefined);
     process.exitCode = expired ? 124 : (code ?? 1);
   });
 }

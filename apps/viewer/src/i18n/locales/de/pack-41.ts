@@ -331,5 +331,11 @@ export const pack41De = {
   "viewerShell.dialog.confirm": "Bestätigen",
   "viewerShell.file.ifcxOverlayRequiresIfcx": "IFCX-Überlagerungsdateien können nicht zu IFC4-Modellen hinzugefügt werden. IFCX-Dateien separat laden.",
   "viewerShell.file.ifcxAddedAsModel": "Ein anderes Modell wurde gerade geöffnet. Die IFCX-Datei wird deshalb als eigenes Modell hinzugefügt, nicht als Ebene. Die offenen Modelle bleiben unverändert.",
+  "viewerShell.file.ifcxLayerDiscardDescription": {
+    one: "Das offene Modell hat {count} nicht exportierte Änderung. Wenn „{name}“ als Ebene hinzugefügt wird, wird das Modell neu geladen und die Änderung verworfen. Um sie zu behalten, abbrechen und zuerst exportieren.",
+    other: "Das offene Modell hat {count} nicht exportierte Änderungen. Wenn „{name}“ als Ebene hinzugefügt wird, wird das Modell neu geladen und die Änderungen werden verworfen. Um sie zu behalten, abbrechen und zuerst exportieren.",
+  },
+  "viewerShell.file.ifcxLayerDiscardConfirm": "Hinzufügen und Änderungen verwerfen",
+  "viewerShell.file.ifcxLayerEditedMeanwhile": "Das offene Modell wurde bearbeitet, während „{name}“ hinzugefügt wurde. Die Datei wurde deshalb nicht hinzugefügt. Exportiere die Änderungen und füge die Datei dann erneut hinzu.",
   "viewerShell.toast.dismiss": "Benachrichtigung schließen",
 } satisfies Catalogue;

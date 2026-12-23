@@ -86,7 +86,7 @@ export function storedSceneRenderer(events: string[] = []) {
   const scene = {
     sceneSnapshotPolicy: () => policy.split('~')[0],
     adoptSceneSnapshot: () => ({}), abandonSceneSnapshot() {},
-    addInstancedShard: () => { events.push('part'); }, removeInstancedTemplatesForModel() {},
+    addInstancedShard: () => { events.push('part'); }, removeInstancedTemplatesForModel() {}, isInstancedEntity: () => true,
     commitDirectSnapshot: () => { events.push('drawn'); return state.direct = true; },
     hasDirectSnapshot: () => state.direct, clearDirectSnapshot: () => { state.direct = false; events.push('cleared'); },
     setDirectSnapshotHidden: () => false,

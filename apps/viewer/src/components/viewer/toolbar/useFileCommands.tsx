@@ -221,7 +221,7 @@ export function useFileCommands(): FileCommands {
     if (newFilesAreIfcx && existingIsIfcx && !publishClosesModels(useViewerStore.getState())) {
       // Adding IFCX overlay(s) to existing IFCX model - re-compose with new layers
       console.log(`[toolbar] Adding ${supportedFiles.length} IFCX overlay(s) to existing IFCX model - re-composing`);
-      addIfcxLayer(supportedFiles, handles);
+      void addIfcxLayer(supportedFiles, handles);
     } else if (newFilesAreIfcx && !existingIsIfcx && ifcDataStore) {
       // User trying to add IFCX to IFC4 model - won't work
       console.warn('[toolbar] Cannot add IFCX files to non-IFCX model');

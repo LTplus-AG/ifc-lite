@@ -20,6 +20,8 @@ import { federationRegistry } from '@ifc-lite/renderer/core';
 const harness = await import('@/test/blank-ifc-loader-harness.js');
 const { resolveEntityRef, useViewerStore } = await import('@/store');
 const { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } = await import('@/components/viewer/snapshot-type-index');
+const { storedOccurrenceOwners } = await import('@/store/instancedShardQueue');
+const { createClashDetection } = await import('@/lib/clash/clash-native-detection');
 const { hasActiveDirectSnapshotOwner } = await import('@/components/viewer/sceneSnapshotOwnership');
 const { buildShardBytes } = await import('@/test/instanced-shard-fixture.js');
 const { waitFor } = await import('@/test/render.js');
@@ -120,14 +122,16 @@ function assertClicksLeadTo(modelId: string, walls: number[]): void {
 for (const moment of ['before the data is read', 'while the model is finished'] as const) {
   for (const next of ['a new one', 'none yet'] as const) it(`a stored scene that loses its renderer ${moment} is read from the file (${next})`, options, async (t) => {
     const first = ifc('first', 3);
-    const second = storedSceneRenderer([]);
+    const second = storedSceneRenderer([]), given: number[][] = [];
     const outcome = await reopen(t, first.file, moment, () => {
+      given.push([...storedOccurrenceOwners('first')]);
       setGlobalRendererRef(null);
       if (next === 'a new one') setGlobalRendererRef({ current: second.renderer });
     });
     assert.equal(outcome, 'miss');
     assertReadFromFile('first', first.walls);
     assert.deepEqual(ranges, ['first'], 'ids are taken once, by the model that is drawn');
+    assert.deepEqual([given[0], [...storedOccurrenceOwners('first')]], [[STORED_ONLY], []], 'nothing waits for shapes only the withdrawn scene had');
     assert.deepEqual(disk.purged, [], 'the stored copy is good and stays');
     assert.equal(state().loading, false);
   });
@@ -230,4 +234,18 @@ for (const ending of ['served', 'miss'] as const) it(`what a user does before th
   assert.ok(exported().every(Boolean), 'and exports have what they need');
   state().setEditEnabled(true);
   assert.equal(state().editEnabled, true);
+});
+
+it('a clash check before the data is read is refused, not answered with "no clashes" (#14760)', options, async (t) => {
+  const first = ifc('first', 3), refused: unknown[] = [];
+  const detection = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation() {} });
+  const outcome = await reopen(t, first.file, 'before the data is read', async () => {
+    for (const run of [detection.runAll, detection.runDuplicates]) {
+      useViewerStore.setState({ clashError: null, clashErrorKind: null });
+      await run();
+      refused.push([state().clashResult, state().clashErrorKind, Boolean(state().clashError), state().clashRunning]);
+    }
+  });
+  assert.equal(outcome, 'served');
+  assert.deepEqual(refused, [[null, 'unavailable', true, false], [null, 'unavailable', true, false]]);
 });

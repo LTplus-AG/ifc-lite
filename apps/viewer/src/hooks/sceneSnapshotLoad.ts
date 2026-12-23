@@ -16,7 +16,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
 import { noteInstancedShardModel, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
-import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyCurrent, instancedShardSupplyToken, unattestInstancedShards } from '../store/instancedShardQueue.js';
+import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyCurrent, instancedShardSupplyToken, noteStoredOccurrences, unattestInstancedShards } from '../store/instancedShardQueue.js';
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
 import { userMovedCamera } from '../components/viewer/streamingBounds.js';
@@ -156,6 +156,7 @@ export function commitOpfsSceneSnapshot(
     shardsUploaded = trace.span('scene.shardUpload', () => uploadSnapshotShards(scene, device, modelId, decodedShards),
       { shards: decodedShards.length });
     if (shardsUploaded) committed = trace.span('scene.commitDirect', () => scene.commitDirectSnapshot?.(adoption, 0) === true);
+    if (committed) noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
     return committed ? adoption : null;
   } finally {
     if (!committed) {

@@ -11,10 +11,11 @@
  * exclusion indexing so viewport orbit and Cancel stay responsive.
  */
 
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
 import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { localIdInParseRange } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -23,7 +24,9 @@ import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snapshot';
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import { geometryOwnerNeedsReadback } from '@/lib/geometry-backing/geometry-owner-residency';
+import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
 import { rememberDetectedLift } from './level-shift';
 import { CompactStepExclusions } from './clash-compact-exclusions';
@@ -96,16 +99,31 @@ export async function buildClashCatalog(
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
+  const reopened = [...useViewerStore.getState().models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
+  const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
   if (scopeNeedsReleasedReadback(modelIds)) {
-    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx), modelIds);
+    return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored), modelIds);
   }
-  return buildClashCatalogInner(signal, modelIds, undefined);
+  return buildClashCatalogInner(signal, modelIds, undefined, stored);
+}
+
+type StoredModels = ReadonlyMap<GeometryResult, readonly MeshData[]>;
+
+/** Flat meshes of the models reopened from a stored copy (#14760), read before the catalog fixes the state it is built from. */
+async function readStoredModels(reopened: readonly FederatedModel[]): Promise<StoredModels> {
+  const stored = new Map<GeometryResult, readonly MeshData[]>();
+  for (const model of reopened) {
+    const meshes = await readStoredFlatMeshes(model);
+    if (meshes && model.geometryResult) stored.set(model.geometryResult, meshes);
+  }
+  return stored;
 }
 
 async function buildClashCatalogInner(
   signal: AbortSignal | undefined,
   modelIds: ReadonlySet<string> | undefined,
   releasedContext: ReleasedExportContext | undefined,
+  storedModels: StoredModels,
 ): Promise<ClashCatalog> {
   const state = useViewerStore.getState();
   const startPlacementRev = state.modelPlacement.revision;
@@ -180,9 +198,13 @@ async function buildClashCatalogInner(
       ? toRenderTranslation(displayedTranslation(state.modelPlacement, modelId))
       : null;
 
+    const stored = storedModels.get(geometryResult);
+    if (!stored && getOpfsAnalysisBacking(store)) throw new Error('Model geometry changed while preparing clash detection.');
+    const flatMeshes = stored ? mergeStoredFlatMeshes(state, modelId, stored, geometryResult.meshes) : geometryResult.meshes;
     const sourceMeshes = useFallback
-      ? withInstancedMeshes(geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
-      : geometryResult.meshes;
+      ? withInstancedMeshes(stored ? { ...geometryResult, meshes: flatMeshes } : geometryResult, { modelId, idOffset, maxExpressId, rendererModelIndex: ownerIdx }, releasedContext).meshes
+      : flatMeshes;
+    assertModelShapesComplete(state, model, sourceMeshes, flatMeshes.length);
 
     const survivingKeysByLocalRef = new Map<number, string[]>();
     const recordSurviving = (localRef: number, key: string) => {

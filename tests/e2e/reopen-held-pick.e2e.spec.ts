@@ -12,7 +12,7 @@ const deadline = 180_000;
 /** Upper limit for one click's pick to be answered. Reaching it fails the test; it never moves on to the next point. */
 const PICK_ANSWER_LIMIT_MS = 60_000;
 type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
-type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number; readSymbolicParseOutcomes?: () => { status: 'complete' | 'refused' } };
+type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; selectionRevision: number; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number; readSymbolicParseOutcomes?: () => { status: 'complete' | 'refused' } };
 type E2EWindow = typeof globalThis & {
   __ifc_lite_geometry_restore_test__?: { releaseDelayMs?: number; geometryRestoreBackstopFires?: () => number };
   __ifc_lite_viewer_store__?: { getState(): E2EState };
@@ -20,28 +20,29 @@ type E2EWindow = typeof globalThis & {
   __ifc_lite_render_frame__?: () => { timestamp: number } | undefined;
   __ifc_lite_scene_owner__?: (id: number) => { flat: unknown[] | null; instance: boolean; screen: { x: number; y: number } | null };
   __ifc_lite_compact_stats__?: () => { pages: number } | null;
-  __ifc_lite_pick_parity__?: (request: { columns: number; rows: number }) => Promise<unknown>;
 };
 /** Compact pages the renderer draws (0 for f32 meshes, or a compact load that fell back to f32). */
 const compactPages = (page: Page) => page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_compact_stats__?.()?.pages ?? 0);
 
+/** Clear the selection and return the store's selection counter, which the next click's own answer raises. */
+const clearSelection = (page: Page) => page.evaluate(() => {
+  const store = (globalThis as E2EWindow).__ifc_lite_viewer_store__!;
+  store.getState().setSelectedEntityId(null);
+  return store.getState().selectionRevision;
+});
+
 /**
- * Wait until the click just made has been answered, however slow the GPU is. The first pick of a page also waits for the
- * pick pipelines, so on a slow GPU a fixed wait can end before it, and the next click then replaces it (#14740).
- * A second pick goes through the same steps behind the click's own, so once it returns the click has its result. The
- * probe calls `renderer.pick` itself and never claims the viewport's selection request, so it cannot replace the click.
+ * Wait until the click made after `clearSelection` has been answered, however slow the GPU is. A hit and a miss both
+ * write the selection and so raise the counter; a pick still pending, or a discarded one, does not. The first pick of a
+ * page also waits for the pick pipelines, so on a slow GPU a fixed wait can end before it, and the next click then
+ * replaces it (#14740).
  */
-async function clickAnswered(page: Page, label: string): Promise<void> {
-  const answer = page.evaluate(async () => {
-    const probe = (globalThis as E2EWindow).__ifc_lite_pick_parity__;
-    if (!probe) throw new Error('__ifc_lite_pick_parity__ is missing');
-    await probe({ columns: 1, rows: 1 });
+async function clickAnswered(page: Page, revision: number, label: string): Promise<void> {
+  await page.waitForFunction((before) => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().selectionRevision > before,
+    revision, { timeout: PICK_ANSWER_LIMIT_MS, polling: 100 }).catch((error: Error) => {
+    if (error.name !== 'TimeoutError') throw error;
+    throw new Error(`the click at probe point ${label} got no answer within ${PICK_ANSWER_LIMIT_MS / 1000} s`, { cause: error });
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`the click at probe point ${label} got no answer within ${PICK_ANSWER_LIMIT_MS / 1000} s`)), PICK_ANSWER_LIMIT_MS);
-  });
-  try { await Promise.race([answer, limit]); } finally { clearTimeout(timer); answer.catch(() => { /* the page may close first */ }); }
 }
 
 async function waitForLoadedFrame(page: Page): Promise<void> {
@@ -109,9 +110,9 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   const probed: string[] = [];
   for (const [fx, fy] of [[0.6, 0.5], [0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.4, 0.45]] as const) {
     // Cleared first, so what is selected afterwards is this click's own answer; a click that hits nothing leaves it null.
-    await cold.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
+    const revision = await clearSelection(cold);
     await coldCanvas.click({ position: { x: box.width * fx, y: box.height * fy } });
-    await clickAnswered(cold, `${fx}, ${fy}`);
+    await clickAnswered(cold, revision, `${fx}, ${fy}`);
     const picked = await selectedExpressId(cold);
     probed.push(`${fx}, ${fy}: ${picked === null ? 'nothing' : `#${picked}`}`);
     if (picked !== null && await selectedOwnsSceneGeometry(cold)) {

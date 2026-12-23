@@ -6,10 +6,10 @@
 //!
 //! `emit_region` drops a needle whose short edge lies on a ring, because the two
 //! rim vertices there are near-duplicates and the neighbours close the seam
-//! without it. That holds only while no neighbour keeps the short edge. On a
-//! steel beam cut at a slope the edge is a real 0.45 mm piece of the cut's rim:
-//! the cut face keeps both of its ends, and dropping the needle leaves a gap
-//! 0.45 mm wide and 4.45 m long in the flange.
+//! without it. That holds only while no neighbour keeps the short edge. On a long
+//! steel member the edge can be a real piece of a cut's rim, 0.45 mm long: the cut
+//! face keeps both of its ends, and dropping the needle leaves a gap as long as
+//! the member.
 //!
 //! No width tells the two apart (see `tri_is_needle`), but the finished mesh does:
 //! the gap is there when each edge of the needle is open, and three open edges in

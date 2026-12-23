@@ -20,11 +20,10 @@ const BEAM: u32 = 50;
 
 /// A 4.5 m bar of 100 x 50 mm with a 0.46 mm step along its upper side. A
 /// half-space takes its far end off at 4.4 m, square (`slope` 0) or at a slope. It
-/// has a boundary,
-/// 2 x 2 m, because the kernel subtracts only a bounded one and consolidates the
-/// result: a plain `IfcHalfSpaceSolid` clips triangle by triangle. The opening is
-/// 30 mm wide and 1 m long and goes through the bar's lower half. `unit` is how
-/// many file units make a metre.
+/// has a boundary, 2 x 2 m, because the kernel subtracts only a bounded one and
+/// consolidates the result: a plain `IfcHalfSpaceSolid` clips triangle by triangle.
+/// The opening is 30 mm wide and 1 m long and goes through the bar's lower half.
+/// `unit` is how many file units make a metre.
 fn beam_ifc(unit: f64, slope: f64, opening: bool) -> String {
     let n = |metres: f64| format!("{:.6}", metres * unit);
     let length_unit = if unit == 1.0 {

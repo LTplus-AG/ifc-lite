@@ -116,8 +116,9 @@ async fn issue_13749_a_response_cached_before_the_property_fix_is_not_replayed()
 }
 
 /// #14116, #14195, #14198 and the fixes released with them changed meshes, so a
-/// response cached before them must be processed again. The old key is written
-/// out: it must not follow the constant.
+/// response cached before them must be processed again; so must one from before
+/// the next round (#14113, #14107 and others). The old keys are written out:
+/// they must not follow the constant.
 #[tokio::test]
 async fn issue_14048_a_response_cached_before_the_geometry_fixes_is_not_replayed() {
     let (_, live) = parse_full_json(&test_state("14048-json-live").await, SPACE_FIXTURE).await;
@@ -140,18 +141,24 @@ async fn issue_14048_a_response_cached_before_the_geometry_fixes_is_not_replayed
     );
     assert_eq!(replayed["meshes"], stale["meshes"]);
 
-    let state = test_state("14048-json-stale").await;
-    state
-        .cache
-        .set_bytes(&format!("{key}-json-v9"), &stale_bytes)
-        .await
-        .unwrap();
-    let (_, served) = parse_full_json(&state, SPACE_FIXTURE).await;
-    assert_eq!(
-        served["stats"]["from_cache"], false,
-        "a v9 entry was replayed"
+    // Collected, so one run names every version that is still served.
+    let mut replayed = Vec::new();
+    for old in ["v9", "v10"] {
+        let state = test_state(&format!("14048-json-stale-{old}")).await;
+        state
+            .cache
+            .set_bytes(&format!("{key}-json-{old}"), &stale_bytes)
+            .await
+            .unwrap();
+        let (_, served) = parse_full_json(&state, SPACE_FIXTURE).await;
+        if served["stats"]["from_cache"] != false || served["meshes"] != live["meshes"] {
+            replayed.push(old);
+        }
+    }
+    assert!(
+        replayed.is_empty(),
+        "old JSON entries were replayed: {replayed:?}"
     );
-    assert_eq!(served["meshes"], live["meshes"], "a v9 entry was replayed");
 }
 
 /// Bytes no serializer writes, so a response holding them came from the cache.
@@ -181,9 +188,10 @@ async fn post_parquet(state: &AppState, uri: &str) -> (bool, Value) {
 /// The Parquet half of #14048. A replay needs four entries, so each case plants
 /// ONE under its previous key and the other three under their current keys: a
 /// miss can then only come from the entry under test. The control plants all
-/// four under current keys and must replay. The old keys are written out. The
-/// old symbols are v5, which lacks indexed-curve grid axes (#14117), the old data
-/// model is v10, whose spatial child lists can repeat an element (#14060).
+/// four under current keys and must replay. The old keys are written out, for
+/// viewer output revisions 6 and 7. Old symbols: v5 lacks indexed-curve grid axes
+/// (#14117), v6 is the number of revision 7. Old data models: v10 can
+/// repeat a spatial child (#14060), v11 is the number of revision 7.
 #[tokio::test]
 async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_replayed() {
     let key = request_cache_key(
@@ -205,7 +213,10 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
                 parquet_geometry_key(&key, ParquetLayout::Flat),
                 flat_header.clone(),
             ],
-            ["-parquet-v8", "-parquet-metadata-v6"],
+            [
+                ["-parquet-v8", "-parquet-metadata-v6"],
+                ["-parquet-v10", "-parquet-metadata-v7"],
+            ],
         ),
         (
             "shared",
@@ -214,43 +225,54 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
                 parquet_geometry_key(&key, ParquetLayout::SharedShapes),
                 flat_header,
             ],
-            ["-parquet-v9", "-parquet-metadata-v6"],
+            [
+                ["-parquet-v9", "-parquet-metadata-v6"],
+                ["-parquet-v11", "-parquet-metadata-v7"],
+            ],
         ),
         (
             "optimized",
             "/api/v1/parse/parquet/optimized",
             [parquet_optimized_cache_key(&key), optimized_header],
-            ["-parquet-optimized-v3", "-parquet-optimized-metadata-v4"],
+            [
+                ["-parquet-optimized-v3", "-parquet-optimized-metadata-v4"],
+                ["-parquet-optimized-v4", "-parquet-optimized-metadata-v5"],
+            ],
         ),
     ];
 
     // Collected, not asserted one by one, so one run names every key that is wrong.
     let mut wrong = Vec::new();
-    for (route, uri, [body, header], [old_body, old_header]) in &routes {
-        let (old_body, old_header) = (format!("{key}{old_body}"), format!("{key}{old_header}"));
-        let old_symbols = format!("{key}-symbolic-v5");
-        let old_model = format!("{key}-datamodel-v10");
-        for (case, body, header, symbols, model, replays) in [
-            ("control", body, header, &symbols, &data_model, true),
-            ("old body", &old_body, header, &symbols, &data_model, false),
-            ("old header", body, &old_header, &symbols, &data_model, false),
-            ("old symbols", body, header, &old_symbols, &data_model, false),
-            ("old data model", body, header, &symbols, &old_model, false),
+    for (route, uri, [body, header], old_keys) in &routes {
+        for (revision, [old_body, old_header], old_symbols, old_model) in [
+            (6, old_keys[0], "-symbolic-v5", "-datamodel-v10"),
+            (7, old_keys[1], "-symbolic-v6", "-datamodel-v11"),
         ] {
-            let state = test_state(&format!("14048-{route}-{}", case.replace(' ', "-"))).await;
-            for (entry, value) in [
-                (body, PLANTED_BODY),
-                (header, br#"{"stats":{"from_cache":false}}"#.as_slice()),
-                (symbols, b"{}".as_slice()),
-                (model, b"DATA-MODEL".as_slice()),
+            let [old_body, old_header, old_symbols, old_model] =
+                [old_body, old_header, old_symbols, old_model].map(|old| format!("{key}{old}"));
+            for (case, body, header, symbols, model, replays) in [
+                ("control", body, header, &symbols, &data_model, true),
+                ("old body", &old_body, header, &symbols, &data_model, false),
+                ("old header", body, &old_header, &symbols, &data_model, false),
+                ("old symbols", body, header, &old_symbols, &data_model, false),
+                ("old data model", body, header, &symbols, &old_model, false),
             ] {
-                state.cache.set_bytes(entry, value).await.unwrap();
-            }
-            let (planted, from_cache) = post_parquet(&state, uri).await;
-            if planted != replays || from_cache != replays {
-                wrong.push(format!(
-                    "{route}, {case}: planted body {planted}, from_cache {from_cache}"
-                ));
+                let name = format!("14048-{route}-{revision}-{}", case.replace(' ', "-"));
+                let state = test_state(&name).await;
+                for (entry, value) in [
+                    (body, PLANTED_BODY),
+                    (header, br#"{"stats":{"from_cache":false}}"#.as_slice()),
+                    (symbols, b"{}".as_slice()),
+                    (model, b"DATA-MODEL".as_slice()),
+                ] {
+                    state.cache.set_bytes(entry, value).await.unwrap();
+                }
+                let (planted, from_cache) = post_parquet(&state, uri).await;
+                if planted != replays || from_cache != replays {
+                    wrong.push(format!(
+                        "{route}, revision {revision}, {case}: planted body {planted}, from_cache {from_cache}"
+                    ));
+                }
             }
         }
     }

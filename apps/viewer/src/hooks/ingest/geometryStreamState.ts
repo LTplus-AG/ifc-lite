@@ -261,7 +261,6 @@ export class GeometryStreamState {
   /** At `complete`, PRIMARY only: finalize the active slot; federated geometry is published by addModel. */
   completePrimarySlot(finalCoordinateInfo: CoordinateInfo): void {
     const { earlyScout, setGeometryResult, updateMeshColors, appendGeometryBatch, modelId, updateCoordinateInfo } = this.ctx;
-    const { allInstancedGeometryHashes, allInstancedGeometryAabbs, allInstancedGeometryVolumes } = this;
     if (this.seenMeshCount === 0) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
     if (this.cumulativeColorUpdates.size > 0) {
       updateMeshColors(this.cumulativeColorUpdates);
@@ -269,6 +268,22 @@ export class GeometryStreamState {
     // Empty models still need the exact producer metadata for authoring.
     if (!useViewerStore.getState().geometryResult && finalCoordinateInfo) appendGeometryBatch(modelId, [], finalCoordinateInfo);
     updateCoordinateInfo(finalCoordinateInfo);
+    this.foldInstancedEvidence();
+  }
+
+  /** The stream broke, PRIMARY only: its instances stay on screen, so the model keeps the evidence that names them (#14549). */
+  keepDrawnInstances(): void {
+    const { targetKind, modelId, appendGeometryBatch } = this.ctx;
+    if (targetKind !== 'primary' || this.totalInstancedShardCount === 0) return;
+    // An element can have both: its shard is out, but no hash came for it, only the flat mesh that may still wait here.
+    this.publishMeshes(performance.now(), this.finalCoordinateInfo ?? undefined, true);
+    if (!useViewerStore.getState().geometryResult) appendGeometryBatch(modelId, [], this.finalCoordinateInfo ?? undefined);
+    this.foldInstancedEvidence();
+  }
+
+  private foldInstancedEvidence(): void {
+    const { setGeometryResult } = this.ctx;
+    const { allInstancedGeometryHashes, allInstancedGeometryAabbs, allInstancedGeometryVolumes } = this;
     // #924 compare parity: the streamed geometryResult holds flat
     // meshes only, so fold the instanced-only entity hashes onto it
     // before finalize reads it (no-op when hashing is off / nothing

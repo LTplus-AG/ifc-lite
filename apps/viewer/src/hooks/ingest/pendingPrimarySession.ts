@@ -13,8 +13,10 @@ import type { FinalizeModel } from './modelFinalize.js';
 const unregisteredPrimaries = new Set<Promise<boolean>>();
 
 /** Federated adds may inspect their header while a primary is deciding, but
- * cannot publish into the scene that primary is about to replace (#10264). */
-export function pendingPrimarySession(value: number) {
+ * cannot publish into the scene that primary is about to replace (#10264).
+ * `claimLeftovers` runs when the primary ends without registering, before any add may: what it drew
+ * stays on screen and needs its ids (#14549). */
+export function pendingPrimarySession(value: number, claimLeftovers: () => void) {
   let resolveReady!: (initialized: boolean) => void, resolveIds!: (released: boolean) => void;
   const ready = new Promise<boolean>(resolve => { resolveReady = resolve; });
   const ids = new Promise<boolean>(resolve => { resolveIds = resolve; });
@@ -24,7 +26,11 @@ export function pendingPrimarySession(value: number) {
     value, ready, releaseIds,
     /** Called as the primary takes the scene over. Every end of the load releases it, through `settle(false)`. */
     claimIds() { unregisteredPrimaries.add(ids); },
-    settle(initialized: boolean) { if (!initialized) releaseIds(); resolveReady(initialized); },
+    settle(initialized: boolean) {
+      if (!initialized && unregisteredPrimaries.has(ids)) claimLeftovers();
+      if (!initialized) releaseIds();
+      resolveReady(initialized);
+    },
   };
 }
 

@@ -11,6 +11,7 @@
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
+import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyValue, PropertyPath, Mutation } from './types.js';
 
@@ -47,7 +48,7 @@ export interface MutationApplyTarget {
   createQuantitySet(
     entityId: number,
     qsetName: string,
-    quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+    quantities: QuantityRow[],
   ): unknown;
   setPositionalAttribute(entityId: number, index: number, value: IfcAttributeValue): unknown;
   setEntityType(
@@ -60,7 +61,7 @@ export interface MutationApplyTarget {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+    properties: PropertyRow[],
   ): unknown;
   deleteEntity(expressId: number): unknown;
   propertyPathStatus?(id: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property';
@@ -270,7 +271,7 @@ export function applyMutationsBatch(
           target.createQuantitySet(
             mutation.entityId,
             mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+            quantityRows(mutation.newValue, mutation.psetName),
           );
         }
         break;
@@ -320,7 +321,7 @@ export function applyMutationsBatch(
           target.createPropertySet(
             mutation.entityId,
             mutation.psetName,
-            mutation.newValue as unknown as Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+            propertyRows(mutation.newValue, mutation.psetName),
           );
         }
         break;

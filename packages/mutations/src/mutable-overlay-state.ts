@@ -32,6 +32,8 @@ export interface ForgottenEntityOverlay {
   deletedQsetKeys: string[];
   /** This entity's own records, removed from the append-only `mutationHistory`. */
   historyEntries: Mutation[];
+  /** The surviving row each of them stood before, null at the end; not in saved snapshots. */
+  historyAnchors?: Array<string | null>;
 }
 /** Internal mutable overlay state; source tables and extractors are never copied. */
 export class MutableOverlayState {

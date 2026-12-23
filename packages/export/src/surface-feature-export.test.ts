@@ -90,6 +90,15 @@ describe('surface features in a visible-only export (#14567)', () => {
     expect((await exportVisible({ hidden: [30] }, model(), edited)).products).toEqual([31, 41, 42, 43]);
   });
 
+  it('writes the relation with the host it was moved to, and not one that was deleted', async () => {
+    const moved = (editor: StoreEditor) => {
+      editor.removeEntity(61);
+      editor.setPositionalAttribute(60, 4, '#31');
+    };
+    expect(await exportVisible({ hidden: [30] }, model(), moved)).toEqual({ products: [31, 40, 41, 42, 43], adheres: { 31: [40, 41] } });
+    expect(await exportVisible({ isolated: [31] }, model(), moved)).toEqual({ products: [31, 40, 41], adheres: { 31: [40, 41] } });
+  });
+
   it('hides through a relation that names one feature without a SET, and does not bring the feature in', async () => {
     const bare = model(`#60=IFCRELADHERESTOELEMENT(${guid(60)},$,$,$,#30,#40);`);
     expect((await exportVisible({ hidden: [30] }, bare)).products).toEqual([31, 41, 42, 43]);
@@ -99,8 +108,8 @@ describe('surface features in a visible-only export (#14567)', () => {
 
 describe('surface features in a subset (#14567)', () => {
   const parsed = parseStep(model());
-  const subset = (selectors: Parameters<typeof selectSubsetSeeds>[1]) =>
-    contents(serializeSubset(buildSubset(selectSubsetSeeds(parsed, selectors), parsed), parsed));
+  const subset = (selectors: Parameters<typeof selectSubsetSeeds>[1], from = parsed) =>
+    contents(serializeSubset(buildSubset(selectSubsetSeeds(from, selectors), from), from));
 
   it('brings the features of a selected host, and none of a host left out', () => {
     expect(subset({ products: ['#30'] })).toEqual({ products: [30, 40, 41], adheres: { 30: [40, 41] } });
@@ -110,5 +119,22 @@ describe('surface features in a subset (#14567)', () => {
   it('selects the features of a storey with their hosts', () => {
     expect([...selectSubsetSeeds(parsed, { storeys: ['A'] })].sort((a, b) => a - b)).toEqual([10, 30, 40, 41]);
     expect(subset({ storeys: ['B'] })).toEqual({ products: [31, 42], adheres: { 31: [42] } });
+  });
+
+  it('leaves out a feature the file does not define', () => {
+    const missing = parseStep(model(`#60=IFCRELADHERESTOELEMENT(${guid(60)},$,$,$,#30,(#40,#999));`));
+    expect(subset({ products: ['#30'] }, missing)).toEqual({ products: [30, 40], adheres: { 30: [40] } });
+  });
+
+  it.each([
+    ['only a missing feature', 'IFCRELADHERESTOELEMENT', '(#999)'],
+    ['no feature', 'IFCRELADHERESTOELEMENT', '()'],
+    ['a missing opening', 'IFCRELVOIDSELEMENT', '#999'],
+  ])('leaves out a relation that names %s', (_, type, features) => {
+    const empty = parseStep(model(`#60=${type}(${guid(60)},$,$,$,#30,${features});`));
+    const { keep } = buildSubset(selectSubsetSeeds(empty, { products: ['#30'] }), empty);
+    expect(keep.has(30)).toBe(true);
+    expect(keep.has(60)).toBe(false);
+    expect(subset({ products: ['#30'] }, empty)).toEqual({ products: [30], adheres: {} });
   });
 });

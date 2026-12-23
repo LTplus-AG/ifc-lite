@@ -226,20 +226,24 @@ export function storeyMembers(
   const hosts = hostOf(parsed);
   const owners = new Map<number, Set<number>>();
   // An opening, filler or assembly part has no spatial owner of its own; it
-  // takes its host's or whole's, so it travels with that element.
+  // takes its host's or whole's, so it travels with that element. Every element
+  // passed on the way up has the same answer, so a chain of hosts is walked once.
   const ownersOf = (id: number): Set<number> => {
-    const cached = owners.get(id);
-    if (cached) return cached;
-    const visited = new Set<number>();
+    const passed = new Set<number>();
     let at: number | undefined = id;
     let found = new Set<number>();
-    while (at !== undefined && !visited.has(at)) {
-      visited.add(at);
+    while (at !== undefined && !passed.has(at)) {
+      const known = owners.get(at);
+      if (known) {
+        found = known;
+        break;
+      }
+      passed.add(at);
       found = owningStoreys(at, parents, parsed);
       if (found.size > 0) break;
       at = hosts.get(at);
     }
-    owners.set(id, found);
+    for (const link of passed) owners.set(link, found);
     return found;
   };
   // A storey the selected one aggregates (a mezzanine, a split level) is part of it.
@@ -280,15 +284,20 @@ export function storeyMembers(
     if (owner.size === 0 && !hosts.has(id)) out.add(id);
   }
   // Unowned parts, openings and fillers of an element the placement pass took
-  // come with it, wherever they are placed (fixpoint: parts of parts).
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [part, host] of hosts) {
-      if (out.has(part) || !out.has(host) || !isCandidate(part) || ownersOf(part).size > 0) continue;
+  // come with it, wherever they are placed. The queue also reaches parts of parts.
+  const partsOf = new Map<number, number[]>();
+  for (const [part, host] of hosts) {
+    const parts = partsOf.get(host);
+    if (parts) parts.push(part);
+    else partsOf.set(host, [part]);
+  }
+  const queue = [...out];
+  for (let head = 0; head < queue.length; head++) {
+    for (const part of partsOf.get(queue[head]) ?? []) {
+      if (out.has(part) || !isCandidate(part) || ownersOf(part).size > 0) continue;
       out.add(part);
-      grew = true;
+      queue.push(part);
     }
   }
-  return [...out];
+  return queue;
 }

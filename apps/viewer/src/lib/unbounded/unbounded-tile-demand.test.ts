@@ -368,7 +368,8 @@ describe('streaming demand (#13165)', () => {
     /** `mib` is the mesh of each product, `at` where it stands. A tile may have 32. */
     function parts(tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>, at = new Map<number, number>()) {
       const visible = new Map<number, number[]>([[0, []]]), saved: number[] = [], warnings: Error[] = [], controller = new AbortController();
-      let meshed = new Map<number, number[]>(), peak = 0;
+      const failOnce = new Set<number>();
+      let meshed = new Map<number, number[]>(), peak = 0, meshes = 0;
       const demand = new TileDemand(tiles, {
         signal: controller.signal,
         cache: {
@@ -378,7 +379,9 @@ describe('streaming demand (#13165)', () => {
         layer: fakeLayer(visible, Infinity, id => { visible.set(id, meshed.get(id)!); }),
         meshers: {
           mesh: async ({ tileId, productIds }) => {
+            meshes++;
             if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
+            if (failOnce.delete(productIds[0]!)) throw new Error('The mesher stopped');
             meshed = new Map(meshed).set(tileId, [...productIds]);
             return { buffer: encoded(tileId, 0, at.get(productIds[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
           },
@@ -388,7 +391,7 @@ describe('streaming demand (#13165)', () => {
       });
       const settle = async (turns = 20) => { for (let i = 0; i < turns; i++) await setImmediate(); };
       const shown = () => [...visible.values()].flat().sort((a, b) => a - b);
-      return { demand, controller, visible, saved, warnings, settle, shown, peak: () => peak };
+      return { demand, controller, visible, saved, warnings, settle, shown, failOnce, meshes: () => meshes, peak: () => peak };
     }
     const large = [11, 12, 13, 14, 15], mesh = new Map([[11, 18], [12, 18], [13, 1], [14, 40], [15, 9]]);
 
@@ -440,6 +443,23 @@ describe('streaming demand (#13165)', () => {
       await settle(60);
       assert.deepEqual(shown(), [11, 12, 21]);
       assert.deepEqual([tiles[0]!.min[0], tiles[0]!.max[0], tiles[0]!.unplaced], [40, 91, false]);
+      controller.abort();
+    });
+
+    it('finds the place of the first part later when that failed once, and then comes to rest', async () => {
+      const tiles = [{ ...meta(1, -500), productCount: 2, unplaced: true }];
+      const { controller, demand, settle, shown, failOnce, meshes } = parts(tiles, new Map([[1, [11, 12]]]), mesh, new Map([[11, 40], [12, 90]]));
+      failOnce.add(11);
+      demand.update([0, 0, 0], 800, 0);
+      await settle(60);
+      assert.deepEqual([shown(), tiles[0]!.min[0], tiles[0]!.max[0]], [[12], 90, 91], 'only the second part so far');
+      demand.update([1, 0, 0], 800, 200);
+      await settle(60);
+      assert.deepEqual([shown(), tiles[0]!.min[0], tiles[0]!.max[0]], [[11, 12], 40, 91], 'the box of both');
+      const before = meshes();
+      demand.update([2, 0, 0], 800, 400);
+      await settle(60);
+      assert.equal(meshes(), before, 'nothing is left to mesh');
       controller.abort();
     });
 

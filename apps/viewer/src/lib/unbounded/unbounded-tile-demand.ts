@@ -383,7 +383,8 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
-    if (tile.unplaced) this.setPlace(tile, payload);
+    // Not by the flag: that of a first part changes with any other part that is placed.
+    if (this.unplaced.includes(tile)) this.setPlace(tile, payload);
     return { payload, save };
   }
 }

@@ -166,6 +166,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
       },
       writeSmallFile: async (name: string, data: ArrayBuffer | Uint8Array): Promise<void> => {
         if (this.failWriteSmallOnName === name) throw new Error(`injected write failure: ${name}`);
+        if (name === 'manifest.json') await this.beforeManifestOpen?.();
         this.opLog.push(`writeSmall:${name}`);
         const bytes = data instanceof Uint8Array ? data.slice() : new Uint8Array(data).slice();
         dirFiles.set(name, bytes);

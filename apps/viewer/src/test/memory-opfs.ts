@@ -5,7 +5,7 @@
 /** The streaming storage worker without a browser: real dispatcher and session on files in memory. */
 
 import { OpfsStorageClient } from '../lib/unbounded/opfs-storage-client.js';
-import { replaceContent, type OpfsDirLike, type OpfsStorageHost } from '../lib/unbounded/opfs-storage-host.js';
+import type { OpfsDirLike, OpfsStorageHost } from '../lib/unbounded/opfs-storage-host.js';
 import { OpfsStorageController, type UnboundedManifest } from '../lib/unbounded/opfs-storage-session.js';
 import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from '../lib/unbounded/opfs-worker-dispatch.js';
 import type { SyncAccessHandleLike } from '../lib/unbounded/sorted-run-table.js';
@@ -71,7 +71,7 @@ export class MemoryOpfs {
       readSmallFile: async (name) => this.files.get(name)?.slice().buffer ?? null,
       writeSmallFile: async (name, data) => {
         const h = await this.open(owner, name);
-        try { replaceContent(h, name, data); } finally { h.close(); }
+        try { h.truncate(0); h.write(data, { at: 0 }); h.flush(); } finally { h.close(); }
       },
       removeEntry: async (name) => {
         if (this.locks.has(name)) throw named('NoModificationAllowedError', `${name} is locked`);

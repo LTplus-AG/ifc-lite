@@ -28,7 +28,7 @@ export const reportFederationError = (
 ) => // #5851: retry required
   showLoadError(useViewerStore.getState().setError, useViewerStore.getState().setLastLoadRetry, message, code, retry);
 
-class CompositionBusy extends Error {}
+export class CompositionBusy extends Error {}
 
 // Only unexpected, unreported rejections should put the Retry card back.
 const retryComposition = (run: () => Promise<unknown>): (() => void) => () => {

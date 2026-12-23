@@ -15,6 +15,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createCollabSession, createEntity, setAttribute } from '@ifc-lite/collab';
@@ -25,6 +26,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { deferred } from '@/test/race.js';
 import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
 import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 import { dataMutationPermission } from '@/store/mutation-permission';
@@ -225,6 +227,75 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
   });
 }
 
+const STILL_LOADING = /A model is still loading\. Wait until it has loaded before you publish\./;
+/** Starts adding a sample whose first read waits for `release`, as a large file's does. */
+function addSlowly(): { added: Promise<string | null>; release: () => void } {
+  const held = deferred();
+  const file = new File([new Uint8Array(readFileSync(new URL('../../../../public/samples/hello-wall.ifcx', import.meta.url)))], 'hello-wall.ifcx');
+  const slice = file.slice.bind(file), read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => { await held.promise; return read(); };
+  file.slice = (...range) => {
+    const part = slice(...range), readPart = part.arrayBuffer.bind(part);
+    part.arrayBuffer = async () => { await held.promise; return readPart(); };
+    return part;
+  };
+  return { added: hookApi!.addModel(file), release: held.resolve };
+}
+/** The slow add finishes beside the composition, and the draft is still there. */
+async function bothStayOpen(slow: ReturnType<typeof addSlowly>, modelId: string): Promise<void> {
+  slow.release();
+  let added: string | null = null;
+  await act(async () => { added = await slow.added; });
+  const state = useViewerStore.getState();
+  assert.ok(added, 'the model was added');
+  assert.deepEqual([...state.models.keys()], [modelId, added]);
+  assert.equal(state.undoStacks.get(modelId)?.length, 1, 'the draft is still pending');
+  assert.equal(state.layerStack.length, 1);
+}
+
+for (const mode of ['flow', 'viewer', 'session'] as const) {
+  it(`#14632 ${mode} publish is refused before anything is written while another model is loading`, async (t: TestContext) => {
+    const modelId = await publishableRun(mode === 'flow');
+    if (mode === 'session') await editInSession(t);
+    const written = await refSize(), { collabDraftBaseline } = useViewerStore.getState();
+    let slow!: ReturnType<typeof addSlowly>;
+    act(() => { slow = addSlowly(); });
+    await waitFor(() => useViewerStore.getState().loading, 'the add is running');
+    await settle();
+    if (mode === 'flow') {
+      const publish = [...document.querySelectorAll('button')].find((el) => el.textContent?.trim() === 'Publish');
+      assert.equal(publish?.disabled, true, 'Publish is disabled');
+      assert.match(document.body.textContent ?? '', STILL_LOADING);
+    } else {
+      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), STILL_LOADING));
+    }
+    assert.equal(await refSize(), written, 'no layer was written');
+    await bothStayOpen(slow, modelId);
+    assert.equal(useViewerStore.getState().collabDraftBaseline, collabDraftBaseline, 'the session draft starts where it did');
+  });
+
+  it(`#14632 a model whose load starts while ${mode} publish reads the new layer is not dropped`, async (t: TestContext) => {
+    const modelId = await publishableRun(mode === 'flow');
+    if (mode === 'session') await editInSession(t);
+    const { collabDraftBaseline } = useViewerStore.getState();
+    let slow: ReturnType<typeof addSlowly> | undefined;
+    const read = Blob.prototype.arrayBuffer;
+    t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+      if (!slow && this instanceof File) slow = addSlowly(); // the published layer is the first file read
+      return read.call(this);
+    });
+    if (mode === 'flow') {
+      pressPublish();
+      await waitFor(() => getToasts().some((item) => item.type === 'error' && STILL_LOADING.test(item.message)), 'Publish says why it stopped');
+    } else {
+      await act(async () => assert.rejects(publishLocalLayerDraft(mode, 'Fire pass', 'alice', { addIfcxOverlays: hookApi!.addIfcxOverlays }), /Another load in progress/));
+    }
+    assert.ok(slow, 'precondition: the add started during the publish');
+    await bothStayOpen(slow, modelId);
+    assert.equal(useViewerStore.getState().collabDraftBaseline, collabDraftBaseline, 'the session draft still starts where it did');
+  });
+}
+
 it('#14632 the draft section keeps its text and can publish again once the other model is closed', async () => {
   await publishableRun(false);
   const section = render(<LayerDraftSection />);
@@ -239,6 +310,10 @@ it('#14632 the draft section keeps its text and can publish again once the other
   act(() => useViewerStore.getState().removeModel('house'));
   await settle(); // the panels read a removal once it is complete
   assert.equal(section.querySelector('[role="status"]'), null);
+  act(() => useViewerStore.setState({ loading: true }));
+  assert.equal(publish().disabled, true);
+  assert.match(section.querySelector('[role="status"]')?.textContent ?? '', STILL_LOADING);
+  act(() => useViewerStore.setState({ loading: false }));
   assert.equal(publish().disabled, false);
   assert.equal(intent.value, 'Fire pass');
 });

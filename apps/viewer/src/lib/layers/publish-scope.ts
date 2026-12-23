@@ -12,3 +12,13 @@ import type { ViewerState } from '@/store';
 export function publishClosesModels(state: Pick<ViewerState, 'models'>): boolean {
   return state.models.size > 1;
 }
+
+/**
+ * Why publishing has to wait, as the text that says so. A model that is still loading is not in
+ * `models` yet, and the reload would supersede its load without a word. Only for a check before
+ * publishing starts: once the reload runs, `loading` is its own.
+ */
+export function publishBlocker(state: Pick<ViewerState, 'models' | 'loading'>): 'layersPanel.draft.otherModels' | 'layersPanel.draft.modelLoading' | undefined {
+  if (publishClosesModels(state)) return 'layersPanel.draft.otherModels';
+  return state.loading ? 'layersPanel.draft.modelLoading' : undefined;
+}

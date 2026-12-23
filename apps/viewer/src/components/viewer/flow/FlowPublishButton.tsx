@@ -22,12 +22,13 @@ import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
+import { CompositionBusy } from '@/hooks/ingest/federatedIfcxActions';
 import { toast } from '@/components/ui/toast';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
-import { publishClosesModels } from '@/lib/layers/publish-scope';
+import { publishBlocker, publishClosesModels } from '@/lib/layers/publish-scope';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 import { FLOW_BUTTON } from './flow-button';
 
@@ -55,8 +56,8 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
   const { addIfcxOverlays } = useIfc();
   const runWindow = useViewerStore((s) => s.flowLastRunWindow);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
-  const closesModels = useViewerStore(publishClosesModels);
   const [busy, setBusy] = useState(false);
+  const blocker = useViewerStore((s) => (busy ? undefined : publishBlocker(s))); // while publishing, the load is its own
 
   // Re-counted on every mutation, so an edit made after the run disables
   // Publish until it is published or undone.
@@ -70,8 +71,8 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change signal for the store read above
   }, [runWindow, mutationVersion]);
   const eligibility = useMemo(
-    () => flowPublishEligibility(lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow?.writingNodes?.length ?? 0, closesModels),
-    [lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow, closesModels],
+    () => flowPublishEligibility(lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow?.writingNodes?.length ?? 0, blocker),
+    [lastRun, lastError, pendingOutsideRun, pendingInRun, runWindow, blocker],
   );
   // Provenance comes from the graph AS RUN (`runWindow.doc`), never the working
   // copy: an edit after the run, such as a changed tracking key, must not be
@@ -94,7 +95,8 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
     };
     try {
       const store = await getBrowserLayerStore();
-      refuseToCloseModels();
+      const blocked = publishBlocker(useViewerStore.getState());
+      if (blocked) throw new Error(t(blocked));
       // Re-checked AFTER the await: an edit made while the layer store opened
       // would otherwise be swept up by the clear below (#5380 review).
       if (outsideNow() > 0) {
@@ -127,7 +129,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       // The edits are not cleared here, though a failure after the scene reset has dropped them.
       // Native edits wait while it runs: one made then would be in no layer and lost with the scene reset (#12340).
       const file = new File([json], fileName, { type: 'application/json' });
-      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, beforePrimaryReset: refuseToCloseModels }));
+      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, requireIdle: true, beforePrimaryReset: refuseToCloseModels }));
       if (load !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
         return;
@@ -141,7 +143,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       useViewerStore.getState().clearAllMutations();
       toast.success(t('flowPanel.publish.success', { layerId: result.layerId.slice(0, 15), ref: DEFAULT_LOCAL_REF }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof CompositionBusy ? t('layersPanel.draft.modelLoading') : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }

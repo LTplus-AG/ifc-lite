@@ -14,18 +14,24 @@ type Host = Pick<NativeCompositionHost, 'addIfcxOverlays'>;
 function refuseToCloseModels() {
   if (publishClosesModels(useViewerStore.getState())) throw new Error('Publishing reloads the layer stack and would close the other open models. Export the changes to keep in them, then close them.');
 }
+function refuseToStart() {
+  refuseToCloseModels();
+  if (useViewerStore.getState().loading) throw new Error('A model is still loading. Wait until it has loaded before you publish.');
+}
 // The guard runs again before the scene is replaced: a model may have been added while the layer was written.
-const RECOMPOSE = { offerRetry: false, beforePrimaryReset: refuseToCloseModels };
+// `requireIdle` covers one whose load began meanwhile: it is not open yet, and the reload would drop it.
+const RECOMPOSE = { offerRetry: false, requireIdle: true, beforePrimaryReset: refuseToCloseModels };
 /** Native local draft publication and re-composition, shared by the panel and operation. */
 export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent: string, author: string, host: Host) {
   // The recomposition below refuses while a workflow runs (#12217); refuse before any edits are cleared.
   assertWorkflowOwner();
   const state = useViewerStore.getState(), trimmedIntent = intent.trim(), principal = author.trim() || 'viewer-user';
   if (!trimmedIntent || state.layerStack.length === 0) throw new Error('A loaded IFCX layer stack and nonempty intent are required.');
-  refuseToCloseModels();
+  refuseToStart();
   const mutations = pendingCompositionMutations(), store = await getBrowserLayerStore();
   const live = useViewerStore.getState(); if (live.models !== state.models || live.layerStack !== state.layerStack || live.mutationVersion !== state.mutationVersion) throw new Error('Composition changed during native draft preparation.');
   assertWorkflowOwner(); // again before the layer is written: a workflow may have started during the await
+  refuseToStart(); // and so may the load of another model
   window.localStorage.setItem('ifc-lite:layer-author', principal);
   // An edit made while the layer recomposes would be in no layer and lost with the scene reset, so edits wait (#12340).
   return whileLayerPublishes(useViewerStore, () => publishCaptured({ mode, host, state, mutations, store, trimmedIntent, principal }));

@@ -163,6 +163,40 @@ it('#14787 while the reopened model is read the added one is not shown; when it 
   assert.deepEqual([...state().models.values()].map(({ id, visible }) => [id, visible]), [['far', true]]);
 });
 
+it('#14787 an added model that was closed and replaced under its id during the read: the new one is not touched', async () => {
+  await open('first', []);
+  for (const how of ['read', 'cancelled'] as const) {
+    await open('reopened');
+    const held = holdReads(MODEL), messages: string[] = [];
+    const adding = add({ onError: (message) => messages.push(message) });
+    await settle();
+    assert.equal(modelNamed('far').visible, false);
+    state().removeModel('far');
+    const replacement = { ...farModel('far', 3), name: 'replacement', visible: false }; // the user's own choice
+    state().addModel(replacement);
+    if (how === 'cancelled') cancelActivity(useActivityJournal.getState().jobs.find((job) => job.outcome === 'running')!.id);
+    held.release();
+    assert.equal(await adding, null, `${how}: the model it added is gone`);
+    assert.equal(modelNamed('far').name, 'replacement', how);
+    assert.equal(modelNamed('far').visible, false, `${how}: still hidden, as it was opened`);
+    assert.deepEqual(messages, []);
+  }
+});
+
+it('#14787 a second add under the same id takes over: the first one neither shows the model nor counts it as its own', async () => {
+  await open('first', []);
+  await open('reopened');
+  const held = holdReads(MODEL);
+  const first = add();
+  await settle();
+  const second = add({ visible: false });
+  await settle();
+  held.release();
+  assert.deepEqual([await first, await second], [null, 'far']);
+  assert.equal(modelNamed('far').visible, false, 'as the second one asked');
+  assert.deepEqual(modelNamed(MODEL).geometryResult?.coordinateInfo.wasmRtcOffset, FAR);
+});
+
 const mapped = (eastings: number) => spatialReferenceFromIfc({ lengthUnitScale: 1,
   mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings, northings: 0, orthogonalHeight: 0, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 } as MapConversion,
   projectedCRS: { id: 4, name: 'EPSG:2056', verticalDatum: 'EPSG:5729', mapUnitScale: 1 } as ProjectedCRS });

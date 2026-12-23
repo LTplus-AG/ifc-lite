@@ -27,7 +27,7 @@ import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport, subscribeReportPrompt, withdrawErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
 import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
-import { convergeAfterAdd, hideUntilConverged, showConverged } from './federationStoredModels.js';
+import { convergeAfterAdd, endAdd, hideUntilConverged, type AddedModel } from './federationStoredModels.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
 import type { FederatedModel } from '@/store/types';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
@@ -209,6 +209,7 @@ export function planReplacedSceneRestore(
     // with the reopen's options, so neither aborts it. Federated loads never abort a primary watch.
     const newer = watchLoadSupersession('primary');
     const takenOver = () => newer.signal.aborted || useViewerStore.getState().loadCancelSeq !== cancels;
+    const joined = new Map<string, AddedModel>();
     try {
       for (const [index, model] of scene.entries()) {
         if (takenOver()) return;
@@ -217,7 +218,7 @@ export function planReplacedSceneRestore(
           : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
             sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, {
             ...model.options, ...(index === 0 && scene.length > 1 ? { disableOptionalStreaming: true } : {}),
-            ...(index > 0 ? { onModelRegistered: () => hideUntilConverged(model.id) } : {}),
+            ...(index > 0 ? { onModelRegistered: () => { joined.set(model.id, hideUntilConverged(model.id)); } } : {}),
             onLoadError: reopenOffers.onLoadError, supersessionExempt: newer.signal,
           });
         await reopening;
@@ -228,7 +229,8 @@ export function planReplacedSceneRestore(
           continue;
         }
         // Then the frame converges, as after any federated add (#4897).
-        if (index > 0 && !await convergeAfterAdd(model.id)) continue;
+        const added = joined.get(model.id);
+        if (added && !await convergeAfterAdd(added)) continue;
         if (takenOver()) return;
         // clearAllModels emptied the source tags; revision checks need them back (as realign-loaded-models does).
         if (model.sourceTag) state.setSourceTag(model.id, model.sourceTag);
@@ -245,7 +247,7 @@ export function planReplacedSceneRestore(
       console.warn('[primaryReplacement] reopening the replaced scene failed:', error);
       if (!takenOver()) restoreFailureUi(reopenOffers.current());
     } finally {
-      for (const model of scene) showConverged(model.id);
+      for (const added of joined.values()) endAdd(added);
       newer.stop();
       reopenOffers.stop();
     }

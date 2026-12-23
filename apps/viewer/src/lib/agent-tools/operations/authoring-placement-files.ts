@@ -18,11 +18,12 @@ export const placementFileOperations = [
     type: 'object', properties: { content: { type: 'string', maxLength: 2000000 }, placement_revision: { type: 'integer', minimum: 0 }, bindings: { type: 'array', maxItems: 1000, items: { type: 'object', properties: { saved_instance_id: { type: 'string', minLength: 1, maxLength: 4096 }, model_id: { type: 'string', minLength: 1, maxLength: 4096 } }, required: ['saved_instance_id', 'model_id'], additionalProperties: false } } }, required: ['content', 'bindings', 'placement_revision'], additionalProperties: false,
   }, async (i, c) => {
     const { parsePlacementManifest, PlacementManifestTargetError } = await import('@/lib/model-placement/manifest'); assertToolActive(c);
-    if (!isFeatureEnabled('edit.placement')) throw disabled('The host disabled model placement.');
+    const stillWanted = () => { if (!isFeatureEnabled('edit.placement')) throw disabled('The host disabled model placement.');
+      if (useViewerStore.getState().modelPlacement.revision !== i.placement_revision) throw stale('Placement changed. Inspect again.'); };
     const manifest = decodedInput('content', () => parsePlacementManifest(i.content), { json: true });
     const bindings = new Map<string, string>(); for (const row of i.bindings) { if (bindings.has(row.saved_instance_id)) throw invalidInput('invalid-value', 'Duplicate saved-instance binding.'); bindings.set(row.saved_instance_id, row.model_id); }
-    return commitPlacement(c, () => { const s = useViewerStore.getState(); if (s.modelPlacement.revision !== i.placement_revision) throw stale('Placement changed. Inspect again.');
-      try { return s.importModelPlacements(manifest, bindings); }
+    return commitPlacement(c, stillWanted, async (guard) => {
+      try { await useViewerStore.getState().importModelPlacements(manifest, bindings, guard); }
       catch (error) {
         if (error instanceof PlacementManifestTargetError) {
           if (error.reason === 'rotation') throw unavailable(error.message);

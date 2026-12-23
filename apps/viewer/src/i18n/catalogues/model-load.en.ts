@@ -14,5 +14,6 @@ export const modelLoadEn = {
   'modelLoad.storedUnreadable': '“{model}” stays where it was because some of its shapes could not be read. If an appearance preview is open, apply or cancel it first. Otherwise open the file again.',
   'modelLoad.placementChanged': 'Nothing was moved because the position of the models changed in the meantime. Please try again.',
   'modelLoad.addedModelRemoved': '“{added}” was closed again because it could not be brought into one position with the other models. {reason}',
+  'modelLoad.savedPositionEndedMove': 'The unfinished move was ended because the saved position of “{model}” was restored.',
   'modelLoad.savedPositionNotApplied': 'The saved position of “{model}” was not applied. {reason}',
 } as const;

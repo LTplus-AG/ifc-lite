@@ -76,11 +76,11 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
    * different heights, so read once more. Storeys that move again are left to `settleDetectedLift`; a run
    * whose placement or edits moved on is refused at publish, so it is not read again.
    */
-  const gatherElements = async (owns: () => boolean): ReturnType<typeof gatherClashElements> => {
-    const gathered = await gatherClashElements();
+  const gatherElements = async (owns: () => boolean, signal: AbortSignal): ReturnType<typeof gatherClashElements> => {
+    const gathered = await gatherClashElements(undefined, undefined, signal);
     const state = useViewerStore.getState();
     const again = owns() && !detectedLiftHolds(gathered.federationIdentity, state) && jobPlacementIsCurrent(gathered.federationIdentity, state);
-    return again ? gatherClashElements() : gathered;
+    return again ? gatherClashElements(undefined, undefined, signal) : gathered;
   };
   const PAINT_FRAME_WAIT_MS = 250;
   /**
@@ -194,7 +194,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
 
-      const { elements, exclusions, federationIdentity } = await gatherElements(owns);
+      const { elements, exclusions, federationIdentity } = await gatherElements(owns, abortController.signal);
       if (!owns()) return;
       guard.track(federationIdentity);
       if (elements.length === 0) {
@@ -353,7 +353,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
           console.warn('[clash] duplicate worker unavailable; falling back to main-thread scan', err);
         }
       }
-      const { elements, exclusions, federationIdentity } = await gatherElements(owns);
+      const { elements, exclusions, federationIdentity } = await gatherElements(owns, abortController.signal);
       if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');

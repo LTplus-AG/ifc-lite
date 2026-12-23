@@ -8,7 +8,7 @@ import { transientMutationDenialReason } from '../mutation-permission.js';
 import { defineSliceTeardown } from '../teardown.js';
 import { beginPlacement, cancelPlacement, commitPlacement, emptyPlacementState, previewPlacement,
   rebasePlacementPivots, replayPlacement, resetPlacements, retainLoadedPlacements, placementFor, importPlacements,
-  rotatePlacements, samePlacement, type PlacementAnchor, type PlacementState } from '../../lib/model-placement/state.js';
+  rotatePlacements, type PlacementAnchor, type PlacementState } from '../../lib/model-placement/state.js';
 import { equalRotation, ZERO_ROTATION, type ModelRotation } from '../../lib/model-placement/rotation.js';
 import { alignPlacements } from '../../lib/model-placement/two-point-align-apply.js';
 import type { TwoPointAlignment } from '../../lib/model-placement/two-point-align.js';
@@ -19,7 +19,7 @@ import { constrainTranslation, equalTranslation, finiteTranslation, fromRenderTr
 import type { Vec3 } from '@ifc-lite/geometry';
 import { PlacementManifestTargetError, type PlacementManifest, resolvePlacementManifest } from '../../lib/model-placement/manifest.js';
 import { placementFrameKey } from '../../lib/model-placement/persistence.js';
-import { StoredModelChangeRefused, withStoredModelsInMemory, type ViewerStoreAccess } from '../../lib/geometry-backing/stored-model-residency.js';
+import { StoredModelChangeRefused, withStoredModelsInMemory, type CommitGuard, type ViewerStoreAccess } from '../../lib/geometry-backing/stored-model-residency.js';
 import { resolve as t } from '../../i18n/registry.js';
 
 export interface ModelPlacementSlice {
@@ -37,16 +37,17 @@ export interface ModelPlacementSlice {
   redoModelTranslation: () => void;
   /* The four commands that can turn a model return a promise when one of them was reopened from its stored
    * copy: its shapes are read into memory first, then the command is committed in one step (#14787). It
-   * rejects, with nothing changed, when that fails. For every other model they commit at once. */
-  resetModelTranslations: (ids: readonly string[]) => void | Promise<void>;
+   * rejects, with nothing changed, when that fails. For every other model they commit at once. The guard lets
+   * the caller withdraw the command and ask again, directly before the commit, whether it may still happen. */
+  resetModelTranslations: (ids: readonly string[], guard?: CommitGuard) => void | Promise<void>;
   /** Set the ABSOLUTE heading of the named models about the workspace vertical
    * axis through `rotation.pivot`, a workspace point. Undoes with the moves, on
    * the same stack. */
-  setModelRotation: (ids: readonly string[], rotation: ModelRotation) => void | Promise<void>;
+  setModelRotation: (ids: readonly string[], rotation: ModelRotation, guard?: CommitGuard) => void | Promise<void>;
   /** Seat the named models by a two-point align (#11505): turn by
    * `alignment.heading` about `alignment.pivot`, then move by `alignment.delta`,
    * as ONE undoable command. Composes with an existing heading. */
-  alignModels: (ids: readonly string[], alignment: TwoPointAlignment) => void | Promise<void>;
+  alignModels: (ids: readonly string[], alignment: TwoPointAlignment, guard?: CommitGuard) => void | Promise<void>;
   setModelPositionLocked: (modelId: string, locked: boolean) => void;
   /**
    * Follow recorded pivots onto a new RTC anchor after the federation
@@ -57,7 +58,7 @@ export interface ModelPlacementSlice {
    */
   rebasePlacementFrame: (deltas: ReadonlyMap<string, Vec3>) => void;
   setRepositionNudge: (metres: number) => void;
-  importModelPlacements: (manifest: PlacementManifest, bindings?: ReadonlyMap<string, string>) => void | Promise<void>;
+  importModelPlacements: (manifest: PlacementManifest, bindings?: ReadonlyMap<string, string>, guard?: CommitGuard) => void | Promise<void>;
 }
 
 /** Invalidate stored survey placement receipts for any site-context model whose committed placement moved or rotated. */
@@ -86,9 +87,12 @@ function withInvalidatedContextReceipts(
 /**
  * Commit the placements `next` computes. `next` runs again right before the commit, on the state it finds then, so an
  * edit made while a reopened model's shapes were read is refused or built upon like any other. What cannot be recomputed
- * is a point given in a workspace that has moved since: `next` is told that it had to wait, and a moved frame is refused.
+ * is refused: a point given in a workspace that has moved since, and a pending move begun or changed meanwhile, which
+ * the command would carry out or drop although the user is still at it. `next` is told that it had to wait.
  */
-function commitTurn(api: ViewerStoreAccess, ids: Iterable<string>, next: (state: ViewerState, waited: boolean) => PlacementState): void | Promise<void> {
+function commitTurn(
+  api: ViewerStoreAccess, ids: Iterable<string>, guard: CommitGuard | undefined, next: (state: ViewerState, waited: boolean) => PlacementState,
+): void | Promise<void> {
   const asked = api.getState(), first = next(asked, false);
   const turned = [...asked.models.keys()].filter((id) =>
     !equalRotation(placementFor(asked.modelPlacement, id).rotation, placementFor(first, id).rotation));
@@ -96,21 +100,25 @@ function commitTurn(api: ViewerStoreAccess, ids: Iterable<string>, next: (state:
   const compute = () => {
     const state = api.getState();
     if (!waited) { waited = true; frame = placementFrameKey(state); } // asked for the first time: about to wait
-    else if (placementFrameKey(state) !== frame) throw placementMovedMeanwhile();
+    else if (placementFrameKey(state) !== frame || pendingMoveOtherThan(asked.modelPlacement.preview, state)) throw placementMovedMeanwhile();
     return next(state, waited);
   };
-  return withStoredModelsInMemory(api, { modelIds: ids, rewrites: turned, check: () => { compute(); }, commit: () => {
+  return withStoredModelsInMemory(api, { modelIds: ids, rewrites: turned, guard, check: () => { compute(); }, commit: () => {
     const state = api.getState();
     api.setState(withInvalidatedContextReceipts(state, waited ? compute() : first));
   } });
+}
+/** A preview nobody has moved or picked a point for yet is only the open panel. */
+function pendingMoveOtherThan(asked: PlacementState['preview'], { modelPlacement: { preview } }: ViewerState): boolean {
+  return preview !== null && preview !== asked && Boolean(preview.source || preview.target || !equalTranslation(preview.delta, ZERO_TRANSLATION));
 }
 const placementMovedMeanwhile = () => new StoredModelChangeRefused(t('modelLoad.placementChanged'), 'moved');
 
 export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelPlacementSlice> = (set, get, api) => ({
   modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>(),
-  importModelPlacements: (manifest, bindings) => {
+  importModelPlacements: (manifest, bindings, guard) => {
     const resolve = (state: ViewerState) => resolvePlacementManifest(manifest, state.models, placementFrameKey(state), bindings);
-    return commitTurn(api, resolve(get()).keys(), (state) => {
+    return commitTurn(api, resolve(get()).keys(), guard, (state) => {
       const incoming = resolve(state);
       // Refused like an unlocked-model conflict: atomically, with the reason shown
       // by the import panel, rather than silently dropping the heading.
@@ -168,11 +176,11 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     if (transientMutationDenialReason()) return;
     set((state) => withInvalidatedContextReceipts(state, replayPlacement(state.modelPlacement, 'redo')));
   },
-  resetModelTranslations: (ids) => commitTurn(api, ids, (state) => {
+  resetModelTranslations: (ids, guard) => commitTurn(api, ids, guard, (state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
     return resetPlacements(state.modelPlacement, ids);
   }),
-  setModelRotation: (ids, rotation) => commitTurn(api, ids, (state) => {
+  setModelRotation: (ids, rotation, guard) => commitTurn(api, ids, guard, (state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
     // A rotation is baked into flat mesh geometry. Pointclouds and GPU-instanced
     // occurrences are drawn from renderer data it never touches, so refuse
@@ -181,11 +189,11 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     if (refusal) throw new Error(refusal);
     return rotatePlacements(state.modelPlacement, ids, rotation);
   }),
-  alignModels: (ids, alignment) => {
-    // The four points were picked on the models as they stood then: after a wait they must still stand there.
-    const picked = ids.map((id) => placementFor(get().modelPlacement, id));
-    return commitTurn(api, ids, (state, waited) => {
-      if (waited && ids.some((id, i) => !samePlacement(placementFor(state.modelPlacement, id), picked[i]))) throw placementMovedMeanwhile();
+  alignModels: (ids, alignment, guard) => {
+    // The four points were picked on the models as they were drawn then, the reference included: any placement or preview since may have moved one.
+    const { revision } = get().modelPlacement;
+    return commitTurn(api, ids, guard, (state, waited) => {
+      if (waited && state.modelPlacement.revision !== revision) throw placementMovedMeanwhile();
       if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
       // The heading is baked like any other rotation, so the same refusal applies;
       // a pure move (heading 0) does not touch geometry.

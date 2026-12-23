@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey } from '@/lib/model-placement/persistence';
-import type { ModelPlacement } from '@/lib/model-placement/state';
+import { restorePlacements, type ModelPlacement } from '@/lib/model-placement/state';
 import { isZeroRotation } from '@/lib/model-placement/rotation';
 import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import { StoredModelChangeRefused, withStoredModelsInMemory } from '@/lib/geometry-backing/stored-model-residency';
@@ -37,8 +37,10 @@ export function useModelPlacementPersistence(): void {
       automatic.current.set(id, placement);
       restoring.current = true;
       try {
-        useViewerStore.setState({ modelPlacement: { ...state.modelPlacement, revision: state.modelPlacement.revision + 1,
-          placements: new Map(state.modelPlacement.placements).set(id, placement) } });
+        const modelPlacement = restorePlacements(state.modelPlacement, new Map([[id, placement]]));
+        const moveEnded = state.modelPlacement.preview && !modelPlacement.preview;
+        useViewerStore.setState({ modelPlacement, ...(moveEnded ? { repositionOpen: false } : {}) });
+        if (moveEnded) toast.info(t('modelLoad.savedPositionEndedMove', { model: name }));
       } finally { restoring.current = false; }
     } })).catch((error: unknown) => {
       if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
@@ -79,20 +81,20 @@ export function useModelPlacementPersistence(): void {
         if (identityCompleted) saveWorkspacePlacements(localStorage, state, stillUnapplied(state));
         return;
       }
-      const placements = new Map([...state.modelPlacement.placements, ...restored]);
+      const next = restorePlacements(state.modelPlacement, restored);
+      const placements = new Map(next.placements);
       for (const id of revoked) placements.delete(id);
       for (const [id, placement] of restored) automatic.current.set(id, placement);
       const preview = state.modelPlacement.preview;
-      const cancelPreview = preview && (preview.modelIds.some((id) => revoked.has(id)) ||
+      const cancelPreview = preview && (!next.preview || preview.modelIds.some((id) => revoked.has(id)) ||
         (preview.target && revoked.has(preview.target.modelId)));
       restoring.current = true;
       try {
         // Does not touch `realignedFrameKey` (#4936): the frame identity is
         // recomputed fresh from live `state.models` on every
         // `placementFrameKey` read (`persistence.ts`), never cached here.
-        useViewerStore.setState({ modelPlacement: { ...state.modelPlacement,
-          placements, preview: cancelPreview ? null : preview,
-          revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
+        useViewerStore.setState({ modelPlacement: { ...next,
+          placements, preview: cancelPreview ? null : next.preview }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
       if (identityCompleted) {
         const now = useViewerStore.getState();

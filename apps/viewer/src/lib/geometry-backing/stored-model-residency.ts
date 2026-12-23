@@ -44,6 +44,17 @@ export class StoredModelChangeRefused extends Error {
   }
 }
 
+/** The hand a command keeps on a change it asked for, because much can happen until a reopened model's shapes are read. */
+export interface CommitGuard {
+  /** Withdraws the change while it waits: it is refused at once with the signal's reason. Others that wait for the same read keep it. */
+  signal?: AbortSignal;
+  /**
+   * Carries out the commit: calls `write` once, or throws instead, and then nothing has changed. It runs directly
+   * before the model changes, so this is the place to ask again what was checked when the command was given.
+   */
+  commit?: (write: () => void) => void;
+}
+
 export interface ModelChange {
   /** The models the change is about. Changes that share a model are committed in the order they were asked for. */
   modelIds: Iterable<string>;
@@ -52,6 +63,7 @@ export interface ModelChange {
   /** Throws when the change would be refused now. Asked before the model changes in any way. */
   check?: () => void;
   commit: () => void;
+  guard?: CommitGuard;
 }
 
 interface SharedRead {
@@ -62,7 +74,7 @@ interface SharedRead {
 
 interface WaitingChange {
   api: ViewerStoreAccess;
-  /** Ends the watch for a model of this change being closed. */
+  /** Ends the watch for a model of this change being closed, and for its withdrawal. */
   unwatch: () => void;
   /** Every model of the change with the store it had when the change was asked for. */
   models: ReadonlyMap<string, { name: string; store: FederatedModel['ifcDataStore'] }>;
@@ -75,7 +87,8 @@ interface WaitingChange {
 const waiting: WaitingChange[] = [];
 /** One read per reopened model, shared by every change that waits for it. */
 const reads = new Map<IfcDataStore, SharedRead>();
-const onSettled = new Set<() => void>();
+/** Readers that wait, asked after every round whether they still have to. */
+const onRound = new Set<() => void>();
 /** A commit writes to the store, which can call back here: the round under way then goes on once more instead. */
 let round: 'idle' | 'running' | 'again' = 'idle';
 
@@ -92,25 +105,49 @@ export function withStoredModelsInMemory(api: ViewerStoreAccess, change: ModelCh
   const ids = [...new Set(change.modelIds)].filter((id) => models.has(id));
   const rewrites = [...new Set(change.rewrites)];
   const stored = rewrites.some((id) => { const model = models.get(id); return model && keepsFlatMeshesStored(model); });
-  if (!stored && !waiting.some((other) => ids.some((id) => other.models.has(id)))) return change.commit();
+  const signal = change.guard?.signal;
+  signal?.throwIfAborted();
+  if (!stored && !waiting.some((other) => ids.some((id) => other.models.has(id)))) return carryOut(change, change.commit);
 
   change.check?.();
   return new Promise<void>((resolve, reject) => {
-    waiting.push({
-      api, rewrites, change, resolve, reject, unwatch: api.subscribe(commitReady),
+    const unsubscribe = api.subscribe(commitReady);
+    const withdraw = () => { leave(entry); reject(reasonOf(signal)); commitReady(); };
+    const entry: WaitingChange = {
+      api, rewrites, change, resolve, reject, unwatch: () => { unsubscribe(); signal?.removeEventListener('abort', withdraw); },
       models: new Map([...ids, ...rewrites].flatMap((id) => { const model = models.get(id); return model ? [[id, { name: model.name, store: model.ifcDataStore }]] : []; })),
-    });
+    };
+    signal?.addEventListener('abort', withdraw, { once: true });
+    waiting.push(entry);
     commitReady();
   });
 }
 
+const carryOut = ({ guard }: ModelChange, write: () => void) => guard?.commit ? guard.commit(write) : write();
+const reasonOf = (signal: AbortSignal | undefined): Error => signal?.reason instanceof Error ? signal.reason : new DOMException('Withdrawn', 'AbortError');
+
+function leave(change: WaitingChange): void {
+  if (!waiting.includes(change)) return;
+  waiting.splice(waiting.indexOf(change), 1);
+  change.unwatch();
+}
+
 /**
- * Settles when no change waits for a model's shapes: a reader that starts then sees the model as it will be.
+ * Settles when no change to one of `modelIds` (all by default) waits for shapes: a reader that starts then sees those
+ * models as they will be. Rejects with the reason of `signal` as soon as that aborts; the changes themselves go on.
  * Nothing when none waits now, so a reader of ordinary models starts in the same tick as ever.
  */
-export function storedModelChangesSettled(): Promise<void> | undefined {
-  if (waiting.length === 0) return undefined;
-  return (async () => { while (waiting.length > 0) await new Promise<void>((resolve) => { onSettled.add(resolve); }); })();
+export function storedModelChangesSettled(modelIds?: ReadonlySet<string>, signal?: AbortSignal): Promise<void> | undefined {
+  const pending = () => waiting.some((change) => !modelIds || [...change.models.keys()].some((id) => modelIds.has(id)));
+  if (!pending()) return undefined;
+  return new Promise<void>((resolve, reject) => {
+    const end = (settle: () => void) => { onRound.delete(look); signal?.removeEventListener('abort', cancel); settle(); };
+    const cancel = () => end(() => reject(reasonOf(signal)));
+    const look = () => { if (!pending()) end(resolve); };
+    if (signal?.aborted) { cancel(); return; }
+    signal?.addEventListener('abort', cancel, { once: true });
+    onRound.add(look);
+  });
 }
 
 /** Commit or refuse, in order, everything that no longer has to wait; start the reads the rest needs, end the others. */
@@ -136,20 +173,11 @@ function commitRound(): void {
     reads.delete(store);
     read.controller.abort(new DOMException('No change waits for these shapes any more', 'AbortError'));
   }
-  if (waiting.length === 0) {
-    const resume = [...onSettled];
-    onSettled.clear();
-    for (const run of resume) run();
-  }
+  for (const look of [...onRound]) look();
 }
 
 /** Whether `next` is done with: committed, or refused. */
 function settle(next: WaitingChange): boolean {
-  const leave = () => {
-    if (!waiting.includes(next)) return;
-    waiting.splice(waiting.indexOf(next), 1);
-    next.unwatch();
-  };
   try {
     const state = next.api.getState();
     for (const [id, { name, store }] of next.models) {
@@ -162,12 +190,14 @@ function settle(next: WaitingChange): boolean {
 
     // From here to the end of `commit` nothing may wait: the shapes and the change appear together.
     next.change.check?.();
-    leave();
-    if (ready.length > 0) publish(next.api, ready.map(({ model, read }) => ({ model, meshes: read.meshes ?? [] })));
-    next.change.commit();
+    leave(next);
+    carryOut(next.change, () => {
+      if (ready.length > 0) publish(next.api, ready.map(({ model, read }) => ({ model, meshes: read.meshes ?? [] })));
+      next.change.commit();
+    });
     next.resolve();
   } catch (error) {
-    leave();
+    leave(next);
     next.reject(error instanceof ModelShapesUnreadableError
       ? new StoredModelChangeRefused(t('modelLoad.storedUnreadable', { model: error.modelName }), 'unreadable', { cause: error })
       : error instanceof Error ? error : new Error(String(error)));

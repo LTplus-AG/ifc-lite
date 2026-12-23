@@ -8,7 +8,9 @@
 
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
+import { historyForEntity } from './indexed-mutation-history.js';
 import { quantityHistoryBefore } from './quantity-history-before.js';
+import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
@@ -22,7 +24,10 @@ export interface QuantityOverlayContext {
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
+  /** Whether the view can read the quantities of the file. */
+  readsQuantityBase: boolean;
   quantityMutations: Map<string, QuantityMutation>;
+  mutationHistory: Mutation[];
   quantityKeysByEntity: Map<number, Set<string>>;
   deletedQsets: Set<string>;
   newQsets: Map<number, Map<string, QuantitySet>>;
@@ -145,6 +150,24 @@ export function createQuantitySetOverlay(
   return mutation;
 }
 
+/**
+ * Whether a quantity set or quantity of the element has a ":" in its name. A
+ * row's key joins both names with ":", so such a row can belong to two sets:
+ * `Q` with `Part:Net` and `Q:Part` with `Net`. These elements keep the
+ * behaviour from before #14826 and #14827 until each row has its own key
+ * (#14841). The journal counts too: an undo can bring back a row whose names
+ * are gone.
+ */
+export function hasColonName(ctx: QuantityOverlayContext, entityId: number, ...names: string[]): boolean {
+  const colon = (name: unknown): boolean => typeof name === 'string' && name.includes(':');
+  const memberHasColon = (members: unknown): boolean => Array.isArray(members) && members.some((member: { name?: unknown } | null) => colon(member?.name));
+  return names.some(colon)
+    || ctx.getBaseQuantitiesForEntity(entityId).some(set => colon(set.name) || memberHasColon(set.quantities))
+    || [...ctx.quantityKeysByEntity.get(entityId) ?? []].some(key => key.split(':').length > 3)
+    || historyForEntity(ctx.mutationHistory, entityId).some(row => row.type.includes('QUANTITY')
+      && (colon(row.psetName) || colon(row.propName) || memberHasColon(row.newValue)));
+}
+
 /** Set a single quantity value (creating its quantity set if absent). */
 export function writeQuantityOverlay(
   ctx: QuantityOverlayContext,
@@ -158,17 +181,19 @@ export function writeQuantityOverlay(
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'edit');
   const key = quantityKey(entityId, qsetName, quantName);
-  const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
+  // Nothing of a deleted set comes back, neither its members nor their units: the write starts a new set (#14827).
+  const sourceQsets = ctx.getBaseQuantitiesForEntity(entityId);
+  const setMasked = ctx.deletedQsets.has(`${entityId}:${qsetName}`) && !hasColonName(ctx, entityId, qsetName, quantName);
+  const baseQsets = setMasked ? [] : sourceQsets;
+  const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
+  const row = ctx.quantityMutations.get(key);
+  // A replay without a reader for the file keeps a DELETE row. If the file has no such quantity, the write creates it, and its Undo removes it (#14826).
+  const isLeftover = row?.operation === 'DELETE' && ctx.readsQuantityBase && !findQuantityInBaseSets(baseQsets, qsetName, quantName)
+    && !hasColonName(ctx, entityId, qsetName, quantName);
+  const existing = !authored && (setMasked || isLeftover) ? undefined : row;
+  const before = quantityHistoryBefore(existing, baseQsets, authored, qsetName, quantName);
 
-  const before = quantityHistoryBefore(
-    ctx.quantityMutations.get(key),
-    baseQsets,
-    ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName),
-    qsetName,
-    quantName,
-  );
-
-  const unitRemoved = unit === null || (unit === undefined && ctx.quantityMutations.get(key)?.unitRemoved === true);
+  const unitRemoved = unit === null || (unit === undefined && existing?.unitRemoved === true);
   const effectiveUnit = unit === undefined ? before.oldUnit ?? undefined : unit ?? undefined;
 
   const qsetExistsInBase = baseQsets.some(q => q.name === qsetName);
@@ -275,7 +300,8 @@ export function deleteQuantityOverlay(
     quantName,
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
-    addedInSession: () => ctx.quantityMutations.get(quantityKey(entityId, qsetName, quantName))?.operation === 'SET',
+    addedInSession: () => ctx.quantityMutations.get(quantityKey(entityId, qsetName, quantName))?.operation === 'SET'
+      && !hasColonName(ctx, entityId, qsetName, quantName),
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => { ctx.deleteQuantityMutation(entityId, key); },
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
@@ -296,11 +322,15 @@ export function deleteQuantitySetOverlayOp(
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'delete');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
+  // Quantities added to the file's set go with it; the ones of the file get their DELETE rows below.
+  const edited = [...ctx.quantityKeysByEntity.get(entityId) ?? []].filter(key => key.startsWith(`${entityId}:${qsetName}:`));
+  if (edited.length > 0 && !hasColonName(ctx, entityId, qsetName)) for (const key of edited) ctx.deleteQuantityMutation(entityId, key);
   return runDeleteQuantitySetOverlay({
     modelId: ctx.modelId,
     entityId,
     qsetName,
-    baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
+    baseQsets,
     entityQsets: ctx.newQsets.get(entityId),
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
     deleteMutation: name => { ctx.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, name)); },

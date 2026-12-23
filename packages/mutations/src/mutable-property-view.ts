@@ -28,9 +28,8 @@ import {
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import {
-  createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
-  readQuantitiesForEntity, removeQuantityMutationOverlay,
-  writeQuantityOverlay, type QuantityOverlayContext,
+  createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp, hasColonName,
+  readQuantitiesForEntity, removeQuantityMutationOverlay, writeQuantityOverlay, type QuantityOverlayContext,
 } from './quantity-overlay-ops.js';
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
@@ -338,6 +337,8 @@ export class MutablePropertyView extends MutableOverlayState {
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
         (mutation, qsetName, quantName, retainHistory) => {
+          // A view that reads the file has deleted the quantity as the session did. One more row would break the Undo of a later write (#14826).
+          if (!retainHistory && draft.quantityExtractor && !hasColonName(draft.overlayContext(), mutation.entityId, qsetName, quantName)) return;
           draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
           if (retainHistory) draft.mutationHistory.push(mutation);
         },
@@ -369,7 +370,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),
-      modelId: this.modelId,
+      modelId: this.modelId, readsQuantityBase: this.quantityExtractor !== null,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),

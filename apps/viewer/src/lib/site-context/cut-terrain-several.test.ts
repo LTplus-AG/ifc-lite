@@ -13,6 +13,7 @@ import { useViewerStore } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
+import { modelIndices } from '@/lib/model-placement/model-indices';
 import { cutAnchorFootprintFromTerrain } from './cut-terrain-footprint';
 
 const initial = useViewerStore.getState();
@@ -49,7 +50,7 @@ const detailed = (expressId: number): MeshData => {
 };
 
 /** Terrains under one model, in a real scene that refuses the first upload of each id in `refuse`. */
-function open(terrains: MeshData[], refuse: number[] = []) {
+function open(terrains: MeshData[], refuse: number[] = [], onRefusal = () => {}) {
   const native = appearanceInstanceScene([]);
   const renderer = new Renderer(document.createElement('canvas'));
   const refusing = new Set(refuse);
@@ -57,7 +58,10 @@ function open(terrains: MeshData[], refuse: number[] = []) {
   mock.method(renderer, 'getScene', () => native.scene);
   mock.method(renderer, 'requestRender', () => {});
   mock.method(renderer, 'addMeshes', (added: MeshData[]) => {
-    if (added.some((mesh) => refusing.delete(mesh.expressId))) return { ok: false as const, reason: 'device-lost' as const };
+    if (added.some((mesh) => refusing.delete(mesh.expressId))) {
+      onRefusal();
+      return { ok: false as const, reason: 'device-lost' as const };
+    }
     native.scene.appendToBatches(added, native.device, native.pipeline, false);
     return { ok: true as const, value: undefined };
   });
@@ -74,6 +78,11 @@ function open(terrains: MeshData[], refuse: number[] = []) {
   });
   return {
     cut: () => cutAnchorFootprintFromTerrain('ifc', 1),
+    /** Triangles the renderer has for a terrain, by its express id. */
+    drawn: (expressId: number) => (native.scene.getMeshData(expressId)?.indices.length ?? 0) / 3,
+    /** Another terrain under the id of a loaded one. */
+    replace: (id: string, mesh: MeshData) => useViewerStore.getState().updateModel(id, { geometryResult: model(id, [mesh])[1].geometryResult }),
+    moveModel: () => native.scene.setModelTranslation(modelIndices(useViewerStore.getState().models).get('ifc')!, [30, 0, 0]),
     /** Square metres of ground each terrain has, rounded. */
     ground: () => ids.map((id) => Math.round(useViewerStore.getState().models.get(id)!.geometryResult!.meshes.reduce((sum, { indices, positions }) => {
       for (let t = 0; t < indices.length; t += 3) {
@@ -123,5 +132,71 @@ test('when every terrain is refused, each is reported with its own reason (#1474
 });
 
 test('without a terrain there is nothing to cut and nothing to report (#14746)', async () => {
-  assert.deepEqual(await open([]).cut(), { cut: [], refused: [] });
+  assert.deepEqual(await open([]).cut(), { cut: [], refused: [], skipped: [] });
+});
+
+// ---- The user goes on working while the clipper answers ---------------------
+
+const remove = (id: string) => useViewerStore.getState().removeModel(id);
+const groundOf = (id: string) => useViewerStore.getState().models.get(id)?.geometryResult?.meshes[0];
+
+test('a terrain removed while another one is refused stays away, in the store and in the scene (#14746)', async () => {
+  const scene = open([ground(1), ground(2), ground(3)], [1], () => remove('terrain-2'));
+  const { cut, refused, skipped } = await scene.cut();
+  assert.equal(scene.drawn(2), 0);
+  assert.equal(useViewerStore.getState().models.has('terrain-2'), false);
+  assert.deepEqual([cut, refused.map(({ modelId }) => modelId), skipped], [['terrain-3'], ['terrain-1'], ['terrain-2']]);
+});
+
+test('a terrain replaced while another one is refused is not overwritten (#14746)', async () => {
+  const other = ground(2);
+  const scene = open([ground(1), ground(2)], [1], () => scene.replace('terrain-2', other));
+  const { cut, refused, skipped } = await scene.cut();
+  assert.equal(groundOf('terrain-2'), other);
+  assert.equal(scene.drawn(2), 0, 'nothing of the old one is uploaded');
+  assert.deepEqual([cut, refused.map(({ modelId }) => modelId), skipped], [[], ['terrain-1'], ['terrain-2']]);
+});
+
+for (const [what, change] of [
+  ['removed', () => remove('terrain-1')],
+  ['no longer a terrain', () => useViewerStore.setState({ siteContextModels: new Map() })],
+  ['aligned again', () => { const mesh = groundOf('terrain-1')!; mesh.positions = mesh.positions.map((value) => value + 7); }],
+] as const) {
+  test(`a terrain that is ${what} during its own cut is left alone (#14746)`, async () => {
+    const scene = open([ground(1)]);
+    const cutting = scene.cut();
+    change();
+    const left = useViewerStore.getState().models.get('terrain-1')?.geometryResult;
+    const result = await cutting;
+    assert.equal(scene.drawn(1), 0);
+    assert.equal(useViewerStore.getState().models.get('terrain-1')?.geometryResult, left);
+    assert.deepEqual(result, { cut: [], refused: [], skipped: ['terrain-1'] });
+  });
+}
+
+for (const [what, change] of [
+  ['removed', () => remove('ifc')],
+  ['moved', (scene: ReturnType<typeof open>) => scene.moveModel()],
+  ['given other geometry', (scene: ReturnType<typeof open>) => scene.replace('ifc', ground(9))],
+] as const) {
+  test(`when the building is ${what} during the cut, the cut ends quietly (#14746)`, async () => {
+    const scene = open([ground(1), ground(2), ground(3)], [1]);
+    const cutting = scene.cut();
+    // The first terrain is refused, and the building changes while the second one is being cut.
+    while (!useViewerStore.getState().siteContextModels.get('terrain-1')?.issues.length) await Promise.resolve();
+    change(scene);
+    const { cut, refused, skipped } = await cutting;
+    assert.deepEqual(scene.ground(), [WHOLE, WHOLE, WHOLE]);
+    assert.deepEqual([2, 3].map(scene.drawn), [0, 0]);
+    assert.deepEqual([cut, refused, skipped.sort()], [[], [], ['terrain-1', 'terrain-2', 'terrain-3']]);
+  });
+}
+
+test('a terrain is left alone when the renderer goes during the cut (#14746)', async () => {
+  const scene = open([ground(1)]);
+  const cutting = scene.cut();
+  setGlobalRendererRef(null);
+  const result = await cutting;
+  assert.deepEqual(scene.ground(), [WHOLE]);
+  assert.deepEqual(result, { cut: [], refused: [], skipped: ['terrain-1'] });
 });

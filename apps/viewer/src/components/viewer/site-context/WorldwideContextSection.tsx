@@ -8,7 +8,7 @@
  * through the canonical `addModel(file)` (`useIfcLoader.loadFile`) pipeline.
  */
 
-import { Fragment, useCallback, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useSyncExternalStore } from 'react';
 import { Mountain, Scissors } from 'lucide-react';
 import { FOOTPRINT_PREVIEW_ADAPTER_ID, streetscapeCredits } from '@ifc-lite/site-context';
 import { useTranslation } from '@/i18n';
@@ -19,7 +19,6 @@ import { SITE_CONTEXT_RADII, siteContextCategoryFor, type SiteContextRadius } fr
 import type { FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
-import { cutAnchorFootprintFromTerrain } from '@/lib/site-context/cut-terrain-footprint';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
 import {
   getWorldwideContextPlanSnapshot,
@@ -34,6 +33,7 @@ import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from '@/lib/site
 import { isKeptLayer, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
+import { PadCutFailure, usePadCut } from './PadCutFailure';
 import { RegionalCoverageSummary } from './RegionalCoverageSummary';
 import { RestoreContextBuildings } from './ContextBuildingVisibility';
 import { StreetscapeCredit, StreetscapeReach } from './StreetscapeCredit';
@@ -75,10 +75,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   const streetPlan = useViewerStore(s => s.siteStreetscapePlan);
   const { radius, kinds, massing, sitePlan } = useViewerStore(s => s.worldwideContextChoice);
   const choose = useViewerStore(s => s.setWorldwideContextChoice);
-  const [cutting, setCutting] = useState(false);
-  /** Why the last pad cut failed. `terrains` names the ones left out when there is more than one. */
-  const [cutFailure, setCutFailure] = useState<{ terrains: string; reasons: string[] } | null>(null);
   const key = useViewerStore(() => worldwideContextPlanKey(modelId, radius));
+  const { cutting, cutBuildingPad, cutFailure } = usePadCut(modelId, key, running);
   const subscribe = useCallback((listener: () => void) => subscribeWorldwideContextPlan(modelId, radius, listener, key), [modelId, radius, key]);
   const planStatus = useSyncExternalStore(subscribe, useCallback(() => getWorldwideContextPlanStatus(key), [key]));
   const plan = useSyncExternalStore(
@@ -104,30 +102,6 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
   ]) : [];
   const busy = running || cutting;
   const terrain = categories.terrain?.modelId;
-
-  /** The name of a model as the model list shows it, numbered in that order when others share it. */
-  const terrainName = (id: string) => {
-    const name = models.get(id)?.name ?? id;
-    const sameName = [...models.values()].filter(model => model.name === name).map(model => model.id);
-    return sameName.length > 1 ? `${name} (${sameName.indexOf(id) + 1})` : name;
-  };
-
-  const cutBuildingPad = async () => {
-    setCutting(true);
-    setCutFailure(null);
-    try {
-      const { cut, refused } = await cutAnchorFootprintFromTerrain(modelId);
-      const several = cut.length + refused.length > 1;
-      if (refused.length || !cut.length) setCutFailure({
-        terrains: several ? refused.map(({ modelId: id }) => terrainName(id)).join(', ') : '',
-        reasons: refused.map(({ modelId: id, reason }) => (several ? `${terrainName(id)}: ${reason}` : reason)),
-      });
-    } catch (failure) {
-      setCutFailure({ terrains: '', reasons: [failure instanceof Error ? failure.message : String(failure)] });
-    } finally {
-      setCutting(false);
-    }
-  };
 
   const retry = (
     <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy} onClick={() => retryWorldwideContextPlan(modelId, radius, key)}>
@@ -342,19 +316,7 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
               </details>
             </div>
           )}
-          {cutFailure !== null && (
-            <div className="text-2xs">
-              <p role="alert" className="text-xs text-error break-words">
-                {cutFailure.terrains ? t('siteContext.worldwide.cutPadIncomplete', { terrains: cutFailure.terrains }) : t('siteContext.worldwide.cutPadFailed')}
-              </p>
-              {cutFailure.reasons.length > 0 && (
-                <details className="text-muted-foreground break-words">
-                  <summary>{t('siteContext.card.issues')}</summary>
-                  {cutFailure.reasons.map((reason, index) => <p key={index}>{reason}</p>)}
-                </details>
-              )}
-            </div>
-          )}
+          {cutFailure !== null && <PadCutFailure failure={cutFailure} />}
           {KINDS.some(kind => loadedFrom(kind)?.approximate || plannedFrom(kind)?.approximatePreview) && <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.caveat')}</p>}
           <p className="text-2xs text-muted-foreground">{t('siteContext.worldwide.privacy')}</p>
           {grids.length > 0 && (

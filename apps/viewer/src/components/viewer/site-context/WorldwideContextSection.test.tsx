@@ -659,10 +659,46 @@ test('the panel says when the pad was not cut into every terrain, and names the 
   await cutPad();
   assert.deepEqual(alerts(root), leftOut('Hill.glb (2)'));
 
+  // The message follows the model list, and goes with the terrain it is about.
+  act(() => state().updateModel('second', { name: 'Ridge.glb' }));
+  assert.deepEqual(alerts(root), leftOut('Ridge.glb'));
+  assert.match(issuesListed(root).join(), /Ridge\.glb: \S/);
+  const second = { model: state().models.get('second')!, info: state().siteContextModels.get('second')! };
+  act(() => state().removeModel('second'));
+  assert.deepEqual(alerts(root), []);
+  act(() => useViewerStore.setState(s => ({
+    models: new Map([...s.models, ['second', second.model]]), siteContextModels: new Map([...s.siteContextModels, ['second', second.info]]),
+  })));
+
+  // Another radius is another plan. The message does not return with the old one either.
+  show(first, 'Valley.glb', true);
+  await cutPad();
+  assert.equal(alerts(root).length, 1);
+  const { radius } = state().worldwideContextChoice;
+  for (const other of [radius === 200 ? 300 : 200, radius] as const) {
+    act(() => state().setWorldwideContextChoice({ radius: other }));
+    await waitFor(() => canLoad(root), 'the plan is there');
+    assert.deepEqual(alerts(root), []);
+  }
+  await cutPad();
+  assert.equal(alerts(root).length, 1);
+  act(() => useViewerStore.setState({ siteContextAbort: new AbortController() }));
+  act(() => useViewerStore.setState({ siteContextAbort: null }));
+  assert.deepEqual(alerts(root), [], 'loading again clears it');
+
   show(first, 'Hill.glb', true);
   show('second', 'Hill.glb', true);
   await cutPad();
   assert.deepEqual(alerts(root), [], 'a complete cut clears the message');
+
+  // The only terrain changes while it is being cut: it is left alone, and there is nothing to say.
+  act(() => state().removeModel('second'));
+  show(first, 'Valley.glb', true);
+  click(button(root, 'siteContext.worldwide.cutPad')!);
+  show(first, 'Valley.glb', true);
+  await waitFor(() => button(root, 'siteContext.worldwide.cutPad')?.disabled === false, 'the cut is over');
+  assert.equal(state().models.get(first)!.geometryResult!.meshes[0]!.indices.length, 6);
+  assert.deepEqual(alerts(root), []);
 });
 
 test('measured layers carry no such caveat, and come from the national source', async () => {

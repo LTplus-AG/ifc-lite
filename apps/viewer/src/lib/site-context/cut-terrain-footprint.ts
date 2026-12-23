@@ -50,28 +50,55 @@ export function anchorFootprintMask(anchorModelId: string, marginMetres = 0.25):
   ];
 }
 
-/** How a pad cut went, terrain by terrain. Both lists are empty when there was nothing to cut. */
+/** How a pad cut went, terrain by terrain. All lists are empty when there was nothing to cut. */
 export interface PadCutResult {
   /** Models of the terrains that were cut. */
   cut: string[];
   /** Terrains that could not be cut, and why. */
   refused: Array<{ modelId: string; reason: string }>;
+  /** Terrains left alone because they, the building or the renderer changed while the cut ran. */
+  skipped: string[];
+}
+
+/** A check that `modelId` still is the terrain it is now: the same geometry, in the same place. */
+function watchTerrain(modelId: string): () => boolean {
+  const look = () => {
+    const state = useViewerStore.getState();
+    const geometry = state.siteContextModels.get(modelId)?.kind === 'terrain' ? state.models.get(modelId)?.geometryResult : undefined;
+    const renderer = getGlobalRenderer();
+    const index = modelIndices(state.models).get(modelId) ?? 0;
+    // Aligning models again writes new buffers and origins into the same meshes.
+    return { geometry, meshes: geometry?.meshes.flatMap((mesh) => [mesh, mesh.positions, mesh.indices, ...(mesh.origin ?? [])]) ?? [],
+      place: String(renderer?.isReady() ? renderer.getScene().getModelTranslation?.(index) ?? [0, 0, 0] : '') };
+  };
+  const before = look();
+  return () => {
+    const now = look();
+    return now.geometry !== undefined && now.geometry === before.geometry && now.place === before.place
+      && now.meshes.length === before.meshes.length && now.meshes.every((part, i) => part === before.meshes[i]);
+  };
 }
 
 /**
  * Subtract the anchor model's footprint from every loaded site-context terrain model.
  * A terrain that cannot be cut does not keep the others from being cut (#14746).
+ *
+ * The clipper answers later, and the user can go on working until then. What changed meanwhile is
+ * left alone; when it is the building, the whole cut ends without a word.
  */
 export async function cutAnchorFootprintFromTerrain(anchorModelId: string, marginMetres = 0.25): Promise<PadCutResult> {
-  const result: PadCutResult = { cut: [], refused: [] };
+  const result: PadCutResult = { cut: [], refused: [], skipped: [] };
   const mask = anchorFootprintMask(anchorModelId, marginMetres);
   if (!mask) return result;
-  const state = useViewerStore.getState();
   const renderer = getGlobalRenderer();
-  const indices = modelIndices(state.models);
+  const anchorGeometry = useViewerStore.getState().models.get(anchorModelId)?.geometryResult;
+  const anchorIsSame = () => useViewerStore.getState().models.get(anchorModelId)?.geometryResult === anchorGeometry
+    && String(anchorFootprintMask(anchorModelId, marginMetres)) === String(mask);
   let needsReconcile = false;
 
-  const cutTerrain = async (modelId: string): Promise<void> => {
+  const cutTerrain = async (modelId: string, changed: () => boolean): Promise<void> => {
+    const state = useViewerStore.getState();
+    const indices = modelIndices(state.models);
     const model = state.models.get(modelId);
     const displayedGeometry = model?.geometryResult;
     if (!model || !displayedGeometry) return;
@@ -140,6 +167,8 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
       }
     }
 
+    // From here to the end nothing is awaited, so what is checked now still holds when it is stored.
+    if (changed()) return;
     const totalVertices = nextMeshes.reduce((n, m) => n + m.positions.length / 3, 0);
     const totalTriangles = nextMeshes.reduce((n, m) => n + m.indices.length / 3, 0);
     const nextGeometry = { ...geometry, meshes: nextMeshes, totalVertices, totalTriangles };
@@ -192,15 +221,27 @@ export async function cutAnchorFootprintFromTerrain(anchorModelId: string, margi
     result.cut.push(modelId);
   };
 
-  for (const [modelId, info] of state.siteContextModels) {
-    if (info.kind !== 'terrain') continue;
+  const { models, siteContextModels } = useViewerStore.getState();
+  const terrains = [...siteContextModels]
+    .filter(([modelId, info]) => info.kind === 'terrain' && models.get(modelId)?.geometryResult)
+    .map(([modelId]) => ({ modelId, isSame: watchTerrain(modelId) }));
+  for (const { modelId, isSame } of terrains) {
+    const changed = () => {
+      const now = getGlobalRenderer() !== renderer || !anchorIsSame() || !isSame();
+      if (now && !result.skipped.includes(modelId)) result.skipped.push(modelId);
+      return now;
+    };
+    if (changed()) continue;
     try {
-      await cutTerrain(modelId);
+      await cutTerrain(modelId, changed);
     } catch (error) {
+      if (changed()) continue;
       console.warn('[site-context] building pad not cut:', error);
       result.refused.push({ modelId, reason: error instanceof Error ? error.message : String(error) });
     }
   }
   if (needsReconcile) await reconcileTerrainReplacement();
+  // Nobody needs to hear about a pad for a building that is somewhere else now, or gone.
+  if (!anchorIsSame()) result.skipped.push(...result.refused.splice(0).map(({ modelId }) => modelId));
   return result;
 }

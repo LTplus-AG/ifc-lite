@@ -203,6 +203,11 @@ export function markInstancedPartMissing(modelId: string): boolean {
   return true;
 }
 
+/** Whether a part of `modelId`'s current load was lost ({@link markInstancedPartMissing}): no reader can have all its shapes. */
+export function instancedPartMissing(modelId: string): boolean {
+  return incompleteLoads.has(loadKey(modelId, instancedShardSupplyToken(modelId)));
+}
+
 /** Captured by a producer when its load begins: the queue generation, the model's epoch and its discards. */
 export interface InstancedShardSupplyToken { readonly generation: number; readonly epoch: number; readonly discards: number }
 export function instancedShardSupplyToken(modelId: string): InstancedShardSupplyToken {

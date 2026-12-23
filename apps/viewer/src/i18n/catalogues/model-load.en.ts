@@ -5,4 +5,5 @@
 /** English messages about a model that loaded only in part. */
 export const modelLoadEn = {
   'modelLoad.partUnreadable': 'Part of “{model}” could not be read and is missing from the 3D view. Try opening the file again.',
+  'modelLoad.shapesUnreadable': 'Some shapes of “{model}” could not be read, so there is no complete result. Open the file again and repeat the check.',
 } as const;

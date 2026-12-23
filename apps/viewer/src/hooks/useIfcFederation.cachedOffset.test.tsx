@@ -34,7 +34,7 @@ const SITE: Point = [2_600_000, 1_200_000, 400];
 const NEIGHBOUR: Point = [2_600_500, 1_199_700, 410]; // the same site: 500 m east, 300 m south, 10 m up
 const LOCAL: Point = [20, 30, 0];
 
-interface Scene { at: Point; kind: Kind; /** Meshed against this offset, whatever the loader asks for. */ foreign?: Point; /** Metres east of the wall to a second one, in the same shard. */ long?: number; /** Before the kernel knows the frame. */ frame?: Deferred<void>; /** Before the last event. */ end?: Deferred<void>; opened: Deferred<void>; meshed: Deferred<void> }
+interface Scene { at: Point; kind: Kind; /** Meshed against this offset, whatever the loader asks for. */ foreign?: Point; /** Metres east of the wall to a second one, in the same shard. */ long?: number; /** Adds a shard that cannot be decoded. */ unreadable?: boolean; /** Before the kernel knows the frame. */ frame?: Deferred<void>; /** Before the last event. */ end?: Deferred<void>; opened: Deferred<void>; meshed: Deferred<void> }
 const scenes = new Map<string, Scene>();
 const state = () => useViewerStore.getState();
 
@@ -78,7 +78,7 @@ async function* kernel(this: GeometryProcessor, bytes: Uint8Array, options?: { s
       [{ templateIndex: 0, entityId: 1, color: [1, 1, 1, 1], transform: [1, 0, 0, local[0], 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1] },
         ...(model.long ? [{ templateIndex: 0, entityId: 3, color: [1, 1, 1, 1] as [number, number, number, number], transform: [1, 0, 0, local[0] + model.long, 0, 1, 0, local[1], 0, 0, 1, local[2], 0, 0, 0, 1] }] : [])]);
     // A model without any flat mesh is never stored, so it has one as well.
-    yield { type: 'batch', meshes: [{ expressId: 2, ...triangle, origin: [p.x, p.y, p.z], color: [1, 1, 1, 1] }], instancedShards: [shard], coordinateInfo, totalSoFar: 2 };
+    yield { type: 'batch', meshes: [{ expressId: 2, ...triangle, origin: [p.x, p.y, p.z], color: [1, 1, 1, 1] }], instancedShards: model.unreadable ? [shard, new ArrayBuffer(12)] : [shard], coordinateInfo, totalSoFar: 2 };
   }
   model.meshed.resolve();
   await model.end?.promise;
@@ -104,6 +104,7 @@ beforeEach(async () => {
   stopShards = subscribeInstancedShards((event) => {
     if (event.kind !== 'enqueued') return;
     for (const { modelId, bytes } of event.shards ?? []) {
+      if (bytes.byteLength === 12) continue; // the unreadable one
       const t = decodeInstancedShard(bytes).instances[0].transform;
       shardAt.set(modelId, [t[3], t[7], t[11]]);
     }
@@ -230,6 +231,19 @@ it('an instanced model meshed far from another model\'s offset is not stored', a
   await act(async () => { await ends(toolbar.loadFile(file, { kind: 'primary', modelId: `alone-${test}` })); });
   assert.equal(added.opened.settled(), true);
   assert.deepEqual(rendered(`alone-${test}`), [20, 0, -30]);
+});
+
+it('an added model with a part that cannot be read still registers, and is not stored', async () => {
+  scene('primary', SITE, 'instanced');
+  const name = `added-${test}`, added = scene(name, NEIGHBOUR, 'instanced'), file = await cacheable(name);
+  added.unreadable = true;
+  let refusals = 0;
+  mock.method(console, 'error', (message: unknown) => { if (String(message).startsWith('[instancedShardsReadable]')) refusals++; });
+  await act(async () => { await ends(openPrimary()); assert.equal(await ends(add(file)), ADDED); upload(); await giveTime(); });
+  assert.equal(state().models.get(ADDED)?.loadPath, 'wasm');
+  assertPlaced(SITE, NEIGHBOUR);
+  assert.equal(refusals, 1, 'the write was refused for that part');
+  assert.equal(await entries(), 0);
 });
 
 /** An entry from before the fix: stored at the primary's offset, which it does not say. */

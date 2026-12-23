@@ -14,6 +14,7 @@ import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './p
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
 import { resolveCurrentUnit } from './named-units.js';
+import { MAX_RECORD_REFERENCES } from './project-unit-walk.js';
 import { positionalMetadataValue } from './metadata-edit-value.js';
 
 /**
@@ -159,7 +160,7 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
         if (++reads > 8192) throw new Error('Current type quantity entity reads exceed the limit');
         const record = effectiveMetadataRecord(store, id, view);
         if (!record) throw new Error(`Current type quantity dependency #${id} is unavailable`);
-        if (record.attributes.some(value => Array.isArray(value) && value.length > 4096)) throw new Error('Current type quantity attribute references exceed the limit');
+        if (record.attributes.some(value => Array.isArray(value) && value.length > MAX_RECORD_REFERENCES)) throw new Error('Current type quantity attribute references exceed the limit');
         return find(id);
     };
     const refs = (value: unknown, max: number, optional = false): number[] => {

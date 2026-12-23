@@ -129,7 +129,10 @@ export function collectTypeQuantitySources(
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];
-    if (source && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
+    // A unit that cannot be read has no symbol to compare, so removing it shows in the edit only (#14672).
+    const unreadableRemoved = base?.quantities.some(q => q.explicitUnitUnresolved
+      && ctx.mutationView?.getQuantityMutation?.(entityId, qset.name, q.name)?.unitRemoved);
+    if (source && !unreadableRemoved && JSON.stringify(quantities) === JSON.stringify(qset.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.unit })))) continue;
     if (source) {
       replacements.set(source.setId, null);
       detachments.withholdTypeOwned(source.setId, entityId);
@@ -174,9 +177,11 @@ export function generateTypeQuantityCopy(
     const simple = getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity');
     if (simple && first && base && !quantity) continue;
     if (name !== null) remaining.delete(name);
-    const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit);
+    const mutation = quantity && ctx.mutationView?.getQuantityMutation?.(entityId, qset.name, quantity.name);
+    const nativeUnit = entity.attributes[2] ?? null;
+    const changed = first && quantity && (!base || quantity.type !== base.type || quantity.value !== base.value || quantity.unit !== base.unit
+      || (simple && mutation?.unitRemoved && nativeUnit !== null));
     if (!changed || !quantity) { memberIds.push(id); continue; }
-    const mutation = ctx.mutationView?.getQuantityMutation(entityId, qset.name, quantity.name);
     const targetType = quantityTypeToIfcType(quantity.type);
     if (!getInheritanceChainAcrossSchemas(entity.type).includes('IfcPhysicalSimpleQuantity')) {
       throw new Error(`Type quantity #${id} requires an explicit native entity edit`);
@@ -185,7 +190,6 @@ export function generateTypeQuantityCopy(
     const sameKind = entity.type.toUpperCase() === targetType;
     // An edit that repeats the symbol of the quantity's own unit means that unit.
     const named = mutation?.unit !== undefined && !(sameKind && mutation.unit === symbol) ? mutation.unit : undefined;
-    const nativeUnit = entity.attributes[2] ?? null;
     const use = { subject: `${qset.name}.${quantity.name}`, entityId };
     let copy = replaced(line, 3, toStepReal(quantity.value));
     if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');

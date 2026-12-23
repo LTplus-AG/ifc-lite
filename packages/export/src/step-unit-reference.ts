@@ -35,6 +35,8 @@ export interface UnitUse {
   siScale?: number;
   /** A count has no unit, so none is looked for. */
   countOnly?: boolean;
+  /** `Unit` of a quantity is an `IfcNamedUnit`: no derived unit and no currency, which a property can have. */
+  namedOnly?: boolean;
 }
 
 export interface UnitWriter {
@@ -57,6 +59,7 @@ const UNREADABLE = '';
 
 const UNIT_RECORDS = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCDERIVEDUNIT', 'IFCMONETARYUNIT'];
 const UNIT_REFERENCE_TARGETS = new Set([...UNIT_RECORDS, 'IFCCONTEXTDEPENDENTUNIT']);
+const NOT_NAMED_UNITS = new Set(['IFCDERIVEDUNIT', 'IFCMONETARYUNIT']);
 /** The `UnitType` of a unit without a dimension of the schema's own, such as a percentage. */
 const NO_DIMENSION = 'USERDEFINED';
 
@@ -128,7 +131,7 @@ export function findUnitId(ctx: PropertySetContext, unitName: string, effective:
   return named.every(unit => Math.abs(unit.siScale - named[0].siScale) <= 1e-9 * named[0].siScale) ? id : null;
 }
 
-/** A record with the session's edits, or null when it cannot be read: a unit never stops an export. */
+/** A record with the session's edits, or null when it cannot be read: a unit does not stop the writer. */
 function readRecord(ctx: PropertySetContext, id: number): IfcEntity | null {
   try {
     const line = currentSetLine(ctx, id);
@@ -155,6 +158,7 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
   let fileUnits: FileUnit[] | undefined;
   let projectUnits: ReturnType<typeof extractProjectUnits> | undefined;
   const canName = (id: number) => pass.willBeEmitted(id) && !pass.withheldRefIds.has(id);
+  const isNamedUnit = (id: number) => !NOT_NAMED_UNITS.has(effective.typeOf(id) ?? '');
   const unitsOfFile = () => fileUnits ??= readFileUnits(ctx.dataStore,
     UNIT_RECORDS.flatMap(type => effective.byType.get(type) ?? []).filter(canName), asMetadataReadView(ctx.mutationView));
 
@@ -174,7 +178,7 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
   };
 
   return {
-    reference(name, { measure, subject, entityId, siScale, countOnly }) {
+    reference(name, { measure, subject, entityId, siScale, countOnly, namedOnly }) {
       const text = name.trim();
       if (text === '') return null;
       // Without its project a file has no unit context; the Rust writer leaves the unit out too (#14048).
@@ -183,7 +187,7 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
       // The readers show a unit they have no symbol for as its own record. An edit can name any record, so it has to fit the value.
       if (/^#[1-9]\d*$/.test(text)) {
         const id = Number(text.slice(1));
-        const fits = canName(id) && UNIT_REFERENCE_TARGETS.has(effective.typeOf(id) ?? '')
+        const fits = canName(id) && UNIT_REFERENCE_TARGETS.has(effective.typeOf(id) ?? '') && (!namedOnly || isNamedUnit(id))
           && (unitType === undefined || statedUnitType(id) === unitType);
         return fits ? id : lose(text, subject, entityId);
       }
@@ -191,7 +195,7 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
         const assigned = findUnitId(ctx, text, effective);
         if (assigned !== null) return assigned;
       }
-      const found = findFileUnit(unitsOfFile(), { name: text, unitType, siScale });
+      const found = findFileUnit(namedOnly ? unitsOfFile().filter(unit => isNamedUnit(unit.id)) : unitsOfFile(), { name: text, unitType, siScale });
       if (found === 'ambiguous') return lose(text, subject, entityId);
       if (found) return found.id;
       const standard = unitType === null ? null : standardUnit(text, unitType);
@@ -273,6 +277,8 @@ export function keptQuantityUnits(
 ): (quantity: Quantity, ifcType: string) => number | undefined {
   if (setId === undefined || typeof ctx.mutationView?.getQuantityMutation !== 'function') return () => undefined;
   const view = ctx.mutationView;
+  // A set created anew under the name of a deleted one owes the old one nothing.
+  if (view.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
   let units: ReturnType<typeof sourceQuantityUnits> | undefined;
   return (quantity, ifcType) => {
     const edit = view.getQuantityMutation(entityId, setName, quantity.name);
@@ -283,8 +289,7 @@ export function keptQuantityUnits(
     if (source.types.has(ifcType)) {
       return source.unit !== null && pass.willBeEmitted(source.unit) && !pass.withheldRefIds.has(source.unit) ? source.unit : undefined;
     }
-    // A set created anew under the name of a deleted one owes the old one nothing.
-    if (!edit || view.isQuantitySetDeleted?.(entityId, setName)) return undefined;
+    if (!edit) return undefined;
     ctx.units?.reportDropped(source.unit, { subject: `${setName}.${quantity.name}`, entityId });
     return undefined;
   };

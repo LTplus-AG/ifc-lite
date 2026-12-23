@@ -185,6 +185,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const modifiedCount = useMemo(
     () => countExportModifications({
       exportScope,
+      changesOnly,
       selectedModelId,
       selectedDataStore: selectedModel?.ifcDataStore,
       schema,
@@ -196,7 +197,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       scheduleSourceModelId: scheduleSourceModelId ?? null,
       mutationVersion,
     }),
-    [exportScope, selectedModelId, selectedModel?.ifcDataStore, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
+    [exportScope, changesOnly, selectedModelId, selectedModel?.ifcDataStore, schema, models, getMutationView, georefMutations, scheduleData, scheduleIsEdited, scheduleSourceModelId, mutationVersion],
   );
 
   /**

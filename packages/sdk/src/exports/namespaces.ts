@@ -20,6 +20,7 @@ export { ExportNamespace } from '../namespaces/export.js';
 export type {
   ExportCsvOptions,
   ExportStepOptions,
+  ExportStepCallOptions,
   ExportHbjsonOptions,
   ExportDfjsonOptions,
 } from '../namespaces/export.js';

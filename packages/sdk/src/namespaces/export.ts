@@ -28,6 +28,16 @@ export interface ExportStepOptions {
   visibleOnly?: boolean;
 }
 
+/** {@link ExportStepOptions} for a caller in the same process as the backend; a sandboxed script gets its warnings in its log. */
+export interface ExportStepCallOptions extends ExportStepOptions {
+  /**
+   * Called once for each warning of the export, before it returns: something the
+   * file could not hold, such as a value saved without its unit. `ifc()` returns
+   * only the file, so without this they go to the console.
+   */
+  onWarning?: (message: string) => void;
+}
+
 export interface ExportHbjsonOptions {
   /** Honeybee model identifier / display name (defaults to the model name). */
   name?: string;
@@ -199,7 +209,7 @@ export class ExportNamespace {
    * that cannot guess a model (`export-adapter.ts` in the viewer) answer the
    * whole model instead of refusing.
    */
-  ifc(refs?: EntityRef[] | null, options: ExportStepOptions = {}): string | Uint8Array {
+  ifc(refs?: EntityRef[] | null, options: ExportStepCallOptions = {}): string | Uint8Array {
     if (refs?.length === 0) {
       throw new Error(
         'export.ifc: the entity list is empty, so an isolation filter matched nothing. '

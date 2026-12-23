@@ -106,15 +106,16 @@ interface DeclaredUnit extends Omit<UnitEntry, 'resolved'> {
  *  for per-property / per-quantity `Unit` overrides). One bounded walk per
  *  call: a cycle is unresolved, never a throw. On the parsed-source path so is
  *  a chain past the depth cap or a unit whose charged reads run past the budget,
- *  while native callers keep their own read limit (#7547). A flat derived unit,
- *  as the schema types it, is never charged. */
+ *  while native callers keep their own read limit (#7547), unless they ask for
+ *  this one. A flat derived unit, as the schema types it, is never charged. */
 export function resolveUnitByRef(
   extractor: EntityExtractor,
   entityIndex: EntityByIdIndexLike,
   ref: number,
   readEntity?: UnitEntityReader,
+  budgeted = !readEntity,
 ): UnitEntry | null {
-  const walk = newUnitWalk(!readEntity);
+  const walk = newUnitWalk(budgeted);
   const entry = resolveUnit(extractor, entityIndex, ref, readEntity, walk);
   return walk.refused ? null : entry;
 }

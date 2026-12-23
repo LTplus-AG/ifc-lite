@@ -54,7 +54,8 @@
  * Every native (`readEntity`) caller already counts its reads and refuses with
  * its own "exceed the read limit" error (#7353), which this walk must not
  * pre-empt. That limit also bounds a native chain's depth. There the path set
- * alone refuses a cycle, as before #7547.
+ * alone refuses a cycle, as before #7547. A native caller that must not throw
+ * asks for the depth cap and the budget first (`resolveCurrentUnit` in `named-units.ts`, #14672).
  *
  * A trip is sticky (`refused`). The top level then refuses the whole authored
  * unit, rather than hand back a symbol and scale composed of the elements the

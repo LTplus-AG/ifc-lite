@@ -13,7 +13,7 @@ import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, typ
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
-import { resolveUnitByRef } from './project-units.js';
+import { resolveCurrentUnit } from './named-units.js';
 import { positionalMetadataValue } from './metadata-edit-value.js';
 
 /**
@@ -151,16 +151,16 @@ function sourceTypeQuantities(
 /** Native writer bases use canonical quantity decoding without losing opaque source atoms. */
 function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView) {
     let reads = 0;
+    const find: QuantityEntityReader = id => {
+        const record = effectiveMetadataRecord(store, id, view);
+        return record && { ...record, attributes: record.attributes.map(value => Array.isArray(value) ? value.map(positionalMetadataValue) : value), expressId: id };
+    };
     const read: QuantityEntityReader = id => {
         if (++reads > 8192) throw new Error('Current type quantity entity reads exceed the limit');
         const record = effectiveMetadataRecord(store, id, view);
         if (!record) throw new Error(`Current type quantity dependency #${id} is unavailable`);
-        const attributes = record.attributes.map(value => {
-            if (!Array.isArray(value)) return value;
-            if (value.length > 4096) throw new Error('Current type quantity attribute references exceed the limit');
-            return value.map(positionalMetadataValue);
-        });
-        return { ...record, attributes, expressId: id };
+        if (record.attributes.some(value => Array.isArray(value) && value.length > 4096)) throw new Error('Current type quantity attribute references exceed the limit');
+        return find(id);
     };
     const refs = (value: unknown, max: number, optional = false): number[] => {
         if (optional && value === null) return [];
@@ -174,15 +174,13 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) throw new Error('Current quantity owner is not an available IfcTypeObject');
     const definitions = refs(type.attributes[5], 256, true);
     const extractor = new EntityExtractor(store.source);
-    let unitReads = 0;
-    const units = new Map<number, ReturnType<typeof resolveUnitByRef>>();
+    const units = new Map<number, ReturnType<typeof resolveCurrentUnit>>();
+    // A unit that cannot be read leaves its quantity `explicitUnitUnresolved`. Each has a budget of its own, so the
+    // number of units in the sets never decides whether one is read (#14672).
     const resolveUnit = (id: number) => {
-        if (units.has(id)) return units.get(id)!;
-        const unit = resolveUnitByRef(extractor, store.entityIndex, id, unitId => {
-            if (++unitReads > 512) throw new Error('Current type quantity unit reads exceed the limit');
-            return read(unitId);
-        });
-        if (!unit || !Number.isFinite(unit.resolved.siScale) || unit.resolved.siScale <= 0) throw new Error('Current type quantity explicit unit is unavailable');
+        const known = units.get(id);
+        if (known !== undefined) return known;
+        const unit = resolveCurrentUnit(store, extractor, id, find, true);
         units.set(id, unit);
         return unit;
     };
@@ -204,11 +202,8 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
             if (quantity.type.toUpperCase() !== 'IFCPHYSICALCOMPLEXQUANTITY') onlyComplexMembers = false;
             if (getInheritanceChain(quantity.type).includes('IfcPhysicalSimpleQuantity')) {
                 const unit = quantity.attributes[2];
-                if (unit !== null && (typeof unit !== 'number' || !Number.isSafeInteger(unit) || unit <= 0)) throw new Error('Current type quantity unit reference is unreadable');
-                if (typeof unit === 'number') {
-                    const resolved = resolveUnit(unit);
-                    if (typeof quantity.attributes[0] === 'string' && resolved.unitType) unitTypes.set(quantity.attributes[0], resolved.unitType);
-                }
+                const unitType = typeof unit === 'number' ? resolveUnit(unit)?.unitType : undefined;
+                if (typeof quantity.attributes[0] === 'string' && unitType) unitTypes.set(quantity.attributes[0], unitType);
                 if (typeof quantity.attributes[3] !== 'number' || !Number.isFinite(quantity.attributes[3])) throw new Error('Current type quantity measure is unreadable');
             }
         }

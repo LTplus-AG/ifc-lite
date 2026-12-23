@@ -237,7 +237,7 @@ export interface ChangesExportArtifact {
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number;
+  skippedCount?: number; warnings?: readonly string[]; // warnings: what the exporter could not write, e.g. a value's unit (#14672)
 }
 
 /** STEP export request handed to the injected `exportStep` dep. */
@@ -291,8 +291,8 @@ export interface ArtifactFile {
   content: string | Uint8Array;
   modelId: string;
   changeCount: number;
-  /** See {@link ChangesExportArtifact.skippedCount}. */
-  skippedCount: number;
+  /** See {@link ChangesExportArtifact}. */
+  skippedCount: number; warnings: readonly string[];
 }
 
 export interface SkippedModel {
@@ -389,7 +389,7 @@ export async function buildChangedArtifacts(
         content: artifact.content,
         modelId: entry.id,
         changeCount: entry.changeCount,
-        skippedCount: artifact.skippedCount ?? 0,
+        skippedCount: artifact.skippedCount ?? 0, warnings: artifact.warnings ?? [],
       });
     } catch (err) {
       skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : 'Export failed' });

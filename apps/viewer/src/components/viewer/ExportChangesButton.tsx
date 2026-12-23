@@ -35,6 +35,7 @@ import {
   type ChangedModelsResult,
 } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { toastExportWarnings } from './export-step-result';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -289,6 +290,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       } else {
         toast.success(`Exported ${files.length} models (${exportedChanges} changes)`);
       }
+      toastExportWarnings(files.flatMap(f => f.warnings.map(w => files.length === 1 ? w : `${f.base}: ${w}`)), t);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);

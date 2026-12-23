@@ -23,6 +23,7 @@ interface IfcExportOptions {
   filename?: string;
   includeMutations?: boolean;
   visibleOnly?: boolean;
+  onWarning?: (message: string) => void;
 }
 
 /** Validate that a value is an IfcExportOptions object. */
@@ -33,6 +34,7 @@ function isIfcExportOptions(v: unknown): v is IfcExportOptions {
   if (options.filename !== undefined && typeof options.filename !== 'string') return false;
   if (options.includeMutations !== undefined && typeof options.includeMutations !== 'boolean') return false;
   if (options.visibleOnly !== undefined && typeof options.visibleOnly !== 'boolean') return false;
+  if (options.onWarning !== undefined && typeof options.onWarning !== 'function') return false;
   return true;
 }
 
@@ -82,7 +84,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       throw new Error('export.ifc: first argument must be an array of entity references');
     }
     if (!isIfcExportOptions(candidateOptions)) {
-      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean }');
+      throw new Error('export.ifc: second argument must be { schema?: a supported STEP family or revision, filename?: string, includeMutations?: boolean, visibleOnly?: boolean, onWarning?: (message: string) => void }');
     }
     const targetSchema = validateStepTargetSchema(candidateOptions.schema);
     const refs = rawRefs == null ? null : normalizeRefs(rawRefs);
@@ -161,6 +163,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
     // in lockstep with the viewer's ExportDialog / ExportChangesButton
     // so bugs can't differ across surfaces.
     const exportResult = exporter.export(exportOptions);
+    for (const warning of exportResult.stats.warnings) options.onWarning?.(warning);
     const spliced = spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,

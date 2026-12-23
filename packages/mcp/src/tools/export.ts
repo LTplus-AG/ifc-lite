@@ -11,7 +11,7 @@
  * `export_ifcx` and `export_usd` export the current model via Rust too.
  */
 
-import { withIfcBytes, refusingEmpty } from './export-source.js';
+import { exportWarnings, withIfcBytes, refusingEmpty } from './export-source.js';
 import { loadIfcModelFromBytes } from '../loader.js';
 import { writeTransformOutput } from './transform-schema.js';
 import { cityAndEnergyExportTools } from './export-city-energy.js';
@@ -88,15 +88,18 @@ const exportIfc: Tool = {
         throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Export filters matched no entities - nothing to export.' });
       }
     }
-    const content = m.bim.export.ifc(refs, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' });
+    const warnings: string[] = [];
+    const content = m.bim.export.ifc(refs, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3', onWarning: message => warnings.push(message) });
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
     await writeOutputFile(filePath, text, ctx, { encoding: 'utf-8' });
+    const reported = exportWarnings(warnings);
     return okResult(
-      `Wrote ${fmtInt(text.length)} bytes to ${filePath}.`,
+      `Wrote ${fmtInt(text.length)} bytes to ${filePath}.${reported.text}`,
       {
         filePath,
         bytes: text.length,
         schema,
+        ...reported.fields,
         exportedCount: refs?.length ?? m.store.entityCount,
         ...(unmatched.length > 0 ? { unmatchedGlobalIds: unmatched } : {}),
       },

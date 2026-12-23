@@ -58,10 +58,16 @@ export function storageFailure(error: unknown) {
   return undefined;
 }
 
-/** The same for a load refused before it starts. What the browser cannot do at all is not worth a retry. */
+/** The same for a load refused before it starts, when no file can be lost yet. What the browser cannot do at all is not worth a retry. */
 export function storageRefusal(reason: UnboundedStorageFailureReason) {
-  if (reason === 'storage-failed') return { key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost', retry: true } as const;
-  return reason === 'insufficient-disk-quota' || reason === 'private-browsing-or-tiny-quota'
-    ? { key: 'unboundedStreaming.error.storageTooSmall', code: 'unbounded_storage_too_small', retry: true } as const
-    : { key: 'unboundedStreaming.error.storageUnsupported', code: 'unbounded_storage_unsupported', retry: reason === 'quota-unavailable' } as const;
+  switch (reason) {
+    case 'quota-unavailable': case 'storage-failed':
+      return { key: 'unboundedStreaming.error.storageCheckFailed', code: 'unbounded_storage_check_failed', retry: true } as const;
+    case 'storage-full':
+      return { key: 'unboundedStreaming.error.storageFull', code: 'unbounded_storage_full', retry: true } as const;
+    case 'insufficient-disk-quota': case 'private-browsing-or-tiny-quota':
+      return { key: 'unboundedStreaming.error.storageTooSmall', code: 'unbounded_storage_too_small', retry: true } as const;
+    case 'opfs-unsupported': case 'sync-access-unsupported':
+      return { key: 'unboundedStreaming.error.storageUnsupported', code: 'unbounded_storage_unsupported', retry: false } as const;
+  }
 }

@@ -207,14 +207,17 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorage
       // Another tab may do the same now, and an open file is locked.
       const probeName = `_ifc_lite_sync_probe.${crypto.randomUUID()}.tmp`;
       let root: FileSystemDirectoryHandle | undefined;
-      alive(SHORT_LIMIT_MS);
+      const step = () => alive(SHORT_LIMIT_MS);
       try {
+        step();
         root = await navigator.storage.getDirectory();
+        step();
         const fh = await root.getFileHandle(probeName, { create: true }) as OpfsFileHandleWithSync;
         if (typeof fh.createSyncAccessHandle !== 'function') {
           return { supported: false, reason: 'FileSystemSyncAccessHandle is unavailable in this browser context.' };
         }
-        const h = await fh.createSyncAccessHandle();
+        step();
+        const h = reportSteps(await fh.createSyncAccessHandle(), step);
         try {
           h.truncate(0);
           h.write(new Uint8Array([1]), { at: 0 });
@@ -228,6 +231,7 @@ export function createBrowserOpfsHost(alive: SignOfLife = () => {}): OpfsStorage
         if (err instanceof Error && err.name === 'SecurityError') return { supported: false, reason: err.message };
         throw err;
       } finally {
+        step();
         await root?.removeEntry(probeName).catch(() => { /* swallow-ok: probe cleanup */ });
         alive();
       }

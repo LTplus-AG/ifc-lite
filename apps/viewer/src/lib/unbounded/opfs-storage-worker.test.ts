@@ -261,6 +261,33 @@ describe('storage worker while tiles load (#14653)', () => {
       });
     }
 
+    // Every step of the first test, which has no files to show for itself yet, may take nearly its 30 seconds.
+    for (const stuck of ['', 'getDirectory', 'createSyncAccessHandle']) {
+      it(stuck ? `gives up the first test of the storage when ${stuck} never ends` : 'waits for a first test of the storage whose steps are all slow', async () => {
+        const opfs = new MemoryOpfs(), host = opfs.host.bind(opfs), steps: string[] = [];
+        const slow = (step: string) => { steps.push(step); for (let seconds = 0; seconds < 25; seconds += 5) mock.timers.tick(5000); };
+        const answer = async (step: string, value: unknown) => { slow(step); return step === stuck ? new Promise(() => {}) : value; };
+        const file = Object.fromEntries(['truncate', 'write', 'flush', 'close'].map(step => [step, () => { slow(step); return 1; }]));
+        const root = {
+          getFileHandle: () => answer('getFileHandle', { createSyncAccessHandle: () => answer('createSyncAccessHandle', file) }),
+          removeEntry: () => answer('removeEntry', undefined),
+        };
+        opfs.host = (owner, alive) => ({ ...host(owner, alive), probeSyncAccessHandle: createBrowserOpfsHost(alive).probeSyncAccessHandle });
+        const { client } = tab(opfs), before = Object.getOwnPropertyDescriptor(navigator, 'storage');
+        Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: () => answer('getDirectory', root) } });
+        try {
+          const result = await outcome(client.probeSyncAccessHandle(), 100);
+          if (stuck) assert.deepEqual([(result?.error as Error)?.name, result?.after], ['TimeoutError', 10], 'after 25 of its 30 seconds, and never less');
+          else {
+            assert.deepEqual(result, { after: 0 }, `ended during ${steps.at(-1)}`);
+            assert.deepEqual(steps, ['getDirectory', 'getFileHandle', 'createSyncAccessHandle', 'truncate', 'write', 'flush', 'close', 'removeEntry']);
+          }
+        } finally {
+          if (before) Object.defineProperty(navigator, 'storage', before); else Reflect.deleteProperty(navigator, 'storage');
+        }
+      });
+    }
+
     it('reports each step once a second at most, and the short limit for closing at once', () => {
       const limits: number[] = [];
       const alive = signsOfLife(limitMs => { limits.push(limitMs); }, () => Date.now());

@@ -22,6 +22,7 @@ export type UnboundedStorageFailureReason =
   | 'opfs-unsupported'
   | 'sync-access-unsupported'
   | 'storage-failed'
+  | 'storage-full'
   | 'quota-unavailable'
   | 'private-browsing-or-tiny-quota'
   | 'insufficient-disk-quota';
@@ -242,7 +243,8 @@ export async function checkUnboundedStorageSupport(
     } catch (error) {
       // An error or silence can pass. Only the answer `false` means that the browser has no such files.
       const message = error instanceof Error ? error.message : String(error);
-      return { supported: false, reason: 'storage-failed', message, requiredBytes, availableBytes, quotaBytes, usageBytes };
+      const reason = error instanceof Error && error.name === 'QuotaExceededError' ? 'storage-full' : 'storage-failed';
+      return { supported: false, reason, message, requiredBytes, availableBytes, quotaBytes, usageBytes };
     }
   }
   if (!syncOk) {

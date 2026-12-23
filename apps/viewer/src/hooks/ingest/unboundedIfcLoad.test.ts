@@ -1426,7 +1426,7 @@ const GIB = 1024 ** 3;
 for (const [why, storageApi, handles, code, retry, says] of [
   ['has no file storage', undefined, true, 'unbounded_storage_unsupported', null, /cannot store the working files/],
   ['has no direct file access', { quota: 80 * GIB, usage: 0 }, false, 'unbounded_storage_unsupported', null, /cannot store the working files/],
-  ['does not say how much room there is', {}, true, 'unbounded_storage_unsupported', undefined, /cannot store the working files/],
+  ['does not say how much room there is', {}, true, 'unbounded_storage_check_failed', undefined, /could not be checked.*Try again/],
   ['gives the site too little room', { quota: 0.9 * GIB, usage: 0.7 * GIB }, true, 'unbounded_storage_too_small', undefined, /needs 512 MiB .* only use 205 MiB/],
 ] as const) {
   it(`names the reason under its own code when the browser ${why} (#14704)`, async () => {
@@ -1447,12 +1447,13 @@ for (const [why, storageApi, handles, code, retry, says] of [
   });
 }
 
-for (const [what, ask] of [
-  ['never ends', ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } }))],
-  ['fails', ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, error: 'busy', name: 'NoModificationAllowedError' } }))],
-  ['has no worker', ({ onerror }) => onerror?.(new ErrorEvent('error', { message: 'not loaded' }))],
-  ['cannot be sent', () => { throw new DOMException('not cloned', 'DataCloneError'); }],
-] satisfies Array<[string, (worker: { onmessage?: (event: MessageEvent) => void; onerror?: (event: ErrorEvent) => void }) => void]>) it(`offers a Retry when the first test of the storage ${what} (#14704)`, async () => {
+for (const [what, code, says, ask] of [
+  ['never ends', 'unbounded_storage_check_failed', /could not be checked/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } }))],
+  ['fails', 'unbounded_storage_check_failed', /could not be checked/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, error: 'busy', name: 'NoModificationAllowedError' } }))],
+  ['finds no room', 'unbounded_storage_full', /storage is full/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, ...FULL } }))],
+  ['has no worker', 'unbounded_storage_check_failed', /could not be checked/, ({ onerror }) => onerror?.(new ErrorEvent('error', { message: 'not loaded' }))],
+  ['cannot be sent', 'unbounded_storage_check_failed', /could not be checked/, () => { throw new DOMException('not cloned', 'DataCloneError'); }],
+] satisfies Array<[string, string, RegExp, (worker: { onmessage?: (event: MessageEvent) => void; onerror?: (event: ErrorEvent) => void }) => void]>) it(`offers a Retry when the first test of the storage ${what} (#14704)`, async () => {
   withWebGPU();
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 80 * GIB, usage: 0 }) } });
   let asked = 0, stopped = 0;
@@ -1469,7 +1470,8 @@ for (const [what, ask] of [
     let ended = false;
     void run.load.finally(() => { ended = true; });
     for (let seconds = 0; !ended && seconds < 60; await setImmediate()) if (asked) { mock.timers.tick(5000); seconds += 5; }
-    assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [['unbounded_storage_lost', undefined]]);
+    assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [[code, undefined]]);
+    assert.match(run.errors[0]!.message, says);
     assert.deepEqual([asked, stopped, run.settled(), run.begun()], [1, 1, 1, 0]);
   } finally {
     mock.timers.reset();

@@ -18,7 +18,7 @@ import { useIfcLoader } from './useIfcLoader.js';
 for (const [gate, size, message] of [
   ['WebGPU', 0, /WebGPU/], ['OPFS', 0, /cannot store the working files/],
   ['WebGPU', 2 ** 31, /WebGPU/], ['quota', 2 ** 31, /Free up disk space/],
-  ['estimate', 2 ** 31, /cannot store the working files/], ['sync', 2 ** 31, /cannot store the working files/],
+  ['estimate', 2 ** 31, /could not be checked/], ['sync', 2 ** 31, /cannot store the working files/],
 ] as const) {
   it(`keeps the displayed model when ${gate} preflight fails at ${size || 'opt-in'} (#13165)`, async () => {
     const location = Object.getOwnPropertyDescriptor(globalThis, 'location');

@@ -10,6 +10,9 @@ import {
 } from './unbounded-demand-scheduler.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
 
+/** Places in the working set for tiles without a known position. Loading one tells where it is. */
+const MAX_UNPLACED_TARGETS = 24;
+
 type Point = readonly [number, number, number];
 interface ProductBounds { min: Point; max: Point }
 interface ProbeJob {
@@ -110,12 +113,14 @@ export class TileDemand {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
-    return selectDemandTiles({
-      tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
-      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
+    const unplaced = this.tiles.filter(tile => tile.unplaced && !this.permanentFailed.has(tile.tileId)).slice(0, MAX_UNPLACED_TARGETS);
+    const placed = selectDemandTiles({
+      tiles: unplaced.length ? this.tiles.filter(tile => !tile.unplaced) : this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+      maxConcurrent: DEFAULT_MAX_RESIDENT_TILES - unplaced.length,
       hasTile: id => this.permanentFailed.has(id),
       isInFlight: () => false,
     });
+    return [...placed, ...unplaced];
   }
 
   /** Keep a requested probe tile first under the same read and residency budgets. */
@@ -248,6 +253,11 @@ export class TileDemand {
         }
         onWarning(new Error(message));
       }
+    }
+    if (tile.unplaced) {
+      tile.min = [...payload.boundsMin];
+      tile.max = [...payload.boundsMax];
+      tile.unplaced = false;
     }
     if (!this.wanted(id)) return;
     for (const existing of this.resident) {

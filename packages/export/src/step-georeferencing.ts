@@ -116,10 +116,10 @@ export function applyGeoreferencingMutations(
     (typeName) => pass.effective.byType.get(typeName) ?? [],
   );
 
-  // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else the file's first.
+  // A CRS edit is about the CRS the conversion targets, which is the one the reader reports; else (no conversion, or one without a live target) the file's first.
   const targetCrsId = existingMcIds.length ? targetCrsOf(pass.effective, ctx, existingMcIds[0]) : undefined;
   const editedCrsId = targetCrsId !== undefined && existingCrsIds?.includes(targetCrsId) ? targetCrsId : existingCrsIds?.[0];
-  if (gm.projectedCRS && !existingCrsIds?.length) refuseCrsBesideAnotherTarget(pass, targetCrsId);
+  if (gm.projectedCRS) refuseCrsBesideAnotherTarget(pass, targetCrsId, existingCrsIds);
 
   // Modify existing IfcProjectedCRS
   if (gm.projectedCRS && editedCrsId !== undefined) {

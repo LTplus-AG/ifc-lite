@@ -206,7 +206,8 @@ export function extractPropertiesOnDemand(
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     return readPropertySets(store, entityId, view, occurrenceId);
 }
-export { extractPredefinedPropertySetNames } from './current-property-sets.js';
+export { extractPredefinedPropertySetNames, extractPredefinedPropertySetRefs } from './current-property-sets.js';
+export type { PredefinedPropertySetRef } from './predefined-property-set.js';
 
 /** Standalone on-demand quantity extractor, usable outside the ColumnarParser class. */
 export function extractQuantitiesOnDemand(

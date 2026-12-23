@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type DetachContext, type PropertySetDeletion } from './detached-sets.js';
+import { attached, deletesByName, detachSet, liveJournal, type DetachContext, type DetachedSets, type PropertySetDeletion } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
@@ -21,7 +21,8 @@ import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange, SetOverlaySnapshot } from './types.js';
 import { propertyKey, quantityKey, attributeKey, generateMutationId } from './types.js';
-import { changesForEntity } from './effective-entity-changes.js';
+import { EffectiveDetaches, predefinedNames, withPredefined, type PredefinedSetLookup } from './effective-detaches.js';
+import { changesForEntity, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
 import { applyMutationsBatch } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
@@ -51,7 +52,8 @@ export class MutablePropertyView extends MutableOverlayState {
   private quantityExtractor: QuantityExtractor | null = null;
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
   private attributeExtractor: AttributeExtractor | null = null;
-  private predefinedSetNames: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | undefined;
+  private predefinedSetNames: PredefinedSetLookup | undefined;
+  private readonly detaches = new EffectiveDetaches();
   protected override hasGlobalId(id: number): boolean { return Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
   private expressIdFloor(): number { return Math.max(this.sourceWatermark + 1, this.minNextExpressId()); }
 
@@ -138,7 +140,7 @@ export class MutablePropertyView extends MutableOverlayState {
     };
   }
   peekNextExpressId(): number { return this.nextAllocatedId + 1; }
-  setPredefinedSetNames(lookup: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | null): void { this.predefinedSetNames = lookup ?? undefined; }
+  setPredefinedSetNames(lookup: PredefinedSetLookup | null): void { this.predefinedSetNames = lookup ?? undefined; }
   setOnDemandExtractor(extractor: PropertyExtractor): void { this.onDemandExtractor = extractor; }
   setQuantityExtractor(extractor: QuantityExtractor): void { this.quantityExtractor = extractor; }
   setQuantityBaseRevisions(provider: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null): void { this.quantityBaseRevisions = provider; }
@@ -154,6 +156,13 @@ export class MutablePropertyView extends MutableOverlayState {
     const baseId = this.resolveBaseEntityId(entityId);
     return this.onDemandExtractor ? normalizeExtractedSets(this.onDemandExtractor(baseId, view, entityId))
       : this.baseTable?.getForEntity(baseId) ?? [];
+  }
+  /** The detached sets without those that a selector names but cannot hide (#14736). */
+  private effectiveDetaches(only?: number): DetachedSets {
+    return this.detaches.read(this.detachedSets, [this.getMutationRevision(), this.onDemandExtractor, this.predefinedSetNames], (id, inFile) => {
+      const view = inFile ? new MutablePropertyView(this.baseTable, this.modelId) : this;
+      return withPredefined(this.sourcePropertySets(id, view), this.predefinedSetNames?.(this.resolveBaseEntityId(id), id, view));
+    }, only);
   }
   getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[]): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
@@ -293,12 +302,8 @@ export class MutablePropertyView extends MutableOverlayState {
     }));
   }
   getTombstones(): Set<number> { return new Set(this.tombstones); }
-  getAttributeMutationsForEntity(entityId: number): Array<{ name: string; value: string }> {
-    return readAttributeMutationsForEntity(this.overlayState(), entityId);
-  }
-  getAttributeMutationsByEntity(): Map<number, Map<string, string>> {
-    return readAttributeMutationsByEntity(this.overlayState());
-  }
+  getAttributeMutationsForEntity(entityId: number): Array<{ name: string; value: string }> { return readAttributeMutationsForEntity(this.overlayState(), entityId); }
+  getAttributeMutationsByEntity(): Map<number, Map<string, string>> { return readAttributeMutationsByEntity(this.overlayState()); }
   removeAttributeMutation(entityId: number, attrName: string): void { this.write(true, entityId, ['attribute', attrName], () => this.deleteAttributeMutation(entityId, attributeKey(entityId, attrName))); }
   getMutations(since = 0): Mutation[] { return liveJournal(this.mutationHistory.slice(since), this.detachedSets); }
   getMutationCount(): number { return this.mutationHistory.length; }
@@ -306,27 +311,22 @@ export class MutablePropertyView extends MutableOverlayState {
   getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined {
     return readPropertyMutation(this.propertyMutations, this.propertyTargets, entityId, psetName, propName);
   }
-  hasChanges(entityId?: number): boolean { return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges(this.overlayContext(), entityId); }
-  hasPendingChanges(): boolean { return this.getPendingWriteGroupCount() > 0; }
-  getPendingWriteGroupCount(): number {
-    return this.propertyMutations.size + this.quantityMutations.size + this.attributeMutations.size
-      + this.positionalAttrMutations.size + this.typeMutations.size
-      + this.newPsets.size + this.newQsets.size + this.deletedPsets.size + this.deletedQsets.size + this.detachedSets.size
-      + this.newEntities.size + this.tombstones.size;
+  hasChanges(entityId?: number): boolean {
+    return entityId === undefined ? this.hasPendingChanges()
+      : hasEntityOverlayChanges({ ...this.overlayContext(), detachedSets: this.effectiveDetaches(entityId) }, entityId);
   }
+  hasPendingChanges(): boolean { return writeGroupsWithoutDetaches(this.overlayState()) > 0 || this.effectiveDetaches().size > 0; }
+  getPendingWriteGroupCount(): number { return writeGroupsWithoutDetaches(this.overlayState()) + this.effectiveDetaches().size; }
   getModifiedEntityCount(): number {
-    const ids = new Set<number>();
-    for (const change of this.getEffectiveChanges()) ids.add(change.entityId);
-    return ids.size;
+    return new Set(this.getEffectiveChanges().map(change => change.entityId)).size;
   }
   getEffectiveChanges(entityId?: number): EffectiveChange[] {
-    const state = this.overlayState();
+    const state = { ...this.overlayState(), detachedSets: this.effectiveDetaches(entityId) };
     return collectEffectiveChanges(entityId === undefined ? state : changesForEntity(state, entityId, this.attributeKeysByEntity.get(entityId) ?? []), {
       attributeExtractor: this.attributeExtractor,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      detachesNothing: (id, row) => row.kind === 'property' && selectsReadOnly(row, this.sourcePropertySets(id)),
     });
   }
   clear(): void { clearAllOverlayState(this.overlayContext()); }
@@ -357,13 +357,13 @@ export class MutablePropertyView extends MutableOverlayState {
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
     const baseSets = this.getBasePropertiesForEntity(entityId);
     refuseDerivedParameterValues(psetName, action, baseSets);
-    const predefinedNames = this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this);
+    const predefined = predefinedNames(this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this));
     if (!baseSets.some(set => set.predefined && set.name === psetName)
-      && !predefinedNames?.includes(psetName)
+      && !predefined?.includes(psetName)
       && !this.newPsets.get(entityId)?.get(psetName)?.predefined) return;
     const refusal = predefinedSetRefusal(
       this.getForEntity(entityId, () => baseSets), psetName, action, propName,
-      baseSets, name => this.deletedPsets.has(`${entityId}:${name}`), predefinedNames, preferOrdinary,
+      baseSets, name => this.deletedPsets.has(`${entityId}:${name}`), predefined, preferOrdinary,
     );
     if (refusal) throw new Error(refusal);
   }

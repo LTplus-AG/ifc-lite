@@ -26,7 +26,8 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
     let mut edited: Vec<u32> = pass.modified_attributes.iter().map(|(id, _)| *id).collect();
     edited.extend(pass.overlay.positional.keys().copied());
     edited.extend(pass.overlay.retype_order.iter().copied());
-    edited.sort_unstable();
+    // In file order, as the TypeScript walk edits them: their warnings come out in it (#14624).
+    edited.sort_unstable_by_key(|&id| src.span(id));
     edited.dedup();
     for id in edited {
         if pass.skip.contains(&id)
@@ -99,7 +100,7 @@ fn write_line<W: Write>(
     out.write_all(b"\n").map(|()| true)
 }
 
-/// Write source records in express-id order, then generated and created records.
+/// Write source records in file order (#14624), then generated and created records.
 pub(super) fn write_body_records(
     body: &mut crate::schema_ifc2x3_placements::Body<'_>,
     pass: &mut Pass<'_, '_>,

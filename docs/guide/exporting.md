@@ -1670,10 +1670,8 @@ Rust writer derives instead of drawing at random, and except for
 splits it when an edit reaches one of its sets, and writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
 relation. When `StepExporter` writes IFC2X3, it also joins the relations to one
-set that this export rewrites, including those that name a single set. And it keeps
-every `IfcRelDefinesByProperties` in file order, where the Rust writer sorts them
-by number: in a file whose relations are not in ascending order, that writer can
-change which of two sets with one name comes first. The shared parity fixture
+set that this export rewrites, including those that name a single set. Both
+writers keep the records of the source in the order of the file. The shared parity fixture
 `rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
 sides. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with

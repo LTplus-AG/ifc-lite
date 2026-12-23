@@ -18,7 +18,7 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
     const transaction = sparseOverlay(original);
     dispose = transaction.dispose;
     const draft = access.draft({ ...transaction.state });
-    const result = edit(draft);
+    const shapes = draft.getShapeRevision(), result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
       && 'then' in result && typeof result.then === 'function') {
       void Promise.resolve(result).catch(error => console.error('Discarded asynchronous overlay transaction failed', error));
@@ -30,7 +30,8 @@ export function runSparseAtomic<T>(view: MutablePropertyView, edit: (draft: Muta
     if (record && prepared.changed && !prepared.written.length) throw new Error('A compound edit must record its mutations');
     if (view.getMutationRevision() !== revision || view.peekNextExpressId() !== nextExpressId) throw new Error('The IFC overlay changed during a prepared transaction.');
     guard.validate();
-    access.publish(prepared.publish(), prepared.changedIds);
+    // A transaction counts as its edits do: one that can change a shape is enough.
+    access.publish(prepared.publish(), prepared.changedIds, draft.getShapeRevision() === shapes ? 'property' : undefined);
     // Compound edits recorded on the draft stay undoable as one step each.
     adoptCompoundRecords(draft, view);
     return { result, inverse: prepared.inverse, written: prepared.written };

@@ -36,6 +36,7 @@ import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { useViewerStore } from '../store/index.js';
+import { configureMutationView } from '../utils/configureMutationView.js';
 import { fixtureModel, fixtureModels } from './store-fixture.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } });
@@ -218,7 +219,9 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
 
 /** Give the model a view of edits, as the panels and a shared session do before the first one. */
 export function editable(): MutablePropertyView {
-  const view = new MutablePropertyView(null, MODEL);
+  const view = new MutablePropertyView(null, MODEL), store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+  assert.ok(store);
+  configureMutationView(view, store);
   useViewerStore.setState({ mutationViews: new Map([[MODEL, view]]) });
   return view;
 }
@@ -236,6 +239,8 @@ export const SHAPELESS_EDITS: Edits = {
 /** Edits that can change a shape and are known before anything else of the model changes. */
 export const SHAPE_EDITS: Edits = {
   'a deletion': (view) => { assert.ok(view.deleteEntity(1)); },
+  'a deletion after which all edits are discarded': (view) => { assert.ok(view.deleteEntity(1)); view.clear(); },
+  'a property and a deletion': (view) => { view.setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); assert.ok(view.deleteEntity(1)); },
   'a deletion that is undone': (view) => { assert.ok(view.deleteEntity(1) && view.restoreFromTombstone(1)); },
   'a new element': (view) => { view.createEntity('IfcWall', []); },
   'another type': (view) => { view.setEntityType(1, 'IfcColumn'); },

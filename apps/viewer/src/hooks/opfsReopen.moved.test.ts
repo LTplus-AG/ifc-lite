@@ -241,6 +241,9 @@ for (const [name, write] of Object.entries(FILES)) {
     }
     useViewerStore.setState({ mutationViews: new Map() });
     assert.ok(await write(() => { editable().setProperty(1, 'Pset_WallCommon', 'FireRating', 'EI60'); }), 'the first edit of the model');
+    const long = editable();
+    for (let i = 0; i < 100_000; i++) long.setProperty(1 + (i % 5), 'Pset_Own', `P${i}`, i);
+    assert.deepEqual(await write(() => { long.setProperty(1, 'Pset_Own', 'P0', 'changed'); }), [1, 2, 3, 4, 5], 'one more after 100,000 of them');
   });
 
   it(`#14770 a ${name} is refused when the model is moved while the export waits for an earlier one`, async () => {
@@ -291,7 +294,7 @@ const exportedElements = () => withReleasedExportGeometry((context) =>
 it('#14770 an export is whole after the scene released its shapes: the instanced ones that were read back count', async () => {
   await released([[3, 0], [4, 6], [5, -0.5]], async () => {
     assert.deepEqual(await exportedElements(), [1, 2, 3, 4, 5, 5]);
-    for (const [name, write] of Object.entries(FILES)) assert.ok(await write(), name);
+    for (const [name, write] of Object.entries(FILES)) assert.deepEqual(await write(), [1, 2, 3, 4, 5], name);
   });
 });
 

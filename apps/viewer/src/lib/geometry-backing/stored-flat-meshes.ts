@@ -15,6 +15,7 @@
 
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolve as t } from '@/i18n/registry';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
@@ -24,7 +25,6 @@ import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-back
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
-import { editsNow, shapesEditedSince, type EditsThen } from './shape-edits';
 import { storedShapesDisplaced } from './stored-shapes-frame';
 
 type Model = Pick<FederatedModel, 'id' | 'name' | 'ifcDataStore' | 'geometryResult'>;
@@ -45,6 +45,23 @@ export class ModelShapesChangedError extends ModelShapesUnreadableError {
     super(model, undefined, 'modelLoad.shapesChanged');
     this.name = 'ModelShapesChangedError';
   }
+}
+
+/**
+ * The edits that can change what the model draws, counted when a file of it is started and compared when it is done.
+ * Needed beside the meshes: deleting an element that is only in the stored copy changes nothing but the edits, and a new
+ * shape can still be on its way from the mesher when the edit is already there. Property edits do not count: other
+ * people's arrive all the time in a shared session.
+ */
+export interface ShapeEdits { view: MutablePropertyView | null; count: number }
+export function shapeEdits(state: Pick<ViewerState, 'getMutationView'>, modelId: string): ShapeEdits {
+  const view = state.getMutationView(modelId);
+  return { view, count: view?.getShapeRevision() ?? 0 };
+}
+/** A model gets its view of edits with the first one, so only a view that is replaced or gone took its edits with it. */
+export function shapesEditedSince(then: ShapeEdits, state: Pick<ViewerState, 'getMutationView'>, modelId: string): boolean {
+  const now = shapeEdits(state, modelId);
+  return now.count !== then.count || (then.view !== null && now.view !== then.view);
 }
 
 /** Whether the model's flat meshes stay in its stored copy, so a reader has to wait for {@link readStoredFlatMeshes}. */
@@ -152,7 +169,7 @@ export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visib
 interface BoundModel {
   model: FederatedModel; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
   /** Undefined when edits do not matter. */
-  edits: EditsThen | undefined;
+  edits: ShapeEdits | undefined;
 }
 /** The reopened models of one export or analysis as they were when it was asked for, by model id. */
 export type StoredBinding = ReadonlyMap<string, BoundModel>;
@@ -170,7 +187,7 @@ export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = fals
     if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
     const meshes = model.geometryResult?.meshes ?? [];
     bound.set(model.id, { model, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false),
-      edits: ignoreEdits ? undefined : editsNow(state, model.id) });
+      edits: ignoreEdits ? undefined : shapeEdits(state, model.id) });
   }
   return bound.size ? bound : undefined;
 }

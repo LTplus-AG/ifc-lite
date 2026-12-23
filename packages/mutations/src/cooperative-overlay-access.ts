@@ -4,6 +4,7 @@
 import type { MutablePropertyView } from './mutable-property-view.js';
 import type { CompoundInverse } from './compound-inverse.js';
 import type { MutableOverlayState } from './mutable-overlay-state.js';
+import type { ShapelessEdit } from './overlay-revisions.js';
 
 export type OverlaySnapshot = ReturnType<MutableOverlayState['copyOverlayState']>;
 /** @internal Capability registered by MutablePropertyView; absent from package exports. */
@@ -14,7 +15,8 @@ interface OverlayAccess {
   rebuild(snapshot: OverlaySnapshot): OverlaySnapshot;
   matches(snapshot: OverlaySnapshot): boolean;
   draft(snapshot: OverlaySnapshot): MutablePropertyView;
-  publish(snapshot: OverlaySnapshot, changedIds?: ReadonlySet<number> | null): void;
+  /** `shapeless`: every edit in it is of such a kind; without it the publication counts as one that can change a shape. */
+  publish(snapshot: OverlaySnapshot, changedIds?: ReadonlySet<number> | null, shapeless?: ShapelessEdit): void;
 }
 const access = new WeakMap<MutablePropertyView, OverlayAccess>();
 /** Package-private capability; no mutable graph is exposed by the public handle. */

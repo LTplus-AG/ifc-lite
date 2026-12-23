@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
-import { overlayChanged, subscribeOverlayChanges } from './overlay-change-tracker.js';
+import { overlayChanged } from './overlay-change-tracker.js';
+import { OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
 import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
@@ -36,7 +37,7 @@ export interface ForgottenEntityOverlay {
   historyAnchors?: Array<string | null>;
 }
 /** Internal mutable overlay state; source tables and extractors are never copied. */
-export class MutableOverlayState {
+export class MutableOverlayState extends OverlayRevisions {
   protected propertyTargets: Map<string, readonly [string, string]> = new Map();
   protected quantityTargets: Map<string, readonly [string, string]> = new Map();
   protected propertyMutations: Map<string, PropertyMutation> = new OrderedOverlayMap();
@@ -146,15 +147,6 @@ export class MutableOverlayState {
   protected get mutationHistory(): Mutation[] { return this.journal; }
   protected set mutationHistory(rows: Mutation[]) { this.journal = indexedHistory(rows); }
 
-  private mutationRevision = 0;
-
-  /** O(1) live-overlay invalidation token, independent of Undo history.
-   * Writes, removals and state publications advance it, including skipHistory.
-   * Conservative increments may invalidate unchanged geometry; it is never
-   * serialized or rewound by Undo/Redo. Detached failed drafts do not affect it.
-   */
-  getMutationRevision(): number { return this.mutationRevision; }
-
   /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
     return this.quantityMutations.get(quantityKey(entityId, qsetName, quantityName));
@@ -164,9 +156,6 @@ export class MutableOverlayState {
   getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> {
     return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations, this.propertyTargets);
   }
-
-  protected markOverlayChanged(entityId?: number): void { this.mutationRevision++; overlayChanged(this, entityId); }
-  subscribeOverlayChanges(listener: () => void): () => void { return subscribeOverlayChanges(this, listener); } // after every effective write, unsubscribe returned; see overlay-change-tracker
 
   /** Narrow creations by effective class; source rows remain conservative
    * candidates because this overlay does not own the immutable source index. */
@@ -190,7 +179,7 @@ export class MutableOverlayState {
 
   protected setAttributeMutation(entityId: number, key: string, mutation: AttributeMutation): void {
     this.attributeMutations.set(key, mutation);
-    this.markOverlayChanged(entityId);
+    this.markAttributeChanged(entityId, mutation.attribute);
     let bucket = this.attributeKeysByEntity.get(entityId);
     if (!bucket) {
       bucket = new Set();
@@ -201,9 +190,9 @@ export class MutableOverlayState {
   }
 
   protected deleteAttributeMutation(entityId: number, key: string): boolean {
-    const removed = this.attributeMutations.delete(key);
+    const attribute = this.attributeMutations.get(key)?.attribute, removed = this.attributeMutations.delete(key);
     if (removed) {
-      this.markOverlayChanged(entityId);
+      this.markAttributeChanged(entityId, attribute ?? '');
       const bucket = this.attributeKeysByEntity.get(entityId);
       if (bucket) {
         bucket.delete(key);
@@ -217,7 +206,7 @@ export class MutableOverlayState {
   protected setPropertyMutation(entityId: number, key: string, mutation: PropertyMutation, target?: readonly [string, string]): void {
     if (target) this.propertyTargets.set(key, target);
     this.propertyMutations.set(key, mutation);
-    this.markOverlayChanged(entityId);
+    this.markOverlayChanged(entityId, 'property');
     let bucket = this.propertyKeysByEntity.get(entityId);
     if (!bucket) {
       bucket = new Set();
@@ -229,7 +218,7 @@ export class MutableOverlayState {
   protected deletePropertyMutation(entityId: number, key: string): boolean {
     const removed = this.propertyMutations.delete(key);
     if (removed) {
-      this.markOverlayChanged(entityId);
+      this.markOverlayChanged(entityId, 'property');
       const bucket = this.propertyKeysByEntity.get(entityId);
       if (bucket) {
         bucket.delete(key);
@@ -242,7 +231,7 @@ export class MutableOverlayState {
   protected setQuantityMutation(entityId: number, key: string, mutation: QuantityMutation, target?: readonly [string, string]): void {
     if (target) this.quantityTargets.set(key, target);
     this.quantityMutations.set(key, mutation);
-    this.markOverlayChanged(entityId);
+    this.markOverlayChanged(entityId, 'quantity');
     let bucket = this.quantityKeysByEntity.get(entityId);
     if (!bucket) {
       bucket = new Set();
@@ -254,7 +243,7 @@ export class MutableOverlayState {
   protected deleteQuantityMutation(entityId: number, key: string): boolean {
     const removed = this.quantityMutations.delete(key);
     if (removed) {
-      this.markOverlayChanged(entityId);
+      this.markOverlayChanged(entityId, 'quantity');
       const bucket = this.quantityKeysByEntity.get(entityId);
       if (bucket) {
         bucket.delete(key);
@@ -294,7 +283,7 @@ export class MutableOverlayState {
     const copy = structuredClone(snapshot);
     const { entityId, setName } = copy;
     restoreDetached(this.detachedSets, copy);
-    this.markOverlayChanged(entityId);
+    this.markOverlayChanged(entityId, copy.kind);
     const prefix = `${entityId}:${setName}:`;
     const maskKey = `${entityId}:${setName}`;
     const [masks, sets] = copy.kind === 'property'
@@ -322,7 +311,7 @@ export class MutableOverlayState {
 
   /** Capture both sides for undo / redo (#5965). */
   protected stampSetOverlay(mutation: Mutation, before: SetOverlaySnapshot): void {
-    this.markOverlayChanged(mutation.entityId);
+    this.markOverlayChanged(mutation.entityId, before.kind);
     mutation.setOverlay = { before, after: this.captureSetOverlay(before.kind, before.entityId, before.setName) };
   }
 
@@ -366,11 +355,13 @@ export class MutableOverlayState {
     return cloneMaterializedOverlay(this.overlayState());
   }
 
-  protected restoreOverlayState(state: ReturnType<MutableOverlayState['copyOverlayState']>, revision?: number, changedIds?: ReadonlySet<number> | null): void {
+  /** `detachedFrom`: this is a new copy of that overlay. `shapeless`: the kind of a publication that holds no other edit. */
+  protected restoreOverlayState(state: ReturnType<MutableOverlayState['copyOverlayState']>, detachedFrom?: OverlayRevisions,
+    changedIds?: ReadonlySet<number> | null, shapeless?: ShapelessEdit): void {
     this.withDeferredAllocatorNotification(() => {
       Object.assign(this, state);
       // Detached initialization preserves read fingerprints; live restoration advances revision.
-      if (revision === undefined) this.mutationRevision++; else this.mutationRevision = revision;
+      if (detachedFrom) this.adoptRevisions(detachedFrom); else this.countEdit(shapeless);
       // Cloned snapshots carry plain Maps: restore indexes before notifying readers (#10139).
       this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
       this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);
@@ -378,7 +369,7 @@ export class MutableOverlayState {
       this.newEntities = NewEntityMap.from(this.newEntities);
       this.overriddenEntities = NewEntityMap.from(this.overriddenEntities);
       // Detached initialization stays silent; a live restoration notifies once the view is whole.
-      if (revision === undefined) for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
+      if (!detachedFrom) for (const id of changedIds ?? [undefined]) overlayChanged(this, id);
     });
   }
 

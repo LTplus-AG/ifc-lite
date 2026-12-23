@@ -34,8 +34,7 @@ import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/stru
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
-import { editsNow, shapesEditedSince, type EditsThen } from '@/lib/geometry-backing/shape-edits';
-import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { ModelShapesChangedError, shapeEdits, shapesEditedSince, type ShapeEdits } from '@/lib/geometry-backing/stored-flat-meshes';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { computeIsolationFilterSet } from '@/store/basketVisibleSet';
@@ -74,14 +73,14 @@ export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | 
 /** `frame` is a new object after every rewrite of the meshes in place (a turn, a move to a shared frame, a re-alignment). */
 interface DrawnModel {
   id: string; name: string; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo;
-  place: ReturnType<typeof placementSnapshot>; edits: EditsThen;
+  place: ReturnType<typeof placementSnapshot>; edits: ShapeEdits;
 }
 
 function drawnModels(state: ViewerState): DrawnModel[] {
   return (viewPdfModelIds(state) ?? []).flatMap((id) => {
     const model = state.models.get(id), geometry = model?.geometryResult;
     return geometry ? [{ id, name: model.name, meshes: geometry.meshes, count: geometry.meshes.length, frame: geometry.coordinateInfo,
-      place: placementSnapshot(state, [id], false), edits: editsNow(state, id) }] : [];
+      place: placementSnapshot(state, [id], false), edits: shapeEdits(state, id) }] : [];
   });
 }
 

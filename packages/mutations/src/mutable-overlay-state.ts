@@ -95,6 +95,7 @@ export class MutableOverlayState extends OverlayRevisions {
   protected sourceWatermark = 0;
   protected minNextExpressId: () => number = () => 1;
   private onNextExpressIdChange?: () => void;
+  protected mayGiveExpressId?: (id: number) => boolean; // those after the model's own can be another model's (#14699)
   private allocatorNotificationDepth = 0;
   protected get nextAllocatedId(): number { return this.allocatedId; }
   protected set nextAllocatedId(id: number) {
@@ -103,10 +104,11 @@ export class MutableOverlayState extends OverlayRevisions {
     if (this.allocatorNotificationDepth === 0) this.onNextExpressIdChange?.();
   }
 
-  /** Supply an external ownership floor without coupling mutations to a registry.
-   * The floor is read again on clear, because published ownership is permanent. */
-  configureExpressIdAllocator(minNextExpressId: () => number, onChange?: () => void): void {
+  /** Supply external ownership without coupling mutations to a registry. The floor is read again on clear, because
+   * published ownership is permanent. Where `mayGive` refuses the next id, creating throws `ExpressIdsExhaustedError`. */
+  configureExpressIdAllocator(minNextExpressId: () => number, onChange?: () => void, mayGive?: (id: number) => boolean): void {
     this.minNextExpressId = minNextExpressId;
+    this.mayGiveExpressId = mayGive;
     this.onNextExpressIdChange = onChange;
     this.nextAllocatedId = Math.max(this.nextAllocatedId, this.sourceWatermark, minNextExpressId() - 1);
   }

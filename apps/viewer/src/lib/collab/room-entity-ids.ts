@@ -34,16 +34,21 @@ export class RoomEntityIds {
     if (id > this.highest) this.highest = id;
   }
 
-  /** Take over the numbers of the model on screen, unless another element had one before. */
-  adopt(): void {
+  /** Take over the numbers of the model on screen, unless another element had one before. `lastGiven` is the last
+   * number it gave out: an element made and deleted since had one too, but is no longer in the map. */
+  adopt(lastGiven = 0): void {
     for (const [path, id] of this.current ?? []) if ((this.owners.get(id) ?? path) === path) this.give(path, id);
+    if (lastGiven <= this.highest) return;
+    this.highest = lastGiven;
+    this.byPath.set('\0', lastGiven); // A name no path has. The parser numbers above it.
   }
 
   /** Whether a parsed model gives each element the number it has by now, and none that of another: one can be added,
    * or deleted and made again, while the parser runs. */
   fits(pathToId: ReadonlyMap<string, number> | undefined): boolean {
     for (const [path, id] of pathToId ?? []) {
-      if ((this.owners.get(id) ?? path) !== path || (this.byPath.get(path) ?? id) !== id) return false;
+      const own = this.byPath.get(path);
+      if (own === undefined ? id <= this.highest : own !== id) return false;
     }
     return true;
   }

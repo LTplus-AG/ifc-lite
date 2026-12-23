@@ -13,8 +13,10 @@ import * as collab from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { registerOverlayCapacity } from '@/store/overlay-capacity.js';
 import { geomApi, joiner, type RoomDoc } from '@/test/collab-room-harness.js';
-import { pathForEntity, registerEntityPath, unregisterEntityPath } from './entity-paths.js';
+import { entityForPath, pathForEntity, registerEntityPath, unregisterEntityPath } from './entity-paths.js';
+import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create.js';
 import { encodeMesh } from './mesh-codec.js';
 
 const mesh = (x: number, expressId = 0): MeshData => ({
@@ -191,6 +193,42 @@ describe('the numbers of a recipient\'s elements (#14699)', () => {
     await r.rebuild();
     assert.equal(r.idOf('f', 'x'), first);
     assert.equal(r.idOf('f', 'next'), first + 6);
+  });
+
+  it('are new ones although an element was made and deleted by someone else since the last rebuild', async () => {
+    const r = await room({ f: ['wall'] });
+    await r.rebuild();
+    const store = r.model('f').ifcDataStore!, path = r.pathOf('f', 'brief');
+    const view = new MutablePropertyView(store.properties, 'ids');
+    r.person.store.get().mutationViews.set(r.model('f').id, view);
+    r.create(path, 'IfcWall');
+    assert.ok(createRemoteOverlayEntity(store, view, path, 'IfcWall', {}));
+    const brief = entityForPath(store, path)!;
+    collab.deleteEntity(r.doc, path);
+    assert.ok(deleteRemoteOverlayEntity(store, view, brief));
+    assert.equal(entityForPath(store, path), null);
+    r.create(r.pathOf('f', 'next'), 'IfcWall');
+    await r.rebuild();
+    assert.notEqual(r.idOf('f', 'next'), brief);
+  });
+
+  it('never reach those of the next model when an element is added on screen, by anyone', async (t) => {
+    const r = await room({ a: ['wall'], b: ['other'] });
+    await r.rebuild();
+    const span = r.model('b').idOffset! - r.model('a').idOffset!, last = r.pathOf('a', 'last');
+    r.create(last, 'IfcWall');
+    registerEntityPath(r.model('a').ifcDataStore!, span - 2, last);
+    await r.rebuild();
+    const store = r.model('a').ifcDataStore!, view = new MutablePropertyView(store.properties, 'ids'), said: string[] = [];
+    r.person.store.get().mutationViews.set(r.model('a').id, view);
+    // As the viewer's own store does it when it is made.
+    t.after(registerOverlayCapacity({ getState: r.person.store.get, setState: () => {}, subscribe: () => () => {} } as never));
+    assert.equal(new StoreEditor(store, view).addEntity('IfcWall', []).expressId, span - 1, 'the last one is given');
+    assert.throws(() => new StoreEditor(store, view).addEntity('IfcWall', []), /no more new elements/);
+    assert.throws(() => new StoreEditor(store, view).runAtomic((draft) => draft.addEntity('IfcWall', [])), /no more new elements/);
+    assert.equal(createRemoteOverlayEntity(store, view, r.pathOf('a', 'theirs'), 'IfcWall', {}, (reason) => said.push(reason)), false);
+    assert.match(said.join(), /no more new elements.*Leave the room and join it again/);
+    assert.equal(view.getNewEntities().length, 1);
   });
 
   it('never reach those of the next model: the rebuild is refused, with a message, once', async () => {

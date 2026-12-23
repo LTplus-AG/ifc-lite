@@ -80,7 +80,7 @@ export function registerOverlayCapacity(store: Pick<StoreApi<ViewerState>, 'getS
             bound.set(modelId, { view, source: model.ifcDataStore, maxExpressId: model.maxExpressId,
               floor: modelExpressIdFloor(modelId, model.ifcDataStore, watermark) });
           }
-          if (view) view.configureExpressIdAllocator(bound.get(modelId)!.floor, () => mark(modelId));
+          if (view) view.configureExpressIdAllocator(bound.get(modelId)!.floor, () => mark(modelId), (id) => ownsExpressId(modelId, id));
           const updated = refreshModelOverlayCapacity(model, view);
           if (updated !== model) {
             const models = new Map(store.getState().models);

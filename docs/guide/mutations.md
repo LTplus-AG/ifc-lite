@@ -545,6 +545,12 @@ const editor = new StoreEditor(nextStore, new MutablePropertyView(propertyTable,
 editor.addEntity('IfcWall', []).expressId; // above highestIdEverUsed
 ```
 
+Where several models share one range of numbers, tell the view which ids its model owns. Creating an entity past the last of them throws `ExpressIdsExhaustedError` and changes nothing:
+
+```typescript
+view.configureExpressIdAllocator(() => 1, undefined, id => id <= lastIdOfThisModel);
+```
+
 ### Atomic overlay edits
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.

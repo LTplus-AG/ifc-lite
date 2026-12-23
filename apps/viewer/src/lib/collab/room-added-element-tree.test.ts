@@ -121,6 +121,10 @@ interface FileNode { path: string; children?: Record<string, string>; attributes
 /** The default IFCX download: every node by name, with the name of the node that holds it. */
 function download(store: IfcDataStore): Map<string, string | undefined> {
   const { data } = JSON.parse(new Ifc5Exporter(store, null).export().content) as { data: FileNode[] };
+  assert.equal(new Set(data.map((node) => node.path)).size, data.length, 'every node is written once');
+  const held = data.flatMap((node) => Object.values(node.children ?? {})), paths = new Set(data.map((node) => node.path));
+  assert.deepEqual(held.filter((child) => !paths.has(child)), [], 'no edge points at a node that is not there');
+  assert.equal(new Set(held).size, held.length, 'nothing is held twice');
   const nameOf = new Map(data.map((node) => [node.path, node.attributes?.['bsi::ifc::prop::Name'] as string | undefined]));
   const holder = new Map(data.flatMap((node) => Object.values(node.children ?? {}).map((child) => [child, nameOf.get(node.path)] as const)));
   return new Map(data.flatMap((node) => {
@@ -279,6 +283,33 @@ describe('edges read off relationship records (#14699)', () => {
     assert.deepEqual(composed(), { storeyA: [], giving: ['part'], taking: [], part: ['free'], free: [] });
   });
 
+  for (const [what, deleted, holder] of [['one that inherits from it', 'heir', null], ['the holder of one', 'holder', 'heir'], ['nothing', null, null]] as const) {
+    it(`keeps an element it places in a storey others inherit from, where ${what} is deleted`, () => {
+      const { doc, relate, composed } = room('storeyA', 'heir', 'grandchild', 'holder', 'wall');
+      collab.setInherit(doc, 'heir', 'template', 'storeyA');
+      collab.setInherit(doc, 'grandchild', 'template', 'heir');
+      if (holder) collab.setChild(doc, 'holder', 'held', holder);
+      if (deleted) collab.setAttribute(doc, deleted, 'ifclite::deleted', true);
+      relate(CONTAINED, 'storeyA', 'wall');
+      const { storeyA, wall, ...others } = composed();
+      assert.deepEqual([storeyA, wall], [['wall'], []]);
+      assert.ok(!Object.values(others).flat().includes('wall'), 'only the storey the relation names holds it');
+    });
+  }
+
+  it('gives many children of one name their edges without searching all names for each', () => {
+    const news = Array.from({ length: 3_000 }, (_, i) => `new${i}`);
+    const { doc, relate } = room('storeyA', 'old', ...news);
+    for (const name of news) collab.setChild(doc, 'storeyA', name, 'old');
+    relate(CONTAINED, 'storeyA', ...news);
+    const has = Map.prototype.has;
+    let lookups = 0;
+    Map.prototype.has = function (key) { lookups++; return has.call(this, key); };
+    try { assert.equal(Object.keys(addRelationChildren(collab.snapshotToIfcx(doc)).data.at(-1)!.children!).length, news.length); }
+    finally { Map.prototype.has = has; }
+    assert.ok(lookups < 200 * news.length, `${lookups} lookups`);
+  });
+
   it('does not place an element by a relationship that was taken out of its holder', () => {
     const { doc, relate, composed } = room('storeyA', 'holder', 'wall');
     relate(CONTAINED, 'storeyA', 'wall');
@@ -414,6 +445,26 @@ describe('an element added to a shared room is in its storey for everyone (#1469
       assert.equal(download(store).has('Added wall'), false, who);
       assert.equal(download(store).get('File wall'), 'Level 0', who);
     }
+  });
+
+  it('a wall that is undone and redone keeps its number, and a later one gets another', async () => {
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    const added = state().addWall(MODEL, UPPER, { ...line, Name: 'Added wall' });
+    assert.ok('expressId' in added);
+    const wall = room.path(added.expressId), idOf = (path: string) => localIdOf(room.peer(), path);
+    await room.others();
+    const id = idOf(wall);
+    state().undo(MODEL);
+    await room.others();
+    assert.throws(() => idOf(wall));
+    state().redo(MODEL);
+    await room.others();
+    assert.equal(idOf(wall), id);
+    state().undo(MODEL);
+    const other = room.path(room.adapter.addWall(MODEL, UPPER, { ...line, Name: 'Other wall' }).expressId);
+    await room.others();
+    assert.throws(() => idOf(wall));
+    assert.notEqual(idOf(other), id);
   });
 
   it('a wall whose storey relation arrives later than the wall itself', async () => {

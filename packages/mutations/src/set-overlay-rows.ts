@@ -5,7 +5,8 @@
 /**
  * Reads the overlay state a whole-set record carries. It comes back from a
  * change file and goes into the model, so every row is rebuilt from checked
- * fields. A malformed row is left out with a warning (#13382, #14584).
+ * fields. One malformed row makes the whole state unusable: the rows only
+ * describe the edit together (#13382, #14584).
  */
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
@@ -15,52 +16,41 @@ import type { PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './t
 type Kind = SetOverlaySnapshot['kind'];
 type Fields = Record<string, unknown>;
 
-/** One side of a record's `setOverlay`, or null when its shape is unusable. Without
- * `checkRows` only the row keys are kept, which is all `before` is used for. */
-export function readSetOverlay(value: unknown, kind: Kind, setName: string | undefined, checkRows = false): SetOverlaySnapshot | null {
+/** One side of a record's `setOverlay`, or null when any part of it cannot be read. */
+export function readSetOverlay(value: unknown, kind: Kind, setName: string | undefined): SetOverlaySnapshot | null {
   if (!isRecord(value) || setName === undefined || value.kind !== kind || value.setName !== setName) return null;
   const { entityId, masked, entries, created } = value;
   if (typeof entityId !== 'number' || !Number.isSafeInteger(entityId) || typeof masked !== 'boolean' || !Array.isArray(entries)) return null;
-  const members = isRecord(created) ? created[kind === 'property' ? 'properties' : 'quantities'] : undefined;
-  if (created !== null && !Array.isArray(members)) return null;
+  const members: unknown = created === null ? [] : isRecord(created) ? created[kind === 'property' ? 'properties' : 'quantities'] : undefined;
+  if (!Array.isArray(members)) return null;
   const prefix = `${entityId}:${setName}:`;
-  const rows = <M>(read: (row: Fields, name: string) => M | undefined): Array<[string, M]> => {
-    const result: Array<[string, M]> = [];
-    let skipped = 0;
-    for (const entry of entries as unknown[]) {
-      const [name, row] = namedRow(entry, prefix) ?? [];
-      const parsed = name !== undefined && row ? read(row, name) : undefined;
-      if (parsed === undefined) skipped++;
-      else result.push([prefix + name, parsed]);
-    }
-    if (skipped && checkRows) console.warn(`[applyMutations] Skipped ${skipped} malformed edit(s) of set "${setName}"`);
-    return result;
-  };
-  const keyOnly = () => ({ operation: 'DELETE' as const });
+  const rows = <M>(read: (row: Fields, name: string) => M | undefined): Array<[string, M]> => (entries as unknown[]).flatMap(entry => {
+    const [name, row] = namedRow(entry, prefix) ?? [];
+    const parsed = name !== undefined && row ? read(row, name) : undefined;
+    return parsed === undefined ? [] : [[prefix + name, parsed] as [string, M]];
+  });
   const base = { entityId, setName, masked };
   const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
-  const list = checkRows && Array.isArray(members) ? members as unknown[] : [];
-  if (kind === 'property') return {
-    ...base, kind,
-    entries: rows<PropertyMutation>(checkRows ? (row, name) => propertyEdit(row, name, setName) : keyOnly),
-    created: created === null ? null : {
-      name: setName, globalId: id ?? '',
-      properties: propertyRows(list, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String })),
-    },
-  };
-  return {
-    ...base, kind,
-    entries: rows<QuantityMutation>(checkRows ? (row, name) => quantityEdit(row, name, setName) : keyOnly),
-    created: created === null ? null : {
-      name: setName, ...(id !== undefined && { globalId: id }),
-      quantities: quantityRows(list.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
-        .map(({ quantityType, ...row }) => ({ ...row, type: quantityType })),
-    },
-  };
+  let side: SetOverlaySnapshot, read: number;
+  if (kind === 'property') {
+    const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
+    read = properties.length;
+    side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
+      created: created === null ? null : { name: setName, globalId: id ?? '', properties } };
+  } else {
+    const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
+      .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));
+    read = quantities.length;
+    side = { ...base, kind, entries: rows((row, name) => quantityEdit(row, name, setName)),
+      created: created === null ? null : { name: setName, ...(id !== undefined && { globalId: id }), quantities } };
+  }
+  if (side.entries.length === entries.length && read === members.length) return side;
+  console.warn(`[applyMutations] Ignored the recorded state of set "${setName}": a row or member is malformed`);
+  return null;
 }
 
 /** The member name and the fields of an entry whose key starts with `prefix`, or null for any other. */
-export function namedRow(entry: unknown, prefix: string): [name: string, row: Fields] | null {
+function namedRow(entry: unknown, prefix: string): [name: string, row: Fields] | null {
   const [key, row]: unknown[] = Array.isArray(entry) ? entry : [];
   return typeof key === 'string' && key.startsWith(prefix) && isRecord(row) ? [key.slice(prefix.length), row] : null;
 }

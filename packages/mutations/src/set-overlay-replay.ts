@@ -8,9 +8,11 @@
  * alone gives other values than the session had (#14584).
  */
 
+import { QuantityType } from '@ifc-lite/data';
 import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { namedRow, readSetOverlay } from './set-overlay-rows.js';
+import { overlayProperty } from './property-overlay-ops.js';
+import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 type Rows = Map<string, PropertyMutation | QuantityMutation>;
@@ -24,28 +26,30 @@ const plain = (row: unknown): unknown => JSON.parse(JSON.stringify(row ?? null, 
 
 /** The recorded sides of a whole-set edit, or null for a record without usable
  * ones (hand-built, or older than #5965), which replays from its own fields.
- * Only `after` reaches the model, so only its rows are checked one by one. */
+ * Both sides count in full or not at all: a row that `before` names and `after`
+ * lost to a malformed value would otherwise delete the target's own edit. */
 export function recordedSetOverlay(mutation: Mutation, kind: SetOverlaySnapshot['kind']): RecordedSetOverlay | null {
-  const { setOverlay, psetName } = mutation;
+  const { setOverlay, psetName, type } = mutation;
+  const read = (sides: Sides | undefined) => readSides(sides, kind, psetName, type.startsWith('CREATE'));
   // A record that was replayed before still says what the first session did.
-  return readSides(setOverlay?.recorded, kind, psetName) ?? readSides(setOverlay, kind, psetName);
+  return read(setOverlay?.recorded) ?? read(setOverlay);
 }
 
-function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind'], psetName: string | undefined): RecordedSetOverlay | null {
+function readSides(recorded: Sides | undefined, kind: SetOverlaySnapshot['kind'], psetName: string | undefined, creation: boolean): RecordedSetOverlay | null {
   const before = readSetOverlay(recorded?.before, kind, psetName);
-  const after = readSetOverlay(recorded?.after, kind, psetName, true);
+  const after = before && readSetOverlay(recorded?.after, kind, psetName);
   if (!recorded || !before || !after) return null;
-  // `before` keeps no checked rows, so compare what was recorded. A malformed entry may be there.
-  const [earlier, later] = [recorded.before, recorded.after]
-    .map(side => new Map<unknown, unknown>((side.entries as unknown[]).filter((entry): entry is [unknown, unknown] => Array.isArray(entry))));
-  const unchanged = new Set(after.entries.map(([key]) => key)
-    .filter(key => earlier.has(key) && sameOverlayValue(plain(earlier.get(key)), plain(later.get(key)))));
+  // No creation leaves nothing but a mask, which would hide a predefined set as well.
+  if (creation && !after.created && after.masked && !before.masked) return null;
+  const earlier = new Map<string, unknown>(before.entries);
+  const unchanged = new Set(after.entries.filter(([key, row]) => earlier.has(key) && sameOverlayValue(plain(earlier.get(key)), plain(row)))
+    .map(([key]) => key));
   return { before, after, unchanged, recorded };
 }
 
 /** What a replay reads of a side, whatever number its element has. */
 const content = ({ entityId, setName, masked, created, entries }: SetOverlaySnapshot): unknown => plain([masked, created,
-  entries.map(entry => namedRow(entry, `${entityId}:${setName}:`)).filter(row => row !== null)]);
+  entries.map(([key, row]) => [key.slice(`${entityId}:${setName}:`.length), row])]);
 
 /** A row that names a record of the file the journal was written for. */
 function namesRecord(row: PropertyMutation | QuantityMutation): boolean {
@@ -53,13 +57,30 @@ function namesRecord(row: PropertyMutation | QuantityMutation): boolean {
     || ('renamedFrom' in row && row.renamedFrom !== undefined);
 }
 
+/** A set the target added itself, with the rows a recorded edit writes: the same as if they
+ * were edited one by one. `fresh` is the set to start from where the target shows none. */
+function editedSet(own: SetOverlaySnapshot['created'], fresh: SetOverlaySnapshot['created'], written: Rows): SetOverlaySnapshot['created'] {
+  const set = own ?? fresh;
+  if (!set || !written.size) return own;
+  const members = new Map<string, unknown>((!own ? [] : 'properties' in own ? own.properties : own.quantities).map(member => [member.name, member]));
+  for (const [name, row] of written) {
+    if (row.operation === 'DELETE') members.delete(name);
+    else members.set(name, 'properties' in set ? overlayProperty(name, row as PropertyMutation) : quantityOf(name, row as QuantityMutation));
+  }
+  if (!members.size) return null;
+  return { ...set, ['properties' in set ? 'properties' : 'quantities']: [...members.values()] } as SetOverlaySnapshot['created'];
+}
+
+const quantityOf = (name: string, { quantityType, value, unit }: QuantityMutation) => ({ name, type: quantityType ?? QuantityType.Count, value: value ?? 0, unit });
+
 /**
  * Bring the set that `written` just wrote to the recorded state. Only what the
  * recorded edit changed is applied: rows the target already had stay, and so do
  * its detached sets, because undoing a detach leaves it in recorded snapshots.
+ * `listed` says whether the target showed a set of this name before the write.
  */
 export function replaySetOverlay(
-  restore: ((snapshot: SetOverlaySnapshot) => void) | undefined, recorded: RecordedSetOverlay | null, written: unknown,
+  restore: ((snapshot: SetOverlaySnapshot) => void) | undefined, recorded: RecordedSetOverlay | null, written: unknown, listed = true,
 ): void {
   const live = (written as Mutation | null | undefined)?.setOverlay;
   if (!restore || !recorded || !live) return;
@@ -71,7 +92,7 @@ export function replaySetOverlay(
   const deletion = (written as Mutation).type.startsWith('DELETE');
   const start = deletion ? live.after : live.before;
   const own: Rows = new Map(live.after.entries);
-  const had: Rows = new Map(start.entries), rows: Rows = new Map(had);
+  const had: Rows = new Map(start.entries), rows: Rows = new Map(had), edits: Rows = new Map();
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
   // The target's own rows first, then the recorded ones in their order.
@@ -85,11 +106,12 @@ export function replaySetOverlay(
     const leftAlone = unchanged.has(key) && !(deletion ? row.operation === 'DELETE' : members.has(key));
     const kept = leftAlone ? had.get(target) : after.entityId !== entityId && namesRecord(row) ? own.get(target) : row;
     if (kept) rows.set(target, kept);
+    if (kept && !leftAlone) edits.set(key.slice(from.length), kept);
   }
   const next = structuredClone({
     ...live.after,
     masked: after.masked === before.masked ? live.after.masked : after.masked,
-    created: after.created ?? (before.created ? null : start.created),
+    created: after.created ?? (before.created ? null : editedSet(start.created, listed || deletion ? null : live.after.created, edits)),
     entries: [...rows],
   }) as SetOverlaySnapshot;
   live.after = next; // Undo, redo and a further export read the same state.

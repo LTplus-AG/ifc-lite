@@ -46,6 +46,7 @@ export interface MutationApplyTarget {
     skipHistory?: boolean,
   ): unknown;
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
+  getForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
   createQuantitySet(
     entityId: number,
     qsetName: string,
@@ -326,12 +327,15 @@ export function applyMutationsBatch(
           // A record that left no created set only edited the ordinary set of
           // this name, which may stand beside a predefined one (#14584).
           const recorded = restore ? recordedSetOverlay(mutation, 'property') : null;
+          const editsOnly = recorded !== null && recorded.after.created === null;
+          const listed = !editsOnly || !target.getForEntity
+            || target.getForEntity(mutation.entityId).some(set => set.name === mutation.psetName);
           replaySetOverlay(restore, recorded, target.createPropertySet(
             mutation.entityId,
             mutation.psetName,
             propertyRows(mutation.newValue, mutation.psetName),
-            recorded !== null && recorded.after.created === null,
-          ));
+            editsOnly,
+          ), listed);
         }
         break;
 

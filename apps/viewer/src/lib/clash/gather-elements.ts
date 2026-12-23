@@ -32,7 +32,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       const flat = await readStoredFlatMeshes(model);
       const current = useViewerStore.getState();
       const live = current.models.get(modelId);
-      if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store
+      if (live?.geometryResult !== geometryResult || live.ifcDataStore !== store || live.maxExpressId !== model.maxExpressId
         || current.modelPlacement.revision !== state.modelPlacement.revision || current.mutationVersion !== state.mutationVersion) {
         throw new ClashRunInterruptedError('modelsChanged');
       }

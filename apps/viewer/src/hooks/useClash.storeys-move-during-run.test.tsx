@@ -22,7 +22,6 @@ import { LocalBackend } from '@/sdk/local-backend';
 import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import type { ClashExclusionRule } from '@/lib/clash/exclusions';
-import { sameShapes } from '@/lib/clash/one-storey-height';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { LevelDisplayMode } from '@/store/slices/levelDisplaySlice';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
@@ -560,7 +559,7 @@ describe('storeys that move while a clash run is going (#14707)', () => {
 
   const moveModel = () => useViewerStore.setState((s) => ({ modelPlacement: { ...s.modelPlacement, revision: s.modelPlacement.revision + 1 } }));
   const addModel = () => useViewerStore.setState((s) => ({ models: new Map(s.models).set('C', { ...s.models.get('A')!, id: 'C', name: 'C.ifc', idOffset: 500 }) }));
-  for (const { what, worker, detect } of RUNS.filter((r) => r.worker)) {
+  for (const { what, detect } of RUNS.filter((r) => r.worker)) {
     for (const [change, apply] of [['a model is moved', moveModel], ['a model is added', addModel]] as const) {
       it(`#14803 ${what} says why it ended when ${change} while the elements are collected`, async (t) => {
         await mount(true, false);
@@ -583,7 +582,7 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     }
   }
 
-  for (const { what, worker, detect } of RUNS.filter((r) => r.worker)) {
+  for (const { what, detect } of RUNS.filter((r) => r.worker)) {
     it(`#14803 ${what} goes on when a model is hidden, collapsed or renamed while the elements are collected`, async (t) => {
       if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
       await mount(true, false);
@@ -609,12 +608,28 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     });
   }
 
-  it('#14803 a model without data that gives way to another one counts as changed', () => {
-    const empty = { ifcDataStore: null, geometryResult: null, idOffset: 0 } as FederatedModel;
-    assert.equal(sameShapes(new Map([['A', empty]]), new Map([['A', { ...empty, visible: false }]])), true);
-    assert.equal(sameShapes(new Map([['A', empty]]), new Map([['B', empty]])), false);
-    assert.equal(sameShapes(new Map([['A', { ...empty, ifcDataStore: undefined } as never]]), new Map([['B', empty]])), false);
-  });
+  for (const { what, worker, cachedModel, detect } of RUNS) {
+    it(`#14803 ${what} says why it ended when a model was taken away and put back`, async (t) => {
+      if (worker && !clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+      await mount(worker !== null, cachedModel);
+      restoreWorker = atMidRun(worker, cachedModel);
+      const { models, clashRunSeq: seq } = useViewerStore.getState();
+      let changes = 0;
+      midRun = () => {
+        if (changes++) return;
+        const without = new Map(models);
+        without.delete('A');
+        useViewerStore.setState({ models: without });
+        useViewerStore.setState({ models });
+      };
+      await act(async () => { await detect(); });
+      const state = useViewerStore.getState();
+      assert.equal(changes, 1, 'setup: the change came during the run, and the models were not read again');
+      assert.match(state.clashError ?? '', MODELS_CHANGED);
+      assert.equal(state.clashRunSeq, seq, 'nothing is published');
+      assert.equal(state.clashRunning, false);
+    });
+  }
 
   for (const { what, worker, detect } of RUNS) {
     // A main-thread run reads the models it started with, so one that is only added does not disturb it.

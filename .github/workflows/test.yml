@@ -975,13 +975,17 @@ jobs:
       # .github/actions/setup-wasm-build so the four wasm-building
       # workflows stay in lock-step. Skipped on the prebuilt fast path and on
       # a used cache hit, unless the imported-geometry freshness check below
-      # needs cargo.
+      # needs cargo (every queue batch: it declares all areas changed). On a
+      # used hit that setup leaves wasm-pack out, or `Build packages` would
+      # rebuild the restored WASM (14 min median). `build` is empty when Resolve
+      # was skipped or crashed, and that still installs wasm-pack.
       - name: Setup WASM build toolchain
         if: (needs.changes.outputs.wasm_prebuilt != 'true' && steps.wasm.outputs.build != 'false') || needs.changes.outputs.rust == 'true'
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: ci-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          wasm-pack: ${{ steps.wasm.outputs.build != 'false' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -1114,6 +1118,16 @@ jobs:
       - name: Verify imported geometry artifacts are current
         if: needs.changes.outputs.rust == 'true'
         run: node scripts/build-imported-geometry.mjs --check
+
+      # The two places scripts/build-wasm.sh looks for wasm-pack. Finding one
+      # makes the next step rebuild what the cache restored: correct, but slow
+      # and otherwise silent. A warning, not a failure, for that reason.
+      - name: Warn when a used WASM cache hit would be rebuilt
+        if: steps.wasm.outputs.build == 'false'
+        run: |
+          if command -v wasm-pack >/dev/null || [ -x "$HOME/.cargo/bin/wasm-pack" ]; then
+            echo "::warning title=WASM cache hit will be rebuilt::wasm-pack is on this runner, so Build packages recompiles the WASM this run restored from the cache"
+          fi
 
       # Build all workspace packages so their dist/ artifacts exist for
       # downstream consumers — turbo handles the dep graph.

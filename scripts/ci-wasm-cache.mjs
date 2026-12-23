@@ -100,8 +100,7 @@ export function normalizeMode(raw) {
  * input shows on main at the next push. `store`: only
  * main saves. Every PR reads main's entries; nothing reads merge_group or
  * batch-PR entries; and a PR's own entry would only serve a later push with
- * the same inputs, which for a PR that changed them also trips the `rust`
- * filter, whose toolchain setup makes turbo rebuild the WASM anyway.
+ * the same inputs.
  */
 /** The queue bot's batch refs (.github/queue-bot.yml queue_ref.prefix). */
 export const QUEUE_REF_PREFIX = 'refs/heads/queue/main/';

@@ -16,7 +16,8 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 /// surface-of-revolution profile and composite edges use.
 ///
 /// Refused: a degree or point count past its bound, too few points, knots
-/// that do not fit them, and data that does not resolve. `spend` charges the
+/// that do not fit them, data that does not resolve, and a curve with a point
+/// that is not finite. `spend` charges the
 /// profile's traversal budget with the sampling work before any control point
 /// is read; a refusal there is reported through `take_curve_capped`, like the
 /// other bounds.
@@ -33,8 +34,10 @@ pub(crate) fn sample_bspline_profile_curve(
         .ok()
         .flatten()
         .filter(|parsed| has_consistent_knots(parsed) && has_positive_multiplicities(curve))
-        .map(|parsed| sample_whole(&parsed, decoder, quality))
-        .filter(|points| points.len() >= 2)
+        .and_then(|parsed| {
+            let points = sample_whole(&parsed, decoder, quality);
+            (points.len() >= 2 && !parsed.overflowed()).then_some(points)
+        })
         .ok_or_else(|| Error::geometry(format!("B-spline curve #{} does not describe a profile segment", curve.id)))
 }
 

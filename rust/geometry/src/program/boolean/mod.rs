@@ -160,7 +160,7 @@ impl BooleanMachine {
                 self.visited.remove(id);
                 Ok(())
             }
-            Frame::AfterBase(walk) => {
+            Frame::AfterBase { walk, .. } => {
                 if self.retained.is_some() {
                     let value = self.take_retained_value()?;
                     self.frames.push(Frame::Steps(walk.retained_steps(value)?));
@@ -292,11 +292,12 @@ impl BooleanMachine {
         Ok(())
     }
 
-    /// An operand that does not mesh inside a SecondOperand drops the
-    /// SecondOperand of the pending solid step [`drop_level`] picks; its `Err`
-    /// used to drop the element, host included (#14115). What that subtree
-    /// recorded is retracted for ONE `UnsupportedOperand` record. The item's
-    /// own base, a resource stop and a retained replay still propagate. An
+    /// An operand that does not mesh inside a SecondOperand empties the
+    /// pending operand [`drop_level`] picks: a solid step's SecondOperand, or
+    /// the base of a spine inside one. Its `Err` used to drop the element,
+    /// host included (#14115). What that subtree recorded is retracted for
+    /// ONE `UnsupportedOperand` record. The item's own base (no solid step
+    /// around it), a resource stop and a retained replay still propagate. An
     /// operand TYPE with no meshing branch stays the local empty operand of
     /// `leaf_operand` (#3821).
     fn drop_cutter(&mut self, error: Error, operand: &DecodedEntity, recorder: &BooleanClippingProcessor)
@@ -307,8 +308,12 @@ impl BooleanMachine {
         let pending: Vec<(usize, BoolOp, usize)> = (self.frames.iter().enumerate())
             .filter_map(|(index, frame)| match frame {
                 Frame::AfterStep { operator, mark, .. } => Some((index, *operator, *mark)),
+                // A base is read before its spine's operators: `Unknown`, as
+                // `leaf_operand` attributes it.
+                Frame::AfterBase { mark, .. } | Frame::AfterBatch { mark, .. } => Some((index, BoolOp::Unknown, *mark)),
                 _ => None,
             })
+            .skip_while(|&(_, operator, _)| operator == BoolOp::Unknown)
             .collect();
         if pending.is_empty() {
             return Err(error);
@@ -351,16 +356,16 @@ impl BooleanMachine {
     }
 }
 
-/// Which pending solid step (`operators`, outermost first) takes a dropped
-/// operand: the innermost one whose emptied SecondOperand cannot over-cut.
-/// Emptying it makes a DIFFERENCE's result bigger and a UNION's or
-/// INTERSECTION's smaller, and every enclosing DIFFERENCE (the step sits in
-/// its SecondOperand) flips that. The item may come out bigger (a cut left
-/// out), or smaller with no DIFFERENCE around the step (a solid left out),
-/// but never smaller through a DIFFERENCE: `DIFFERENCE(host, DIFFERENCE(A,
-/// bad))` drops the whole cutter rather than cut all of A, while
-/// `DIFFERENCE(host, UNION(c, bad))` still cuts `c`. The outermost step
-/// always qualifies.
+/// Which pending operand (`operators`, outermost first) takes a dropped one:
+/// the innermost whose emptying cannot over-cut. Emptying a SecondOperand
+/// makes a DIFFERENCE's result bigger and a UNION's or INTERSECTION's
+/// smaller; emptying a base (`Unknown`) makes any spine's smaller. Every
+/// enclosing DIFFERENCE (the operand sits in its SecondOperand) flips that.
+/// The item may come out bigger (a cut left out), or smaller with no
+/// DIFFERENCE around the operand (a solid left out), but never smaller through
+/// a DIFFERENCE: `DIFFERENCE(host, DIFFERENCE(A, bad))` drops the whole cutter
+/// rather than cut all of A, while `DIFFERENCE(host, UNION(c, bad))` still
+/// cuts `c`, in either order. The outermost, a solid step, always qualifies.
 fn drop_level(operators: &[BoolOp]) -> usize {
     (0..operators.len())
         .rev()

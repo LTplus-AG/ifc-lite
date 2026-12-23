@@ -43,6 +43,16 @@ function movesPending(state: ViewerState, only?: string): boolean {
   return false;
 }
 
+/** Whether a run can go on with `now`: hiding, collapsing or renaming a model writes a new map, but moves no shape. */
+export function sameShapes(start: ViewerState['models'], now: ViewerState['models']): boolean {
+  if (start === now) return true;
+  return start.size === now.size && [...start].every(([id, model]) => {
+    const current = now.get(id);
+    return current !== undefined && current.ifcDataStore === model.ifcDataStore && current.geometryResult === model.geometryResult
+      && current.idOffset === model.idOffset;
+  });
+}
+
 /** The models a run can take elements from, by what tells a replaced one apart. */
 const readableModels = (models: ViewerState['models'], only?: string) =>
   captureFederationIdentity(new Map([...models].filter(([id, model]) => model.geometryResult && (only === undefined || id === only))));

@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import { getToasts, dismiss } from '@/components/ui/toast-store';
-import { resolve } from '@/i18n';
+import { resolve } from '@/i18n/registry';
 import { slowSample } from '@/test/slow-sample.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { useFileCommands } from './useFileCommands.js';

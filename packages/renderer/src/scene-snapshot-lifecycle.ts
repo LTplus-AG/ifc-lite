@@ -46,6 +46,7 @@ export interface SceneSnapshotHost extends LaneDrawScene {
   nextBatchId: number;
   /** Batch buffers need COPY_SRC for draw-stream arenas (`Scene.setDrawStreamArena`). */
   arenaCopySource: boolean;
+  instancedVisibilityDirty: boolean;
   cachedMaxBufferSize: number;
   sharedFrameOrigins: Map<number, [number, number, number]>;
   activeBucketKey: Map<string, string>;
@@ -303,9 +304,9 @@ export class SceneSnapshotLifecycle {
     this.hydration = null;
     this.clearAdoptedCompactBatches(true);
     const direct = this.directSnapshot;
-    if (direct) {
+    if (direct && !direct.retired) { // a retired one goes last: `clearRetired`
       const drop = preserveDirectForModels ? [...direct.modelIndices].filter((idx) => !preserveDirectForModels.has(idx)) : [...direct.modelIndices];
-      if (direct.retired || drop.length === direct.modelIndices.size) this.clearDirect(true, preserveDirectForModels);
+      if (drop.length === direct.modelIndices.size) this.clearDirect(true);
       else if (drop.length > 0) {
         const dropSet = new Set(drop), keep = (b: BatchedMesh) => { const dead = dropSet.has(direct.batchModels.get(b) ?? 0); if (dead) { destroyGpuResources(b); direct.batchModels.delete(b); } return !dead; };
         direct.batches = direct.batches.filter(keep);
@@ -316,6 +317,9 @@ export class SceneSnapshotLifecycle {
     }
     if (this.capture?.hasPieces) this.drop('cleared');
   }
+
+  /** A flat clear's step for a retired snapshot, after every step that can fail: a clear that throws keeps the picture for the next one. */
+  clearRetired(keep?: ReadonlySet<number>): void { if (this.directSnapshot?.retired && this.clearDirect(true, keep)) this.scene.instancedVisibilityDirty = true; }
 
   /** Recovery rebuilds batches from pieces; pieceless ones cannot follow, so hydration reports failure. */
   onDeviceLost(): void { this.hydration = null; this.clearAdoptedCompactBatches(false); this.clearDirect(false); }

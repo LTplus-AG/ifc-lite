@@ -630,6 +630,69 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
     }
   });
 
+  it('#14787 a model hidden when its direct snapshot is retired follows the caller\'s hidden ids after the rebuild, drawn and queried alike', async () => {
+    const gpu = fakeGpu(), snapshot = await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot);
+    for (const pooled of [true, false]) {
+      const target = await newScene(); if (pooled) assert.equal(target.setGpuInstancing(true, 0), true);
+      const adoption = target.adoptSceneSnapshot(snapshot, gpu.device, gpu.pipeline);
+      assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+      target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+      const pool = target.getGpuInstancePool(), drawn = new Map<number, boolean>();
+      assert.equal(pool !== null, pooled);
+      if (pool) {
+        const setBit = pool.setVisibilityBit.bind(pool);
+        pool.setVisibilityBit = (index, bit, on) => { if (bit === POOL_STATE_USER_HIDDEN) drawn.set(index, !on); setBit(index, bit, on); };
+      }
+      assert.ok(target.setDirectSnapshotHidden(true));
+      target.setInstancedVisibility(null, null);
+      if (pooled) assert.deepEqual([...drawn], [[0, false]], 'hidden with its snapshot');
+      assert.equal(target.retireDirectSnapshot(), true);
+      target.clearFlatGeometryForRebuild(pair(), new Set([0]));
+      const hidden = new Set([500]); // what the caller passes for a hidden model that is not drawn from a snapshot
+      target.setInstancedVisibility(hidden, null);
+      assert.deepEqual([target.instancedMayDiscard(), pooled ? drawn.get(0) : false], [true, false], 'still hidden');
+      assert.equal(target.raycast({ x: 10.2, y: 5, z: -0.2 }, { x: 0, y: -1, z: 0 }, hidden), null);
+      target.setInstancedVisibility(null, null);
+      assert.deepEqual([target.instancedMayDiscard(), pooled ? drawn.get(0) : true], [false, true], 'shown again');
+      assert.equal(target.getInstancedTemplatesOf(500).length, 1);
+    }
+  });
+
+  it('#14787 a retired snapshot of a model shown meanwhile is not left hidden on the GPU', async () => {
+    const gpu = fakeGpu(), target = await newScene(); assert.equal(target.setGpuInstancing(true, 0), true);
+    const adoption = target.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline);
+    assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+    target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+    const pool = target.getGpuInstancePool()!, bits: Array<[number, boolean]> = [], setBit = pool.setVisibilityBit.bind(pool);
+    pool.setVisibilityBit = (index, bit, on) => { if (bit === POOL_STATE_USER_HIDDEN) bits.push([index, on]); setBit(index, bit, on); };
+    target.setDirectSnapshotHidden(true); target.setInstancedVisibility(null, null);
+    target.retireDirectSnapshot(); target.clearFlatGeometryForRebuild(pair(), new Set([0]));
+    target.setInstancedVisibility(null, null);
+    assert.deepEqual(bits, [[0, true], [0, false]], 'the unchanged id sets are applied again');
+  });
+
+  it('#14787 a rebuild that fails keeps the retired picture, and the next one replaces it', async () => {
+    const gpu = fakeGpu(), target = await newScene();
+    const adoption = target.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline);
+    assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+    target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+    target.retainInstancedOccurrence(500, 0).setSuppressed(true);
+    const drawn = target.getBatchedMeshes().slice(), buffers = drawn.map((batch) => batch.vertexBuffer as unknown as FakeBuffer);
+    assert.equal(target.retireDirectSnapshot(), true);
+    const queue = gpu.device.queue, write = queue.writeBuffer;
+    let failures = 1;
+    queue.writeBuffer = ((...args: Parameters<typeof write>) => { if (failures-- > 0) throw new Error('buffer upload failure'); return write.apply(queue, args); }) as typeof write;
+    for (const clear of [() => target.clearFlatGeometryForRebuild(pair(), new Set([0])), () => target.clearFlatGeometry()]) {
+      failures = 1;
+      assert.throws(clear, /buffer upload failure/);
+      assert.deepEqual([target.hasDirectSnapshot(), buffers.some((b) => b.destroyed)], [true, false]);
+      assert.ok(target.getBatchedMeshes().length === drawn.length && target.getBatchedMeshes().every((batch, i) => batch === drawn[i]));
+    }
+    target.clearFlatGeometryForRebuild(pair(), new Set([0]));
+    assert.deepEqual([target.hasDirectSnapshot(), target.getBatchedMeshes().length, buffers.every((b) => b.destroyed)], [false, 0, true]);
+    assert.equal(target.getInstancedTemplatesOf(500).length, 1);
+  });
+
   it('applies model translation once across adoption, commitDirect, reassignment, and lodParts, and reports recovery failure', async () => {
     const gpu = fakeGpu(), withPage: SceneSnapshot = { ...(await coldLoad(pair(), gpu)).captured!.snapshot, compactPages: [samplePage(0, 77)] };
     const same = await newScene(), ad0 = same.adoptSceneSnapshot(await roundTrip(withPage), gpu.device, gpu.pipeline)!;

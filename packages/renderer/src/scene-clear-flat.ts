@@ -31,6 +31,7 @@ export function clearFlatGeometryIn(scene: Scene, bridge: SceneClearFlatBridge):
   scene.authoredPreparations.invalidate();
   scene.instanceSuppression.restore();
   scene.appearanceController?.forget();
+  scene.snapshots.clearRetired();
   clearFlatBuffersIn(scene, bridge);
 }
 
@@ -56,6 +57,7 @@ export function clearFlatGeometryForRebuildIn(
   scene.instanceSuppression.restore(new Set([...retained, ...discarded]));
   for (const id of discarded) bridge.removeInstancedEntity(scene, id);
   scene.appearanceController?.finishRebuild(retained);
+  scene.snapshots.clearRetired(models);
   clearFlatBuffersIn(scene, bridge);
 }
 

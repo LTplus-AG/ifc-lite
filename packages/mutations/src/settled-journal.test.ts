@@ -79,9 +79,7 @@ class Host {
       case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY':
         return replayPropertyMutation(view, row, direction, true);
       case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY':
-        if (undo && row.type === 'CREATE_QUANTITY') view.removeQuantityMutation(id, psetName, propName);
-        else replayQuantityMutation(view, row, direction, true);
-        return;
+        return replayQuantityMutation(view, row, direction, true);
       case 'UPDATE_ATTRIBUTE':
         if (value === null || value === undefined) view.removeAttributeMutation(id, attributeName);
         else view.setAttribute(id, attributeName, String(value), undefined, true);
@@ -158,6 +156,7 @@ const KINDS: Record<string, [Edit, Edit]> = {
   'quantity value': [v => v.setQuantity(WALL, QSET, 'Long', 2, Length), v => v.setQuantity(WALL, QSET, 'Long', 2, Area)],
   'added quantity': [v => v.setQuantity(WALL, QSET, 'More', 5, Length), v => v.setQuantity(WALL, 'Qto_New', 'A', 6, Area)],
   'deleted quantity': [v => v.deleteQuantity(WALL, QSET, 'Long'), v => v.deleteQuantity(WALL, QSET, 'Wide')],
+  'deleted quantity written again': [v => v.deleteQuantity(WALL, QSET, 'Long'), v => v.setQuantity(WALL, QSET, 'Long', 5, Length)],
   'quantity set': [v => v.createQuantitySet(WALL, 'Qto_New', [{ name: 'A', value: 3, quantityType: Length }]), v => v.deleteQuantitySet(WALL, 'Qto_New')],
   'quantity set beside one with a longer name': [
     v => { v.setQuantity(WALL, 'Qto_New:X', 'A', 3, Length); },

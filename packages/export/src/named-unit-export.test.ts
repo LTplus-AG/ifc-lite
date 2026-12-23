@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #14672: a value written again on export keeps the unit it is stated in. Every
- * case reads the SAVED file back and compares the value and its SI scale, not
- * the text of the record.
+ * #14672: a value written again on export keeps the unit it is stated in. The
+ * cases read the saved file back, or its records where the unit reference
+ * itself is the point.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -506,17 +506,21 @@ describe('a unit named by an edit', () => {
     ];
     // `unit,value` of every member of the saved sets named Qto_Twice.
     const written = (text: string) => [...text.matchAll(/=IFCELEMENTQUANTITY\([^;]*'Qto_Twice',\$,\$,\(([^)]*)\)\);/g)].flatMap(set => set[1].split(','))
-      .map(member => text.split('\n').find(line => line.startsWith(`${member}=`))!.split(',').slice(2, 4).join());
+      .map(member => record(text, member).split(',').slice(2, 4).join());
+    const record = (text: string, id: string) => text.split('\n').find(line => line.startsWith(`${id}=`))!;
     for (const [name, unit, expected] of [
       ['Courses', null, ['#37,5.', '$,4.', '#30,6.', '#30,7.']],
-      ['Courses', 'cm', [expect.stringMatching(/^#\d+,4\.$/), '#37,5.', '#30,6.', '#30,7.']],
+      ['Courses', 'cm', ['cm,4.', '#37,5.', '#30,6.', '#30,7.']],
       ['Length', undefined, ['#37,4.', '#37,5.', '#30,6.', '#30,7.']],
     ] as const) {
       const model = await open(file(sets));
       if (!element) model.view.setQuantityExtractor(() => extractTypeEntityOwnQuantities(model.store, id));
       model.view.setQuantity(id, 'Qto_Twice', name, name === 'Length' ? 6 : 4, QuantityType.Length, unit);
       const saved = await save(model);
-      expect(written(saved.text).sort()).toEqual([...expected].sort());
+      // The centimetre is no unit of the file, so its record is found by what it states.
+      const centimetre = /(#\d+)=IFCSIUNIT\(\*,\.LENGTHUNIT\.,\.CENTI\.,\.METRE\.\);/.exec(saved.text)?.[1];
+      expect(centimetre !== undefined).toBe(unit === 'cm');
+      expect(written(saved.text).map(text => text.replace(`${centimetre},`, 'cm,')).sort()).toEqual([...expected].sort());
       expect(saved.warnings).toEqual([]);
     }
   });

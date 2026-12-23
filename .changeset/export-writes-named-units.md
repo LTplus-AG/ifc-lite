@@ -11,7 +11,7 @@
 STEP export keeps the unit of a value it writes again (#14672). In a metre project, 30 mm could be saved as `30.` without a unit and read as 30 m.
 
 - Editing one quantity no longer drops the units of the other quantities in its set.
-- A copy of an element with an edited set, or a piece split from it, keeps the units of its properties and quantities.
+- A copy of an element with an edited set, or a piece split from it, keeps the units of its properties and quantities. If the element has several sets of one name, a copy is made by set name: a quantity that more than one of them states takes the unit from the first.
 - A unit named in `setProperty`, `setQuantity` or a new set is written, by symbol (`mm`, `ft²`, `°`, `kg`) or by name (`MILLIMETRE`). A unit of the file with that kind and size is reused, otherwise one is added. `ft` always means 0.3048 m, also when the file's own `FOOT` has another factor.
 - Repeating the symbol shown for the file's own unit keeps that unit, whatever its size. Copies and split pieces get the same one.
 - Quantities of a type object follow the same rules. Before, the export stopped with an error when it could not resolve a unit in such a set, or when such a quantity changed its kind and kept its unit. Now a unit of the file stays as it is while the quantity keeps its kind. A unit that an edit names and the export cannot write, or that belonged to the kind the quantity had before, is left out with a warning, so check `stats.warnings` if you relied on the error.

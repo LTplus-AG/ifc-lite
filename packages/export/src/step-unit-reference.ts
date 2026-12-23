@@ -251,16 +251,22 @@ export function quantityMeasure(ifcType: string, schema: string): string | undef
   return undefined;
 }
 
+/** The session's edit of a member, if it is one of that set. */
+export type EditInSet = (qset: QuantitySet, name: string) => ReturnType<MutablePropertyView['getQuantityMutation']>;
+
 /**
- * The session's edit of member `name`, if it is one of `qset`. The view keeps
- * edits by set and member name, and applies one to the first of several sets of
- * that name that has the member; `qsets` are the entity's sets in that order.
+ * Reads the edits of one entity set by set. The view keeps an edit by set and
+ * member name, and applies it to the first of several sets of that name that
+ * has the member; `qsets` are the entity's sets in that order.
  */
-export function editInSet(
-  view: MutablePropertyView | null, entityId: number, qsets: readonly QuantitySet[], qset: QuantitySet, name: string,
-): ReturnType<MutablePropertyView['getQuantityMutation']> {
-  const owner = qsets.find(set => set.name === qset.name && set.quantities.some(quantity => quantity.name === name));
-  return owner && owner !== qset ? undefined : view?.getQuantityMutation?.(entityId, qset.name, name);
+export function editsInSets(view: MutablePropertyView | null, entityId: number, qsets: readonly QuantitySet[]): EditInSet {
+  const owners = new Map<string, Map<string, QuantitySet>>();
+  for (const qset of qsets) {
+    let members = owners.get(qset.name);
+    if (!members) owners.set(qset.name, members = new Map());
+    for (const { name } of qset.quantities) if (!members.has(name)) members.set(name, qset);
+  }
+  return (qset, name) => (owners.get(qset.name)?.get(name) ?? qset) === qset ? view?.getQuantityMutation?.(entityId, qset.name, name) : undefined;
 }
 
 /**
@@ -292,32 +298,45 @@ function sourceQuantityUnits(ctx: PropertySetContext, setId: number): ReadonlyMa
  * the session did not give another unit or another kind. An edit that repeats
  * the symbol shown for the file's own unit means that unit, whatever its size. A quantity that
  * changed its kind loses the unit, and that is reported. The counterpart of `editedSourceMemberUnits` for properties (#12545).
+ * Call it once per entity: what all of its sets share is read only once.
  */
 export function keptQuantityUnits(
-  ctx: PropertySetContext, pass: ExportPass, { entityId, qsets, replaces, definitions }: Omit<ExportPass['newQuantitySets'][number], 'sourceSets'>, qset: QuantitySet,
-): (quantity: Quantity, ifcType: string) => number | undefined {
-  const setName = qset.name;
-  const replaced = replaces.get(setName);
-  // Of several source sets of one name, the one that was read into `qset` has its GlobalId.
-  const named = replaced === null && qset.globalId
-    ? [...new Set(definitions?.map(({ psetId }) => psetId))].filter(id => readRecord(ctx, id)?.attributes[0] === qset.globalId) : [];
-  const setId = replaced?.setId ?? (named.length === 1 ? named[0] : undefined);
-  if (setId === undefined || typeof ctx.mutationView?.getQuantityMutation !== 'function') return () => undefined;
+  ctx: PropertySetContext, pass: ExportPass, { entityId, qsets, replaces, definitions }: ExportPass['newQuantitySets'][number],
+): (qset: QuantitySet) => (quantity: Quantity, ifcType: string) => number | undefined {
   const view = ctx.mutationView;
-  // A set created anew under the name of a deleted one owes the old one nothing.
-  if (view.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
-  let units: ReturnType<typeof sourceQuantityUnits> | undefined;
-  return (quantity, ifcType) => {
-    const edit = editInSet(view, entityId, qsets, qset, quantity.name);
-    if (edit?.unitRemoved || (edit?.unit !== undefined && edit.unit !== quantity.explicitUnit)) return undefined;
-    units ??= sourceQuantityUnits(ctx, setId);
-    const source = units.get(quantity.name);
-    if (!source || source.unit === undefined) return undefined;
-    if (source.types.has(ifcType)) {
-      return source.unit !== null && pass.willBeEmitted(source.unit) && !pass.withheldRefIds.has(source.unit) ? source.unit : undefined;
+  if (typeof view?.getQuantityMutation !== 'function') return () => () => undefined;
+  const editOf = editsInSets(view, entityId, qsets);
+  // Of several source sets of one name, the one that was read into a `qset` has its GlobalId; null is one that two sets have.
+  let byGlobalId: Map<unknown, number | null> | undefined;
+  const sameNamedSource = (globalId: string) => {
+    if (!byGlobalId) {
+      byGlobalId = new Map();
+      for (const id of new Set(definitions?.map(({ psetId }) => psetId))) {
+        if (pass.effective.typeOf(id) !== 'IFCELEMENTQUANTITY') continue;
+        const stated = readRecord(ctx, id)?.attributes[0];
+        byGlobalId.set(stated, byGlobalId.has(stated) ? null : id);
+      }
     }
-    if (!edit) return undefined;
-    ctx.units?.reportDropped(source.unit, { subject: `${setName}.${quantity.name}`, entityId });
-    return undefined;
+    return byGlobalId.get(globalId) ?? undefined;
+  };
+  return qset => {
+    const setName = qset.name, replaced = replaces.get(setName);
+    const setId = replaced === null && qset.globalId ? sameNamedSource(qset.globalId) : replaced?.setId;
+    // A set created anew under the name of a deleted one owes the old one nothing.
+    if (setId === undefined || view.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
+    let units: ReturnType<typeof sourceQuantityUnits> | undefined;
+    return (quantity, ifcType) => {
+      const edit = editOf(qset, quantity.name);
+      if (edit?.unitRemoved || (edit?.unit !== undefined && edit.unit !== quantity.explicitUnit)) return undefined;
+      units ??= sourceQuantityUnits(ctx, setId);
+      const source = units.get(quantity.name);
+      if (!source || source.unit === undefined) return undefined;
+      if (source.types.has(ifcType)) {
+        return source.unit !== null && pass.willBeEmitted(source.unit) && !pass.withheldRefIds.has(source.unit) ? source.unit : undefined;
+      }
+      if (!edit) return undefined;
+      ctx.units?.reportDropped(source.unit, { subject: `${setName}.${quantity.name}`, entityId });
+      return undefined;
+    };
   };
 }

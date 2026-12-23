@@ -266,14 +266,12 @@ export class MutableOverlayState {
 
   /** Deep-copy only the rows owned by this set on this entity (#5965). */
   protected captureSetOverlay(kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): SetOverlaySnapshot {
-    const prefix = `${entityId}:${setName}:`;
     const maskKey = `${entityId}:${setName}`;
-    const owns = kind === 'property'
-      ? (key: string) => targetsSet(this.propertyTargets, key, setName)
-      : (key: string) => key.startsWith(prefix);
+    // By target, not key prefix: `Q` would take in the rows of `Q:Extra` (#14584).
+    const targets = kind === 'property' ? this.propertyTargets : this.quantityTargets;
     const rowsUnder = <M>(keys: Set<string> | undefined, rows: Map<string, M>) =>
       [...(keys ?? [])]
-        .filter(owns)
+        .filter(key => targetsSet(targets, key, setName))
         .map((key): [string, M] => [key, rows.get(key)!]);
     const detached = detachedIds(this.detachedSets, entityId, kind, setName);
     return structuredClone(kind === 'property'
@@ -314,7 +312,7 @@ export class MutableOverlayState {
       for (const [key, row] of copy.entries) this.setPropertyMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     } else {
       for (const key of this.quantityKeysByEntity.get(entityId) ?? []) {
-        if (key.startsWith(prefix)) this.deleteQuantityMutation(entityId, key);
+        if (targetsSet(this.quantityTargets, key, setName)) this.deleteQuantityMutation(entityId, key);
       }
       for (const [key, row] of copy.entries) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     }

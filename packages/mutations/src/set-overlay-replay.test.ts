@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import { snapshotOverlay } from './overlay-snapshot.js';
 import { propertyKey, quantityKey, type Mutation } from './types.js';
 
 const SET = 'Door Lining';
@@ -133,6 +134,60 @@ describe('replaying a whole-set record (#14584)', () => {
   });
 });
 
+describe('a set whose name starts another set name (#14584)', () => {
+  const options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) };
+  const saved = (view: MutablePropertyView) => {
+    const { properties, quantities } = JSON.parse(snapshotOverlay(view, options)).state;
+    return [...properties, ...quantities].map(([, set, member, row]) => [set, member, row.value]);
+  };
+  type Kind = 'property' | 'quantity';
+  const edit = (view: MutablePropertyView, kind: Kind, set: string, name: string, value: number) => kind === 'property'
+    ? view.setProperty(1, set, name, value, PropertyValueType.Real) : view.setQuantity(1, set, name, value, QuantityType.Count);
+  const create = (view: MutablePropertyView, kind: Kind) => kind === 'property'
+    ? view.createPropertySet(1, 'Q', [{ name: 'Length', value: 5, type: PropertyValueType.Real }])
+    : view.createQuantitySet(1, 'Q', [{ name: 'Length', value: 5, quantityType: QuantityType.Length }]);
+  const BOTH = [['Q:Extra', 'Count', 3], ['Q', 'Length', 5]];
+
+  it.each(['property', 'quantity'] as const)('keeps the owner of a %s edit through replay and a saved snapshot', kind => {
+    const session = new MutablePropertyView(null, 'm');
+    edit(session, kind, 'Q:Extra', 'Count', 3);
+    create(session, kind);
+    expect(saved(session)).toEqual(BOTH);
+    const fresh = new MutablePropertyView(null, 'm');
+    fresh.importMutations(session.exportMutations());
+    expect(saved(fresh)).toEqual(BOTH);
+  });
+
+  it.each(['property', 'quantity'] as const)('keeps the owner of a %s edit when the shorter set is undone and redone', kind => {
+    const view = new MutablePropertyView(null, 'm');
+    edit(view, kind, 'Q:Extra', 'Count', 3);
+    const { before, after } = create(view, kind).setOverlay!;
+    view.restoreSetOverlay(before);
+    expect(saved(view)).toEqual(BOTH.slice(0, 1));
+    view.restoreSetOverlay(after);
+    expect(saved(view)).toEqual(BOTH);
+    const deletion = (kind === 'property' ? view.deletePropertySet(1, 'Q') : view.deleteQuantitySet(1, 'Q')).setOverlay!;
+    expect(saved(view)).toEqual(BOTH.slice(0, 1));
+    view.restoreSetOverlay(deletion.before);
+    expect(saved(view)).toEqual(BOTH);
+  });
+
+  it('ignores a row of the longer set that an earlier version recorded for the shorter one', () => {
+    const session = new MutablePropertyView(null, 'm');
+    edit(session, 'quantity', 'Q:Extra', 'Count', 3);
+    create(session, 'quantity');
+    const rows = journalOf(session);
+    const { before, after } = rows[1].setOverlay!;
+    for (const side of [before, after]) {
+      if (side.kind !== 'quantity') throw new Error('Expected a quantity set');
+      side.entries.unshift([quantityKey(1, 'Q', 'Extra:Count'), { operation: 'SET', value: 3, quantityType: QuantityType.Count }]);
+    }
+    const fresh = new MutablePropertyView(null, 'm');
+    fresh.applyMutations(rows);
+    expect(saved(fresh)).toEqual(BOTH);
+  });
+});
+
 describe('malformed rows in the recorded state of a set (#14584)', () => {
   /** Replay one record whose own `newValue` is fine, with the given state after it. */
   function load(type: 'CREATE_PROPERTY_SET' | 'CREATE_QUANTITY', newValue: unknown, created: object | null, entries: unknown[]) {
@@ -216,6 +271,26 @@ describe('replaying a detach beside a predefined set (#14584)', () => {
     expect(fresh.getBasePropertiesForEntity(1).map(set => set.globalId)).toEqual(remaining);
     expect(fresh.getPropertyValue(1, 'Pset_Own', 'A')).toBe('a');
     expect(() => open().deletePropertySet(1, SET, { globalId: 'g1' })).toThrow(/predefined property set/);
+  });
+
+  it.each([
+    ['not the predefined set, which stays', 'g1', []],
+    ['the ordinary set', 'g2', [['pset-deleted', 'g2']]],
+    ['a set this reader does not list', 'elsewhere', [['pset-deleted', 'elsewhere']]],
+  ])('lists as deleted: %s', (_what, globalId, deleted) => {
+    const deletions = (view: MutablePropertyView) => view.getEffectiveChanges(1)
+      .filter(change => change.kind === 'pset-deleted').map(change => [change.kind, change.setGlobalId]);
+    const fresh = open();
+    fresh.importMutations(early(globalId));
+    expect(deletions(fresh)).toEqual(deleted);
+    // The reader may also arrive after the journal.
+    const late = new MutablePropertyView(null, 'm');
+    late.importMutations(early(globalId));
+    expect(deletions(late)).toEqual([['pset-deleted', globalId]]);
+    late.setOnDemandExtractor(() => open().getBasePropertiesForEntity(1));
+    expect(deletions(late)).toEqual(deleted);
+    // The journal itself still carries the selector.
+    expect(journalOf(fresh).map(row => row.setGlobalId)).toContain(globalId);
   });
 });
 

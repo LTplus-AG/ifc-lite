@@ -49,9 +49,13 @@ export function replaySetOverlay(
   const start = deletion ? live.after : live.before;
   const own: Rows = new Map(live.after.entries);
   const rows: Rows = new Map(start.entries);
-  for (const [key] of before.entries) rows.delete(rekey(key));
+  const earlier = new Set(before.entries.map(([key]) => rekey(key)));
+  for (const key of earlier) rows.delete(key);
   for (const [key, row] of after.entries) {
     const target = rekey(key);
+    // Earlier versions recorded the quantities of `Q:Extra` for `Q` too. Such a row
+    // was there before the edit, and the set just written does not have it.
+    if (earlier.has(target) && !own.has(target)) continue;
     const kept = after.entityId !== entityId && namesRecord(row) ? own.get(target) : row;
     if (kept) rows.set(target, kept);
   }

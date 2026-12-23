@@ -15,8 +15,11 @@ export function deletedDefinitions(view: MutablePropertyView | null, source: num
   const changes = (view?.getEffectiveChanges(source) ?? []).filter(change => change.entityId === source
     && (change.kind === 'pset-deleted' || change.kind === 'qset-deleted'));
   return (id, type, [globalId, , name]) => {
-    const kind = type?.toUpperCase() === 'IFCELEMENTQUANTITY' ? 'qset-deleted' : 'pset-deleted';
-    return changes.some(change => change.kind === kind && (change.setExpressId !== undefined
+    const definition = type?.toUpperCase();
+    const kind = definition === 'IFCELEMENTQUANTITY' ? 'qset-deleted' : 'pset-deleted';
+    // A detach never applies to a predefined set, and export ignores it there as well (#14584).
+    const detachable = definition === 'IFCPROPERTYSET' || definition === 'IFCELEMENTQUANTITY';
+    return changes.some(change => change.kind === kind && (detachable || change.setGlobalId === undefined) && (change.setExpressId !== undefined
       ? change.setExpressId === id
       : typeof name === 'string' && change.setName === name
         && (change.setGlobalId === undefined || change.setGlobalId === globalId)));

@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { attached, detachSet, liveJournal, type DetachContext } from './detached-sets.js';
+import { attached, detachSet, liveJournal, selectsReadOnly, type DetachContext } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
@@ -327,6 +327,7 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
+      detachesNothing: (id, row) => row.kind === 'property' && selectsReadOnly(row, this.sourcePropertySets(id)),
     });
   }
   clear(): void { clearAllOverlayState(this.overlayContext()); }

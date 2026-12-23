@@ -23,6 +23,26 @@ pub(super) fn exact_seg_hits_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
     side_of_edges(q1, q2, t) != Sign::Zero
 }
 
+/// Whether the segment `q1→q2` meets triangle `t` at all: unlike
+/// [`exact_seg_hits_tri`] it also counts an end on `t` and a line through one of
+/// its edges or corners. A segment in the plane of `t` counts as soon as their
+/// bounding boxes meet, which can be one too many and never one too few.
+pub(super) fn exact_seg_touches_tri(q1: [f64; 3], q2: [f64; 3], t: &Tri) -> bool {
+    let apart = |k: usize| {
+        q1[k].max(q2[k]) < t[0][k].min(t[1][k]).min(t[2][k])
+            || q1[k].min(q2[k]) > t[0][k].max(t[1][k]).max(t[2][k])
+    };
+    if (0..3).any(apart) {
+        return false;
+    }
+    let beside = |s: [Sign; 3]| s.contains(&Sign::Positive) && s.contains(&Sign::Negative);
+    let ends = [q1, q2].map(|q| orient3d_explicit(t[0], t[1], t[2], q));
+    if ends[0] != Sign::Zero && ends[0] == ends[1] {
+        return false;
+    }
+    !beside([(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| orient3d_explicit(q1, q2, a, b)))
+}
+
 /// The one side of all three edges of `t` on which the line `q1→q2` passes, or
 /// `Zero` when it misses `t`. Of the two triangles at an edge it meets exactly, it
 /// passes one. One copy for every caller: the exact test inside it is large.

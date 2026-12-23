@@ -327,6 +327,76 @@ fn nary_union_keeps_two_thin_solids_a_narrow_gap_apart() {
     }
 }
 
+/// #14476: a face inside the other solid goes, also where the shorter step leaves
+/// that part of it for the gap in front of its next part.
+#[test]
+fn nary_union_drops_a_face_inside_or_against_a_solid_with_a_gap_behind() {
+    let (x, g) = (8192., 1. / 1024.);
+    let slab = |from: f64, to: f64| box_mesh([from, -1., -1.], [to, 2., 2.]);
+    let behind = |near: Vec<Tri>, far: Vec<Tri>| near.into_iter().chain(far).collect::<Vec<Tri>>();
+    for (what, a, b, want) in [
+        // The +x face of `a` is 1 g inside the near part.
+        ("inside", [x - 4. * g, x], behind(slab(x - 1., x + g), slab(x + 6. * g, x + 1.)), 9. * (2. - 5. * g)),
+        // It lies on a plate thinner than the step.
+        ("against", [x - 1., x], behind(slab(x, x + g), slab(x + 3. * g, x + 1.)), 1. + 9. * (1. - 2. * g)),
+    ] {
+        let a = box_mesh([a[0], 0., 0.], [a[1], 1., 1.]);
+        for pair in [[&a, &b], [&b, &a]] {
+            let (u, conforming) = super::union_all(&pair.map(Vec::as_slice));
+            assert!(conforming);
+            let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+            assert_eq!(edge_audit(&u), (0, 0), "{what}: open and non-manifold edges, volume {volume}");
+            assert!((volume - want).abs() < 1e-9, "{what}: volume {volume}, not {want}");
+            if what == "inside" {
+                assert!(u.iter().flatten().all(|p| p[0] != x - 4. * g), "a face of the inner box is left");
+            }
+        }
+    }
+}
+
+/// #14476: three parts in a row, the middle one thin, a real gap on both sides.
+/// The last two are one solid or two.
+#[test]
+fn nary_union_keeps_the_gaps_between_three_parts_in_a_row() {
+    let (x, g) = (8192., 1. / 1024.);
+    let part = |from: f64, to: f64| box_mesh([from, 0., 0.], [to, 1., 1.]);
+    let (a, b, c) = (part(x - 1., x), part(x + 3. * g, x + 5. * g), part(x + 8. * g, x + 1.));
+    let joined: Vec<Tri> = b.iter().chain(&c).copied().collect();
+    for meshes in [vec![a.as_slice(), &b, &c], vec![&a, &joined]] {
+        let (u, conforming) = super::union_all(&meshes);
+        assert!(conforming);
+        let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+        assert_eq!(edge_audit(&u), (0, 0), "{} solids: open and non-manifold edges, volume {volume}", meshes.len());
+        assert!((volume - (2. - 6. * g)).abs() < 1e-9, "{} solids: volume {volume}", meshes.len());
+    }
+}
+
+/// #14476: a segment that only touches a triangle meets it.
+#[test]
+fn a_segment_that_only_touches_a_triangle_meets_it() {
+    let t: Tri = [[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]];
+    let flipped = [t[0], t[2], t[1]];
+    for (what, q1, q2, meets) in [
+        ("through the inside", [1., 1., -1.], [1., 1., 1.], true),
+        ("ends on the inside", [1., 1., 1.], [1., 1., 0.], true),
+        ("starts on the inside", [1., 1., 0.], [1., 1., 1.], true),
+        ("through an edge", [2., 0., -1.], [2., 0., 1.], true),
+        ("ends on an edge", [2., -1., 1.], [2., 0., 0.], true),
+        ("through a corner", [4., 0., -1.], [4., 0., 1.], true),
+        ("along an edge", [1., 0., 0.], [3., 0., 0.], true),
+        ("along the extended edge up to the corner", [-2., 0., 0.], [0., 0., 0.], true),
+        ("in the plane, across", [1., -1., 0.], [1., 1., 0.], true),
+        ("stops short", [1., 1., 2.], [1., 1., 1e-12], false),
+        ("past the long side", [3., 3., -1.], [3., 3., 1.], false),
+        ("starts in the plane beside it", [3., 3., 0.], [3., 3., 1.], false),
+        ("in the plane, elsewhere", [5., 5., 0.], [6., 5., 0.], false),
+    ] {
+        for (tri, a, b) in [(t, q1, q2), (t, q2, q1), (flipped, q1, q2)] {
+            assert_eq!(super::ray_parity::exact_seg_touches_tri(a, b, &tri), meets, "{what}");
+        }
+    }
+}
+
 #[test]
 fn boolean_manifest_is_pinned() {
     // The full-boolean topology fingerprint (cube[0,2]³ − cube[1,3]³),

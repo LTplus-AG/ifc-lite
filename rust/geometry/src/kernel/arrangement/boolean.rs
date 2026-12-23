@@ -10,7 +10,7 @@ use super::classify::{
     boolean_vids, boolean_vids_components, cross3, dot3, rotate_min_first, sub_f64, to_f64_pt,
     BComponents,
 };
-use super::ray_parity::{operand_extent, point_inside, ray_dir};
+use super::ray_parity::{exact_seg_touches_tri, operand_extent, point_inside, ray_dir};
 use super::{arrange, arrange_many, Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
 
@@ -85,10 +85,9 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
             let n = cross3(sub_f64(p1, p0), sub_f64(p2, p0));
             // on the union boundary iff the outer side, just past the face along
             // +n, is outside ALL other meshes. Far from the origin this step can
-            // cross a real gap into the next mesh. So that mesh also has to hold the
-            // point one near-coplanar band away, sized for the pair: a wider gap is
-            // real. The band alone won't do: it can end in a thin mesh that the
-            // step passes.
+            // cross a real gap into the next mesh, so the face also stays where the
+            // way out is free of that mesh for one near-coplanar band: a wider gap
+            // is real. The band is the pair's own, so no third mesh widens it.
             let step = exts[k] * (1.0 / 1_048_576.0);
             let outer = offset_point(c, n, step);
             let on_boundary = (0..meshes.len()).filter(|&m| m != k).all(|m| {
@@ -97,8 +96,9 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
                 };
                 !holds(outer) || {
                     let nn = dot3(n, n);
-                    let near = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();
-                    near < step && !holds(offset_point(c, n, near))
+                    let band = (bands[k].with(&bands[m]).scaled_band2(n, nn) / nn).sqrt();
+                    let near = offset_point(c, n, band);
+                    band < step && !meshes[m].iter().any(|t| exact_seg_touches_tri(c, near, t)) && !holds(c)
                 }
             });
             let mut keep_this = on_boundary;

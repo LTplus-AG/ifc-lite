@@ -47,7 +47,7 @@ fn mesh(tail: &str, id: u32) -> (Result<f64, String>, Vec<BoolFailureReason>) {
     let data = format!("{SOLIDS}{tail}");
     let mut decoder = EntityDecoder::new(&data);
     let entity = decoder.decode_by_id(id).expect("the item decodes");
-    let mut router = GeometryRouter::new();
+    let router = GeometryRouter::new();
     let result: ifc_lite_geometry::Result<Mesh> = router.process_representation_item(&entity, &mut decoder);
     let failures = router.take_csg_failures().into_values().flatten().map(|failure| failure.reason).collect();
     (result.map(|mesh| mesh_volume(&mesh)).map_err(|error| error.to_string()), failures)

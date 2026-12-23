@@ -10,7 +10,6 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useTranslation } from '@/i18n';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import type { EntityRef } from '@/store/types';
 import type { createQueryAdapter } from '@/sdk/adapters/query-adapter';
@@ -85,9 +84,8 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
     <Tabs
       value={propertiesActiveTab === 'bsdd' && !bsdd ? 'properties' : propertiesActiveTab}
       onValueChange={(v) => setPropertiesActiveTab(v as 'properties' | 'quantities' | 'bsdd' | 'raw-step')}
-      className="flex-1 flex flex-col overflow-hidden"
     >
-      <TabsList className="properties-tabs-list w-full shrink-0">
+      <TabsList className="properties-tabs-list sticky top-10 z-10 w-full">
         <TabsTrigger value="properties" title={t('properties.panel.tab.properties')} className="properties-tab-trigger flex-1 min-w-0 text-xs">
           <FileText className="h-3 w-3 shrink-0 panel-compact-icon" />
           <span className="panel-compact-text">{t('properties.panel.tab.properties')}</span>
@@ -108,7 +106,7 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
         </TabsTrigger>
       </TabsList>
 
-      <ScrollArea className="flex-1 bg-background">
+      <div>
         <TabsContent value="properties" className="m-0 p-0 overflow-hidden">
           {data.singleSelectedTaskGlobalId && (
             <div className="border-b border-border p-2">
@@ -239,7 +237,7 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
             <p className="text-sm text-muted-foreground text-center py-8">{t('properties.panel.selectEntityForRawStep')}</p>
           )}
         </TabsContent>
-      </ScrollArea>
+      </div>
     </Tabs>
   );
 }

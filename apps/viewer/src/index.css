@@ -658,6 +658,38 @@ body {
   background-color: color-mix(in srgb, var(--ifl-ink) 22%, transparent);
 }
 
+/* Properties panel (#14517): one scroll container, so the property sets never
+   get only the leftover height. The element name stays above it, except in a
+   panel too short for that (split sidebar, low window), where the whole panel
+   scrolls. The find box (40px) and the tabs (32px) stick to the top of either. */
+.properties-scroll-frame {
+  height: 100%;
+  container: properties-panel / size;
+}
+
+.properties-scroll-panel {
+  height: 100%;
+  overflow: hidden auto;
+  scroll-padding-top: 72px;
+}
+
+.properties-scroll-body {
+  flex: none;
+}
+
+@container properties-panel (min-height: 400px) {
+  .properties-scroll-panel {
+    overflow: hidden;
+  }
+
+  .properties-scroll-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden auto;
+    scroll-padding-top: 72px;
+  }
+}
+
 /* Scrollbars on the shell scale */
 .dark .scrollbar-thin {
   scrollbar-color: var(--surface-input) var(--surface-panel);

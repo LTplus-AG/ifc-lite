@@ -29,16 +29,14 @@ export interface EntityHeaderProps {
   /** "IfcWallType: Basic Wall" for an occurrence with a type object. */
   typeLine?: string | null;
   layersMerged?: boolean;
-  globalId?: string | null;
-  /** Identity / location rows rendered under the GlobalId row. */
-  children?: ReactNode;
 }
 
-export function EntityHeader({ name, entityType, typeLine, layersMerged, globalId, children }: EntityHeaderProps) {
+/** Name, class and actions: stays in view while the rest of the panel scrolls. */
+export function EntityHeader({ name, entityType, typeLine, layersMerged }: EntityHeaderProps) {
   const { t } = useTranslation();
   const title = name || entityType;
   return (
-    <div className="border-b border-border bg-background">
+    <div className="shrink-0 border-b border-border bg-background">
       <div className="px-3 pt-2.5">
         <h2 className="line-clamp-2 break-words text-row font-semibold text-foreground" title={title}>
           {title}
@@ -78,10 +76,17 @@ export function EntityHeader({ name, entityType, typeLine, layersMerged, globalI
           <UnitDisplayControl />
         </div>
       </div>
-      <div className="border-t border-border py-1">
-        {globalId && <InspectorRow label={EXPRESS_GLOBAL_ID_ATTRIBUTE} value={globalId} mono copyLabel={t(ACTION_NAME_KEYS.copyGlobalId)} />}
-        {children}
-      </div>
+    </div>
+  );
+}
+
+/** GlobalId, then the identity / location rows passed as children; scrolls with the panel. */
+export function EntityHeaderDetails({ globalId, children }: { globalId?: string | null; children?: ReactNode }) {
+  const { t } = useTranslation();
+  return (
+    <div className="border-b border-border py-1">
+      {globalId && <InspectorRow label={EXPRESS_GLOBAL_ID_ATTRIBUTE} value={globalId} mono copyLabel={t(ACTION_NAME_KEYS.copyGlobalId)} />}
+      {children}
     </div>
   );
 }

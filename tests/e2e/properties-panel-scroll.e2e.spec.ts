@@ -1,0 +1,71 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The property sets stay within reach of the wheel in the Properties panel
+ * (#14517). They once had a scroll area of their own below everything else and
+ * got only the leftover height: 0 px for an IfcSpace at 1280x720, and for a
+ * wall too once the sidebar was split in two.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import type { ViewerState } from '../../apps/viewer/src/store';
+
+declare global { var __ifc_lite_viewer_store__: { getState(): ViewerState }; }
+
+/** Entities of `building-architecture.ifc`. */
+const SPACE = 89;
+const WALL = 262;
+/** Enough for a set heading and a few rows. */
+const USABLE = 150;
+
+async function openPanel(page: Page, expressId: number, split: boolean) {
+  await page.goto('/?model=/samples/building-architecture.ifc');
+  await page.waitForFunction(() => {
+    const s = globalThis.__ifc_lite_viewer_store__?.getState();
+    return s?.models.size === 1 && !s.loading && [...s.models.values()].every((m) => m.ifcDataStore);
+  }, undefined, { timeout: 120_000 });
+  await page.evaluate(({ id, below }) => {
+    const s = globalThis.__ifc_lite_viewer_store__.getState();
+    if (below) s.setSidebarSecondaryPanel('bcf');
+    s.setSelectedEntityIds([id]);
+    s.setSelectedEntity({ modelId: [...s.models.keys()][0], expressId: id });
+  }, { id: expressId, below: split });
+  await expect(page.locator('.properties-tabs-list')).toHaveCount(1);
+}
+
+/** Pane box, and the height left for the tab content under the tab bar. */
+const measure = (page: Page) => page.locator('.properties-tabs-list').evaluate((tabs) => {
+  const pane = tabs.closest('[data-detach-root]');
+  if (!pane) throw new Error('the Properties panel is not docked');
+  const box = pane.getBoundingClientRect();
+  return { x: box.x, bottom: box.bottom, content: Math.max(0, box.bottom - tabs.getBoundingClientRect().bottom) };
+});
+
+async function wheelDown(page: Page) {
+  const { x, bottom } = await measure(page);
+  await page.mouse.move(x + 60, bottom - 25);
+  await page.mouse.wheel(0, 3000);
+}
+
+for (const { name, viewport, entity, split, nameStays } of [
+  { name: 'a space in a short window', viewport: { width: 1280, height: 720 }, entity: SPACE, split: false, nameStays: true },
+  { name: 'a wall in a short window with the sidebar split', viewport: { width: 1280, height: 720 }, entity: WALL, split: true, nameStays: false },
+  { name: 'a space in a tall window', viewport: { width: 1440, height: 1200 }, entity: SPACE, split: false, nameStays: true },
+]) {
+  test.describe(name, () => {
+    test.use({ viewport });
+
+    test('the wheel brings the property sets into view, under the find box and the tabs', async ({ page }) => {
+      await openPanel(page, entity, split);
+      const pane = page.locator('[data-detach-root]').filter({ has: page.locator('.properties-tabs-list') });
+      await wheelDown(page);
+      await expect.poll(async () => (await measure(page)).content).toBeGreaterThanOrEqual(USABLE);
+      await expect(pane.locator('input[type="search"]')).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('.properties-tabs-list')).toBeInViewport({ ratio: 1 });
+      const title = pane.getByRole('heading', { level: 2 });
+      if (nameStays) await expect(title).toBeInViewport({ ratio: 1 });
+      else await expect(title).not.toBeInViewport();
+    });
+  });
+}

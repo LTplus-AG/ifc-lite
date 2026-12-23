@@ -70,6 +70,16 @@ export interface PsetPropertySinks {
   roundedIntegers: RoundedInteger[];
 }
 
+/**
+ * The type a value is written as. A bounded value reads as its display text,
+ * `9 [1 – 9]`, under the type of its bounds. As a number that is `NaN`, which
+ * JSON writes as `null`, so text that is no number goes out as text (#14649).
+ */
+function writtenType({ value, type }: PsetLike['properties'][number]): PropertyValueType {
+  const numeric = type === PropertyValueType.Real || type === PropertyValueType.Integer;
+  return numeric && typeof value === 'string' && !Number.isFinite(Number(value)) ? PropertyValueType.Text : type;
+}
+
 /** IFCX uses native JSON types rather than IFC wrapped types, except for an integer beyond 2^53. */
 function toIfcxValue(value: PropertyValue, type: PropertyValueType): PropertyValue | TypedPropertyValue {
   if (value === null || value === undefined) return null;
@@ -129,11 +139,12 @@ export function writePsetProperties(
     for (const prop of pset.properties) {
       const known = IFC5_KNOWN_PROP_NAMES.has(prop.name);
       if (onlyKnownProperties && !known) continue;
-      const value = toIfcxValue(prop.value, prop.type);
+      const type = writtenType(prop);
+      const value = toIfcxValue(prop.value, type);
       if (!onlyKnownProperties && pset.name === PARAMETER_VALUES_SET) {
         attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
       } else if (!onlyKnownProperties) {
-        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel', value: typedScalar(value) };
+        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel', value: typedScalar(value) };
         attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
       }
       if (known) {
@@ -148,7 +159,7 @@ export function writePsetProperties(
         }
         attributes[flatKey] = value;
       }
-      const rounding = integerRounding(prop.value, prop.type, known || pset.name === PARAMETER_VALUES_SET);
+      const rounding = integerRounding(prop.value, type, known || pset.name === PARAMETER_VALUES_SET);
       if (rounding) sinks.roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       written++;
     }

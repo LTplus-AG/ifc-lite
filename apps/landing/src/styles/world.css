@@ -1,0 +1,185 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The endless picture, with one sheet of text over it at a time. */
+
+.world { --ink: #fcfcfa; scrollbar-width: none; }
+.world[data-ink='dark'] { --ink: #111110; }
+.world::-webkit-scrollbar { display: none; }
+.world body { background: #273352; overflow-x: clip; }
+.world #world { display: block; position: fixed; inset: 0; width: 100%; height: 100lvh; opacity: 0; touch-action: pan-y; }
+.world.live #world { opacity: 1; }
+.world #name-it { display: block; }
+.world #track { position: relative; min-height: 100svh; }
+
+.world .stop { max-width: none; margin: 0; padding: 0; pointer-events: none; }
+/* Until the picture is there one sheet shows: the one the address names, or the first. Its still lies over the picture
+   and fades once the picture is there, so nothing shows between the two. */
+.world:not(.live) .stop:not(:first-child) { display: none; }
+@supports selector(:has(a)) {
+  .world:not(.live):has(.stop:target, .stop :target) .stop { display: none; }
+  .world:not(.live) .stop.stop:is(:target, :has(:target)) { display: block; }
+  .world:not(.live):has(.stop:not([data-sourced]):target, .stop:not([data-sourced]) :target) .source { display: none; }
+}
+.world .plate { display: none; position: fixed; inset: 0; width: 100%; height: 100lvh; margin: 0; background: none; object-fit: cover; z-index: -1; }
+.world .stop:first-child .plate { display: block; }
+@supports selector(:has(a)) { .world .stop:is(:target, :has(:target)) .plate { display: block; } }
+.world.live .stop .plate { opacity: 0; visibility: hidden; transition: opacity 0.5s, visibility 0s 0.5s; }
+/* While the browser has taken the graphics card away the canvas is empty. The still stands in for it until it is back. */
+.world.live .stop.here .plate { display: block; }
+.world.live:not([data-ink='dark']) #world[data-lost] ~ #track .here .plate { opacity: 1; visibility: visible; transition: none; }
+
+.world .hold { position: sticky; top: 0; height: 100svh; }
+.world .cls { display: none; }
+.world .say {
+  position: absolute; left: calc(var(--margin) + var(--edge)); bottom: calc(var(--edge) + 60px); right: calc(var(--panel) + var(--edge) * 2);
+  padding: 0; border: 0; color: var(--ink); opacity: 1; transition: opacity 0.25s;
+}
+.world .say :is(h1, h2) { font-size: clamp(3rem, 7.2vw, 7.5rem); max-width: 8.2em; }
+/* Where the picture behind the headline is too bright for white, it gets a little less light there. It comes and goes
+   with the headline and lies over the live picture and the still alike. scripts/headline.mjs measures what is enough. */
+.world .say { isolation: isolate; }
+.world:not([data-ink='dark']) .say::before {
+  --reach: 120px;
+  content: ''; position: absolute; z-index: -1; inset: calc(var(--reach) * -1) 0 calc(var(--edge) * -1 - 60px) calc((var(--margin) + var(--edge)) * -1); opacity: var(--shade, 0);
+  background: linear-gradient(transparent, rgb(0 0 0 / 14%) calc(var(--reach) * 0.25), rgb(0 0 0 / 50%) calc(var(--reach) * 0.5), rgb(0 0 0 / 86%) calc(var(--reach) * 0.75), #000 var(--reach));
+  mask-image: linear-gradient(90deg, #000 72%, transparent);
+}
+.world #city .say { --shade: 0.04; }
+.world #storey .say { --shade: 0.16; }
+.world #space .say { --shade: 0.15; }
+.world #node .say { --shade: 0.17; }
+
+.world .note {
+  --slack: calc(100lvh - 100svh); --side: 20px; --under: 7px; --gap: 10px;
+  position: absolute; right: var(--edge); bottom: calc(var(--edge) + var(--block) - 1px - var(--slack)); width: var(--panel);
+  max-height: calc(var(--tall) - var(--block) + 1px + var(--slack)); overflow-y: auto; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: var(--gap); margin: 0; padding: 14px var(--side) var(--under); background: var(--ifl-paper); border: var(--rule);
+  /* The title block goes down with the foot of the window when a phone's address bar slides away. The text stays, and
+     there is paper under it, hidden behind the title block until then. */
+  border-bottom: calc(1px + var(--slack)) solid var(--ifl-paper);
+  font-size: 0.875rem; line-height: 1.45; pointer-events: none;
+  /* One sheet is pulled down behind the title block, the next comes up from behind it. */
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), clip-path 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  transform: translateY(0); clip-path: inset(0);
+}
+.world .here .note { pointer-events: auto; }
+.world.live .stop:not(.here) .note { transform: translateY(100%); clip-path: inset(0 0 100% 0); }
+.world.live .stop:not(.here) .say { opacity: 0; }
+.note .title { display: none; }
+.world .lead { font-size: 1rem; line-height: 1.4; text-wrap: pretty; }
+/* An answer takes the place of the invitation. */
+.world .note:has(.out > *) > .lead, .world .demo:has(.out > *) > .fine { display: none; }
+.world .depth { gap: 10px; }
+.world .note:not([data-open]) .depth { display: none; }
+/* Closed depths stay where find-in-page can look, without taking room. */
+.world .depth[hidden] { position: absolute; width: calc(100% - 2 * var(--side)); }
+.world .plan img { max-height: 170px; }
+.world .depth h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Three more depths, closed until someone asks. Once open they stay open from sheet to sheet. */
+.world .depths { display: flex; gap: 24px; flex: none; margin: -2px 0 -1px; }
+.depths button { min-height: 32px; padding: 0; border: 0; background: none; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.depths button::after { content: '+' / ''; margin-left: 0.3em; font-weight: 400; color: var(--ifl-ink-3); }
+.depths button:active { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+@media (hover: hover) and (pointer: fine) { .depths button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; } }
+.world .note[data-open]:not([data-open='']) { --under: 16px; }
+.world .note[data-open]:not([data-open='']) .depths { border-bottom: var(--rule); }
+.depths button[aria-expanded='true'] { box-shadow: inset 0 -3px var(--ifl-ink); }
+.depths button[aria-expanded='true']::after { content: '\2212' / ''; }
+
+/* While there is more below, the last line fades out instead of being cut. The strip takes no room of its own. */
+.world .note[data-more]::after {
+  content: ''; position: sticky; z-index: 1; bottom: calc(-1 * var(--under)); flex: none; height: 36px; margin: calc(-36px - var(--gap)) calc(-1 * var(--side)) 0; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--ifl-paper) 85%);
+}
+
+/* Low screens: the picture and the instrument stay, the letters shrink. */
+@media (max-height: 780px) {
+  .world .say :is(h1, h2) { font-size: clamp(2.5rem, 6vw, 5rem); }
+}
+
+@media (max-width: 1080px) { .world { --panel: 380px; } }
+
+/* Phones: docked to the foot of the sheet, two fifths of it at most, and a little more than half with a depth open.
+   Folded, one row of scale and entity remains. */
+.world .fold { display: none; }
+@media (max-width: 760px) {
+  .world { --edge: 0px; --margin: 0px; --panel: 100vw; --foot: env(safe-area-inset-bottom); --block: calc(92px + var(--foot)); }
+  .world.folded { --block: calc(48px + var(--foot)); }
+  .world .ruler { display: none; }
+  .world .block { width: 100%; border-width: 1px 0 0; padding-bottom: var(--foot); grid-template: 47px 44px / 1fr auto 48px; }
+  .world.folded .block { grid-template-rows: 47px; }
+  .world .block > .sheet { padding-left: 16px; }
+  .world .block > .scale { padding-right: 12px; }
+  .world .fold { grid-area: 1 / 3; display: block; border: 0; border-left: var(--rule); border-bottom: var(--rule); background: none; padding: 0; }
+  .fold svg { width: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: middle; }
+  /* Minus to put the text away, plus to have it back, as on the three depths. */
+  .world:not(.folded) .fold .up { display: none; }
+  .world .block > :is(.modes, .links, .steps) { grid-area: 2 / 1 / 3 / 4; }
+  .world .block > .steps { justify-self: end; width: 90px; margin-right: 104px; border: 0; border-right: var(--rule); }
+  .world .block .modes { padding-left: 16px; }
+  .world .block .links { padding-right: 16px; gap: 0; }
+  .world .links a { min-height: 44px; min-width: 44px; justify-content: flex-end; }
+  .world .links a[href*='github'] { display: none; }
+  .world .links .brand { min-height: 34px; font-size: 0.875rem; }
+  .brand svg { height: 18px; }
+  .folded .block > :is(.modes, .steps), .folded .links a:not(.brand) { display: none; }
+  .folded .note { display: none; }
+
+  .world .hold { display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: calc(var(--block) - 1px); }
+  .world .say { position: relative; inset: auto; padding: 0 16px 50px; }
+  .world:not([data-ink='dark']) .say::before { --reach: 50px; inset: calc(var(--reach) * -1) 0 0; }
+  .world :is(#city, #storey) .say { --shade: 0; }
+  .world #space .say { --shade: 0.27; }
+  .world #node .say { --shade: 0.19; }
+  .world .say :is(h1, h2) { font-size: clamp(2.5rem, 12.5vw, 4rem); }
+  /* An answer lifts the headline. On one line it stays clear of the coordinates in the picture. */
+  .world .hold:has(#demo .out > *) :is(h1, h2) { font-size: min(9.4vw, 2.6rem); white-space: nowrap; }
+  /* An own file: its name and what it is share a line, so the row below stays in sight. */
+  .world .demo:has(> .out > .line) { grid-template-columns: minmax(0, 1fr); }
+  .world .out:has(> .line) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
+  .world .out > :is(.line, .more, .out) { flex-basis: 100%; }
+  .world .out:has(> .line) > .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .world .note { --side: 16px; --under: 5px; --gap: 8px; position: static; width: auto; margin-bottom: calc(-1 * var(--slack)); max-height: calc(max(40svh - var(--block), 176px) + var(--slack)); padding-top: 12px; border-inline: 0; }
+  .world .note[data-open]:not([data-open='']) { max-height: calc(61svh - var(--block) + var(--slack)); }
+  /* The headline goes onto the paper, small and in ink, so that the lifted text does not cover the picture. */
+  .world .note[data-open]:not([data-open='']) > .title { display: block; flex: none; font: 700 min(5.8vw, 1.5rem)/1.15 var(--ifl-sans); font-variation-settings: var(--ifl-wide); letter-spacing: -0.03em; white-space: nowrap; }
+  .world .hold:has(.note[data-open]:not([data-open=''])) .say { opacity: 0; }
+  .world .plan img { max-height: none; }
+  .world .lead { font-size: 0.9375rem; }
+  /* Whoever opened a depth wants to read it, and there is little room. */
+  .world .note[data-open]:not([data-open='']) > :is(.lead, .acts, .demo:not(:has(.out > *))) { display: none; }
+  /* On the picture itself, between the headline and the text, in the headline's ink. It stands on the text, which stays
+     where it is when the address bar goes. */
+  .world .bar { left: 16px; top: calc(100svh - var(--block) - var(--note, 0px) - 13px); bottom: auto; padding: 0; border: 0; background: none; color: var(--ink); transform: translateY(-100%); transition: top 0.28s; }
+  .bar b { font: 600 0.8125rem/18px var(--ifl-sans); }
+  .bar i { border-width: 0 2px 2px; }
+  .btn { padding: 0 13px; font-size: 0.875rem; }
+}
+/* On short phones this headline lies on the brightest part of the house's reflection. The water behind it gets about a
+   tenth less light, over the live picture and the still alike, and comes and goes with the headline. */
+@media (max-width: 760px) and (max-height: 780px) {
+  .world:not([data-ink='dark']) #building .say::before { inset: -44px 0 12px; opacity: 1; mask-image: none; background: linear-gradient(transparent, rgb(0 0 0 / 5.5%) 36%, rgb(0 0 0 / 5.5%) 74%, transparent); }
+}
+@media (max-width: 385px) {
+  .world .block { grid-template-columns: 1fr auto 44px; }
+  .world .block > .steps { margin-right: 100px; }
+  .world .block .links { padding-right: 12px; }
+  .world .block .modes { gap: 8px; padding-left: 12px; }
+  .world .note { --side: 12px; }
+  .world .say { padding-inline: 12px; }
+  .world .bar { left: 12px; }
+  .world .block > .sheet { padding-left: 12px; }
+  .world .block > .scale { padding-right: 8px; }
+  .cell #entity { font-size: 0.6875rem; letter-spacing: -0.03em; }
+  .odo { font-size: 1.0625rem; }
+}
+/* The narrowest screens step by scrolling, or from the index. */
+@media (max-width: 345px) { .world .block > .steps { display: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .world.live .stop .plate, .world .say, .world .note, .world .bar, .odo .d { transition: none; }
+}
+@media print { .world .block, .ruler, .bar, .gave-up .again { display: none; } }

@@ -105,7 +105,7 @@ scripts/perf/build-csg-work-bundle.mjs ** # manual-only pinned-historical diagno
 #    Each is asserted against the globs of the job running the gate that DOES
 #    read it, which is the whole point of REQUIRED_COVERAGE.
 # ---------------------------------------------------------------------------
-scripts/check-ci-path-coverage.mjs apps/landing/app.jsx # asserted about, not read -- REQUIRED_COVERAGE entry
+scripts/check-ci-path-coverage.mjs apps/landing/src/content/bench-rows.html # asserted about, not read -- REQUIRED_COVERAGE entry
 scripts/check-ci-path-coverage.mjs apps/landing/bench-data.json # asserted about, not read -- REQUIRED_COVERAGE entry
 
 # ---------------------------------------------------------------------------

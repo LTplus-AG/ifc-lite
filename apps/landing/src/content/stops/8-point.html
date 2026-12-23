@@ -1,0 +1,40 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Read every line.</title>
+<lead>
+  <p>The building on this page is a real IFC file. Read it here, on your machine.</p>
+</lead>
+<acts>
+  <div class="demo" id="demo" data-engine="{{engine.load}}">
+    <p class="acts" data-needs-js hidden><button class="btn main" type="button" data-run>Parse terrace.ifc</button> <label class="btn">Your own file<input type="file" accept=".ifc" data-file></label></p>
+    <p class="fine" data-needs-js hidden>Your file stays on this device.</p>
+    <div class="out" data-out role="status"></div>
+  </div>
+</acts>
+<what>
+  <dl class="rows">
+    <div><dt>File</dt><dd><a href="/world/model/terrace.ifc" download>terrace.ifc</a>, {{terrace.schema}}, {{terrace.size}}, {{terrace.entities}} entities.</dd></div>
+    <div><dt>Engine</dt><dd>{{engine.size}}. It loads when you parse a file.</dd></div>
+  </dl>
+</what>
+<how>
+  <x-code lang="ts" title="Parse a file">
+import { IfcParser } from '@ifc-lite/parser';
+
+const store = await new IfcParser()
+  .parseColumnar(await file.arrayBuffer());
+store.schemaVersion;            // '{{terrace.schema}}'
+store.entityCount;              // {{terrace.entities}}
+const { byType } = store.entityIndex;
+byType.get('IFCDOOR')?.length;  // {{terrace.doors}}
+  </x-code>
+  <p class="more"><a href="/docs/guide/parsing/">Parsing</a> <a href="/docs/api/wasm/">WebAssembly API</a></p>
+</how>
+<proof>
+  <dl class="nums three">
+    <div><dt>{{ifc2x3.entities}}</dt><dd>IFC2X3</dd></div>
+    <div><dt>{{ifc4.entities}}</dt><dd>IFC4</dd></div>
+    <div><dt>{{ifc4x3.entities}}</dt><dd>IFC4X3</dd></div>
+  </dl>
+  <p>Entities with typed definitions, generated from the EXPRESS schemas. Being typed does not mean every one is drawn: the coverage ledger says which are.</p>
+  <p class="more"><a href="/docs/architecture/coverage-ledger/">Coverage ledger</a> <a href="/docs/architecture/parsing-pipeline/">Parsing pipeline</a></p>
+</proof>

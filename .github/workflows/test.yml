@@ -4413,6 +4413,13 @@ jobs:
       # Seconds, no Python: names the page and the fix before the full build.
       - name: Every docs page is in the nav or declared not_in_nav
         run: node scripts/docs/check-mkdocs-nav.mjs
+      # The landing page ships from the same deploy, and no other lane triggers on apps/landing.
+      - name: Type-check and test the landing page
+        run: pnpm --filter @ifc-lite/landing run typecheck && pnpm --filter @ifc-lite/landing run test
+      - name: Build the landing page, as the ifclite.dev deploy does
+        env:
+          LANDING_ONLY: '1'
+        run: bash apps/landing/build-docs.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'

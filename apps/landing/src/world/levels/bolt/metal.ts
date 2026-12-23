@@ -1,0 +1,198 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Materials for the bolt and the steel it holds, shared by the stops `bolt` and `mesh`. */
+import {
+  Color,
+  DataTexture,
+  DataUtils,
+  DirectionalLight,
+  EquirectangularReflectionMapping,
+  HalfFloatType,
+  LinearFilter,
+  LinearSRGBColorSpace,
+  Matrix4,
+  MeshStandardMaterial,
+  PMREMGenerator,
+  RGBAFormat,
+  ShaderChunk,
+  Texture,
+  Vector4,
+  type WebGLRenderer,
+  type WebGLRenderTarget,
+} from 'three';
+import type { LevelContext } from '../../contract.js';
+import type { Mood } from './mood.js';
+import { studioPixel } from './studio.js';
+import { SURFACE_ENVIRONMENT, SURFACE_NORMAL, SURFACE_PARS, SURFACE_VERTEX, SURFACE_VERTEX_PARS } from './surface.js';
+
+/** Equirectangular sizes: the room comes as a file (env.bin), the studio is drawn here. */
+const ROOM_WIDTH = 128;
+const STUDIO_WIDTH = 256;
+
+const SUN_COLOUR = new Color(1, 0.86, 0.68);
+
+/** The sun thrown up by the lake: the same side as the sun, from just under the horizon. Y up. */
+export function glint(): DirectionalLight {
+  const light = new DirectionalLight(SUN_COLOUR, 0);
+  light.position.set(-0.366, -0.12, 0.785);
+  return light;
+}
+
+export type Kind = 'head' | 'marks' | 'washer' | 'zinc' | 'paint';
+
+/** World axes of the bolt's own frame, Y up: X is the hexagon corner the camera falls to, Z points out of the plate. */
+export const BOLT_FRAME = new Matrix4().set(
+  0, 0, -1, 0.625,
+  0.615661475, 0.788010754, 0, 0,
+  0.788010754, -0.615661475, 0, 0,
+  0, 0, 0, 1,
+);
+
+function equirect(width: number, fill: (into: Uint16Array) => void): DataTexture {
+  const data = new Uint16Array(width * (width / 2) * 4);
+  fill(data);
+  const texture = new DataTexture(data, width, width / 2, RGBAFormat, HalfFloatType, EquirectangularReflectionMapping);
+  texture.colorSpace = LinearSRGBColorSpace;
+  texture.minFilter = texture.magFilter = LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function prefilter(renderer: WebGLRenderer, source: DataTexture): WebGLRenderTarget {
+  const generator = new PMREMGenerator(renderer);
+  const target = generator.fromEquirectangular(source);
+  generator.dispose();
+  source.dispose();
+  return target;
+}
+
+export interface Steel {
+  make(kind: Kind, light?: { map: Texture; scale: number }): MeshStandardMaterial;
+  set(mood: Mood): void;
+  dispose(): void;
+}
+
+/**
+ * `unit` is how many bolt centimetres one level unit is, `shift` the bolt's anchor in level units: the shader works
+ * in centimetres about the anchor whichever level draws.
+ */
+export async function loadSteel(context: LevelContext, unit: number, shift: [number, number, number]): Promise<Steel> {
+  const [micro, grain, wrench, seal, finish, paint, relief, response] = await Promise.all([
+    context.texture('bolt/micro.avif', 'data'),
+    context.texture('bolt/grain.avif', 'data'),
+    context.texture('bolt/wrench.avif', 'data'),
+    context.texture('bolt/seal.avif', 'data'),
+    context.texture('bolt/finish.avif', 'data'),
+    context.texture('bolt/paint.avif', 'data'),
+    context.texture('bolt/relief.avif', 'data'),
+    fetch(context.asset('bolt/env.bin'), { signal: context.signal }),
+  ]);
+  if (!response.ok) throw new Error(`bolt/env.bin: ${response.status}`);
+  const raw = new Uint16Array(await response.arrayBuffer());
+  context.signal.throwIfAborted();
+  const one = DataUtils.toHalfFloat(1);
+  const roomTarget = prefilter(context.renderer, equirect(ROOM_WIDTH, (into) => {
+    for (let i = 0, j = 0; i < into.length; i += 4, j += 3) {
+      into[i] = raw[j];
+      into[i + 1] = raw[j + 1];
+      into[i + 2] = raw[j + 2];
+      into[i + 3] = one;
+    }
+  }));
+  const studioTarget = prefilter(context.renderer, equirect(STUDIO_WIDTH, (into) => {
+    for (let y = 0; y < STUDIO_WIDTH / 2; y += 1) {
+      for (let x = 0; x < STUDIO_WIDTH; x += 1) {
+        const at = (y * STUDIO_WIDTH + x) * 4;
+        studioPixel((x + 0.5) / STUDIO_WIDTH, (y + 0.5) / (STUDIO_WIDTH / 2)).forEach((v, c) => { into[at + c] = DataUtils.toHalfFloat(v); });
+        into[at + 3] = one;
+      }
+    }
+  }));
+  const free = (): void => {
+    roomTarget.dispose();
+    studioTarget.dispose();
+  };
+  // The visitor may leave while the level still waits for another file. Then nobody else knows of these two.
+  context.signal.addEventListener('abort', free, { once: true });
+  const shared = {
+    toBolt: { value: new Vector4(-shift[0] * unit, -shift[1] * unit, -shift[2] * unit, unit) },
+    microMap: { value: micro },
+    grainMap: { value: grain },
+    wrenchMap: { value: wrench },
+    sealMap: { value: seal },
+    finishMap: { value: finish },
+    paintMap: { value: paint },
+    reliefMap: { value: relief },
+    studioMap: { value: studioTarget.texture },
+    studio: { value: 0 },
+    room: { value: 1 },
+    closeness: { value: 0 },
+    reach: { value: 0 },
+    dusk: { value: 0 },
+    aside: { value: 0 },
+    open: { value: 0 },
+    sink: { value: 0 },
+    sunlight: { value: new Color() },
+  };
+  const made: MeshStandardMaterial[] = [];
+
+  const make: Steel['make'] = (kind, light) => {
+    const onHead = kind === 'head' || kind === 'marks';
+    const material = new MeshStandardMaterial();
+    material.name = `bolt ${kind}`;
+    material.envMap = roomTarget.texture;
+    material.metalness = 1;
+    const defines: Record<string, unknown> = { ...material.defines };
+    if (kind === 'paint') defines.PAINT = '';
+    else defines.ZINC = '';
+    if (onHead) defines.HEAD = defines.NEAR_PLATE = '';
+    else defines.HAS_MM = '';
+    if (kind === 'washer') defines.BY_HEAD = '';
+    material.defines = defines;
+    if (light) {
+      light.map.channel = 1;
+      material.lightMap = light.map;
+      // The bake is reflected light for a white surface; three wants irradiance, pi times that.
+      material.lightMapIntensity = light.scale * Math.PI;
+    }
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, shared);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${SURFACE_VERTEX_PARS}`)
+        .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>\n${SURFACE_VERTEX}`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${SURFACE_PARS}`)
+        .replace('#include <envmap_physical_pars_fragment>', SURFACE_ENVIRONMENT)
+        .replace('#include <normal_fragment_maps>', SURFACE_NORMAL)
+        .replace('#include <lights_fragment_begin>', ShaderChunk.lights_fragment_begin.replace(
+          'getDirectionalLightInfo( directionalLight, directLight );',
+          'getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= lightBand();',
+        ))
+        .replace('#include <opaque_fragment>', 'outgoingLight = mix(outgoingLight, vec3(0.00244), max(gone, sink * sunken((vPlace.y - 1.066359) * 10.0)));\n#include <opaque_fragment>');
+    };
+    material.customProgramCacheKey = () => `bolt-${kind}`;
+    made.push(material);
+    return material;
+  };
+
+  return {
+    make,
+    set(mood) {
+      shared.studio.value = mood.studio;
+      shared.room.value = mood.room;
+      shared.closeness.value = mood.closeness;
+      shared.reach.value = mood.reach;
+      shared.dusk.value = mood.dusk;
+      shared.aside.value = mood.aside;
+      shared.open.value = mood.open;
+      shared.sink.value = mood.sink;
+      shared.sunlight.value.copy(SUN_COLOUR).multiplyScalar(mood.sun);
+    },
+    dispose() {
+      for (const material of made) material.dispose();
+      free();
+    },
+  };
+}

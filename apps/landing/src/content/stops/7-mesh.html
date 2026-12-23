@@ -1,0 +1,32 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Triangles with names.</title>
+<lead>
+  <p>Plain position, normal and index arrays for any engine. Each mesh carries the express id of its element.</p>
+</lead>
+<what>
+  <p>Click a triangle, get the element, read its properties. Point at the picture or tap it: the callout shows the IFC attributes behind what you see.</p>
+  <p>Curves are divided more or less finely, in five levels.</p>
+</what>
+<how>
+  <x-code lang="ts" title="Into Three.js">
+const at = (a, n) => new BufferAttribute(a, n);
+for (const m of meshes) {
+  const g = new BufferGeometry()
+    .setAttribute('position', at(m.positions, 3))
+    .setAttribute('normal', at(m.normals, 3))
+    .setIndex(at(m.indices, 1));
+  const mesh = new Mesh(g, material);
+  if (m.origin) mesh.position.fromArray(m.origin);
+  mesh.userData.expressId = m.expressId;
+  scene.add(mesh);
+}
+  </x-code>
+</how>
+<proof>
+  <dl class="rows">
+    <div><dt>Local origins</dt><dd>32-bit floats stay precise at survey coordinates.</dd></div>
+    <div><dt>Winding</dt><dd>IFC does not say reliably which side is out. Draw both.</dd></div>
+    <div><dt>Repeatable</dt><dd>Tests pin positions and triangles byte for byte on x86, ARM and WebAssembly.</dd></div>
+  </dl>
+  <p class="more"><a href="/docs/tutorials/threejs-integration/">Three.js</a> <a href="/docs/tutorials/babylonjs-integration/">Babylon.js</a> <a href="/docs/architecture/mesh-determinism/">Determinism</a></p>
+</proof>

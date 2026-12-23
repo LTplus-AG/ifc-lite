@@ -1,0 +1,29 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Cut it open.</title>
+<lead>
+  <p>Section the model in 3D, or cut it into a 2D plan, section or elevation with hatching and line weights.</p>
+</lead>
+<what>
+  <dl class="rows">
+    <div><dt>Drawings</dt><dd>SVG, DXF, PDF, print</dd></div>
+    <div><dt>Models</dt><dd>IFC, IFCX, glTF, OBJ, USD, CityJSON, LandXML, Rhino 3dm</dd></div>
+    <div><dt>Data</dt><dd>CSV, JSON-LD, Parquet, GeoParquet</dd></div>
+  </dl>
+</what>
+<how>
+  <x-code lang="ts" title="A floor plan at 8 m, as SVG">
+import { generateFloorPlan, exportToSVG }
+  from '@ifc-lite/drawing-2d';
+
+// meshes: from geometry.process(bytes)
+const plan = await generateFloorPlan(meshes, 8,
+  { includeProjection: false });
+const svg = exportToSVG(plan,
+  { showHatching: true });
+  </x-code>
+  <p class="more"><a href="/docs/guide/drawing-2d/">2D drawings</a> <a href="/docs/guide/exporting/">Exporting</a> <a href="/docs/guide/section-planes/">Cutting planes</a></p>
+</how>
+<proof>
+  <figure class="plan"><a href="/samples/terrace-og2.svg"><img src="/samples/terrace-og2.svg" width="1181" height="598" loading="lazy" alt="Floor plan of the second upper storey: a core with stairs, rooms on both sides of a corridor, a glazed facade and a row of piers outside it."></a>
+  <figcaption>OG2 of the building on this page, cut with the code under How. Our own script adds the room names from the IfcSpace elements and crops the sheet. <a href="/world/model/terrace.ifc" download>terrace.ifc, {{terrace.size}}</a></figcaption></figure>
+</proof>

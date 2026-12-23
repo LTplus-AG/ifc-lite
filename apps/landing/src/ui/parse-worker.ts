@@ -1,0 +1,53 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Reads an IFC file and makes its triangles, off the page's thread, with the engine the npm packages ship. */
+import type { IfcAPI } from '@ifc-lite/wasm';
+import { workerScope } from '../worker-scope.js';
+import { measure, type Measured } from './measure.js';
+
+/** A small file the engine reads first, unmeasured: its first run also pays for starting up. */
+const WARM_UP = '/samples/hello-wall.ifc';
+
+export type Request = { url: string; name: string } | { file: File };
+export type Reply =
+  | { kind: 'step'; step: 'load' | 'read' }
+  | ({ kind: 'done' } & Measured)
+  | { kind: 'failed'; reason: string };
+
+interface Engine { default(options: { module_or_path: string }): Promise<unknown>; IfcAPI: new () => IfcAPI }
+
+const scope = workerScope<Request, Reply>();
+const say = (reply: Reply): void => scope.postMessage(reply);
+
+let engine: Promise<IfcAPI> | undefined;
+async function load(): Promise<IfcAPI> {
+  // Not bundled: the engine is fetched when it is asked for, and only then.
+  const url = `${location.origin}/wasm/ifc-lite.js`;
+  const module = (await import(/* @vite-ignore */ url)) as Engine;
+  await module.default({ module_or_path: '/wasm/ifc-lite_bg.wasm' });
+  const api = new module.IfcAPI();
+  measure(api, await bytesOf({ url: WARM_UP, name: WARM_UP }), WARM_UP);
+  return api;
+}
+
+async function bytesOf(request: Request): Promise<Uint8Array> {
+  if ('file' in request) return new Uint8Array(await request.file.arrayBuffer());
+  const response = await fetch(request.url);
+  if (!response.ok) throw new Error(`${request.url}: ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+scope.addEventListener('message', ({ data }) => {
+  void (async () => {
+    if (!engine) say({ kind: 'step', step: 'load' });
+    engine ??= load();
+    const [api, bytes] = await Promise.all([engine, bytesOf(data)]);
+    say({ kind: 'step', step: 'read' });
+    say({ kind: 'done', ...measure(api, bytes, 'file' in data ? data.file.name : data.name) });
+  })().catch((error: unknown) => {
+    // The page ends this worker now: an engine that failed once cannot be trusted with the next file.
+    say({ kind: 'failed', reason: error instanceof Error ? error.message : String(error) });
+  });
+});

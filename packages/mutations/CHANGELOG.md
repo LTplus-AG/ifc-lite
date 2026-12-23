@@ -1,5 +1,28 @@
 # @ifc-lite/mutations
 
+## 5.3.0
+
+### Minor Changes
+
+- [#14491](https://github.com/LTplus-AG/ifc-lite/pull/14491) [`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360) Thanks [@louistrue](https://github.com/louistrue)! - A duplicated or mirrored element keeps the property edits of its source. When the property set was saved in the file, a changed, added, renamed or deleted property came back on the copy with the value from the file. A property or quantity set deleted from the source no longer shows on its duplicate in the viewer either.
+  
+  An element can have an ordinary property set with the same name as one of its read-only predefined sets, such as a door lining. The ordinary set is copied with its edits too, and the predefined one stays as it is. `MutablePropertyView.createPropertySet` takes an optional last argument `besidePredefined` for this; without it, such a name is refused as before.
+
+- [#13912](https://github.com/LTplus-AG/ifc-lite/pull/13912) [`1a8894e`](https://github.com/LTplus-AG/ifc-lite/commit/1a8894e89962f17e7cb0e0801db3bfd713a0a631) Thanks [@Blogbotana](https://github.com/Blogbotana)! - Update exhaustive `MutationType` handlers for `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET` before upgrading. Pass `{ globalId }` to `deletePropertySet` or `deleteQuantitySet` to detach one source set. STEP export preserves other same-named sets and the original references of other owners.
+  Detaching the derived `IfcxParam_Values` set by its GlobalId is refused, like its other edits.
+
+### Patch Changes
+
+- [#14553](https://github.com/LTplus-AG/ifc-lite/pull/14553) [`9680385`](https://github.com/LTplus-AG/ifc-lite/commit/96803856f2cec6334b03d58940fbbcd227c5d40e) Thanks [@louistrue](https://github.com/louistrue)! - Importing a change file now checks the rows of a created property or quantity set. A malformed row is left out with a console warning; before, it was written into the model as it was.
+
+- [#14556](https://github.com/LTplus-AG/ifc-lite/pull/14556) [`937944f`](https://github.com/LTplus-AG/ifc-lite/commit/937944f4ee0945d28587a3f9c68a8735d69f5c1c) Thanks [@louistrue](https://github.com/louistrue)! - Refuse to detach the derived `IfcxParam_Values` set by its GlobalId even before the property extractor is installed. A stored journal or snapshot that contains such a detach still loads, and the set stays visible and read-only. Restoring IFCX from STEP no longer removes a same-named property set when a replayed detach matches no set. The error for a detach that matches nothing now says that the set must have properties.
+
+- [#14528](https://github.com/LTplus-AG/ifc-lite/pull/14528) [`c51fccd`](https://github.com/LTplus-AG/ifc-lite/commit/c51fccdf2b60421e3733751f24f6f499434f2d29) Thanks [@louistrue](https://github.com/louistrue)! - Undoing the delete of an added record puts it back at its old position among the added records. It used to return after all other added records, which changed the line order of the exported file. This also holds when one step deletes several records. A record that is new to the view is still added at the end. Restoring a record that had no entries of its own in the mutation list, such as one put into the view with `restoreNewEntity`, no longer leaves a `DELETE_ENTITY` entry there. Undoing deletes in a session with many added records is much faster.
+
+- [#14615](https://github.com/LTplus-AG/ifc-lite/pull/14615) [`90d0b37`](https://github.com/LTplus-AG/ifc-lite/commit/90d0b379b5dedb62433dbbf73eb48c8750bd1af6) Thanks [@louistrue](https://github.com/louistrue)! - Undoing an unrecorded delete of an added entity keeps the entity's history rows in their old places, so the next undo reverts the step before it. If the inverse does not restore the entity, as in `mutation_undo`, the undo now fails with an error and changes nothing. A recorded step that deletes and restores the same entity no longer moves its history rows.
+- Updated dependencies [[`ed705ee`](https://github.com/LTplus-AG/ifc-lite/commit/ed705ee86f3a3ff82811a324d909b0a70bd04360), [`e38c3e4`](https://github.com/LTplus-AG/ifc-lite/commit/e38c3e4cbfed6ab7984b27fb3f7e645bd9124e20)]:
+  - @ifc-lite/data@7.4.1
+
 ## 5.2.0
 
 ### Minor Changes

@@ -20,17 +20,18 @@ export function targetCrsOf(effective: EffectiveEntityIndex, ctx: GeorefLookupCo
 export const UNPLANNED_REFUSAL = 'Georeferencing was not exported:';
 
 const CRS_BESIDE_ANOTHER_TARGET =
-  "Cannot create IfcProjectedCRS: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
+  "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
 
 /**
- * Refuse a CRS edit that would create an IfcProjectedCRS while the file's
- * conversion targets another live CRS (an IfcGeographicCRS). Nothing would
- * reference the new record, and a new position would go to the conversion onto
- * the other CRS: the edit is lost on reopening and the position is wrong. Call
- * it before the pass is changed, and only when the file has no IfcProjectedCRS.
+ * Refuse a CRS edit while the file's conversion targets a live CRS that is not
+ * an IfcProjectedCRS (an IfcGeographicCRS). The edit could only reach a record
+ * the conversion does not reference, a new one or an unrelated one in the file,
+ * and a new position would go to the conversion onto the other CRS: the edit is
+ * lost on reopening and the position is wrong. Call it before the pass is changed.
  */
-export function refuseCrsBesideAnotherTarget(pass: ExportPass, targetCrsId: number | undefined): void {
-  if (targetCrsId !== undefined && pass.effective.has(targetCrsId)) throw new Error(`${UNPLANNED_REFUSAL} ${CRS_BESIDE_ANOTHER_TARGET}`);
+export function refuseCrsBesideAnotherTarget(pass: ExportPass, targetCrsId: number | undefined, projectedCrsIds: readonly number[] | undefined): void {
+  if (targetCrsId === undefined || projectedCrsIds?.includes(targetCrsId) || !pass.effective.has(targetCrsId)) return;
+  throw new Error(`${UNPLANNED_REFUSAL} ${CRS_BESIDE_ANOTHER_TARGET}`);
 }
 
 /**

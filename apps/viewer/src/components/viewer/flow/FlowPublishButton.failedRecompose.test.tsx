@@ -15,7 +15,6 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createCollabSession, createEntity, setAttribute } from '@ifc-lite/collab';
@@ -26,8 +25,8 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
-import { deferred } from '@/test/race.js';
 import { cleanup, click, render, settle, type, waitFor } from '@/test/render.js';
+import { slowSample } from '@/test/slow-sample.js';
 import { editAtPreflightRead, failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 import { dataMutationPermission } from '@/store/mutation-permission';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -230,16 +229,8 @@ for (const mode of ['flow', 'viewer', 'session'] as const) {
 const STILL_LOADING = /A model is still loading\. Wait until it has loaded before you publish\./;
 /** Starts adding a sample whose first read waits for `release`, as a large file's does. */
 function addSlowly(): { added: Promise<string | null>; release: () => void } {
-  const held = deferred();
-  const file = new File([new Uint8Array(readFileSync(new URL('../../../../public/samples/hello-wall.ifcx', import.meta.url)))], 'hello-wall.ifcx');
-  const slice = file.slice.bind(file), read = file.arrayBuffer.bind(file);
-  file.arrayBuffer = async () => { await held.promise; return read(); };
-  file.slice = (...range) => {
-    const part = slice(...range), readPart = part.arrayBuffer.bind(part);
-    part.arrayBuffer = async () => { await held.promise; return readPart(); };
-    return part;
-  };
-  return { added: hookApi!.addModel(file), release: held.resolve };
+  const { file, release } = slowSample('hello-wall.ifcx');
+  return { added: hookApi!.addModel(file), release };
 }
 /** The slow add finishes beside the composition, and the draft is still there. */
 async function bothStayOpen(slow: ReturnType<typeof addSlowly>, modelId: string): Promise<void> {

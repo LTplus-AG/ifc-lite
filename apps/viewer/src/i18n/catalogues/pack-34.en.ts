@@ -111,6 +111,7 @@ export const pack34En = {
   },
   'layersPanel.merge.discardEditsConfirm': 'Load and discard changes',
   'layersPanel.merge.editedWhileLoading': "The open models were edited while '{ref}' was loading, so they stay open. Export the changes, or load the ref again.",
+  'layersPanel.merge.modelLoading': 'A model is still loading. Wait until it has loaded, then load the ref again.',
   // LayerProvenanceDetail
   'layersPanel.provenance.noManifest': 'No provenance manifest — this layer is unsigned raw IFCX (an import or a foreign file).',
   'layersPanel.provenance.checksNoneAttached': 'none attached',

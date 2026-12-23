@@ -116,6 +116,7 @@ export const pack22Fr = {
   },
   'layersPanel.merge.discardEditsConfirm': 'Charger et abandonner les modifications',
   'layersPanel.merge.editedWhileLoading': 'Les modèles ouverts ont été modifiés pendant le chargement de « {ref} » ; ils restent donc ouverts. Exportez les modifications ou chargez de nouveau la référence.',
+  'layersPanel.merge.modelLoading': 'Un modèle est encore en cours de chargement. Attendez qu’il soit chargé, puis chargez de nouveau la référence.',
   // LayerProvenanceDetail
   'layersPanel.provenance.noManifest': 'Aucun manifeste de provenance — cette couche est de l’IFCX brut non signé (une importation ou un fichier externe).',
   'layersPanel.provenance.checksNoneAttached': 'aucun joint',

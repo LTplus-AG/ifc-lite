@@ -15,6 +15,7 @@ import { act } from 'react';
 import { computeLayerId, setProvenance, type IfcxFile } from '@ifc-lite/ifcx';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
 import { onPreflightRead } from '@/test/preflight-read.js';
+import { slowSample } from '@/test/slow-sample.js';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { useIfcFederation } from '@/hooks/useIfcFederation';
@@ -181,3 +182,30 @@ it('agreeing covers the edits that were counted, not one made after the question
   assert.equal(unexported(), 1);
   assert.equal(useViewerStore.getState().models.has(modelId), true);
 });
+
+for (const when of ['before the click', 'while the layers are read'] as const) {
+  it(`does not drop a model whose load starts ${when}`, async (t: TestContext) => {
+    const { modelId } = await mergedRef();
+    const { file, release } = slowSample('hello-wall.ifcx');
+    let adding: Promise<string | null> | undefined;
+    if (when === 'before the click') {
+      act(() => { adding = hookApi!.addModel(file); });
+      await waitFor(() => useViewerStore.getState().loading, 'the add is running');
+    } else {
+      const read = Blob.prototype.arrayBuffer;
+      t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+        if (!adding && this instanceof File) adding = hookApi!.addModel(file); // the first file read is a layer of the ref
+        return read.call(this);
+      });
+    }
+    pressLoad();
+    await waitFor(() => getToasts().some((item) => item.type === 'error'), 'the button says why it does not load');
+    assert.deepEqual(getToasts().filter((item) => item.type === 'error').map((item) => item.message), [resolve('layersPanel.merge.modelLoading')]);
+    release();
+    let added: string | null = null;
+    await act(async () => { added = await adding!; });
+    assert.ok(added, 'the model was added');
+    assert.deepEqual([...useViewerStore.getState().models.keys()], [modelId, added]);
+    assert.equal(loadedToast(), false);
+  });
+}

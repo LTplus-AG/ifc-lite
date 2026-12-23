@@ -41,7 +41,7 @@ The **Merge** section appears once the browser store holds a layer, even before 
 2. **Preview** shows how many changes merge automatically and how many conflict, and lists the ref's required checks. When the ref has no shared base with the candidate, a warning says so.
 3. Decide each conflict: **ours**, **theirs**, or **edit** (a JSON object of replacement attributes). **all ours** and **all theirs** decide every conflict at once. A failing required check needs a waiver with a reason; the reason is recorded in the merge manifest.
 4. **Merge** (or **Merge with resolutions**) fast-forwards the ref or writes a merge layer. A ref policy can still refuse it.
-5. For a local ref, **Load merged ref** loads the merged stack and closes the open models. When they hold changes that were not exported, the viewer asks before it discards them.
+5. For a local ref, **Load merged ref** loads the merged stack and closes the open models. When they hold changes that were not exported, the viewer asks before it discards them. While a model is still loading, the ref is not loaded.
 
 ## Reviewing on a registry
 

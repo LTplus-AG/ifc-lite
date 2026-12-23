@@ -129,6 +129,7 @@ export const pack25Ru = {
   },
   "layersPanel.merge.discardEditsConfirm": "Загрузить и отменить изменения",
   "layersPanel.merge.editedWhileLoading": "Открытые модели были изменены во время загрузки '{ref}', поэтому они остаются открытыми. Экспортируйте изменения или загрузите ссылку ещё раз.",
+  "layersPanel.merge.modelLoading": "Модель ещё загружается. Дождитесь окончания загрузки, затем загрузите ссылку ещё раз.",
   "layersPanel.provenance.noManifest": "Отсутствует манифест происхождения — этот слой представляет собой неподписанный необработанный файл IFCX (импортный или внешний файл).",
   "layersPanel.provenance.checksNoneAttached": "ничего не прикреплено",
   "layersPanel.provenance.checkPassAriaLabel": "пройдено",

@@ -107,6 +107,7 @@ export const pack24De = {
   },
   'layersPanel.merge.discardEditsConfirm': 'Laden und Änderungen verwerfen',
   'layersPanel.merge.editedWhileLoading': 'Die geöffneten Modelle wurden bearbeitet, während „{ref}“ geladen wurde, und bleiben deshalb geöffnet. Exportiere die Änderungen oder lade die Ref erneut.',
+  'layersPanel.merge.modelLoading': 'Ein Modell wird noch geladen. Warte, bis es geladen ist, und lade die Ref dann erneut.',
   'layersPanel.provenance.noManifest': 'Kein Herkunftsmanifest – diese Ebene ist unsigniertes IFCX (ein Import oder eine fremde Datei).',
   'layersPanel.provenance.checksNoneAttached': 'keine angehängt',
   'layersPanel.provenance.checkPassAriaLabel': 'bestanden',

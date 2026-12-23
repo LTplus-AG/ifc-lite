@@ -121,6 +121,7 @@ export const pack27It = {
   },
   'layersPanel.merge.discardEditsConfirm': 'Carica e scarta modifiche',
   'layersPanel.merge.editedWhileLoading': 'I modelli aperti sono stati modificati durante il caricamento di «{ref}», quindi restano aperti. Esporta le modifiche o carica di nuovo il ref.',
+  'layersPanel.merge.modelLoading': 'Un modello è ancora in caricamento. Attendi che sia caricato, poi carica di nuovo il ref.',
   'layersPanel.provenance.noManifest': 'Nessun manifest di provenienza: questo layer è IFCX grezzo non firmato (un’importazione o un file esterno).',
   'layersPanel.provenance.checksNoneAttached': 'nessuno allegato',
   'layersPanel.provenance.checkPassAriaLabel': 'superato',

@@ -6,6 +6,7 @@ import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useIfc } from '@/hooks/useIfc';
+import { CompositionBusy } from '@/hooks/ingest/federatedIfcxActions';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
 import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
@@ -24,7 +25,8 @@ function unexportedEdits() {
 /**
  * Load merged ref: composes a local ref's stack, which closes the open models. Edits that were not
  * exported go with them, so the user is asked first. The answer covers the edits that were there:
- * one made while the layers load stops the load right before the scene is replaced.
+ * one made while the layers load stops the load right before the scene is replaced. A model that is
+ * still loading is not open yet and would be dropped without a word, so nothing is loaded then.
  */
 export function useLoadMergedRef(target: MergeTarget | null, setBusy: (busy: boolean) => void): () => Promise<void> {
   const { t } = useTranslation();
@@ -33,6 +35,10 @@ export function useLoadMergedRef(target: MergeTarget | null, setBusy: (busy: boo
   return useCallback(async () => {
     if (!target || target.kind !== 'local') return;
     const ref = target.refName;
+    if (useViewerStore.getState().loading) {
+      toast.error(t('layersPanel.merge.modelLoading'));
+      return;
+    }
     setBusy(true);
     try {
       const agreed = unexportedEdits();
@@ -51,9 +57,9 @@ export function useLoadMergedRef(target: MergeTarget | null, setBusy: (busy: boo
         (file, i) => new File([JSON.stringify(file)], `${ref}-${i}.ifcx`, { type: 'application/json' }),
       );
       // A failed or cancelled composition resolves too; a failure's error card says why (#12335).
-      if (await loadFederatedIfcx(files, keepNewEdits) === 'loaded') toast.success(t('layersPanel.merge.toastLoadedRef', { ref, count: files.length }));
+      if (await loadFederatedIfcx(files, keepNewEdits, undefined, true, { requireIdle: true }) === 'loaded') toast.success(t('layersPanel.merge.toastLoadedRef', { ref, count: files.length }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof CompositionBusy ? t('layersPanel.merge.modelLoading') : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }

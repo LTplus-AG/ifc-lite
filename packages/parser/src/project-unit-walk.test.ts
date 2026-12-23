@@ -328,6 +328,36 @@ describe('the native read path keeps its walk from before #7547', () => {
     expect(units.resolvedForUnitType('LINEARVELOCITYUNIT')).toEqual({ symbol: 'm', siScale: 1 });
   });
 
+  // A survey chain of 66 feet, the foot 0.3048 m: #10 -> #11 -> #20 -> #21 -> #2.
+  const SURVEY_CHAIN = [
+    "#10=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'SURVEY_CHAIN',#11);", '#11=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(66.),#20);',
+    "#20=IFCCONVERSIONBASEDUNIT($,.LENGTHUNIT.,'FOOT',#21);", '#21=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#2);', METRE(2),
+  ];
+
+  it('a conversion unit defined through another one resolves as in the saved file, also in the project assignment', () => {
+    expect(native(SURVEY_CHAIN)?.resolved.siScale).toBeCloseTo(20.1168, 10);
+    expect(native(SURVEY_CHAIN)).toEqual(resolve(SURVEY_CHAIN));
+    const { source, entityIndex, read } = nativeReader([PROJECT, '#3=IFCUNITASSIGNMENT((#10));', ...SURVEY_CHAIN]);
+    const units = extractProjectUnits(source, entityIndex, undefined, read);
+    expect(units.resolvedForUnitType('LENGTHUNIT')).toEqual(extractProjectUnits(source, entityIndex).resolvedForUnitType('LENGTHUNIT'));
+    expect(units.resolvedForUnitType('LENGTHUNIT')?.siScale).toBeCloseTo(20.1168, 10);
+  });
+
+  it('the record the reader returns decides, not the saved index: an edited or added inner unit is followed', () => {
+    const { extractor, entityIndex } = indexed(SURVEY_CHAIN.filter((line) => !line.startsWith('#20=')));
+    entityIndex.byId.set(20, { ...entityIndex.byId.get(2)!, expressId: 20, type: 'IFCSIUNIT' });
+    const foot = nativeReader(SURVEY_CHAIN).read;
+    for (const index of [entityIndex, { ...entityIndex, byId: new Map([...entityIndex.byId].filter(([id]) => id !== 20)) }]) {
+      expect(resolveUnitByRef(extractor, index, 10, foot)?.resolved.siScale).toBeCloseTo(20.1168, 10);
+    }
+  });
+
+  it('a conversion unit that loops, or whose inner factor cannot be read, stays refused', () => {
+    const [unit, measure, foot, , metre] = SURVEY_CHAIN;
+    expect(native([unit, '#11=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(66.),#10);'])).toBeNull();
+    expect(native([unit, measure, foot, '#21=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#2);', metre])).toBeNull();
+  });
+
   it('a unit type filter skips other units but still refuses a member that is not a unit', () => {
     const lengths = new Set(['LENGTHUNIT']);
     const time = nativeReader([PROJECT, METRE(2), SECOND(4), '#3=IFCUNITASSIGNMENT((#2,#4));']);

@@ -277,12 +277,15 @@ function conversionFactorScale(extractor: EntityExtractor, entityIndex: EntityBy
   const compRef = attrs[1];
   // @raw-entity-enumeration-ok follow the source unit component reference
   const cRef = typeof compRef === 'number' ? entityIndex.byId.get(compRef) : undefined;
-  if (!readEntity && cRef && cRef.type.toUpperCase() !== 'IFCSIUNIT') {
-    const unit = withOffset ? null : once(walk, cRef, 'factorUnit', () => resolveUnit(extractor, entityIndex, cRef.expressId, readEntity, walk, 'factorUnit'));
+  // A native reader's record decides its type: an edit may have retyped or added it.
+  const current = readEntity && typeof compRef === 'number' ? readEntity(compRef) : null;
+  const compType = (readEntity ? current : cRef)?.type.toUpperCase();
+  if (typeof compRef === 'number' && compType && compType !== 'IFCSIUNIT') {
+    const unit = withOffset ? null : once(walk, cRef, 'factorUnit', () => resolveUnit(extractor, entityIndex, compRef, readEntity, walk, 'factorUnit'));
     return !unit || unit.resolved.siOffset ? null : value * unit.resolved.siScale;
   }
   if (!chargeRead(walk, cRef, 'factorUnit')) return null;
-  const comp = readEntity && typeof compRef === 'number' ? readEntity(compRef) : cRef ? once(walk, cRef, 'factorUnit', () => extractor.extractEntity(cRef)) : null;
+  const comp = readEntity ? current : cRef ? once(walk, cRef, 'factorUnit', () => extractor.extractEntity(cRef)) : null;
   if (comp?.type.toUpperCase() !== 'IFCSIUNIT') return null;
   const cAttrs = comp.attributes ?? [];
   const name = typeof cAttrs[3] === 'string' ? cAttrs[3] : null;

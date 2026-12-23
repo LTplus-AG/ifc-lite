@@ -101,7 +101,12 @@ fn cell(p: &[f32]) -> Cell {
 /// no more than two steps off the axis, which is what f32 storage of a
 /// straight extrusion edge can amount to.
 fn depth_edges(cutter: &Mesh, depth: Vector3<f64>) -> Vec<(Cell, Cell)> {
-    let at = |i: u32| cutter.positions.get(i as usize * 3..i as usize * 3 + 3);
+    // Checked: `i * 3` wraps a 32-bit `usize` (wasm32) onto an in-range,
+    // misaligned slice where a 64-bit target reads nothing.
+    let at = |i: u32| {
+        let start = (i as usize).checked_mul(3)?;
+        cutter.positions.get(start..start.checked_add(3)?)
+    };
     let mut edges = Vec::new();
     for t in cutter.indices.chunks_exact(3) {
         for (i, j) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {

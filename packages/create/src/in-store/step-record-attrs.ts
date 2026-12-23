@@ -15,7 +15,7 @@
  * nested lists, with the session's positional edits and retype on top.
  */
 
-import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, splitStepTopLevel, stepRecordWidthRefusal } from '@ifc-lite/encoding';
 import { serializeStepValue } from '@ifc-lite/export/step-records';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -35,6 +35,8 @@ export function readFileRecord(store: IfcDataStore, view: MutablePropertyView, i
   if (open < 0 || close < open) return null;
   let attributes: IfcAttributeValue[];
   try {
+    const refusal = stepRecordWidthRefusal(text, open + 1);
+    if (refusal !== undefined) throw new Error(refusal);
     attributes = parseStepAttributeList(text.slice(open + 1, close));
   } catch (cause) {
     throw new Error(`Cannot copy STEP record #${id}`, { cause });

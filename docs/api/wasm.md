@@ -105,9 +105,10 @@ const api = new IfcAPI();
 
 In a worker, initialize the evaluator from `@ifc-lite/wasm/ifcx-param` and call
 `evaluateIfcxParamSlice(definitionJson, valuesJson, profile)`. The evaluator uses
-ifcx-param 0.4.0. Pass stored input values as a JSON object with quantities in
-SI units. The profile is an array of representation names. The evaluator
-includes `Body` automatically.
+ifcx-param 0.5.0, and ifc-lite's kernel computes its `difference` and `union`
+solids. Pass stored input values as a JSON object with quantities in SI units.
+The profile is an array of representation names. The evaluator includes `Body`
+automatically.
 
 An `ok` result includes the source hash, evaluation records and baked children.
 Each child has a name, node path, output digest, flat `Float64Array` positions
@@ -252,6 +253,9 @@ finalizePrepassStylesFromSource(
   planeAngleToRadians: number, definesByTypeSpans?: Uint32Array,
 ): any;
 ```
+
+`definesByTypeSpans` lists the `IfcRelDefinesByType` records as `[id, start, length]` triples; without it, an
+element whose material is assigned only to its type keeps the default colour.
 
 Call `setSourceBytes` before these methods and `setEntityIndex` before resolving
 or finalizing styles. They use the same scanner and style processing as the
@@ -455,8 +459,12 @@ The global instance plan is opt-in; nothing changes until it is installed.
 - When enabled, call `takeGpuParametric(): Uint8Array` on the `MeshCollection` returned by `processGeometryBatch` or the `PartitionedBatch` returned by `processGeometryBatchPartitioned` before freeing it. Emitted elements are absent from the CPU meshes. The first call transfers the descriptors and subsequent calls return an empty array. Disable the flag and reprocess the batch to obtain CPU meshes if GPU processing fails.
 - An `IFGP` record whose kind has bit 31 set carries the item's authored metallic and roughness as two little-endian f32 values before its geometry payload, NaN when a lane is not authored. Its payload length includes these 8 bytes. A GPU product takes its colour and finish with the CPU precedence: the item's own style, then a single material colour, then the element style. Products with several material colours or several solid records, and extrusions whose CPU mesh would open at a nearly collinear profile vertex that GPU sanitizing drops, stay on the CPU.
 
-`getPipelineDiagnostics()` returns a plain object with `schemaVersion: 2`.
-In version 2, `silentNoOps` counts clean rectangular cuts whose area and
+`getPipelineDiagnostics()` returns a plain object with `schemaVersion: 3`.
+In version 3, `totalCsgFailures` counts a failed boolean item once for every
+product that uses it, and `productsWithFailures` counts those products. Two
+cases differ: a product placed from an `IfcMappedItem` source or instanced
+template that another product meshed does not repeat the failures inside it, and
+a failed boolean inside an `IfcCsgSolid` raises the totals only. Since version 2, `silentNoOps` counts clean rectangular cuts whose area and
 volume stayed within 0.1% of the original. Version 1 used equal triangle counts.
 Its additive fields `refusedInputElements` count attempted jobs that refused
 input (a retry counts again), while `refusedPrepassRecords` counts distinct

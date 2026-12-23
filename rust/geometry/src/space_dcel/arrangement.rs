@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+mod junctions;
+
 use rustc_hash::FxHashMap;
 
 use super::geom2d::line_intersection;
@@ -73,56 +75,12 @@ impl Arrangement {
             }
         }
 
-        // 2. T-junction snap: a dangling endpoint that lands inside another
-        // segment splits that host at the projection.
-        let mut guard = 0usize;
-        let limit = (segments.len() * 5).max(50);
-        loop {
-            let mut applied = false;
-            let endpoints: Vec<usize> = {
-                let mut s: Vec<usize> = segs.iter().flat_map(|s| [s.a, s.b]).collect();
-                s.sort_unstable();
-                s.dedup();
-                s
-            };
-            for vid in endpoints {
-                let p = vertices[vid];
-                for si in 0..segs.len() {
-                    let Seg { a, b, source, half_thickness } = segs[si];
-                    if a == vid || b == vid {
-                        continue;
-                    }
-                    if let Some((proj, t)) = closest_point_on_segment(p, vertices[a], vertices[b]) {
-                        let ddx = proj[0] - p[0];
-                        let ddy = proj[1] - p[1];
-                        if ddx * ddx + ddy * ddy > snap_sq {
-                            continue;
-                        }
-                        if !(1e-6..=1.0 - 1e-6).contains(&t) {
-                            continue; // endpoint, not interior
-                        }
-                        segs[si] = Seg { a, b: vid, source, half_thickness };
-                        segs.push(Seg { a: vid, b, source, half_thickness });
-                        applied = true;
-                        // Apply ALL splits found this sweep (one per endpoint), not
-                        // one per full O(n^2) pass: the T-junction fixpoint is
-                        // order-independent (each split only subdivides an existing
-                        // segment at an existing vertex), so this converges in a few
-                        // sweeps instead of O(n) -> drops the pass from O(n^3) to
-                        // ~O(n^2). Break only the inner scan for this endpoint.
-                        break;
-                    }
-                }
-            }
-            guard += 1;
-            if !applied || guard >= limit {
-                break;
-            }
-        }
+        // 2. Resolve T junctions before collecting interior crossings.
+        junctions::split_at_endpoints(&mut segs, &vertices, snap_sq, segments.len());
 
         // 3. Interior crossings: collect every split position per seed segment
         // in one O(N²) pass (bbox-pruned), then cut each segment once.
-        let seeds: Vec<Seg> = segs.clone();
+        let seeds = segs;
         let mut splits: Vec<Vec<(f64, usize)>> =
             seeds.iter().map(|s| vec![(0.0, s.a), (1.0, s.b)]).collect();
         let bboxes: Vec<[f64; 4]> = seeds

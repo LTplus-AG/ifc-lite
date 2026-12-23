@@ -28,8 +28,20 @@
 //! | `directed_closed_exact` | `Bits` | reject | every edge nets to zero |
 //! | `undirected_defect_count` | `GridDiv(1e-4)` | skip triangle | uses per undirected edge |
 //! | `strictly_paired_at(k)` | `GridMul(k)` | skip triangle | exactly one use each way |
+//! | [`closed_enough_to_emit`] | `GridDiv(1e-4)` | skip triangle | the emit name of `closed_or_hairline` |
+//! | [`ClosureVerdict`] | `GridDiv(1e-4)` in the mesh unit | skip triangle | one walk, both directed verdicts |
+//! | [`is_watertight`] | `GridDiv(1e-4)` | skip triangle | exactly one use each way, at least one edge |
 //!
 //! Unifying those is a policy change, not a refactor, and is not done here.
+//!
+//! # Measures
+//!
+//! | Measure | Reads |
+//! |---|---|
+//! | [`signed_volume`], [`signed_volume_about`] | divergence-theorem volume about [`volume_reference`] or a given point |
+//! | [`volume_reference`] | centre of the bounds of the referenced vertices |
+//! | `surface_area` | total triangle area, `None` for invalid geometry |
+//! | [`triangle_shape`] | the census's sliver count and worst aspect |
 //!
 //! The module is `pub(crate)`, and `pub` under the `test-support` feature so
 //! the shared test oracles can delegate to it.
@@ -44,14 +56,16 @@ mod volume;
 #[cfg(test)]
 pub(crate) mod closure_tests;
 
-// Not every re-export has a caller in every feature set (the shared oracles and
-// the manifold gate are opt-in).
-#[allow(unused_imports)]
 pub use closure::{
-    closed_enough_to_emit, closed_or_hairline, directed_closed, directed_closed_exact,
-    edge_multiplicity_defects, is_watertight, strictly_paired_at, undirected_defect_count,
-    ClosureVerdict, EdgeMultiplicityDefects,
+    closed_enough_to_emit, directed_closed, directed_closed_exact, is_watertight, strictly_paired_at,
+    undirected_defect_count, ClosureVerdict,
 };
+// Named only by tests and the shared test oracles.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unused_imports))]
+pub use closure::{closed_or_hairline, EdgeMultiplicityDefects};
+// Called there and by the opt-in manifold gate.
+#[cfg_attr(not(any(test, feature = "csg_manifold_gate", feature = "test-support")), allow(unused_imports))]
+pub use closure::edge_multiplicity_defects;
 pub(crate) use area::surface_area;
 pub use ledger::{Degenerate, EdgeLedger, Key3, VertexKey};
 pub use shape::triangle_shape;

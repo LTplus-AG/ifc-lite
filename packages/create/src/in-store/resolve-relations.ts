@@ -15,14 +15,9 @@ import type { SpatialAnchorSchema } from './anchor.js';
 import type { ExistingRelatedList } from './cost.js';
 import type { AuthoringAnchor } from './element-type.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
+import { refId } from './host-geometry-frame.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 import { conformsTo, schemaRegistry } from './schema-attributes.js';
-
-function refId(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return value;
-  if (typeof value === 'string' && /^#[1-9][0-9]*$/.test(value)) return Number(value.slice(1));
-  return null;
-}
 
 /** Owner history, schema and length unit of a model, with the same IFC2X3 owner-history rule as `resolveSpatialAnchor`. */
 export function resolveAuthoringAnchor(store: IfcDataStore, view?: MutablePropertyView | null): AuthoringAnchor {

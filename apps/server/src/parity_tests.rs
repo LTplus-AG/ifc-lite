@@ -610,6 +610,30 @@ async fn streaming_zero_batch_sizes_still_complete() {
     );
 }
 
+/// Every retired suffix of `symbolic_cache_key`, for every test that plants old
+/// symbols. v1: no fill provenance (#4459). v2: before the mesh-frame rebase
+/// (#4665). v3: keeps the site translation and rotation the server's meshes
+/// dropped (#4706). v4: fills without their authored `style` (#12726). v5: no
+/// grid axes on indexed curves (#14117). v6: raised with the other keys (#14534).
+pub(crate) const RETIRED_SYMBOLIC: [&str; 6] = [
+    "-symbolic-v1", "-symbolic-v2", "-symbolic-v3", "-symbolic-v4", "-symbolic-v5", "-symbolic-v6",
+];
+
+/// Every retired suffix of `json_response_cache_key`, whose comment says why
+/// each one was retired. v1 was never written: the first entries had no suffix.
+pub(crate) const RETIRED_JSON: [&str; 9] = [
+    "-json-v2", "-json-v3", "-json-v4", "-json-v5", "-json-v6", "-json-v7", "-json-v8", "-json-v9", "-json-v10",
+];
+
+/// A raise that forgets the lists above fails here: the current version is the
+/// one after the last retired version.
+#[test]
+fn issue_14048_retired_suffix_lists_reach_the_current_version() {
+    use crate::routes::parse::cache_keys::{json_response_cache_key, symbolic_cache_key};
+    assert_eq!(symbolic_cache_key("key"), format!("key-symbolic-v{}", RETIRED_SYMBOLIC.len() + 1));
+    assert_eq!(json_response_cache_key("key"), format!("key-json-v{}", RETIRED_JSON.len() + 2));
+}
+
 #[tokio::test]
 async fn issue_4459_old_symbolic_cache_cannot_keep_binary_routes_stale() {
     use crate::routes::parse::cache_keys::{request_cache_key, symbolic_cache_key};
@@ -622,13 +646,9 @@ async fn issue_4459_old_symbolic_cache_cannot_keep_binary_routes_stale() {
         let first_body = to_bytes(first.into_body(), usize::MAX).await.unwrap();
         let symbols = state.cache.get_bytes(&current).await.unwrap().unwrap();
         state.cache.remove(&current).await.unwrap();
-        // v1 predates direct fill provenance (#4459); v2 predates the mesh-frame
-        // rebase (#4665); v3 predates re-basing by the frame the server's own
-        // meshes were baked in, so it keeps the site translation and rotation
-        // they dropped (#4706). None may be served or replayed. Planted after
-        // the removal, so a reverted bump (where one of them IS `current`)
-        // cannot be removed here.
-        for retired in ["-symbolic-v1", "-symbolic-v2", "-symbolic-v3"] {
+        // None may be served or replayed. Planted after the removal, so a
+        // reverted bump (where one of them IS `current`) cannot be removed here.
+        for retired in RETIRED_SYMBOLIC {
             state
                 .cache
                 .set_bytes(&format!("{key}{retired}"), &symbols)
@@ -676,12 +696,9 @@ async fn issue_4459_old_json_response_is_reparsed_without_changing_request_ident
     }
     assert!(state.cache.get_bytes(&current).await.unwrap().is_some());
     state.cache.remove(&current).await.unwrap();
-    // v2 predates direct fill provenance (#4459); v3 predates the georeference
-    // factor fields (#4675); v4 predates the embedded symbols moving into the
-    // frame the same response's meshes are in (#4706). None may replay.
-    // Planted after the removal, so a reverted bump (where one of them IS
-    // `current`) cannot be removed here.
-    for retired in ["-json-v2", "-json-v3", "-json-v4"] {
+    // None may replay. Planted after the removal, so a reverted bump (where one
+    // of them IS `current`) cannot be removed here.
+    for retired in RETIRED_JSON {
         state
             .cache
             .set_bytes(&format!("{key}{retired}"), &bytes)
@@ -697,6 +714,67 @@ async fn issue_4459_old_json_response_is_reparsed_without_changing_request_ident
         body["stats"]["from_cache"], false,
         "must not replay a retired JSON response version"
     );
+}
+
+/// #14048: the entries stored under the current keys hold the symbols of the
+/// current extractor. The door swing is an arc through three listed points,
+/// sampled to 15; an older entry has straight lines through the listed four.
+#[tokio::test]
+async fn issue_14048_the_current_entries_hold_a_sampled_arc() {
+    use crate::routes::parse::cache_keys::{
+        json_response_cache_key, request_cache_key, symbolic_cache_key,
+    };
+    const DOOR: &str = "\
+#110=IFCCARTESIANPOINTLIST2D(((0.,0.),(0.9,0.),(0.636396103067893,0.636396103067893),(0.,0.9)));
+#111=IFCINDEXEDPOLYCURVE(#110,(IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)),IFCLINEINDEX((4,1))),.F.);
+#112=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#111));
+#113=IFCPRODUCTDEFINITIONSHAPE($,$,(#112));
+#114=IFCANNOTATION('AnnoDoor00000000000001',$,'Door',$,$,#40,#113);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let content = FIXTURE.replace("ENDSEC;\nEND-ISO-10303-21;\n", DOOR);
+    assert!(content.contains("#114="), "the door is in the file");
+    let state = test_state("14048-sampled-arc").await;
+    let key = request_cache_key(content.as_bytes(), &Default::default(), Default::default());
+    let response = post_content(&state, "/api/v1/parse", content.as_bytes()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // The route stores the symbols, then the response, in a spawned task.
+    let json_key = json_response_cache_key(&key);
+    let mut stored = None;
+    for _ in 0..400 {
+        stored = state.cache.get_bytes(&json_key).await.unwrap();
+        if stored.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let body: Value = serde_json::from_slice(&stored.expect("a stored response")).unwrap();
+    let sidecar = state
+        .cache
+        .get_bytes(&symbolic_cache_key(&key))
+        .await
+        .unwrap();
+    let sidecar: Value = serde_json::from_slice(&sidecar.expect("stored symbols")).unwrap();
+    for (entry, symbols) in [("response", &body["symbolic_data"]), ("symbols", &sidecar)] {
+        let lines = symbols["polylines"].as_array().expect("polylines");
+        let door = lines
+            .iter()
+            .find(|line| line["express_id"] == 114)
+            .unwrap_or_else(|| panic!("{entry}: no door in {lines:?}"));
+        let points: Vec<f64> = door["points"]
+            .as_array()
+            .expect("points")
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert_eq!(points.len(), 2 * 17, "{entry}: the swing is sampled");
+        // Between the leaf and the closing line every point is on the arc.
+        for point in points[2..32].chunks_exact(2) {
+            let radius = point[0].hypot(point[1]);
+            assert!((radius - 0.9).abs() < 1e-5, "{entry}: {point:?}");
+        }
+    }
 }
 
 /// #4706, second half: the JSON route answers a warm `CACHE_DIR` from the

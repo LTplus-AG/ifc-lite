@@ -13,6 +13,7 @@ export function changesForEntity(state: EffectiveChangesSnapshot, id: number, at
     attributeMutations: rows(state.attributeMutations, attributeKeys),
     positionalAttrMutations: one(state.positionalAttrMutations), typeMutations: one(state.typeMutations),
     newPsets: one(state.newPsets), newQsets: one(state.newQsets),
+    detachedSets: one(state.detachedSets ?? new Map()),
     deletedPsets: new Set([...state.deletedPsets].filter(key => key.startsWith(`${id}:`))),
     deletedQsets: new Set([...state.deletedQsets].filter(key => key.startsWith(`${id}:`))),
     propertyKeysByEntity: one(state.propertyKeysByEntity), quantityKeysByEntity: one(state.quantityKeysByEntity),

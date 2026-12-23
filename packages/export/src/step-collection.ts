@@ -28,7 +28,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
@@ -133,7 +133,8 @@ export function collectModifications(
       // property-set edit.
       if (mutation.type === 'UPDATE_ATTRIBUTE') continue;
 
-      if (!mutation.psetName) continue;
+      if (!mutation.psetName || mutation.setGlobalId !== undefined
+        || mutation.type === 'DETACH_PROPERTY_SET' || mutation.type === 'DETACH_QUANTITY_SET') continue;
       if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
 
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
@@ -145,7 +146,8 @@ export function collectModifications(
       }
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
     }
-    collectEffectivePropertyRenames(mutationView, entityPropMutations, renamedOwners);
+    const detachedSets: EffectiveChange[] = [];
+    collectEffectiveSetChanges(mutationView, entityPropMutations, renamedOwners, detachedSets);
     if (options.includeQuantities !== false) nominateViewBaseQuantitySets(mutationView, entityQuantMutations);
 
     // Build a reverse index of IfcRelDefinesByProperties → (relId, psetId)
@@ -153,14 +155,14 @@ export function collectModifications(
     // below previously walked every entity in `entityIndex.byId` per
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
-    const { byEntity: relDefinesByEntity, relatedByRel } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
     // session deleted has nothing left to relate, and emitting it leaves a
     // `#id` pointing at a record the export skipped. Dropped only when all of
     // them are gone: a rel that still names a live entity is that entity's
     // only link to its psets, and nothing here rewrites a RelatedObjects list.
-    for (const [relId, related] of relatedByRel) {
+    for (const [relId, { related }] of relations) {
       if (related.length > 0 && related.every((id) => pass.effective.isDeleted(id))) {
         pass.skipRelationshipIds.add(relId);
       }
@@ -169,7 +171,7 @@ export function collectModifications(
     collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relatedByRel, renamedOwners },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets },
       ctx.propertySetContext(),
     );
 
@@ -223,11 +225,12 @@ function addSetTarget(map: Map<number, Set<string>>, entityId: number, setName: 
   sets.add(setName);
 }
 
-/** Enumerate effective property/set renames when a restored overlay has no journal. */
-function collectEffectivePropertyRenames(
+/** Enumerate effective detachments and property/set renames when a restored overlay has no journal. */
+function collectEffectiveSetChanges(
   mutationView: MutablePropertyView,
   entityPropMutations: Map<number, Set<string>>,
   renamedOwners: Set<number>,
+  detachedSets: EffectiveChange[],
 ): void {
   if (typeof mutationView.getEffectiveChanges !== 'function') return;
   const recordRenameRow = (
@@ -242,7 +245,11 @@ function collectEffectivePropertyRenames(
   };
   let setsByEntity: Map<number, ReturnType<MutablePropertyView['getForEntity']>> | undefined;
   for (const change of mutationView.getEffectiveChanges()) {
-    if (!change.setName) continue;
+    if (change.setName === undefined) continue;
+    if (change.setGlobalId !== undefined) {
+      detachedSets.push(change);
+      continue;
+    }
     if (change.kind === 'property' && change.name) {
       recordRenameRow(
         change.entityId,

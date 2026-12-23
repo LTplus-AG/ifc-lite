@@ -44,6 +44,8 @@ export const loadRoomPanel = cachedAuthoringPanel(() => import('@/components/vie
 export const loadChangesPanel = cachedAuthoringPanel(() => import('@/components/viewer/ChangesPanel').then(module => ({ default: module.ChangesPanel })));
 export const loadChangeSetPanel = cachedAuthoringPanel(() => import('@/components/viewer/change-sets/ChangeSetPanel').then(module => ({ default: module.ChangeSetPanel })));
 export const loadPlacementPanel = cachedAuthoringPanel(() => import('@/components/viewer/placement/PlacementPanel').then(module => ({ default: module.PlacementPanel })));
+// Its Location, Placement and Layers tabs all edit the georeference.
+export const loadSitePanel = cachedAuthoringPanel(() => import('@/components/viewer/site-workspace/SiteWorkspacePanel').then(module => ({ default: module.SiteWorkspacePanel })));
 export const loadModelInspectorPanel = cachedAuthoringPanel(() => import('@/components/viewer/model-inspector/ModelInspectorPanel').then(module => ({ default: module.ModelInspectorPanel })));
 export const loadZonesPanel = cachedAuthoringPanel(() => import('@/components/viewer/ZonesPanel').then(module => ({ default: module.ZonesPanel })));
 export const loadCostPanel = cachedAuthoringPanel(() => import('@/components/viewer/CostPanel').then(module => ({ default: module.CostPanel })));
@@ -62,6 +64,7 @@ export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> 
     case 'changes': await loadChangesPanel(); break;
     case 'changeSets': await loadChangeSetPanel(); break;
     case 'placement': await loadPlacementPanel(); break;
+    case 'site': await loadSitePanel(); break;
     case 'model': await loadModelInspectorPanel(); break;
     case 'zones': await loadZonesPanel(); break;
     case 'cost': await loadCostPanel(); break;

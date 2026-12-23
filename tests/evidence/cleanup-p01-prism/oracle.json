@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Moving the interior step onto the far cap erases a slab, losing the analytic rebate and its signed reveal area (#13373).",
+  "key": "rust/geometry/src/router/voids/prism_cut/slabs.rs",
+  "mutation": "tests/evidence/cleanup-p01-prism/step-depth.oracle.patch",
+  "test": "rust/geometry/src/router/voids/prism_cut_tests.rs"
+}

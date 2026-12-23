@@ -161,14 +161,21 @@ where
         if let Some(coords) = extract_point_coordinates(entity_text) {
             let (x, y, z) = coords;
 
-            // Skip obviously invalid coordinates
-            if x.is_finite() && y.is_finite() && z.is_finite() {
+            // Skip coordinates no mesh can hold
+            if in_mesh_range([x, y, z]) {
                 bounds.expand(x, y, z);
             }
         }
     }
 
     bounds
+}
+
+/// Whether a mesh, whose vertices are f32, can hold the point. A coordinate
+/// beyond that range (`1.E39`) would move the centre, and with it the offset of
+/// the whole model, by more than any vertex can take back.
+fn in_mesh_range(point: [f64; 3]) -> bool {
+    point.iter().all(|v| (*v as f32).is_finite())
 }
 
 /// Extract coordinates from an IfcCartesianPoint record
@@ -232,8 +239,8 @@ where
             if let Some(coords) = extract_point_coordinates(entity_text) {
                 let (x, y, z) = coords;
 
-                // Skip invalid coordinates
-                if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                // Skip coordinates no mesh can hold
+                if !in_mesh_range([x, y, z]) {
                     continue;
                 }
 

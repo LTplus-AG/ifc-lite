@@ -9,7 +9,7 @@ use crate::placement::Axis2Placement;
 use crate::profile::Profile2D;
 use crate::profiles::ProfileProcessor;
 use crate::{Error, Mesh, Point3, Result, Vector3};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::Matrix4;
 
 /// A host or opening solid recovered as a single IfcExtrudedAreaSolid swept along
@@ -29,6 +29,7 @@ pub(crate) struct ExtrudedSolidInfo {
 }
 
 mod rectangular;
+mod sweep;
 
 /// Subtraction uses the established four-corner admission. Frame comparison
 /// also accepts redundant source vertices along straight sides (#11423).
@@ -48,14 +49,12 @@ impl GeometryRouter {
         decoder: &mut EntityDecoder,
     ) -> Result<Option<(Vector3<f64>, Option<Matrix4<f64>>)>> {
         checked_probe(|terminal| {
-            // Get ExtrudedDirection (attribute 2: IfcDirection)
-            let direction_attr = solid.get(2)?;
+            let direction_attr = solid.attr(slot::IfcExtrudedAreaSolid::EXTRUDED_DIRECTION)?;
             let direction_entity = probe_result!(terminal, decoder.resolve_ref(direction_attr))??;
             probe_result!(terminal, crate::resource::check_current())?;
             let local_dir = EntityDecoder::direction3_of(&direction_entity).map(Vector3::from)?;
 
-            // Get Position transform (attribute 1: IfcAxis2Placement3D)
-            let position_transform = match solid.get(1) {
+            let position_transform = match solid.attr(slot::IfcExtrudedAreaSolid::POSITION) {
                 Some(pos_attr) if !pos_attr.is_null() => {
                     match probe_result!(terminal, decoder.resolve_ref(pos_attr)) {
                         Some(Some(pos_entity)) if pos_entity.ifc_type == IfcType::IfcAxis2Placement3D => {
@@ -260,7 +259,7 @@ impl GeometryRouter {
 
         let mut items = Vec::new();
         for shape_rep in shape.select(element, Select::Meshed) {
-            if shape_rep.get(3).is_none() {
+            if shape_rep.attr(slot::IfcRepresentation::ITEMS.index()).is_none() {
                 continue;
             }
             match crate::resource::observe(rep_items(shape_rep, decoder).map_err(Error::from)) {
@@ -290,7 +289,7 @@ impl GeometryRouter {
             unwrap_solid(item, Some(Matrix4::identity()), UnwrapPolicy::SINGLE_UNCLIPPED, decoder).ok()??;
         let chain = chain?;
 
-        let profile_entity = decoder.resolve_ref(solid.get(0)?).ok()??;
+        let profile_entity = decoder.resolve_ref(solid.attr(slot::IfcExtrudedAreaSolid::SWEPT_AREA)?).ok()??;
         // The 2D path re-extrudes ONE outer ring with holes; a composite of
         // several disjoint areas (#7685) defers to the 3D path.
         let [profile] = <[_; 1]>::try_from(
@@ -302,15 +301,11 @@ impl GeometryRouter {
         if profile.outer.len() < 3 {
             return None;
         }
-        let depth = solid.get_float(3)?;
+        let depth = solid.real_at(slot::IfcExtrudedAreaSolid::DEPTH)?;
         if !depth.is_finite() || depth <= 0.0 {
             return None;
         }
-        let dir_local = {
-            let e = decoder.resolve_ref(solid.get(2)?).ok()??;
-            EntityDecoder::direction3_of(&e).map(Vector3::from)?
-        }
-        .try_normalize(1e-12)?;
+        let dir_local = sweep::direction(&solid, decoder)?.try_normalize(1e-12)?;
         // The 2D re-extrude is only valid when the sweep is along the profile
         // normal (local ±Z). An oblique / sheared extrusion shifts the footprint
         // with depth, so the through-cut projection would be wrong — defer.
@@ -318,13 +313,7 @@ impl GeometryRouter {
             return None;
         }
         let dir_sign = if dir_local.z >= 0.0 { 1.0 } else { -1.0 };
-        let solid_pos = match solid.get(1) {
-            Some(a) if !a.is_null() => {
-                let e = decoder.resolve_ref(a).ok()??;
-                Axis2Placement::read_3d(&e, decoder).ok()?.matrix()
-            }
-            _ => Matrix4::identity(),
-        };
+        let solid_pos = sweep::position(&solid, decoder)?;
         Some(ExtrudedSolidInfo {
             profile,
             depth,

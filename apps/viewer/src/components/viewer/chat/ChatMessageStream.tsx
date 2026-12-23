@@ -56,7 +56,7 @@ export function ChatMessageStream({
 
   return (
     <>
-      <div className="flex-1 min-h-0 overflow-y-auto relative" ref={scrollRef}>
+      <div data-chat-messages className="flex-1 min-h-0 overflow-y-auto relative" ref={scrollRef}>
         {messages.length === 0 && !streamingContent && (
           <div className="flex flex-col justify-end h-full px-3 pb-2">
             <p className="text-xs text-muted-foreground mb-2">{t('chat.panel.emptyStateHint')}</p>

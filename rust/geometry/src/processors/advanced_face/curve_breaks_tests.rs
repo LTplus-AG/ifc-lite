@@ -14,7 +14,7 @@ use ifc_lite_core::EntityDecoder;
 
 /// [`super::with_knot_breaks`] on a curve that turns at every repeated knot.
 fn with_knot_breaks(grid: &[f64], knots: &[f64], degree: usize, cap: usize, bends: impl Fn(f64, f64, f64) -> bool) -> Vec<f64> {
-    super::with_knot_breaks(grid, knots, degree, cap, |_, _| true, bends)
+    super::with_knot_breaks(grid, knots, degree, None, cap, |_, _| true, bends)
 }
 
 /// The curve bends off its chords at every knot and nowhere else.
@@ -97,7 +97,7 @@ fn close_knots_merge_alike_at_any_scale() {
     for scale in [1e-3, 1.0, 100.0, 1e6] {
         let merged = |knots: &[f64], degree| {
             let knots: Vec<f64> = knots.iter().map(|knot| knot * scale).collect();
-            super::distinct_knots(&knots, degree).into_iter().map(|(_, count)| count).collect::<Vec<_>>()
+            super::distinct_knots(&knots, degree, None).into_iter().map(|(_, count)| count).collect::<Vec<_>>()
         };
         // A quadratic's corner, split by rounding.
         assert_eq!(merged(&[0.0, 0.0, 0.0, 0.5, 0.50000000002, 1.0, 1.0, 1.0], 2), [3, 2, 3], "scale {scale}");
@@ -127,6 +127,31 @@ fn a_peak_between_three_close_knots_is_kept_at_any_scale() {
             assert_near_any(&points, corner);
         }
     }
+}
+
+/// Heavy control points carry the curve along a whole leg within a sliver of
+/// the knot range: how close two knots must be depends on the weights too, but
+/// on their ratios alone.
+#[test]
+fn a_peak_between_heavy_points_is_kept_at_any_scale() {
+    let curve = |knots: f64, weights: f64| {
+        let points: String = (0..7).map(|i| format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 1, u8::from(i == 3))).collect();
+        let [near, far, end] = [47.0, 47.000000004, 100.0].map(|knot| knot * knots);
+        let [light, heavy] = [1.0, 1e16].map(|weight| weight * weights);
+        sample(&format!(
+            "{points}#10=IFCRATIONALBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4,#5,#6,#7),.UNSPECIFIED.,.F.,.F.,(4,2,1,4),\
+(0.,{near:E},{far:E},{end:E}),.UNSPECIFIED.,({light:E},{heavy:E},{light:E},{light:E},{heavy:E},{light:E},{light:E}));\n"
+        ))
+    };
+    for (knots, weights) in [(1.0, 1.0), (1e-6, 1.0), (1e6, 1.0), (1.0, 1e-200), (1.0, 1e200)] {
+        assert_near_any(&curve(knots, weights), [3.0, 1.0]);
+    }
+
+    // Four knots about a sliver of 4e-11 of the range, and what lies on it.
+    let merged = |weights: &[f64]| super::distinct_knots(&[0.0, 0.0, 0.0, 0.5, 0.50000000002, 1.0, 1.0, 1.0], 2, Some(weights)).len();
+    assert_eq!(merged(&[1.0, 1.0, 0.8, 1.0, 1.0]), 3, "ordinary weights");
+    assert_eq!(merged(&[1.0, 1.0, 100.0, 1.0, 1.0]), 4, "a heavy point in play");
+    assert_eq!(merged(&[1e9, 1.0, 1.0, 1.0, 1.0]), 3, "a heavy point elsewhere");
 }
 
 #[test]
@@ -545,6 +570,6 @@ fn only_a_turning_control_polygon_makes_a_corner() {
 
     // Only the corner is told apart, by its last knot index and multiplicity.
     let (grid, knots) = ([0.0, 0.5, 1.0], [0.0, 0.0, 0.0, 0.2, 0.2, 0.45, 0.45, 1.0, 1.0, 1.0]);
-    let kept = super::with_knot_breaks(&grid, &knots, 2, 128, |last, count| (last, count) == (6, 2), at_knots(&knots));
+    let kept = super::with_knot_breaks(&grid, &knots, 2, None, 128, |last, count| (last, count) == (6, 2), at_knots(&knots));
     assert_eq!(kept, [0.0, 0.45, 1.0]);
 }

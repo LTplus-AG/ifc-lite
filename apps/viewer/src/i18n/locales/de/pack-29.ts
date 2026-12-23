@@ -76,7 +76,7 @@ export const pack29De = {
   'unboundedStreaming.error.webgpu': 'Das Streaming großer IFC-Modelle benötigt die WebGPU-3D-Ansicht, die in diesem Browser nicht verfügbar ist. Das Modell wurde nicht geöffnet.',
   'unboundedStreaming.error.rendererUnavailable': 'Die WebGPU-3D-Ansicht konnte nicht gestartet werden, daher konnte dieses große IFC-Modell nicht gestreamt werden. Das Modell wurde nicht geöffnet.',
   "modelLoad.partUnreadable": "Ein Teil von „{model}“ konnte nicht gelesen werden und fehlt in der 3D-Ansicht. Erneutes Öffnen der Datei kann helfen.",
-  "modelLoad.shapesUnreadable": "Einige Formen von „{model}“ konnten nicht gelesen werden, deshalb gibt es kein vollständiges Ergebnis. Datei erneut öffnen und die Prüfung wiederholen.",
+  "modelLoad.shapesUnreadable": "Einige Formen von „{model}“ konnten nicht gelesen werden, deshalb gibt es kein vollständiges Ergebnis. Falls eine Darstellungsvorschau offen ist, zuerst anwenden oder abbrechen. Sonst Datei erneut öffnen und die Prüfung wiederholen.",
   "newIfc.title": "Neue IFC-Datei prüfen",
   "newIfc.scope": "Erstellt nur ein neues Projekt, natives Grundstück/Gebäude und die angegebenen Geschosse. Einheiten und Höhen müssen angegeben werden; Bauteilgeometrie und Entwurfsanforderungen werden nicht abgeleitet.",
   "newIfc.noUndo": "Dies erstellt eine separate Datei. Dateidownload und Ersetzen einer Viewer-Sitzung sind keine Modellbearbeitungen und können nicht über die Modellbearbeitung rückgängig gemacht werden.",

@@ -27,6 +27,7 @@ import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
 import { buildClashCatalog } from '../lib/clash/clash-catalog.js';
 import { createClashDetection } from '../lib/clash/clash-native-detection.js';
 import { gatherClashElements } from '../lib/clash/gather-elements.js';
+import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
 import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
 import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
@@ -278,18 +279,46 @@ it('#14760 a see-through occurrence, which only the flat mesh draws, is not miss
   assert.deepEqual((await gatherClashElements()).elements.map(({ ref }) => ref).sort(), [1, 2, 3, 5]);
 });
 
-it('#14760 an instanced shape taken out for an appearance preview is missing until its replacement is applied', async () => {
+it('#14760 an active appearance preview refuses the run and says so; applied, undone, meshed again or deleted, the element does not', async () => {
   for (const id of [3, 5]) { // instanced only, and with its own mesh as well
     await firstOpening([[3, 0], [5, -0.5]]);
     const scene = await reopen();
+    const shapesOf = async () => {
+      const boxes = (await clashInput()).filter(({ ref }) => ref === id).map(({ box }) => Math.round(box[0] * 10) / 10);
+      assert.equal((await gatherClashElements()).elements.filter(({ ref }) => ref === id).length, boxes.length, 'both readers agree');
+      return boxes;
+    };
+    const original = await shapesOf();
     const preview = scene.retainInstancedOccurrence(id, 0);
     preview.setSuppressed(true);
-    for (const gather of [buildClashCatalog, gatherClashElements]) await assert.rejects(gather(), /“house” could not be read/);
+    for (const gather of [buildClashCatalog, gatherClashElements]) {
+      await assert.rejects(gather(), /“house” could not be read.* If an appearance preview is open, apply or cancel it first\. Otherwise open the file again/);
+    }
     preview.setSuppressed(false);
-    assert.equal((await clashInput()).length, 5, 'the preview was cancelled');
+    assert.deepEqual(await shapesOf(), original, 'cancelled');
+
+    // What applying and undoing an appearance command do: the store takes the replacement, or drops it again.
+    const publish = (instanced: boolean) => {
+      const replacement = wall(id, 30, [1, 0, 0, 1]);
+      const group = { globalId: id, modelIndex: 0, parts: [replacement], materializedOriginals: [replacement], instanced };
+      const geometryResult = geometryWithAppearance(MODEL, [group], { getScene: () => scene } as unknown as Renderer);
+      useViewerStore.setState(({ models }) => ({ models: new Map(models).set(MODEL, { ...models.get(MODEL)!, geometryResult }) }));
+      preview.setSuppressed(!instanced);
+    };
+    publish(false);
+    assert.deepEqual(await shapesOf(), [30], 'applied');
+    publish(true);
+    assert.deepEqual(await shapesOf(), original, 'undone');
+
     preview.setSuppressed(true);
-    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, [wall(id, 30, [1, 0, 0, 1])]]]));
-    assert.deepEqual((await clashInput()).filter(({ ref }) => ref === id).map(({ box }) => box[0]), [30], 'the preview was applied');
-    assert.equal((await gatherClashElements()).elements.filter(({ ref }) => ref === id).length, 1);
+    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, [wall(id, 40, [1, 0, 0, 1])]]]));
+    assert.deepEqual(await shapesOf(), [40], 'meshed again');
+
+    const edits = new MutablePropertyView(useViewerStore.getState().models.get(MODEL)?.ifcDataStore?.properties ?? null, MODEL);
+    useViewerStore.getState().replaceEntityMeshes(MODEL, new Map([[id, []]]));
+    useViewerStore.setState({ mutationViews: new Map([[MODEL, edits]]) });
+    assert.ok(edits.deleteEntity(id));
+    assert.deepEqual(await shapesOf(), [], 'deleted');
+    useViewerStore.setState({ mutationViews: new Map() });
   }
 });

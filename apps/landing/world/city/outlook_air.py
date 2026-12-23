@@ -18,7 +18,7 @@ from bolt_tone import agx  # noqa: E402
 VIEW = (72.0, 172.0, -25.0, 30.0)
 EYE_KM = 0.0098  # above the lake
 EYE = (8.0, -2.5, 8.4)  # metres from the plot
-GRASS = np.array([0.140, 0.186, 0.088], "f4")  # as pale as on the building's still, a little deeper from above
+GRASS = np.array([0.088, 0.112, 0.050], "f4")  # bright enough at the exposure of the room to be the lawn of the building level
 
 
 def cloud(compass, height):
@@ -38,20 +38,24 @@ def cloud(compass, height):
 
 
 def mown(raw, far, compass, height):
-    """The rendered blades repeat every few metres and mirror too little sky: keep them as grain on an even lawn."""
+    """The rendered blades repeat every few metres and mirror too little sky: keep them as grain on an even lawn.
+    What stands higher than the grass is no lawn."""
     down = height < np.radians(-3)
     away = np.where(down, EYE[2] / np.maximum(np.tan(-height), 1e-3), 1e4)
     x, y = EYE[0] + away * np.sin(compass), EYE[1] + away * np.cos(compass)
-    close = down & (np.abs(far * 1000 / np.hypot(away, EYE[2]) - 1) < 0.12) & (lawn.inside(x, y) > -1.6)
+    close = down & (np.abs(far * 1000 / np.hypot(away, EYE[2]) - 1) < 0.02) & (lawn.inside(x, y) > -1.6)
     # Which pixel is lawn the picture itself knows best: it is green there.
     soft = cv2.GaussianBlur(raw, (0, 0), 1.0)
     share = np.clip((soft[..., 1] / np.maximum(soft[..., 0], 1e-4) - 1.12) / 0.16, 0, 1)
     share = cv2.GaussianBlur((share * close).astype("f4"), (0, 0), 0.7)
     grey = raw.mean(-1)
     around = cv2.GaussianBlur(grey * share, (0, 0), 6) / np.maximum(cv2.GaussianBlur(share, (0, 0), 6), 1e-3)
+    # The shadows of the trees stay.
+    lit = around / max(float(np.median(around[share > 0.5])), 1e-4) if (share > 0.5).any() else np.ones_like(around)
+    shade = 0.36 + 0.64 * np.clip((lit - 0.35) / 0.35, 0, 1)
     grain = np.clip(grey / np.maximum(around, 1e-4), 0.5, 1.7) ** 0.8
     patches = 1 + 0.07 * np.sin(0.41 * x + 0.23 * y) * np.sin(0.19 * x - 0.37 * y + 1) + 0.04 * np.sin(1.3 * x + 0.9 * y)
-    return raw * (1 - share[..., None]) + GRASS * (patches * grain * share)[..., None]
+    return raw * (1 - share[..., None]) + GRASS * (patches * grain * shade * share)[..., None]
 
 
 def read(path):

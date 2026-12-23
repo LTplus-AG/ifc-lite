@@ -11,6 +11,8 @@ type QuantityReplayTarget = {
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
+  removeQuantityMutation?(entityId: number, qsetName: string, name: string): unknown;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -21,12 +23,29 @@ export function replayQuantityMutation(
   skipHistory = false,
 ): void {
   const value = direction === 'undo' ? mutation.oldValue : mutation.newValue;
-  if (!mutation.psetName || !mutation.propName || value === undefined || (direction === 'undo' && value === null)) return;
+  const { entityId, psetName, propName } = mutation;
+  if (!psetName || !propName) return;
+  const replay = (write: () => void) => {
+    if (skipHistory && target.replayRecord) target.replayRecord(mutation, direction, write);
+    else write();
+  };
+  // There was no quantity before: it was new, or deleted in the session. Earlier
+  // versions recorded the second case as an update without an old value (#14666).
+  if (direction === 'undo' && (mutation.type === 'CREATE_QUANTITY' || value === null)) {
+    // `null`: neither the file nor an added set has it, so only its own row has to go.
+    replay(() => {
+      if (!target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
+        target.removeQuantityMutation?.(entityId, psetName, propName);
+      }
+    });
+    return;
+  }
+  if (value === undefined) return;
   const needsCurrent = direction === 'undo'
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;
   const current = needsCurrent && target.getQuantitiesForEntity
-    ? findQuantityInBaseSets(target.getQuantitiesForEntity(mutation.entityId), mutation.psetName, mutation.propName)
+    ? findQuantityInBaseSets(target.getQuantitiesForEntity(entityId), psetName, propName)
     : undefined;
   // Older history never captured prior metadata. Restoring its value retains
   // the current class/unit; a prior type change cannot be reconstructed.
@@ -34,8 +53,5 @@ export function replayQuantityMutation(
   const unit = direction === 'undo'
     ? mutation.oldUnit === null ? null : mutation.oldUnit ?? current?.unit
     : mutation.unitRemoved ? null : mutation.quantityType === undefined ? mutation.unit ?? current?.unit : mutation.unit;
-  const { entityId, psetName, propName } = mutation;
-  const write = () => { target.setQuantity(entityId, psetName, propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory); };
-  if (skipHistory && target.replayRecord) target.replayRecord(mutation, direction, write);
-  else write();
+  replay(() => { target.setQuantity(entityId, psetName, propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory); });
 }

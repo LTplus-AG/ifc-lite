@@ -71,6 +71,36 @@ it('writes only the recorded quantities where a changed row may be one of anothe
   expect(quantities(next)).toEqual({ P: { 'Extra:A': 7, B: 7 } });
 });
 
+it.each([['property', 'late'], ['property', 'before'], ['quantity', 'late'], ['quantity', 'before']] as const)(
+  'does not touch the %s of another set that a reader installed %s finds', (kind, when) => {
+    const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+    const record = kind === 'property' ? session.createPropertySet(1, 'Q', [{ name: 'B', value: 2, type }])
+      : session.createQuantitySet(1, 'Q', [{ name: 'B', value: 2, quantityType }]);
+    const { after } = record.setOverlay!;
+    after.entries = [...after.entries, ['1:Q:X:A', { operation: 'DELETE' }]] as typeof after.entries;
+    session.restoreSetOverlay(after);
+    const install = () => {
+      target.setOnDemandExtractor(() => [{ name: 'Q:X', globalId: 'g', properties: [{ name: 'A', value: 9, type }] }]);
+      target.setQuantityExtractor(() => [{ name: 'Q:X', globalId: 'g', quantities: [{ name: 'A', value: 9, type: quantityType }] }]);
+    };
+    const shown = { 'Q:X': { A: 9 }, Q: { B: 2 } };
+    if (when === 'before') install();
+    target.importMutations(session.exportMutations());
+    if (when === 'late') {
+      // An export brings its own reader.
+      const listed = target.getQuantitiesForEntity(1, () => [{ name: 'Q:X', globalId: 'g', quantities: [{ name: 'A', value: 9, type: quantityType }] }]);
+      if (kind === 'quantity') expect(listed.map(set => set.quantities.map(q => q.value))).toEqual([[9], [2]]);
+      install();
+    }
+    expect((kind === 'property' ? properties : quantities)(target)).toEqual(shown);
+    expect(target.getEffectiveChanges(1)).toEqual([{ entityId: 1, kind: kind === 'property' ? 'pset-added' : 'qset-added', setName: 'Q' }]);
+    const { before, after: redo } = target.getMutations().at(-1)!.setOverlay!;
+    target.restoreSetOverlay(before);
+    expect((kind === 'property' ? properties : quantities)(target)).toEqual({ 'Q:X': { A: 9 } });
+    target.restoreSetOverlay(redo);
+    expect((kind === 'property' ? properties : quantities)(target)).toEqual(shown);
+  });
+
 describe('a record that cannot be used as it is', () => {
   it('replays from its own rows when its two sides name different elements', () => {
     const side = (entityId: number, name: string, created: boolean): SetOverlaySnapshot => ({

@@ -81,25 +81,29 @@ export interface SetReplayTarget {
   getForEntity?(entityId: number): ReadonlyArray<{ name: string }>;
   getQuantitiesForEntity?(entityId: number, baseProvider?: undefined, includeEmptyInstances?: boolean): ReadonlyArray<{ name: string }>;
   getPropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
+  hasPropertyBase?(): boolean;
+  hasQuantityBase?(): boolean;
 }
 
 /** Tells of a recorded row whether it may mean another set of the target: `P` with the member
- * `Extra:A` and `P:Extra` with the member `A` share one key. Property rows know their set, so
- * there only an edit counts; a quantity row changes what every such set shows. */
+ * `Extra:A` and `P:Extra` with the member `A` share one key, and quantities and the change list
+ * are read by key. Without a reader the target cannot say which sets its file has: one that
+ * is installed later may find `P:Extra`. */
 function sharedRows(target: SetReplayTarget, kind: SetOverlaySnapshot['kind'], entityId: number, setName: string): (member: string) => boolean {
   let names: Set<string> | undefined;
+  const readNames = () => {
+    const sets = kind === 'property' ? target.hasPropertyBase?.() && target.getForEntity?.(entityId)
+      : target.hasQuantityBase?.() && target.getQuantitiesForEntity?.(entityId, undefined, true);
+    return sets ? new Set(sets.map(set => set.name)) : undefined;
+  };
   return member => {
     const path = `${setName}:${member}`;
     for (let at = path.indexOf(':'); at >= 0; at = path.indexOf(':', at + 1)) {
       if (at === setName.length) continue;
       const other = path.slice(0, at);
-      if (kind === 'property') {
-        if (!target.getPropertyMutation || target.getPropertyMutation(entityId, other, path.slice(at + 1))) return true;
-      } else {
-        if (!target.getQuantitiesForEntity) return true;
-        names ??= new Set(target.getQuantitiesForEntity(entityId, undefined, true).map(set => set.name));
-        if (names.has(other)) return true;
-      }
+      if (!(names ??= readNames()) || names.has(other)) return true;
+      // The edits of a set that is deleted, which the list does not show.
+      if (kind === 'property' && target.getPropertyMutation?.(entityId, other, path.slice(at + 1))) return true;
     }
     return false;
   };
@@ -109,7 +113,7 @@ function sharedRows(target: SetReplayTarget, kind: SetOverlaySnapshot['kind'], e
  * Write a whole set with `write` and bring it to the recorded state. Only what the
  * recorded edit changed is applied: rows the target already had stay, and so do
  * its detached sets, because undoing a detach leaves it in recorded snapshots.
- * Where a changed row may be one of another set, the plain write is all that is certain.
+ * Where a changed row may be one of another set, only the plain write stays, as before #14584.
  */
 export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, recorded: RecordedSetOverlay | null, write: () => unknown): void {
   // Only a creation that left no set needs to know whether the target shows one.
@@ -130,9 +134,8 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
   const others = new Set(live.after.otherSets), shared = sharedRows(target, kind, entityId, setName);
-  // Whether an edited row can only be one of this set. Property rows of another set are never among `own` and `had`.
-  const isOwn = (local: string, member: string) => !others.has(local)
-    && ((kind === 'property' && (own.has(local) || had.has(local))) || !shared(member));
+  // Whether an edited row can only be one of this set.
+  const isOwn = (local: string, member: string) => !others.has(local) && !shared(member);
   const stays = new Set<string>(after.entries.map(([key]) => key));
   let certain = before.entries.every(([key]) => stays.has(key) || !had.has(rekey(key)) || isOwn(rekey(key), key.slice(from.length)));
   // The target's own rows first, then the recorded ones in their order.

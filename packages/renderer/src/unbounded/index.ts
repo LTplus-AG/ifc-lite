@@ -7,7 +7,7 @@
  * `ExternalTileLayer` for local multi-gigabyte IFC files.
  */
 
-export { UnboundedTileLayer, type UnboundedTileStats } from './unbounded-tile-layer.js';
+export { UnboundedTileLayer } from './unbounded-tile-layer.js';
 export { UNBOUNDED_INSTANCE_STRIDE } from './unbounded-pipelines.js';
 export type {
   UnboundedHlodBoxRecord,
@@ -15,4 +15,5 @@ export type {
   UnboundedPrototypePayload,
   UnboundedTilePagePayload,
   UnboundedTilePayload,
+  UnboundedTileStats,
 } from './unbounded-tile-types.js';

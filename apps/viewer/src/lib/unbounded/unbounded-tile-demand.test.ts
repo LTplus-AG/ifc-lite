@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
 import { TileDemand } from './unbounded-tile-demand.js';
 import { DEFAULT_MAX_RESIDENT_TILES } from './unbounded-demand-scheduler.js';
@@ -21,11 +22,29 @@ function encoded(tileId: number, flatTriangles = 0) {
   });
 }
 
+/** A layer that shows `visible` and is full above `capacity` tiles. unbounded-tile-room.test.ts has the real one. */
+function fakeLayer(visible: Pick<Set<number>, 'has' | 'delete' | 'size'>, capacity = Infinity, show = (id: number): void => { (visible as Set<number>).add(id); }): Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'isFull' | 'memoryFreed'> {
+  return {
+    hasTile: id => visible.has(id),
+    evictTile: id => { visible.delete(id); },
+    uploadTile({ tileId }, room) {
+      const full = () => visible.size > capacity || visible.size >= (room?.maxTiles ?? Infinity);
+      for (const id of room?.spare ?? []) if (full()) visible.delete(id);
+      if (full()) return false;
+      show(tileId);
+      return true;
+    },
+    isFull: () => visible.size > capacity,
+    memoryFreed: async () => false,
+  };
+}
+
 function setup(
   tiles: UnboundedTileMeta[],
   read: (id: number) => Promise<ArrayBuffer | null>,
   missing = 0,
   meshBuffer = (id: number) => encoded(id, 1),
+  capacity = Infinity,
 ) {
   const visible = new Set([0]);
   const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
@@ -38,11 +57,7 @@ function setup(
       async readTileProducts(id) { return Uint32Array.of(id + 200); },
       async writeCachedTile(id) { saved.push(id); return true; },
     },
-    layer: {
-      hasTile(id) { return visible.has(id); },
-      evictTile(id) { visible.delete(id); },
-      uploadTile(tile) { visible.add(tile.tileId); return true; },
-    },
+    layer: fakeLayer(visible, capacity),
     meshers: {
       async mesh({ tileId, productIds }) {
         assert.equal(productIds[0], tileId + 200);
@@ -58,6 +73,25 @@ function setup(
 }
 
 describe('streaming demand (#13165)', () => {
+  it('keeps the tiles that matter most when the GPU pool holds fewer than the view wants', async () => {
+    // Tile 1 is nearest. The layer counts as full once it holds more than four.
+    const tiles = Array.from({ length: 20 }, (_, i) => meta(i + 1, i * 2));
+    const s = setup(tiles, async () => null, 0, undefined, 4);
+    s.demand.update([0, 0, 0], 800, 0);
+    for (let i = 0; i < 40; i++) await setImmediate();
+    const near = [...s.visible].sort((a, b) => a - b);
+    assert.deepEqual(near.slice(0, 4), [1, 2, 3, 4]);
+    assert.ok(near.length <= 6, near.join());
+    assert.equal(s.meshed.length, 20, 'each is tried once: ' + s.meshed.join());
+    assert.deepEqual(s.saved, s.meshed, 'and need not be meshed again');
+    assert.deepEqual(s.warnings, []);
+    // The far end becomes near: its tiles take over, best first.
+    s.demand.update([40, 0, 0], 800, 1000);
+    for (let i = 0; i < 40; i++) await setImmediate();
+    for (const id of [20, 19, 18, 17]) assert.ok(s.visible.has(id), id + ' of ' + [...s.visible].join());
+    s.controller.abort();
+  });
+
   it('lets a new view displace tiles at capacity and leaves a stationary view stable', async () => {
     const n = DEFAULT_MAX_RESIDENT_TILES;
     const tiles = Array.from({ length: n }, (_, i) => meta(i + 1, 0));
@@ -209,11 +243,7 @@ describe('streaming demand (#13165)', () => {
         readTileProducts: async () => Uint32Array.of(201),
         writeCachedTile: async () => true,
       },
-      layer: {
-        hasTile: id => visible.has(id),
-        evictTile: id => { visible.delete(id); },
-        uploadTile: tile => { visible.add(tile.tileId); return true; },
-      },
+      layer: fakeLayer(visible),
       meshers: {
         async mesh({ tileId }) {
           meshed.push(tileId);
@@ -262,11 +292,7 @@ describe('streaming demand (#13165)', () => {
         readTileProducts: async id => Uint32Array.of(id + 200),
         writeCachedTile: async () => true,
       },
-      layer: {
-        hasTile: id => visible.has(id),
-        evictTile: id => { visible.delete(id); },
-        uploadTile: tile => { visible.add(tile.tileId); return true; },
-      },
+      layer: fakeLayer(visible),
       meshers: {
         async mesh({ tileId }) {
           if (tileId !== healthyId) {
@@ -310,7 +336,7 @@ describe('streaming demand (#13165)', () => {
           readCachedTile: async () => null, writeCachedTile: async id => { saved.push(id); return true; },
           readTileProducts: async id => Uint32Array.from(products.get(id) ?? assert.fail(`the store has no tile ${id}`)),
         },
-        layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: ({ tileId }) => { visible.set(tileId, meshed.get(tileId)!); return true; } },
+        layer: fakeLayer(visible, Infinity, id => { visible.set(id, meshed.get(id)!); }),
         meshers: {
           mesh: async ({ tileId, productIds }) => {
             if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
@@ -452,7 +478,7 @@ describe('streaming demand (#13165)', () => {
     const demand = new TileDemand(tiles, {
       signal: controller.signal,
       cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 500), writeCachedTile: async () => true },
-      layer: { hasTile: id => visible.has(id), evictTile: id => { visible.delete(id); }, uploadTile: tile => { visible.add(tile.tileId); return true; } },
+      layer: fakeLayer(visible),
       meshers: {
         async mesh({ tileId }) {
           meshedCounts.set(tileId, (meshedCounts.get(tileId) ?? 0) + 1);

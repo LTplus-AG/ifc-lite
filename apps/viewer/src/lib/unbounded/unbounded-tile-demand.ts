@@ -18,7 +18,7 @@ interface ProbeJob {
   cancel(): void;
 }
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
-type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'>;
+type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'isFull' | 'memoryFreed'>;
 
 export function center(min: Point, max: Point): [number, number, number] {
   return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
@@ -94,6 +94,7 @@ export class TileDemand {
 
   update(eye: Point, height: number, now = performance.now(), forward?: Point): void {
     if (this.options.signal.aborted) return;
+    this.replaceLost();
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
       this.latest = { eye: [...eye], height, forward };
@@ -257,6 +258,62 @@ export class TileDemand {
     }
   }
 
+  /** The resident tiles this view needs less than `id`, the least important first. The preview stands in for all. */
+  private lessImportant(id: number): number[] {
+    const { layer } = this.options;
+    const order = new Map(this.targets.map((tile, i) => [tile.tileId, i]));
+    const rank = (tileId: number) => order.get(tileId) ?? Infinity;
+    const less = [...this.resident].filter(key => rank(key) > rank(id)).sort((a, b) => rank(a) === rank(b) ? 0 : rank(b) - rank(a));
+    return layer.hasTile(0) ? [0, ...less] : less;
+  }
+
+  /** Waits for the GPU, but not longer than for the end of the session. `false` when there is nothing to wait for. */
+  private memoryFreed(): Promise<boolean> {
+    const { layer, signal } = this.options;
+    return new Promise((resolve, reject) => {
+      const stop = () => resolve(false);
+      signal.addEventListener('abort', stop, { once: true });
+      layer.memoryFreed().then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+  }
+
+  /** Upload in place of less important tiles, as soon as the GPU has freed their memory. */
+  private async upload(id: number, payload: UnboundedTilePayload): Promise<boolean> {
+    const { layer } = this.options;
+    let left = false, done = false;
+    while (!done && this.wanted(id)) {
+      const spare = this.lessImportant(id);
+      done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
+      // At once: a load that runs beside this one may need the room.
+      if (done) this.resident.add(id);
+      for (const key of spare) {
+        if (layer.hasTile(key)) continue;
+        this.resident.delete(key);
+        left = true;
+      }
+      if (!done && !await this.memoryFreed()) break;
+    }
+    // Where tiles left, a smaller one may fit now that did not before, or one of those that left.
+    if (left) this.retryBelow(id);
+    if (!done && this.wanted(id) && !layer.isFull()) this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
+    return done;
+  }
+
+  /** Try all tiles again that this view needs less than `id`. Never `id` itself or a better one, so a still camera comes to rest. */
+  private retryBelow(id: number): void {
+    for (const { tileId } of this.targets.slice(this.targets.findIndex(tile => tile.tileId === id) + 1)) this.attempted.delete(tileId);
+  }
+
+  /** The layer gives a tile up when the GPU reports later that its buffer failed. Others may fit now. */
+  private replaceLost(): void {
+    const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
+    for (const id of lost) {
+      this.resident.delete(id);
+      this.retryBelow(id);
+    }
+    if (lost.length) this.pump();
+  }
+
   private wanted(id: number): boolean {
     return !this.options.signal.aborted && this.targets.some(t => t.tileId === id);
   }
@@ -300,19 +357,11 @@ export class TileDemand {
       }
     }
     if (!this.wanted(id)) return;
-    for (const existing of this.resident) {
-      if (!layer.hasTile(existing)) this.resident.delete(existing);
+    if (await this.upload(id, payload)) {
+      if (layer.hasTile(0)) layer.evictTile(0);
+      onUpload(payload);
     }
-    if (this.resident.size >= DEFAULT_MAX_RESIDENT_TILES) {
-      const victim = [...this.resident].find(key => !this.wanted(key));
-      if (victim === undefined) return;
-      layer.evictTile(victim);
-      this.resident.delete(victim);
-    }
-    if (!layer.uploadTile(payload)) throw new Error('GPU upload refused for IFC tile ' + id);
-    this.resident.add(id);
-    if (layer.hasTile(0)) layer.evictTile(0);
-    onUpload(payload);
+    // Also without room: the next view asks for many of the same tiles.
     // decodeTilePayload owns its page data, so the encoded bytes can move.
     if (save && !signal.aborted) await cache.writeCachedTile(id, save, true);
   }

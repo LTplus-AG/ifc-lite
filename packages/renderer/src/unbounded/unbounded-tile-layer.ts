@@ -19,8 +19,8 @@ import type {
 } from '../external-tile-layer.js';
 import type { PickResult } from '../types.js';
 import {
-  cloneVisibilityState, emptyVisibilityState, UNBOUNDED_UNIFORM_FLOATS,
-  unionUnboundedBounds, visibilityStatesEqual, type VisibilityFilterState,
+  cloneVisibilityState, emptyVisibilityState, isClipActive, UNBOUNDED_UNIFORM_FLOATS,
+  unionUnboundedBounds, visibilityState, visibilityStatesEqual, type VisibilityFilterState,
 } from './unbounded-clip.js';
 import { resolveEmptyTilePass } from './unbounded-attachments.js';
 import { UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
@@ -34,31 +34,18 @@ import {
   isTileUploadComplete, type UniformRingState,
 } from './unbounded-tile-pass.js';
 import type {
-  ResidentUnboundedTile, UnboundedHlodBoxRecord, UnboundedPrototypePayload, UnboundedTilePayload,
+  ResidentUnboundedTile, UnboundedHlodBoxRecord, UnboundedPrototypePayload, UnboundedTilePayload, UnboundedTileStats,
 } from './unbounded-tile-types.js';
 import {
   assertHlodIdsDisjointAcrossModels, assertTileIdsDisjointAcrossModels, captureEffectivePickVisibility,
   patchTileVisibilityGpu, ProductBufferTracker, releaseTilePoolAndProtoRefs, selectLruEvictionCandidate,
 } from './unbounded-tile-residency.js';
+import { FULL_SHARE, makeTileRoom, type TileRoom } from './unbounded-tile-room.js';
 import { uploadTileToGpu } from './unbounded-tile-upload.js';
 
 const DEFAULT_TILE_POOL_BYTES = 384 * 1024 * 1024;
 const DEFAULT_PROTO_POOL_BYTES = 64 * 1024 * 1024;
 const DEFAULT_PRODUCT_BUDGET_BYTES = 32 * 1024 * 1024;
-
-export interface UnboundedTileStats {
-  residentTiles: number;
-  residentGpuBytes: number;
-  tilePoolAllocatedBytes: number;
-  tilePoolUsedBytes: number;
-  protoCount: number;
-  hlodBoxCount: number;
-  hlodDrawnBoxes?: number;
-  hlodOctreeLevels?: number;
-  visibleTriangles: number;
-  visibleDrawCalls: number;
-  evictions: number;
-}
 
 export class UnboundedTileLayer implements ExternalTileLayer {
   readonly supportsStageSplit = true;
@@ -131,11 +118,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     hiddenIds?: ReadonlySet<number> | null, isolatedIds?: ReadonlySet<number> | null,
     selectedIds?: ReadonlySet<number> | null, sectionExcludedIds?: ReadonlySet<number> | null,
   ): void {
-    const next: VisibilityFilterState = {
-      hiddenIds: hiddenIds && hiddenIds.size > 0 ? hiddenIds : null, isolatedIds: isolatedIds ?? null,
-      selectedIds: selectedIds && selectedIds.size > 0 ? selectedIds : null,
-      sectionExcludedIds: sectionExcludedIds && sectionExcludedIds.size > 0 ? sectionExcludedIds : null,
-    };
+    const next = visibilityState(hiddenIds, isolatedIds, selectedIds, sectionExcludedIds);
     if (visibilityStatesEqual(next, this.baseVis)) return;
     this.baseVis = cloneVisibilityState(next); this.tileEpoch++;
   }
@@ -148,7 +131,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   registerPrototype(payload: UnboundedPrototypePayload): number | null {
     if (this.destroyed) return null;
-    return this.protos.register(payload, this.frameCounter);
+    return this.protos.register(payload);
   }
 
   private retireTileResources(tile: ResidentUnboundedTile): void {
@@ -176,7 +159,13 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     }
   }
 
-  uploadTile(payload: UnboundedTilePayload): boolean {
+  /**
+   * Returns `false` when the GPU has no room. Without `room` the tiles drawn longest ago then leave, and also after an
+   * upload that fills a pool. With `room` no other tile than those in it leaves, only as many as needed, and none when
+   * all of them were not enough. In both cases try again while `memoryFreed()` says that memory became free. A shape
+   * needs its memory in one piece, so gaps can keep a tile out that would fit by its size.
+   */
+  uploadTile(payload: UnboundedTilePayload, room?: TileRoom): boolean {
     if (this.destroyed) return false;
     this.promoteReadyStagedTiles();
     this.syncGpuVisibility(this.baseVis);
@@ -189,7 +178,13 @@ export class UnboundedTileLayer implements ExternalTileLayer {
         payload.tileId, mi, payload.productIds, groups, this.tiles, this.stagedTiles,
         this.hlodBoxes.records, this.hlodBoxes.uniformModelIndex, this.defaultModelIndex,
       ),
+      makeRoom: room && (need => {
+        const { tiles, tilePool, protoPool, protos, products, productBudgetBytes } = this;
+        return makeTileRoom(need, room, { tiles, tilePool, protoPool, protos, products, productBudgetBytes }, (id) => { this.evictTile(id); this.evictions++; });
+      }),
       requestEviction: (needPool, needProd, protectId) => {
+        // There is room, but the GPU still has to free it.
+        if (room) return;
         while (needPool > 0 && this.tilePool.retiringBytes < needPool && this.evictLruTile(protectId, false)) { /* retire pool */ }
         while (needProd > 0 && this.products.retiringBytes < needProd && this.evictLruTile(protectId, true)) { /* retire prod */ }
       },
@@ -197,6 +192,7 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     if (!uploaded) return false;
 
     const tile = uploaded.tile;
+    tile.ranked = !!room;
     this.products.addLive(uploaded.productBufferBytes);
     const isReplacement = this.tiles.has(payload.tileId);
     const readyNow = isTileUploadComplete(tile, this.tilePool, this.protoPool, this.protos.map);
@@ -227,12 +223,19 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     this.notifyTilesChanged();
   }
 
+  /** So full that a tile without room is nothing unusual. */
+  isFull(): boolean { return this.tilePool.usedBytes > this.tilePool.budgetBytes * 0.75 || this.products.liveBytes > this.productBudgetBytes * 0.75; }
+  /** Resolves with `true` when the memory released so far can be used again, or with `false` at once when there is none. */
+  async memoryFreed(): Promise<boolean> {
+    if (this.tilePool.retiringBytes + this.protoPool.retiringBytes + this.products.retiringBytes === 0) return false;
+    await this.device.queue.onSubmittedWorkDone?.();
+    return true;
+  }
   private evictToHighWater(protectTileId: number): void {
-    const highPool = Math.floor(this.tilePool.budgetBytes * 0.8), lowPool = Math.floor(this.tilePool.budgetBytes * 0.75);
-    const highProd = Math.floor(this.productBudgetBytes * 0.8), lowProd = Math.floor(this.productBudgetBytes * 0.75);
-    if ((this.tilePool.usedBytes < highPool && this.products.liveBytes < highProd) || this.tiles.size <= 1) return;
-    while ((this.tilePool.usedBytes > lowPool || this.products.liveBytes > lowProd) && this.tiles.size > 1) {
-      if (!this.evictLruTile(protectTileId, this.products.liveBytes > lowProd && this.tilePool.usedBytes <= lowPool)) break;
+    if (this.tiles.get(protectTileId)?.ranked) return;
+    if (this.tilePool.usedBytes < Math.floor(this.tilePool.budgetBytes * FULL_SHARE) && this.products.liveBytes < Math.floor(this.productBudgetBytes * FULL_SHARE)) return;
+    while (this.isFull() && this.tiles.size > 1) {
+      if (!this.evictLruTile(protectTileId, this.tilePool.usedBytes <= this.tilePool.budgetBytes * 0.75)) break;
     }
   }
 
@@ -308,14 +311,9 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     );
     this.syncGpuVisibility(this.baseVis);
     const camEye = input.frame.getCameraWorld();
-    const clipActive = Boolean(
-      (input.clip?.clipBox && input.clip.clipBox.enabled !== false)
-      || input.clip?.sectionPlane
-      || (input.clip?.extraPlanes && input.clip.extraPlanes.length > 0),
-    );
     const camView: HlodCameraView = {
       eye: camEye, fovYRadians: input.fovYRadians, viewportWidth: input.width, viewportHeight: input.height,
-      ortho: input.ortho, orthoHalfHeight: input.orthoHalfHeight, clipActive, viewProj: input.frame.getViewProjection().m,
+      ortho: input.ortho, orthoHalfHeight: input.orthoHalfHeight, clipActive: isClipActive(input.clip), viewProj: input.frame.getViewProjection().m,
     };
     if (stage !== 'transparent') this.onCameraFrame?.(camEye, input.fovYRadians, input.height);
 

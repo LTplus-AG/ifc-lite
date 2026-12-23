@@ -327,8 +327,9 @@ export class SpatialHierarchyBuilder {
           ctx.elementToStorey.set(childId, expressId);
         }
       }
-      // An element contained in one of those spaces is on this storey as well;
-      // that claim runs after the whole traversal (see claimThroughSpaces).
+      // A space nested in one of those spaces, and an element contained in any
+      // of them, is on this storey as well; that claim runs after the whole
+      // traversal (see claimThroughSpaces).
       ctx.spaceClaims.push({ storeyId: expressId, childNodes });
     }
 

@@ -229,7 +229,7 @@ async fn issue_14048_parquet_entries_cached_before_the_geometry_fixes_are_not_re
     for (route, uri, [body, header], [old_body, old_header]) in &routes {
         let (old_body, old_header) = (format!("{key}{old_body}"), format!("{key}{old_header}"));
         let old_symbols = format!("{key}-symbolic-v5");
-        let old_model = format!("{key}-datamodel-v10");
+        let old_model = format!("{key}-datamodel-v11");
         for (case, body, header, symbols, model, replays) in [
             ("control", body, header, &symbols, &data_model, true),
             ("old body", &old_body, header, &symbols, &data_model, false),

@@ -104,9 +104,9 @@ pub(super) fn build_element_lookups(
 
     // #11468 parity with `packages/parser`'s `elementToStorey`: the aggregated
     // parts of a directly contained element are on its storey, and so is an
-    // element contained in an IfcSpace/IfcSpatialZone that a project-reachable
-    // storey aggregates (the space may be nested in another space), with its
-    // parts. Direct containment in a reachable storey wins, so this runs after
+    // IfcSpace/IfcSpatialZone that a project-reachable storey aggregates (also
+    // one nested in another space, #14643) and an element contained in it, with
+    // its parts. Direct containment in a reachable storey wins, so this runs after
     // those rows are in. The walk goes through space-like nodes only. An
     // element reached through spaces on several storeys goes to the lowest
     // storey id; the parser applies the same rule.
@@ -168,9 +168,6 @@ fn claim_through_spaces(
     for (element_id, space_id) in element_to_space {
         elements_in_space.entry(*space_id).or_default().push(*element_id);
     }
-    if elements_in_space.is_empty() {
-        return;
-    }
     let mut storeys: Vec<u32> = project_reachable
         .iter()
         .copied()
@@ -189,6 +186,9 @@ fn claim_through_spaces(
             let Some(node) = nodes_map.get(&id) else { continue };
             if !is_space_like_spatial_type(&node.type_name.to_uppercase()) || !visited.insert(id) {
                 continue;
+            }
+            if owned.insert(id) {
+                element_to_storey.push((id, storey));
             }
             for element_id in elements_in_space.get(&id).into_iter().flatten() {
                 if owned.insert(*element_id) {

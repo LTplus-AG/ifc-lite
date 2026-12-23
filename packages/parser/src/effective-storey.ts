@@ -2,10 +2,21 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
+import { edgeSurvives, isSpaceLikeSpatialTypeName, isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
+
+/** The relationships a product reaches its storey through, in the order they are tried. */
+const PARENT_RELATIONS = [
+  RelationshipType.ContainsElements, RelationshipType.Aggregates, RelationshipType.Nests,
+] as const;
+type ParentRelation = (typeof PARENT_RELATIONS)[number];
+const RELATION_TYPES: ReadonlyMap<string, ParentRelation> = new Map<string, ParentRelation>([
+  ['IFCRELCONTAINEDINSPATIALSTRUCTURE', RelationshipType.ContainsElements],
+  ['IFCRELAGGREGATES', RelationshipType.Aggregates],
+  ['IFCRELNESTS', RelationshipType.Nests],
+]);
 
 /** Resolve a product's containing storey after queued containment and aggregate edits. */
 export function effectiveStoreyId(
@@ -33,54 +44,75 @@ export function effectiveStoreyResolver(
 
   const superseded = (id: number) => context.isDeleted(id)
     || context.relationships.supersededSourceIds.has(id);
-  const isStorey = (id: number) => !context.isDeleted(id)
-    && isStoreyLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
-  const containmentParents = new Map<number, number[]>();
-  const aggregateParents = new Map<number, number[]>();
-  const append = (map: Map<number, number[]>, key: number, values: readonly number[]) => {
-    const row = map.get(key) ?? [];
-    row.push(...values);
-    map.set(key, row);
-  };
+  const isStorey = (id: number) => isStoreyLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
+  const isSpace = (id: number) => isSpaceLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
+
+  const queuedParents = new Map<ParentRelation, Map<number, number[]>>(
+    PARENT_RELATIONS.map((type) => [type, new Map<number, number[]>()]),
+  );
   for (const relation of context.relationships.relationships) {
-    const type = relation.relationshipType.toUpperCase();
-    if (type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE') {
-      for (const id of relation.related) append(containmentParents, id, relation.relating);
-    } else if (type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS') {
-      for (const id of relation.related) append(aggregateParents, id, relation.relating);
-    }
+    const type = RELATION_TYPES.get(relation.relationshipType.toUpperCase());
+    const parents = type === undefined ? undefined : queuedParents.get(type);
+    if (!parents) continue;
+    for (const id of relation.related) parents.set(id, [...(parents.get(id) ?? []), ...relation.relating]);
   }
+  /** Live parents of `id` through one relationship type: source edges in file order, then queued ones. */
+  const parentsOf = (id: number, type: ParentRelation): number[] => [
+    ...store.relationships.inverse.getEdges(id, type)
+      .filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target),
+    ...(queuedParents.get(type)?.get(id) ?? []),
+  ].filter((parent) => !context.isDeleted(parent));
+
+  const isAggregatedUnder = (id: number, ancestor: number): boolean => {
+    const reached = new Set([id]);
+    // A Set visits the members added while it is iterated, each once.
+    for (const current of reached) {
+      if (current === ancestor) return true;
+      for (const parent of parentsOf(current, RelationshipType.Aggregates)) reached.add(parent);
+    }
+    return false;
+  };
+  /**
+   * The storey of an IfcSpace / IfcSpatialZone, climbing through ONE parent per
+   * step as the parsed tree does (`computeCanonicalParent`): the first-declared
+   * aggregation that closes no cycle, else the first containment.
+   */
+  const storeyOfSpace = (spaceId: number): number | undefined => {
+    const climbed = new Set<number>();
+    let id: number | undefined = spaceId;
+    while (id !== undefined && !climbed.has(id)) {
+      if (isStorey(id)) return id;
+      climbed.add(id);
+      const child: number = id;
+      const aggregators = parentsOf(child, RelationshipType.Aggregates);
+      id = aggregators.length > 1
+        ? aggregators.find((parent) => !isAggregatedUnder(parent, child)) ?? aggregators[0]
+        : aggregators[0] ?? parentsOf(child, RelationshipType.ContainsElements)[0];
+    }
+    return undefined;
+  };
 
   return (expressId) => {
     if (context.isDeleted(expressId)) return undefined;
-    const queue = [expressId];
-    const visited = new Set<number>(queue);
-    for (let cursor = 0; cursor < queue.length; cursor++) {
-      const id = queue[cursor];
-      if (context.isDeleted(id)) continue;
-      const sourceContainers = store.relationships.inverse.getEdges(id, RelationshipType.ContainsElements)
-        .filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target);
-      for (const parent of [...sourceContainers, ...(containmentParents.get(id) ?? [])]) {
-        if (isStorey(parent)) return parent;
-        if (!context.isDeleted(parent) && !visited.has(parent)) {
-          visited.add(parent);
-          queue.push(parent);
-        }
-      }
-      const sourceParents = store.relationships.inverse.getEdges(id, RelationshipType.Aggregates)
-        .concat(store.relationships.inverse.getEdges(id, RelationshipType.Nests))
-        .filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target);
-      for (const parent of [...sourceParents, ...(aggregateParents.get(id) ?? [])]) {
-        // A spatial child a storey aggregates (IfcSpace, IfcSpatialZone) is on
-        // that storey — the rule `elementToStorey` applies to the parsed model
-        // (#1075), which this edited-model path must agree with.
-        if (isStorey(parent) && !isStorey(id)) return parent;
-        if (!context.isDeleted(parent) && !visited.has(parent)) {
-          visited.add(parent);
-          queue.push(parent);
+    if (isSpace(expressId)) return storeyOfSpace(expressId);
+    // A storey reached without passing a space wins. Through spaces on several
+    // storeys (a malformed file) the lowest express id does, the rule
+    // `claimThroughSpaces` applies to the parsed model.
+    let throughSpaces: number | undefined;
+    const reached = new Set([expressId]);
+    for (const id of reached) {
+      for (const type of PARENT_RELATIONS) {
+        for (const parent of parentsOf(id, type)) {
+          if (isStorey(parent) && (type === RelationshipType.ContainsElements || !isStorey(id))) return parent;
+          if (!isSpace(parent)) {
+            reached.add(parent);
+            continue;
+          }
+          const storeyId = storeyOfSpace(parent);
+          if (storeyId !== undefined) throughSpaces = Math.min(storeyId, throughSpaces ?? storeyId);
         }
       }
     }
-    return undefined;
+    return throughSpaces;
   };
 }

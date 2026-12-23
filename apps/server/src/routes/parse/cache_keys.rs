@@ -43,7 +43,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v10`, `-datamodel-v11`, ...) is appended after
+/// the namespace suffix (`-parquet-v10`, `-datamodel-v12`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -242,7 +242,8 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// the reader (`get_data_model`): three separate literals could disagree, and a
 /// reader looking up a key nobody writes answers `202` forever.
 ///
-/// Advance this version when a cached table would preserve obsolete values. v11: association,
+/// Advance this version when a cached table would preserve obsolete values. v12: storeys of
+/// spaces, nested ones too (#14643). v11: association,
 /// property and quantity table fixes (#14106), spatial child lists without duplicates (#14060).
 /// v10: direct materials, tapered profile ends. v9: storeys of elements in spaces (#11468).
 /// The entities variant (#6034) is a separate namespace. The full and rooted
@@ -250,7 +251,7 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// a client that asked for the rooted table must not be handed 60 MB it asked
 /// not to download, and one that did not must not lose rows it looks up.
 pub(crate) fn data_model_cache_key(cache_key: &str, entities: DataModelEntities) -> String {
-    format!("{cache_key}-datamodel{}-v11", entities.cache_infix())
+    format!("{cache_key}-datamodel{}-v12", entities.cache_infix())
 }
 
 /// Where a background fill records why it refused a data model (#7675: a

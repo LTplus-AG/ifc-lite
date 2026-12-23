@@ -66,7 +66,7 @@ function hydrateMutations(): void {
 
 /**
  * A primary replaces the scene after admission. A federated addition uses its
- * allocated model ID and shared RTC. Ordinary loads share finalizeModel for
+ * allocated model ID and the scene's RTC offset (`sharedRtcOffsetForAdd`). Ordinary loads share finalizeModel for
  * georeferencing and saved edits. Local streaming requires an exclusive scene.
  */
 export type LoadTarget =
@@ -78,8 +78,6 @@ export type LoadTarget =
       visible?: boolean;
       collapsed?: boolean;
       loadedAt?: number;
-      /** Shared RTC offset from the earliest existing model (IFC Z-up). */
-      sharedRtcOffset?: { x: number; y: number; z: number };
     };
 
 /**
@@ -365,7 +363,7 @@ export function useIfcLoader() {
         file, modelId, target, options, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent, refusedBesideStreamed, isResourceRetryLoad, metadataAbort, activity, b,
         describeSession: () => `mine=${currentSession}, current=${loadSessionRef.current}`, identity: sourceIdentity, session, firstPaint, facts, live, streamingMode,
         federatedHead, earlyScout, geometryKernel, localAdmission, loadFileRef,
-        adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, showLoadError,
+        adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, announceFrame: primarySession?.announceFrame, showLoadError,
         settleLoadUi, revalidateServedCacheHit, loadFromCache, loadFederatedFromCache, saveToCache, setProgress, setError, setGeometryResult, setIfcDataStore,
         updateModel, setGeometryStreamingActive, appendGeometryBatch, updateMeshColors, updateCoordinateInfo,
       });

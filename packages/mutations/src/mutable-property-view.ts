@@ -69,9 +69,9 @@ export class MutablePropertyView extends MutableOverlayState {
       },
       matches: snapshot => this.matchesOverlayState(snapshot),
       publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
-      draft: snapshot => {
+      draft: (snapshot, minNextExpressId = 1) => {
         const draft = this.detachedReadView(snapshot);
-        draft.configureExpressIdAllocator(() => this.expressIdFloor());
+        draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()));
         registerOverlayOrigin(draft, this);
         return draft;
       },
@@ -100,7 +100,7 @@ export class MutablePropertyView extends MutableOverlayState {
   /** Prepare an overlay publication without changing live IFC state (#4243). */
   prepareAtomic<T>(edit: (draft: MutablePropertyView) => T): { result: T; validate(): void; commit(): void; rollback(): void } {
     const original = this.copyOverlayState();
-    const draft = this.detachedReadView(structuredClone(original));
+    const draft = this.snapshotForInspection();
     draft.configureExpressIdAllocator(() => this.expressIdFloor());
     const result = edit(draft);
     if (result !== null && (typeof result === 'object' || typeof result === 'function')
@@ -109,7 +109,7 @@ export class MutablePropertyView extends MutableOverlayState {
       throw new TypeError('Overlay transactions must be synchronous; prepare asynchronous work before editing');
     }
     const prepared = draft.copyOverlayState();
-    const publication = structuredClone(prepared);
+    const publication = draft.copyOverlayState();
     let committed = false;
     let rolledBack = false;
     const validate = () => {
@@ -249,7 +249,7 @@ export class MutablePropertyView extends MutableOverlayState {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();
       const entity: NewEntity = { expressId, type: type.trim(), attributes: snapshotAttributeValue(attributes), creationId };
-      this.newEntities.set(expressId, entity);
+      this.newEntities.set(expressId, entity, expressId);
       this.indexAttributeOverride(expressId);
       this.markOverlayChanged(expressId);
       this.mutationHistory.push({ id: creationId, type: 'CREATE_ENTITY', timestamp: Date.now(), modelId: this.modelId, entityId: expressId, attributeName: entity.type });
@@ -394,7 +394,7 @@ export class MutablePropertyView extends MutableOverlayState {
       stampSetOverlay: (m, b) => this.stampSetOverlay(m, b),
       pushHistory: m => this.mutationHistory.push(m),
       replaceHistory: next => { this.mutationHistory = next; },
-      resetExpressIdAllocator: () => this.resetExpressIdAllocator(),
+      resetExpressIdAllocator: () => this.resetExpressIdAllocator(), allocateCreationPosition: () => ++this.nextAllocatedId,
     };
   }
 }

@@ -126,7 +126,7 @@ function commitSlab(g: SplitGesture & { target: NonNullable<SplitGesture['target
   // Select whichever half the second click landed in.
   const right = store().readSlabFootprint(modelId, result.right.expressId);
   const inRight = right ? pointInPolygon(g.cursor![0], g.cursor![1], right.footprint) : false;
-  toast.success(`Slab split — ${shortcutLabel('edit.undo')} to undo`);
+  toast.success(translate('notices.split.slab', { shortcut: shortcutLabel('edit.undo') }));
   return splitCommit(modelId, expressId, result, inRight ? result.right.expressId : result.left.expressId);
 }
 

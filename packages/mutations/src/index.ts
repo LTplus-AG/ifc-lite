@@ -68,6 +68,7 @@ export {
 export type { EntityOperation, EntityOperationEffect, EntityPreparationOptions, PreparedEntityOperations } from './cooperative-operation-types.js';
 
 export { snapshotOverlay, restoreOverlay, OverlaySourceMismatchError } from './overlay-snapshot.js';
+export { overlayRestoreCount } from './overlay-restores.js';
 export type { OverlaySnapshotV1, OverlaySnapshotHistory, OverlaySnapshotOptions, OverlayRestoreOptions, OverlayRestoreResult } from './overlay-snapshot-types.js';
 
 export type { EntityChangeTracker } from './overlay-change-tracker.js';

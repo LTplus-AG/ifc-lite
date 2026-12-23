@@ -6,6 +6,7 @@ import { solarReviewRu } from './ru/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionRu } from './ru/param-definition';
 import { siteLayersRu } from './ru/site-layers';
+import { noticesRu } from './ru/notices';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
@@ -123,4 +124,5 @@ export default {
   ...pack48Ru,
   ...paramDefinitionRu,
   ...siteLayersRu,
+  ...noticesRu,
 } satisfies Catalogue;

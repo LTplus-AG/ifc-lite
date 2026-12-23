@@ -2,92 +2,87 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The records directly before and after a record; null at either end. */
-export interface EntityNeighbours { previous: number | null; next: number | null }
-
-/** Creation order of the overlay's added records, as links between express ids.
- * Putting a deleted record back relinks it without visiting the others (#14449). */
+/**
+ * Creation order of added records, as one number per record that never changes.
+ * A record returns to its place by its own number, so neighbours may be missing
+ * and no other record is visited (#14449).
+ *
+ * The allocator hands out express ids in creation order, so a record's position
+ * normally IS its express id. Only the exceptions are stored.
+ */
 export class EntityOrder {
-  private readonly links = new Map<number, EntityNeighbours & { position: number }>();
-  private tail: number | null = null;
-  /** Highest position handed out. Positions only rise, so deletions leave gaps. */
-  end = 0;
+  private readonly exceptions = new Map<number, number>();
+  /** Records were added out of order, so the owner has to sort before an ordered read. */
+  displaced = false;
 
-  static from(ids: Iterable<number>): EntityOrder {
-    const order = new EntityOrder();
-    for (const id of ids) order.append(id);
-    return order;
+  /** No record is placed after it. Deleting the last record leaves it too high, which is safe. */
+  last: number;
+
+  constructor(last = 0) { this.last = last; }
+
+  /** Without a position, the record goes after all others. */
+  add(id: number, position = Math.max(id, this.last + 1)): void {
+    if (position === id) this.exceptions.delete(id);
+    else this.exceptions.set(id, position);
+    if (position < this.last) this.displaced = true;
+    else this.last = position;
   }
 
-  append(id: number): void {
-    if (this.links.has(id)) return;
-    this.links.set(id, { position: ++this.end, previous: this.tail, next: null });
-    if (this.tail !== null) this.links.get(this.tail)!.next = id;
-    this.tail = id;
+  remove(id: number): void { this.exceptions.delete(id); }
+
+  /** Only meaningful for a record that is present. */
+  positionOf(id: number): number { return this.exceptions.get(id) ?? id; }
+
+  /** The given ids, which must be all of them, in order. */
+  sort(ids: number[]): number[] {
+    ids.sort((a, b) => this.positionOf(a) - this.positionOf(b));
+    this.last = ids.length ? this.positionOf(ids[ids.length - 1]) : 0;
+    this.displaced = false;
+    return ids;
   }
+}
 
-  remove(id: number): void {
-    const link = this.links.get(id);
-    if (!link) return;
-    this.connect(link.previous, link.next);
-    this.links.delete(id);
-  }
+/** Records at least this far from zero could get positions that are not exact. */
+const EXACT_LIMIT = 2 ** 51;
 
-  get last(): number | null { return this.tail; }
+/** Whole numbers below 1, in the order of the given places: exact for ids of any size. */
+function wholePositions(places: Array<[id: number, place: number]>): Map<number, number> {
+  places.sort((a, b) => a[1] - b[1]);
+  return new Map(places.map(([id], index) => [id, index + 1 - places.length]));
+}
 
-  positionOf(id: number): number { return this.links.get(id)?.position ?? Infinity; }
+/** The positions of a saved state. Ones far below zero are numbered anew, in the
+ * same order, so that later merges have room below them. */
+export function savedPositions(saved: ReadonlyArray<readonly [number, number]>, ids: readonly number[]): Map<number, number> {
+  const positions = new Map(saved);
+  if (saved.every(([, position]) => position > -EXACT_LIMIT)) return positions;
+  return wholePositions(ids.map(id => [id, positions.get(id) ?? id]));
+}
 
-  neighboursOf(id: number): EntityNeighbours | undefined {
-    const link = this.links.get(id);
-    return link && { previous: link.previous, next: link.next };
-  }
-
-  /**
-   * Move `id` back between the neighbours it had when it was deleted. Returns
-   * whether the order changed, in which case positions are stale until the
-   * owner renumbers them.
-   *
-   * Undo in reverse order finds both neighbours adjacent. Otherwise a neighbour
-   * can be missing, or records can sit between them: those were deleted first
-   * and are already back, or were added since. Express ids are allocated in
-   * creation order, so they decide on which side of such a record `id` belongs.
-   */
-  place(id: number, { previous, next }: EntityNeighbours): boolean {
-    const link = this.links.get(id);
-    if (!link) return false;
-    this.connect(link.previous, link.next);
-    let before: number | null;
-    if (previous !== null && this.links.has(previous)) {
-      before = this.links.get(previous)!.next;
-      while (before !== null && before !== next && before < id) before = this.links.get(before)!.next;
-    } else {
-      before = next !== null && this.links.has(next) ? next : null;
-      let candidate = before === null ? this.tail : this.links.get(before)!.previous;
-      while (candidate !== null && candidate > id) {
-        before = candidate;
-        candidate = this.links.get(candidate)!.previous;
-      }
+/**
+ * Positions for a list that came without them (a state saved before positions
+ * were stored), where they differ from the express id. A deleted record then
+ * sorts after the last record with a lower id, the best guess ids allow.
+ * Positions stay below the next express id, also when they are fractions.
+ */
+export function positionsFromListOrder(ids: readonly number[], deleted: readonly number[]): Map<number, number> {
+  const positions = new Map<number, number>();
+  for (let end = ids.length - 1; end >= 0;) {
+    // Records before a lower id share the gap directly above that id.
+    let start = end;
+    while (start > 0 && ids[start - 1] > ids[end]) start--;
+    const size = end - start + 1;
+    // The fractions would be rounded. Same order, but as whole numbers.
+    if (size > 1 && ids[end] * size >= EXACT_LIMIT) {
+      let lowest = Infinity;
+      const places = [...ids].reverse().map((id): [number, number] => [id, lowest = Math.min(lowest, id)]).reverse();
+      return wholePositions([...places, ...deleted.map((id): [number, number] => [id, id])]);
     }
-    if (before === link.next) { // It never left this place.
-      this.connect(link.previous, id);
-      this.connect(id, before);
-      return false;
+    for (let i = start; i <= end; i++) {
+      const position = ids[end] + (i - start) / size;
+      if (position !== ids[i]) positions.set(ids[i], position);
     }
-    this.connect(before === null ? this.tail : this.links.get(before)!.previous, id);
-    this.connect(id, before);
-    return true;
+    end = start - 1;
   }
-
-  /** Every id in order. */
-  ids(): number[] {
-    const ids: number[] = [];
-    for (let id = this.tail; id !== null; id = this.links.get(id)!.previous) ids.push(id);
-    return ids.reverse();
-  }
-
-  private connect(previous: number | null, next: number | null): void {
-    if (previous !== null) this.links.get(previous)!.next = next;
-    if (next !== null) this.links.get(next)!.previous = previous;
-    else this.tail = previous;
-  }
+  return positions;
 }

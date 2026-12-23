@@ -113,11 +113,13 @@ export function ReportExportDialog({ dashboard, aggregations, onSaveReportSetup,
       onSaveReportSetup({ ...dashboard, page, titleBlock: Object.fromEntries(FIELDS.map(([k]) => [k, fields[k] ?? ''])), snapshots });
       // Counts only — never the dashboard name or a chart title.
       trackExportCompleted({ format: 'pdf', surface: 'charts_report', chart_count: result.charts, page_count: result.pages, snapshot_count: result.snapshots });
-      toast.success(`Report exported: ${result.pages} page${result.pages === 1 ? '' : 's'}, ${result.charts} chart${result.charts === 1 ? '' : 's'}${result.snapshotFailures.length > 0 ? ` (${result.snapshotFailures.length} snapshot${result.snapshotFailures.length === 1 ? '' : 's'} unavailable)` : ''}`);
+      toast.success(result.snapshotFailures.length > 0
+        ? t('notices.charts.reportExportedPartly', { pages: result.pages, charts: result.charts, missing: result.snapshotFailures.length })
+        : t('notices.charts.reportExported', { pages: result.pages, charts: result.charts }));
       setOpen(false);
     } catch (err) {
       console.error('[Charts] report export failed', err);
-      toast.error(err instanceof Error ? `Report export failed: ${err.message}` : 'Report export failed');
+      toast.error(t('notices.charts.reportFailed', { reason: err instanceof Error ? err.message : t('bulkPropertyEditor.unknownError') }));
     } finally {
       setBusy(false);
     }

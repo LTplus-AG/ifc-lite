@@ -364,6 +364,7 @@ export const pack40De = {
   "siteContext.source.buildingsMeasured": "Detaillierte Gebäudemodelle dieser Region",
   "siteContext.source.buildingsWorldwide": "Weltweite Gebäudegrundrisse, ungefähr",
   "siteContext.worldwide.cutPad": "Baugrube ausschneiden",
+  "siteContext.worldwide.cutPadFailed": "Die Baugrube konnte nicht aus diesem Gelände ausgeschnitten werden. Umgebung neu laden, wenn möglich mit kleinerem Radius, dann erneut ausschneiden.",
   "siteContext.worldwide.caveat": "Direkt aus öffentlichen Kartendaten gelesen. Gelände ist weltweit 30 m und feiner bei offenen Landesmodellen; Höhen können um einen Meter oder mehr vom Projektdatum abweichen. Fehlende Gebäudehöhen werden geschätzt. Keine Vermessungsdaten.",
   "siteContext.style.label": "Darstellungsstil",
   "siteContext.style.clay": "Ton",

@@ -15,7 +15,8 @@ interface OverlayAccess {
   hasGlobalId(id: number): boolean;
   rebuild(snapshot: OverlaySnapshot): OverlaySnapshot;
   matches(snapshot: OverlaySnapshot): boolean;
-  draft(snapshot: OverlaySnapshot): MutablePropertyView;
+  /** `minNextExpressId` keeps a clear in the draft from handing out lower ids again. */
+  draft(snapshot: OverlaySnapshot, minNextExpressId?: number): MutablePropertyView;
   /** `shapeless`: every edit in it is of such a kind; without it the publication counts as one that can change a shape. */
   publish(snapshot: OverlaySnapshot, changedIds?: ReadonlySet<number> | null, shapeless?: ShapelessEdit): void;
 }

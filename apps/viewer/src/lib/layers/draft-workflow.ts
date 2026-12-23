@@ -11,12 +11,16 @@ import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { publishClosesModels } from '@/lib/layers/publish-scope';
 type Host = Pick<NativeCompositionHost, 'addIfcxOverlays'>;
+const CLOSES_MODELS = 'Publishing reloads the layer stack and would close the other open models. Export the changes to keep in them, then close them.';
+/** Publishing cannot start as the viewer is now, and no layer was written. */
+export class PublishUnavailable extends Error {}
 function refuseToCloseModels() {
-  if (publishClosesModels(useViewerStore.getState())) throw new Error('Publishing reloads the layer stack and would close the other open models. Export the changes to keep in them, then close them.');
+  if (publishClosesModels(useViewerStore.getState())) throw new Error(CLOSES_MODELS);
 }
 function refuseToStart() {
-  refuseToCloseModels();
-  if (useViewerStore.getState().loading) throw new Error('A model is still loading. Wait until it has loaded before you publish.');
+  const state = useViewerStore.getState();
+  if (publishClosesModels(state)) throw new PublishUnavailable(CLOSES_MODELS);
+  if (state.loading) throw new PublishUnavailable('A model is still loading. Wait until it has loaded before you publish.');
 }
 // The guard runs again before the scene is replaced: a model may have been added while the layer was written.
 // `requireIdle` covers one whose load began meanwhile: it is not open yet, and the reload would drop it.

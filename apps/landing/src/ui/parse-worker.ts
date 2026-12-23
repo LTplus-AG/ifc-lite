@@ -21,8 +21,12 @@ interface Engine { default(options: { module_or_path: string }): Promise<unknown
 const scope = workerScope<Request, Reply>();
 const say = (reply: Reply): void => scope.postMessage(reply);
 
+/** One function with `i8x16.popcnt`: it is valid only where the engine's own SIMD code is. The viewer asks the same. */
+const SIMD = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+
 let engine: Promise<IfcAPI> | undefined;
 async function load(): Promise<IfcAPI> {
+  if (typeof WebAssembly === 'undefined' || !WebAssembly.validate(SIMD)) throw new Error('this browser cannot run the engine. It needs WebAssembly with SIMD.');
   // Not bundled: the engine is fetched when it is asked for, and only then.
   const url = `${location.origin}/wasm/ifc-lite.js`;
   const module = (await import(/* @vite-ignore */ url)) as Engine;

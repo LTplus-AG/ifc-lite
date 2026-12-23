@@ -32,6 +32,7 @@ import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 import { frameModels } from '@/lib/model-placement/scene';
 import { useRepositionRuntime, type RepositionRuntime } from '@/lib/model-placement/reposition-runtime';
 import { openRepositionModels } from '@/lib/model-placement/commands';
+import { whenPlacementCommitted } from '../reposition/placement-commit';
 import { RotationControls } from '../reposition/RotationControls';
 import { TwoPointAlignPanel } from '../reposition/TwoPointAlignPanel';
 import { PlacementFiles } from '../reposition/PlacementFiles';
@@ -287,7 +288,7 @@ export function LocalTab() {
           {t('repositionPanel.redoButton')}
         </Button>
         <Button size="sm" variant="outline" disabled={!runtime.selected.length || runtime.selected.some((id) => placementFor(placement, id).locked)}
-          onClick={() => run((state) => state.resetModelTranslations(runtime.selected))}>{t('repositionPanel.resetButton')}</Button>
+          onClick={() => run((state) => whenPlacementCommitted(state.resetModelTranslations(runtime.selected), () => {}, runtime.setError))}>{t('repositionPanel.resetButton')}</Button>
       </div>
 
       <PlacementFiles />

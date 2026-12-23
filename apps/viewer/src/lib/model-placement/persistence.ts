@@ -214,13 +214,14 @@ function legacyGeoreferencedFrameKey(state: ViewerState): string | undefined {
 
 const PREFIX = 'ifc-lite:placements:v1:';
 
-export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState): void {
+/** `unapplied`: models whose saved placement is not in effect (yet), so what they stand in now must not replace it. */
+export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, unapplied: ReadonlySet<string> = new Set()): void {
   const frame = placementFrameKey(state), key = PREFIX + frame;
   // A model without a place in this session was never moved, turned, locked or restored (undo and reset leave a zero
   // place). What is saved for it may not have been read yet, so it stays (#14889).
   const placed = new Set([...state.models].flatMap(([id, model]) => {
     const placement = state.modelPlacement.placements.get(id);
-    return placement && !placement.unread && model.sourceContentHash ? [model.sourceContentHash] : [];
+    return placement && !placement.unread && !unapplied.has(id) && model.sourceContentHash ? [model.sourceContentHash] : [];
   }));
   if (placed.size === 0) return;
   const manifest = makePlacementManifest(new Map([...state.models].filter(([, model]) => model.sourceContentHash && placed.has(model.sourceContentHash))

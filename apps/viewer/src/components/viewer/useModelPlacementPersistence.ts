@@ -3,11 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useEffect, useRef } from 'react';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import type { ModelPlacement } from '@/lib/model-placement/state';
 import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
+import { isZeroRotation } from '@/lib/model-placement/rotation';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
+import { StoredModelChangeRefused, withStoredModelsInMemory } from '@/lib/geometry-backing/stored-model-residency';
+import type { IfcDataStore } from '@ifc-lite/parser';
 
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
@@ -15,6 +19,8 @@ export function useModelPlacementPersistence(): void {
   const automatic = useRef(new Map<string, ModelPlacement>());
   const loading = useRef(new Map<string, LoadingPivot>());
   const restoring = useRef(false);
+  // Reopened models whose saved heading waits for their shapes, or was refused: not asked for again (#14787).
+  const unapplied = useRef(new Map<string, IfcDataStore>());
   const knownIdentities = useRef(new Map<string, string | undefined>());
   // The frame identity the last save/restore ran under. Compared against a
   // fresh `placementFrameKey(state)`, NOT against `placementFrameKey(previous)`:
@@ -22,6 +28,26 @@ export function useModelPlacementPersistence(): void {
   // `geometryResult.coordinateInfo` in place, so the previous store snapshot
   // already reads the NEW key and the two would never differ.
   const lastFrameKey = useRef<string | null>(null);
+  /** Without the models the user has placed anew since: that placement is theirs to keep. */
+  const stillUnapplied = (state: ViewerState) => new Set([...unapplied.current.keys()].filter((id) => !state.modelPlacement.placements.has(id)));
+  /** Put a reopened model in its saved place once its shapes are in memory, read afresh: the workspace may have changed. */
+  const turnReopened = (id: string, name: string) => {
+    void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
+      const state = useViewerStore.getState(), placement = restoreWorkspacePlacements(localStorage, state, loading.current).get(id);
+      unapplied.current.delete(id);
+      if (!placement) return;
+      automatic.current.set(id, placement);
+      restoring.current = true;
+      try {
+        useViewerStore.setState({ modelPlacement: { ...state.modelPlacement, revision: state.modelPlacement.revision + 1,
+          placements: new Map(state.modelPlacement.placements).set(id, placement) } });
+      } finally { restoring.current = false; }
+    } })).catch((error: unknown) => {
+      if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
+      console.warn('[Reposition] A saved heading was not applied:', error instanceof Error ? error.name : 'unknown error');
+      toast.error(translate('modelLoad.savedPositionNotApplied', { model: name, reason: error instanceof Error ? error.message : String(error) }));
+    });
+  };
   const models = useViewerStore((state) => state.models);
   const anchor = useViewerStore((state) => state.anchorModelIdOverride);
   useEffect(() => {
@@ -42,8 +68,17 @@ export function useModelPlacementPersistence(): void {
         else if (counts.get(fingerprint) !== 1) { revoked.add(id); automatic.current.delete(id); }
       }
       const restored = restoreWorkspacePlacements(localStorage, state, loading.current);
+      for (const [id, store] of unapplied.current) if (state.models.get(id)?.ifcDataStore !== store) unapplied.current.delete(id);
+      for (const [id, placement] of [...restored]) {
+        const model = state.models.get(id);
+        if (!model?.ifcDataStore || isZeroRotation(placement.rotation) || !keepsFlatMeshesStored(model)) continue;
+        restored.delete(id);
+        if (unapplied.current.has(id)) continue;
+        unapplied.current.set(id, model.ifcDataStore);
+        turnReopened(id, model.name);
+      }
       if (restored.size === 0 && revoked.size === 0) {
-        if (identityCompleted) saveWorkspacePlacements(localStorage, state);
+        if (identityCompleted) saveWorkspacePlacements(localStorage, state, stillUnapplied(state));
         return;
       }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
@@ -62,7 +97,10 @@ export function useModelPlacementPersistence(): void {
           placements, preview: cancelPreview ? null : preview,
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
-      if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState());
+      if (identityCompleted) {
+        const now = useViewerStore.getState();
+        saveWorkspacePlacements(localStorage, now, stillUnapplied(now));
+      }
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
@@ -111,7 +149,7 @@ export function useModelPlacementPersistence(): void {
         : state.models !== previous.models ||
           (state.modelPlacement.placements === previous.modelPlacement.placements &&
             state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
-      try { saveWorkspacePlacements(localStorage, state); }
+      try { saveWorkspacePlacements(localStorage, state, stillUnapplied(state)); }
       catch (error) {
         console.warn('[Reposition] Placement persistence failed:', error);
         toast.error(translate('notices.placement.notSaved'));

@@ -6,6 +6,7 @@ import { viewerOperation, emptySchema } from './contract';
 import { assertToolActive } from '../cancellation';
 import { isFeatureEnabled } from '@/lib/features';
 import { disabled, invalidInput, stale, decodedInput, unavailable } from './refusals';
+import { commitPlacement } from './placement-commit';
 const jsonOutput = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const artifactOutput = { type: 'object', properties: { artifact_id: { type: 'string' }, filename: { type: 'string' }, mime_type: { type: 'string' }, bytes: { type: 'integer' } }, required: ['artifact_id', 'filename', 'mime_type', 'bytes'], additionalProperties: false };
 export const placementFileOperations = [
@@ -21,8 +22,8 @@ export const placementFileOperations = [
     if (!isFeatureEnabled('edit.placement')) throw disabled('The host disabled model placement.');
     const manifest = decodedInput('content', () => parsePlacementManifest(i.content), { json: true });
     const bindings = new Map<string, string>(); for (const row of i.bindings) { if (bindings.has(row.saved_instance_id)) throw invalidInput('invalid-value', 'Duplicate saved-instance binding.'); bindings.set(row.saved_instance_id, row.model_id); }
-    return c.commit(() => { const s = useViewerStore.getState(); if (s.modelPlacement.revision !== i.placement_revision) throw stale('Placement changed. Inspect again.');
-      try { s.importModelPlacements(manifest, bindings); }
+    return commitPlacement(c, () => { const s = useViewerStore.getState(); if (s.modelPlacement.revision !== i.placement_revision) throw stale('Placement changed. Inspect again.');
+      try { return s.importModelPlacements(manifest, bindings); }
       catch (error) {
         if (error instanceof PlacementManifestTargetError) {
           if (error.reason === 'rotation') throw unavailable(error.message);
@@ -30,7 +31,6 @@ export const placementFileOperations = [
         }
         throw error;
       }
-      return { native_json: JSON.stringify({ revision: useViewerStore.getState().modelPlacement.revision, imported: manifest.models.length }) };
-    });
+    }, () => ({ native_json: JSON.stringify({ revision: useViewerStore.getState().modelPlacement.revision, imported: manifest.models.length }) }));
   }),
 ];

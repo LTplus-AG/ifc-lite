@@ -18,6 +18,7 @@ import { ALIGN_REFUSAL_KEYS, nextAlignStep, recordAlignPick, roleForAlignStep, s
   type AlignPoints, type AlignStep } from '@/lib/model-placement/two-point-align-session';
 import type { TwoPointAlignResult } from '@/lib/model-placement/two-point-align';
 import type { PickRole } from './useRepositionPicking';
+import { whenPlacementCommitted } from './placement-commit';
 
 export interface TwoPointAlignSession {
   active: boolean;
@@ -51,6 +52,7 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
   const [cleared, setCleared] = useState(false);
   const pointsRef = useRef<AlignPoints>({});
   const activeRef = useRef(false);
+  const applyingRef = useRef(false);
   const revisionRef = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -97,17 +99,23 @@ export function useTwoPointAlign({ selected, reference, setRole, setError }: Opt
 
   const apply = useCallback(() => {
     const store = useViewerStore.getState();
-    if (!activeRef.current || store.modelPlacement.revision !== revisionRef.current) return;
+    if (applyingRef.current || !activeRef.current || store.modelPlacement.revision !== revisionRef.current) return;
     try {
       const solved = solveAlignPoints(pointsRef.current);
       if (!solved) throw new Error('Pick all four points first.');
       if (!solved.ok) throw new Error(t(ALIGN_REFUSAL_KEYS[solved.reason]));
       const ids = selectedRef.current;
-      store.alignModels(ids, solved.alignment);
-      // Back to a fresh preview for the same models, as the move Apply does.
-      store.openReposition(ids);
-      setError('');
-      exit();
+      const pending = store.alignModels(ids, solved.alignment);
+      applyingRef.current = Boolean(pending);
+      whenPlacementCommitted(pending, () => {
+        applyingRef.current = false;
+        // Back to a fresh preview for the same models, as the move Apply does, unless the panel was closed while waiting.
+        if (!pending || useViewerStore.getState().repositionOpen) store.openReposition(ids);
+        setError('');
+        exit();
+      }, setError);
+      // Refused, the picked points stay: nothing has moved, and the user can apply them again.
+      pending?.catch(() => { applyingRef.current = false; }); // swallow-ok: whenPlacementCommitted shows the refusal
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
   }, [exit, setError, t]);
 

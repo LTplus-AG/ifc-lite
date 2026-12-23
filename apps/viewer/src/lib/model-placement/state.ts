@@ -18,7 +18,7 @@ export interface ModelPlacement {
   unread?: 'loading' | 'failed';
 }
 
-function samePlacement(a: ModelPlacement, b: ModelPlacement): boolean {
+export function samePlacement(a: ModelPlacement, b: ModelPlacement): boolean {
   return equalTranslation(a.translation, b.translation) && equalRotation(a.rotation, b.rotation);
 }
 

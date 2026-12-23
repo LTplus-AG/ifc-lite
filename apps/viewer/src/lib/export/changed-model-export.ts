@@ -24,7 +24,9 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice';
 import { ensureModelExportReady } from '@/services/desktop-export';
+import { resolve } from '@/i18n/registry';
 import type {
+  ArtifactFile,
   BuildArtifactsDeps,
   ChangesExportArtifact,
   IfcxExportInvocation,
@@ -114,6 +116,12 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   const lost = collisions.filter((c) => c.valueLost).length;
   if (lost === 0) return '';
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
+}
+
+/** What the files of an Export modified IFC run leave out, for its result toast; empty when nothing is. */
+export function leftOutNote(files: readonly Pick<ArtifactFile, 'skippedCount' | 'georefLeftOut'>[]): string {
+  const georef = files.some(file => file.georefLeftOut) ? ` — ${resolve('exportDialog.ifcxGeorefNote')}` : '';
+  return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0)) + georef;
 }
 
 /** Production dependency set for `buildChangedArtifacts`. */

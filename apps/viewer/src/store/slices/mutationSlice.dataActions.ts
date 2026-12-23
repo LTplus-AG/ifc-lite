@@ -10,7 +10,7 @@
 
 import { registerOverlayView } from './register-overlay-view.js';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
-import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
+import type { Mutation } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import type { MapConversion } from '@ifc-lite/parser';
@@ -326,19 +326,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // base STEP value from here without parsing the source — that's the
     // RawStepRow's job — so undo of "first override" simply removes the
     // override, falling back to the original buffer value.
-    const prior = view.getPositionalMutationsForEntity(entityId)?.get(index);
-    editor.setPositionalAttribute(entityId, index, value);
-
-    const mutation: Mutation = {
-      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-      timestamp: Date.now(),
-      modelId,
-      entityId,
-      attributeName: `@${index}`,
-      oldValue: (prior ?? null) as PropertyValue,
-      newValue: value as PropertyValue,
-    };
+    const [mutation] = positionalMutations(editor, modelId, [{ entityId, index, value }]);
     set((state) => recordHistory(state, modelId, [mutation]));
     return mutation;
   },

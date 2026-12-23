@@ -527,7 +527,80 @@ describe('an undo that cannot go through (#14700)', () => {
   });
 });
 
+describe('a batch of which part went to the other stack, and the room fails for good (#14700)', () => {
+  it('says so once, and not that nothing was changed', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const messages = t.mock.method(toast, 'error', () => {});
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    added(add(state(), ELEMENTS[0]));
+    const undoStack = () => state().undoStacks.get(MODEL)!, batch = state().mutationBatchTags.get(undoStack().at(-1)!.id)!;
+    state().recordMutationBatch(MODEL, [{ id: 'georef', type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId: MODEL, entityId: 0,
+      attributeName: 'georef.mapConversion.Eastings', oldValue: null, newValue: 5 }], batch);
+    recordModellingCommit(useViewerStore, MODEL, (editor) => { editor.addEntity('IFCCARTESIANPOINT', [[1, 2, 3]]); }, batch);
+    await settleRemesh();
+    const count = undoStack().length, published = records(room);
+    const { mirrorEntityCreate, mirrorEntityRemove } = state();
+    let failing = false;
+    // The added point leaves the room; the next record cannot, and from then on nothing reaches the room.
+    const breaking = <A extends unknown[]>(mirror: (...args: A) => void, last: boolean) => (...args: A) => {
+      if (failing) throw new Error('offline');
+      mirror(...args);
+      failing ||= last;
+    };
+    useViewerStore.setState({ mirrorEntityCreate: breaking(mirrorEntityCreate, false), mirrorEntityRemove: breaking(mirrorEntityRemove, true) });
+    state().undo(MODEL);
+    await settleRemesh();
+    const said = messages.mock.calls.map(({ arguments: [text] }) => String(text));
+    assert.equal(said.length, 1);
+    assert.doesNotMatch(said[0], /Nothing was changed/);
+    assert.match(said[0], /part of it could not be put back/);
+    // Nothing is lost: what is on neither stack could never be undone or redone again.
+    assert.equal(undoStack().length + (state().redoStacks.get(MODEL)?.length ?? 0), count);
+    useViewerStore.setState({ mirrorEntityCreate, mirrorEntityRemove });
+    if (state().redoStacks.get(MODEL)?.length) state().redo(MODEL);
+    assert.equal(undoStack().length, count);
+    assert.deepEqual(records(room), published);
+  });
+});
+
+for (const [how, clearThenSet] of [
+  ['one slot', () => { for (const value of [null, '#20']) useViewerStore.getState().setPositionalAttribute(MODEL, STOREY, 5, value); }],
+  ['a batch', () => { for (const value of [null, '#20']) useViewerStore.getState().setPositionalAttributesBatch(MODEL, [{ entityId: STOREY, index: 5, value }]); }],
+] as const) {
+  it(`a slot that was cleared and then set through ${how} is cleared again after an undo (#14700)`, async () => {
+    await sharedRoom();
+    const state = () => useViewerStore.getState();
+    const slots = () => state().mutationViews.get(MODEL)!.getPositionalMutationsForEntity(STOREY);
+    clearThenSet();
+    assert.equal(slots()!.get(5), '#20');
+    state().undo(MODEL);
+    assert.deepEqual([...slots() ?? []], [[5, null]]);
+    state().undo(MODEL);
+    assert.deepEqual([...slots() ?? []], []);
+  });
+}
+
 describe('someone who is already in the room (#14700)', () => {
+  it('gets the second of two new elements whole when the first one fails', () => {
+    for (const failsAt of ['create', 'write']) {
+      const doc = collab.createCollabDoc(), sender = collab.createCollabDoc(), written: string[] = [], refused: string[] = [];
+      const detach = attachRemoteApply(docApi, fakeSession(doc), () => ({ modelId: MODEL, store: {} as IfcDataStore }), {
+        isLocallyDeleted: () => false, onRejectedWrite: (reason) => refused.push(reason),
+        onProperty: () => {}, onPropertyDelete: () => {}, onAttribute: () => {},
+        onEntityCreate: (_target, path) => {
+          if (path === 'first' && failsAt === 'create') throw new Error('broken');
+          return () => { if (path === 'first') throw new Error('broken'); written.push(path); };
+        },
+      });
+      sender.transact(() => { for (const path of ['first', 'second']) collab.createEntity(sender, path, { ifcClass: 'IfcWall', attributes: {} }); });
+      roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(sender));
+      detach();
+      assert.deepEqual(written, ['second'], failsAt);
+      assert.equal(refused.length, 1);
+      assert.match(refused[0], /first.*broken/);
+    }
+  });
+
   it('gets every reference of an added element, whatever the order the records arrive in', async () => {
     const room = await sharedRoom();
     const bytes = new TextEncoder().encode(STEP);

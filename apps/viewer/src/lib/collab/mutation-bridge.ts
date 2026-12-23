@@ -30,7 +30,7 @@ import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore } from './schema-attribute-names';
 import { decodeRoomAttributeValue, encodeRoomAttributeEdit } from './entity-reference-wire';
-import { guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -297,22 +297,24 @@ export function attachRemoteApply(
       // We only act on deletes here; additions are picked up by the recipient's
       // full reconstruct. `entityForPath` resolves the removed path's expressId.
       if (path.length === 0) {
-        const fill: Array<() => void> = [];
+        const fill: Array<[string, () => void]> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
           if (change.action === 'add' && handlers.onEntityCreate) {
-            const definition = remoteEntityDefinition(entities.get(entityPath));
-            const write = definition && handlers.onEntityCreate(hit, entityPath, definition.ifcClass,
-              definition.attributes, definition.sourceExpressId);
-            if (write) fill.push(write);
+            attemptNewElement(handlers, entityPath, () => {
+              const definition = remoteEntityDefinition(entities.get(entityPath));
+              const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
+                definition.attributes, definition.sourceExpressId);
+              if (write) fill.push([entityPath, write]);
+            });
             continue;
           }
           if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
           const id = entityForPath(hit.store, entityPath);
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
-        for (const write of fill) write();
+        for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;

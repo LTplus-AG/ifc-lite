@@ -122,8 +122,10 @@ function replayStep(replay: Replay, mutation: Mutation, direction: Direction): b
   const target = inverseTarget ?? mutation;
   const view = viewForHistory(get(), modelId, target);
   if (!view) return false;
-  if (target.type !== 'CREATE_ENTITY') commitStash(replay);
-  if ((direction === 'undo') !== (inverseTarget !== undefined)) {
+  const takingBack = (direction === 'undo') !== (inverseTarget !== undefined);
+  // Only taking back an added record does not read what was taken back before it.
+  if (target.type !== 'CREATE_ENTITY' || !takingBack) commitStash(replay);
+  if (takingBack) {
     if (target.type === 'CREATE_ENTITY' && replay.inUse.mustStay(target.entityId)) return true;
     applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
@@ -183,8 +185,9 @@ function reportFailure(direction: Direction, error: unknown, whole: boolean): vo
   else toast.error(`Could not ${direction} this change. Nothing was changed.`);
 }
 
-/** Keep body, properties and restored identities in the same room transaction. */
-function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction, restoring = false): void {
+/** Keep body, properties and restored identities in the same room transaction. `restoring` runs back what an undo or
+ * redo that failed had moved: the caller reports, so it says nothing itself. False when it stopped before its end. */
+function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction, restoring = false): boolean {
   pruneInverseMutationTargets(api);
   const { source } = stackKeys(direction);
   const moved: Mutation[] = [];
@@ -200,7 +203,7 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
 
   const start = get()[source].get(modelId) ?? [];
   const replay = startReplay(get, set, api, modelId, start[start.length - 1], createdByTop(api, start, get().mutationBatchTags));
-  let batchId: string | undefined, failed = false;
+  let batchId: string | undefined, failed = false, complete = true;
   for (let first = true; ; first = false) {
     const stack = get()[source].get(modelId) ?? [];
     const mutation = stack[stack.length - 1 - moved.length];
@@ -232,15 +235,19 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
       continue;
     }
     try {
-      if (!replayStep(replay, mutation, direction)) break;
+      if (!replayStep(replay, mutation, direction)) {
+        complete = false;
+        break;
+      }
     } catch (error) {
-      const whole = takeBack(replay, [mutation, ...moved.splice(0).reverse()], direction);
+      let whole = takeBack(replay, [mutation, ...moved.splice(0).reverse()], direction);
       // Members of this batch that went to the other stack before it failed come back too.
       const other = get()[stackKeys(direction).destination].get(modelId) ?? [];
       if (!restoring && batchId !== undefined && get().mutationBatchTags.get(other[other.length - 1]?.id ?? '') === batchId) {
-        replayHistoryBatch(get, set, api, modelId, direction === 'undo' ? 'redo' : 'undo', true);
+        whole = replayHistoryBatch(get, set, api, modelId, direction === 'undo' ? 'redo' : 'undo', true) && whole;
       }
-      reportFailure(direction, error, whole);
+      if (restoring) console.error(`could not bring back the rest of a failed step (${direction})`, error);
+      else reportFailure(direction, error, whole);
       failed = true;
       break;
     }
@@ -250,6 +257,7 @@ function replayHistoryBatch(get: Get, set: Set, api: StoreApi<ViewerState>, mode
   pruneInverseMutationTargets(api);
   // A batch that re-shaped elements re-meshes them from the restored view.
   if (!failed) remeshForBatch(get, modelId, batchId);
+  return complete && !failed;
 }
 
 /**

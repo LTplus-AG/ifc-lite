@@ -245,13 +245,15 @@ describe('room seed + reconstruct: two copies of one file (#4444)', () => {
   });
 
   it('discards the old numeric-id mutation view before a dense id is reassigned (#5008)', async () => {
+    // Ids follow the document, so the element after the wall is the one that takes the wall's id.
+    const next = '/m0/3nextElement0000000000';
+    collab.createEntity(doc, next, { ifcClass: 'IfcSlab', attributes: { 'bsi::ifc::class': { code: 'IfcSlab' } } });
     const { reconstructor, store } = joiner(doc, blobStore, 'r1');
     await reconstructor.reconstruct();
     const modelId = 'room:r1:m0';
     const before = store.state().models.get(modelId)!;
-    const oldStoreyId = localIdOf(before, `/m0/${STOREY_GUID}`);
     const oldWallId = localIdOf(before, `/m0/${WALL_GUID}`);
-    assert.notEqual(oldStoreyId, oldWallId);
+    assert.equal(localIdOf(before, next), oldWallId + 1);
 
     const staleView = new MutablePropertyView(before.ifcDataStore!.properties, modelId);
     staleView.setPositionalAttribute(oldWallId, 2, 'stale-wall-name');
@@ -260,7 +262,7 @@ describe('room seed + reconstruct: two copies of one file (#4444)', () => {
 
     await reconstructor.reconstruct();
     const after = store.state().models.get(modelId)!;
-    assert.equal(localIdOf(after, `/m0/${STOREY_GUID}`), oldWallId, 'the survivor takes the deleted dense id');
+    assert.equal(localIdOf(after, next), oldWallId, 'the survivor takes the deleted dense id');
     assert.equal(store.state().mutationViews.has(modelId), false, 'the old id-keyed overlay cannot follow it');
     assert.notEqual(after.ifcDataStore!.getEntity(oldWallId)?.attributes[2], 'stale-wall-name');
     reconstructor.teardown();

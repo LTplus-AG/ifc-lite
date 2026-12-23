@@ -21,6 +21,7 @@ const TREE_RELATIONS: Readonly<Record<string, readonly [parent: string, children
 };
 
 type Edges = Record<string, string | null>;
+interface Relation { path: string; parent: string; children: string[] }
 
 /** The snapshot as composition reads it: which paths are there, and the edges each holder is left with. */
 function placedElements(snapshot: IfcxFile) {
@@ -52,17 +53,28 @@ function placedElements(snapshot: IfcxFile) {
   return { isThere: (path: string) => paths.has(path) && !deleted.has(path), edges, parentsOf };
 }
 
+/**
+ * The name for a new edge: the child's path, as the seed writes it. Where the parent already has an edge of that name,
+ * a counted one in the shape of a UUID, which is never read as the name of the element.
+ */
+function freeName(child: string, taken: (name: string) => boolean): string {
+  let name = child;
+  for (let i = 1; taken(name); i++) name = `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`;
+  return name;
+}
+
 /** Give each element that only a relationship record places its `children` edge. */
 export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
-  const relations: Array<{ parent: string; children: string[] }> = [];
-  for (const node of snapshot.data) {
-    const code = (node.attributes?.['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
-    const slots = typeof code === 'string' ? TREE_RELATIONS[code.toUpperCase()] : undefined;
+  const contained: Relation[] = [], aggregated: Relation[] = [];
+  for (const { path, attributes } of snapshot.data) {
+    const code = (attributes?.['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
+    const type = typeof code === 'string' ? code.toUpperCase() : '', slots = TREE_RELATIONS[type];
     if (!slots) continue;
-    const [parent] = roomReferencePaths(node.attributes?.[`bsi::ifc::prop::${slots[0]}`]);
-    if (parent) relations.push({ parent, children: roomReferencePaths(node.attributes?.[`bsi::ifc::prop::${slots[1]}`]) });
+    const [parent] = roomReferencePaths(attributes?.[`bsi::ifc::prop::${slots[0]}`]);
+    const children = roomReferencePaths(attributes?.[`bsi::ifc::prop::${slots[1]}`]);
+    if (parent) (type === 'IFCRELAGGREGATES' ? aggregated : contained).push({ path, parent, children });
   }
-  if (relations.length === 0) return snapshot;
+  if (contained.length + aggregated.length === 0) return snapshot;
   const { isThere, edges, parentsOf } = placedElements(snapshot);
   const added = new Map<string, Edges>();
   /** Whether `path` is `ancestor` or below it. The room's own edges can already hold a loop. */
@@ -74,8 +86,8 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
     }
     return false;
   };
-  for (const { parent, children } of relations) {
-    if (!isThere(parent)) continue;
+  const place = ({ path, parent, children }: Relation): void => {
+    if (!isThere(path) || !isThere(parent)) return;
     for (const child of children) {
       // One the seed placed keeps its place. Only an element that holds others can be above its new parent.
       if (child === parent || !isThere(child) || parentsOf.has(child)) continue;
@@ -83,8 +95,14 @@ export function addRelationChildren(snapshot: IfcxFile): IfcxFile {
       parentsOf.set(child, [parent]);
       let list = added.get(parent);
       if (!list) added.set(parent, list = {});
-      list[child] = child;
+      const own = edges.get(parent), names = list;
+      list[freeName(child, (name) => Boolean(own?.[name] ?? names[name]))] = child;
     }
+  };
+  // As the IFCX export reads them: containment decides over aggregation, and a parent with a place over one without.
+  for (const relations of [contained, aggregated]) {
+    for (const relation of relations) if (parentsOf.has(relation.parent)) place(relation);
+    for (const relation of relations) place(relation);
   }
   if (added.size === 0) return snapshot;
   // Last, so that no earlier node of the parent takes an edge away again.

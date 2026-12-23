@@ -9,7 +9,7 @@
  * with the existing ifc-lite pipeline.
  */
 
-import type { IfcxFile } from './types.js';
+import type { ComposedNode, IfcxFile } from './types.js';
 import type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type { IfcxParseResult, IfcxParseOptions } from './parse-result.js';
 export type {
@@ -127,6 +127,17 @@ export {
   type IfcxExportResult,
 } from './writer.js';
 
+/** The composed nodes in the order the file first names them; ids are given out in that order. */
+function inFileOrder(composed: Map<string, ComposedNode>, file: IfcxFile): Map<string, ComposedNode> {
+  const ordered = new Map<string, ComposedNode>();
+  for (const { path } of file.data) {
+    const node = composed.get(path);
+    if (node) ordered.set(path, node);
+  }
+  for (const [path, node] of composed) if (!ordered.has(path)) ordered.set(path, node);
+  return ordered;
+}
+
 /**
  * Parse an IFCX file and return data compatible with existing ifc-lite pipeline.
  */
@@ -157,7 +168,7 @@ export async function parseIfcx(
 
   // Phase 2: Compose ECS nodes
   options.onProgress?.({ phase: 'compose', percent: 0 });
-  const composed = composeIfcx(file);
+  const composed = options.idsInFileOrder ? inFileOrder(composeIfcx(file), file) : composeIfcx(file);
   options.onProgress?.({ phase: 'compose', percent: 100 });
 
   return finalizeIfcx(composed, buffer.byteLength, startTime, options);

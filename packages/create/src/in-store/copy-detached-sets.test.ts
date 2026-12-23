@@ -160,4 +160,30 @@ describe('elements derived from a wall with a selective detach (#14560)', () => 
     for (const id of [1, 2, copyId]) expect(inFile(saved, 'property', id)).toContainEqual([GOOD, 60]);
     for (const id of [1, 2, copyId]) expect(inFile(saved, 'property', id).flat()).not.toContain(JUNK);
   });
+
+  it.each((['property', 'quantity'] as const).flatMap(kind => ['position', 'name'].flatMap(by => [
+    { kind, by, moved: true }, { kind, by, moved: false }])))(
+    'copies and splits after a kept $kind set took over the detached GlobalId (edited by $by, detached set renumbered: $moved)', async ({ kind, by, moved }) => {
+      const { store, view, editor, inView, save } = await detachedWall(kind, JUNK);
+      const setGlobalId = (id: number, guid: string) => by === 'name'
+        ? view.setAttribute(id, 'GlobalId', guid) : editor.setPositionalAttribute(id, 0, guid);
+      if (moved) setGlobalId(32, '1XXXXXXXXXXXXXXXXXXXXX');
+      setGlobalId(12, JUNK);
+      const { copyId } = copyProductInStore(createCopyContext(store, editor), 1);
+      cloneElementMetadata(store, view, editor, 1, [2]);
+      const saved = await save();
+      for (const id of [1, 2, copyId]) expect(inFile(saved, kind, id).map(set => set[1])).toEqual([60]);
+      if (!moved) return; // Two sets with one GlobalId: the mask cannot tell them apart.
+      view.setEntityAlias(copyId, 1);
+      expect(inView(copyId).map(set => set[1])).toEqual([60]);
+    });
+
+  it('hides the detached property set on a piece that shares a relation listing both sets', async () => {
+    const { store, view, editor, inView } = await detachedWall('property', JUNK);
+    editor.setPositionalAttribute(13, 5, ['#12', '#32']);
+    editor.removeEntity(33);
+    cloneElementMetadata(store, view, editor, 1, [2]);
+    expect(inView(1)).toEqual([[GOOD, 60]]);
+    expect(inView(2)).toEqual([[GOOD, 60]]);
+  });
 });

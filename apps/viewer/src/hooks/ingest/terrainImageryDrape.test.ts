@@ -64,9 +64,9 @@ test('#14786 a language switch during the decode never mixes two languages in on
   const affine = parseWorldFile(orthoWorldFile());
   assert.ok(affine.ok);
 
-  const drape = (duringDecode: () => void) => drapeRasterOnTerrains({
+  const drape = (duringDecode: () => void, crs: string = ORTHO.crs) => drapeRasterOnTerrains({
     name: 'ortho.png', source: 'file',
-    placement: { width: ORTHO.width, height: ORTHO.height, affine: affine.value, crs: ORTHO.crs, crsSource: 'test', placement: 'world file' },
+    placement: { width: ORTHO.width, height: ORTHO.height, affine: affine.value, crs, crsSource: 'test', placement: 'world file' },
     texture: async () => { duringDecode(); return { bitmap: {} as ImageBitmap, imageWidth: ORTHO.width, imageHeight: ORTHO.height }; },
   });
   const refusalOnTal = async (duringDecode: () => void) => {
@@ -84,4 +84,16 @@ test('#14786 a language switch during the decode never mixes two languages in on
   setLocale('en');
   assert.equal(await refusalOnTal(() => setLocale('de')), english);
   assert.equal(await refusalOnTal(() => setLocale('en')), german);
+
+  // The switch comes right after the terrain was checked, before anything is awaited.
+  setLocale('en');
+  const outcomes = drape(() => {});
+  setLocale('de');
+  const refused = (await outcomes).find(({ modelId }) => modelId === 'Tal')!.result;
+  assert.equal(refused.ok ? null : refused.message, english);
+
+  // Every step that can refuse makes the whole sentence: here the projection, after a wait.
+  setLocale('en');
+  const [unknown] = await drape(() => {}, 'site grid 7');
+  assert.match(unknown.result.ok ? '' : unknown.result.message, /^Imagery not draped on Hang: .*site grid 7/);
 });

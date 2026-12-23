@@ -8,6 +8,7 @@
  * the panel shows, the count of a STEP export with the records that export edits.
  */
 
+import type { TranslationKey } from '@/i18n';
 import { computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
@@ -102,4 +103,18 @@ export function writesGeoreferencing(
 ): boolean {
   return changesRecord(dataStore, view, ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'], edits?.mapConversion)
     || changesRecord(dataStore, view, ['IFCPROJECTEDCRS'], edits?.projectedCRS);
+}
+
+/**
+ * A model's pending georeferencing edits, as the warnings before they are lost count them, and the note to show when
+ * the model's own file does not hold them. An edit counts whether or not that file can hold it: an IFC file has no
+ * place for the factors of IfcMapConversionScaled on a plain IfcMapConversion, for example (#14804).
+ */
+export function pendingGeoreferencing(
+  schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
+): { edited: boolean; leftOut: TranslationKey | null } {
+  const isIfcx = schemaVersion === 'IFC5';
+  if (!isIfcx && writesGeoreferencing(dataStore, edits, view)) return { edited: true, leftOut: null };
+  const edited = changesGeoreferencing(dataStore, edits);
+  return { edited, leftOut: !edited ? null : isIfcx ? 'exportDialog.ifcxGeorefNote' : 'exportDialog.georefNotWrittenNote' };
 }

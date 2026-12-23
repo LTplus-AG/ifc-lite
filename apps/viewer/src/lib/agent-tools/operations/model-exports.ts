@@ -41,7 +41,7 @@ export const modelExportOperations = [
     };
     const changed = collectChangedModels(state).models;
     if (!changed.some(model => exportableChangeCount(model) > 0)) {
-      throw unavailable(`No models have pending exportable changes.${changed.length ? ' Georeferencing edits are not part of an IFCX file.' : ''}`);
+      throw unavailable(`No models have pending exportable changes.${[...new Set(changed.flatMap(model => model.georefLeftOut ?? []))].map(note => ` ${t(note)}`).join('')}`);
     }
     const result = await buildChangedArtifacts(state, defaultBuildArtifactsDeps);
     current();
@@ -52,7 +52,7 @@ export const modelExportOperations = [
     current();
     const saved = await c.artifacts.create({ filename: single ? `${first.base}.${first.ext}` : 'ifc-lite-changes.zip',
       mimeType: single ? first.mime : 'application/zip', data });
-    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, georeferencing_left_out: file.georefLeftOut })),
-      skipped: result.skipped, schedule_spliced: result.scheduleSpliced };
+    return { artifact: saved, files: result.files.map(file => ({ filename: single ? saved.filename : `${file.base}.${file.ext}`, model_id: file.modelId, changes: file.changeCount, skipped_psets: file.skippedCount, georeferencing_left_out: file.georefLeftOut !== null })),
+      skipped: result.skipped.map(({ name, reason }) => ({ name, reason })), schedule_spliced: result.scheduleSpliced };
   }),
 ];

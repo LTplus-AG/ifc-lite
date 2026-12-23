@@ -24,12 +24,12 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice';
 import { ensureModelExportReady } from '@/services/desktop-export';
-import { resolve } from '@/i18n/registry';
 import type {
   ArtifactFile,
   BuildArtifactsDeps,
   ChangesExportArtifact,
   IfcxExportInvocation,
+  SkippedModel,
   StepExportInvocation,
 } from './model-changes.js';
 
@@ -118,10 +118,22 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
 }
 
-/** What the files of an Export modified IFC run leave out, for its result toast; empty when nothing is. */
-export function leftOutNote(files: readonly Pick<ArtifactFile, 'skippedCount' | 'georefLeftOut'>[]): string {
-  const georef = files.some(file => file.georefLeftOut) ? ` — ${resolve('exportDialog.ifcxGeorefNote')}` : '';
-  return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0)) + georef;
+/** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */
+export function skipReason(skipped: readonly SkippedModel[]): string {
+  return (skipped.find(model => !model.deliberate) ?? skipped[0])?.reason ?? '';
+}
+
+/**
+ * What an Export modified IFC run leaves out, for its result toast; empty when nothing is. It adds the reason of a
+ * deliberate omission that `skipReason` does not name because another model failed.
+ */
+export function leftOutNote(
+  files: readonly Pick<ArtifactFile, 'skippedCount' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
+): string {
+  const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)] : []),
+    ...skipped.flatMap(model => model.deliberate ? [model.reason] : [])];
+  return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0))
+    + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('');
 }
 
 /** Production dependency set for `buildChangedArtifacts`. */

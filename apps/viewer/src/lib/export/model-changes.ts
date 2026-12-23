@@ -20,13 +20,14 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
+import type { TranslationKey } from '@/i18n';
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
-import { changesGeoreferencing, writesGeoreferencing } from '@/lib/geo/georef-changes';
+import { pendingGeoreferencing } from '@/lib/geo/georef-changes';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
 import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
@@ -77,8 +78,8 @@ export interface ChangedModelEntry {
   changeCount: number;
   /** True only for the one model the global schedule is attributed to. */
   isScheduleTarget: boolean;
-  /** `changeCount` includes georeferencing edits that its IFCX file does not hold (#14804). */
-  georefLeftOut: boolean;
+  /** The note on georeferencing edits in `changeCount` that the model's file does not hold (#14804). */
+  georefLeftOut: TranslationKey | null;
 }
 
 export interface ChangedModelsResult {
@@ -184,8 +185,8 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
     // Distinct modified entities from the overlay, plus +1 when the model has
     // georeferencing edits, also beside an inspection-only view.
     let changeCount = view?.getModifiedEntityCount() ?? 0;
-    const georefEdited = (m.schemaVersion === 'IFC5' ? changesGeoreferencing : writesGeoreferencing)(m.ifcDataStore, state.georefMutations.get(id), view);
-    if (georefEdited) changeCount += 1;
+    const georef = pendingGeoreferencing(m.schemaVersion, m.ifcDataStore, state.georefMutations.get(id), view);
+    if (georef.edited) changeCount += 1;
 
     const isScheduleTarget = id === scheduleTargetModelId;
     if (isScheduleTarget) changeCount += scheduleCount;
@@ -198,7 +199,7 @@ export function collectChangedModels(state: ChangesExportState): ChangedModelsRe
         ifcDataStore: m.ifcDataStore,
         changeCount,
         isScheduleTarget,
-        georefLeftOut: georefEdited && m.schemaVersion === 'IFC5',
+        georefLeftOut: georef.leftOut,
       });
     }
   }
@@ -287,13 +288,11 @@ export interface ArtifactFile {
   changeCount: number;
   /** See {@link ChangesExportArtifact.skippedCount}. */
   skippedCount: number;
-  georefLeftOut: boolean;
+  georefLeftOut: TranslationKey | null;
 }
 
-export interface SkippedModel {
-  name: string;
-  reason: string;
-}
+/** `deliberate`: the model has nothing its file can hold. Otherwise its export failed. */
+export interface SkippedModel { name: string; reason: string; deliberate?: true }
 
 export interface BuildArtifactsResult {
   files: ArtifactFile[];
@@ -328,8 +327,8 @@ export async function buildChangedArtifacts(
   let scheduleSpliced = false;
 
   for (const entry of changed) {
-    if (exportableChangeCount(entry) === 0) {
-      skipped.push({ name: entry.name, reason: translate('exportDialog.ifcxGeorefNote') });
+    if (entry.georefLeftOut && exportableChangeCount(entry) === 0) {
+      skipped.push({ name: entry.name, reason: translate(entry.georefLeftOut), deliberate: true });
       continue;
     }
     const view = state.mutationViews.get(entry.id);

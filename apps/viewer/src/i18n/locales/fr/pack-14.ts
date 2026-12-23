@@ -214,6 +214,7 @@ export const pack14Fr = {
     other: '{countDisplay} entités ont été modifiées',
   },
   'exportDialog.ifcxGeorefNote': 'Les modifications du géoréférencement ne font pas partie d’un fichier IFCX.',
+  'exportDialog.georefNotWrittenNote': 'Ces modifications du géoréférencement ne peuvent pas être écrites dans le fichier.',
   'exportDialog.progressCount': '{processed} / {total} entités',
   'exportDialog.resultSuccessTitle': 'Réussite',
   'exportDialog.exportingLabel': 'Export en cours…',

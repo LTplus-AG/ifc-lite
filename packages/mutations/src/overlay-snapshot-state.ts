@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { detachKey, type DetachedSet } from './detached-sets.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
-import { positionsFromListOrder } from './entity-order.js';
+import { positionsFromListOrder, savedPositions } from './entity-order.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { ForgottenEntityOverlayV1, OverlaySnapshotV1, PropertySnapshotRow, QuantitySnapshotRow } from './overlay-snapshot-types.js';
 import { attributeKey, propertyKey, quantityKey } from './types.js';
@@ -89,7 +89,9 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
   for (const [id, name] of dto.state.deletedSets.property) { const key = id + ':' + name; if (state.deletedPsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedPsets.add(key); }
   for (const [id, name] of dto.state.deletedSets.quantity) { const key = id + ':' + name; if (state.deletedQsets.has(key)) throw new Error('Duplicate set mask.'); state.deletedQsets.add(key); }
   for (const [id, row] of dto.state.detachedSets ?? []) bucket(state.detachedSets, id, detachKey(row), row);
-  const positions = dto.state.creationPositions ?? positionsFromListOrder(dto.state.createdEntities.map(row => row.expressId));
+  const live = dto.state.createdEntities.map(row => row.expressId), deleted = dto.state.forgotten.map(row => row.expressId);
+  const saved = dto.state.creationPositions;
+  const positions = saved ? savedPositions(saved, [...live, ...deleted]) : positionsFromListOrder(live, deleted);
   for (const [id, position] of positions) { unique(state.creationPositions, id, position); state.positionFloor = Math.min(state.positionFloor, Math.floor(position)); }
   for (const row of dto.state.createdEntities) {
     if (state.newEntities.has(row.expressId)) throw new Error('Duplicate overlay snapshot target.');

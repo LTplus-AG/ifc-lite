@@ -98,11 +98,13 @@ it('a cooperative rollback keeps the places of edited records', async () => {
 it('a cooperative commit keeps the places of edited records', async () => {
   const view = new MutablePropertyView(null, 'm');
   for (const id of [500, 600, 3]) view.setAttribute(id, 'Name', '#900');
+  recordCompoundMutation(view, draft => { draft.removeAttributeMutation(600, 'Name'); draft.setAttribute(700, 'Name', '#900'); });
   const editor = new StoreEditor({ entityIndex: { byId: new Map() } }, view);
+  const created = view.peekNextExpressId();
   const prepared = await editor.prepareEntityOperations(
     [{ kind: 'create', expressId: view.peekNextExpressId(), type: 'IfcWall', attributes: [] }], { yieldTask: async () => undefined });
   prepared.commit();
-  recordCompoundMutation(view, draft => { draft.removeAttributeMutation(600, 'Name'); draft.setAttribute(700, 'Name', '#900'); });
+  undoRecordedMutationOperations(view, 1, draft => { draft.deleteEntity(created); });
   undo(view);
   expect(view.getAttributeOverrideReferenceCandidates(900)).toEqual([500, 600, 3]);
 });
@@ -116,9 +118,9 @@ describe('saved positions', () => {
   it.each([
     ['another order than the saved records', [[1, 2.5]]],
     ['a position another record has', [[1, 2]]],
-    ['the same position twice', [[1, 0], [2, 0]]],
+    ['the same position twice', [[1, 1.5], [2, 1.5]]],
     ['a record that is not in the state', [[99, 1.5]]],
-    ['a record listed twice', [[1, 0], [1, 0.5]]],
+    ['a record listed twice', [[1, 1.5], [1, 1.6]]],
     ['null instead of a list', null],
     ['a position that is not a number', [[1, '0']]],
     ['a position at the next id', [[3, 4]]],
@@ -128,5 +130,32 @@ describe('saved positions', () => {
   });
   it('accepts positions that fit the saved order', () => {
     expect(ids(reopen(withPositions([[1, -4], [2, 0]])))).toEqual([1, 2, 3]);
+  });
+
+  it('opens again after a merge below the lowest exact number', () => {
+    const view = reopen(withPositions([[1, Number.MIN_SAFE_INTEGER]]));
+    view.deleteEntity(2);
+    prepareMutationViewMerge(view, [viewWith('b', 10, 11, 12)]).commit();
+    const reopened = reopen(snapshotOverlay(view, options));
+    for (const target of [view, reopened]) {
+      expect(ids(target)).toEqual([10, 11, 12, 1, 3]);
+      target.restoreNewEntity(row(2));
+      expect(ids(target)).toEqual([10, 11, 12, 1, 2, 3]);
+    }
+  });
+
+  it('opens an older state with very large ids again after saving it', () => {
+    const base = 2 ** 52;
+    const source = viewWith('m', base + 1, base, base + 5, base + 3, base + 2, base + 4);
+    source.deleteEntity(base + 4);
+    const { creationPositions: _dropped, ...state } = (JSON.parse(snapshotOverlay(source, options)) as OverlaySnapshotV1).state;
+    const older = { ...JSON.parse(snapshotOverlay(source, options)), state };
+    const view = reopen(JSON.stringify(older)), reopened = reopen(snapshotOverlay(view, options));
+    for (const target of [view, reopened]) {
+      expect(ids(target)).toEqual([base + 1, base, base + 5, base + 3, base + 2]);
+      target.restoreNewEntity(row(base + 4));
+      expect(target.createEntity('IfcSlab', []).expressId).toBe(ids(target).at(-1));
+      expect(ids(target).slice(0, 6)).toEqual([base + 1, base, base + 5, base + 3, base + 2, base + 4]);
+    }
   });
 });

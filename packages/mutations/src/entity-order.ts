@@ -42,19 +42,42 @@ export class EntityOrder {
   }
 }
 
+/** Records at least this far from zero could get positions that are not exact. */
+const EXACT_LIMIT = 2 ** 51;
+
+/** Whole numbers below 1, in the order of the given places: exact for ids of any size. */
+function wholePositions(places: Array<[id: number, place: number]>): Map<number, number> {
+  places.sort((a, b) => a[1] - b[1]);
+  return new Map(places.map(([id], index) => [id, index + 1 - places.length]));
+}
+
+/** The positions of a saved state. Ones far below zero are numbered anew, in the
+ * same order, so that later merges have room below them. */
+export function savedPositions(saved: ReadonlyArray<readonly [number, number]>, ids: readonly number[]): Map<number, number> {
+  const positions = new Map(saved);
+  if (saved.every(([, position]) => position > -EXACT_LIMIT)) return positions;
+  return wholePositions(ids.map(id => [id, positions.get(id) ?? id]));
+}
+
 /**
  * Positions for a list that came without them (a state saved before positions
  * were stored), where they differ from the express id. A deleted record then
  * sorts after the last record with a lower id, the best guess ids allow.
  * Positions stay below the next express id, also when they are fractions.
  */
-export function positionsFromListOrder(ids: readonly number[]): Map<number, number> {
+export function positionsFromListOrder(ids: readonly number[], deleted: readonly number[]): Map<number, number> {
   const positions = new Map<number, number>();
   for (let end = ids.length - 1; end >= 0;) {
     // Records before a lower id share the gap directly above that id.
     let start = end;
     while (start > 0 && ids[start - 1] > ids[end]) start--;
     const size = end - start + 1;
+    // The fractions would be rounded. Same order, but as whole numbers.
+    if (size > 1 && ids[end] * size >= EXACT_LIMIT) {
+      let lowest = Infinity;
+      const places = [...ids].reverse().map((id): [number, number] => [id, lowest = Math.min(lowest, id)]).reverse();
+      return wholePositions([...places, ...deleted.map((id): [number, number] => [id, id])]);
+    }
     for (let i = start; i <= end; i++) {
       const position = ids[end] + (i - start) / size;
       if (position !== ids[i]) positions.set(ids[i], position);

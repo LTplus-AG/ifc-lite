@@ -14,6 +14,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { cleanup, render, waitFor } from '@/test/render.js';
+import { getToasts, dismiss } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n';
+import { slowSample } from '@/test/slow-sample.js';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { useFileCommands } from './useFileCommands.js';
 
@@ -22,7 +25,10 @@ function Host() {
 }
 
 const sample = (name: string) => new File([new Uint8Array(readFileSync(new URL(`../../../../public/samples/${name}`, import.meta.url)))], name);
+const renamed = (name: string, as: string) => new File([sample(name)], as);
 const state = () => useViewerStore.getState();
+const addedAsModelMessages = () => getToasts().filter(({ type, message }) => type === 'info' && message === resolve('viewerShell.file.ifcxAddedAsModel')).length;
+const openIfcxStore = () => [...state().models.values()].find(({ name }) => name === 'param-slice.ifcx')?.ifcDataStore;
 const names = () => [...state().models.values()].map(({ name }) => name).sort();
 
 /** `param-slice.ifcx`, loaded beside `models` and active. */
@@ -49,6 +55,7 @@ const house = () => new Map([['house', { id: 'house', name: 'house.ifc', loadedA
 
 afterEach(() => {
   cleanup();
+  for (const { id } of getToasts()) dismiss(id);
   useViewerStore.setState({ models: new Map(), ifcDataStore: null, error: null });
 });
 
@@ -76,9 +83,49 @@ it('refuses a layer that needs its base file, and keeps every model', async () =
   assert.deepEqual(state().layerStack.at(-1)!.file.data, JSON.parse(await sample('param-slice-lever-length.ifcx').text()).data, 'on top of its base');
 });
 
+it('keeps a model that is still loading when the file is picked', async () => {
+  const container = await openIfcx(new Map());
+  const before = openIfcxStore();
+  assert.ok(before);
+  const { file, release } = slowSample('hello-wall.ifcx');
+  act(() => { window.dispatchEvent(new CustomEvent('ifc-lite:add-model', { detail: file })); });
+  await waitFor(() => state().loading, 'the other model is loading');
+  addModel(container, renamed('hello-wall.ifcx', 'second-wall.ifcx'));
+  release();
+  await waitFor(() => names().length === 3 || state().layerStack.length === 2, 'the file is loaded');
+  assert.deepEqual(names(), ['hello-wall.ifcx', 'param-slice.ifcx', 'second-wall.ifcx']);
+  assert.equal(state().error, null);
+  assert.equal(addedAsModelMessages(), 1);
+  assert.equal(openIfcxStore(), before, 'the open IFCX model was not loaded again');
+});
+
+it('keeps a model that opens while the file is read', async () => {
+  const container = await openIfcx(new Map());
+  const before = openIfcxStore();
+  assert.ok(before);
+  const { file, release } = slowSample('hello-wall.ifcx');
+  addModel(container, file);
+  window.dispatchEvent(new CustomEvent('ifc-lite:add-model', { detail: renamed('hello-wall.ifcx', 'second-wall.ifcx') }));
+  await waitFor(() => names().includes('second-wall.ifcx') && !state().loading, 'the other model is open');
+  release();
+  await waitFor(() => names().includes('hello-wall.ifcx') || !names().includes('second-wall.ifcx'), 'the file is loaded');
+  assert.deepEqual(names(), ['hello-wall.ifcx', 'param-slice.ifcx', 'second-wall.ifcx']);
+  assert.equal(state().error, null);
+  assert.equal(addedAsModelMessages(), 1);
+  assert.equal(openIfcxStore(), before, 'the open IFCX model was not loaded again');
+});
+
+it('still offers Retry when the layer cannot be read', async () => {
+  const container = await openIfcx(new Map());
+  addModel(container, new File(['{"header":{"ifcxVersion":"ifcx_alpha"},"data":['], 'broken.ifcx'));
+  await waitFor(() => Boolean(state().error), 'the failure is shown');
+  assert.ok(state().lastLoadRetry);
+});
+
 it('still lays the file on an IFCX model that is open alone', async () => {
   const container = await openIfcx(new Map());
   addModel(container, sample('param-slice-lever-length.ifcx'));
   await waitFor(() => state().layerStack.length === 2, 'the stack has two layers');
   assert.equal(state().models.size, 1);
+  assert.equal(addedAsModelMessages(), 0);
 });

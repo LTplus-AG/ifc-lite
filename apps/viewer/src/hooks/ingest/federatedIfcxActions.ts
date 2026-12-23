@@ -207,7 +207,7 @@ export async function addIfcxOverlayFiles(
         ifcxOverlays,
         beforePrimaryReset: commit.check,
         onPrimaryReset,
-        retryOperation: offerRetry && !beforePrimaryReset ? retryComposition(recompose) : null,
+        retryOperation: offerRetry ? retryComposition(recompose) : null, // off by default with a guard, which a Retry runs again
       },
     );
     commit.settle();

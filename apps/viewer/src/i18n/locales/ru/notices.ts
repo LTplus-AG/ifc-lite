@@ -45,6 +45,7 @@ export const noticesRu = {
   'notices.edit.planeSection': 'Рабочие плоскости на разрезе пока не поддерживаются.',
   'notices.edit.reopenForGeometry': 'Откройте этот файл IFC заново в режиме редактирования, чтобы загрузить редактируемую геометрию.',
   'notices.edit.hostedSchema': 'Проёмы, двери и окна доступны только в моделях IFC2X3, IFC4 и IFC4X3',
+  'notices.edit.sharedWithoutRecords': 'В этой общей модели нет данных исходного файла, которые нужны новому элементу на этом этаже. Владельцу нужно поделиться ею снова.',
   'notices.edit.placementChain': 'Размещение объекта не является простой цепочкой IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
   'notices.edit.rotationChain': 'Размещение объекта не является простой цепочкой IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Поворот вокруг Z невозможен: RefDirection размещения вертикальна, поэтому поворот ничего не изменит',

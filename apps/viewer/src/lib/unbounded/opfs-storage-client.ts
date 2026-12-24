@@ -77,6 +77,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   /** The part of the silence in which the page was awake and visible, counted up to `countedAt`. */
   private awakeMs = 0;
   private countedAt = 0;
+  /** Whether the page has been visible since `countedAt`. */
+  private visible = true;
   /** The file opened last, and whether its index is complete, so that another worker can open it. */
   private index?: { file: Extract<Command, { kind: 'checkWarm' }>; complete: boolean };
   private replaced = false;
@@ -121,22 +123,32 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
 
   /** The worker lives. While requests wait, its next sign is due within `limitMs`. */
   private heard(limitMs = STEP_LIMIT_MS): void {
+    this.count();
     this.silentMs = this.awakeMs = 0;
-    this.countedAt = Date.now();
     this.limitMs = limitMs;
   }
 
-  private tick(): void {
+  /** On each tick and whenever the page is hidden or shown, so that hidden time never counts as visible. */
+  private readonly count = (): void => {
     const now = Date.now(), passed = now - this.countedAt;
+    if (this.visible && passed >= 0 && passed <= TICK_MS + LATE_MS) this.awakeMs += passed;
     this.countedAt = now;
+    this.visible = globalThis.document?.visibilityState !== 'hidden';
+  };
+
+  private tick(): void {
+    this.count();
+    if (this.inUse) {
+      // Only visible time decides: a page can stay hidden for hours.
+      if (this.awakeMs < IN_USE_LIMIT_MS) return;
+      const silence = new OpfsSilenceError(IN_USE_LIMIT_MS / 1000);
+      if (this.replaced) this.fail(silence);
+      else void this.replace(silence);
+      return;
+    }
     this.silentMs += TICK_MS;
-    if (passed >= 0 && passed <= TICK_MS + LATE_MS && globalThis.document?.visibilityState !== 'hidden') this.awakeMs += passed;
-    const short = this.inUse && this.awakeMs >= IN_USE_LIMIT_MS;
     // The first tick can come at once.
-    if (!short && this.silentMs <= this.limitMs) return;
-    const silence = new OpfsSilenceError((short ? IN_USE_LIMIT_MS : this.limitMs) / 1000);
-    if (this.inUse && !this.replaced) void this.replace(silence);
-    else this.fail(silence);
+    if (this.silentMs > this.limitMs) this.fail(new OpfsSilenceError(this.limitMs / 1000));
   }
 
   /** While no request waits, silence says nothing. */
@@ -144,6 +156,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     if (this.pending.size) return;
     clearInterval(this.watch);
     this.watch = undefined;
+    globalThis.document?.removeEventListener('visibilitychange', this.count);
   }
 
   private request<C extends Command>(command: C, transfers: Transferable[] = []): Promise<Reply<C['kind']>> {
@@ -167,6 +180,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     if (this.watch === undefined) {
       this.heard();
       this.watch = setInterval(() => this.tick(), TICK_MS);
+      globalThis.document?.addEventListener('visibilitychange', this.count);
     }
     try {
       this.worker.postMessage({ ...command, id }, transfers);

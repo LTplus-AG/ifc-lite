@@ -1,0 +1,34 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Put it on screen.</title>
+<lead>
+  <p>Use the finished viewer, or take the parts and build your own.</p>
+</lead>
+<what>
+  <dl class="rows">
+    <div><dt>Browser</dt><dd>Our WebGPU renderer. The file stays on the device.</dd></div>
+    <div><dt>Your 3D engine</dt><dd>The same meshes in Three.js or Babylon.js.</dd></div>
+    <div><dt>Server</dt><dd>A Rust service with a cache, for teams.</dd></div>
+  </dl>
+</what>
+<how>
+  <x-code lang="ts" title="Browser, WebGPU">
+import { GeometryProcessor }
+  from '@ifc-lite/geometry';
+import { Renderer } from '@ifc-lite/renderer';
+
+const view = new Renderer(canvas);
+const geometry = new GeometryProcessor();
+await Promise.all([view.init(), geometry.init()]);
+const { meshes } = await geometry.process(bytes);
+view.loadGeometry(meshes);
+view.fitToView(); view.render();
+  </x-code>
+  <p class="fine">Templates: <code>npx create-ifc-lite my-app --template threejs</code>, or react, babylonjs, server, server-native.</p>
+</how>
+<proof>
+  <dl class="rows">
+    <div><dt>WebGPU</dt><dd>Chrome and Edge 113, Safari 26, Firefox 141 on Windows. The renderer needs it, the rest does not.</dd></div>
+    <div><dt>Privacy</dt><dd>The hosted viewer parses local files in your browser. It sends anonymous usage data unless you opt out.</dd></div>
+  </dl>
+  <p class="more"><a href="/docs/guide/browser-requirements/">Requirements</a> <a href="/docs/guide/privacy/">Privacy</a> <a href="/docs/guide/server/">Server</a> <a href="/docs/guide/desktop/">Desktop shells</a></p>
+</proof>

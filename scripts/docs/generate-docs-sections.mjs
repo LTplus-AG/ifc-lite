@@ -20,7 +20,8 @@
  *                                             the CLI HELP text
  *   perf-numbers  (docs/guide/performance.md) — benchmark numbers stamped
  *                                             from the committed baseline
- *   landing-bench (apps/landing/app.jsx)    — cross-engine benchmark rows
+ *   landing-bench (apps/landing/src/content/bench-rows.html)
+ *                                           — cross-engine benchmark rows
  *                                             stamped from the committed
  *                                             apps/landing/bench-data.json
  *   rust-worked-example (docs/api/rust.md)  — the visible lines of the
@@ -232,44 +233,20 @@ function genPerfNumbers() {
 /* --------------------------------------------------------------------- */
 
 /**
- * Cross-engine benchmark rows for the landing page's interactive chart,
- * stamped from the committed apps/landing/bench-data.json (which carries
- * engine versions + methodology; raw runs live in the profiling repo).
- * The region markers sit inside block comments so the .jsx stays valid;
- * the body therefore CLOSES the begin-marker comment first and re-OPENS
- * one for the end marker.
+ * Cross-engine benchmark rows for the landing page's results table, stamped
+ * from the committed apps/landing/bench-data.json (which carries engine
+ * versions + methodology; raw runs live in the profiling repo).
  */
 function genLandingBench() {
   const dataPath = join(ROOT, 'apps', 'landing', 'bench-data.json');
   const data = JSON.parse(readFileSync(dataPath, 'utf-8'));
-  const pad = (str, n) => String(str).padEnd(n);
-  const rows = data.models.map((m) => {
-    const cells = [
-      `id: ${pad(`${JSON.stringify(m.id)},`, 11)}`,
-      `name: ${pad(`${JSON.stringify(m.name)},`, 41)}`,
-      `size: ${pad(`${m.size.toFixed(1)},`, 7)}`,
-      `products: ${pad(`${m.products},`, 7)}`,
-      `ifclite_n: ${m.ifclite_n.toFixed(2)},`,
-      `ifclite_w: ${m.ifclite_w.toFixed(2)},`,
-      `webifc: ${m.webifc.toFixed(2)},`,
-      `iosmax: ${m.iosmax.toFixed(2)},`,
-      `ios1c: ${m.ios1c.toFixed(2)}`,
-    ];
-    return `  { ${cells.join(' ')} },`;
-  });
-  return [
-    ' */',
-    `// Recorded ${data.meta.recorded} on ${data.meta.hardware}: ${data.meta.units}.`,
-    `// Engines: ${data.meta.engines.ifclite_wasm} / ${data.meta.engines.ifclite_native} /`,
-    `// ${data.meta.engines.webifc}; IOS rows: ${data.meta.engines.ifcopenshell}.`,
-    '// Source of truth: apps/landing/bench-data.json (methodology + raw runs:',
-    '// louistrue/profiling@apples-to-apples-with-native). Regenerate with',
-    '// `pnpm docs:generate` — do not edit the rows by hand.',
-    'const BENCH_MODELS = [',
-    ...rows,
-    '];',
-    '/*',
-  ].join('\n');
+  const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return data.models
+    .map((m) => {
+      const cells = [m.size.toFixed(1), m.products.toLocaleString('en-US'), ...[m.ifclite_n, m.ifclite_w, m.webifc].map((s) => s.toFixed(2))];
+      return `<tr><th scope="row">${escape(m.name)}</th>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr>`;
+    })
+    .join('\n');
 }
 
 const REGIONS = [
@@ -295,7 +272,7 @@ const REGIONS = [
   },
   {
     name: 'landing-bench',
-    file: 'apps/landing/app.jsx',
+    file: 'apps/landing/src/content/bench-rows.html',
     generate: () => genLandingBench(),
   },
   {

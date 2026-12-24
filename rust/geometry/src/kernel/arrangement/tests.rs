@@ -267,6 +267,137 @@ fn nary_union_of_abutting_and_duplicate_prisms_is_watertight() {
     assert_eq!((lo, hi), ([0., 0., 0.], [3., 1., 1.]), "N-ary union bounds wrong");
 }
 
+/// (open edges, volume) of the N-ary union of `[at, at + 1]`,
+/// `[at + 1 + gap, at + 2]`, inset by `side` in y and z, and `others`.
+/// Every coordinate is exact in binary.
+fn union_of_two_boxes(at: f64, gap: f64, side: f64, others: &[Vec<Tri>]) -> (usize, f64) {
+    let a = box_mesh([at, 0., 0.], [at + 1., 1., 1.]);
+    let b = box_mesh([at + 1. + gap, side, side], [at + 2., 1. - side, 1. - side]);
+    let mut all: Vec<&[Tri]> = vec![&a, &b];
+    all.extend(others.iter().map(Vec::as_slice));
+    let (u, conforming) = super::union_all(&all);
+    assert!(conforming);
+    let (boundary, nonmanifold) = edge_audit(&u);
+    (boundary + nonmanifold, crate::kernel::signed_volume::signed_volume_of(&u))
+}
+
+/// #14476: the step beside a face went across a real gap far from the origin.
+#[test]
+fn nary_union_keeps_a_gap_far_from_the_origin() {
+    // 1 / 1024 m apart at 1 km and 1 / 128 m at 8 km: wider than the band there.
+    for (at, gap) in [(0., 1. / 1024.), (1024., 1. / 1024.), (8192., 1. / 128.)] {
+        let (open, volume) = union_of_two_boxes(at, gap, 0.25, &[]);
+        let want = 1. + (1. - gap) * 0.25;
+        assert_eq!(open, 0, "x = {at}: open edges");
+        assert!((volume - want).abs() < 1e-9, "x = {at}: volume {volume}, not {want}");
+    }
+}
+
+/// #14476: a third box far beyond the gap has a coarser band of its own. It must
+/// not widen the step between the two boxes beside the gap.
+#[test]
+fn nary_union_keeps_a_gap_when_another_solid_is_farther_out() {
+    let (at, gap) = (1024., 1. / 1024.);
+    for (axis, far) in [(0, 16384.), (0, -16384.), (1, 16384.)] {
+        let (mut lo, mut hi) = ([at, 0., 0.], [at + 1., 1., 1.]);
+        (lo[axis], hi[axis]) = (far, far + 1.);
+        let (open, volume) = union_of_two_boxes(at, gap, 0.25, &[box_mesh(lo, hi)]);
+        let want = 2. + (1. - gap) * 0.25;
+        assert_eq!(open, 0, "third box at {far} on axis {axis}: open edges");
+        assert!((volume - want).abs() < 1e-6, "third box at {far} on axis {axis}: volume {volume}, not {want}");
+    }
+}
+
+/// #14476: beside a gap narrower than the band, the shorter step alone lands in a
+/// thin solid that the longer one passes. Both facing sides have to stay.
+#[test]
+fn nary_union_keeps_two_thin_solids_a_narrow_gap_apart() {
+    let (x, g) = (8192., 1. / 1024.);
+    let a = box_mesh([x - 4. * g, 0., 0.], [x, 1., 1.]);
+    let b = box_mesh([x + g, 0., 0.], [x + 5. * g, 1., 1.]);
+    // The arm brings the bounding boxes to overlap, so the pair is intersected.
+    let arm = box_mesh([x - 4. * g, 2., 0.], [x + 6. * g, 3., 1.]);
+    let with_arm: Vec<Tri> = a.iter().chain(&arm).copied().collect();
+    for (first, want) in [(&a, 8. * g), (&with_arm, 18. * g)] {
+        let (u, conforming) = super::union_all(&[first, &b]);
+        assert!(conforming);
+        let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+        assert_eq!(edge_audit(&u), (0, 0), "open and non-manifold edges, volume {volume}");
+        assert!((volume - want).abs() < 1e-9, "volume {volume}, not {want}");
+    }
+}
+
+/// #14476: a face inside the other solid goes, also where the shorter step leaves
+/// that part of it for the gap in front of its next part.
+#[test]
+fn nary_union_drops_a_face_inside_or_against_a_solid_with_a_gap_behind() {
+    let (x, g) = (8192., 1. / 1024.);
+    let slab = |from: f64, to: f64| box_mesh([from, -1., -1.], [to, 2., 2.]);
+    let behind = |near: Vec<Tri>, far: Vec<Tri>| near.into_iter().chain(far).collect::<Vec<Tri>>();
+    for (what, a, b, want) in [
+        // The +x face of `a` is 1 g inside the near part.
+        ("inside", [x - 4. * g, x], behind(slab(x - 1., x + g), slab(x + 6. * g, x + 1.)), 9. * (2. - 5. * g)),
+        // It lies on a plate thinner than the step.
+        ("against", [x - 1., x], behind(slab(x, x + g), slab(x + 3. * g, x + 1.)), 1. + 9. * (1. - 2. * g)),
+    ] {
+        let a = box_mesh([a[0], 0., 0.], [a[1], 1., 1.]);
+        for pair in [[&a, &b], [&b, &a]] {
+            let (u, conforming) = super::union_all(&pair.map(Vec::as_slice));
+            assert!(conforming);
+            let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+            assert_eq!(edge_audit(&u), (0, 0), "{what}: open and non-manifold edges, volume {volume}");
+            assert!((volume - want).abs() < 1e-9, "{what}: volume {volume}, not {want}");
+            if what == "inside" {
+                assert!(u.iter().flatten().all(|p| p[0] != x - 4. * g), "a face of the inner box is left");
+            }
+        }
+    }
+}
+
+/// #14476: three parts in a row, the middle one thin, a real gap on both sides.
+/// The last two are one solid or two.
+#[test]
+fn nary_union_keeps_the_gaps_between_three_parts_in_a_row() {
+    let (x, g) = (8192., 1. / 1024.);
+    let part = |from: f64, to: f64| box_mesh([from, 0., 0.], [to, 1., 1.]);
+    let (a, b, c) = (part(x - 1., x), part(x + 3. * g, x + 5. * g), part(x + 8. * g, x + 1.));
+    let joined: Vec<Tri> = b.iter().chain(&c).copied().collect();
+    for meshes in [vec![a.as_slice(), &b, &c], vec![&a, &joined]] {
+        let (u, conforming) = super::union_all(&meshes);
+        assert!(conforming);
+        let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+        assert_eq!(edge_audit(&u), (0, 0), "{} solids: open and non-manifold edges, volume {volume}", meshes.len());
+        assert!((volume - (2. - 6. * g)).abs() < 1e-9, "{} solids: volume {volume}", meshes.len());
+    }
+}
+
+/// #14476: a part in a cavity, beside a loose prism. The way out of one of its faces
+/// ends in the plane of the prism's lower side and within its bounding box, but
+/// beside the triangle, so the face stays.
+#[test]
+fn nary_union_keeps_a_part_in_a_cavity_beside_a_prism() {
+    let g = 1. / 1024.;
+    let at = |p: [f64; 3]| [8192. + p[0] * g, p[1] * g, p[2] * g];
+    let cube = |lo: f64, hi: f64| box_mesh(at([lo; 3]), at([hi; 3]));
+    let a = cube(0., 3.);
+    let mut b = cube(-32., 32.);
+    b.extend(cube(-6., 12.).iter().map(|t| [t[0], t[2], t[1]]));
+    let foot = [[4., 8.], [8., 2.], [8., 8.]];
+    let [low, high] = [1., 1.5].map(|z| foot.map(|[x, y]| at([x, y, z])));
+    b.extend([[low[0], low[2], low[1]], high]);
+    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+        b.extend([[low[i], low[j], high[j]], [low[i], high[j], high[i]]]);
+    }
+    let want = (64f64.powi(3) - 18f64.powi(3) + 6. + 27.) * g.powi(3);
+    for pair in [[&a, &b], [&b, &a]] {
+        let (u, conforming) = super::union_all(&pair.map(Vec::as_slice));
+        assert!(conforming);
+        let volume = crate::kernel::signed_volume::signed_volume_of(&u);
+        assert_eq!(edge_audit(&u), (0, 0), "open and non-manifold edges of {} triangles", u.len());
+        assert!((volume - want).abs() < 1e-12, "volume {volume}, not {want}");
+    }
+}
+
 #[test]
 fn boolean_manifest_is_pinned() {
     // The full-boolean topology fingerprint (cube[0,2]³ − cube[1,3]³),

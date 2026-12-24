@@ -30,7 +30,9 @@ pub struct SiteRefLocation {
 }
 
 /// The reference location of site `site_id`, or `None` when it lacks a
-/// readable latitude or longitude.
+/// readable latitude or longitude, or when one of them or the authored
+/// `RefElevation` is outside the double range (`1.E400`). The TS twin
+/// (`extractLegacySiteGeoreference`) skips such a site too.
 pub fn site_ref_location(decoder: &mut EntityDecoder, site_id: u32) -> Result<Option<SiteRefLocation>> {
     let site = decoder.decode_by_id(site_id)?;
     let latitude = compound_plane_angle_to_degrees(&site, slot::IfcSite::REF_LATITUDE.index());
@@ -38,6 +40,10 @@ pub fn site_ref_location(decoder: &mut EntityDecoder, site_id: u32) -> Result<Op
     let (Some(mut latitude), Some(mut longitude)) = (latitude, longitude) else {
         return Ok(None);
     };
+    let elevation = site.real_at(slot::IfcSite::REF_ELEVATION).unwrap_or(0.0);
+    if !(latitude.is_finite() && longitude.is_finite() && elevation.is_finite()) {
+        return Ok(None);
+    }
     // The `-0` leniency (TS parity, see `compoundPlaneAngleToDecimalDegrees`
     // in `georef-extractor.ts`): a writer that signs a zero-magnitude
     // component of the compound angle (e.g. `(-0, 30, 0)` for 0°30'S)
@@ -53,7 +59,6 @@ pub fn site_ref_location(decoder: &mut EntityDecoder, site_id: u32) -> Result<Op
             longitude = -longitude;
         }
     }
-    let elevation = site.real_at(slot::IfcSite::REF_ELEVATION).unwrap_or(0.0);
     Ok(Some(SiteRefLocation { latitude, longitude, elevation }))
 }
 

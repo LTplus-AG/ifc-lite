@@ -6274,6 +6274,7 @@
     "ParquetExportOptions: interface",
     "ParquetExporter: class",
     "ParsedStep: interface",
+    "RecordWarning: interface",
     "RelatedEntities: interface",
     "RelatedEntityGroup: interface",
     "RelatedEntityOptions: interface",

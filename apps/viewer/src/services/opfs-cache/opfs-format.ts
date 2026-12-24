@@ -287,3 +287,7 @@ export function selectOpfsEvictionVictims(
   }
   return freed >= needBytes ? victims : null;
 }
+
+/** Whether a file is there. One that the browser refuses to open is. */
+export const isThere = (dir: FileSystemDirectoryHandle, name: string): Promise<boolean> =>
+  dir.getFileHandle(name).then(() => true, (error: unknown) => (error as { name?: string } | null)?.name !== 'NotFoundError');

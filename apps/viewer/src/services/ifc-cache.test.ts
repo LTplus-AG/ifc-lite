@@ -284,6 +284,18 @@ describe('ifc-cache LRU eviction correctness (blocker #2)', () => {
     assert.deepEqual(stored, ['a'], 'b was gone when its lock was given back');
   });
 
+  it('#14851 removes the notes of the entries it deletes, and only those', async t => {
+    const notes = new Map(['a', 'b', 'c'].map(key => [`ifc-lite:stored-model-lock:${key}`, '1']));
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    t.after(() => { if (before) Object.defineProperty(globalThis, 'localStorage', before); else Reflect.deleteProperty(globalThis, 'localStorage'); });
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { removeItem: (name: string) => notes.delete(name) } });
+    const db = await openDatabase();
+    assert.equal(await evictToFree(db, 1024 * MB, '__none__'), false);
+    assert.equal(notes.size, 3, 'nothing was deleted');
+    assert.equal(await evictToFree(db, 3 * KB, '__none__'), true);
+    assert.deepEqual([...notes.keys()], ['ifc-lite:stored-model-lock:c']);
+  });
+
   it('leaves surviving entries byte-identical (no corruption of neighbours)', async () => {
     const db = await openDatabase();
     await evictToFree(db, 2 * KB, '__none__'); // evict just 'a'

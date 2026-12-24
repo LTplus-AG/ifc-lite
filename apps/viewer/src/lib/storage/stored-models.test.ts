@@ -272,9 +272,22 @@ describe('stored models (#14851)', () => {
     opfs.copies.set('manifest.json', file('{"version":1,"entries":{}}'));
     await hold(opfs, storedModelLock(K2)); // its file is open, but nobody reads this copy
     await useWorker(t, opfs);
-    assert.deepEqual(await clearStoredModels(), { freed: 8 * KB, inUse: 1, unchecked: 1, failed: 0 });
+    assert.deepEqual(await clearStoredModels(), { freed: 8 * KB, inUse: 1, unchecked: 1, failed: 1 }, 'the list may still name the file');
     assert.deepEqual([...opfs.copies.keys()].sort(), [copyOf(K2), copyOf(K3), 'foreign', 'manifest.json'].sort());
     assert.equal(new TextDecoder().decode((opfs.copies.get('manifest.json') as ReturnType<typeof file>).bytes), '{"version":1,"entries":{}}');
+  });
+
+  for (const [fault, break_] of [
+    ['written', (opfs: FolderOpfs) => { opfs.quota = 0; }],
+    ['read', (opfs: FolderOpfs) => { Object.defineProperty(opfs.copies.get('manifest.json'), 'bytes', { get() { throw new Error('refused'); } }); }],
+  ] as const) it(`says that something stayed when the list, which names the file, cannot be ${fault}`, async t => {
+    const opfs = new FolderOpfs();
+    opfs.seedCopy(copyOf(K1), 8 * KB);
+    opfs.copies.set('manifest.json', list([K1]));
+    await useWorker(t, opfs);
+    break_(opfs);
+    assert.deepEqual(await clearStoredModels(), { freed: 8 * KB, inUse: 0, unchecked: 0, failed: 1 });
+    assert.equal(opfs.copies.has(copyOf(K1)), false);
   });
 
   it('says what is true when a file of a copy could not be deleted: nothing is tried again behind the result', async t => {

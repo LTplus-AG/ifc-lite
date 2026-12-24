@@ -185,7 +185,7 @@ export const pack17En = {
   'settings.privacy.analyticsOptOutHint': 'Stops usage events, error events and page-view counts from this browser at once. From the next page load, the analytics scripts are not loaded at all.',
   'settings.privacy.learnMore': 'Read the privacy guide',
   'settings.storedModels.title': 'Stored models',
-  'settings.storedModels.intro': 'The viewer keeps prepared data of the models you open, so that they open faster the next time. Your IFC files are not part of it.',
+  'settings.storedModels.intro': 'The viewer keeps prepared data of the models you open, for some of them also a copy of the file’s content, so that they open faster the next time. It stays in this browser. Your own IFC files are not changed or deleted.',
   'settings.storedModels.measuring': 'Measuring the space used…',
   'settings.storedModels.unreadable': 'The space used could not be measured.',
   'settings.storedModels.space': '{used} used, {free} of it can be cleared',

@@ -306,7 +306,7 @@ export const pack34Fr = {
   "settings.privacy.analyticsOptOutHint": "Arrête immédiatement l'envoi des événements d'utilisation et d'erreur et le comptage des pages vues depuis ce navigateur. Dès le prochain chargement de la page, les scripts d'analyse ne sont plus chargés du tout.",
   "settings.privacy.learnMore": "Lire le guide de confidentialité",
   "settings.storedModels.title": "Modèles enregistrés",
-  "settings.storedModels.intro": "La visionneuse conserve des données préparées des modèles que vous ouvrez, afin qu'ils s'ouvrent plus vite la fois suivante. Vos fichiers IFC n'en font pas partie.",
+  "settings.storedModels.intro": "La visionneuse conserve des données préparées des modèles que vous ouvrez, et pour certains aussi une copie du contenu du fichier, afin qu'ils s'ouvrent plus vite la fois suivante. Tout reste dans ce navigateur. Vos propres fichiers IFC ne sont ni modifiés ni supprimés.",
   "settings.storedModels.measuring": "Calcul de l'espace utilisé…",
   "settings.storedModels.unreadable": "L'espace utilisé n'a pas pu être calculé.",
   "settings.storedModels.space": "{used} utilisés, dont {free} peuvent être effacés",

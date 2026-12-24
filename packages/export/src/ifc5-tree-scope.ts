@@ -30,8 +30,9 @@ export interface Ifc5TreeScope {
   spatialNodeNames: Map<number, string>;
 }
 
-const existsOrWasDeleted = (effective: EffectiveEntityIndex, id: number): boolean =>
-  effective.has(id) || effective.isDeleted(id);
+/** Whether `id` is an entity, also one the session deleted. A tabular store (IFCX) lists its own in the entity table only. */
+const existsOrWasDeleted = (dataStore: IfcDataStore, effective: EffectiveEntityIndex, id: number): boolean =>
+  effective.has(id) || effective.isDeleted(id) || (dataStore.sourceKind === 'tabular' && dataStore.getEntity(id) !== null);
 
 function effectiveAttributes(
   id: number,
@@ -122,12 +123,12 @@ function addRawEdges(
     const attributes = effectiveAttributes(id, source, undefined, view) as unknown[];
     const parentId = refs(attributes[isDecomposition ? 4 : 5], modified)[0];
     const edges = isDecomposition ? graph.decomposition : graph.containment;
-    if (parentId === undefined || !existsOrWasDeleted(effective, parentId)) continue;
+    if (parentId === undefined || !existsOrWasDeleted(dataStore, effective, parentId)) continue;
     for (const childId of refs(attributes[isDecomposition ? 5 : 4], modified)) {
-      if (existsOrWasDeleted(effective, childId)) addEdge(edges, parentId, childId);
+      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId);
     }
   }
-  addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(effective, id));
+  addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
 }
 
 /** Add the relations the session created. Returns the children they place. */
@@ -173,7 +174,7 @@ function addIfcxEdges(
   dataStore: IfcDataStore, graph: EffectiveTreeGraph, effective: EffectiveEntityIndex, view: MutablePropertyView | null,
 ): void {
   const created = new Map((view?.readNewEntities?.() ?? view?.getNewEntities?.() ?? []).map((entity) => [entity.expressId, entity]));
-  const placed = addCreatedEdges(graph, created, effective, view, () => true);
+  const placed = addCreatedEdges(graph, created, effective, view, (id) => existsOrWasDeleted(dataStore, effective, id));
   const edges = flattenRelationshipEdges(dataStore.relationships.forward)
     .filter((edge) => TREE_RELATIONS.has(edge.type) && !placed.has(edge.targetId))
     .sort((left, right) => left.relationshipId - right.relationshipId); // the order of the file
@@ -240,13 +241,13 @@ function buildEffectiveTreeGraph(
       attributes[parentIndex],
       slotIsAuthored(id, parentIndex, parentName, createdEntity, view),
     )[0];
-    if (parentId === undefined || !existsOrWasDeleted(effective, parentId)) continue;
+    if (parentId === undefined || !existsOrWasDeleted(dataStore, effective, parentId)) continue;
     const edges = decomposition ? graph.decomposition : graph.containment;
     for (const childId of refs(
       attributes[childrenIndex],
       slotIsAuthored(id, childrenIndex, childrenName, createdEntity, view),
     )) {
-      if (existsOrWasDeleted(effective, childId)) addEdge(edges, parentId, childId);
+      if (existsOrWasDeleted(dataStore, effective, childId)) addEdge(edges, parentId, childId);
     }
   }
   return graph;

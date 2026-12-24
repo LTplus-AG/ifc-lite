@@ -29,6 +29,9 @@ export interface Ifc5ExportOptions {
   prettyPrint?: boolean;
   /** Only export visible entities */
   visibleOnly?: boolean;
+  /** The file is laid over its source: of the entities in `isolatedEntityIds` it holds what they state, but no parent or
+   *  root entry, except for elements the session created or moved (default: false). */
+  changesOnly?: boolean;
   /** Hidden entity IDs (local expressIds) */
   hiddenEntityIds?: Set<number>;
   /** Isolated entity IDs (local expressIds, null = no isolation) */

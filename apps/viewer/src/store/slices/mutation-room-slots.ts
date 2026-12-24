@@ -30,7 +30,8 @@ export function mirrorSlotStep(state: ViewerState, modelId: string, view: Mutabl
   const { type, entityId, attributeName } = mutation;
   // A move publishes the element's placement itself (`publishMove`).
   if (type !== 'UPDATE_POSITIONAL_ATTRIBUTE' || created.size === 0 || movedEntityOf(mutation) !== undefined) return;
-  if (!roomSlotFor(state, modelId) || view.isDeleted(entityId)) return;
+  // Someone who can no longer edit undoes and redoes here only, as `mirrorHistoryStep` has it.
+  if (!roomSlotFor(state, modelId) || !state.canCollabEdit() || view.isDeleted(entityId)) return;
   const store = getModelForRef(state, modelId)?.ifcDataStore, index = Number(attributeName?.slice(1));
   const added = view.getNewEntity(entityId), record = added ?? store?.getEntity?.(entityId);
   if (!store || !record) return;

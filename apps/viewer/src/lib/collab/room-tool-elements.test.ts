@@ -343,6 +343,22 @@ describe('undo and redo of an add on a storey without a placement (#14700)', () 
     assert.deepEqual(await joins(room), []);
   });
 
+  it('writes nothing in the room when the person can no longer edit', async () => {
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    const placement = () => refersTo(room.doc, pathForEntity(room.store, 31)!, 'ObjectPlacement');
+    added(add(state(), ELEMENTS[0], 31));
+    const given = placement();
+    assert.ok(given);
+    // As the store has it: only the attribute send does not look at the role itself.
+    useViewerStore.setState({ canCollabEdit: () => false, mirrorEntityRemove: () => {} });
+    const before = JSON.stringify(collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, 31)!) as never));
+    for (const direction of ['undo', 'redo'] as const) {
+      state()[direction](MODEL);
+      assert.equal(placement(), given, direction);
+      assert.equal(JSON.stringify(collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, 31)!) as never)), before, direction);
+    }
+  });
+
   it('gives a file record its own value back, not an empty one', async () => {
     const room = await sharedRoom(), state = () => useViewerStore.getState();
     const storey = pathForEntity(room.store, STOREY)!, placement = () => refersTo(room.doc, storey, 'ObjectPlacement')!;

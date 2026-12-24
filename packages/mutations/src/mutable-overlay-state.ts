@@ -297,15 +297,14 @@ export class MutableOverlayState {
     const others = this.otherQuantityRows(copy), isOther = otherSetRowsOf(copy); // before anything changes
     restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId);
-    const maskKey = `${entityId}:${setName}`, prefix = `${maskKey}:`;
+    const prefix = `${entityId}:${setName}:`;
+    const maskKey = `${entityId}:${setName}`;
     const [masks, sets] = copy.kind === 'property'
       ? [this.deletedPsets, this.newPsets as Map<number, Map<string, unknown>>]
       : [this.deletedQsets, this.newQsets as Map<number, Map<string, unknown>>];
-    if (copy.masked) masks.add(maskKey);
-    else masks.delete(maskKey);
+    if (copy.masked) masks.add(maskKey); else masks.delete(maskKey);
     const entitySets = sets.get(entityId) ?? new Map<string, unknown>();
-    if (copy.created) entitySets.set(setName, copy.created);
-    else entitySets.delete(setName);
+    if (copy.created) entitySets.set(setName, copy.created); else entitySets.delete(setName);
     if (entitySets.size > 0) sets.set(entityId, entitySets);
     else sets.delete(entityId);
     if (copy.kind === 'property') {
@@ -324,7 +323,8 @@ export class MutableOverlayState {
   /** Capture both sides for undo / redo (#5965). */
   protected stampSetOverlay(mutation: Mutation, before: SetOverlaySnapshot): void {
     this.markOverlayChanged(mutation.entityId);
-    mutation.setOverlay = recordedSides(before, this.captureSetOverlay(before.kind, before.entityId, before.setName));
+    mutation.setOverlay = { before, after: this.captureSetOverlay(before.kind, before.entityId, before.setName) };
+    mutation.setOverlay = recordedSides(before, mutation.setOverlay.after);
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */

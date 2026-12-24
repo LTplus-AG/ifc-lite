@@ -29,7 +29,7 @@ import {
   readStoredModels,
   type StoredBinding,
 } from '@/lib/geometry-backing/stored-flat-meshes';
-import { getViewerState } from '@/store/viewerStoreHandle';
+import { getViewerState, peekViewerStore } from '@/store/viewerStoreHandle';
 import type { WalkBounds, WalkGeometrySource, WalkPiece } from './walkCollisionWorld.js';
 import { walkStatusStore } from './walkStatusStore.js';
 
@@ -41,7 +41,9 @@ export interface LoadedStoredWalk {
 
 /** Whether any visible model keeps its flat meshes in a browser-stored copy. */
 export function hasStoredWalkModels(): boolean {
-  for (const model of getViewerState().models.values()) {
+  const state = peekViewerStore()?.getState();
+  if (!state) return false;
+  for (const model of state.models.values()) {
     if (drawsStoredMeshes(model)) return true;
   }
   return false;
@@ -52,7 +54,8 @@ export function hasStoredWalkModels(): boolean {
  * Empty when no visible model keeps flat meshes stored.
  */
 export function storedWalkSignature(): string {
-  const state = getViewerState();
+  const state = peekViewerStore()?.getState();
+  if (!state) return '';
   const parts: string[] = [];
   for (const model of state.models.values()) {
     if (!drawsStoredMeshes(model)) continue;
@@ -119,6 +122,7 @@ function sceneModelRotated(scene: object, modelIndex: number): boolean {
  * Throws {@link ModelShapesUnreadableError} / {@link ModelShapesChangedError} on refusal.
  */
 export async function loadStoredWalkMeshes(scene: SceneContents): Promise<LoadedStoredWalk | null> {
+  if (!peekViewerStore()) return null;
   const visibleNow = () => [...getViewerState().models.values()].filter(drawsStoredMeshes).map((model) => model.id);
   const visibleIds = visibleNow();
   if (visibleIds.length === 0) return null;

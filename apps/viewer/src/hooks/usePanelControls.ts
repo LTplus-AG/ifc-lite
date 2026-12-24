@@ -24,6 +24,7 @@ import {
   type AnalysisPanelId,
 } from '@/lib/panels/registry';
 import { BOTTOM_PANEL_SETTER, isBottomPanel, isBottomPanelOpen } from '@/lib/panels/bottom-panels';
+import { sidebarPaneContent } from '@/lib/panels/rendered-panels';
 import { useBottomPanelFlags } from './useBottomPanelFlags';
 import { openPanelWindow, closePanelWindow } from '@/services/panel-windows';
 import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
@@ -35,6 +36,8 @@ export interface PanelControls {
   poppedIds: Set<WorkspacePanelId>;
   /** The side panel that owns the right pane right now. */
   activePanel: WorkspacePanelId;
+  /** The panel the right pane shows: not `activePanel` while that one is detached. */
+  shownPanel: WorkspacePanelId | null;
   isOpen: (id: WorkspacePanelId) => boolean;
   panelLocation: (id: WorkspacePanelId) => PanelLocation;
   /** Open a panel in its home region (right pane or bottom strip). */
@@ -93,32 +96,21 @@ export function usePanelControls(): PanelControls {
   );
   const poppedIds = useMemo(() => new Set<WorkspacePanelId>(poppedOutIds), [poppedOutIds]);
 
-  // The side panel actually shown in the right pane — mirrors SidebarPanelHost:
-  // the active panel, unless it's detached, in which case the pane falls back to
-  // Information. Used so the rail highlights what is really on screen.
-  const sideDocked = useMemo<WorkspacePanelId | null>(() => {
-    if (!floatingIds.has(activePanel) && !poppedIds.has(activePanel)) return activePanel;
-    if (!floatingIds.has('properties') && !poppedIds.has('properties')) return 'properties';
-    return null;
-  }, [activePanel, floatingIds, poppedIds]);
-
-  // The panel actually rendered in the lower split half, mirroring
-  // SidebarPanelHost's `secondaryActive`: set, inline (not floated / popped), and
-  // distinct from the primary. So the rail reflects it as docked, not closed.
-  const secondaryDocked = useMemo<WorkspacePanelId | null>(() => {
-    if (!secondaryPanel || secondaryPanel === sideDocked) return null;
-    if (floatingIds.has(secondaryPanel) || poppedIds.has(secondaryPanel)) return null;
-    return secondaryPanel;
-  }, [secondaryPanel, sideDocked, floatingIds, poppedIds]);
+  // What the right pane shows and the split's lower half: the pane's own rule,
+  // so the rail and its menu act on what is really on screen.
+  const { shown: shownPanel, secondary: secondaryDocked } = useMemo(
+    () => sidebarPaneContent(activePanel, secondaryPanel, (id) => floatingIds.has(id) || poppedIds.has(id)),
+    [activePanel, secondaryPanel, floatingIds, poppedIds],
+  );
 
   const isDockedInHome = useCallback(
     (id: WorkspacePanelId): boolean => {
       if (id === 'hierarchy') return !leftPanelCollapsed && !hierarchyFolded; // left slot open
       if (isBottomPanel(id)) return isBottomPanelOpen(bottomFlags, id);
       // A side panel is docked as the right-pane primary OR the split secondary.
-      return (id === sideDocked && !paneFolded) || id === secondaryDocked;
+      return (id === shownPanel && !paneFolded) || id === secondaryDocked;
     },
-    [sideDocked, secondaryDocked, bottomFlags, leftPanelCollapsed, hierarchyFolded, paneFolded],
+    [shownPanel, secondaryDocked, bottomFlags, leftPanelCollapsed, hierarchyFolded, paneFolded],
   );
 
   const panelLocation = useCallback(
@@ -161,8 +153,14 @@ export function usePanelControls(): PanelControls {
     // If the panel is the lower split half it's already docked below, so
     // toggling its rail icon closes that half (clears the split) rather than
     // promoting it to primary and collapsing the split out from under it (#1266).
-    if (useViewerStore.getState().sidebarSecondaryPanel === id) {
-      useViewerStore.getState().setSidebarSecondaryPanel(null);
+    // In its own window or floating it is not below, so dock it there again.
+    const s = useViewerStore.getState();
+    if (s.sidebarSecondaryPanel === id) {
+      if (s.poppedOutIds.includes(id) || s.floatingPanels.some((p) => p.id === id)) {
+        s.closeFloatingPanel(id);
+        s.setPanelPoppedOut(id, false);
+        if (s.sidebarMode !== 'expanded') s.setSidebarMode('expanded');
+      } else s.setSidebarSecondaryPanel(null);
       return;
     }
     if (isBottomPanel(id)) useViewerStore.getState().toggleBottomPanel(id, source);
@@ -211,6 +209,7 @@ export function usePanelControls(): PanelControls {
     floatingIds,
     poppedIds,
     activePanel,
+    shownPanel,
     isOpen,
     panelLocation,
     openInHome,

@@ -54,6 +54,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { propertyRelationsInFileOrder } from './entity-iteration.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
@@ -155,7 +156,7 @@ export function writeSourceEntityLines(
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
-    for (const [expressId, entityRef] of lastRecordPerId(pass.effective, pass.warnings)) {
+    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, pass.warnings)) {
       // Skip overlay-only entities — emitted by the overlay-created-entities
       // block back in `export()`.
       // A ref this source cannot address is skipped by the same test rather
@@ -233,7 +234,7 @@ export function writeSourceEntityLines(
       let nextEntityText = mutated.text;
       // A shared IfcRelDefinesByProperties loses the elements that got their
       // own copy of its set this export; the rest keep the original (#5794).
-      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText);
+      const narrowed = narrowSplitRelation(pass, expressId, nextEntityText, nextEntityText !== entityText);
       if (narrowed === null) continue;
       nextEntityText = narrowed;
 

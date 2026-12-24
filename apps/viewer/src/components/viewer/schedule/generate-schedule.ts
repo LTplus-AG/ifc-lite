@@ -43,6 +43,7 @@ import {
   toLocalIso,
 } from './generate-schedule-helpers.js';
 import { hasEffectiveScheduleContainers } from '@/lib/effective-spatial-groups';
+import { isUnboundedStreamingStore } from '@/store/unboundedStreaming';
 
 export { defaultStartDate, resolveActiveDataStore, toLocalIso };
 
@@ -166,7 +167,8 @@ export function canGenerateScheduleFrom(
   modelContext?: GenerateModelContext | null,
   mutationView?: MutablePropertyView | null,
 ): boolean {
-  if (!store) return false;
+  // A streamed model has storeys, but no element lists or meshes to put into tasks (#14751).
+  if (!store || isUnboundedStreamingStore(store)) return false;
   if (mutationView?.hasPendingChanges()) {
     return hasEffectiveScheduleContainers(store, mutationView)
       || (modelContext?.meshes?.length ?? 0) > 0;

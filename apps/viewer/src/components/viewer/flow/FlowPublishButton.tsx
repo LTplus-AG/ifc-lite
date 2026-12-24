@@ -22,13 +22,13 @@ import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
-import { CompositionBusy } from '@/hooks/ingest/federatedIfcxActions';
 import { toast } from '@/components/ui/toast';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from '@/lib/layers/browser-store';
 import { publishViewerDraft } from '@/lib/layers/publish';
 import { pendingCompositionMutations } from '@/lib/layers/pending';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { publishBlocker, publishClosesModels } from '@/lib/layers/publish-scope';
+import { asLayerNotLoaded, LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 import { FLOW_BUTTON } from './flow-button';
 
@@ -89,9 +89,9 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       const now = useViewerStore.getState();
       return countPendingOutsideRun([...now.undoStacks.values()].flat(), runWindow, now.georefMutations.size);
     };
-    /** Run again before the scene is replaced: a model may have been added while the layer was written. */
+    /** Runs before the scene is replaced: a model may have been added while the layer was written. */
     const refuseToCloseModels = () => {
-      if (publishClosesModels(useViewerStore.getState())) throw new Error(t('layersPanel.draft.otherModels'));
+      if (publishClosesModels(useViewerStore.getState())) throw new LayerNotLoaded();
     };
     try {
       const store = await getBrowserLayerStore();
@@ -129,7 +129,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       // The edits are not cleared here, though a failure after the scene reset has dropped them.
       // Native edits wait while it runs: one made then would be in no layer and lost with the scene reset (#12340).
       const file = new File([json], fileName, { type: 'application/json' });
-      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, requireIdle: true, beforePrimaryReset: refuseToCloseModels }));
+      const load = await whileLayerPublishes(useViewerStore, () => addIfcxOverlays([file], { offerRetry: false, requireIdle: true, beforePrimaryReset: refuseToCloseModels })).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); });
       if (load !== 'loaded') {
         toast.error(t('flowPanel.publish.notLoaded', { ref: DEFAULT_LOCAL_REF }));
         return;
@@ -143,7 +143,7 @@ export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishB
       useViewerStore.getState().clearAllMutations();
       toast.success(t('flowPanel.publish.success', { layerId: result.layerId.slice(0, 15), ref: DEFAULT_LOCAL_REF }));
     } catch (err) {
-      toast.error(err instanceof CompositionBusy ? t('layersPanel.draft.modelLoading') : err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof LayerNotLoaded ? t('layersPanel.draft.storedNotLoaded', { ref: DEFAULT_LOCAL_REF }) : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }

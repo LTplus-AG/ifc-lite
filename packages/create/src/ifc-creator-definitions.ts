@@ -52,8 +52,10 @@ export function emitPropertySet(
   context: DefinitionContext,
 ): number {
   assertDense(pset.Properties, `addIfcPropertySet '${pset.Name}': Properties`);
-  const propIds = pset.Properties.map(prop =>
-    context.emit('IFCPROPERTYSINGLEVALUE', `'${esc(prop.Name)}',$,${serializePropertyValue(prop)},$`));
+  // Every value is serialized before the first record is written: one that is
+  // refused must not leave the properties before it behind without a set (#14651).
+  const propArgs = pset.Properties.map(prop => `'${esc(prop.Name)}',$,${serializePropertyValue(prop)},$`);
+  const propIds = propArgs.map(args => context.emit('IFCPROPERTYSINGLEVALUE', args));
   const refs = propIds.map(id => `#${id}`).join(',');
   const psetId = context.emit('IFCPROPERTYSET',
     `'${context.newGlobalId()}',${context.ownerRef},'${esc(pset.Name)}',$,(${refs})`);
@@ -72,9 +74,12 @@ export function emitElementQuantity(
   context: DefinitionContext,
 ): number {
   assertDense(qset.Quantities, `addIfcElementQuantity '${qset.Name}': Quantities`);
-  const qtyIds = qset.Quantities.map(qty =>
-    context.emit(qty.Kind.toUpperCase(),
-      `'${esc(qty.Name)}',$,${quantityValueField(qty)}${context.ifc4Only('$')}`));
+  // As for a property set: every quantity is serialized before the first record is written (#14788).
+  const records = qset.Quantities.map(qty => ({
+    type: qty.Kind.toUpperCase(),
+    args: `'${esc(qty.Name)}',$,${quantityValueField(qty)}${context.ifc4Only('$')}`,
+  }));
+  const qtyIds = records.map(({ type, args }) => context.emit(type, args));
   const refs = qtyIds.map(id => `#${id}`).join(',');
   const qsetId = context.emit('IFCELEMENTQUANTITY',
     `'${context.newGlobalId()}',${context.ownerRef},'${esc(qset.Name)}',$,$,(${refs})`);

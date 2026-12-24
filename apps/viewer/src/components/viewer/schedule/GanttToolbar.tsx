@@ -48,6 +48,8 @@ interface GanttToolbarProps {
   /** Opens the file picker to import an MS Project (MSPDI) / Gantt CSV file. */
   onOpenImport?: () => void;
   canGenerate?: boolean;
+  /** Why generating is off, when it is not for a missing hierarchy. */
+  generateBlockedReason?: TranslationKey;
 }
 
 const SPEED_OPTIONS: Array<{ value: number; quantity: number; labelKey: TranslationKey }> = [
@@ -72,7 +74,7 @@ const SCALE_OPTIONS: Array<{ value: GanttTimeScale; labelKey: TranslationKey }> 
 const ALL_SCHEDULES_SENTINEL = '__all__';
 const localizedCount = (locale: string, count: number) => ({ count, formattedCount: formatLocaleNumber(locale, count) });
 
-export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: GanttToolbarProps) {
+export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate, generateBlockedReason }: GanttToolbarProps) {
   const { t, locale } = useTranslation();
   const scheduleData = useViewerStore(s => s.scheduleData);
   const scheduleRange = useViewerStore(s => s.scheduleRange);
@@ -270,7 +272,7 @@ export function GanttToolbar({ onOpenGenerate, onOpenImport, canGenerate }: Gant
       {onOpenGenerate && (
         <IconButton
           label={t('schedule.toolbar.generateConstructionSchedule')}
-          tooltip={canGenerate ? t('schedule.toolbar.generateScheduleEllipsis') : t('schedule.toolbar.noSpatialHierarchy')}
+          tooltip={canGenerate ? t('schedule.toolbar.generateScheduleEllipsis') : t(generateBlockedReason ?? 'schedule.toolbar.noSpatialHierarchy')}
           size="icon-sm"
           onClick={onOpenGenerate}
           disabled={!canGenerate}

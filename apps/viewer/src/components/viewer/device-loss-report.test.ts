@@ -19,7 +19,10 @@ import type { RenderDegradationInfo } from '@ifc-lite/renderer';
 import { posthog } from '@/lib/analytics';
 import { scrubEvent } from '@/lib/analytics-scrub.js';
 import { toast } from '@/components/ui/toast';
+import { formatLocaleList } from '@/i18n/intlFormat';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
+import { reportDeviceRecovery } from './device-loss-recovery-report.js';
 import {
   reportDeviceLost,
   reportPersistentRenderDegradation,
@@ -232,6 +235,24 @@ describe('reportDeviceLost tells the USER, not only error tracking', () => {
       assert.doesNotMatch(text, /automatic recovery/i, 'a host with no recovery API must not claim recovery started');
     } finally {
       errorToast.mock.restore();
+    }
+  });
+
+  it('names what was not restored in a registered locale that Intl does not know (#14708)', async () => {
+    await flushDynamicImport();
+    const successToast = mock.method(toast, 'success', () => 0);
+    registerLocale('custom_locale', {});
+    setLocale('custom_locale');
+    try {
+      reportDeviceRecovery({ ok: true, omissions: ['point-clouds', 'line-overlays'] }, () => {});
+      await flushDynamicImport();
+
+      assert.equal(successToast.mock.callCount(), 1);
+      const layers = formatLocaleList('en', [resolve('notices.gpu.omitted.point-clouds'), resolve('notices.gpu.omitted.line-overlays')]);
+      assert.equal(successToast.mock.calls[0].arguments[0], resolve('notices.gpu.restoredWithout', { layers }));
+    } finally {
+      setLocale('en');
+      successToast.mock.restore();
     }
   });
 

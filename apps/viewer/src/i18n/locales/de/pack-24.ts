@@ -40,6 +40,7 @@ export const pack24De = {
   'layersPanel.draft.localRefNote': 'Friert die ausstehenden Bearbeitungen als inhaltsadressierte Ebene auf der lokalen Ref „{ref}“ ein und legt sie auf die Zusammensetzung.',
   'layersPanel.draft.otherModels': 'Veröffentlichen lädt den Ebenenstapel neu und würde die anderen offenen Modelle schließen. Änderungen, die dort erhalten bleiben sollen, zuerst exportieren und diese Modelle dann schließen.',
   'layersPanel.draft.modelLoading': 'Ein Modell wird noch geladen. Erst veröffentlichen, wenn es geladen ist.',
+  'layersPanel.draft.storedNotLoaded': 'Die Ebene wurde auf „{ref}“ veröffentlicht, aber nicht geladen, weil inzwischen ein anderes Modell geladen oder ein Ablauf gestartet wurde. Die veröffentlichten Bearbeitungen stehen weiterhin aus, sind aber bereits darin enthalten; erneutes Veröffentlichen fügt eine zweite Ebene hinzu.',
   'layersPanel.draft.entityCountPhrase': { one: '{count} bearbeitete Entität', other: '{count} bearbeitete Entitäten' },
   'layersPanel.draft.editCountPhrase': { one: '{count} Bearbeitung', other: '{count} Bearbeitungen' },
   'layersPanel.draft.publishedPartialUnresolved': 'Auf „{ref}“ veröffentlicht, aber wegen fehlender stabiler Identität blieb Folgendes außen vor: {entityPhrase}. Ausstehende Bearbeitungen wurden behalten; die Ebene wurde nicht gestapelt.',

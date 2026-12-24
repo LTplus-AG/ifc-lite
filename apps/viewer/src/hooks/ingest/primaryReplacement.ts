@@ -25,7 +25,6 @@ import type { SourceTag } from '@ifc-lite/plugin-api';
 import { yieldToTimer } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { getReportPrompt, offerErrorReport, subscribeReportPrompt, withdrawErrorReport, type ReportPrompt } from '@/lib/error-reports/context';
-import { chooseSharedRtcOffset } from '@ifc-lite/geometry/world-frame';
 import { isModelLoadPending, watchLoadSupersession, whenNoLoadPending } from '../modelLoadCanceller.js';
 import { convergeFederationRtcFrame } from './federationRtcRebase.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
@@ -138,7 +137,7 @@ function watchReopenOffers() {
 
 type ReopenTarget =
   | { kind: 'primary'; modelId: string }
-  | { kind: 'federated'; modelId: string; name: string; visible: boolean; collapsed: boolean; loadedAt: number; sharedRtcOffset?: { x: number; y: number; z: number } };
+  | { kind: 'federated'; modelId: string; name: string; visible: boolean; collapsed: boolean; loadedAt: number };
 
 /** The failure UI a reopen's reset clears: the card, its Retry, the LandXML prompts and the error-report offer. */
 function failureUi() {
@@ -215,10 +214,8 @@ export function planReplacedSceneRestore(
     try {
       for (const [index, model] of scene.entries()) {
         if (takenOver()) return;
-        // A federated model joins the reopened scene's shared RTC origin, as `useIfcFederation.addModel` does.
         const reopening = reopen(model.source, index === 0 ? { kind: 'primary', modelId: model.id }
-          : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt,
-            sharedRtcOffset: chooseSharedRtcOffset(useViewerStore.getState().models.values()) }, {
+          : { kind: 'federated', modelId: model.id, name: model.name, visible: model.visible, collapsed: model.collapsed, loadedAt: model.loadedAt }, {
             ...model.options, ...(index === 0 && scene.length > 1 ? { disableOptionalStreaming: true } : {}),
             onLoadError: reopenOffers.onLoadError, supersessionExempt: newer.signal,
           });

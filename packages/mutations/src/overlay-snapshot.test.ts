@@ -7,6 +7,7 @@ import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { StoreEditor } from './store-editor.js';
 import { snapshotOverlay, restoreOverlay, OverlaySourceMismatchError } from './overlay-snapshot.js';
+import { overlayRestoreCount } from './overlay-restores.js';
 import type { OverlaySnapshotV1, OverlayRestoreOptions } from './overlay-snapshot-types.js';
 
 const HASH = 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -21,6 +22,23 @@ function fixture() {
 }
 
 describe('versioned overlay persistence (#8453)', () => {
+  it('#14717 counts the restores of a view, not refused or discarded ones', () => {
+    const saved = snapshotOverlay(fixture().view, options), { view } = fixture();
+    expect(overlayRestoreCount(view)).toBe(0);
+    expect(() => restoreOverlay(view, saved, options)).toThrow(/replace/);
+    expect(() => view.runAtomic(draft => { restoreOverlay(draft, saved, { ...options, replace: true }); throw new Error('discard'); })).toThrow('discard');
+    view.runAtomic(draft => draft.setAttribute(42, 'Name', 'Wall'));
+    expect(overlayRestoreCount(view)).toBe(0);
+    const seen: number[] = [];
+    view.subscribeOverlayChanges(() => seen.push(overlayRestoreCount(view)));
+    restoreOverlay(view, saved, { ...options, replace: true });
+    expect(new Set(seen)).toEqual(new Set([1]));
+    seen.length = 0;
+    view.runAtomic(draft => restoreOverlay(draft, saved, { ...options, replace: true }));
+    expect(overlayRestoreCount(view)).toBe(2);
+    expect(new Set(seen)).toEqual(new Set([2]));
+  });
+
   it('#12464 atomically restores entity collections without cloning live map metadata', () => {
     const { view, id } = fixture();
     view.setAttribute(42, 'Name', 'Edited wall', 'Old wall');

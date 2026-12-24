@@ -37,6 +37,8 @@ export interface LocalCacheLoadOptions extends Omit<LoadBranchContext, 'targetKi
   buffer: ArrayBuffer | SharedArrayBuffer;
   /** Drops the load's own binding to the raw source once the restored store compacted it (#2183). */
   dropSourceBuffer(): void;
+  /** Resolves to false when another tab may be clearing the file's stored copy: then it is not read (`holdStoredModel`). */
+  copyHeld: Promise<boolean>;
   format: string;
   compactKey: boolean;
   cacheKeyFor(compactRecords: boolean): string;
@@ -72,6 +74,9 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
     if (!isStale()) { activity.cancelled = true; settleLoadUi(); }
     return true;
   };
+  const copyHeld = await opts.copyHeld;
+  if (endedByRemoval()) return true;
+  if (!copyHeld) return false;
   for (let rejectedKey = '', loadRejected = false; ; loadRejected = false) {
     const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad, rejectedKey));
     if (endedByRemoval()) return true; // parse nothing

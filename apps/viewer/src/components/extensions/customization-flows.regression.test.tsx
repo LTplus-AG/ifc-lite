@@ -166,6 +166,7 @@ describe('Flavors & Extensions customization regressions (#13302)', () => {
     await host.flavors.activate('flv.a');
     const privacyUi = renderHost(host, <PrivacyPanel />);
     await waitFor(() => ta(privacyUi)?.value === 'Alpha overlay', 'loads Alpha overlay');
+    assert.equal(btn('Clear stored models', privacyUi)?.disabled, true, '#14851 is on the page; nothing is stored here');
     act(() => { setFieldValue(ta(privacyUi)!, 'Unsaved Alpha edit'); });
     await act(async () => { await host.flavors.activate('flv.b'); });
     await waitFor(() => ta(privacyUi)?.value === 'Beta overlay', 'switching active flavor resets dirty draft instead of leaking Alpha draft into Beta');

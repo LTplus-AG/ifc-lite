@@ -28,7 +28,7 @@ use super::ledger::Kind;
 use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
-use super::units::{find_length_unit_reference, normalize_map_unit_name};
+use super::units::{find_value_unit_reference, normalize_map_unit_name};
 use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
@@ -154,7 +154,7 @@ pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
     let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass)
+    find_value_unit_reference(&preferred, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 

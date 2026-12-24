@@ -457,3 +457,48 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         assert!(err.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{err}");
     }
 }
+
+/// #15062: the Rust STEP writer reads project length units with session edits
+/// applied (renames, unit-type changes, and newly assigned unit sets).
+#[test]
+fn session_edited_length_units_follow_renames_and_repurposing_15062() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#11);\n\
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.45),#3);\n\
+#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);\n\
+#11=IFCUNITASSIGNMENT((#10));\n\
+#20=IFCWALL('0000000000000000000020',$,'W',$,$,$,$,$,$);\n\
+#21=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(1.),#10);\n\
+#22=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),#10);\n\
+#23=IFCPROPERTYSET('0000000000000000000023',$,'Pset_A',$,(#21,#22));\n\
+#24=IFCRELDEFINESBYPROPERTIES('0000000000000000000024',$,$,$,(#20),#23);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    // Case 1: Renaming #10 from CUBIT to ELL lets ELL resolve to #10 while CUBIT gets no unit.
+    let renamed = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ELL"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":3,"valueType":1,"dataType":"IfcLengthMeasure","unit":"ELL"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"Q","newValue":3,"valueType":1,"dataType":"IfcLengthMeasure","unit":"CUBIT"}
+        ]}"#,
+    )
+    .expect("renamed log parses");
+    let (out_renamed, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &renamed)
+        .expect("renamed unit export succeeds");
+    assert!(out_renamed.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#10);"), "{out_renamed}");
+    assert!(out_renamed.contains("IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),$);"), "{out_renamed}");
+
+    // Case 2: Turning #10 into an AREAUNIT stops a length property from resolving to #10.
+    let repurposed = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@1","newValue":{"enum":"AREAUNIT"}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":4,"valueType":1,"dataType":"IfcLengthMeasure","unit":"CUBIT"}
+        ]}"#,
+    )
+    .expect("repurposed log parses");
+    let (out_repurposed, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &repurposed)
+        .expect("repurposed unit export succeeds");
+    assert!(out_repurposed.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(4.),$);"), "{out_repurposed}");
+}

@@ -265,6 +265,7 @@ export class ModelTranslations {
   }
 
   /** The occurrences as the model's own file places them, entity edits included. */
+  instanceSourceMove(data: ArrayBuffer, i: number, delta: Offset): [number, number, number] { return this.instances.sourceMove(data, i, delta); }
   instanceSource(data: ArrayBuffer, canonicalAnchors?: Float64Array): InstanceSource { return this.instances.source(data, canonicalAnchors); }
 
   clear(): void {

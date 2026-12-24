@@ -156,7 +156,7 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
     // An element that has moved already stands at its lift: a later part of it joins it there.
     instancesLifted(modelId, lifts) {
       const placement = tracked.get(modelId)?.placement;
-      if (placement) for (const [id, y] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(0, y, 0)); placement.revision++; }
+      if (placement) for (const [id, [x, y, z]] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(x, y, z)); placement.revision++; }
     },
     movesOf: (modelId) => tracked.get(modelId)?.placement.instanceMoves,
   };

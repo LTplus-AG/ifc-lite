@@ -61,7 +61,7 @@ type Project = (worldPos: Vec3) => Vec2 | null;
 type Axis = 'x' | 'y' | 'z';
 
 
-/** Renderer-frame unit vector for each IFC axis. */
+/** Unit vector of each axis in the IFC frame (Z up), the one the file stores moves in. */
 const IFC_AXIS: Record<Axis, [number, number, number]> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 
 function pickViewerOrigin(meshes: import('@ifc-lite/geometry').MeshData[] | null, globalId: number): Vec3 | null {

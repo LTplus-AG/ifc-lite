@@ -31,9 +31,11 @@ use super::kit::{dot, V2, V3};
 use super::plane2::{pip, seg_cross_param};
 use super::profile::basis_from_depth;
 use super::sealed::{indices_in_range, is_one_shell, shells_of, triangles_of};
+use super::tjunction_close::closed_host;
 use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::mesh_check::{closed_enough_to_emit, edge_connected, Degenerate, EdgeLedger, VertexKey};
 use crate::{Mesh, Point3, Vector3};
+use std::borrow::Cow;
 
 /// Where two walls can no longer be told from one because the coordinates are
 /// stored this coarsely, nothing is decided.
@@ -57,14 +59,14 @@ pub(in crate::router::voids) fn idle(host: &Mesh, ctx: &VoidContext) -> Option<V
     Some(idle)
 }
 
-/// Whether there are openings and all of them are [`idle`]. Ends at the first
-/// one that is not: most hosts have one.
-pub(in crate::router::voids) fn all_idle(host: &Mesh, ctx: &VoidContext) -> bool {
-    super::enabled()
+/// The host with its seams closed, when it has openings and all of them are
+/// [`idle`]. Ends at the first one that is not: most hosts have one.
+pub(in crate::router::voids) fn all_idle<'a>(host: &'a Mesh, ctx: &VoidContext) -> Option<Cow<'a, Mesh>> {
+    let done = super::enabled()
         && indices_in_range(host)
         && !ctx.openings.is_empty()
-        && ctx.openings.iter().all(|opening| is_idle(opening, host))
-        && closed_enough_to_emit(host)
+        && ctx.openings.iter().all(|opening| is_idle(opening, host));
+    if done { closed_host(host) } else { None }
 }
 
 fn is_idle(opening: &CutterKind, host: &Mesh) -> bool {

@@ -24,7 +24,7 @@ pub(super) fn try_cut(execution: &Execution, host: &Mesh, ctx: &VoidContext, ele
     let counters = budget::snapshot_counters();
     let provisional = Execution::new(execution.tessellation_quality);
     let (mesh, telemetry) = telemetry_transaction::capture(|| {
-        let mut mesh = closed_host.unwrap_or_else(|| host.clone());
+        let mut mesh = closed_host.into_owned();
         if host_is_cut {
             mesh = provisional.run_stages(&[HostStage::Prism], mesh, &rest, element_id);
         }

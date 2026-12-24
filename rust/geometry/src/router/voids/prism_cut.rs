@@ -91,7 +91,7 @@ mod seam_face;
 mod inclined_seam;
 mod interface_patch;
 mod stored_seam;
-pub(in crate::router::voids) mod tjunction_close;
+mod tjunction_close;
 mod planar_correction;
 pub(super) mod paired_cap;
 pub(super) mod idle;

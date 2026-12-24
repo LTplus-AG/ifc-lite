@@ -26,7 +26,7 @@ fn left(host: &Mesh, openings: &[(Mesh, P)], at: &Placement) -> usize {
     let host = placed(host, at.degrees, at.host_origin, [0.0; 3]);
     let ctx = ctx_of(openings);
     let left = idle(&host, &ctx).map_or(count, |idle| idle.iter().filter(|&&idle| !idle).count());
-    assert_eq!(all_idle(&host, &ctx), left == 0, "{}", at.name);
+    assert_eq!(all_idle(&host, &ctx).is_some(), left == 0, "{}", at.name);
     left
 }
 

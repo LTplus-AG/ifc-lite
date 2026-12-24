@@ -168,3 +168,41 @@ fn a_door_in_a_hole_open_at_the_end_of_the_wall_changes_nothing_14136() {
         }
     }
 }
+
+/// Squares of 500 mm in `n` rows of `n`, 700 mm apart, and the slab around them.
+fn grid(n: usize) -> (Ring, Vec<Ring>) {
+    let at = |i: usize| 0.7 * i as f64 - 0.35 * (n - 1) as f64;
+    let half = 0.35 * (n - 1) as f64 + 0.55;
+    let square = |i: usize| rect([at(i % n) - 0.25, at(i / n) - 0.25], [at(i % n) + 0.25, at(i / n) + 0.25]);
+    (rect([-half, -half], [half, half]), (0..n * n).map(square).collect())
+}
+
+/// Holes in a row leave small seams in the slab's surface. With this many the
+/// slab counted as open: 34.89 m³ came out, and no failure was reported.
+#[test]
+fn formers_beside_many_holes_stay_cavities_14136() {
+    let (outer, squares) = grid(12);
+    let squares = || squares.iter().cloned().enumerate();
+    let in_outline = |i: usize| (i % 12 + i / 12) % 5 == 0;
+    let holes: Vec<Ring> = squares().filter(|(i, _)| in_outline(*i)).map(|(_, square)| square).collect();
+    let formers: Vec<_> = squares().filter(|(i, _)| !in_outline(*i)).map(|(_, square)| (square, [0.1, 0.312])).collect();
+    assert_eq!((holes.len(), formers.len()), (29, 115));
+    for pose in [(0.0, 0.0), (33.0, 0.0)] {
+        let what = format!("115 formers beside 29 holes, at {pose:?}");
+        let result = processed(&host_of(SLAB, UP, (&outer, &holes), &formers, pose), &what);
+        assert_volume(&what, &result, (8.8 * 8.8 - 29.0 * 0.25) * THICKNESS - 115.0 * 0.25 * 0.212);
+    }
+}
+
+/// Every hole written a second time, as an opening. All 144 cuts failed in the
+/// turned slab, 128 of them in the other.
+#[test]
+fn many_duplicate_openings_change_nothing_14136() {
+    let (outer, holes) = grid(12);
+    let duplicates: Vec<_> = holes.iter().map(|hole| (hole.clone(), THROUGH)).collect();
+    for pose in [(0.0, 0.0), (33.0, 0.0)] {
+        let what = format!("144 duplicates, at {pose:?}");
+        let result = processed(&host_of(SLAB, UP, (&outer, &holes), &duplicates, pose), &what);
+        assert_volume(&what, &result, (8.8 * 8.8 - 144.0 * 0.25) * THICKNESS);
+    }
+}

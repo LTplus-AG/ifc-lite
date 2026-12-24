@@ -32,10 +32,11 @@ use super::frame::{obb_overlaps, PrismFrame};
 use super::idle::{idle, rounding};
 use super::kit::{add, cross, dot, normalize, scale, sub, V3};
 use super::opening_prism::prepare_prism;
-use super::tjunction_close::close_dropped_slivers;
-use crate::mesh_check::{closed_enough_to_emit, edge_connected, EdgeLedger};
+use super::tjunction_close::closed_host;
+use crate::mesh_check::{edge_connected, EdgeLedger};
 use crate::mesh_orient::{affords_cavities, orient_mesh_outward_verdict};
 use crate::{GeometryRouter, Mesh, Point3, TessellationQuality, Vector3};
+use std::borrow::Cow;
 
 /// Clearance under which two surfaces count as touching: the batch pad. Far
 /// from the origin [`contact_margin`] widens it.
@@ -64,22 +65,22 @@ struct Solid {
 pub(in crate::router::voids) struct SealedCavities(Vec<Solid>, f64);
 
 /// What [`split`] found in a host.
-pub(in crate::router::voids) struct Split {
+pub(in crate::router::voids) struct Split<'a> {
     pub(in crate::router::voids) cavities: SealedCavities,
     /// The openings that still need cutting.
     pub(in crate::router::voids) rest: VoidContext,
-    /// The host with its seams closed, when it had any. A cavity is told from
-    /// a solid only inside a closed container.
-    pub(in crate::router::voids) closed_host: Option<Mesh>,
+    /// The host with its seams closed. A cavity is told from a solid only
+    /// inside a closed container.
+    pub(in crate::router::voids) closed_host: Cow<'a, Mesh>,
 }
 
 /// Separate the openings of `ctx` that are sealed cavities from those that
 /// still need cutting. `None` when there are none.
-pub(in crate::router::voids) fn split(
-    host: &Mesh,
+pub(in crate::router::voids) fn split<'a>(
+    host: &'a Mesh,
     ctx: &VoidContext,
     quality: TessellationQuality,
-) -> Option<Split> {
+) -> Option<Split<'a>> {
     // As authored: the merged set can hold one box for several openings.
     let openings = &ctx.openings;
     if !super::enabled() || !openings.iter().any(is_vertical) || !indices_in_range(host) {
@@ -93,10 +94,12 @@ pub(in crate::router::voids) fn split(
     // The final winding pass tells a cavity from a solid only up to a size,
     // which also bounds the comparisons below. Past it the stages cut them all.
     let candidates: usize = openings.iter().zip(&shells).filter(enclosed).map(|(_, shells)| shells.len()).sum();
-    if candidates == 0
-        || !closed_enough_to_emit(host)
-        || !affords_cavities(candidates, shells.iter().map(Vec::len).sum(), host.triangle_count())
-    {
+    if candidates == 0 {
+        return None;
+    }
+    let closed_host = closed_host(host)?;
+    let host = &*closed_host;
+    if !affords_cavities(candidates, shells.iter().map(Vec::len).sum(), host.triangle_count()) {
         return None;
     }
     let mut solids: Vec<Solid> = Vec::new();
@@ -123,7 +126,7 @@ pub(in crate::router::voids) fn split(
     // can stay out of it here.
     let idle = idle(host, ctx).unwrap_or_else(|| vec![false; openings.len()]);
     let done: Vec<bool> = sealed.iter().zip(idle).map(|(&sealed, idle)| sealed || idle).collect();
-    Some(Split { cavities: SealedCavities(solids, margin), rest: ctx.without(&done), closed_host: close_dropped_slivers(host) })
+    Some(Split { cavities: SealedCavities(solids, margin), rest: ctx.without(&done), closed_host })
 }
 
 impl SealedCavities {

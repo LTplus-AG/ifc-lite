@@ -9,6 +9,7 @@
 use super::super::super::geom::{parity::PARITY_RAY_DIR, point_inside_mesh_agreed};
 use super::super::tests::{ctx_of, rot_z_frame};
 use super::*;
+use crate::mesh_check::closed_enough_to_emit;
 
 pub(in super::super) type P = [f64; 3];
 
@@ -313,11 +314,37 @@ fn an_undecided_inside_check_leaves_the_former_to_the_stages_14136() {
     assert_eq!(cavities(&host, &[vertical(moved(&former, [0.0, -0.5, 0.0]))], at), 1, "control");
 }
 
+/// The slab with its sides in 40 pieces under a top in one: more seams than the
+/// closure check lets pass, as many holes in an outline leave them.
+fn slab_with_many_seams() -> Mesh {
+    let xs: Vec<f64> = (0..=40).map(|i| -2.0 + 0.1 * f64::from(i)).collect();
+    let is_top = |mesh: &Mesh, t: &[u32]| t.iter().all(|&i| mesh.positions[i as usize * 3 + 2] == 0.0);
+    let mut host = cells([&xs, &[-2.0, 2.0], &[-0.4, 0.0]], |_| true);
+    let sides: Vec<u32> = host.indices.chunks_exact(3).filter(|t| !is_top(&host, t)).flatten().copied().collect();
+    host.indices = sides;
+    let mut top = slab();
+    top.indices = top.indices.chunks_exact(3).filter(|t| is_top(&top, t)).flatten().copied().collect();
+    host.merge(&top);
+    host
+}
+
+#[test]
+fn a_former_in_a_slab_with_many_seams_is_a_cavity_14136() {
+    let host = slab_with_many_seams();
+    assert!(!closed_enough_to_emit(&host), "premise: the closure check refuses it");
+    let former = block([0.53, 0.31, -0.3], [0.93, 0.71, -0.1]);
+    expect("many seams", &host, &[vertical(former.clone())], 1);
+    let mut torn = host;
+    torn.indices.truncate(torn.indices.len() - 3);
+    expect("half of the top missing", &torn, &[vertical(former)], 0);
+}
+
 /// The slab's volume after the winding pass, with the former joined to `cut` as
 /// a cavity. `None` when it is not added.
 fn rejoined(former: &Mesh, cut: Mesh) -> Option<f64> {
     let ctx = ctx_of(vec![mesh_opening(former.clone(), Some(Vector3::z()))]);
-    let found = split(&slab(), &ctx, Default::default()).expect("premise: a cavity of the uncut slab");
+    let host = slab();
+    let found = split(&host, &ctx, Default::default()).expect("premise: a cavity of the uncut slab");
     let mut mesh = found.cavities.rejoin(cut, true)?;
     crate::mesh_orient::orient_mesh_outward(&mut mesh);
     Some(crate::mesh_check::signed_volume(&mesh))

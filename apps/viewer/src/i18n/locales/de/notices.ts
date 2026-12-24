@@ -99,6 +99,7 @@ export const noticesDe = {
   'notices.export.quantityReason.grouped': 'es ist eine Gruppe von Mengen, und dafür hat IFCX keine Form',
   'notices.export.quantityReason.unreadable': 'das Modell hat dafür keinen lesbaren Wert',
   'notices.export.quantityReason.notWritable': 'Name oder Wert lassen sich in IFCX nicht speichern',
+  'notices.export.propertiesLeftOut': { one: '{count} Eigenschaft konnte wegen ihrer Einheit oder ihres Werts nicht geschrieben werden ({names})', other: '{count} Eigenschaften konnten wegen ihrer Einheiten oder Werte nicht geschrieben werden ({names})' },
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.openingsLeftOut': { one: '{count} Öffnung ist nicht als eigenes Bauteil in der Datei: {names}', other: '{count} Öffnungen sind nicht als eigene Bauteile in der Datei: {names}' },
   'notices.export.typesLeftOut': { one: '{count} geänderter Typ ist nicht in der Datei, die nur die Bauteile selbst enthält: {names}', other: '{count} geänderte Typen sind nicht in der Datei, die nur die Bauteile selbst enthält: {names}' },

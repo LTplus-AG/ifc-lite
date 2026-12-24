@@ -6265,6 +6265,7 @@
     "Ifc5GeoreferenceInput: interface",
     "Ifc5GeoreferenceLeftOut: interface",
     "Ifc5LeftOutElement: interface",
+    "Ifc5LeftOutProperty: interface",
     "Ifc5LeftOutQuantity: interface",
     "IfcSchemaVersion: type",
     "IfcxToStepOptions: interface",

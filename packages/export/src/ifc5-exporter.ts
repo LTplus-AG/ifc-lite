@@ -26,6 +26,7 @@ import { IFCX_APPEARANCE_SCHEMAS, stringifyIfcx } from '@ifc-lite/ifcx';
 import { buildMaterialAttribute } from './ifc5-material.js';
 import { collectRequiredImports, generateUuid, stepTypeToClassName } from './ifc5-export-helpers.js';
 import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from './ifc5-pset-properties.js';
+import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { removedValues } from './ifc5-removed-values.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
@@ -165,8 +166,10 @@ export class Ifc5Exporter {
       options.changesOnly && options.applyMutations !== false ? this.mutationView : null,
       options.onlyKnownProperties !== false,
       options.includeProperties !== false,
+      treeScope.parentOf,
     );
-    const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] };
+    const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [], propertiesLeftOut: [] };
+    const units = new Ifc5PropertyUnits(this.dataStore, options.applyMutations !== false ? this.mutationView : null, treeScope.parentOf);
 
     // Find the project entity so we can create a root node pointing to it
     let projectExpressId: number | null = null;
@@ -224,7 +227,7 @@ export class Ifc5Exporter {
 
       // Properties
       if (options.includeProperties !== false) {
-        propertyCount += this.writePropertiesForEntity(attributes, expressId, options, sinks);
+        propertyCount += this.writePropertiesForEntity(attributes, expressId, options, units, sinks);
         quantities.write(attributes, expressId);
       }
 
@@ -342,6 +345,7 @@ export class Ifc5Exporter {
         georeferencingLeftOut: georeference.leftOut,
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
         quantitiesLeftOut: quantities.leftOut,
+        propertiesLeftOut: sinks.propertiesLeftOut,
       },
     };
   }
@@ -363,10 +367,10 @@ export class Ifc5Exporter {
 
   /** Write an entity's psets as IFCX attributes (see `ifc5-pset-properties.ts`, #5201, #5376). */
   private writePropertiesForEntity(
-    attributes: Record<string, unknown>, entityId: number, options: Ifc5ExportOptions, sinks: PsetPropertySinks,
+    attributes: Record<string, unknown>, entityId: number, options: Ifc5ExportOptions, units: Ifc5PropertyUnits, sinks: PsetPropertySinks,
   ): number {
     const psets = readPsetsForIfc5(this.dataStore, this.mutationView, entityId, options.applyMutations !== false);
-    return writePsetProperties(attributes, entityId, psets, options.onlyKnownProperties !== false, sinks);
+    return writePsetProperties(attributes, entityId, psets, options.onlyKnownProperties !== false, units, sinks);
   }
 
   /**

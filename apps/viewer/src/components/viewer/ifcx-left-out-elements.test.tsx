@@ -148,9 +148,22 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
     assert.deepEqual((result.structured as { result: { files: Array<{ elements_left_out: string[] }> } }).result.files.map(file => file.elements_left_out), [[note]]);
   });
 
+  it('exports.changedModels names the quantities and properties whose unit cannot be read (#14987, #14990)', async () => {
+    const records = `#3=IFCUNITASSIGNMENT((#4));\n#4=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ell');\n#80=IFCQUANTITYLENGTH('Reach',$,$,3.,$);\n`
+      + `#81=IFCELEMENTQUANTITY('${guid(81)}',$,'Qto_Mine',$,$,(#80));\n#82=IFCRELDEFINESBYPROPERTIES('${guid(82)}',$,$,$,(#50),#81);\n`
+      + `#83=IFCPROPERTYSINGLEVALUE('Gap',$,IFCLENGTHMEASURE(3.),$);\n#84=IFCPROPERTYSET('${guid(84)}',$,'Pset_Mine',$,(#83));\n`
+      + `#85=IFCRELDEFINESBYPROPERTIES('${guid(85)}',$,$,$,(#50),#84);\nENDSEC;\nEND-ISO`;
+    const text = source(0).replace("'P',$,$,$,$,$,$);", "'P',$,$,$,$,$,#3);").replace('ENDSEC;\nEND-ISO', records);
+    seed([model('A', await parseStep(new TextEncoder().encode(text)), { schemaVersion: 'IFC5' })]);
+    edit(50);
+    const result = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', { operation_id: 'exports.changedModels', input: {} }, { canEdit: () => true });
+    assert.deepEqual((result.structured as { result: { files: Array<{ elements_left_out: string[] }> } }).result.files.map(file => file.elements_left_out),
+      [['1 quantity could not be written (Reach): the unit is not known', '1 property could not be written because of its unit or value (Gap)']]);
+  });
+
   it('a type that was not edited is not called changed', () => {
     const type = { entityId: 51, type: 'IFCWALLTYPE', name: 'Type W', reason: 'type' as const };
-    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [] }, false),
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], georeferencingLeftOut: [], propertiesLeftOut: [] }, false),
       ['1 type is not in the file, which holds only the elements themselves: Type W']);
   });
 

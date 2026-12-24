@@ -98,6 +98,7 @@ export const noticesEn = {
   'notices.export.quantityReason.grouped': 'this is a group of quantities, which IFCX has no form for',
   'notices.export.quantityReason.unreadable': 'the model has no readable value for it',
   'notices.export.quantityReason.notWritable': 'IFCX cannot store the name or the value',
+  'notices.export.propertiesLeftOut': { one: '{count} property could not be written because of its unit or value ({names})', other: '{count} properties could not be written because of their units or values ({names})' },
   'notices.export.lostLags': { one: '{count} dependency was exported without its lag, because the lag in the source file could not be read', other: '{count} dependencies were exported without their lags, because the lags in the source file could not be read' },
   'notices.export.openingsLeftOut': { one: '{count} opening is not written as an element of its own: {names}', other: '{count} openings are not written as elements of their own: {names}' },
   'notices.export.typesLeftOut': { one: '{count} changed type is not in the file, which holds only the elements themselves: {names}', other: '{count} changed types are not in the file, which holds only the elements themselves: {names}' },

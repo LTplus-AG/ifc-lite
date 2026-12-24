@@ -1267,11 +1267,18 @@ await saveFile('restored.ifc', restored.content);
 ```
 
 By default the file has the properties and quantities the official IFC5 schema
-has a name for. `onlyKnownProperties: false` writes all of them, quantities with
-their set, type and unit. Quantities from a STEP file are written in SI units,
-since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
-`result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
-with the reason.
+has a name for. `onlyKnownProperties: false` writes all of them with their set,
+type and unit. Lengths, areas, temperatures and other measures from a STEP file
+are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
+20 °C become 293.15 K. In a file with several projects, the units of the project
+an element belongs to count, and units changed in the session count too. Lists
+and ranges are converted number by number. A value whose unit was named in an
+edit keeps that unit. An official name such as `Height` is used only for a value
+that is a length.
+`result.stats.quantitiesLeftOut` lists each quantity that is not in the file, and
+`result.stats.propertiesLeftOut` each property left out because of its unit or
+value, such as a table, a range that would lose a bound, or a measure whose unit
+is not known, with the reason.
 
 An element in one colour is written as one mesh on its own node. An element whose
 pieces have different colours or opacities gets one child mesh node per colour

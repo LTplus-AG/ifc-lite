@@ -16,7 +16,7 @@
  * single global schedule into every exported file.
  */
 
-import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutQuantity } from '@ifc-lite/export';
+import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutProperty, Ifc5LeftOutQuantity } from '@ifc-lite/export';
 import { getLocale, localeCount, type TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
@@ -142,6 +142,17 @@ function namesOf(elements: readonly Ifc5ElementRef[]): string {
   return more > 0 ? `${named} ${translate('exportDialog.warningsMore', localeCount(getLocale(), more))}` : named;
 }
 
+/** Each name once, as many elements can lack the same one. */
+function distinctNames(all: readonly string[]): string {
+  const names = [...new Set(all)];
+  return names.slice(0, NAMED_ELEMENTS).join(', ') + (names.length > NAMED_ELEMENTS ? ', …' : '');
+}
+
+/** The properties an IFCX file lacks because of their unit or value, in one sentence (#14990). */
+export function propertyNotes(leftOut: readonly Ifc5LeftOutProperty[]): string[] {
+  return leftOut.length ? [translate('notices.export.propertiesLeftOut', { count: leftOut.length, names: distinctNames(leftOut.map(({ propertyName }) => propertyName)) })] : [];
+}
+
 /** Why a quantity could not be written, in the order the notes are shown. */
 const QUANTITY_REASONS = [
   ['unknown-unit', 'notices.export.quantityReason.unknownUnit'],
@@ -159,8 +170,7 @@ export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[]
   const note = (key: 'notices.export.quantitiesUnnamed' | 'notices.export.quantitiesLeftOut', reason: Ifc5LeftOutQuantity['reason'], more: Record<string, string>): string[] => {
     const rows = leftOut.filter((quantity) => quantity.reason === reason);
     if (!rows.length) return [];
-    const names = [...new Set(rows.map(({ quantityName }) => quantityName))];
-    return [translate(key, { count: rows.length, names: names.slice(0, NAMED_ELEMENTS).join(', ') + (names.length > NAMED_ELEMENTS ? ', …' : ''), ...more })];
+    return [translate(key, { count: rows.length, names: distinctNames(rows.map(({ quantityName }) => quantityName)), ...more })];
   };
   return [
     ...note('notices.export.quantitiesUnnamed', 'no-official-name', { option: translate('exportDialog.onlyKnownPropertiesLabel') }),
@@ -173,7 +183,7 @@ export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[]
  * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
  */
 export function ifcxElementNotes(
-  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut'>,
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut, propertiesLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut' | 'propertiesLeftOut'>,
   changesOnly: boolean,
 ): string[] {
   const notes = [
@@ -184,7 +194,7 @@ export function ifcxElementNotes(
     ['notices.export.globalIdsLeftOut', globalIdsLeftOut],
     ['notices.export.groupMembersLeftOut', groupMembersLeftOut],
   ] as const;
-  return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut),
+  return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut), ...propertyNotes(propertiesLeftOut),
     ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note))];
 }
 

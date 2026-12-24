@@ -12,6 +12,7 @@ import { composeIfcx, extractProperties, isTypedPropertyValue, parseIfcxJson, pa
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
+import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
 
@@ -59,9 +60,12 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
 export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string; description: string }) => void;
 
 /** For a changes-only export of `view`; without one there is nothing to remove. */
-export function removedValues(store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true): RemovedValues {
+export function removedValues(
+  store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true, parentOf: ReadonlyMap<number, number> = new Map(),
+): RemovedValues {
   if (!view) return () => {};
   const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
+  const unitsBefore = new Ifc5PropertyUnits(store, null, parentOf), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
 
   const cleared = (id: number, now: { name: string; description: string }): string[] => [
@@ -78,9 +82,9 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
           ? extractPropertiesOnDemand(store, base, own).map((set) => ({ ...set, globalId: set.globalId ?? '' })) : store.properties?.getForEntity(base) ?? []);
 
   /** The source is a file this exporter writes from the unedited model, with all properties or only the official ones. */
-  const written = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityWriter): Attributes => {
+  const written = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityWriter, units: Ifc5PropertyUnits): Attributes => {
     const attributes: Attributes = {};
-    writePsetProperties(attributes, id, propertySets(id, own), false, { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] });
+    writePsetProperties(attributes, id, propertySets(id, own), false, units, { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [], propertiesLeftOut: [] });
     quantities.write(attributes, id);
     return attributes;
   };
@@ -110,8 +114,8 @@ export function removedValues(store: IfcDataStore, view: MutablePropertyView | n
     if (node?.attributes.has(LEGACY_NAME) && now.name !== store.entities.getName(id)) gone.push(LEGACY_NAME);
     if (includeProperties) {
       if (!node) {
-        const current = written(id, view, after);
-        gone.push(...Object.keys(written(id, null, before)).filter((key) => !Object.hasOwn(current, key)));
+        const current = written(id, view, after, unitsAfter);
+        gone.push(...Object.keys(written(id, null, before, unitsBefore)).filter((key) => !Object.hasOwn(current, key)));
       } else {
         const source = members(id, null, quantitiesBefore), current = members(id, view, quantitiesAfter);
         const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));

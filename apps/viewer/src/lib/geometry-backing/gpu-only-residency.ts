@@ -22,7 +22,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { afterSceneSettled } from '@/lib/scene-settled';
 import { useViewerStore } from '@/store';
-import { geometryBackingInUse, releaseVerifiedGeometry, startGeometryBacking, stopGeometryBacking, type ReleaseState } from './active-backing';
+import { geometryBackingInUse, releaseVerifiedGeometryForGood, startGeometryBacking, stopGeometryBacking, type ReleaseState } from './active-backing';
 import { gpuOnlyRequested } from './gpu-only-mode';
 import type { StoreGeometryBackingTap } from './store-backing-tap';
 
@@ -61,12 +61,12 @@ export interface GpuOnlyDeps {
   now(): number;
 }
 
-const PRODUCT_DEPS: GpuOnlyDeps = {
+export const PRODUCT_DEPS: GpuOnlyDeps = {
   requested: gpuOnlyRequested,
   tapInUse: geometryBackingInUse,
   startTap: (store) => startGeometryBacking(store),
   stopTap: stopGeometryBacking,
-  release: releaseVerifiedGeometry,
+  release: releaseVerifiedGeometryForGood,
   renderer: getGlobalRenderer,
   whenSettled: afterSceneSettled,
   now: () => performance.now(),

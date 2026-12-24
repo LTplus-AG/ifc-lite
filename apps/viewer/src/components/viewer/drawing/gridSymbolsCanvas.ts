@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE, getLineStyle, type GridSymbol } from '@ifc-lite/drawing-2d';
+import { GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE, getLineStyle, gridSymbolPath, type GridSymbol } from '@ifc-lite/drawing-2d';
 
 /** Smallest tag font worth painting, in CSS pixels. */
 const MIN_TAG_PX = 4;
@@ -36,14 +36,13 @@ export function drawGridSymbols(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const dash = GRID_DASH_PATTERN.map((n) => n * lineWidthPx);
-  for (const { line, bubbles, tag, tagHeight } of symbols) {
-    const a = toScreen(line.start.x, line.start.y);
-    const b = toScreen(line.end.x, line.end.y);
-    if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) continue;
+  for (const symbol of symbols) {
+    const { bubbles, tag, tagHeight } = symbol;
+    const path = gridSymbolPath(symbol).map((p) => toScreen(p.x, p.y));
+    if (!path.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))) continue;
     ctx.setLineDash(dash);
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
+    path.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.stroke();
     ctx.setLineDash([]);
     for (const bubble of bubbles) {

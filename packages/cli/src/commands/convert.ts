@@ -31,6 +31,8 @@ const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
   'name-taken': 'another value has the same name',
   'unknown-unit': 'its unit cannot be read',
   'not-writable': 'its name or value cannot be written',
+  grouped: 'it groups other quantities, and IFCX has no form for that',
+  unreadable: 'the model has no readable value for it',
 };
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
@@ -226,7 +228,7 @@ function groupsWarning(groups: Parameters<typeof namesOf>[0]): string {
 
 /** A conversion of a whole model leaves out openings only (see `Ifc5LeftOutElement`). */
 function openingsWarning(openings: readonly Ifc5LeftOutElement[]): string {
-  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as elements, because the shapes they cut already have the holes`
+  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as ${openings.length === 1 ? 'an element of its own' : 'elements of their own'}`
     + ` (preserved in STEP provenance): ${namesOf(openings)}.`;
 }
 

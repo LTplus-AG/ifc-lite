@@ -116,7 +116,11 @@ export function generatePropertyAndQuantitySetEntities(
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;
-    for (const { id, type, rounded } of newEntities.memberCopies) noteRoundedRecord(pass, id, type, rounded);
+    for (const { id, type, rounded, refused } of newEntities.memberCopies) {
+      noteRoundedRecord(pass, id, type, rounded);
+      // A shared property is copied more than once, and its own record may have said it already.
+      pass.warnings.push(...refused.filter((message) => !pass.warnings.includes(message)));
+    }
     pass.warnings.push(...newEntities.changedValues.map(({ message }) => message));
     pass.changedValues.push(...newEntities.changedValues);
     // Replacement content for this host actually landed, so a delta really
@@ -237,6 +241,8 @@ export function generatePropertyAndQuantitySetEntities(
         pass.modifiedAttributes.get(entityId),
         pass.sourceSchema,
         pass.overlayActive,
+        undefined,
+        pass.countSchema,
       );
     }
     if (mutated === null) {

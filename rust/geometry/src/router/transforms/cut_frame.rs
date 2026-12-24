@@ -25,45 +25,73 @@
 //! than a site (a storey or a host placed absolutely): moving such a host to
 //! another root that keeps it where it is must leave its mesh as it was, and
 //! only the caller's frame does that.
+//!
+//! Either frame is moved by whole metres to the host ([`CutFrame`])
+//! when the host lies [`FRAME_REACH_M`] or more from its origin. Host and
+//! cutters hold f32 positions, whose rounding out there tilts and shifts
+//! their faces by more than the cut's own grid: a recess then no longer
+//! starts on the face it was modelled on (#14570). The offset is read as the
+//! router's RTC offset, so everything that places a mesh or a cutter
+//! subtracts it in f64 before rounding.
+
+mod choice;
+pub(crate) use choice::{CutFrame, Fit, RootPlacement};
 
 use super::{instancing_enabled, GeometryRouter};
 use crate::math::aabb::Aabb3;
 use crate::math::mat4;
-use crate::placement::{self, LinkKind, PlacementResult};
-use crate::Mesh;
+use crate::placement::{self, PlacementResult};
+use crate::{coord_is_large, Mesh};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 use nalgebra::Matrix4;
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 
-/// The open cut frame of one router: the root placement's id, and the
-/// relative placements resolved under it, keyed by placement id.
+/// How far from the origin of its cut frame a host may lie: from here on one
+/// f32 step is at least half the kernel's snap grid.
+pub(crate) const FRAME_REACH_M: f64 = 64.0;
+
+/// Whether a point is [`FRAME_REACH_M`] or more out on an axis.
+fn is_out_of_reach(p: [f64; 3]) -> bool {
+    p.iter().any(|v| v.abs() >= FRAME_REACH_M)
+}
+
+/// A frame placements resolve in: relative to the placement `base`, or the
+/// caller's frame without one, and `offset` as the RTC offset (metres).
+#[derive(Clone, Copy, PartialEq)]
+struct OpenFrame {
+    base: Option<u32>,
+    offset: (f64, f64, f64),
+}
+
+/// The open cut frame of one router, and the relative placements resolved
+/// under its base, keyed by placement id.
 #[derive(Default)]
 pub(crate) struct CutFrameSlot {
-    base: Cell<Option<u32>>,
+    open: Cell<Option<OpenFrame>>,
     relative: RefCell<FxHashMap<u32, Matrix4<f64>>>,
 }
 
 /// Restores the frame that was open before it on drop, an unwind included.
 pub(crate) struct CutFrameScope<'a> {
     slot: &'a CutFrameSlot,
-    previous: Option<u32>,
+    previous: Option<OpenFrame>,
 }
 
 impl Drop for CutFrameScope<'_> {
     fn drop(&mut self) {
-        if self.slot.base.replace(self.previous) != self.previous {
+        if self.slot.open.replace(self.previous) != self.previous {
             self.slot.relative.borrow_mut().clear();
         }
     }
 }
 
 impl GeometryRouter {
-    /// Resolve placements relative to the placement `base` until the scope drops.
-    fn enter_cut_frame(&self, base: u32) -> CutFrameScope<'_> {
+    /// Resolve placements in `frame` until the scope drops.
+    fn enter_cut_frame(&self, frame: OpenFrame) -> CutFrameScope<'_> {
         let slot = &self.cut_frame;
-        let previous = slot.base.replace(Some(base));
-        if previous != Some(base) {
+        let previous = slot.open.replace(Some(frame));
+        if previous != Some(frame) {
             slot.relative.borrow_mut().clear();
         }
         CutFrameScope { slot, previous }
@@ -71,7 +99,20 @@ impl GeometryRouter {
 
     #[inline]
     pub(crate) fn in_cut_frame(&self) -> bool {
-        self.cut_frame.base.get().is_some()
+        self.cut_frame.open.get().is_some()
+    }
+
+    /// The offset the open cut frame is read with; `None` when none is open.
+    #[inline]
+    pub(in crate::router) fn cut_frame_offset(&self) -> Option<(f64, f64, f64)> {
+        self.cut_frame.open.get().map(|frame| frame.offset)
+    }
+
+    /// Whether raw coordinates at `point` (metres, item frame) are rebased in
+    /// f64 before they are rounded. A cut needs its operands on the kernel's
+    /// grid, so a moved cut frame rebases them from [`FRAME_REACH_M`] on.
+    pub(in crate::router) fn raw_point_is_far(&self, point: (f64, f64, f64)) -> bool {
+        coord_is_large(point) || (self.in_cut_frame() && is_out_of_reach([point.0, point.1, point.2]))
     }
 
     /// `product`'s unscaled `ObjectPlacement` in the open frame: the world
@@ -83,7 +124,7 @@ impl GeometryRouter {
         product: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> PlacementResult<Option<Matrix4<f64>>> {
-        let Some(base_id) = self.cut_frame.base.get() else {
+        let Some(base_id) = self.cut_frame.open.get().and_then(|frame| frame.base) else {
             return placement::resolve_object_placement(product, decoder);
         };
         let target = decoder.resolve_optional(product, slot::IfcProduct::OBJECT_PLACEMENT.index())?;
@@ -95,7 +136,7 @@ impl GeometryRouter {
         let base = decoder.decode_by_id(base_id)?;
         let relative = match &target {
             Some(placement) => placement::resolve_chain_relative(placement, &base, decoder)?,
-            None => placement::resolve_chain(&base, decoder)?.try_inverse().filter(is_finite_matrix).ok_or(
+            None => finite_inverse(&placement::resolve_chain(&base, decoder)?).ok_or(
                 placement::PlacementError::Policy { at: base_id, rule: "placement frame is not invertible" },
             )?,
         };
@@ -148,10 +189,16 @@ impl GeometryRouter {
             let (lo, hi) = (b.min.map(|v| enclose(v, true)), b.max.map(|v| enclose(v, false)));
             [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]
         });
+        // The frame's offset is part of `root`; only the caller's is left.
+        mesh.rtc_applied = false;
         self.transform_mesh_world(mesh, &at.root);
         // Written after the bake, which captures its own pair.
         (mesh.local_bounds, mesh.local_to_world) = (bounds, at.to_host.map(|_| mat4::from_na(&at.host)));
     }
+}
+
+fn finite_inverse(m: &Matrix4<f64>) -> Option<Matrix4<f64>> {
+    m.try_inverse().filter(is_finite_matrix)
 }
 
 fn is_finite_matrix(m: &Matrix4<f64>) -> bool {
@@ -166,122 +213,4 @@ fn bounds_in(mesh: &Mesh, m: &Matrix4<f64>) -> Aabb3 {
         let p = m.transform_point(&nalgebra::Point3::new(c[0] as f64 + o[0], c[1] as f64 + o[1], c[2] as f64 + o[2]));
         [p.x, p.y, p.z]
     }))
-}
-
-/// Where a finished root-frame cut goes: `root` is the root placement and
-/// `host` the host's whole placement (`root` times the host placement
-/// relative to it, so the two compose exactly), both in the caller's frame
-/// and in metres; `to_host` maps the root frame into the host's own frame,
-/// and is `None` when that relative placement is singular or not finite.
-pub(crate) struct RootPlacement {
-    pub(crate) root: Matrix4<f64>,
-    pub(crate) host: Matrix4<f64>,
-    to_host: Option<Matrix4<f64>>,
-}
-
-/// The frame one voided host is cut in.
-pub(crate) enum CutFrame {
-    /// Not chosen yet: the host's first request chooses it.
-    Unchosen,
-    /// The frame the caller is in.
-    Outer,
-    /// The root `base` of the host's placement chain, where the finished cut
-    /// goes, and the caller's RTC offset.
-    Root { base: u32, at: RootPlacement, rtc: (f64, f64, f64) },
-}
-
-impl CutFrame {
-    /// Choose the frame once. The caller's frame is kept when `own_frame` is
-    /// false (the host's geometry arrived placed), when a cut frame is open
-    /// already, and when the chain has no root that moves anything: no
-    /// placement, an unreadable one, a root that is not an `IfcSite`'s
-    /// `IfcLocalPlacement`, one that is the identity or singular, or a host
-    /// placement that does not resolve relative to it.
-    pub(crate) fn choose(
-        &mut self,
-        host: &DecodedEntity,
-        own_frame: bool,
-        router: &GeometryRouter,
-        decoder: &mut EntityDecoder,
-    ) {
-        if matches!(self, Self::Unchosen) {
-            let root = (own_frame && !router.in_cut_frame()).then(|| Self::root_of(host, router, decoder));
-            *self = root.flatten().unwrap_or(Self::Outer);
-        }
-    }
-
-    fn root_of(host: &DecodedEntity, router: &GeometryRouter, decoder: &mut EntityDecoder) -> Option<Self> {
-        let placement = decoder.resolve_optional(host, slot::IfcProduct::OBJECT_PLACEMENT.index()).ok()??;
-        let base = *placement::chain(&placement, decoder).ok()?.last()?;
-        if base.kind != LinkKind::Local {
-            return None;
-        }
-        let base_entity = decoder.decode_by_id(base.id).ok()?;
-        let mut root = placement::resolve_chain(&base_entity, decoder).ok()?;
-        router.scale_transform(&mut root);
-        // The frame is left through the root's inverse (`placement_in_frame`),
-        // so that must be finite too: a finite root far out can overflow it.
-        let moves = root != Matrix4::identity() && is_finite_matrix(&root)
-            && root.try_inverse().is_some_and(|inverse| is_finite_matrix(&inverse));
-        // The site lookup reads the source once per model; a root that moves
-        // nothing never needs it.
-        if !moves || !decoder.is_site_placement(base.id) {
-            return None;
-        }
-        let mut in_root = placement::resolve_chain_relative(&placement, &base_entity, decoder).ok()?;
-        router.scale_transform(&mut in_root);
-        let to_host = in_root.try_inverse().filter(is_finite_matrix);
-        let at = RootPlacement { root, host: root * in_root, to_host };
-        Some(Self::Root { base: base.id, at, rtc: router.rtc_offset() })
-    }
-
-    /// Open the root frame on `router`, if this host is cut in one.
-    pub(crate) fn enter<'r>(&self, router: &'r GeometryRouter) -> Option<CutFrameScope<'r>> {
-        match self {
-            Self::Root { base, .. } => Some(router.enter_cut_frame(*base)),
-            Self::Unchosen | Self::Outer => None,
-        }
-    }
-
-    /// Give the root frame up when the host's geometry lies beyond
-    /// [`crate::LARGE_COORD_THRESHOLD_METERS`] in it: f32 positions that far
-    /// out need the model RTC offset, which only the caller's frame applies.
-    /// True when the frame was given up, and the host must be walked again.
-    pub(crate) fn outgrown_by<'m>(&mut self, mut meshes: impl Iterator<Item = &'m Mesh>) -> bool {
-        let far = |mesh: &Mesh| {
-            let (min, max) = mesh.bounds();
-            let o = mesh.origin;
-            crate::coord_is_large((min.x as f64 + o[0], min.y as f64 + o[1], min.z as f64 + o[2]))
-                || crate::coord_is_large((max.x as f64 + o[0], max.y as f64 + o[1], max.z as f64 + o[2]))
-        };
-        let outgrown = matches!(self, Self::Root { .. }) && meshes.any(|mesh| !mesh.is_empty() && far(mesh));
-        if outgrown {
-            *self = Self::Outer;
-        }
-        outgrown
-    }
-
-    /// The bounds `mesh` has in the caller's frame once placed, for the host
-    /// diagnostic. `None` when the mesh is in the caller's frame already.
-    pub(crate) fn outer_bounds(&self, mesh: &Mesh) -> Option<((f32, f32, f32), (f32, f32, f32))> {
-        let Self::Root { at, rtc, .. } = self else {
-            return None;
-        };
-        let Aabb3 { min, max } = bounds_in(mesh, &at.root);
-        let (lo, hi) = ([min[0] - rtc.0, min[1] - rtc.1, min[2] - rtc.2], [max[0] - rtc.0, max[1] - rtc.1, max[2] - rtc.2]);
-        Some(((lo[0] as f32, lo[1] as f32, lo[2] as f32), (hi[0] as f32, hi[1] as f32, hi[2] as f32)))
-    }
-
-    /// The root and host placements in the caller's frame, handed out once:
-    /// the finished cut is placed by them exactly one time, and the host is
-    /// in the caller's frame from then on.
-    pub(crate) fn take_placement(&mut self) -> Option<RootPlacement> {
-        match std::mem::replace(self, Self::Outer) {
-            Self::Root { at, .. } => Some(at),
-            other => {
-                *self = other;
-                None
-            }
-        }
-    }
 }

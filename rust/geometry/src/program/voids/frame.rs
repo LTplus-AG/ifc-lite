@@ -5,6 +5,7 @@
 use super::{hosts_complete, Phase, VoidControl};
 use crate::program::product::{ProductControl, ProductOutput};
 use crate::router::processing::SourceHygiene;
+use crate::router::transforms::cut_frame::Fit;
 use crate::{GeometryRouter, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
@@ -26,17 +27,19 @@ impl<'a> VoidControl<'a> {
     }
 
     /// The host walk completed. A host that outgrew its root frame is walked
-    /// again in the caller's; otherwise its void context is captured.
-    pub(super) fn hosts_walked(&mut self, ids: &'a [u32], hosts: Result<ProductOutput>) -> Phase<'a> {
-        let outgrown = match &hosts {
-            Ok(ProductOutput::Parts(parts)) => self.frame.outgrown_by(parts.iter()),
-            Ok(ProductOutput::Styled(subs)) => self.frame.outgrown_by(subs.parts.iter().map(|part| &part.sub.mesh)),
-            _ => false,
+    /// again in the caller's; otherwise its void context is captured. True
+    /// when the frame changed, and must be entered again.
+    pub(super) fn hosts_walked(&mut self, ids: &'a [u32], mut hosts: Result<ProductOutput>) -> (Phase<'a>, bool) {
+        let fit = match &mut hosts {
+            Ok(_) if ids.is_empty() => Fit::Kept,
+            Ok(ProductOutput::Parts(parts)) => self.frame.fit(parts.iter_mut()),
+            Ok(ProductOutput::Styled(subs)) => self.frame.fit(subs.subs_mut(0).map(|sub| &mut sub.mesh)),
+            _ => Fit::Kept,
         };
-        if outgrown {
-            return Phase::Host(host_walk(self.host, self.styled), ids);
+        if fit == Fit::GivenUp {
+            return (Phase::Host(host_walk(self.host, self.styled), ids), true);
         }
-        hosts_complete(self.host, ids, hosts)
+        (hosts_complete(self.host, ids, hosts), fit == Fit::Moved)
     }
 
     /// Place a completed cut into the caller's frame, once.

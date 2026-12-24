@@ -246,10 +246,11 @@ impl GeometryRouter {
         self.config.rtc_offset = offset;
     }
 
-    /// Get the current RTC offset. Zero while a voided host is cut in its
-    /// root frame, which applies the offset afterwards (`transforms::cut_frame`).
+    /// Get the current RTC offset. While a voided host is cut in a frame of
+    /// its own, that frame's offset; the cut takes the model's afterwards
+    /// (`transforms::cut_frame`).
     pub fn rtc_offset(&self) -> (f64, f64, f64) {
-        if self.in_cut_frame() { (0.0, 0.0, 0.0) } else { self.config.rtc_offset }
+        self.cut_frame_offset().unwrap_or(self.config.rtc_offset)
     }
 
     /// Check if RTC offset is active (non-zero)

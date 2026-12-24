@@ -146,7 +146,7 @@ impl GeometryRouter {
             .or_else(|| self.representation_item_first_vertex_meters(item, decoder))
             .filter(|point| is_finite3(*point))?;
         let shifted = (point.0 - offset_meters.0, point.1 - offset_meters.1, point.2 - offset_meters.2);
-        let rtc_benefits = rtc_rebase_benefits(point, shifted);
+        let rtc_benefits = self.raw_point_is_far(point) && rtc_rebase_benefits(point, shifted);
         // An item the model RTC already brings near keeps that rebase.
         if anchored_rule && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
             if let Some(anchor) = referenced_centre

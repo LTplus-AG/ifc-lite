@@ -515,10 +515,11 @@ projection, independently of the scalar text-height convention.
 
 ### Large Coordinate Handling
 
-Two mechanisms keep f32 GPU coordinates precise (details in [Coordinate Handling](coordinate-handling.md)):
+Three mechanisms keep f32 coordinates precise (details in [Coordinate Handling](coordinate-handling.md)):
 
 - **Model-level RTC offset**: the pre-pass samples placement translations of geometry-bearing elements and, when the per-axis median exceeds `LARGE_COORD_THRESHOLD_METERS` (1 km, was 10 km before #4934), subtracts that offset from every mesh.
 - **Per-element local-frame origin**: each `MeshData` carries an f64 `origin`; positions are stored as small f32 values relative to it, so building-scale translations never get baked into f32 vertices.
+- **Cut frame**: an element with openings is cut in a frame moved by whole metres to the element when it lies 64 m or more from the frame's origin (`router/transforms/cut_frame.rs`). Host and openings are placed there in f64 before they are rounded; the finished cut is placed back (#14570).
 
 ```mermaid
 flowchart LR

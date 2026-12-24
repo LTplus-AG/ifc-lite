@@ -5,10 +5,10 @@
 //! publish at accept, in part order.
 //!
 //! The host is cut in the frame of its placement chain's root ([`CutFrame`]):
-//! host and openings resolve relative to that root, and the finished cut is
-//! placed into the world by it. The cut therefore does not depend on where
+//! host and openings resolve relative to that root, near the host, and the
+//! finished cut is placed into the world by it. The cut therefore does not depend on where
 //! the whole model sits. A host whose chain has no root that moves anything,
-//! or whose geometry arrived placed, is cut where it is. Classifying once per host
+//! or whose geometry arrived placed, is cut in the caller's frame. Classifying once per host
 //! (not per sub-mesh) keeps a multi-layer wall with windows from re-running
 //! every opening's product pipeline per layer.
 use super::inner::{ProgramError, ProgramStage};
@@ -162,7 +162,7 @@ impl<'a> VoidControl<'a> {
                 product.accept(reply, router);
                 match product.take_result() {
                     None => Phase::Host(product, ids),
-                    Some(result) => self.hosts_walked(ids, result),
+                    Some(result) => self.hosts_walked(ids, result).0,
                 }
             }
             (Phase::Openings { mut control, hosts, .. }, VoidReply::Opening(reply)) => {
@@ -194,13 +194,13 @@ impl<'a> VoidControl<'a> {
     /// cut and cleaned in turn, with no phase or reply moved per step.
     pub(super) fn run(&mut self, router: &GeometryRouter, decoder: &mut EntityDecoder)
         -> std::result::Result<(), ProgramError> {
-        // A host that outgrows its root frame comes back unwalked, once.
+        // A host whose walk changed its frame comes back, once, to enter it.
         loop {
             self.choose_frame(router, decoder);
             let frame = self.frame.enter(router);
             self.run_in_frame(router, decoder)?;
             drop(frame);
-            if !matches!(self.phase, Phase::Host(..)) {
+            if !matches!(self.phase, Phase::Host(..) | Phase::Openings { .. }) {
                 break;
             }
         }
@@ -221,8 +221,9 @@ impl<'a> VoidControl<'a> {
             let Phase::Host(_, ids) = std::mem::replace(&mut self.phase, Phase::Taken) else {
                 return Err(ProgramError::StaleRequest);
             };
-            self.phase = self.hosts_walked(ids, result);
-            if matches!(self.phase, Phase::Host(..)) {
+            let (phase, reframed) = self.hosts_walked(ids, result);
+            self.phase = phase;
+            if reframed {
                 return Ok(());
             }
         }

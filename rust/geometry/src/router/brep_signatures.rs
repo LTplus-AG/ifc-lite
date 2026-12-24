@@ -55,6 +55,12 @@ impl GeometryRouter {
         rtc: (f64, f64, f64),
     ) -> Option<u128> {
         self.item_dedup_cache.as_ref()?;
+        // Only raw coordinates are rebased: a solid's mesh is the same at any
+        // offset, so a cut frame's own must not separate its copies (#14570).
+        let rtc = match item.ifc_type {
+            IfcType::IfcBooleanResult | IfcType::IfcBooleanClippingResult | IfcType::IfcExtrudedAreaSolid => (0.0, 0.0, 0.0),
+            _ => rtc,
+        };
         // Keep the proven default types; mapped items have their own cache.
         let base = matches!(
             item.ifc_type,

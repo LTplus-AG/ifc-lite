@@ -161,6 +161,33 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     assert.ok(result.isError && result.text.includes(NOT_WRITTEN), result.text);
   });
 
+  describe('the tooltip of the button gives the reason of the changed models', () => {
+    const tooltip = (): string => {
+      render(<TooltipProvider delayDuration={0}><ExportChangesButton surface="ribbon" /></TooltipProvider>);
+      act(() => { button(resolve('exportChangesButton.buttonLabel')).focus(); });
+      return document.querySelector('[role="tooltip"]')?.textContent ?? 'no tooltip';
+    };
+
+    it('IFC4', async () => {
+      await openConversion('IFC4');
+      editFactors();
+      assert.equal(tooltip(), NOT_WRITTEN);
+    });
+
+    it('IFC5', async () => {
+      await openConversion('IFC5');
+      editFactors();
+      assert.equal(tooltip(), NOTE);
+    });
+
+    it('both, once each', async () => {
+      const [a, b, c] = await Promise.all([1, 2, 3].map(() => parseStep(new TextEncoder().encode(CONVERSION))));
+      seed([model('A', a, { schemaVersion: 'IFC4' }), model('B', b, { schemaVersion: 'IFC5' }), model('C', c, { schemaVersion: 'IFC4' })]);
+      act(() => { for (const id of 'ABC') store().setGeorefFields(id, 'mapConversion', ['factorX', 'factorY', 'factorZ'].map(field => ({ field, value: 2 }))); });
+      assert.equal(tooltip(), `${NOT_WRITTEN} ${NOTE}`);
+    });
+  });
+
   it('factors beside another edit of an IFC4 model: only that one is counted, and the result says what is missing', async () => {
     await openConversion('IFC4');
     editFactors();

@@ -31,7 +31,8 @@ export interface Ifc5ExportOptions {
   /** Only export visible entities */
   visibleOnly?: boolean;
   /** The file is laid over its source: of the entities in `isolatedEntityIds` it holds what they state, but no parent or
-   *  root entry, except for elements the session created or moved. An element of the source keeps its path, so an edited
+   *  root entry, except for elements the session created or moved. A
+   *  move is in it if they name the element, a relation that places it or the parent whose removal moved it. An element of the source keeps its path, so an edited
    *  GlobalId is not in the file but named in the result. Not together with `preserveStep` (default: false). */
   changesOnly?: boolean;
   /** Hidden entity IDs (local expressIds) */

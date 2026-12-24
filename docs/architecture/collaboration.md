@@ -21,9 +21,13 @@ updates small and makes missing or corrupt blobs detectable.
 A room carries one or more *model slots* (`models` map, `slotId → record`).
 Slot ids are minted in share order (`m0`, `m1`, …), never derived from a file
 name, its bytes or its GlobalIds, and every entity path is qualified by its
-slot: `/<slotId>/<GlobalId>` for STEP-seeded entities, `/<slotId>` prepended to
-the file's own path for IFCX seeds, whose header, imports and schemas are
-recorded per slot as well. Two copies of one file are therefore two disjoint
+slot: `/<slotId>/<GlobalId>` for STEP-seeded entities, `/<slotId>/` prepended to
+the file's own path for IFCX seeds (`wall` is `/m0/wall`, `/wall` is
+`/m0//wall`), whose header, imports and schemas are recorded per slot as well.
+The slot record says that paths are kept this way (`paths: 'verbatim'`), written
+once by whoever creates the slot. A slot without that entry was created before:
+`wall` and `/wall` are both `/m0/wall` there, it is read and exported as it
+always was, and nobody works the spelling out from the paths it holds. Two copies of one file are therefore two disjoint
 entity sets, each with its own geometry references (STEP mesh blobs encode the
 federation-global express id, so the copies do not share blobs). Rooms shared
 before slots existed have an empty `models` map and unqualified paths; readers
@@ -35,7 +39,8 @@ reconstructed store keys entities by their room path (the IFCX ingest uses the
 node path as GlobalId); an IFCX export of a room model removes the slot prefix
 again (`Ifc5ExportOptions.stripPathPrefix`, chosen by `roomExportPathPrefix`
 for the recipient's `room:<roomId>:<slotId>` models only), so the file carries
-`/<GlobalId>` like a single-model room's export. The owner's seed writes each
+the paths of the original one and can be laid over it. From a slot without the
+`paths` entry it carries `/<GlobalId>`, like a single-model room's export. The owner's seed writes each
 slot in four transactions (slot record, structure, mesh resolve with every
 placement-baseline stamp, geometry records + refs) plus one seed marker: the
 relay's per-connection write budget is a token bucket, and an unbatched burst of

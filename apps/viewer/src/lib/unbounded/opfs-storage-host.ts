@@ -23,8 +23,9 @@ export const folderOf = (key: string) => `m_${key}`;
  * for each such product, at the origin.
  * 5: products without a known position share tiles that are marked as such.
  * 6: a product number that appears twice in the file is in one tile. A version-5 index can have it in two.
+ * 7: products with an absent placement ($) are marked unplaced rather than placed at the origin (#14994).
  */
-export const UNBOUNDED_MANIFEST_VERSION = 6;
+export const UNBOUNDED_MANIFEST_VERSION = 7;
 
 export interface OpfsDirLike {
   openSync(name: string): Promise<SyncAccessHandleLike>;

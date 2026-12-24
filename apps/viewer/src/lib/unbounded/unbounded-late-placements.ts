@@ -106,8 +106,11 @@ export function pick(columns: ProductColumns, rows: readonly number[]): ProductC
   };
 }
 
-const waitingRows = ({ prodUnresolvedParent }: ProductColumns): number[] =>
-  Array.from(prodUnresolvedParent.keys()).filter(row => prodUnresolvedParent[row]);
+const waitingRows = ({ prodIds, prodUnresolvedParent }: ProductColumns): number[] =>
+  Array.from(prodUnresolvedParent.keys()).filter(row => {
+    const parent = prodUnresolvedParent[row]!;
+    return parent !== 0 && parent !== prodIds[row]!;
+  });
 
 /** Have a scanner follow the placements over `records`. Writes what it finds into `columns`. */
 function place(columns: ProductColumns, rows: readonly number[], records: Followed): void {
@@ -200,9 +203,10 @@ export class LatePlacements {
     place(out, rows, records);
     const left = rows.filter(row => out.prodUnresolvedParent[row]);
     if (!left.length || this.waitingCount + left.length > MAX_WAITING) return out;
+    const waiting = new Set(left);
     this.waiting.push(pick(out, left));
     this.waitingCount += left.length;
-    return pick(out, Array.from(out.prodIds.keys()).filter(row => !out.prodUnresolvedParent[row]));
+    return pick(out, Array.from(out.prodIds.keys()).filter(row => !waiting.has(row)));
   }
 
   /** The products that had to wait, once `index` is complete. Those without a position still name the record that is missing. */

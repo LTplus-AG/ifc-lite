@@ -634,8 +634,10 @@ out-of-range `ObjectPlacement`, the scanner keeps the product row and sets
 `prodUnresolvedParent` to the product's own ID. It counts the record once
 in `truncatedRecordCount`, even if the body was clipped or the shape is
 still unknown. A spatial product keeps its node and reports the placement
-loss even without a `Representation`. An explicit `$` means no placement
-and adds no loss. `IfcProject` has no `ObjectPlacement` attribute.
+loss even without a `Representation`. An explicit `$` means no placement:
+it adds no loss, and sets `prodUnresolvedParent` to the product's own ID
+so the viewer discovers the object's position from its geometry instead
+of assuming the origin. `IfcProject` has no `ObjectPlacement` attribute.
 
 A successful `seedSharedPlacements()` call overrides a previously scanned
 placement with the same ID for subsequent lookups. A later STEP definition

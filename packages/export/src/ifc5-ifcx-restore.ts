@@ -340,6 +340,6 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
   const content = options.prettyPrint !== false ? JSON.stringify(file, null, 2) : JSON.stringify(file);
   return {
     content,
-    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [] },
+    stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [] },
   };
 }

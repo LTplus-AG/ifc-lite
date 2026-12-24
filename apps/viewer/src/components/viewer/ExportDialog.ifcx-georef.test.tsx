@@ -46,6 +46,8 @@ async function openModel(schemaVersion: 'IFC4' | 'IFC5', source = OTHER): Promis
 const GEOREFERENCED = OTHER.replace('#40=', `#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);
 #36=IFCMAPCONVERSION(#20,#35,2600000.,$,400.,1.,0.,0.001);
 #40=`);
+/** The same, stating its map unit. Without one, an edit of the position also states METRE (#14602). */
+const WITH_UNIT = GEOREFERENCED.replace("#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);", "#34=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#34);");
 /** The same, turned by 90 degrees. */
 const TURNED = GEOREFERENCED.replace('400.,1.,0.,', '400.,0.,1.,');
 /** The same, stating neither rotation nor scale; the panel shows 0 degrees and scale 1. */
@@ -143,7 +145,7 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
   // writes differently from the file, so that it counts there.
   const unchanged: Array<{ name: string; edit: () => void; source?: string; written?: RegExp }> = [
     { name: 'changed and undone', edit: () => { editField('mapConversion', 'eastings', EASTING, 2600000); undo(); } },
-    { name: 'changed and typed back', edit: () => { editField('mapConversion', 'eastings', EASTING, 2600000); editField('mapConversion', 'eastings', 2600000, EASTING); } },
+    { name: 'changed and typed back', source: WITH_UNIT, edit: () => { editField('mapConversion', 'eastings', EASTING, 2600000); editField('mapConversion', 'eastings', 2600000, EASTING); } },
     // The panel shows a missing coordinate as 0, and the export writes that 0.
     { name: 'missing in the file, changed and undone', edit: () => { editField('mapConversion', 'northings', 5, 0); undo(); }, written: /#36=IFCMAPCONVERSION\(#20,#35,2600000\.,0\.,/ },
     { name: 'CRS name changed and typed back', edit: () => { editField('projectedCRS', 'name', 'EPSG:21781', 'EPSG:2056'); editField('projectedCRS', 'name', 'EPSG:2056', 'EPSG:21781'); } },
@@ -176,6 +178,23 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
     });
   }
 
+  it('a position typed back where the file states no map unit is noted and counted: the export now states METRE (#14602)', async () => {
+    const edit = () => { editField('mapConversion', 'eastings', EASTING, 2600000); editField('mapConversion', 'eastings', 2600000, EASTING); };
+    await openModel('IFC5', GEOREFERENCED);
+    edit();
+    open(true);
+    assert.equal(notes(), 1);
+    cleanup();
+    await openModel('IFC4', GEOREFERENCED);
+    edit();
+    open(false);
+    assert.ok(shell().includes(count(1)));
+    const file = await run() ?? '';
+    const unit = /#35=IFCPROJECTEDCRS\('EPSG:2056',\$,\$,\$,\$,\$,(#\d+)\)/.exec(file)?.[1];
+    assert.ok(unit && file.includes(`${unit}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)`), 'the map unit is written');
+    assert.match(file, /#36=IFCMAPCONVERSION\(#20,#35,2600000\.,/);
+  });
+
   it('an ordinate that completes the rotation of the file is noted for IFCX', async () => {
     // -1 without an ordinate is no rotation; ordinate 0 makes it one of 180 degrees.
     await openModel('IFC5', GEOREFERENCED.replace('400.,1.,0.,', '400.,-1.,$,'));
@@ -204,7 +223,7 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
   }
 
   it('JSON delta: a value typed back is counted, because both steps are in the file', async () => {
-    await openModel('IFC4', GEOREFERENCED);
+    await openModel('IFC4', WITH_UNIT);
     editField('mapConversion', 'eastings', EASTING, 2600000);
     editField('mapConversion', 'eastings', 2600000, EASTING);
     open(true);

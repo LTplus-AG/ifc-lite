@@ -22,13 +22,14 @@ import { isAiChatAvailable } from '@/components/viewer/surface-command-features'
 import { useBundleReview } from './useBundleReview';
 import { useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
-import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Palette, Puzzle, Trash2, Upload, Wrench, X, MessageSquare } from 'lucide-react';
+import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Palette, Puzzle, Trash2, Upload, Wrench, MessageSquare } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { PlainButton } from '@/components/ui/plain-button';
 import { toast } from '@/components/ui/toast';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
@@ -90,58 +91,44 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
 
   return (
     <Tabs value={view} onValueChange={(value) => setView(value as typeof view)} className="flex flex-col h-full">
-      {/* Title row — always fits regardless of panel width. The tab
-          strip moves to its own row below so it can scroll
-          horizontally without crowding the title. */}
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Puzzle className="h-4 w-4 shrink-0" />
-          <h2 className="text-sm font-semibold shrink-0">{t('extensionsFlavors.extensionsPanel.heading')}</h2>
-          {(() => {
-            const pillLabel = activeFlavorName ?? t('extensionsFlavors.flavorDialog.title');
-            return (
-              <PlainButton
-                onClick={() => setFlavorDialogRequested(true)}
-                className="shrink-0 inline-flex items-center gap-1 text-2xs uppercase tracking-wide bg-primary/10 text-primary hover:bg-primary/20 rounded px-1.5 py-0.5 font-semibold transition-colors max-w-30 truncate"
-                title={t('extensionsFlavors.extensionsPanel.activeFlavorTitle', { name: pillLabel })}
-                aria-label={t('extensionsFlavors.extensionsPanel.activeFlavorAriaLabel', { name: pillLabel })}
-              >
-                <Palette className="h-3 w-3 shrink-0" />
-                <span className="truncate">{pillLabel}</span>
-              </PlainButton>
-            );
-          })()}
-          <HelpHint
-            label={t('extensionsFlavors.extensionsPanel.heading')}
-            docLink={{
-              href: 'https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/extensions.md',
-              label: t('extensionsFlavors.extensionsPanel.helpHint.docLinkLabel'),
-            }}
-          >
-            <p>{t('extensionsFlavors.extensionsPanel.helpHint.intro')}</p>
-            <p>{t('extensionsFlavors.extensionsPanel.helpHint.tabStripInfo')}</p>
-            <p>{t('extensionsFlavors.extensionsPanel.helpHint.gettingStarted')}</p>
-          </HelpHint>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={busy}
-          >
-            <Upload className="mr-1 h-3.5 w-3.5" />
-            {t('extensionsFlavors.extensionsPanel.importButton')}
-          </Button>
-          {onClose && (
-            <IconButton
-              label={t('extensionsFlavors.extensionsPanel.closeAriaLabel')}
-              onClick={onClose}
+      <PanelHeader
+        icon={<Puzzle />}
+        title={t('extensionsFlavors.extensionsPanel.heading')}
+        actions={[{
+          id: 'extensions-import', label: t('extensionsFlavors.extensionsPanel.importButton'), icon: <Upload className="h-4 w-4" />,
+          onSelect: () => fileInputRef.current?.click(), disabled: busy,
+        }]}
+        onClose={onClose}
+        closeLabel={t('extensionsFlavors.extensionsPanel.closeAriaLabel')}
+      />
+      {/* The active profile and help have their own row: a profile name is
+          free text and would push the header's buttons out (#14795). */}
+      <div className="flex min-w-0 items-center gap-2 border-b px-3 py-1.5">
+        {(() => {
+          const pillLabel = activeFlavorName ?? t('extensionsFlavors.flavorDialog.title');
+          return (
+            <PlainButton
+              onClick={() => setFlavorDialogRequested(true)}
+              className="min-w-0 inline-flex items-center gap-1 text-2xs uppercase tracking-wide bg-primary/10 text-primary hover:bg-primary/20 rounded px-1.5 py-0.5 font-semibold transition-colors max-w-30 truncate"
+              title={t('extensionsFlavors.extensionsPanel.activeFlavorTitle', { name: pillLabel })}
+              aria-label={t('extensionsFlavors.extensionsPanel.activeFlavorAriaLabel', { name: pillLabel })}
             >
-              <X className="h-4 w-4" />
-            </IconButton>
-          )}
-        </div>
+              <Palette className="h-3 w-3 shrink-0" />
+              <span className="truncate">{pillLabel}</span>
+            </PlainButton>
+          );
+        })()}
+        <HelpHint
+          label={t('extensionsFlavors.extensionsPanel.heading')}
+          docLink={{
+            href: 'https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/extensions.md',
+            label: t('extensionsFlavors.extensionsPanel.helpHint.docLinkLabel'),
+          }}
+        >
+          <p>{t('extensionsFlavors.extensionsPanel.helpHint.intro')}</p>
+          <p>{t('extensionsFlavors.extensionsPanel.helpHint.tabStripInfo')}</p>
+          <p>{t('extensionsFlavors.extensionsPanel.helpHint.gettingStarted')}</p>
+        </HelpHint>
         <HiddenFileInput
           ref={fileInputRef}
           accept=".iflx"

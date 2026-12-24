@@ -349,6 +349,17 @@ describe('IFC5 export writes or names every element (#14869)', () => {
     expect(paths(content)).toMatchObject({ a: guid(20), atRoot: ROOT, atGenerated: generated });
   });
 
+  it('IFCX: a project at the path of the root node keeps it, and the root node takes another', async () => {
+    const at = (path: string, entry: Node): Node => ({ ...entry, path });
+    const store = await ifcx([at(ROOT, node('Project', 'IfcProject', 'site')), node('site', 'IfcSite', 'wall'), node('wall', 'IfcWall'), node('loose', 'IfcWall')]);
+    const { content } = new Ifc5Exporter(store).export();
+    const { data } = JSON.parse(content) as { data: Node[] };
+    expect(new Set(data.map((n) => n.path)).size).toBe(data.length);
+    expect(data.find((n) => n.path === ROOT)!.attributes!['bsi::ifc::prop::Name']).toBe('Project');
+    expect(Object.values(data[0].children!).sort()).toEqual([ROOT, 'loose']);
+    expect(parentsOf(await readIfcx(content))).toEqual({ Project: null, site: 'Project', wall: 'site', loose: null });
+  });
+
   it('an element named __proto__ is listed under its parent', async () => {
     const store = await step('IFC4', wall(20, '__proto__', 'IFC4'));
     const root = (JSON.parse(new Ifc5Exporter(store).export().content) as { data: Node[] }).data.find((n) => n.path === ROOT)!;

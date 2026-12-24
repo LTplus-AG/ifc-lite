@@ -48,6 +48,7 @@ import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
 import { registerLiveSeedStore } from './owner-seed-paths';
+import { bindFileRecords, shareFileRecords } from './file-records';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
@@ -104,7 +105,7 @@ export type OwnerSeedRuntime = Pick<
   | 'seedFromStep'
   | 'createModelSlot'
   | 'getModelSlot'
-  | 'iterEntities'
+  | 'iterEntities' | 'createEntity' | 'setAttribute'
   | 'getGeometryRef'
   | 'prefixPathForSlot'
 >;
@@ -247,8 +248,10 @@ async function seedModel(
       if (bytes.length > 0) collab.seedFromIfcx(doc, bytes.materialize(), { slot });
     } else {
       collab.seedFromStep(doc, buildStepSeedSource(store, model.name, slot), { slot });
+      shareFileRecords(session, collab, store, slot);
     }
   }
+  if (!model.isIfcx) bindFileRecords(doc, collab, slot, store, model.liveStore);
 
   if (slotHasGeometry(deps, slot)) return { report: null, wrote };
   const opts = {

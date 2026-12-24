@@ -9,14 +9,17 @@ import { RelationshipType, isSpaceLikeSpatialType } from '@ifc-lite/data';
 export interface SpaceClaim { storeyId: number; childNodes: SpatialNode[] }
 
 /**
- * An element contained in a space a storey aggregates (or in a space nested in
- * it) is on that storey too, with its aggregated parts. The edited path
+ * A space nested in a space a storey aggregates is on that storey, at any depth
+ * (#14643), and so is an element contained in any of them, with its aggregated
+ * parts. The edited path
  * (`effectiveStoreyResolver`) already walks through the space; the parsed
  * model must answer the same. It runs once every storey has been visited so
  * direct containment, and the parts of a directly contained element, always
  * win whatever order the storeys were visited in. An element reached through
  * spaces on several storeys (a malformed file) goes to the lowest storey
  * express id, the same rule as `claim_through_spaces` in the Rust data model.
+ * A space has one parent in the tree (`computeCanonicalParent`), so it is only
+ * ever reached from the storey it is shown under.
  */
 export function claimThroughSpaces(
   spaceClaims: SpaceClaim[], relationships: RelationshipGraph, elementToStorey: Map<number, number>,
@@ -26,6 +29,7 @@ export function claimThroughSpaces(
     const walk = (nodes: SpatialNode[]): void => {
       for (const node of nodes) {
         if (!isSpaceLikeSpatialType(node.type)) continue;
+        if (!elementToStorey.has(node.expressId)) elementToStorey.set(node.expressId, storeyId);
         for (const elementId of node.elements) {
           if (!elementToStorey.has(elementId)) elementToStorey.set(elementId, storeyId);
           const stack: number[] = [elementId];

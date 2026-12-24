@@ -34,7 +34,9 @@ export function* sessionAssociationCandidates(store: IfcDataStore, view: Mutable
 
 /** Build only the overlay ancestor subgraph needed by effectiveStoreyId.
  * The immutable source graph already indexes its inverse edges. Created
- * relationships use the overlay's maintained reference buckets. */
+ * relationships use the overlay's maintained reference buckets. The walk goes
+ * on above a storey: only one the project holds counts (#14643), and a storey
+ * added this session may hang on a relationship that is new as well. */
 export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyView, sourceId: number) {
   const edited = view.getAttributeOverrideEntityIds(['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELNESTS']);
   const created = new Map<number, NewEntity>();
@@ -57,10 +59,12 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
   const queue = [sourceId], visited = new Set(queue);
   let relationships = resolveEffectiveRelationshipOverlay(store, reader);
   for (let cursor = 0; cursor < queue.length; cursor++) {
-    const id = queue[cursor];
+    const id = queue[cursor], aboveStorey = isStoreyLikeSpatialTypeName(typeName(id));
     let added = false;
     for (const row of view.getNewEntitiesReferencing?.(id) ?? []) {
-      if (!row.type.toUpperCase().startsWith('IFCREL') || created.has(row.expressId)) continue;
+      const type = row.type.toUpperCase();
+      // What a storey contains lies below it, and can be thousands of new relationships.
+      if (!(aboveStorey ? type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS' : type.startsWith('IFCREL')) || created.has(row.expressId)) continue;
       created.set(row.expressId, row); added = true;
     }
     if (added) relationships = resolveEffectiveRelationshipOverlay(store, reader);
@@ -70,7 +74,7 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
     for (const rel of relationships.relationships) {
       if (['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELNESTS'].includes(rel.relationshipType.toUpperCase()) && rel.related.includes(id)) parents.push(...rel.relating);
     }
-    for (const parent of parents) if (!visited.has(parent) && !view.isDeleted(parent) && !isStoreyLikeSpatialTypeName(typeName(parent))) { visited.add(parent); queue.push(parent); }
+    for (const parent of parents) if (!visited.has(parent) && !view.isDeleted(parent)) { visited.add(parent); queue.push(parent); }
   }
   return { relationships, isDeleted: reader.isDeleted,
     typeName };

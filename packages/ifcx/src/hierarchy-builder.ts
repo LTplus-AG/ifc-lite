@@ -13,7 +13,7 @@ import { nodeName } from './names.js';
 import { collectIncomingEdgeNames, collectSiblingEdgeNames } from './traversal.js';
 import { localZ } from './placement.js';
 import { typeDefinitions } from './definitions.js';
-import { IfcTypeEnum, IfcTypeEnumFromString, findStoreyByElevation } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, findStoreyByElevation, isSpaceLikeSpatialType } from '@ifc-lite/data';
 import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
 
 /**
@@ -239,7 +239,7 @@ function populateMaps(
     // builder maps them to it all the same (a selected space must resolve its storey, and a room list
     // reads a room's level through it); IFCX does too.
     for (const child of node.children) {
-      if (child.type === IfcTypeEnum.IfcSpace || child.type === IfcTypeEnum.IfcSpatialZone) elementToStorey.set(child.expressId, node.expressId);
+      if (isSpaceLikeSpatialType(child.type)) elementToStorey.set(child.expressId, node.expressId);
     }
   } else if (node.type === IfcTypeEnum.IfcBuilding) {
     currentBuilding = node.expressId;
@@ -249,6 +249,12 @@ function populateMaps(
     bySite.set(node.expressId, []);
   } else if (node.type === IfcTypeEnum.IfcSpace) {
     bySpace.set(node.expressId, []);
+  }
+
+  // A space nested in another space is on the storey around them both (#14643).
+  // A storey that lists it directly wins.
+  if (currentStorey !== null && isSpaceLikeSpatialType(node.type) && !elementToStorey.has(node.expressId)) {
+    elementToStorey.set(node.expressId, currentStorey);
   }
 
   // Add elements to appropriate maps

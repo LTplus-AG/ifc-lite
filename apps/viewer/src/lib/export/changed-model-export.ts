@@ -16,7 +16,7 @@
  * single global schedule into every exported file.
  */
 
-import type { Ifc5ElementRef, Ifc5ExportResult } from '@ifc-lite/export';
+import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutQuantity } from '@ifc-lite/export';
 import { getLocale, localeCount } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
@@ -120,7 +120,7 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
 }
 
-/** How many elements a note names; it always gives the full number. */
+/** How many elements or quantities a note names; it always gives the full number. */
 const NAMED_ELEMENTS = 5;
 
 function namesOf(elements: readonly Ifc5ElementRef[]): string {
@@ -130,11 +130,25 @@ function namesOf(elements: readonly Ifc5ElementRef[]): string {
 }
 
 /**
+ * The quantities an IFCX file lacks, one sentence each (#14955): those without an official IFC5 name, which the
+ * "known properties" option leaves out, and those that could not be written at all.
+ */
+export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[] {
+  const unnamed = leftOut.filter(({ reason }) => reason === 'no-official-name');
+  const others = leftOut.filter(({ reason }) => reason !== 'no-official-name');
+  return ([['notices.export.quantitiesUnnamed', unnamed], ['notices.export.quantitiesLeftOut', others]] as const).flatMap(([key, rows]) => {
+    if (!rows.length) return [];
+    const names = [...new Set(rows.map(({ quantityName }) => quantityName))];
+    return [translate(key, { count: rows.length, names: names.slice(0, NAMED_ELEMENTS).join(', ') + (names.length > NAMED_ELEMENTS ? ', …' : ''), option: translate('exportDialog.onlyKnownPropertiesLabel') })];
+  });
+}
+
+/**
  * What an IFCX file lacks of the model's elements, one sentence each; empty when nothing is missing (#14869). A
  * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
  */
 export function ifcxElementNotes(
-  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut'>,
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut'>,
   changesOnly: boolean,
 ): string[] {
   const notes = [
@@ -145,7 +159,7 @@ export function ifcxElementNotes(
     ['notices.export.globalIdsLeftOut', globalIdsLeftOut],
     ['notices.export.groupMembersLeftOut', groupMembersLeftOut],
   ] as const;
-  return notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []);
+  return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut)];
 }
 
 /** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */

@@ -150,7 +150,7 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
 
   it('a type that was not edited is not called changed', () => {
     const type = { entityId: 51, type: 'IFCWALLTYPE', name: 'Type W', reason: 'type' as const };
-    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [] }, false),
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [] }, false),
       ['1 type is not in the file, which holds only the elements themselves: Type W']);
   });
 

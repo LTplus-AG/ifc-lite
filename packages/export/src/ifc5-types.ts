@@ -10,6 +10,7 @@ import type { IfcxEncodedImage } from '@ifc-lite/ifcx';
 import type { UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import type { PropertyCollision } from './ifc5-pset-properties.js';
 import type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
+import type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
 
 /** Options for IFC5 export */
 export interface Ifc5ExportOptions {
@@ -37,8 +38,8 @@ export interface Ifc5ExportOptions {
   hiddenEntityIds?: Set<number>;
   /** Isolated entity IDs (local expressIds, null = no isolation) */
   isolatedEntityIds?: Set<number> | null;
-  /** Only export properties with known IFC5 schemas (default: true).
-   *  When false, all IFC4 properties are exported even if they lack
+  /** Only export properties and quantities with known IFC5 schemas (default: true).
+   *  When false, all IFC4 properties and quantities are exported even if they lack
    *  an official IFC5 schema definition (viewer may show warnings). */
   onlyKnownProperties?: boolean;
   /** Only export the elements of the model and what hangs in its spatial tree (default: true).
@@ -81,6 +82,8 @@ export interface Ifc5ExportResult {
     globalIdsLeftOut: Ifc5ElementRef[];
     /** Groups that are no system, such as an IfcGroup or IfcAsset: IFCX cannot state which elements belong to them (#14922). */
     groupMembersLeftOut: Ifc5ElementRef[];
+    /** Quantities that are not in the file, each with its set and the reason (#14955). */
+    quantitiesLeftOut: Ifc5LeftOutQuantity[];
   };
 }
 

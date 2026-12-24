@@ -197,6 +197,7 @@ export const pack29De = {
   "properties.panel.entityActionsLabel": "Elementaktionen",
   "properties.panel.title": "Eigenschaften",
   "properties.panel.setsTruncatedNotice": "Einige Merkmal- oder Mengensätze wurden ausgelassen, da dieses Bauteil das Streaming-Speicherlimit überschritten hat.",
+  "properties.panel.recordUnreadNotice": "Die Daten dieses Bauteils konnten nicht gelesen werden: Der Datensatz ist zu lang, oder er kann an zu vielen Stellen der Datei stehen.",
   "properties.panel.predefinedSetsOmittedNotice": "Einige vordefinierte Merkmalsätze werden im Streaming-Modus ausgelassen.",
   "properties.panel.findLabel": "Eigenschaften suchen",
   "properties.panel.findPlaceholder": "Eigenschaft oder Wert suchen",

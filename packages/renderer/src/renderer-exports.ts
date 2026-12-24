@@ -48,7 +48,7 @@ export { hostsOtherEntities } from './mesh-entity-hosting.js';
 export { instanceNormalMatrix } from './instance-normal-matrix.js';
 export { materializeShardOccurrences } from './scene-instance-materialization.js';
 export { measureShardInstances } from './scene-instance-measure.js';
-export { emptyInstanceExtent } from './instance-frame.js';
+export { emptyInstanceExtent, sourceDisplacement } from './instance-frame.js';
 export type { InstanceExtent, InstanceFrame, InstancePointMap } from './instance-frame.js';
 export { OverlayIdSpaceExhaustedError } from './overlay-id-space-exhausted-error.js';
 export { FederationRegistry, federationRegistry, ModelRangeExtensionRefusedError } from './federation-registry.js';

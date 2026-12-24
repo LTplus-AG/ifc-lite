@@ -10,8 +10,8 @@
  * affine map: the point map linearised at the centre of the part. For models
  * that share a CRS the map is affine and the result exact. Small parts close to
  * each other share the linearisation (`cellAt`). For a reprojection
- * the remainder grows with the square of the part's size (`measureInstances`
- * reports it), and a part it is too large for has to be drawn as a mesh.
+ * the remainder grows with the square of the part's size (`measureInstance`
+ * estimates it), and a part it is too large for has to be drawn as a mesh.
  *
  * Everything is evaluated in f64 from the source records, so a new frame never
  * builds on the rounded result of the previous one.
@@ -35,12 +35,14 @@ const MIN_STEP_M = 10;
 
 export function readInstanceSource(data: ArrayBuffer, canonicalAnchors?: Float64Array): InstanceSource {
   const count = data.byteLength / INSTANCE_STRIDE_BYTES, view = new DataView(data);
+  // An open keyed slot reserves records beyond its live ones; its anchors cover the live ones only.
+  const live = canonicalAnchors && canonicalAnchors.length <= count * 3 ? canonicalAnchors : undefined;
   const base = new Float64Array(count * 12), anchors = new Float64Array(count * 3);
   for (let i = 0; i < count; i++) {
     for (let c = 0; c < 4; c++) for (let a = 0; a < 3; a++) {
       base[i * 12 + c * 3 + a] = view.getFloat32(i * INSTANCE_STRIDE_BYTES + c * 16 + a * 4, true);
     }
-    for (let a = 0; a < 3; a++) anchors[i * 3 + a] = canonicalAnchors?.length === count * 3 ? canonicalAnchors[i * 3 + a] : base[i * 12 + 9 + a];
+    for (let a = 0; a < 3; a++) anchors[i * 3 + a] = live?.[i * 3 + a] ?? base[i * 12 + 9 + a];
   }
   return { base, anchors };
 }
@@ -74,16 +76,49 @@ function measureCell(map: InstancePointMap, c: readonly number[]): Cell | null {
   const reach = CELL_M / 2 + CELL_PART_REACH_M, at = map(c[0], c[1], c[2]);
   const j = at && derivative(map, [c[0], c[1], c[2]], reach);
   if (!at || !j) return null;
-  let error = 0;
-  // Faces and corners: together they see the bend along every axis and across.
-  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
-    const outward = Math.abs(x) + Math.abs(y) + Math.abs(z);
-    if (outward !== 1 && outward !== 3) continue;
-    const d = [x * reach, y * reach, z * reach], exact = map(c[0] + d[0], c[1] + d[1], c[2] + d[2]);
-    if (!exact) return null;
-    error = Math.max(error, Math.hypot(...exact.map((v, row) => v - at[row] - j[row] * d[0] - j[3 + row] * d[1] - j[6 + row] * d[2])));
+  const error = largestDeviation((s) => {
+    const d = s.map((v) => v * reach), exact = map(c[0] + d[0], c[1] + d[1], c[2] + d[2]);
+    return exact && exact.map((v, row) => v - at[row] - j[row] * d[0] - j[3 + row] * d[1] - j[6 + row] * d[2]);
+  });
+  return error !== null && error <= CELL_ERROR_M ? { derivative: j, error } : null;
+}
+
+/**
+ * How far a map leaves its affine image over a whole box, from what it does at
+ * the middles of the faces and edges and at the corners. `deviation` is the
+ * difference at a point given in half-extents, each -1 to 1, and zero at the
+ * centre; null when the map has no image at one of the points.
+ *
+ * Looking at the corners alone is not enough: x² - z² is zero there and largest
+ * between them. So the linear and quadratic terms are taken apart and summed at
+ * their worst signs, which bounds a quadratic map everywhere in the box. Terms
+ * beyond those count only as far as the corners show them: an estimate for a
+ * map in general, and for a projection over a building part a tight one.
+ */
+function largestDeviation(deviation: (s: [number, number, number]) => readonly number[] | null): number | null {
+  const at = (...terms: [number, number][]) => { const s: [number, number, number] = [0, 0, 0]; for (const [axis, v] of terms) s[axis] = v; return deviation(s); };
+  const mixed = [0, 0, 0], up = [0, 0, 0], down = [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const a = at([i, 1]), b = at([i, -1]);
+    if (!a || !b) return null;
+    for (let row = 0; row < 3; row++) {
+      const square = (a[row] + b[row]) / 2;
+      mixed[row] += Math.abs(a[row] - b[row]) / 2;
+      if (square > 0) up[row] += square; else down[row] -= square;
+    }
+    for (let k = i + 1; k < 3; k++) {
+      const same = [at([i, 1], [k, 1]), at([i, -1], [k, -1])], opposite = [at([i, 1], [k, -1]), at([i, -1], [k, 1])];
+      if (!same[0] || !same[1] || !opposite[0] || !opposite[1]) return null;
+      for (let row = 0; row < 3; row++) mixed[row] += Math.abs(same[0][row] + same[1][row] - opposite[0][row] - opposite[1][row]) / 4;
+    }
   }
-  return error <= CELL_ERROR_M ? { derivative: j, error } : null;
+  let largest = Math.hypot(...mixed.map((v, row) => v + Math.max(up[row], down[row])));
+  for (let corner = 0; corner < 8; corner++) {
+    const there = deviation([corner & 1 ? 1 : -1, corner & 2 ? 1 : -1, corner & 4 ? 1 : -1]);
+    if (!there) return null;
+    largest = Math.max(largest, Math.hypot(...there));
+  }
+  return largest;
 }
 
 /** The map's derivative at `p`, column-major, from differences `step` metres either way. */
@@ -102,7 +137,7 @@ const finiteBox = (box: LocalBox | undefined): box is LocalBox => !!box && [...b
 
 interface FramedOccurrence {
   linear: number[]; anchor: [number, number, number];
-  /** Bound on the distance to the map, where a cell's derivative was used. */
+  /** Largest distance to the map (`largestDeviation`), where a cell's derivative was used. */
   cellError?: number;
 }
 
@@ -176,9 +211,9 @@ export interface InstanceExtent {
   max: [number, number, number];
   /** Occurrences the map has no image for. */
   unmapped: number;
-  /** Entities with a part whose affine image is further than the tolerance from the map. */
+  /** Entities with a part whose affine image may be further than the tolerance from the map. */
   oversized: Set<number>;
-  /** The largest such distance, metres: measured for large parts, a bound of a fraction of a millimetre for small ones. */
+  /** The largest such distance over all parts, metres, as `largestDeviation` estimates it. */
   maxError: number;
 }
 
@@ -186,31 +221,31 @@ export function emptyInstanceExtent(): InstanceExtent {
   return { count: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], unmapped: 0, oversized: new Set(), maxError: 0 };
 }
 
-/** Add one occurrence to `extent`: its box corners in the mapped frame, against where the map takes them. */
+/** Add one occurrence to `extent`: its box in the mapped frame, against where the map takes it. */
 export function measureInstance(
   extent: InstanceExtent, map: InstancePointMap, source: InstanceSource, i: number, box: LocalBox, entityId: number, toleranceM: number,
 ): void {
   if (!finiteBox(box)) return;
   const framed = frameOccurrence(map, source, i, box);
   if (!framed) { extent.unmapped++; return; }
-  const m = source.base.subarray(i * 12, i * 12 + 9), anchor = source.anchors.subarray(i * 3, i * 3 + 3), { linear } = framed, image = [0, 0, 0];
+  const m = source.base.subarray(i * 12, i * 12 + 9), anchor = source.anchors.subarray(i * 3, i * 3 + 3), { linear } = framed;
   extent.count++;
   const known = framed.cellError !== undefined && framed.cellError <= toleranceM ? framed.cellError : undefined;
-  if (known !== undefined && known > extent.maxError) extent.maxError = known;
   for (let corner = 0; corner < 8; corner++) {
     const x = corner & 1 ? box.max[0] : box.min[0], y = corner & 2 ? box.max[1] : box.min[1], z = corner & 4 ? box.max[2] : box.min[2];
     for (let row = 0; row < 3; row++) {
       const v = framed.anchor[row] + linear[row] * x + linear[3 + row] * y + linear[6 + row] * z;
       if (v < extent.min[row]) extent.min[row] = v;
       if (v > extent.max[row]) extent.max[row] = v;
-      image[row] = v;
     }
-    if (known !== undefined) continue;
-    const from = [0, 1, 2].map((row) => anchor[row] + m[row] * x + m[3 + row] * y + m[6 + row] * z);
-    const exact = map(from[0], from[1], from[2]);
-    if (!exact || !exact.every(Number.isFinite)) { extent.unmapped++; return; }
-    const error = Math.hypot(image[0] - exact[0], image[1] - exact[1], image[2] - exact[2]);
-    if (error > extent.maxError) extent.maxError = error;
-    if (error > toleranceM) extent.oversized.add(entityId);
   }
+  const error = known ?? largestDeviation((s) => {
+    const p = s.map((v, k) => (box.min[k] + box.max[k]) / 2 + v * (box.max[k] - box.min[k]) / 2);
+    const at = (matrix: ArrayLike<number>, origin: ArrayLike<number>, row: number) => origin[row] + matrix[row] * p[0] + matrix[3 + row] * p[1] + matrix[6 + row] * p[2];
+    const exact = map(at(m, anchor, 0), at(m, anchor, 1), at(m, anchor, 2));
+    return exact?.every(Number.isFinite) ? exact.map((v, row) => v - at(linear, framed.anchor, row)) : null;
+  });
+  if (error === null) { extent.unmapped++; return; }
+  if (error > extent.maxError) extent.maxError = error;
+  if (error > toleranceM) extent.oversized.add(entityId);
 }

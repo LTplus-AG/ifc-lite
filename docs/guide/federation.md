@@ -127,8 +127,9 @@ usable georeferencing.
 Repeated parts that the viewer draws from one shared shape (GPU instancing) move
 with the rest of their model. Each occurrence keeps one transform. Between two
 different coordinate systems that transform approximates the reprojection at the
-centre of the part, and it is used only where the difference over the part stays
-below 1 mm. An element with a larger part is meshed again and drawn as an
+centre of the part, and it is used only where the difference over the part is
+estimated to stay below 1 mm. The estimate covers the bend of the projection over
+the whole part, not only at its corners. An element with a larger part is meshed again and drawn as an
 ordinary mesh, whose vertices are reprojected one by one. That needs the source
 file: where it is not available, as for a model from a processing server, the
 part keeps its one transform.

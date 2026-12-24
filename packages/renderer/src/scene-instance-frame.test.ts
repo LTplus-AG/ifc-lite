@@ -136,6 +136,27 @@ describe('the frame of a model\'s instanced occurrences (#14862)', () => {
     assert.equal(s.measureModelInstances(MODEL, bend, 0.001).oversized.size, 0, 'a part replaced by a mesh is not measured again');
   });
 
+  it('sees a bend that is zero at every corner of the part', () => {
+    const saddle: InstancePointMap = (x, y, z) => [x + 1e-6 * (x * x - z * z), y, z];
+    const s = shard();
+    s.templates = [{ ...s.templates[0], origin: [0, 0, 0], positions: new Float32Array([-50, -50, 0, 50, -50, 0, 50, 50, 0, -50, 50, 0]) }];
+    s.instances = [{ ...s.instances[0], transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }];
+    const extent = scene(s).measureModelInstances(MODEL, saddle, 0.001);
+    assert.ok(Math.abs(extent.maxError - 0.0025) < 1e-6, `2.5 mm in the middle of an edge, not ${extent.maxError}`);
+    assert.deepEqual([...extent.oversized], [41]);
+  });
+
+  it('measures a keyed template that is still open from its exact anchors', () => {
+    const far = shard(), s = new Scene();
+    far.instances = [{ ...far.instances[0], transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }];
+    far.templates = [{ ...far.templates[0], origin: [2_600_000.13, 1_200_000.07, 400.01] }];
+    far.templateKeys = ['beam'];
+    s.addInstancedShard(device, far, MODEL);
+    assert.equal(s.keyedInstancing.openSlots, 1);
+    const same: InstancePointMap = (x, y, z) => [x, y, z], extent = s.measureModelInstances(MODEL, same, 0.001);
+    assert.ok(Math.abs(extent.min[0] - 2_600_000.13) < 1e-6, `${extent.min[0]}`);
+  });
+
   it('asks the map little for many small parts, and still places them within a millimetre', () => {
     // Curved about as much as a reprojection to Web Mercator.
     const curve = (x: number, z: number) => [x + 1.3e-7 * (x * x - z * z), z + 2.6e-7 * x * z];

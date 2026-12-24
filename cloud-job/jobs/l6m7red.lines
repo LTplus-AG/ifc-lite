@@ -1,1 +1,2 @@
+(cd packages/mutations && pnpm typecheck && pnpm test 2>&1 | tee ~/suite.txt; c=${PIPESTATUS[0]}; grep -aE "^ *(Test Files|Tests) " ~/suite.txt | sed "s/^/[# suite:/"; exit $c)
 bash ~/runner/cloud-job/red-m7.sh | tee ~/red-m7.txt

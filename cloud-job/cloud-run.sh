@@ -6,7 +6,23 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); NAME=$1; SHA=$2; MODE=${3:-cmd}
 W=$HOME/job; rm -rf "$W"; mkdir -p "$W/tmp" "$W/tools"; R=$W/report.txt; T0=$SECONDS
 export TMPDIR=$W/tmp/ TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-trap 'echo "TOTAL $((SECONDS-T0)) s" >> "$R"; touch "$W/done"' EXIT
+# The run log cuts each message at about 2,000 characters: summary.txt has the result first, detail-1..3.txt the failures.
+plain() { sed -E "s/$(printf '\033')\[[0-9;]*[A-Za-z]//g" "$@"; }
+finish() {
+  echo "TOTAL $((SECONDS-T0)) s" >> "$R"; touch "$W/command.log"
+  plain "$R" > "$W/clean.txt"; plain "$W/command.log" > "$W/cmd.txt"; cat "$W/clean.txt" "$W/cmd.txt" > "$W/all.txt"
+  {
+    grep -aE '^(JOB|HEAD|STOP|with patch|merged with|RESULT|AGAIN ALONE|CHECKS|COMMAND|TOTAL|tracked changes)' "$W/clean.txt" | cut -c1-230
+    grep -aE '^SETUP .* rc=[1-9]|^NOTE' "$W/clean.txt" | cut -c1-150
+    grep -aE '^RED ' "$W/clean.txt" | cut -c1-160 | head -8
+    grep -aE '^ *(Test Files|Tests) +[0-9]|^. (tests|pass|fail|cancelled|skipped) [0-9]+$|exit ?(code)?[=: ]+[0-9]+' "$W/cmd.txt" | cut -c1-140 | awk '!s[$0]++' | tail -24
+    grep -aE '^ *not ok |^ *(FAIL|×|✖) ' "$W/all.txt" | cut -c1-170 | awk '!s[$0]++' | head -6
+  } | head -c 1800 > "$W/summary.txt"
+  grep -aE -A14 '^RED |^ *not ok |^ *(FAIL|×|✖) |AssertionError|^Error|error TS|^SETUP .* rc=[1-9]' "$W/all.txt" | cut -c1-260 > "$W/fail.txt"
+  for i in 1 2 3; do tail -c +$(((i-1)*1700+1)) "$W/fail.txt" | head -c 1700 > "$W/detail-$i.txt"; done
+  touch "$W/done"
+}
+trap finish EXIT
 note() { echo "$*" | tee -a "$R"; }
 step() { # name, command: stops the job when it fails
   local n=$1 t=$SECONDS; shift; echo "$(date +%T) $n" >> "$W/progress"

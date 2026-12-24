@@ -101,6 +101,20 @@ export { columnsToParquet, isParquet } from './columns-to-parquet.js';
 // directly. Callers need the two functions and the options type.
 export { escapeCsvCell, guardSpreadsheetFormula, type CsvCellOptions } from './csv-cell.js';
 export { sanitizeSheetName, clampXlsxCellText } from './xlsx-limits.js';
+export { escapeXlsxCellText } from './xlsx-text-escape.js';
+export {
+  readXlsxWorkbook,
+  XlsxReadError,
+  MAX_XLSX_ROWS,
+  MAX_XLSX_COLS,
+  MAX_XLSX_CELLS,
+  MAX_XLSX_EMPTY_CELLS,
+  MAX_XLSX_TEXT_CHARS,
+  type XlsxLimitKind,
+  type XlsxSheetDescriptor,
+  type XlsxWorkbookSheet,
+} from './xlsx-reader.js';
+export { deduplicateXlsxHeaders, selectXlsxHeaderRow } from './xlsx-header.js';
 // THE CSV table writer: header + rows of row objects through the escaper above.
 export { tableToCsv, csvCellOf, type TableToCsvOptions, type TableColumn } from './csv-table.js';
 

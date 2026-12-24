@@ -24,7 +24,9 @@
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
+import { keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolvePlanCutMeshes, verifyPlanCutStored } from './plan-cut-stored';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { createSectionConfig, type Drawing2D, type Drawing2DGenerator, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
@@ -135,6 +137,8 @@ export interface PlanCutResult {
    * reads exactly like a storey with nothing at the cut height.
    */
   readonly failed: boolean;
+  /** User-facing reason when stored shapes could not be read or were displaced (#14770). */
+  readonly failureReason?: string;
   /** Run the current request again (after a failure). */
   readonly retry: () => void;
 }
@@ -148,6 +152,8 @@ export interface PlanCutRequest {
    * blank the plan); a result of another scope is never shown or picked.
    */
   readonly scope?: string;
+  readonly modelId?: string;
+  readonly hasStoredMeshes?: boolean;
   readonly meshes: readonly MeshData[];
   /** The cut plane height in the vertices' render frame (Y-up). */
   readonly cutY: number;
@@ -215,7 +221,7 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
 
   useEffect(() => {
     const req = requestRef.current;
-    if (!req || req.meshes.length === 0) {
+    if (!req || (req.meshes.length === 0 && !req.hasStoredMeshes)) {
       setResult({ ...EMPTY_KEYED, key: req?.key ?? null, scope: req?.scope });
       return;
     }
@@ -237,19 +243,29 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
           await gen.initialize();
           if (cancelled) return;
           const config = createSectionConfig('y', req.cutY, SECTION_DEPTHS);
+          const resolved = await resolvePlanCutMeshes(req.modelId, req.meshes);
+          if (cancelled || controller.signal.aborted) return;
+          if (req.meshLimit !== undefined && resolved.meshes.length > req.meshLimit) {
+            setResult({ ...EMPTY_KEYED, simplified: true, key: req.key, scope: req.scope });
+            return;
+          }
+          if (resolved.meshes.length === 0) {
+            setResult({ ...EMPTY_KEYED, key: req.key, scope: req.scope });
+            return;
+          }
           // Released geometry (#10264): read back the chunks meeting the cut and its projection bands.
           const depth = Math.max(SECTION_DEPTHS.projectionDepth, SECTION_DEPTHS.projectionBelowDepth, SECTION_DEPTHS.projectionAboveDepth);
           let drawing: Drawing2D | undefined;
           for (let releaseAttempt = 0; ; releaseAttempt++) {
             const releaseVersionBefore = releasedGeometryMetadataVersion();
-            const startedResident = req.meshes.every(meshIsResident);
+            const startedResident = resolved.meshes.every(meshIsResident);
             const assertStable = () => {
-              if (releasedGeometryMetadataVersion() !== releaseVersionBefore || (startedResident && !req.meshes.every(meshIsResident))) {
+              if (releasedGeometryMetadataVersion() !== releaseVersionBefore || (startedResident && !resolved.meshes.every(meshIsResident))) {
                 throw new ReleasedDuringPlanCutError();
               }
             };
             try {
-              drawing = await withCutGeometry(req.meshes as MeshData[], config.plane, depth, async (meshes) => {
+              drawing = await withCutGeometry(resolved.meshes as MeshData[], config.plane, depth, async (meshes) => {
                 const liveState = useViewerStore.getState();
                 const next = await gen.generateFromSource(
                   cooperativePlanCutSource(meshes, controller.signal, assertStable),
@@ -269,6 +285,7 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
                 assertStable();
                 return next;
               });
+              if (resolved.stored && req.modelId) verifyPlanCutStored(resolved.stored, req.modelId);
               break;
             } catch (err) {
               if (err instanceof ReleasedDuringPlanCutError && !cancelled && !controller.signal.aborted && releaseAttempt < MAX_RELEASE_RETRIES) {
@@ -285,7 +302,8 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
           // so a failure is its own state (the plan says "Cut failed").
           console.warn('[plan-cut] generation failed', err);
           const failedAt = `${releasedGeometryMetadataVersion()}:${useViewerStore.getState().geometryContentVersion}`;
-          setResult({ ...EMPTY_KEYED, failed: true, key: req.key, scope: req.scope, failedAt });
+          const failureReason = err instanceof ModelShapesUnreadableError ? err.message : undefined;
+          setResult({ ...EMPTY_KEYED, failed: true, failureReason, key: req.key, scope: req.scope, failedAt });
         }
       })();
     }, PLAN_CUT_DEBOUNCE_MS);
@@ -330,7 +348,8 @@ export function planCutFrame(plane: Workplane, placement: PointPlacement, offset
 
 /** The session storey's plan cut, in workplane-local metres. */
 export function usePlanCut(modelId: string | null, storeyId: number | null, plane: Workplane | null): PlanCutResult {
-  const geometry = useViewerStore((s) => (modelId ? s.models.get(modelId)?.geometryResult ?? null : null));
+  const model = useViewerStore((s) => (modelId ? s.models.get(modelId) ?? null : null));
+  const geometry = model?.geometryResult ?? null;
   const contentVersion = useViewerStore((s) => s.geometryContentVersion);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const placements = useViewerStore((s) => s.modelPlacement);
@@ -341,15 +360,18 @@ export function usePlanCut(modelId: string | null, storeyId: number | null, plan
     const { cutY, map } = planCutFrame(plane, modelPlacementOf(placements, modelId), offset);
     // Building elements only — the type library never belongs in a plan (#2058).
     const meshes = selectModelMeshes(geometry.meshes);
+    const hasStoredMeshes = Boolean(model && keepsFlatMeshesStored(model));
     return {
       scope: `${modelId}:${storeyId}`,
-      key: `${modelId}:${storeyId}:${identityKey(geometry)}:${contentVersion}:${mutationVersion}:${meshes.length}:${cutY.toFixed(4)}`,
+      modelId,
+      hasStoredMeshes,
+      key: `${modelId}:${storeyId}:${identityKey(geometry)}:${contentVersion}:${mutationVersion}:${placements.revision}:${meshes.length}:${hasStoredMeshes ? 1 : 0}:${cutY.toFixed(4)}`,
       meshes,
       cutY,
       map,
       meshLimit: PLAN_CUT_MESH_LIMIT,
     };
-  }, [modelId, storeyId, plane, geometry, contentVersion, mutationVersion, placements, offset]);
+  }, [modelId, storeyId, plane, model, geometry, contentVersion, mutationVersion, placements, offset]);
 
   return usePlanCutDrawing(request);
 }

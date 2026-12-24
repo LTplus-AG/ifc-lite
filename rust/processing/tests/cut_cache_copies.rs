@@ -10,13 +10,14 @@
 //!
 //! A second model puts the representative 36 km out and its copies near the
 //! RTC origin: its absolute f32 rounding must not be moved onto them. A third
-//! has only two copies, which are no group and are cut separately.
+//! has only two copies, which are no group and are cut separately. The first
+//! model also counts the cuts of a pass that excludes products.
 //!
 //! The on/off switch and the stats are process-global, so the tests hold
 //! [`SWITCH`] while they run.
 
 use ifc_lite_geometry::{cut_cache_set_enabled_override, take_cut_cache_stats};
-use ifc_lite_processing::{process, MeshData, ProcessingRequest, TessellationQuality};
+use ifc_lite_processing::{process, ElementFilter, MeshData, ProcessingRequest, TessellationQuality};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -110,8 +111,15 @@ fn model() -> String {
 const PLATES: [u32; 3] = [110, 210, 310];
 
 fn meshes(bytes: &[u8], cache: bool) -> BTreeMap<u32, Vec<MeshData>> {
+    meshes_with(bytes, cache, None)
+}
+
+fn meshes_with(bytes: &[u8], cache: bool, filter: Option<ElementFilter>) -> BTreeMap<u32, Vec<MeshData>> {
     cut_cache_set_enabled_override(Some(cache));
-    let result = process(bytes, &ProcessingRequest::full_pass().quality(TessellationQuality::Low), &mut ());
+    let request = ProcessingRequest::full_pass()
+        .quality(TessellationQuality::Low)
+        .element_filter(filter.map(std::sync::Arc::new));
+    let result = process(bytes, &request, &mut ());
     let mut by_id: BTreeMap<u32, Vec<MeshData>> = BTreeMap::new();
     for mesh in result.meshes {
         by_id.entry(mesh.express_id).or_default().push(mesh);
@@ -543,4 +551,74 @@ fn a_short_cut_cache_chunk_stays_in_the_stopped_terminal_scope() {
         });
     }
     cut_cache_set_enabled_override(None);
+}
+
+fn assert_same_bytes(id: u32, all: &[MeshData], some: &[MeshData]) {
+    assert_eq!(all.len(), some.len(), "#{id}: mesh count");
+    for (x, y) in all.iter().zip(some) {
+        assert_eq!((&x.positions, &x.normals, &x.indices, x.origin, x.color),
+            (&y.positions, &y.normals, &y.indices, y.origin, y.color), "#{id}: bytes");
+    }
+}
+
+/// An excluded class is not meshed: its openings still cut the plates, whose
+/// bytes stay, and excluding the plates computes no cut at all.
+#[test]
+fn an_excluded_class_is_not_meshed_and_its_openings_still_cut() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = model().into_bytes();
+    let without = |class: &str| Some(ElementFilter::new(&[], None, &[class.to_string()]));
+    let all = meshes(&bytes, true);
+    assert!(PLATES.iter().all(|id| all.contains_key(&(id + 8))), "the unfiltered pass meshes the openings");
+
+    let no_openings = meshes_with(&bytes, true, without("IfcOpeningElement"));
+    assert_eq!(no_openings.keys().copied().collect::<Vec<_>>(), PLATES, "only the plates are meshed");
+    for id in PLATES {
+        assert_same_bytes(id, &all[&id], &no_openings[&id]);
+    }
+
+    let _ = take_cut_cache_stats();
+    let no_plates = meshes_with(&bytes, true, without("IfcPlate"));
+    let cuts = take_cut_cache_stats();
+    cut_cache_set_enabled_override(None);
+    assert_eq!(no_plates.keys().copied().collect::<Vec<_>>(), PLATES.map(|id| id + 8), "only the openings are meshed");
+    assert_eq!((cuts.computed, cuts.served), (0, 0), "no excluded plate is cut: {cuts:?}");
+}
+
+/// Hiding the plate whose cut the other two reuse must not change them: it is
+/// still cut, once. An excluded copy is neither moved nor cut.
+#[test]
+fn a_hidden_representative_is_cut_for_its_copies() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = model().into_bytes();
+    let all = meshes(&bytes, true);
+    let run = |hidden: &[u32]| {
+        let _ = take_cut_cache_stats();
+        let some = meshes_with(&bytes, true, Some(ElementFilter::new(hidden, None, &[])));
+        (some, take_cut_cache_stats())
+    };
+    let (some, cuts) = run(&PLATES[..1]);
+    assert_eq!(cuts.computed, 1, "the representative is cut for its copies: {cuts:?}");
+    assert!(cuts.served >= 2, "both copies reuse it: {cuts:?}");
+    for id in &PLATES[1..] {
+        assert_same_bytes(*id, &all[id], &some[id]);
+    }
+
+    let (some, cuts) = run(&PLATES[1..]);
+    cut_cache_set_enabled_override(None);
+    assert_eq!((cuts.computed, cuts.served), (1, 0), "only the kept plate is cut: {cuts:?}");
+    assert_same_bytes(PLATES[0], &all[&PLATES[0]], &some[&PLATES[0]]);
+    assert!(PLATES[1..].iter().all(|id| !some.contains_key(id)), "a hidden copy is not meshed");
+}
+
+/// `isolated: Some(empty)` meshes nothing; it is not "no filter".
+#[test]
+fn an_empty_isolation_meshes_nothing() {
+    let _switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let bytes = model().into_bytes();
+    let none = meshes_with(&bytes, true, Some(ElementFilter::new(&[], Some(&[]), &[])));
+    let isolated = meshes_with(&bytes, true, Some(ElementFilter::new(&[], Some(&[PLATES[1] + 8]), &[])));
+    cut_cache_set_enabled_override(None);
+    assert!(none.is_empty(), "{:?}", none.keys());
+    assert_eq!(isolated.keys().copied().collect::<Vec<_>>(), [PLATES[1] + 8]);
 }

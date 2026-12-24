@@ -6,10 +6,10 @@
 //!
 //! One value type for what used to be spread over eleven entry points: the
 //! opening filter, tessellation quality, batching, which optional phases run,
-//! the id allow-list, an injected entity index and a cancel flag. A new pass
+//! the id allow-list, the visibility filter, an injected entity index and a cancel flag. A new pass
 //! input is a field here, never a new `process_geometry_*` function.
 
-use super::OpeningFilterMode;
+use super::{ElementFilter, OpeningFilterMode};
 use ifc_lite_core::EntityIndex;
 use ifc_lite_geometry::TessellationQuality;
 use std::collections::HashSet;
@@ -152,6 +152,10 @@ pub struct ProcessingRequest {
     /// still scanned and resolved, so a selected wall keeps the opening cutters
     /// it needs; only unselected product jobs never reach the meshing loop.
     pub entity_ids: Option<Arc<HashSet<u32>>>,
+    /// Do not mesh the products this filter excludes; the others come out byte
+    /// for byte as without it. A voided host whose cut a kept copy reuses is
+    /// still meshed and emitted, so a sink filters what it takes as well.
+    pub element_filter: Option<Arc<ElementFilter>>,
     /// A prebuilt index of the SAME bytes, instead of building one inline.
     pub entity_index: Option<Arc<EntityIndex>>,
     /// Cooperative cancellation during scanning, phase boundaries, the finish
@@ -227,6 +231,11 @@ impl ProcessingRequest {
         self
     }
 
+    pub fn element_filter(mut self, filter: Option<Arc<ElementFilter>>) -> Self {
+        self.element_filter = filter;
+        self
+    }
+
     pub fn index(mut self, index: Arc<EntityIndex>) -> Self {
         self.entity_index = Some(index);
         self
@@ -273,6 +282,7 @@ impl ProcessingRequest {
             door_topology: false,
             spatial_topology: false,
             entity_ids: None,
+            element_filter: None,
             entity_index: options.entity_index,
             cancel: options.cancel,
         }

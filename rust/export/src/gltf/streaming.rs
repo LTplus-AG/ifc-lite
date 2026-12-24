@@ -324,10 +324,7 @@ pub(super) fn streamed_request(
     opts: &GltfOptions,
     index: &Option<Arc<EntityIndex>>,
 ) -> ProcessingRequest {
-    let request = ProcessingRequest::default()
-        .quality(opts.tessellation_quality)
-        .layer_slicing(opts.layer_slicing)
-        .retain_meshes(false);
+    let request = opts.request(ProcessingRequest::default()).retain_meshes(false);
     match index {
         Some(index) => request.index(index.clone()),
         None => request,

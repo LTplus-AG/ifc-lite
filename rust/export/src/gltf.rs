@@ -165,9 +165,7 @@ fn export_glb_in_memory(
     opts: &GltfOptions,
     index: Option<Arc<EntityIndex>>,
 ) -> Result<(Vec<u8>, GltfStats), ExportError> {
-    let req = ProcessingRequest::full_pass()
-        .quality(opts.tessellation_quality)
-        .layer_slicing(opts.layer_slicing);
+    let req = opts.request(ProcessingRequest::full_pass());
     let req = match index {
         Some(index) => req.index(index),
         None => req,

@@ -287,6 +287,7 @@ pub(super) fn run<'c>(
         sink,
         converter.is_some(),
     );
+    ctx.skip_excluded(req.element_filter.as_deref(), &entity_jobs);
     let finishes = finish_join(content, req, &facts, &ctx);
     let mut appearance = AppearanceResolver::new(
         element_material_color,

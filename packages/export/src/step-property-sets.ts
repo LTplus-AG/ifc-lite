@@ -31,6 +31,7 @@ import {
   typeOwnedPsetRewriteWarning,
 } from './type-owned-psets.js';
 import { recordSourceLineDelivery } from './delta-modification-ledger.js';
+import { noteRoundedRecord } from './rounded-records.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
@@ -114,6 +115,9 @@ export function generatePropertyAndQuantitySetEntities(
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;
+    for (const { id, type, rounded } of newEntities.memberCopies) noteRoundedRecord(pass, id, type, rounded);
+    pass.warnings.push(...newEntities.changedValues.map(({ message }) => message));
+    pass.changedValues.push(...newEntities.changedValues);
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
@@ -261,6 +265,7 @@ export function generatePropertyAndQuantitySetEntities(
       const changed = preNarrow.line !== sourceLine;
       if (options.deltaOnly !== true || changed) {
         pass.rewrittenEntityLines.set(entityId, line);
+        noteRoundedRecord(pass, entityId, mutated.type, mutated.rounded);
       }
       // A rewritten source line IS in the delta — the one in-place change a
       // delta does carry today (#2462). The repoint itself delivers the
@@ -296,6 +301,7 @@ export function generatePropertyAndQuantitySetEntities(
     const changed = line !== sourceLine;
     if (options.deltaOnly !== true || changed) {
       pass.rewrittenEntityLines.set(entityId, line);
+      noteRoundedRecord(pass, entityId, mutated.type, mutated.rounded);
     }
     // The ledger stays honest about WHICH modification landed: the
     // property-set edit that nominated this host is the thing that just

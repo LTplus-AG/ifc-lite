@@ -17,7 +17,8 @@ import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
 import type { SourceMembers } from './step-pset-copy-on-write.js';
-import { renamedMemberLine } from './step-renamed-members.js';
+import { renamedMemberLine, type MemberCopy } from './step-renamed-members.js';
+import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
 import { declaredNominalValueType, serializeNominalValue } from './declared-property-type.js';
 import type { SourceEnumeration } from './step-property-set-enumerations.js';
 import {
@@ -145,8 +146,10 @@ export function generatePropertySetEntities(
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
-): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
+): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
   const lines: string[] = [];
+  const changedValues: ChangedValue[] = [];
+  const memberCopies: MemberCopy[] = [];
   let count = 0;
   const generatedTypeOwnedPsetIds = new Map<string, number>();
   const ownerHistoryRef = resolveOwnerHistoryRef(ctx, entityId, willBeEmitted, effective);
@@ -190,7 +193,9 @@ export function generatePropertySetEntities(
           propertyIds.push(source.id);
         } else {
           const id = ctx.allocateExpressId();
-          lines.push(renamedMemberLine(ctx, source.id, id, prop.name));
+          const copy = renamedMemberLine(ctx, source.id, id, prop.name);
+          lines.push(copy.line);
+          memberCopies.push(copy);
           propertyIds.push(id);
           count++;
         }
@@ -222,6 +227,8 @@ export function generatePropertySetEntities(
         ? (sourceEnum.declaredDataType ?? undefined)
         : ctx.mutationView?.getPropertyMutation?.(entityId, pset.name, prop.name)?.dataType?.trim() || undefined;
       const valueStr = serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType);
+      const changed = changedIntegerProperty(ctx.dataStore, entityId, propId, pset.name, prop, valueStr);
+      if (changed !== null) changedValues.push(changed);
       // A unit the edit did not name stays the source member's own `Unit`
       // reference: `findUnitId` resolves length units only, so a mass, angle or
       // derived unit would be re-emitted as `$` (the property would then read in
@@ -275,7 +282,7 @@ export function generatePropertySetEntities(
     }
   }
 
-  return { lines, count, generatedTypeOwnedPsetIds };
+  return { lines, count, generatedTypeOwnedPsetIds, changedValues, memberCopies };
 }
 
 /** Canonical scalar quantity serialization shared by ordinary and type-owned writers. */

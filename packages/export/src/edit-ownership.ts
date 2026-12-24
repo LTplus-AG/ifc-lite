@@ -179,7 +179,7 @@ function fallbackCreatedReferences(
     for (const { name, value } of named) {
       const index = attrNames.indexOf(name);
       if (index < 0 || coveredSlots.has(index)) continue;
-      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots), value)) return true;
+      if (mentionsId(index, () => serializeNamedAttribute(effectiveType, index, value, authoredToken(index), realSlots, schema), value)) return true;
     }
   }
   // Scan the exporter-ordered authored tokens for slots no override decided.

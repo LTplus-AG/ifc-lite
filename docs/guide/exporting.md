@@ -698,6 +698,46 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Whole-number properties
+
+A property such as `IfcInteger` holds whole numbers only. When an edited value
+has a fraction, the export writes it rounded and goes through. Halves go up,
+towards positive infinity, so a negative half gets closer to zero:
+
+| Value | Written |
+| --- | --- |
+| `2.4` | `2` |
+| `2.5` | `3` |
+| `-2.5` | `-2` |
+| `-2.6` | `-3` |
+
+A value that cannot be written as a whole number (from 1e21, or text that is no
+number) is left out: the property is written without a value. A type that allows
+a fraction, such as `IfcCountMeasure` in an IFC4 file, keeps it.
+
+The same holds for a value set directly on a record (`setAttribute`,
+`setPositionalAttribute`, `createEntity`), if the attribute holds whole numbers
+only, such as `CreationDate` of `IfcOwnerHistory`, or if the value is given with
+such a type: `{ typed: { type: 'IfcInteger', value: 2.5 } }`. With a type, a value
+that cannot be written as a whole number is an error.
+
+Every value changed this way has its own line in `result.stats.warnings`, with
+the element and the property. For a value set directly on a record, it names the
+record and the attribute instead. Text is compared by the number it states: `"5.0"`
+written as `5` is no change, `"1.00000000000000001"` written as `1` is one:
+
+```typescript
+for (const { entityId, message } of edited.stats.changedValues ?? []) console.warn(entityId, message);
+// 10 Property 'Layers' in 'Pset_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 2.5 was written as 3, because this property holds whole numbers only.
+```
+
+`stats.changedValues` holds only these changes. `entityId` is the element or type
+of a property, or the record itself for a value set directly on one. `recordId`,
+`attribute` and `written` say where the value is and what was written (`null` if
+it was left out). `exportToStep` returns the text alone, so use `StepExporter` to
+see them. A merged export puts the name of the model in front of each line, and
+lists only values that are in the merged file.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.

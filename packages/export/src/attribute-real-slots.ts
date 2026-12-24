@@ -21,10 +21,11 @@
  */
 
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
-import { getAttributeXsdTypes, type IfcSchemaVersion as DataSchemaVersion } from '@ifc-lite/data';
+import { getAttributeNamesAcrossSchemas, getSchemaRegistryForVersion } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, getAttributeXsdTypes, type IfcSchemaVersion as DataSchemaVersion } from '@ifc-lite/data';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { serializeStepValue } from './step-serialization.js';
+import { resolveExpressBase, serializeSlotValue } from './step-serialization.js';
+import { noteSlot, type NoteWhole, type RoundedSlots } from './rounded-records.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
 
 /**
@@ -54,12 +55,15 @@ export function serializeAttributeSlot(
   index: number,
   value: IfcAttributeValue,
   version: IfcSchemaVersion,
+  note?: NoteWhole,
 ): string {
-  if (isTypedMarker(value)) return serializeStepValue(value);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value);
+  if (isTypedMarker(value)) return serializeSlotValue(value, { note });
+  const qualified = serializeQualifiedSelectSlot(entityType, index, value, note);
   if (qualified !== null) return qualified;
   try {
-    return serializeStepValue(value, getRealTypedSlots(entityType, version).has(index));
+    return serializeSlotValue(value, {
+      real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version).has(index), note,
+    });
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
     throw new Error(`${entityType} attribute ${index}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
@@ -124,6 +128,29 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   return slots;
 }
 
+const wholeSlotCache = new Map<string, ReadonlySet<number>>();
+
+/**
+ * The slots of `entityType` that `version` declares as INTEGER, scalar or list
+ * (`IfcOwnerHistory.CreationDate`, IFC4X3's `IfcQuantityCount.CountValue`): a
+ * fraction there is rounded (#14819). Read from the schema of the file, as the
+ * XSD types also allow a dateTime or a REAL for some.
+ */
+export function getWholeTypedSlots(entityType: string, version: IfcSchemaVersion): ReadonlySet<number> {
+  const schema = version === 'IFC2X3' || version === 'IFC4X3' ? version : 'IFC4';
+  const key = `${schema}|${entityType.toUpperCase()}`;
+  const cached = wholeSlotCache.get(key);
+  if (cached) return cached;
+  const registry = getSchemaRegistryForVersion(schema);
+  const entity = registry.entities[IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType];
+  const slots = new Set<number>();
+  (entity?.allAttributes ?? entity?.attributes ?? []).forEach(({ type }, i) => {
+    if (type.toUpperCase() === 'INTEGER' || resolveExpressBase(type, registry) === 'INTEGER') slots.add(i);
+  });
+  wholeSlotCache.set(key, slots);
+  return slots;
+}
+
 /**
  * Serialize a full positional attribute list for an entity to a STEP body,
  * schema-aware per slot (SELECT qualification + REAL forcing). Used for
@@ -134,6 +161,7 @@ export function serializeEntityArgs(
   entityType: string,
   values: readonly IfcAttributeValue[],
   version: IfcSchemaVersion,
+  rounded?: RoundedSlots,
 ): string {
-  return values.map((value, i) => serializeAttributeSlot(entityType, i, value, version)).join(',');
+  return values.map((value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entityType, i, value, version, note))).join(',');
 }

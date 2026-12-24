@@ -27,6 +27,7 @@ export function writeSpaceBoundaries(
     return found;
   };
   const inSource = (id: number): number[] => [...TREE_RELATIONS].flatMap((type) => dataStore.relationships?.getRelated(id, type, 'forward') ?? []);
+  // @raw-entity-enumeration-ok what bounds a space is stated in the source only; the edited tree decides below what is inside it
   for (const [space, elements] of dataStore.spatialHierarchy?.bySpace ?? []) {
     const holder = written.get(space);
     if (!holder) continue;

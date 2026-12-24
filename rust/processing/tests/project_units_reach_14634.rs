@@ -177,24 +177,23 @@ fn the_placements_decide_in_the_units_of_their_project() {
     assert_origin(&refused, 3_000.0, "project two in a unit without a size");
 }
 
-/// One wall per project on the one placement #104, 5000 units out: 5 m for the
-/// millimetre project and 5 km for the other, whichever the file writes first.
+/// One wall per project with the one curve #122, which ends 5000 units out: 5 km
+/// for the metre project and 5 m for the other, whichever the file writes first.
+/// The walls stand near the zero point: one placed far out would cast a vote.
 #[test]
-fn a_shared_placement_counts_in_the_units_of_each_project() {
-    let shared = "#120=IFCCARTESIANPOINT((0.,0.,0.));\n#121=IFCCARTESIANPOINT((1.,0.,0.));\n#122=IFCPOLYLINE((#120,#121));\n\
+fn a_shared_point_counts_in_the_units_of_each_project() {
+    let shared = "#120=IFCCARTESIANPOINT((0.,0.,0.));\n#121=IFCCARTESIANPOINT((5000.,0.,0.));\n#122=IFCPOLYLINE((#120,#121));\n\
                   #123=IFCSHAPEREPRESENTATION($,'Axis','Curve3D',(#122));\n#124=IFCPRODUCTDEFINITIONSHAPE($,$,(#123));\n";
     let wall = |project: usize| {
         format!(
-            "#{project}25=IFCWALL('0AxIsAxIsAxIsAxIsAxI{project}',$,'A',$,$,#104,#124,$,$);\n\
+            "#{project}25=IFCWALL('0AxIsAxIsAxIsAxIsAxI{project}',$,'A',$,$,#{project}04,#124,$,$);\n\
              #{project}26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0CoNtAiNsCoNtAiNsCoN{project}',$,$,$,(#{project}25),#{project}10);\n"
         )
     };
     for prefixes in [METRES_FIRST, MILLIMETRES_FIRST] {
-        // Placement #104 is written in the first project's units.
-        let x = if prefixes == METRES_FIRST { 5_000.0 } else { 5.0 };
         for [first, second] in [[1, 2], [2, 1]] {
-            let file = model(prefixes, x, &format!("{shared}{}{}", wall(first), wall(second)));
-            assert_origin(&file, 2_502.5, &format!("{prefixes:?}, wall of project {first} first"));
+            let file = model(prefixes, 0.0, &format!("{shared}{}{}", wall(first), wall(second)));
+            assert_origin(&file, 2_500.0, &format!("{prefixes:?}, wall of project {first} first"));
         }
     }
 }

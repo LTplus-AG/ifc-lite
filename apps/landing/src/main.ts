@@ -122,6 +122,10 @@ function listen(): void {
   for (const type of ['wheel', 'touchstart', 'pointerdown']) {
     addEventListener(type, () => { heading = undefined; }, { passive: true });
   }
+  addEventListener('scroll', () => address?.scrolled(), { passive: true });
+  // The first for another tab, the second for another page: which of the two comes, and when, differs between browsers.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) address?.leave(); });
+  addEventListener('pagehide', () => address?.leave());
   // Tabbing into the text of another sheet travels there.
   get('#track').addEventListener('focusin', (event) => {
     const section = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-stop]') : null;

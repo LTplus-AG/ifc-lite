@@ -7,6 +7,9 @@ import { beforeEach, mock, test } from 'node:test';
 import { STOPS } from '../world/journey.ts';
 import { Address } from './address.ts';
 
+/** Time goes by in small steps, as it does where nothing hangs. */
+const pass = (ms: number): void => { for (let gone = 0; gone < ms; gone += 20) mock.timers.tick(20); };
+
 /** The page as a visitor has it: a sheet, a depth that is open on all of them, and an address bar. */
 function page(hash = '', stop = 0) {
   const now = { hash, stop, depth: '', busy: false, written: 0 };
@@ -21,7 +24,7 @@ function page(hash = '', stop = 0) {
   const press = (depth: string): void => {
     now.depth = depth;
     address.changed();
-    mock.timers.tick(400);
+    pass(400);
   };
   /** With a picture: every frame tells the sheet. */
   const frame = (to: number): void => {
@@ -30,7 +33,7 @@ function page(hash = '', stop = 0) {
   };
   const go = (to: number): void => {
     frame(to);
-    mock.timers.tick(400);
+    pass(400);
   };
   return { now, address, press, frame, go };
 }
@@ -81,9 +84,9 @@ test('sheets that only fly past, and quick presses, are not written one by one',
   const { now, frame } = page('#site', 0);
   for (const stop of [1, 2, 3]) {
     frame(stop);
-    mock.timers.tick(100);
+    pass(100);
   }
-  mock.timers.tick(400);
+  pass(400);
   assert.deepEqual([now.hash, now.written], ['#storey', 1]);
 });
 
@@ -104,7 +107,7 @@ test('a link that opens a depth on the way keeps its address during the flight',
   go(3);
   end(true);
   assert.equal(await landed, true);
-  mock.timers.tick(400);
+  pass(400);
   assert.deepEqual([now.hash, now.written], ['#storey-how', 0]);
 });
 
@@ -129,7 +132,7 @@ test('a link followed before the first picture keeps its address, though no fram
   now.stop = 6;
   end(true);
   await landed;
-  mock.timers.tick(400);
+  pass(400);
   assert.deepEqual([now.hash, now.written], ['#bolt', 0]);
 });
 
@@ -146,6 +149,67 @@ test('a link in the index leads on: closing it does not take its address away', 
   const { now, address } = page('#bolt-what', 3);
   now.busy = true;
   address.uncovered();
-  mock.timers.tick(400);
+  pass(400);
   assert.deepEqual([now.hash, now.written], ['#bolt-what', 0]);
+});
+
+test('scrolling on inside a sheet keeps the address waiting, resting lets it go', () => {
+  const { now, address, frame } = page('#site', 0);
+  frame(1);
+  for (let n = 0; n < 20; n += 1) {
+    address.scrolled();
+    pass(100);
+  }
+  assert.equal(now.written, 0);
+  pass(300);
+  assert.deepEqual([now.hash, now.written], ['#city', 1]);
+  // On inside the same sheet: there is nothing more to write.
+  for (let n = 0; n < 5; n += 1) {
+    address.scrolled();
+    pass(500);
+  }
+  assert.equal(now.written, 1);
+});
+
+test('a page that hangs in the middle of a scroll writes nothing when it goes on', () => {
+  const { now, address, frame } = page('#site', 0);
+  frame(1);
+  for (let n = 0; n < 5; n += 1) {
+    mock.timers.tick(5000);
+    address.scrolled();
+  }
+  assert.equal(now.written, 0);
+  pass(400);
+  assert.deepEqual([now.hash, now.written], ['#city', 1]);
+});
+
+test('leaving the page writes what is waiting, once', () => {
+  const { now, address, frame } = page('#site', 0);
+  frame(4);
+  pass(100);
+  address.leave();
+  assert.deepEqual([now.hash, now.written], ['#space', 1]);
+  address.leave();
+  pass(400);
+  assert.equal(now.written, 1);
+});
+
+test('leaving the page takes no address away: not that of a flight, not that of the index, not that of a link just followed', async () => {
+  const { now, address, frame } = page('#bolt', 0);
+  const { under, end } = flight();
+  const landed = address.during(under);
+  frame(2);
+  address.leave();
+  assert.deepEqual([now.hash, now.written], ['#bolt', 0]);
+  // The flight has ended, and the world has not told its new sheet yet.
+  end(true);
+  await landed;
+  address.leave();
+  assert.deepEqual([now.hash, now.written], ['#bolt', 0]);
+
+  const behind = page('#index', 0);
+  behind.frame(3);
+  behind.now.busy = true;
+  behind.address.leave();
+  assert.deepEqual([behind.now.hash, behind.now.written], ['#index', 0]);
 });

@@ -173,7 +173,6 @@ export function parseGLBToMeshData(gltf: GLTFDocument, bin: Uint8Array): MeshDat
   const nodeWorldM = new Map<number, Mat4>();
   {
     const seen = new Set<number>();
-    const roots = gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? gltf.nodes.map((_, i) => i);
     const walk = (idx: number, parent: Mat4): void => {
       const pending: Array<[number, Mat4]> = [[idx, parent]];
       while (pending.length) {
@@ -187,13 +186,14 @@ export function parseGLBToMeshData(gltf: GLTFDocument, bin: Uint8Array): MeshDat
       for (const c of nd.children ?? []) pending.push([c, world]);
       }
     };
-    for (const r of roots) walk(r, MAT4_IDENTITY);
-    // Extraction below iterates ALL nodes, not just scene-reachable ones. Walk any
-    // node the scene roots didn't reach (disconnected components) as its own root so
-    // every mesh node gets a composed transform — never silently emitted in local space.
-    for (let i = 0; i < gltf.nodes.length; i++) {
-      if (!seen.has(i)) walk(i, MAT4_IDENTITY);
-    }
+    for (const r of gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? []) walk(r, MAT4_IDENTITY);
+    // Extraction below iterates ALL nodes, not just scene-reachable ones, and a
+    // file may have no scene at all. Whatever no scene reached is walked from its
+    // own root: nodes without a parent first, so a child listed before its parent
+    // keeps the parent's placement, then nodes only a cycle reaches.
+    const children = new Set(gltf.nodes.flatMap((nd) => nd.children ?? []));
+    for (let i = 0; i < gltf.nodes.length; i++) if (!children.has(i)) walk(i, MAT4_IDENTITY);
+    for (let i = 0; i < gltf.nodes.length; i++) walk(i, MAT4_IDENTITY);
   }
 
   const DEFAULT_COLOR: [number, number, number, number] = [0.8, 0.8, 0.8, 1.0];

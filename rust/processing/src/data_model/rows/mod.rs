@@ -31,6 +31,7 @@ use super::render::flat::{
     new_property_decoder, opt_string, render_attributes, resolve_pset_defs_with_kinds,
 };
 use super::property::{PropertyDecoder, PropertyKind};
+use super::refused::RefusedRecords;
 
 mod classified;
 mod scan;
@@ -232,6 +233,9 @@ fn stream_rows(
         source_schema: source_schema.as_deref(),
     }
     .emit(&mut decoder, &mut props, &mut f);
+    let refusals = RefusedRecords::default();
+    refusals.collect(&decoder);
+    refusals.warn(content, entity_index);
 
     units
 }

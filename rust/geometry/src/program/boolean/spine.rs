@@ -163,8 +163,9 @@ impl BooleanMachine {
         // cut: the polygonal boundary is silently dropped. Flag the loss.
         recorder.record_failure(BoolOp::Difference, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
         // Without a bounded result nothing says the cut covers the whole
-        // host, so the stand-in may trim it but not delete it (#821).
-        let deletes = clipped.is_empty() || host_stays_on_kept_side(&host, point, normal, !agreement);
+        // host, so the stand-in may trim it but not delete it (#821), nor
+        // down to a skin of f32 rounding.
+        let deletes = clipped.is_empty() || !HalfSpacePlan::new(point, normal, agreement).leaves_a_solid(&host);
         let kept = if deletes && !covered { host } else { clipped };
         self.applied(steps, (kept, false))
     }

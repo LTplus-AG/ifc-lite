@@ -2,18 +2,40 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, type PropertySet } from '@ifc-lite/data';
+import { withFileUnit } from './property-history-before.js';
 import { removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
-import { propertyKey, type Mutation, type PropertyValue } from './types.js';
+import { propertyKey, type Mutation, type PropertyMutation, type PropertyValue } from './types.js';
 
 type PropertyReplayTarget = {
   setProperty(entityId: number, psetName: string, propName: string, value: PropertyValue,
     valueType?: PropertyValueType, unit?: string | null, skipHistory?: boolean, dataType?: string): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory?: boolean): unknown;
+  getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
+  getBasePropertiesForEntity?(entityId: number): PropertySet[];
   removePropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
   restoreRenamedRow?(mutation: Mutation, side: 'before' | 'after'): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
 };
+
+/** Unit argument for a forward property replay: keeps a live renamed source's file unit when it still applies,
+ * and falls back to the recorded unit when the source was deleted or changed (#14989). */
+export function replayedPropertyUnit(
+  target: Pick<PropertyReplayTarget, 'getPropertyMutation' | 'getBasePropertiesForEntity'>,
+  { entityId, psetName, propName, unit, unitRemoved, unitFromFile }: Mutation,
+): string | null | undefined {
+  if (unitFromFile !== true || unit === undefined) return unitRemoved ? null : unit;
+  const origin = psetName && propName
+    ? target.getPropertyMutation?.(entityId, psetName, propName)?.renamedFrom
+    : undefined;
+  if (!origin) return unit;
+  if (!origin.unitChanged && origin.property.unit === unit) return unitRemoved ? null : undefined;
+  if (target.getBasePropertiesForEntity) {
+    const file = withFileUnit(origin, target.getBasePropertiesForEntity(entityId));
+    if (!file.unitChanged && file.property.unit === unit) return null;
+  }
+  return unit;
+}
 
 /** Undo or redo a single property edit with the type and unit its record names (#14668). */
 export function replayPropertyMutation(
@@ -51,7 +73,7 @@ function writeReplayed(target: PropertyReplayTarget, mutation: Mutation, directi
     target.setProperty(entityId, psetName, propName, value, mutation.oldValueType ?? mutation.valueType, mutation.oldUnit, skipHistory, mutation.oldDataType);
   } else {
     target.setProperty(entityId, psetName, propName, value, mutation.valueType,
-      undo && mutation.oldUnit !== undefined ? mutation.oldUnit : mutation.unitRemoved ? null : mutation.unit, skipHistory, mutation.dataType);
+      undo && mutation.oldUnit !== undefined ? mutation.oldUnit : replayedPropertyUnit(target, mutation), skipHistory, mutation.dataType);
   }
 }
 

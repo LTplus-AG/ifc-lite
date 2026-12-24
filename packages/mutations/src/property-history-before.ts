@@ -49,6 +49,15 @@ export function unitKept(prior: PropertyMutation | undefined): string | undefine
   return prior?.renamedFrom?.unitChanged ? prior.renamedFrom.property.unit : undefined;
 }
 
+/** Unit fields of a property edit record: an explicit unit, or the file's unit kept by a renamed property (#14989). */
+export function propertyUnitRecord(
+  unit: string | undefined, renamedFrom: PropertyMutation['renamedFrom'],
+): Pick<Mutation, 'unit' | 'unitFromFile'> {
+  if (unit !== undefined) return { unit };
+  const fileUnit = renamedFrom && !renamedFrom.unitChanged ? renamedFrom.property.unit : undefined;
+  return fileUnit !== undefined ? { unit: fileUnit, unitFromFile: true } : {};
+}
+
 /** Both rows of an edit where a property was renamed: its value alone cannot bring back the source (#14640). */
 export function rowsOfEdit(before: PropertyMutation | undefined, after: PropertyMutation | undefined): Pick<Mutation, 'rows'> {
   if (!before?.renamedFrom && !before?.renameDestination && !before?.renameRemoval && !before?.deleteAll) return {};

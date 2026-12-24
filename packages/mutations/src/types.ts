@@ -74,7 +74,7 @@ export interface Mutation {
   /** The quantity was deleted before this CREATE_QUANTITY: an undo deletes it again. */ oldDeleted?: true;
   /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
-  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
+  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by a quantity's kind (#14755, #14989). */
   oldUnitFromFile?: true | 'unused';
   unitFromFile?: true | 'unused';
   /** Unit (for quantities) */

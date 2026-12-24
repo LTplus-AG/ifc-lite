@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #14804: an IFCX file holds no georeferencing edits. "Export modified IFC" says so and does not count them as exported,
- * while they stay among the edits the user can lose.
+ * #14804, #14805: "Export modified IFC" writes georeferencing edits into an IFCX file. What the format cannot hold it says and
+ * does not count as exported, while it stays among the edits the user can lose.
  */
 
 import '@/test/setup-dom.js';
@@ -21,10 +21,11 @@ import { resetFeaturesForTest } from '@/lib/features';
 import { toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { StepExporter } from '@/lib/export/step-export-runtime';
+import { parseIfcx } from '@ifc-lite/ifcx';
 import { useViewerStore } from '@/store';
 import { ExportChangesButton } from './ExportChangesButton.js';
 
-const NOTE = 'Georeferencing edits are not part of an IFCX file.';
+const NOTE = 'The IFCX file gets no georeferencing: the name of the coordinate reference system must contain one EPSG code.';
 const NOT_WRITTEN = 'Not all georeferencing edits can be written to the file.';
 const initial = useViewerStore.getState();
 const createObjectURL = URL.createObjectURL;
@@ -54,8 +55,9 @@ async function open(...schemas: Array<'IFC4' | 'IFC5'>): Promise<void> {
   const bytes = new TextEncoder().encode(OTHER);
   seed(await Promise.all(schemas.map(async (schemaVersion, i) => model('ABC'[i], await parseStep(bytes), { schemaVersion }))));
 }
-const editGeoref = (id: string): void => act(() => {
-  store().setGeorefFields(id, 'projectedCRS', [{ field: 'name', value: 'EPSG:2056' }]);
+/** A name an IFC4 file takes and an IFCX file does not. */
+const editGeoref = (id: string, name = 'LV95'): void => act(() => {
+  store().setGeorefFields(id, 'projectedCRS', [{ field: 'name', value: name }]);
 });
 const editWall = (id: string): void => act(() => { store().setProperty(id, 50, 'Pset_WallCommon', 'TypeName', 'Edited type 7'); });
 
@@ -98,6 +100,18 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     assert.ok(result.text.includes(NOTE), result.text);
   });
 
+  it('complete edits: counted, written, and no note', async () => {
+    await open('IFC5');
+    editGeoref('A', 'EPSG:2056');
+    act(() => { store().setGeorefFields('A', 'mapConversion', [{ field: 'eastings', value: 2600000 }, { field: 'northings', value: 1200000 }, { field: 'orthogonalHeight', value: 400 }]); });
+    assert.match(review(), /1$/);
+    assert.match(await run(), /^success: Exported A\.ifcx \(1 change\)$/);
+    const { georeferencing } = await parseIfcx(new TextEncoder().encode(await written[0].text()).buffer as ArrayBuffer);
+    assert.partialDeepStrictEqual(georeferencing, { IfcProjectedCRS: { Name: 'EPSG:2056' }, IfcMapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400 } });
+    const { result: { files } } = (await operation()).structured as { result: { files: object[] } };
+    assert.partialDeepStrictEqual(files, [{ changes: 1, georeferencing_left_out: false, elements_left_out: [] }]);
+  });
+
   it('beside another edit: only that one is counted and written, and the result says what is missing', async () => {
     await open('IFC5');
     editGeoref('A');
@@ -106,9 +120,9 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     assert.ok(shell().includes(NOTE));
     const result = await run();
     assert.match(result, /^info: Exported A\.ifcx \(1 change\)/);
-    assert.ok(result.includes(NOTE));
+    assert.equal(result.split(NOTE).length - 1, 1, 'the reason, once');
     const file = await written[0].text();
-    assert.equal(file.includes('EPSG:2056'), false);
+    assert.equal(/LV95|georeference/.test(file), false);
     const { result: { files } } = (await operation()).structured as { result: { files: object[] } };
     assert.partialDeepStrictEqual(files, [{ changes: 1, georeferencing_left_out: true }]);
   });
@@ -122,7 +136,7 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     assert.match(result, /Exported 1 of 2 models/);
     assert.ok(result.includes(NOTE));
     assert.match(downloadedNames()[0], /^A_.*\.ifc$/);
-    assert.ok((await written[0].text()).includes('EPSG:2056'));
+    assert.ok((await written[0].text()).includes('LV95'));
   });
 
   it('an undone edit of a value the file has is no change', async () => {
@@ -143,7 +157,7 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     act(() => { store().setGeorefField('A', 'mapConversion', 'xAxisOrdinate', 0); });
     assert.equal(unexportedEdits().count, 1);
     review();
-    assert.ok(shell().includes(NOTE));
+    assert.equal(shell().includes('The IFCX file gets no georeferencing'), false);
   });
 
   const editFactors = (): void => act(() => {

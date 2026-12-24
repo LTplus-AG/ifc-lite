@@ -79,8 +79,8 @@ const TOLERANCE = 1e-4;
 
 /**
  * The way between an image that was placed point by point and the terrain, from all points of the
- * draped ground. None when the two are not a plain stretch and turn of each other, as when the
- * projection of the image bends over the site.
+ * draped ground. An image always is a plain stretch and turn of the ground (`drapeProjection`
+ * refuses others), so there is none only when the terrain's own coordinates are not.
  */
 export function fitUvs(points: ReadonlyArray<{ image: Float32Array; terrain: Float32Array }>): Undraped['uvs'] {
   const component = (of: 'image' | 'terrain', k: number) => {

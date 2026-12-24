@@ -21,6 +21,7 @@ import { useViewerStore } from '@/store';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene';
 import { fixtureModel } from '@/test/store-fixture';
 import { applySiteContextVisualStyle, clearSavedSiteContextDrapes } from './apply-lookdev-style';
+import { resolveContextPalette, SITE_CONTEXT_MATERIALS } from './context-lookdev';
 import { cutAnchorFootprintFromTerrain } from './cut-terrain-footprint';
 import { drapeSiteContextTerrain } from './site-context-imagery';
 import { siteContextSpatialReference } from './site-context-model';
@@ -197,6 +198,47 @@ for (const millimetres of [0.5, 3]) for (const what of ['a change to Clay', 'a n
     inPlace('one more image');
   });
 }
+
+test('terrain whose own coordinates bend keeps none of an image file, and imagery is refused rather than misplaced (#14919)', async () => {
+  // An image file always lies on the ground as a plain stretch and turn; one that bends is refused before.
+  const { cut } = open(MIDDLE);
+  const skirt: MeshData = { ...PIECES[0]!, expressId: 99, uvs: undefined, material: { roughness: SITE_CONTEXT_MATERIALS.skirt.roughness } as MeshData['material'] };
+  const { geometryResult } = store().models.get('terrain')!;
+  const bent = geometryResult!.meshes.map((mesh) => ({ ...mesh, uvs: mesh.uvs!.map((value) => value + 0.01 * value * (1 - value)) }));
+  store().updateModel('terrain', { geometryResult: { ...geometryResult!, meshes: [...bent, skirt] } });
+  const ground = () => meshes().filter((mesh) => mesh.expressId !== 99);
+  const [outcome] = await drapeRasterOnTerrains({
+    name: 'own.tif', source: 'file',
+    placement: { width: 400, height: 400, affine: { a: 2, b: 0, c: EAST - 400, d: 0, e: -2, f: NORTH + 400 }, crs: 'EPSG:2056', crsSource: 'test', placement: 'GeoTIFF' },
+    texture: async () => ({ bitmap: { width: 402, height: 402, box: [], request: 0, close() {} } as never, imageWidth: 400, imageHeight: 400 }),
+  });
+  assert.ok(outcome!.result.ok, outcome!.result.ok ? '' : outcome!.result.message);
+  assert.ok(ground().every((mesh) => mesh.textureRef && mesh.uvs), 'setup: the file is on all of the ground');
+
+  const palette = resolveContextPalette('architectural-clay');
+  const isPlainGround = (what: string) => {
+    assert.ok(ground().every((mesh) => !mesh.textureRef && !mesh.uvs), `${what}: no piece keeps coordinates of the file`);
+    assert.deepEqual(ground().map((mesh) => [...mesh.color]), ground().map(() => [...palette.terrain]), `${what}: ground has the colour of ground`);
+    assert.deepEqual([...meshes().find((mesh) => mesh.expressId === 99)!.color], [...palette.skirt], `${what}: the skirt that of a skirt`);
+  };
+  const isRefused = async (what: string) => {
+    const before = meshes();
+    await assert.rejects(drape(), /The terrain has no plan extent to request map layers for\./, what);
+    assert.equal(meshes(), before, `${what}: nothing changes`);
+    assert.deepEqual([requests, imagery()], [0, undefined]);
+  };
+  applySiteContextVisualStyle('architectural-clay');
+  isPlainGround('after Clay');
+  await isRefused('after Clay');
+
+  // Ground is also cut as ground: a skirt would be passed over.
+  const full = ground().reduce((sum, mesh) => sum + mesh.indices.length, 0);
+  const { cut: done } = await cut();
+  assert.deepEqual(done, ['terrain']);
+  assert.notEqual(ground().reduce((sum, mesh) => sum + mesh.indices.length, 0), full, 'the pad is cut into it');
+  isPlainGround('after a pad cut');
+  await isRefused('after a pad cut');
+});
 
 test('ground under a pad that covered the whole terrain comes back with its image (#14906)', async () => {
   const { cut, moveAway } = open(ALL);

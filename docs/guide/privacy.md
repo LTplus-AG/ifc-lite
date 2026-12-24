@@ -25,7 +25,7 @@ All four live in your browser's IndexedDB. None of it is sent off-device unless 
 | `ifc-lite-cache` | IndexedDB | Parsed data and geometry for eligible local IFC loads of 10 MiB or more, keyed by a source fingerprint, for faster reopening | Oldest entries are evicted when space is needed |
 | `ifc-lite-opfs` | Browser file storage | A second copy of the parsed data, geometry and file content of models of the same kind, for opening them again at once | Oldest copies are removed when space is needed |
 | `ifc-lite-unbounded-v1` | Browser file storage | The index and geometry of very large files that are streamed from disk | Data of the files opened longest ago is removed above about 10 GiB, or when a new file needs the space |
-| `ifc-lite:stored-model-lock:…` | localStorage | For each entry of `ifc-lite-cache`, the time it was stored, so the viewer knows it can tell whether a tab uses it | Until the entry is cleared or site data is cleared |
+| `ifc-lite:stored-model-lock:…` | localStorage | For each entry of `ifc-lite-cache`, the time it was stored, so the viewer knows it can tell whether a tab uses it | Until the entry is cleared or evicted, or site data is cleared |
 
 The action and audit logs are held in an in-memory ring buffer and mirrored to IndexedDB, so they survive a reload (both are hydrated from IDB on startup). Clearing a log wipes both the in-memory copy and its persisted copy.
 
@@ -37,7 +37,7 @@ The page also contains these local-data controls:
 
 ### Stored models
 
-The viewer keeps prepared data of the models you open, so that they open faster the next time. This section shows how much space that takes and how much of it can be cleared now. **Clear stored models** asks first, with the space it will free, and then shows what was freed.
+The viewer keeps prepared data of the models you open, for some of them also a copy of the file's content, so that they open faster the next time. It stays in this browser. Your own IFC files are not changed or deleted. This section shows how much space that takes and how much of it can be cleared now. **Clear stored models** asks first, with the space it will free, and then shows what was freed.
 
 It deletes entries of `ifc-lite-cache`, `ifc-lite-opfs` and `ifc-lite-unbounded-v1`, and nothing else. Your IFC files, unsaved edits, the recent files list, settings, reviews, layers, flows and extensions stay. A cleared model is prepared again when you next open its file.
 

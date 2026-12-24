@@ -26,6 +26,8 @@ export async function completeIdsBcfViewpoints(
   settings: { includeCamera: boolean; snapshots: 'required' | 'best-effort' | 'off' },
   progress: (value: IDSExportProgress) => void,
   signal?: AbortSignal,
+  /** Throws when a model is no longer where `bounds` say. Asked in the tick a picture is rendered, and after it (#14845). */
+  assertInPlace: () => void = () => {},
 ): Promise<void> {
   if (settings.snapshots === 'required' && !renderer) {
     throw new Error('Cannot capture IDS BCF snapshots: open the model in the 3D viewer and retry.');
@@ -108,8 +110,9 @@ export async function completeIdsBcfViewpoints(
       const snapshotViewpoint = viewpoint ?? { guid: '' };
       // The capture gate refuses after a cancel; this turns its null into the abort.
       const snapshot = await captureTopic(renderer, snapshotViewpoint, ids,
-        knownBounds.length > 0 && !viewpoint?.components?.visibility?.defaultVisibility, signal);
+        knownBounds.length > 0 && !viewpoint?.components?.visibility?.defaultVisibility, signal, assertInPlace);
       signal?.throwIfAborted();
+      assertInPlace(); // the capture reports an error inside it as a missing picture
       if (!snapshot && settings.snapshots === 'required') throw new Error(`Could not capture the IDS BCF snapshot for "${topic.title}". Keep the model open in the 3D viewer and retry.`);
       // A best-effort miss keeps the placeholder that fillMissingSnapshots supplies.
       if (snapshot) {
@@ -133,7 +136,7 @@ function readCamera(renderer: Renderer) {
     fov: camera.getFOV(), aspectRatio: camera.getAspect(), isOrthographic: camera.getProjectionMode() === 'orthographic', orthoScale: camera.getOrthoSize() * 2 };
 }
 
-function captureTopic(renderer: Renderer, viewpoint: BCFViewpoint, ids: Set<number>, isolate: boolean, signal?: AbortSignal): Promise<string | null> {
+function captureTopic(renderer: Renderer, viewpoint: BCFViewpoint, ids: Set<number>, isolate: boolean, signal: AbortSignal | undefined, assertInPlace: () => void): Promise<string | null> {
   const camera = renderer.getCamera();
   return captureViewportFrame(renderer, {
     options: { hiddenIds: undefined, isolatedIds: isolate ? ids : null, ghostExceptIds: null, transparencyOverrides: null,
@@ -141,6 +144,7 @@ function captureTopic(renderer: Renderer, viewpoint: BCFViewpoint, ids: Set<numb
       sectionPlane: undefined, extraSectionPlanes: undefined, clipBox: undefined, terrainClipY: undefined,
       emphasizeOverrides: false, clearColor: [0.102, 0.106, 0.149, 1] },
     prepare: () => {
+      assertInPlace();
       const target = viewpoint.perspectiveCamera ? perspectiveToCamera(viewpoint.perspectiveCamera, camera.getDistance())
         : viewpoint.orthogonalCamera ? orthogonalToCamera(viewpoint.orthogonalCamera, camera.getDistance()) : undefined;
       if (!target) return;

@@ -30,7 +30,7 @@ const geometryAt = (x: number): GeometryResult => ({ totalVertices: 3, totalTria
   positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), normals: Float32Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2), color: [1, 1, 1, 1], origin: [x, 0, 0] }] });
 const xOf = (id: string) => { const [{ origin, positions }] = useViewerStore.getState().models.get(id)!.geometryResult!.meshes; return (origin?.[0] ?? 0) + positions[0]; };
 
-for (const [open, how] of [[false, 'before it was complete'], [true, 'before it was complete, while another change fails']] as const) it(`aligns a streamed document again whose reference was changed ${how} (#14950)`, async (t) => {
+for (const [failures, how] of [[0, 'before it was complete'], [1, 'before it was complete, while another change fails'], [2, 'before it was complete, while two changes fail one after the other']] as const) it(`aligns a streamed document again whose reference was changed ${how} (#14950)`, async (t) => {
   const entry = (id: string, eastings: number, idOffset: number): FederatedModel => ({ ...fixtureModel(id, { idOffset }), geometryResult: geometryAt(0), spatialReference: at(eastings) });
   useViewerStore.setState({ models: new Map([['a', entry('a', 0, 0)], ['b', entry('b', 100, 1000)]]), georefMutations: new Map(), anchorModelIdOverride: null });
   assert.equal(await realignLoadedFederation(), true);
@@ -48,24 +48,33 @@ for (const [open, how] of [[false, 'before it was complete'], [true, 'before it 
     setProgress: () => undefined, registerModelOffset: () => 5000, updateModel: useViewerStore.getState().updateModel,
     live: { placementIdentity: Promise.resolve(undefined), modelSourceIdentity: 'terrain', loadedBufferByteLength: 1, loadDiagnostics: null, format: 'landxml', shardGeneration: instancedShardSupplyToken('terrain') },
   } as unknown as ModelFinalizerContext);
-  let failing: Promise<boolean> | undefined;
-  const definition = deferred<void>();
-  if (open) {
-    const loaders = configureCrsLoaders({ gridFile: null, epsgDefinition: async () => { await definition.promise; return '+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs'; } });
+  /** Asks for a reference in a map system that is still to be downloaded, and lets that request fail. */
+  const change = (id: string, code: number) => {
+    const elsewhere = { ...at(465_130), horizontal: { id: `EPSG:${code}`, provenance: { source: 'test' as const } } };
+    useViewerStore.getState().addModel({ ...entry(id, 0, code), spatialReference: elsewhere });
+    useViewerStore.getState().setAnchorModelIdOverride(id);
+    const done = realignLoadedFederation();
+    return async () => { useViewerStore.getState().removeModel(id); definitions.get(code)!.resolve(); assert.equal(await done, false); };
+  };
+  const definitions = new Map([987_654, 987_655].map((code) => [code, deferred<void>()]));
+  let fail: (() => Promise<void>) | undefined;
+  if (failures > 0) {
+    const loaders = configureCrsLoaders({ gridFile: null, epsgDefinition: async (code) => { await definitions.get(Number(String(code).replace(/\D/g, '')))!.promise; return '+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs'; } });
     t.after(() => { configureCrsLoaders(loaders); restartCrsNetwork(); });
     restartCrsNetwork();
-    const elsewhere = { ...at(465_130), horizontal: { id: 'EPSG:987654', provenance: { source: 'test' as const } } };
-    useViewerStore.getState().addModel({ ...entry('c', 0, 2000), spatialReference: elsewhere });
-    useViewerStore.getState().setAnchorModelIdOverride('c');
-    failing = realignLoadedFederation();
+    fail = change('c', 987_654);
   }
   await finalize(fixtureModel('terrain').ifcDataStore, aligned, 'IFC4', { spatialReference: at(30), federatedLandXmlStreamingPlan: plan } as never);
-  if (open) {
+  if (fail) {
     await new Promise((done) => setTimeout(done, 20));
     assert.equal(xOf('terrain'), 30, 'fixture: the change is still open');
-    useViewerStore.getState().removeModel('c');
-    definition.resolve();
-    assert.equal(await failing, false);
+    await fail();
+  }
+  if (failures === 2) { // the second one comes before the document was aligned
+    const failAgain = change('d', 987_655);
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(xOf('terrain'), 30, 'fixture: the second change took over');
+    await failAgain();
   }
   await new Promise((done) => setTimeout(done, 20));
   assert.equal(xOf('terrain'), -70, 'beside the others, around the reference chosen meanwhile');

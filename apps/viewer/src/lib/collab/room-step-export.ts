@@ -52,8 +52,9 @@ function snapshotView(
     for (const [name, original] of attrs) {
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
-      if (value === undefined) {
-        if (!originalValue) continue;
+      if (value === undefined || value === null) {
+        // `null` was cleared in the room. The table does not have every Description and ObjectType of the file.
+        if (value === undefined && !originalValue) continue;
         const type = portable.dataStore.entities.getTypeName(sourceId);
         const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);

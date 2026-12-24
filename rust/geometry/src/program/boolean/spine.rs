@@ -17,7 +17,8 @@
 use super::state::{Cut, CutPlane, Frame, Steps};
 use super::BooleanMachine;
 use crate::processors::boolean::{
-    boolean_operator, host_stays_on_kept_side, BoundedPrismPlan, HalfSpacePlan, SingleCutterSubtract,
+    boolean_operator, half_space_covers_host, host_stays_on_kept_side, BoundedPrismPlan, HalfSpacePlan,
+    SingleCutterSubtract,
 };
 use crate::processors::BooleanClippingProcessor;
 use crate::{BoolFailureReason, BoolOp, Mesh, Result};
@@ -147,16 +148,18 @@ impl BooleanMachine {
             }
         }
         let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
-        // A host that only reaches up to the plane is left as a flat sheet.
-        let all_removed = clipped.is_empty() || host_stays_on_kept_side(&host, point, normal, !agreement);
-        if covered && all_removed {
-            // The bounded cut and the plane agree that nothing is left.
+        // The bounded cut left nothing, and the plane agrees. A host that only
+        // reaches up to the plane keeps its top as a flat sheet in `clipped`.
+        // The kernel's grid is coarser than f32: a thin layer that is really
+        // above the plane is empty there too, and only the plane clip has it.
+        if covered && (clipped.is_empty() || half_space_covers_host(&host, point, normal, agreement)) {
             return self.applied(steps, (Mesh::new(), false));
         }
         // The bounded prism subtract (or its build) failed. Taking more off the
         // hole of a cutter cuts more from the item than the file does: that
-        // host stays whole (#14734).
-        if self.cuts_a_hole() {
+        // host stays whole (#14734), unless the bounded cut took all but such
+        // a layer, which the plane clip then leaves.
+        if self.cuts_a_hole() && !covered {
             let kind = IfcType::IfcPolygonalBoundedHalfSpace.to_string();
             recorder.record_failure(BoolOp::Difference, BoolFailureReason::UnsupportedOperand(kind));
             return self.applied(steps, (host, false));
@@ -165,7 +168,8 @@ impl BooleanMachine {
         // superset of the bounded cut: the polygonal boundary is silently
         // dropped. Flag the loss.
         recorder.record_failure(BoolOp::Difference, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
-        let kept = match all_removed {
+        let deletes = clipped.is_empty() || host_stays_on_kept_side(&host, point, normal, !agreement);
+        let kept = match deletes && !covered {
             false => clipped,
             // Nothing says how much of a cutter the unread boundary covers:
             // leaving the cutter out never cuts too much (#14734).

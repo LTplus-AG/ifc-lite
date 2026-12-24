@@ -229,6 +229,32 @@ fn a_half_space_up_to_the_walls_top_leaves_no_volume() {
     }
 }
 
+/// 2^-18 m below the top a layer of 3.8 micrometres is left, 16 steps of an f32
+/// at 3 m; along the top nothing is. In metres the kernel's grid is coarser and
+/// takes both for the same cut, so its empty result must not count for the
+/// layer: that one stays, on record. In millimetres the grid tells them apart.
+#[test]
+fn a_thin_layer_above_a_bounded_cut_is_not_dropped() {
+    let below = 2.0_f64.powi(-18);
+    for unit in [1.0, 1000.0] {
+        let (along_the_top, _) = clip(&WALL, 3.0, "T", Cutter::Bounded, unit);
+        assert_eq!(along_the_top.triangle_count(), 0, "unit {unit}: along the top");
+
+        let (mesh, failures) = clip(&WALL, 3.0 - below, "T", Cutter::Bounded, unit);
+        let z = |pick: fn(f32, f32) -> f32| mesh.positions.chunks_exact(3).map(|p| p[2]).reduce(pick);
+        let (lo, hi) = (z(f32::min).expect("a layer is left"), z(f32::max).expect("a layer is left"));
+        assert_eq!(f64::from(hi), 3.0 * unit, "unit {unit}: the wall's own top");
+        let height = (f64::from(hi) - f64::from(lo)) / unit;
+        assert!((height - below).abs() < 1e-6, "unit {unit}: from {lo} to {hi}, exact height {below} m");
+        if unit == 1.0 {
+            assert!(
+                failures.iter().any(|f| f.reason == BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
+                "the plane stood in for the bounded cut: {failures:?}",
+            );
+        }
+    }
+}
+
 /// Without its boundary nothing says how far the half-space reaches, so the
 /// plane that stands in for it must not delete the wall, however far above the
 /// wall it lies. The loss is on record. The wall used to vanish from 5 mm on.

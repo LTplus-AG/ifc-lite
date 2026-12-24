@@ -205,6 +205,8 @@ export const pack01Ru = {
   "anonymizedExport.relations.connectedAriaLabel": "Связанные элементы",
   "anonymizedExport.relations.connectedDepthLabel": "Связанные, глубина",
   "anonymizedExport.relations.openingsLabel": "Проёмы",
+  "anonymizedExport.relations.projectionsLabel": "Выступы",
+  "anonymizedExport.relations.surfaceFeaturesLabel": "Элементы поверхности",
   "anonymizedExport.relations.fillingsLabel": "Заполнения проёмов и основа",
   "anonymizedExport.relations.aggregatesLabel": "Агрегация и вложенность (родители/потомки)",
   "anonymizedExport.relations.typeObjectsLabel": "Объекты типов",

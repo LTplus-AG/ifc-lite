@@ -22,12 +22,14 @@ pub(super) struct MappedResolution {
     pub representation_map_id: u32,
 }
 
-// Scoped to one IFC extraction, and cleared where the units change: a STEP id
-// is therefore unambiguous across schema and unit contexts. Targets and their
-// transforms remain per occurrence.
+// Scoped to one IFC extraction and keyed by the unit group a source was read in:
+// a STEP id is therefore unambiguous across schema and unit contexts. The budget
+// counts over all groups. Targets and their transforms remain per occurrence.
 #[derive(Default)]
 pub(super) struct MappedSourceCache {
-    entries: HashMap<u32, MappedSource>,
+    entries: HashMap<(Option<usize>, u32), MappedSource>,
+    /// The unit group being read, as `ProjectUnitMap::group_of` gives it.
+    group: Option<usize>,
     cached_items: usize,
     #[cfg(test)]
     pub loads: usize,
@@ -54,10 +56,9 @@ impl MappedSourceCache {
         }
     }
 
-    /// Forget what was read in other units (#14634).
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.cached_items = 0;
+    /// Read and keep sources in the units of `group` from here on (#14634).
+    pub(super) fn enter(&mut self, group: Option<usize>) {
+        self.group = group;
     }
 
     #[inline]
@@ -73,7 +74,7 @@ impl MappedSourceCache {
     ) -> Result<MappedSource, String> {
         let id = item.ref_at(slot::IfcMappedItem::MAPPING_SOURCE)
             .ok_or_else(|| format!("entity #{} has missing or invalid MappingSource", item.id))?;
-        if let Some(cached) = self.entries.get(&id) {
+        if let Some(cached) = self.entries.get(&(self.group, id)) {
             #[cfg(test)]
             { self.hits += 1; }
             return Ok(cached.clone());
@@ -86,7 +87,7 @@ impl MappedSourceCache {
             if self.cache_enabled() && self.entries.len() < MAX_VISITED_ITEMS
                 && item_count <= MAX_VISITED_ITEMS.saturating_sub(self.cached_items) {
                 self.cached_items += item_count;
-                self.entries.insert(id, value.clone());
+                self.entries.insert((self.group, id), value.clone());
             }
         }
         source
@@ -96,11 +97,12 @@ impl MappedSourceCache {
         &mut self, source: &MappedSource, router: &GeometryRouter,
         decoder: &mut EntityDecoder,
     ) -> ifc_lite_geometry::Result<Option<Matrix4<f64>>> {
-        if let Some(origin) = self.entries.get(&source.entity.id).and_then(|entry| entry.origin) {
+        let key = (self.group, source.entity.id);
+        if let Some(origin) = self.entries.get(&key).and_then(|entry| entry.origin) {
             return Ok(origin);
         }
         let origin = router.mapping_origin_transform(&source.entity, decoder)?;
-        if let Some(entry) = self.entries.get_mut(&source.entity.id) {
+        if let Some(entry) = self.entries.get_mut(&key) {
             entry.origin = Some(origin);
         }
         Ok(origin)

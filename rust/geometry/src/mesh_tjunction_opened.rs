@@ -10,16 +10,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 type Edge = (Key, Key);
 
-/// How many triangles meet at an edge before and after the slivers went.
-type Uses = FxHashMap<Edge, [u32; 2]>;
-
-/// How often the slivers are searched for flaps.
-const MAX_FLAP_PASSES: usize = 8;
-
 /// What the removal of the slivers did to the surface.
 pub(super) struct Opened {
     any: bool,
-    /// By sliver, whether it closed an edge that is open now.
+    /// By sliver, whether the surface is worse off without it.
     needed: Vec<bool>,
 }
 
@@ -34,9 +28,12 @@ impl Opened {
 }
 
 /// Compare the edges of the triangles `before` and `after` the `slivers` went.
-/// An edge is opened when an even number of triangles met at it and an odd
-/// number meets there now, counted without direction, since the triangles need
-/// not be oriented yet. A flap closes nothing, so `before` is taken without it.
+/// An edge is open when an odd number of triangles meets at it, counted without
+/// direction, since the triangles need not be oriented yet.
+///
+/// Slivers that share edges are one patch. If a patch leaves more open edges
+/// than it had, those of it on an edge that opened are needed. Otherwise it was
+/// a flap or a strip along a border, however divided, and none of it is.
 ///
 /// Dropping a sliver changes its own edges, and a split replaces one of them by
 /// others; the edges a split adds inside a triangle always come in pairs. So
@@ -46,7 +43,7 @@ pub(super) fn opened_edges(mesh: &Mesh, before: &[u32], after: &[u32], slivers: 
     let keys: Vec<Option<Key>> = (0..(mesh.positions.len() / 3) as u32)
         .map(|i| Some(key_of(mesh, i, true)).filter(|key| corners.contains(key)))
         .collect();
-    let mut uses = Uses::default();
+    let mut uses: FxHashMap<Edge, [u32; 2]> = FxHashMap::default();
     for (when, triangles) in [before, after].into_iter().enumerate() {
         for t in triangles.chunks_exact(3) {
             for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -66,39 +63,36 @@ pub(super) fn opened_edges(mesh: &Mesh, before: &[u32], after: &[u32], slivers: 
             [canon(a, b), canon(b, c), canon(c, a)]
         })
         .collect();
-    let flaps = take_flaps(&edges, &mut uses);
-    let opened = |&[before, after]: &[u32; 2]| before.is_multiple_of(2) && !after.is_multiple_of(2);
-    let closed_one = |edges: &[Edge; 3]| edges.iter().any(|edge| uses.get(edge).is_some_and(opened));
-    Opened {
-        any: uses.values().any(opened),
-        needed: edges.iter().zip(flaps).map(|(edges, flap)| !flap && closed_one(edges)).collect(),
+    // Join the slivers at each edge; the lowest index stands for the patch.
+    let mut patch: Vec<usize> = (0..edges.len()).collect();
+    let mut owner: FxHashMap<Edge, usize> = FxHashMap::default();
+    for (k, sides) in edges.iter().enumerate() {
+        for edge in sides.iter().filter(|(a, b)| a != b) {
+            let (a, b) = (first_of(&mut patch, *owner.entry(*edge).or_insert(k)), first_of(&mut patch, k));
+            patch[a.max(b)] = a.min(b);
+        }
     }
+    let mut any = false;
+    let mut more_open = vec![0_i64; edges.len()];
+    for (edge, &[before, after]) in &uses {
+        let change = i64::from(after % 2) - i64::from(before % 2);
+        match owner.get(edge) {
+            Some(&k) => more_open[first_of(&mut patch, k)] += change,
+            None => any |= change > 0, // from a split, on no sliver
+        }
+    }
+    let opened = |edge: &Edge| uses.get(edge).is_some_and(|n| n[0].is_multiple_of(2) && !n[1].is_multiple_of(2));
+    let needed: Vec<bool> = (0..edges.len())
+        .map(|k| more_open[first_of(&mut patch, k)] > 0 && edges[k].iter().any(opened))
+        .collect();
+    Opened { any: any || needed.contains(&true), needed }
 }
 
-/// Take the slivers that hang on by one edge out of the count before. With two
-/// of its edges open, a sliver leaves fewer open edges when it goes than while
-/// it is there. That can make its neighbour a flap too, so a strip along a
-/// border is searched from both ends in turn.
-fn take_flaps(edges: &[[Edge; 3]], uses: &mut Uses) -> Vec<bool> {
-    let mut flaps = vec![false; edges.len()];
-    for pass in 0..MAX_FLAP_PASSES {
-        let mut found = false;
-        for step in 0..edges.len() {
-            let k = if pass.is_multiple_of(2) { step } else { edges.len() - 1 - step };
-            let open = |edge: &&Edge| uses.get(*edge).is_some_and(|n| !n[0].is_multiple_of(2));
-            if flaps[k] || edges[k].iter().filter(open).count() < 2 {
-                continue;
-            }
-            (flaps[k], found) = (true, true);
-            for edge in &edges[k] {
-                if let Some(n) = uses.get_mut(edge) {
-                    n[0] = n[0].saturating_sub(1);
-                }
-            }
-        }
-        if !found {
-            break;
-        }
+/// The lowest index of the patch `k` is in, with a shorter way there next time.
+fn first_of(patch: &mut [usize], mut k: usize) -> usize {
+    while patch[k] != k {
+        patch[k] = patch[patch[k]];
+        k = patch[k];
     }
-    flaps
+    k
 }

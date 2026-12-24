@@ -250,16 +250,23 @@ fn an_open_box_gets_no_crack_at_its_extra_corner() {
     }
 }
 
-/// A strip of slivers along an open border closes nothing: it goes whole, not
-/// only the one at its end.
+/// Slivers that only hang on to a surface by one edge close nothing: they go,
+/// as a single flap, as a strip along the border, and as a flap divided in three.
 #[test]
-fn a_strip_along_an_open_border_goes() {
-    let mut mesh = Mesh::new();
-    mesh.positions = vec![0., 0., 0., 1., 0., 0., 0.5, 1., 0., 0.5, -5e-6, 0., 0.25, -4e-6, 0., 0.75, -4e-6, 0.];
-    mesh.normals = [0., 0., 1.].repeat(6);
-    mesh.indices = vec![0, 1, 2, 0, 3, 1, 0, 4, 3, 3, 5, 1];
-    mesh.clean_degenerate_watertight();
-    assert_eq!(mesh.indices, [0, 1, 2]);
+fn slivers_along_an_open_border_go() {
+    for (name, points, slivers) in [
+        ("flap", vec![[0.5, 5e-6]], vec![[0, 1, 3]]),
+        ("strip", vec![[0.5, -5e-6], [0.25, -4e-6], [0.75, -4e-6]], vec![[0, 3, 1], [0, 4, 3], [3, 5, 1]]),
+        ("divided flap", vec![[0.5, 5e-6], [0.5, 2e-6]], vec![[0, 1, 4], [1, 3, 4], [3, 0, 4]]),
+    ] {
+        let mut mesh = Mesh::new();
+        mesh.positions = vec![0., 0., 0., 1., 0., 0., 0.5, 1., 0.];
+        mesh.positions.extend(points.iter().flat_map(|&[x, y]| [x, y, 0.0_f32]));
+        mesh.normals = [0., 0., 1.].repeat(3 + points.len());
+        mesh.indices = [0, 1, 2].into_iter().chain(slivers.into_iter().flatten()).collect();
+        mesh.clean_degenerate_watertight();
+        assert_eq!(mesh.indices, [0, 1, 2], "{name}");
+    }
 }
 
 /// Whichever triangle is missing from a sheet with rows and columns under the

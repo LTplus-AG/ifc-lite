@@ -14,6 +14,8 @@ interface GanttEmptyStateProps {
   streamed?: boolean;
   /** When true, the active model has a spatial hierarchy — enables the CTA. */
   canGenerate?: boolean;
+  /** Already-localized reason why generating is currently blocked. */
+  generateBlockedMessage?: string;
   /** Human-readable extraction error (last parser failure), if any. */
   extractionError?: string | null;
   /** The extraction contains at least one visible IfcWorkPlan container. */
@@ -44,6 +46,7 @@ export function GanttEmptyState({
   hasModel,
   streamed,
   canGenerate,
+  generateBlockedMessage,
   extractionError,
   hasWorkPlans,
   selectedScheduleEmpty,
@@ -126,7 +129,12 @@ export function GanttEmptyState({
               <p className="text-xs text-muted-foreground max-w-xs">
                 {emptyStateHelperText(t, Boolean(canGenerate && onGenerate), Boolean(onImport))}
               </p>
+              {!canGenerate && generateBlockedMessage && (
+                <p className="text-xs text-muted-foreground max-w-md">{generateBlockedMessage}</p>
+              )}
             </div>
+          ) : !canGenerate && generateBlockedMessage ? (
+            <p className="text-xs text-muted-foreground max-w-md">{generateBlockedMessage}</p>
           ) : null}
         </>
       ) : (
@@ -161,7 +169,12 @@ export function GanttEmptyState({
               <p className="text-xs text-muted-foreground max-w-xs">
                 {emptyStateHelperText(t, Boolean(canGenerate && onGenerate), Boolean(onImport))}
               </p>
+              {!canGenerate && generateBlockedMessage && (
+                <p className="text-xs text-muted-foreground max-w-md">{generateBlockedMessage}</p>
+              )}
             </div>
+          ) : !canGenerate && generateBlockedMessage ? (
+            <p className="text-xs text-muted-foreground max-w-md">{generateBlockedMessage}</p>
           ) : null}
         </>
       )}

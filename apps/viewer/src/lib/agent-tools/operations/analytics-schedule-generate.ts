@@ -5,6 +5,7 @@ import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
 import { mutationPermission } from '@/store/mutation-permission';
 import { generateScheduleFromSpatialHierarchy, type GenerateScheduleOptions } from '@/components/viewer/schedule/generate-schedule';
+import { scheduleGeometryContextForModel } from '@/components/viewer/schedule/useScheduleGeometryContext';
 import { generatedExtraction } from '@/lib/schedule/generated-extraction';
 import { operation } from './contract';
 import { matchesJsonSnapshot, metadata, checkpoint } from './analytics-common';
@@ -25,8 +26,11 @@ const datesOutOfRange = () => invalidInput('invalid-value', 'The schedule start 
 export const analyticsScheduleGenerateOperations = [
   operation(metadata('schedule.generatePreview', 'gantt', 'Generate the native spatial/height-strategy candidate with exact order, dates, duration, lag, linked sequences, subgrouping and optional IfcWorkPlan. Does not change the model.', ['read'], output), schema, (i, c) => {
     if (!Number.isFinite(Date.parse(i.settings.startDate))) throw invalidInput('invalid-value', 'Invalid schedule start date.');
-    const model = useViewerStore.getState().models.get(c.model.id);
-    const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, { meshes: model?.geometryResult?.meshes ?? [], idOffset: model?.idOffset ?? 0 }, c.model.mutationView());
+    const state = useViewerStore.getState();
+    const model = state.models.get(c.model.id);
+    const modelContext = scheduleGeometryContextForModel(state, model);
+    if (i.settings.strategy === 'IfcElement' && modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
+    const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, modelContext, c.model.mutationView());
     if (preview.datesOutOfRange) throw datesOutOfRange();
     return { extraction: generatedExtraction(preview.extraction, preview.empty ? null : i.work_plan_name.trim() || null), groups: preview.groupCount, products: preview.productCount, finish: preview.finishDate, empty: preview.empty };
   }),
@@ -42,7 +46,9 @@ export const analyticsScheduleGenerateOperations = [
     if (!matchesJsonSnapshot(s.scheduleData, i.expected_json)) throw stale('Timeline changed since inspection.');
     if (!Number.isFinite(Date.parse(i.settings.startDate))) throw invalidInput('invalid-value', 'Invalid schedule start date.');
     const model = s.models.get(c.model.id);
-    const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, { meshes: model?.geometryResult?.meshes ?? [], idOffset: model?.idOffset ?? 0 }, c.model.mutationView());
+    const modelContext = scheduleGeometryContextForModel(s, model);
+    if (i.settings.strategy === 'IfcElement' && modelContext?.geometryUnavailableReason) throw unavailable(modelContext.geometryUnavailableReason);
+    const preview = generateScheduleFromSpatialHierarchy(c.model.store, i.settings, modelContext, c.model.mutationView());
     if (preview.datesOutOfRange) throw datesOutOfRange();
     if (preview.empty || !preview.groupCount) throw unavailable('The native generator found no groups/products for this strategy.');
     const extraction = generatedExtraction(preview.extraction, i.work_plan_name.trim() || null); checkpoint(c);

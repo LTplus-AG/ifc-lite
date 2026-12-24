@@ -16,10 +16,9 @@
 
 use std::fmt::Write as _;
 
-use ifc_lite_processing::{process, MeshData, MeshFrame, ProcessingRequest};
+use ifc_lite_processing::{process, ElementFilter, MeshData, MeshFrame, ProcessingRequest};
 
 use crate::error::ExportError;
-use crate::visibility::ElementFilter;
 use ifc_lite_geometry::math::frame::zup_to_yup;
 
 /// Options for OBJ export.

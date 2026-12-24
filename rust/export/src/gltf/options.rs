@@ -2,7 +2,8 @@
 //! Public glTF/GLB export options, coverage stats, and mesh visibility filter.
 
 use crate::error::ExportError;
-use ifc_lite_processing::{MeshData, TessellationQuality};
+use ifc_lite_processing::{ElementFilter, MeshData, ProcessingRequest, TessellationQuality};
+use std::sync::Arc;
 
 /// Options for glTF/GLB export.
 ///
@@ -166,6 +167,19 @@ impl GltfOptions {
         self
     }
 
+    fn element_filter(&self) -> ElementFilter {
+        ElementFilter::new(&self.hidden, self.isolated.as_deref(), &self.hidden_types)
+    }
+
+    /// `base` with what every from-bytes assembler asks of the pass: these
+    /// options' detail, and no meshing of the products they exclude.
+    pub(super) fn request(&self, base: ProcessingRequest) -> ProcessingRequest {
+        let filter = self.element_filter();
+        base.quality(self.tessellation_quality)
+            .layer_slicing(self.layer_slicing)
+            .element_filter((!filter.keeps_everything()).then(|| Arc::new(filter)))
+    }
+
     /// The assemblers other than the in-memory GLB one cannot carry textures.
     pub(super) fn refuse_textures(&self, assembler: &'static str) -> Result<(), ExportError> {
         match self.textures {
@@ -188,21 +202,15 @@ pub struct GltfStats {
 }
 
 /// Precomputed visibility filter: the shared id/type filters
-/// ([`crate::visibility::ElementFilter`], hashed once per export) plus glTF's
+/// ([`ElementFilter`], the one the pass skips products by) plus glTF's
 /// geometry sanity gate.
 pub(super) struct VisibilityFilter {
-    ids: crate::visibility::ElementFilter,
+    ids: ElementFilter,
 }
 
 impl VisibilityFilter {
     pub(super) fn new(opts: &GltfOptions) -> Self {
-        Self {
-            ids: crate::visibility::ElementFilter::new(
-                &opts.hidden,
-                opts.isolated.as_deref(),
-                &opts.hidden_types,
-            ),
-        }
+        Self { ids: opts.element_filter() }
     }
 
     pub(super) fn visible(&self, mesh: &MeshData) -> bool {

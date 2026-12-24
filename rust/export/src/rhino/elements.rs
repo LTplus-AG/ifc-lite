@@ -13,12 +13,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ifc_lite_geometry::math::mat4;
-use ifc_lite_processing::{InstanceRecord, MeshData};
+use ifc_lite_processing::{ElementFilter, InstanceRecord, MeshData};
 
 use super::options::RhinoSceneOptions;
 use crate::model::EntityRow;
 use crate::scene_input::{is_space, is_void_volume, SceneInput};
-use crate::visibility::ElementFilter;
 
 /// What the pipeline says about an element, from its first submesh or its
 /// instance record.

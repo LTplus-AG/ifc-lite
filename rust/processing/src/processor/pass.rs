@@ -293,6 +293,7 @@ pub(super) fn run<'c>(
         },
         sink,
     );
+    ctx.skip_excluded(req.element_filter.as_deref(), &entity_jobs);
     let finishes = finish_join(content, req, &facts, &ctx);
     let mut appearance = AppearanceResolver::new(
         element_material_color,
@@ -343,10 +344,7 @@ pub(super) fn run<'c>(
 
         processed_jobs += jobs_chunk.len();
         total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();
-        total_triangles += chunk_meshes
-            .iter()
-            .map(|m| m.triangle_count())
-            .sum::<usize>();
+        total_triangles += chunk_meshes.iter().map(|m| m.triangle_count()).sum::<usize>();
 
         if !chunk_meshes.is_empty() {
             total_meshes += chunk_meshes.len();

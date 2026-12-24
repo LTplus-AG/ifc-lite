@@ -63,6 +63,16 @@ impl Framed {
     fn u64(&mut self, v: u64) {
         self.field(&v.to_le_bytes());
     }
+    /// An id set, whatever order it iterates in; `None` distinct from empty.
+    fn ids(&mut self, ids: Option<impl Iterator<Item = u32>>) {
+        self.u8(u8::from(ids.is_some()));
+        let Some(ids) = ids else { return };
+        let mut sorted: Vec<u32> = ids.collect();
+        sorted.sort_unstable();
+        self.u64(sorted.len() as u64);
+        let bytes: Vec<u8> = sorted.iter().flat_map(|id| id.to_le_bytes()).collect();
+        self.field(&bytes);
+    }
     fn finish(self) -> [u8; 32] {
         self.0.finalize().into()
     }
@@ -87,6 +97,7 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         door_topology,
         spatial_topology: _,
         entity_ids,
+        element_filter,
         entity_index,
         cancel,
     } = req;
@@ -131,16 +142,15 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
     }
     h.u8(u8::from(*instancing));
     h.u8(u8::from(*drop_non_finite));
-    match entity_ids {
-        None => h.u8(0),
-        Some(ids) => {
-            h.u8(1);
-            let mut sorted: Vec<u32> = ids.iter().copied().collect();
-            sorted.sort_unstable();
-            h.u64(sorted.len() as u64);
-            let bytes: Vec<u8> = sorted.iter().flat_map(|id| id.to_le_bytes()).collect();
-            h.field(&bytes);
-        }
+    h.ids(entity_ids.as_deref().map(|ids| ids.iter().copied()));
+    h.u8(u8::from(element_filter.is_some()));
+    if let Some(filter) = element_filter {
+        h.ids(Some(filter.hidden.iter().copied()));
+        h.ids(filter.isolated.as_ref().map(|ids| ids.iter().copied()));
+        let mut types: Vec<&str> = filter.hidden_types.iter().map(String::as_str).collect();
+        types.sort_unstable();
+        h.u64(types.len() as u64);
+        types.iter().for_each(|name| h.field(name.as_bytes()));
     }
     Ok(h.finish())
 }

@@ -181,7 +181,7 @@ export const pack48It = {
   "zonesPanel.roomPanel.leaveAbandonsUploadLabel": "Esci (abbandona il caricamento)",
   "zonesPanel.roomPanel.leaveRoomLabel": "Esci dalla sessione",
   "zonesPanel.roomPanel.leaveUnsentTitle": "Uscire con modifiche non inviate?",
-  "zonesPanel.roomPanel.leaveUnsentDescription": "Alcune delle tue modifiche sono solo su questo dispositivo e non sono state inviate alla sessione. Uscendo vengono scartate. Per conservarle, esporta prima il modello. Solo un file IFC (STEP) conserva le modifiche al programma, IFCX no.",
+  "zonesPanel.roomPanel.leaveUnsentDescription": "Alcune delle tue modifiche sono solo su questo dispositivo e non sono state inviate alla sessione. Numero di queste modifiche: {count}. Uscendo vengono scartate. Per conservarle, esporta prima il modello. Solo un file IFC (STEP) conserva le modifiche al programma, IFCX no.",
   "zonesPanel.roomPanel.leaveUnsentConfirm": "Esci e scarta modifiche",
   "zonesPanel.roomPanel.copyLinkFailed": "Impossibile copiare il link di invito. Controlla la connessione e l'accesso agli appunti, poi riprova.",
   "zonesPanel.roomPanel.revokeLinkFailed": "Impossibile revocare il link di condivisione. I link già condivisi continuano a funzionare.",

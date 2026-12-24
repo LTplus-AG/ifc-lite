@@ -9,15 +9,15 @@ import { revertedMutationIds } from './mutation-inverse-registry.js';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 
 /**
- * Whether leaving the room discards work that is nowhere else. Leaving removes the models of someone who joined; whoever
- * shared a model keeps it with its edits. A schedule is never sent to the room.
+ * How many changes leaving the room discards that are nowhere else. Leaving removes the models of someone who joined; whoever
+ * shared a model keeps it with its edits. A schedule is never sent to the room, and its edits count as one change.
  */
-export function leavingLosesEdits(api: StoreApi<ViewerState>): boolean {
+export function editsLostByLeaving(api: StoreApi<ViewerState>): number {
   const state = api.getState();
-  if (state.collabSeedPhase !== 'none') return false; // Only the person who shared the model seeds the room.
-  return [...state.collabRoomModels.keys()].some((modelId) => {
+  if (state.collabSeedPhase !== 'none') return 0; // Only the person who shared the model seeds the room.
+  return [...state.collabRoomModels.keys()].reduce((count, modelId) => {
     const view = state.getMutationView(modelId);
-    return hasPendingScheduleEdits(state, modelId)
-      || (view ? unsentEdits(view, revertedMutationIds(api, modelId)).length > 0 : false);
-  });
+    return count + (hasPendingScheduleEdits(state, modelId) ? 1 : 0)
+      + (view ? unsentEdits(view, revertedMutationIds(api, modelId)).length : 0);
+  }, 0);
 }

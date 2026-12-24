@@ -275,6 +275,9 @@ describe('the units of a shared file', () => {
     }
     const [old] = await join(shared), ofWall = (sets: typeof untouched.sets) => sets.find(({ name }) => name === 'Qto_WallBaseQuantities')!.quantities;
     assert.deepEqual((await lengths(old!)).sets, untouched.sets);
+    // 3 is 3 m and 200 is 200 mm there, and nothing tells them apart: no length gets the unit of the file.
+    const shownUnit = (type: QuantityType) => resolveQuantityDisplay(3, type, currentProjectUnitContext(old!, null).value!, {}).unit;
+    assert.deepEqual([shownUnit(QuantityType.Length), shown(old!)], [null, '200 null']);
     // An edit there is in the unit the number was sent in: 4 is 4 m. One in a unit nobody can read is not written as millimetres.
     const change = (name: string, value: number) => collab.setQuantityValue(shared.doc, wall, 'Qto_WallBaseQuantities', name, value);
     t.mock.method(console, 'warn', () => {});
@@ -379,5 +382,6 @@ describe('the units of a shared file', () => {
     assert.deepEqual(read((view) => view.setPositionalAttribute(project, 8, '#99')), ['unavailable', undefined]);
     assert.deepEqual(read((view) => view.setAttribute(project, 'UnitsInContext', '$')), ['unavailable', undefined]);
     assert.deepEqual(read((view) => view.deleteEntity(project)), ['unavailable', undefined]);
+    assert.deepEqual(read((view) => view.setEntityType(project, 'IFCPROJECTLIBRARY')), ['unavailable', undefined]);
   });
 });

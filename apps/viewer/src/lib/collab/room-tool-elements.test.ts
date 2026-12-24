@@ -499,12 +499,12 @@ describe('a long polyline outside a room (#14700)', () => {
     await sharedRoom();
     useViewerStore.setState({ collabRoomId: null, collabSession: null, collabRoomModels: new Map() });
     const state = () => useViewerStore.getState();
-    const id = recordModellingCommit(useViewerStore, MODEL, (editor) => editor.addEntity('IFCPOLYLINE',
-      [Array.from({ length: 10_000 }, (_, i) => `#${i % 2 ? 5 : 5}`)]).expressId);
+    const points = () => Array.from({ length: 10_000 }, (_, i) => `#${i % 2 ? 5 : 1}`);
+    const id = recordModellingCommit(useViewerStore, MODEL, (editor) => editor.addEntity('IFCPOLYLINE', [points()]).expressId);
     state().undo(MODEL);
     assert.equal(state().mutationViews.get(MODEL)!.getNewEntity(id), null);
     state().redo(MODEL);
-    assert.ok(state().mutationViews.get(MODEL)!.getNewEntity(id));
+    assert.deepEqual(state().mutationViews.get(MODEL)!.getNewEntity(id)?.attributes[0], points());
     assert.equal(messages.mock.callCount(), 0);
   });
 });

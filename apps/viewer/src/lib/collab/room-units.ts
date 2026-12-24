@@ -9,7 +9,7 @@ import {
 } from '@ifc-lite/parser';
 import type { Quantity } from '@ifc-lite/data';
 import { QUANTITY_TYPE_UNIT } from '@/lib/units/display';
-import { roomSymbolicSource } from './room-symbolic-source';
+import { roomSymbolicSource, type RoomSymbolicSource } from './room-symbolic-source';
 
 /** A file without a unit assignment is read in SI, also by its owner. Naming the metre keeps it apart from one we know nothing about. */
 const NONE_DECLARED: SlotUnits = { LENGTHUNIT: { symbol: 'm', siScale: 1 } };
@@ -68,13 +68,37 @@ export const holdsFileUnits = (roomStore: IfcDataStore): boolean => seededInFile
 export const quantityInRoom = (roomStore: IfcDataStore, quantity: Quantity, units: SlotUnits | undefined): number | null =>
   seededInFileUnits.has(roomStore) ? inUnitOfFile(quantity, units) : quantity.value;
 
+const ownUnitTypes = new WeakMap<IfcDataStore, ReadonlySet<string>>();
+
+/** The unit types of which some shared quantity has a unit of its own, so that its number is not in the unit of the file. */
+function typesWithOwnUnit({ dataStore, structuredQuantities }: RoomSymbolicSource, units: SlotUnits): ReadonlySet<string> {
+  const known = ownUnitTypes.get(dataStore);
+  if (known) return known;
+  const types = new Set<string>();
+  for (const id of structuredQuantities.keys()) for (const { quantities } of dataStore.getQuantities(id)) for (const quantity of quantities) {
+    const kind = QUANTITY_TYPE_UNIT[quantity.type];
+    if (kind && inUnitOfFile(quantity, units) !== quantity.value) types.add(kind.unitType);
+  }
+  ownUnitTypes.set(dataStore, types);
+  return types;
+}
+
+/**
+ * What the file in the room says of the units of a room that does not name them. Such a room holds a quantity with a
+ * unit of its own as the bare number, with nothing to tell it from the others: no unit is claimed for its type then.
+ */
+function unitsByFile(source: RoomSymbolicSource): SlotUnits | undefined {
+  const units = roomUnitsOf(source.dataStore);
+  return units && { ...units, ...Object.fromEntries([...typesWithOwnUnit(source, units)].map((type) => [type, null])) };
+}
+
 /**
  * Give a rebuilt model its file's units. A room that does not name them may still hold the file; otherwise they are
  * not known, and its numbers are shown without a unit. A model that was IFCX to begin with is SI and stays so.
  */
 export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
-  const file = roomSymbolicSource(store)?.dataStore;
-  const units = slot.units ?? (file && roomUnitsOf(file));
+  const source = roomSymbolicSource(store);
+  const units = slot.units ?? (source && unitsByFile(source));
   if (!units && slot.schemaVersion === 'IFC5') return;
   if (slot.units) seededInFileUnits.add(store);
   declareProjectUnits(store.entityIndex, new Map(Object.entries(units ?? {})));

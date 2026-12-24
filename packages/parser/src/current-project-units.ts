@@ -22,10 +22,11 @@ export function liveProjectIds(store: IfcDataStore, view?: MetadataReadView, lim
     return ids;
 }
 
-/** Whether the view takes away the unit assignment of a project the store holds, or puts another in its place. */
+/** Whether the view takes away a project the store holds or its unit assignment, or puts another assignment in its place. */
 function unitContextEdited(store: IfcDataStore, view: MetadataReadView): boolean {
+    const live = new Set(liveProjectIds(store, view));
     for (const { expressId } of iterateEffectiveEntities(store, undefined, ['IfcProject'])) {
-        if (view.isDeleted(expressId) || editsUnitContext(view, expressId)) return true;
+        if (!live.has(expressId) || editsUnitContext(view, expressId)) return true;
     }
     return false;
 }

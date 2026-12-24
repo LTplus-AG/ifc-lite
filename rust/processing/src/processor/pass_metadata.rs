@@ -9,8 +9,6 @@ use super::jobs::build_color_updates_for_jobs;
 use super::pass::PassContext;
 use super::ProcessingSink;
 use ifc_lite_core::EntityDecoder;
-#[cfg(not(target_arch = "wasm32"))]
-use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 pub(super) fn element_material_fallbacks(
@@ -29,10 +27,9 @@ pub(super) fn element_material_fallbacks(
 }
 
 /// Fill in a chunk's identity (GlobalId, Name, shape reference), then its
-/// appearance. The native pass decodes the identities in parallel with a
-/// thread-local decoder, reads the appearance records ahead in parallel and
-/// resolves the appearances serially (cache hits). The wasm32 build runs both
-/// steps serially on the shared decoder.
+/// appearance. The native pass reads the records of both on all threads and
+/// then resolves the appearances serially from them. The wasm32 build runs
+/// both steps serially on the shared decoder.
 pub(super) fn populate_metadata(
     chunk: &mut [EntityJob],
     ctx: &PassContext<'_>,
@@ -41,36 +38,12 @@ pub(super) fn populate_metadata(
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let content = ctx.content;
-        if chunk.len() > 16 && rayon::current_num_threads() > 1 {
-            let entity_index = ctx.entity_index.clone();
-            chunk.par_iter_mut().for_each(|job| {
-                if !job.needs_identity() {
-                    return;
-                }
-                let local_decoder = entity_index.decoder(content);
-                // #3987: this decoder is read once; an entity-cache clone is never reused.
-                let Ok(entity) = local_decoder.decode_at_uncached(job.start, job.end) else {
-                    return;
-                };
-                job.set_identity(&entity);
-            });
-            appearance.read_ahead(chunk, &ctx.geometry_style_index, decoder);
-        } else {
-            let local_decoder = ctx.entity_index.decoder(content);
-            for job in chunk.iter_mut() {
-                if !job.needs_identity() {
-                    continue;
-                }
-                let Ok(entity) = local_decoder.decode_at_uncached(job.start, job.end) else {
-                    continue;
-                };
-                job.set_identity(&entity);
-            }
-        }
+        appearance.read_ahead(chunk, &ctx.geometry_style_index, || ctx.entity_index.decoder(ctx.content), decoder);
         for job in chunk.iter_mut() {
+            job.lend_records(decoder);
             appearance.resolve(job, &ctx.geometry_style_index, decoder);
         }
+        decoder.lend_records(None);
     }
     #[cfg(target_arch = "wasm32")]
     for job in chunk.iter_mut() {

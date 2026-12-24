@@ -8,9 +8,10 @@
 //! colour. Before a chunk is meshed, [`EntityJob::set_identity`] reads the
 //! GlobalId, Name and `IfcProductDefinitionShape` reference, and
 //! [`AppearanceResolver::resolve`] turns that reference into the element colour
-//! and presentation layer. The native pass runs the first step under
-//! `par_iter_mut` and the second serially, over records it read ahead on all
-//! threads; the wasm32 build runs both serially.
+//! and presentation layer. The native pass runs the first step on all threads,
+//! together with reading the records the second one walks, runs the second
+//! serially, and lends the same records to the worker that meshes the product
+//! (`read_ahead`). The wasm32 build runs both steps serially.
 //! Each step has one body, whichever scheduler calls it.
 
 use crate::style::GeometryStyleInfo;
@@ -38,6 +39,9 @@ pub(super) struct EntityJob {
     /// id to render directly (baking its MappingOrigin) instead of walking the
     /// element's `IfcProductDefinitionShape`. `None` for ordinary product jobs.
     pub(super) representation_map_id: Option<u32>,
+    /// The records of this product the metadata step read, until it is meshed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) records: read_ahead::JobRecords,
 }
 
 impl EntityJob {
@@ -149,6 +153,22 @@ impl AppearanceResolver {
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "job_read_ahead.rs"]
 mod read_ahead;
+
+#[cfg(target_arch = "wasm32")]
+impl EntityJob {
+    /// The browser build keeps no records with a job.
+    pub(super) fn lend_records(&self, _decoder: &mut ifc_lite_core::EntityDecoder) -> Option<DecodedEntity> {
+        None
+    }
+}
+
+/// Drop the records of meshed jobs, on all threads.
+pub(super) fn release_records(jobs: &mut [EntityJob]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    read_ahead::release(jobs);
+    #[cfg(target_arch = "wasm32")]
+    let _ = jobs;
+}
 
 #[cfg(test)]
 #[path = "job_appearance_tests.rs"]

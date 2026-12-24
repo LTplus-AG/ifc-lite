@@ -52,11 +52,11 @@ pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<M
 /// as orphan meshes. Chunks run one at a time, so everything past the mark is
 /// this chunk's.
 pub(super) fn run_accepted_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> Option<(Vec<MeshData>, Vec<crate::element::StyleSource>)> {
-    let Some(cancel) = &ctx.cancel else { return Some(run_chunk(jobs, ctx)) };
     let collector = &ctx.raw_instance_collector;
     let mark = collector.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
     let chunk = run_chunk(jobs, ctx);
-    if !cancel.load(std::sync::atomic::Ordering::Acquire) {
+    super::job::release_records(jobs);
+    if !ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
         return Some(chunk);
     }
     collector.lock().unwrap_or_else(std::sync::PoisonError::into_inner).truncate(mark);

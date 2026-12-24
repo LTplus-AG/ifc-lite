@@ -227,7 +227,11 @@ fn mesh_job<'c>(
     let mut decoder = WorkerCacheGuard::new(local_decoder, worker_point_cache, worker_decoder_cache);
 
     let span = crate::execution::JobSpan { id: job.id, start: job.start, end: job.end };
-    let entity = match crate::execution::decode_job(&mut decoder, span, crate::execution::SchedulerPolicy::PerJob) {
+    let read = match job.lend_records(&mut decoder) {
+        Some(product) => Ok(crate::execution::JobEntity::Owned(product)),
+        None => crate::execution::decode_job(&mut decoder, span, crate::execution::SchedulerPolicy::PerJob),
+    };
+    let entity = match read {
         Ok(entity) => entity,
         Err(_) => {
             ctx.diag.note_refused_input(decoder.refused_records() > 0);

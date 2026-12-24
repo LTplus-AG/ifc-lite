@@ -28,6 +28,8 @@ impl EntityJob {
             element_style: crate::element::StyleSource::Unstyled,
             metadata: Default::default(),
             representation_map_id: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            records: Default::default(),
         }
     }
 

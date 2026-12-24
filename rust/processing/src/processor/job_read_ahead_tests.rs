@@ -38,20 +38,23 @@ fn model() -> String {
     content
 }
 
-fn jobs(decoder: &EntityDecoder) -> Vec<EntityJob> {
-    (0..JOBS)
-        .map(|n| {
-            let id = 1000 + 10 * n;
-            let mut job = EntityJob::new(id, IfcType::IfcWall, 0, 0);
-            job.set_identity(&decoder.read_ahead(id).expect("a readable product"));
-            job
-        })
-        .collect()
+fn jobs(content: &str) -> Vec<EntityJob> {
+    let index = build_entity_index(content);
+    let job = |n| {
+        let id = 1000 + 10 * n;
+        EntityJob::new(id, IfcType::IfcWall, index[&id].0, index[&id].1)
+    };
+    (0..JOBS).map(job).collect()
+}
+
+fn lenient(content: &str) -> EntityDecoder<'_> {
+    EntityDecoder::with_index(content, build_entity_index(content))
 }
 
 /// Colour, its source and the layer of every job, and the refused records.
 fn appearances(content: &str, ahead: bool, layers: bool, chunk: usize) -> (Vec<String>, Vec<u32>) {
-    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals();
+    let mut decoder = lenient(content).with_strict_reals();
+    let identity = lenient(content);
     let styled = |id, red| (id, GeometryStyleInfo::from_color([red, 0.5, 0.5, 1.]));
     // The second chunk on sees another style index, as after the deferred replay.
     let indexes: [Styles; 2] = [
@@ -61,13 +64,20 @@ fn appearances(content: &str, ahead: bool, layers: bool, chunk: usize) -> (Vec<S
     let assigned = [(61, "leaf".to_string()), (72, "source".to_string())].into_iter().collect();
     let materials = [(1010, [0.1, 0.2, 0.3, 1.])].into_iter().collect();
     let mut resolver = AppearanceResolver::new(materials, assigned, layers);
-    let mut jobs = jobs(&decoder);
+    let mut jobs = jobs(content);
     for (n, jobs) in jobs.chunks_mut(chunk).enumerate() {
         let styles = &indexes[n.min(1)];
         if ahead {
-            resolver.read_ahead(jobs, styles, &mut decoder);
+            resolver.read_ahead(jobs, styles, || lenient(content), &mut decoder);
         }
-        jobs.iter_mut().for_each(|job| resolver.resolve(job, styles, &mut decoder));
+        for job in jobs.iter_mut() {
+            match ahead {
+                true => drop(job.lend_records(&mut decoder)),
+                false => job.set_identity(&identity.decode_at_uncached(job.start, job.end).unwrap()),
+            }
+            resolver.resolve(job, styles, &mut decoder);
+        }
+        release(jobs);
     }
     let mut refused = decoder.refused_record_ids();
     refused.sort_unstable();
@@ -77,7 +87,7 @@ fn appearances(content: &str, ahead: bool, layers: bool, chunk: usize) -> (Vec<S
             StyleSource::Unstyled => "unstyled".into(),
             StyleSource::Unavailable => "none".into(),
         };
-        format!("#{} {:?} {source} {:?}", job.id, job.element_color, job.metadata.presentation_layer)
+        format!("#{} {:?} {source} {:?}", job.id, job.element_color, job.metadata)
     });
     (seen.collect(), refused)
 }
@@ -94,20 +104,87 @@ fn reading_ahead_changes_no_colour_layer_or_refusal() {
     }
 }
 
-#[test]
-fn the_walk_finds_its_records_in_the_cache() {
-    let content = model();
-    let mut decoder = EntityDecoder::with_index(content.as_str(), build_entity_index(content.as_str())).with_strict_reals();
+/// Read ahead with only #90 styled. Returns the jobs and the walk's decoder.
+fn read(content: &str) -> (Vec<EntityJob>, EntityDecoder<'_>) {
+    let mut decoder = lenient(content).with_strict_reals();
     let styles: Styles = [(90, GeometryStyleInfo::from_color([1.; 4]))].into_iter().collect();
-    let jobs = jobs(&decoder);
+    let mut jobs = jobs(content);
     let resolver = AppearanceResolver::new(Default::default(), Default::default(), false);
-    resolver.read_ahead(&jobs, &styles, &mut decoder);
+    resolver.read_ahead(&mut jobs, &styles, || lenient(content), &mut decoder);
+    (jobs, decoder)
+}
+
+#[test]
+fn a_job_keeps_its_own_records_and_the_walk_the_shared_ones() {
+    let content = model();
+    let (mut jobs, decoder) = read(&content);
+    let own = |job: &EntityJob| -> Vec<u32> { job.records.own.iter().flat_map(|own| own.iter().map(|e| e.id)).collect() };
+    // Per kind of product, in the order they are read. The styled #90 is not
+    // read, the refused #91 and #81 are left to the walk, #5 does not exist.
+    for (n, expected) in [&[1001, 1002, 1003][..], &[1011, 1012, 1013], &[1021, 1022, 1023], &[1031, 1032], &[1041, 1042], &[1051]]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(own(&jobs[n]), *expected, "product {n}");
+        assert_eq!(jobs[n].records.product.as_ref().map(|e| e.id), Some(jobs[n].id));
+    }
     let kept = |id: u32| decoder.get_cached(id).is_some();
-    // Two products of each kind of source, the sources, and their leaves.
-    for id in [1001, 1002, 1003, 1061, 1062, 1063, 60, 62, 61, 70, 72, 71, 80, 82] {
+    for id in [60, 62, 61, 70, 72, 71, 80, 82] {
         assert!(kept(id), "#{id}");
     }
-    assert!(!kept(90), "a styled item is not read");
-    assert!(!kept(81) && !kept(91), "a refused record is left to the walk");
+    assert!(!kept(81) && !kept(1001), "neither a refused nor a product's own record");
     assert!(decoder.refused_record_ids().is_empty());
+    release(&mut jobs);
+    assert!(jobs.iter().all(|job| job.records.product.is_none() && job.records.own.is_none()));
+}
+
+#[test]
+fn a_worker_gets_the_records_it_would_read() {
+    // A door may state a height f64 cannot hold: a strict decoder admits it.
+    let content = model().replace("#1000=IFCWALL('g0',$,'w0',$,$,$,#1001,$);", "#1000=IFCDOOR('g0',$,'w0',$,$,$,#1001,$,1.E999,1.);");
+    assert!(content.contains("IFCDOOR"));
+    let (jobs, _) = read(&content);
+    for job in &jobs[..6] {
+        let mut worker = lenient(&content).with_strict_reals();
+        let mut alone = lenient(&content).with_strict_reals();
+        let product = job.lend_records(&mut worker).expect("a kept product");
+        let expected = alone.decode_at_uncached(job.start, job.end).unwrap();
+        assert_eq!(format!("{product:?}"), format!("{expected:?}"));
+        for id in [job.id + 1, job.id + 2, job.id + 3, 90, 91] {
+            let read = |decoder: &mut EntityDecoder| decoder.decode_by_id(id).map(|e| format!("{e:?}")).map_err(|e| e.to_string());
+            assert_eq!(read(&mut worker), read(&mut alone), "#{id}");
+        }
+        assert_eq!(worker.refused_record_ids(), alone.refused_record_ids());
+        assert_eq!(worker.refused_record_ids(), [91]);
+    }
+}
+
+/// Two records with one id: each job keeps the one at its own span.
+#[test]
+fn a_job_keeps_the_product_at_its_own_place() {
+    let content = "#1=IFCWALL('first',$,$,$,$,$,$,$);#1=IFCWALL('second',$,$,$,$,$,$,$);";
+    let second = content.rfind("#1").unwrap();
+    let mut jobs = [
+        EntityJob::new(1, IfcType::IfcWall, 0, second),
+        EntityJob::new(1, IfcType::IfcWall, second, content.len()),
+    ];
+    let mut decoder = lenient(content);
+    let resolver = AppearanceResolver::new(Default::default(), Default::default(), false);
+    resolver.read_ahead(&mut jobs, &Styles::default(), || lenient(content), &mut decoder);
+    let names = jobs.each_ref().map(|job| job.records.product.as_ref().unwrap().get_string(0).unwrap().to_owned());
+    assert_eq!(names, ["first", "second"]);
+}
+
+#[test]
+fn a_product_with_many_items_keeps_a_short_list() {
+    let mut content = String::from("#1=IFCWALL('g',$,$,$,$,$,#2,$);#2=IFCPRODUCTDEFINITIONSHAPE($,$,(#3));#3=IFCSHAPEREPRESENTATION($,'Body','CSG',(");
+    let items: Vec<String> = (10..110).map(|id| format!("#{id}")).collect();
+    content.push_str(&items.join(","));
+    content.push_str("));");
+    items.iter().for_each(|id| content.push_str(&format!("{id}=IFCBLOCK($,1.,1.,1.);")));
+    let mut decoder = lenient(&content);
+    let mut jobs = [EntityJob::new(1, IfcType::IfcWall, 0, content.find("#2=").unwrap())];
+    let resolver = AppearanceResolver::new(Default::default(), Default::default(), false);
+    resolver.read_ahead(&mut jobs, &Styles::default(), || lenient(&content), &mut decoder);
+    assert_eq!(jobs[0].records.own.as_ref().unwrap().len(), MAX_RECORDS);
 }

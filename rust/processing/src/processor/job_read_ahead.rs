@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The appearance step on all threads. Its walk stays serial: the first styled
-//! item wins, a representation's layer is remembered for the next element, and
-//! refused records are counted on one decoder. Almost all of its time is
-//! parsing the records it walks, so those are parsed here first, in parallel,
-//! into that decoder's cache. A record this step misses, skips or cannot read
-//! is read by the walk as before; one it reads for nothing changes no result.
+//! Reading a product's own records once, on all threads.
+//!
+//! The metadata step and the worker that meshes a product need the same few
+//! records: the product, its shape, the representations and their items. They
+//! are read here in parallel and kept with the job. The appearance walk borrows
+//! them, which leaves it no parsing to do. It stays serial, because the first
+//! styled item wins, a representation's layer is remembered for the next
+//! element, and refused records are counted on one decoder. The worker borrows
+//! them after it, and then they are dropped ([`release`]).
+//!
+//! A record this step skips or cannot read is read by the walk and the worker
+//! as before, and they report it. One it reads for nothing changes no result.
 
 use super::{AppearanceResolver, EntityJob};
 use crate::style::GeometryStyleInfo;
@@ -12,26 +18,72 @@ use ifc_lite_core::{decoder::ReadAhead, slot, DecodedEntity, EntityDecoder, IfcT
 use ifc_lite_geometry::representation::pds_representation_ids;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 /// Jobs one thread reads ahead at a time.
 const JOBS_PER_TASK: usize = 64;
 /// Shared sources one thread reads ahead at a time. Their items can be long.
 const MAPS_PER_TASK: usize = 4;
+/// Records kept for one job. A decoder searches them one by one.
+const MAX_RECORDS: usize = 32;
 
 type Styles = FxHashMap<u32, GeometryStyleInfo>;
+
+/// What the metadata step read of one product.
+#[derive(Default)]
+pub(in crate::processor) struct JobRecords {
+    /// The record at the job's own span, also when a later one has its id.
+    product: Option<DecodedEntity>,
+    /// Its shape, representations and items.
+    own: Option<Arc<Vec<ReadAhead>>>,
+}
+
+impl EntityJob {
+    /// Let `decoder` use this job's records instead of parsing them, and none
+    /// of another job. Returns the product record, if it was kept.
+    pub(in crate::processor) fn lend_records(&self, decoder: &mut EntityDecoder) -> Option<DecodedEntity> {
+        decoder.lend_records(self.records.own.clone());
+        self.records.product.clone()
+    }
+
+    /// The identity step. It reads with a lenient decoder. A worker's strict one
+    /// reads an object definition the same way, so only such a record is kept.
+    fn identify(&mut self, decoder: &EntityDecoder) {
+        if !self.needs_identity() {
+            return;
+        }
+        if let Ok(product) = decoder.decode_at_uncached(self.start, self.end) {
+            self.set_identity(&product);
+            self.records.product = product.ifc_type.is_subtype_of(IfcType::IfcObjectDefinition).then_some(product);
+        }
+    }
+}
+
+/// See [`super::release_records`].
+pub(super) fn release(jobs: &mut [EntityJob]) {
+    jobs.par_iter_mut().with_min_len(JOBS_PER_TASK).for_each(|job| job.records = JobRecords::default());
+}
 
 struct Reader<'d, 'c> {
     decoder: &'d EntityDecoder<'c>,
     styles: &'d Styles,
+    room: usize,
     read: Vec<ReadAhead>,
     /// The `IfcRepresentationMap`s the read items map.
     maps: Vec<u32>,
 }
 
-impl Reader<'_, '_> {
+impl<'d, 'c> Reader<'d, 'c> {
+    fn new(decoder: &'d EntityDecoder<'c>, styles: &'d Styles, room: usize) -> Self {
+        Self { decoder, styles, room, read: Vec::new(), maps: Vec::new() }
+    }
+
     fn record<T>(&mut self, id: u32, then: impl FnOnce(&DecodedEntity) -> T) -> Option<T> {
         if let Some(entity) = self.decoder.get_cached(id) {
             return Some(then(&entity));
+        }
+        if self.read.len() == self.room {
+            return None;
         }
         let entity = self.decoder.read_ahead(id)?;
         let value = then(&entity);
@@ -56,13 +108,16 @@ impl Reader<'_, '_> {
         false
     }
 
-    fn shape(&mut self, id: u32) {
+    /// The shape of one product. Returns its records.
+    fn shape(&mut self, id: u32) -> Option<Arc<Vec<ReadAhead>>> {
         let representations: Option<Vec<u32>> = self.record(id, |shape| pds_representation_ids(shape).collect());
         for representation in representations.unwrap_or_default() {
             if self.items(representation) {
-                return;
+                break;
             }
         }
+        let read = std::mem::take(&mut self.read);
+        (!read.is_empty()).then(|| Arc::new(read))
     }
 
     fn map(&mut self, id: u32) {
@@ -74,31 +129,48 @@ impl Reader<'_, '_> {
 }
 
 impl AppearanceResolver {
-    /// Read ahead what [`Self::resolve`] will read for `jobs`.
-    pub(in crate::processor) fn read_ahead(&self, jobs: &[EntityJob], styles: &Styles, decoder: &mut EntityDecoder) {
+    /// Identify `jobs` and read what [`Self::resolve`] and the workers will
+    /// read of them. Records of shared sources go into `decoder`, the
+    /// appearance walk's own. `identity` makes the decoder the products are
+    /// read with, so that a refusal there is not counted here.
+    pub(in crate::processor) fn read_ahead<'c>(
+        &self,
+        jobs: &mut [EntityJob],
+        styles: &Styles,
+        identity: impl Fn() -> EntityDecoder<'c> + Sync,
+        decoder: &mut EntityDecoder,
+    ) {
         let shared = &*decoder;
-        let reader = || Reader { decoder: shared, styles, read: Vec::new(), maps: Vec::new() };
-        let mut tasks: Vec<_> = jobs
-            .par_chunks(JOBS_PER_TASK)
+        let maps: Vec<Vec<u32>> = jobs
+            .par_chunks_mut(JOBS_PER_TASK)
             .map(|jobs| {
-                let mut reader = reader();
-                jobs.iter()
-                    .filter_map(|job| job.product_definition_shape_id)
-                    .filter(|shape| !self.color_by_shape.contains_key(shape))
-                    .for_each(|shape| reader.shape(shape));
-                (reader.read, reader.maps)
+                let identity = identity();
+                let mut reader = Reader::new(shared, styles, MAX_RECORDS);
+                for job in jobs {
+                    job.identify(&identity);
+                    let Some(shape) = job.product_definition_shape_id else { continue };
+                    let known = reader.maps.len();
+                    job.records.own = reader.shape(shape);
+                    if self.color_by_shape.contains_key(&shape) {
+                        reader.maps.truncate(known); // the walk looks this shape up
+                    }
+                }
+                reader.maps
             })
             .collect();
         // Each source once, however many items map it.
-        let mut maps: Vec<u32> = tasks.iter_mut().flat_map(|(_, maps)| maps.drain(..)).collect();
+        let mut maps = maps.concat();
         maps.sort_unstable();
         maps.dedup();
-        tasks.par_extend(maps.par_chunks(MAPS_PER_TASK).map(|maps| {
-            let mut reader = reader();
-            maps.iter().for_each(|&map| reader.map(map));
-            (reader.read, Vec::new())
-        }));
-        decoder.keep_read_ahead(tasks.into_iter().flat_map(|(read, _)| read));
+        let read: Vec<Vec<ReadAhead>> = maps
+            .par_chunks(MAPS_PER_TASK)
+            .map(|maps| {
+                let mut reader = Reader::new(shared, styles, usize::MAX);
+                maps.iter().for_each(|&map| reader.map(map));
+                reader.read
+            })
+            .collect();
+        decoder.keep_read_ahead(read.into_iter().flatten());
     }
 }
 

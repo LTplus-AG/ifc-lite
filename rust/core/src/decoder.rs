@@ -185,6 +185,9 @@ pub struct EntityDecoder<'a> {
     /// [`Self::decode_at_uncached`] can record too while the decoder stays
     /// `Sync` and `RefUnwindSafe`.
     refused_records: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+    /// Records another decoder of this source read ([`Self::lend_records`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    lent: Option<Arc<Vec<ReadAhead>>>,
 }
 
 impl<'a> EntityDecoder<'a> {
@@ -225,6 +228,8 @@ impl<'a> EntityDecoder<'a> {
             trusted_prepopulated_grid_axis_index: false,
             strict_reals: false,
             refused_records: std::sync::Mutex::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            lent: None,
         }
     }
 
@@ -256,24 +261,6 @@ impl<'a> EntityDecoder<'a> {
         }
         self.entity_index = Some(EntityIndexStore::Hash(Arc::new(build_entity_index(self.content))));
         self.invalidate_on_lazy_index_build();
-    }
-
-    /// Decode the entity in `[start, end)` **without** touching the cache.
-    ///
-    /// [`decode_at`](Self::decode_at) memoizes every entity it parses, which is the
-    /// right trade-off for geometry sub-tree walks (the same points/profiles are
-    /// revisited many times). For a single linear pass over *every* entity in a
-    /// large model — tens of millions of rows — that cache grows without bound and
-    /// dominates memory. This variant parses and returns the entity but never
-    /// inserts it, so a streaming walk stays O(1) in entity count. The caller owns
-    /// the result; for identical bytes it yields an identical [`DecodedEntity`] to
-    /// `decode_at`, only without the cache side effect.
-    pub fn decode_at_uncached(&self, start: usize, end: usize) -> Result<DecodedEntity> {
-        if let Some(entity) = plain_record::read(self.content, start, end) {
-            return Ok(entity);
-        }
-        let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at_uncached")?;
-        self.admit(id, ifc_type, &tokens).map(|(entity, _)| entity)
     }
 
     /// Shared full-record validation and existing error context. The returned
@@ -351,6 +338,10 @@ impl<'a> EntityDecoder<'a> {
                 Ok(entry.get().as_ref().clone())
             }
             std::collections::hash_map::Entry::Vacant(slot) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(entity) = self.lent.as_ref().and_then(|lent| lent.iter().find(|e| e.id == entity_id)) {
+                    return Ok(DecodedEntity::clone(entity));
+                }
                 let Some((start, end)) = self
                     .entity_index
                     .as_ref()

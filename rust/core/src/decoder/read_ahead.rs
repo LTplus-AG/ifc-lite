@@ -3,16 +3,18 @@
 //!
 //! A serial walk over many small records spends its time parsing them. Threads
 //! that share the decoder read the records it is about to ask for, and the
-//! owner then stores them, so the walk itself, with its order, its first hits
-//! and its refusals, stays the serial one.
+//! owner then stores or borrows them, so the walk itself, with its order, its
+//! first hits and its refusals, stays the serial one.
 
 use super::EntityDecoder;
 use crate::schema_gen::DecodedEntity;
 use std::sync::Arc;
 
 /// A record read by [`EntityDecoder::read_ahead`], for the cache of the same
-/// decoder ([`EntityDecoder::keep_read_ahead`]).
-pub struct ReadAhead(Arc<DecodedEntity>);
+/// decoder ([`EntityDecoder::keep_read_ahead`]) or for decoders of the same
+/// source ([`EntityDecoder::lend_records`]).
+#[derive(Clone)]
+pub struct ReadAhead(DecodedEntity);
 
 impl std::ops::Deref for ReadAhead {
     type Target = DecodedEntity;
@@ -29,7 +31,7 @@ impl EntityDecoder<'_> {
     pub fn read_ahead(&self, id: u32) -> Option<ReadAhead> {
         let (start, end) = self.entity_index.as_ref()?.lookup(id)?;
         if let Some(entity) = super::plain_record::read(self.content, start, end) {
-            return (entity.id == id).then(|| ReadAhead(Arc::new(entity)));
+            return (entity.id == id).then_some(ReadAhead(entity));
         }
         let uncounted = std::sync::Mutex::default();
         let (parsed, ifc_type, tokens) =
@@ -39,14 +41,22 @@ impl EntityDecoder<'_> {
         }
         let (entity, unrepresentable) =
             Self::admit_tokens(self.strict_reals, &uncounted, id, ifc_type, &tokens).ok()?;
-        (!unrepresentable).then(|| ReadAhead(Arc::new(entity)))
+        (!unrepresentable).then_some(ReadAhead(entity))
     }
 
     /// Store records this decoder read ahead. A record it holds already stays.
     pub fn keep_read_ahead(&mut self, records: impl IntoIterator<Item = ReadAhead>) {
         for ReadAhead(entity) in records {
-            self.cache.entry(entity.id).or_insert(entity);
+            self.cache.entry(entity.id).or_insert_with(|| Arc::new(entity));
         }
+    }
+
+    /// Let [`Self::decode_by_id`] take these records, read ahead from the same
+    /// source and index, instead of parsing them. A record this decoder holds
+    /// itself comes first, and none of these enters its cache: they go with the
+    /// next list. The list is searched in order, so keep it short.
+    pub fn lend_records(&mut self, records: Option<Arc<Vec<ReadAhead>>>) {
+        self.lent = records;
     }
 }
 
@@ -85,6 +95,25 @@ mod tests {
         let lenient = EntityDecoder::with_index(RECORDS, build_entity_index(RECORDS));
         assert!(lenient.read_ahead(2).is_none());
         assert!(EntityDecoder::new(RECORDS).read_ahead(1).is_none(), "no index yet");
+    }
+
+    #[test]
+    fn a_lent_record_is_used_until_the_next_list_and_never_stored() {
+        // The lender reads another text, so its record can be told apart.
+        let other = RECORDS.replace("(0.,1.,2.)", "(7.,1.,2.)");
+        let lender = EntityDecoder::with_index(&other, build_entity_index(&other)).with_strict_reals();
+        let list = Arc::new(vec![lender.read_ahead(3).unwrap(), lender.read_ahead(1).unwrap()]);
+        let x = |decoder: &mut EntityDecoder| decoder.decode_by_id(1).unwrap().get_list(0).unwrap()[0].as_float();
+        let mut decoder = indexed();
+        decoder.lend_records(Some(list.clone()));
+        assert_eq!(x(&mut decoder), Some(7.));
+        assert!(decoder.get_cached(1).is_none(), "not stored");
+        assert!(decoder.decode_by_id(2).is_err(), "a record not in the list is read and refused as ever");
+        assert_eq!(decoder.refused_records(), 1);
+        decoder.lend_records(None);
+        assert_eq!(x(&mut decoder), Some(0.));
+        decoder.lend_records(Some(list));
+        assert_eq!(x(&mut decoder), Some(0.), "its own record comes first");
     }
 
     #[test]

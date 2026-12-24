@@ -52,7 +52,7 @@ import { formatLocaleDate } from '@/i18n/intlFormat';
 import { HeightStrategyPanel } from './HeightStrategyPanel';
 import { GenerateAdvancedPanel } from './GenerateAdvancedPanel';
 import { ScheduleSummaryLine } from './ScheduleSummaryLine';
-import { useScheduleGeometryContext } from './useScheduleGeometryContext';
+import { useScheduleGeometryAvailability, useScheduleGeometryContext } from './useScheduleGeometryContext';
 
 interface GenerateScheduleDialogProps {
   open: boolean;
@@ -75,13 +75,11 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
   const sourceModel = [...models.values()].find((model) => model.ifcDataStore === activeStore);
   const mutationView = sourceModel ? mutationViews.get(sourceModel.id) : undefined;
 
-  // Resolve the source-model's geometry context. The `IfcElement` strategy
-  // needs `meshes` + `idOffset` to compute each element's true Z elevation;
-  // the spatial strategies don't touch geometry.
-  const modelContext = useScheduleGeometryContext(models, activeModelId);
-
-  const hasSpatial = canGenerateScheduleFrom(activeStore, null, mutationView);
-  const hasGeometry = !!modelContext;
+  // Check geometry availability in O(1); collect stored height rows only when
+  // the dialog is open and the `IfcElement` (Height) strategy is active.
+  const geometryAvailability = useScheduleGeometryAvailability(models, activeModelId, open);
+  const hasSpatial = open && canGenerateScheduleFrom(activeStore, null, mutationView);
+  const hasGeometry = geometryAvailability.hasGeometry;
   const canGenerate = hasSpatial || hasGeometry;
 
   const geometryOnly = !hasSpatial && hasGeometry;
@@ -111,14 +109,17 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
     setOptions({ ...options, strategy: 'IfcElement' });
   }
 
+  const wantHeightRows = open && (options.strategy === 'IfcElement' || geometryOnly);
+  const modelContext = useScheduleGeometryContext(models, activeModelId, wantHeightRows);
+
   // Live preview is cheap enough to run on every option change without debouncing.
   const defaultScheduleName = t('schedule.generateAdvanced.scheduleNamePlaceholder');
   const effectiveOptions = useMemo(() => ({ ...options, scheduleName: options.scheduleName.trim() || defaultScheduleName }), [options, defaultScheduleName]);
   const preview = useMemo(() => {
-    if (!canGenerate) return null;
+    if (!open || !canGenerate) return null;
     return generateScheduleFromSpatialHierarchy(activeStore, effectiveOptions, modelContext, mutationView);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationVersion is the change key for edits made in place inside the same mutationView
-  }, [activeStore, canGenerate, modelContext, effectiveOptions, mutationView, mutationVersion]);
+  }, [open, activeStore, canGenerate, modelContext, effectiveOptions, mutationView, mutationVersion]);
 
   const canSubmit = !!preview && !preview.empty && preview.groupCount > 0 && !submitting;
   const handleChange = useCallback(<K extends keyof GenerateScheduleOptions>(
@@ -186,7 +187,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
             <div>
               <p className="font-medium text-foreground">{t('schedule.generateDialog.nothingToGroupByTitle')}</p>
               <p className="text-muted-foreground">
-                {t('schedule.generateDialog.nothingToGroupByDescription')}
+                {geometryAvailability.unavailableReason ?? t('schedule.generateDialog.nothingToGroupByDescription')}
               </p>
             </div>
           </div>
@@ -220,6 +221,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                   description={t('schedule.generateDialog.strategyHeightDescription')}
                   active={options.strategy === 'IfcElement'}
                   disabled={!hasGeometry}
+                  disabledTitle={geometryAvailability.unavailableReason}
                   onSelect={() => handleChange('strategy', 'IfcElement')}
                 />
               </div>
@@ -227,6 +229,9 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 <p className="text-2xs text-muted-foreground">
                   {t('schedule.generateDialog.spatialHierarchyMissing')}
                 </p>
+              )}
+              {geometryAvailability.unavailableReason && (
+                <p className="text-2xs text-muted-foreground">{geometryAvailability.unavailableReason}</p>
               )}
             </div>
 
@@ -360,10 +365,11 @@ interface StrategyChoiceProps {
   active: boolean;
   /** When true the tile is unavailable (greyed out, not clickable). */
   disabled?: boolean;
+  disabledTitle?: string;
   onSelect: () => void;
 }
 
-function StrategyChoice({ icon, label, description, active, disabled, onSelect }: StrategyChoiceProps) {
+function StrategyChoice({ icon, label, description, active, disabled, disabledTitle, onSelect }: StrategyChoiceProps) {
   const { t } = useTranslation();
   const base = 'h-auto w-full items-start justify-start gap-2 rounded-md border p-2.5 text-left font-normal whitespace-normal transition-colors';
   const state = active
@@ -379,7 +385,7 @@ function StrategyChoice({ icon, label, description, active, disabled, onSelect }
       className={`${base} ${state}`}
       aria-pressed={active}
       disabled={disabled}
-      title={disabled ? t('schedule.generateDialog.notAvailableForModel') : undefined}
+      title={disabled ? (disabledTitle ?? t('schedule.generateDialog.notAvailableForModel')) : undefined}
     >
       <span className={'mt-0.5 shrink-0 ' + (active ? 'text-primary' : 'text-muted-foreground')}>{icon}</span>
       <span className="grid gap-0.5">

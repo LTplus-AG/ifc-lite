@@ -34,6 +34,7 @@ import { GanttWorkPlanSummary } from './GanttWorkPlanSummary';
 import { GenerateScheduleDialog } from './GenerateScheduleDialog';
 import { flattenTaskTree, shouldApplyExtractedSchedule } from './schedule-utils';
 import { canGenerateScheduleFrom, resolveActiveDataStore } from './generate-schedule';
+import { useScheduleGeometryAvailability } from './useScheduleGeometryContext';
 import { useConstructionSequence } from './useConstructionSequence';
 import { useScheduleFileImport } from './useScheduleFileImport';
 import { useGanttSelection3DHighlight } from './useGanttSelection3DHighlight';
@@ -184,17 +185,12 @@ export function GanttPanel() {
   // module-size split) — see apps/viewer/src/components/viewer/schedule/import/.
   const { importFileInputRef, pendingImport, handleImportFileChange, confirmPendingImport, cancelPendingImport } =
     useScheduleFileImport();
-  const canGenerate = useMemo(() => {
-    // Geometry-only models (no spatial hierarchy) can still generate via
-    // the Height strategy, so surface the button whenever EITHER a
-    // spatial tree OR meshes exist on the active source model.
-    const sourceModelId = resolveScheduleSourceModelId(models, activeModelId);
-    const meshes = sourceModelId ? models.get(sourceModelId)?.geometryResult?.meshes : undefined;
-    const ctx = meshes && meshes.length > 0
-      ? { meshes, idOffset: models.get(sourceModelId!)?.idOffset ?? 0 }
-      : undefined;
-    return canGenerateScheduleFrom(activeStore, ctx);
-  }, [activeStore, activeModelId, models]);
+  const geometryAvailability = useScheduleGeometryAvailability(models, activeModelId);
+  const canGenerate = useMemo(
+    () => Boolean(activeStore && !streamed && (canGenerateScheduleFrom(activeStore) || geometryAvailability.hasGeometry)),
+    [activeStore, streamed, geometryAvailability.hasGeometry],
+  );
+  const generateBlockedMessage = !canGenerate && !streamed ? geometryAvailability.unavailableReason : undefined;
 
   const handleSelect = (globalId: string, multi: boolean) => {
     const current = new Set(selectedTaskGlobalIds);
@@ -280,6 +276,7 @@ export function GanttPanel() {
         onOpenImport={() => importFileInputRef.current?.click()}
         canGenerate={canGenerate}
         generateBlockedReason={streamed ? UNBOUNDED_SCHEDULE_REASON : undefined}
+        generateBlockedMessage={generateBlockedMessage}
         importBlockedReason={importBlocked ? UNBOUNDED_SCHEDULE_IMPORT_REASON : undefined}
       />
 
@@ -328,6 +325,7 @@ export function GanttPanel() {
           hasModel={!!ifcDataStore || models.size > 0}
           streamed={streamed}
           canGenerate={canGenerate}
+          generateBlockedMessage={generateBlockedMessage}
           extractionError={extractionError}
           hasWorkPlans={hasWorkPlans}
           selectedScheduleEmpty={selectedScheduleEmpty}

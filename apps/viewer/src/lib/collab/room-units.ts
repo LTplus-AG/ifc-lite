@@ -67,7 +67,8 @@ export const quantityInRoom = (roomStore: IfcDataStore, quantity: Quantity, unit
 /**
  * Give a rebuilt model its file's units. A room that does not name them may still hold the file; otherwise they are
  * not known, and its numbers are shown without a unit. A model that was IFCX to begin with is SI and stays so.
- * The length scale the store was given is stated too: the rebuilt records are IFCX, and would say metres (#14943).
+ * Its length scale is stated too: the rebuilt records are IFCX, and would say metres (#14943). The unit the file names
+ * counts over the scale that came with its georeference, which a room need not have.
  */
 export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
   const file = roomSymbolicSource(store)?.dataStore;
@@ -75,5 +76,7 @@ export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
   if (!units && slot.schemaVersion === 'IFC5') return;
   if (slot.units) seededInFileUnits.add(store);
   declareProjectUnits(store.entityIndex, new Map(Object.entries(units ?? {})));
-  if (store.lengthUnitScale) declareLengthUnitScale(store.entityIndex, store.lengthUnitScale, units?.LENGTHUNIT ? 'declared' : 'default');
+  const length = units?.LENGTHUNIT;
+  if (length) store.lengthUnitScale = length.siScale;
+  if (store.lengthUnitScale) declareLengthUnitScale(store.entityIndex, store.lengthUnitScale, length ? 'declared' : 'default');
 }

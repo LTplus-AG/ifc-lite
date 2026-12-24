@@ -42,12 +42,15 @@ function Ingestion() {
 }
 const Host = () => <>{useFileCommands().fileInputs}<Ingestion /><LayersPanel onClose={() => {}} /><ConfirmDialogHost /></>;
 
+/** The contents of the open model, which stay until the user has agreed. */
+let kept: ReturnType<typeof stores>[number];
 /** The viewer with one IFCX model open, and one unexported edit in it unless `edited` is false. */
 async function openViewer({ edited = true } = {}): Promise<HTMLElement> {
   const container = render(<Host />);
   act(() => { window.dispatchEvent(new CustomEvent('ifc-lite:load-file', { detail: sample(OPEN) })); });
   await waitFor(() => names().join() === OPEN && stores()[0] !== null && !state().loading, 'the model is open');
   act(() => state().clearLayerStack()); // the Layers panel offers its file input
+  [kept] = stores();
   if (edited) edit('A');
   return container;
 }
@@ -60,7 +63,8 @@ function edit(value: string): void {
   assert.equal(unexported(), 1);
 }
 async function answer(label: string): Promise<void> {
-  await waitFor(() => dialog() !== null, 'the viewer asks');
+  await waitFor(() => dialog() !== null || stores()[0] !== kept, 'something happens');
+  assert.ok(dialog(), 'the viewer asks before it replaces the open model');
   click([...dialog()!.querySelectorAll('button')].find((button) => button.textContent?.trim() === label)!);
   await settle();
 }
@@ -227,6 +231,7 @@ describe('An edit nobody was asked about (#14927)', () => {
     choose(container, '#file-input-open', [file]);
     await waitFor(() => retry !== null && !state().loading && names().join() === OPEN && stores()[0] !== null && stores()[0] !== before[0], 'the load failed, and the old model is open again');
     stop();
+    [kept] = stores();
     for (const read of ['slice', 'arrayBuffer', 'stream', 'text'] as const) Object.defineProperty(file, read, { value: whole[read].bind(whole) });
     Object.defineProperty(file, 'size', { value: whole.size });
     edit('A');

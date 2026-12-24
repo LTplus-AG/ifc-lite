@@ -762,6 +762,15 @@ Quantity 'Ratio' in 'Qto_A' of #10 (2Z2BGIG3j5fRzbeoRb82Lt): 0.5 was left out, b
 Export to IFC4X3 to keep it. A file saved in its own schema keeps such a record if
 it was already in there.
 
+#### Warnings about single records
+
+`stats.recordWarnings` says which records a line in `stats.warnings` is about,
+such as an edit that was not written or a relation that was left out. It has one
+entry with `recordId` and `message` for each record. If you remove records from
+the exported file, drop a line when all its records are gone. A line that is
+neither here nor in `stats.changedValues` is about the whole file, or about
+records counted together.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -1891,6 +1900,8 @@ crossing elements whole. Elements entirely outside the combined crop are omitted
 in either mode. Spatial containers retain their metadata without excluded bodies.
 The option applies to STEP IFC exports with geometry, for both a
 single model and a merged federation.
+Export warnings about elements that the section cut away are left out; warnings
+about the whole file stay.
 
 The export works on a temporary copy after applying the selected edits and
 visibility filters. Fully inside elements keep their original representations.

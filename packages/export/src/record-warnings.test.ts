@@ -1,0 +1,142 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Which records a line of `stats.warnings` is about (#14968). */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser } from '@ifc-lite/parser';
+import { QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { StepExporter, type StepExportOptions } from './step-exporter.js';
+
+const SOURCE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',#5,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#5=IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0);
+#10=IFCDOOR('0000000000000000000010',#5,'Door #11',$,$,$,$,$,2.,1.,$,$,$);
+#11=IFCDOOR('0000000000000000000011',#5,'Other',$,$,$,$,$,2.,1.,$,$,$);
+#12=IFCDOORTYPE('0000000000000000000012',#5,'Type',$,$,(#60),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#13=IFCRELDEFINESBYTYPE('0000000000000000000013',#5,$,$,(#10,#11),#12);
+#20=IFCMATERIAL('Oak',$,$);
+#21=IFCRELASSOCIATESMATERIAL('0000000000000000000021',#5,$,$,(#10,#11),#20);
+#30=IFCCARTESIANPOINT((0.,0.,0.));
+#30=IFCCARTESIANPOINT((1.,0.,0.));
+#40=IFCSTYLEDITEM(#31,(#41),$);
+#31=IFCDIRECTION((0.,0.,1.));
+#41=IFCSURFACESTYLE('Paint',.BOTH.,(#42));
+#42=IFCSURFACESTYLESHADING(#43,$);
+#43=IFCCOLOURRGB($,1.,0.,0.);
+#50=IFCWALLTYPE('0000000000000000000050',#5,'Cut short');
+#60=IFCELEMENTQUANTITY('0000000000000000000060',#5,'Qto_Type',$,$,(#61));
+#61=IFCQUANTITYLENGTH('Depth',$,$,1.,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+/** The warnings with the records each is about, after `edit`. */
+async function warningsOf(edit: (view: MutablePropertyView, editor: StoreEditor) => void, options: Partial<StepExportOptions> = {}) {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(SOURCE).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(store.properties ?? null, 'model');
+  edit(view, new StoreEditor(store, view));
+  const { stats } = new StepExporter(store, view).export({ schema: 'IFC4', ...options });
+  for (const { message } of stats.recordWarnings ?? []) expect(stats.warnings).toContain(message);
+  return stats.warnings.map((message) => ({
+    message, ids: [...new Set(stats.recordWarnings?.filter((entry) => entry.message === message).map(({ recordId }) => recordId))],
+  }));
+}
+/** The ids of the one warning that has `text`. */
+function idsOf(warnings: Awaited<ReturnType<typeof warningsOf>>, text: string): number[] {
+  const hits = warnings.filter(({ message }) => message.includes(text));
+  expect(hits.map(({ message }) => message)).toHaveLength(1);
+  return hits[0].ids;
+}
+
+describe('records behind the warnings of a STEP export (#14968)', () => {
+  it('names the edited record for an attribute that was not written', async () => {
+    let created = 0;
+    const warnings = await warningsOf((view, editor) => {
+      view.setAttribute(10, 'OverallHeight', 'tall');
+      created = editor.addEntity('IfcDoor', ['0000000000000000000099', null, 'New']).expressId;
+      view.setAttribute(created, 'OverallWidth', 'wide');
+    });
+    expect(idsOf(warnings, 'attribute OverallHeight')).toEqual([10]);
+    expect(idsOf(warnings, 'attribute OverallWidth')).toEqual([created]);
+  });
+
+  it('names what a withheld relation connected, without the owner history', async () => {
+    const warnings = await warningsOf((view, editor) => {
+      view.deleteEntity(20);
+      editor.addEntity('IfcRelAssociatesMaterial', ['0000000000000000000098', '#5', null, null, ['#11'], '#20']);
+    });
+    expect(idsOf(warnings, 'Relationship #21 ')).toEqual([10, 11]);
+    expect(warnings.filter(({ message }) => message.startsWith('Relationship #')).map(({ ids }) => ids)).toEqual([[10, 11], [11]]);
+  });
+
+  it('names the element that lost its type, not the relation that stays', async () => {
+    const warnings = await warningsOf((view) => {
+      view.importMutations(JSON.stringify({ mutations: [{ type: 'UPDATE_ENTITY_TYPE', entityId: 10, entityType: 'IfcWall' }] }));
+    });
+    expect(idsOf(warnings, 'lost its type assignment')).toEqual([10]);
+  });
+
+  it('names a record the source holds twice', async () => {
+    expect(idsOf(await warningsOf(() => {}), 'appears more than once')).toEqual([30]);
+  });
+
+  it('names the style a withheld styled item pointed at', async () => {
+    const warnings = await warningsOf((view, editor) => {
+      view.deleteEntity(31);
+      editor.addEntity('IfcStyledItem', ['#31', ['#41'], null]);
+    });
+    const withheld = warnings.filter(({ message }) => /^Entity #\d+ \(IfcStyledItem\) was withheld/i.test(message));
+    expect(withheld.map(({ ids }) => ids)).toEqual([[41], [41]]);
+  });
+
+  it('names the type whose property sets could not be changed', async () => {
+    const warnings = await warningsOf((view) => view.setProperty(50, 'Pset_New', 'Mark', 'A'));
+    expect(idsOf(warnings, 'so its property-set change was not applied')).toEqual([50]);
+  });
+
+  it('names the edited record for an attribute its class does not have', async () => {
+    expect(idsOf(await warningsOf((view) => view.setAttribute(10, 'NoSuchName', 'x')), 'attribute NoSuchName')).toEqual([10]);
+  });
+
+  it('names the type as well for a quantity set the export writes as a copy', async () => {
+    const warnings = await warningsOf((view) => {
+      view.setAttribute(60, 'NoSuchName', 'x');
+      view.setQuantity(12, 'Qto_Type', 'Depth', 2, QuantityType.Length);
+    });
+    const lines = warnings.filter(({ message }) => message.includes('attribute NoSuchName'));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const { ids } of lines) expect([...ids].sort()).toEqual([12, 60]);
+  });
+
+  it('names the element for a quantity the target has no class for, and for the set and relation it empties', async () => {
+    const warnings = await warningsOf((view) => {
+      for (const id of [10, 11]) view.createQuantitySet(id, `Qto_${id}`, [{ name: 'Ratio', value: 0.5, quantityType: QuantityType.Number }]);
+    });
+    expect(idsOf(warnings, "'Ratio' in 'Qto_10'")).toEqual([10]);
+    expect(idsOf(warnings, "'Ratio' in 'Qto_11'")).toEqual([11]);
+    for (const type of ['IFCELEMENTQUANTITY', 'IFCRELDEFINESBYPROPERTIES']) {
+      const lines = warnings.filter(({ message }) => message.includes(`(${type}) was omitted`));
+      expect(lines.map(({ ids }) => ids)).toEqual([[10], [11]]);
+    }
+  });
+
+  it('names no record for a warning about the whole file', async () => {
+    const warnings = await warningsOf(() => {}, { georefMutations: {
+      projectedCRS: { name: 'EPSG:2056', mapUnit: 'FURLONG' },
+      mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 },
+    } });
+    expect(warnings.length).toBeGreaterThan(1);
+    expect(warnings.filter(({ ids }) => ids.length > 0).map(({ ids }) => ids)).toEqual([[30]]);
+  });
+});

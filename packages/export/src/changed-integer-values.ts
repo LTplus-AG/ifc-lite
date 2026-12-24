@@ -13,9 +13,10 @@
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { RecordWarning } from './record-warnings.js';
 
 /** One value the export did not write as given. */
-export interface ChangedValue {
+export interface ChangedValue extends RecordWarning {
   /** The element or type that has the property; for a directly edited or created record, the record. */
   entityId: number;
   /** The record the value is in: the property, or the edited record itself. */
@@ -24,7 +25,6 @@ export interface ChangedValue {
   attribute: string;
   /** The whole number written, or `null` if the value was left out. */
   written: string | null;
-  message: string;
 }
 
 /**

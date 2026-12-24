@@ -2,6 +2,7 @@
 
 import { outputRecordId, pruneUpgradeFromSource, removesObsoleteResources } from './schema-converter-unrooted-upgrade.js';
 import { isOmittedQuantityNumber, retypedToQuantityNumber } from './quantity-number-omission.js';
+import { warnAboutRecords } from './record-warnings.js';
 import type { ExportPass } from './step-export-types.js';
 
 /** Finish conversions on the emitted DATA before writing the STEP header. */
@@ -41,8 +42,9 @@ export function finishStepConversion(
     for (let i = start; i < end; i++) countedIds.add(outputRecordId(entities[i]));
   }
   enums.forms.dates.finish(entities);
-  pass.warnings.push(...pruneUpgradeFromSource(entities, pass.sourceSchema, pass.schema, enums.boundaries.pruningSeeds(), omitted, (id) => {
+  const pruned = pruneUpgradeFromSource(entities, pass.sourceSchema, pass.schema, enums.boundaries.pruningSeeds(), omitted, (id) => {
     if (countedIds.delete(id)) pass.newEntityCount--;
-  }, omitted.size > pass.omittedTypeAssignments.size ? 14882 : 11500));
+  }, omitted.size > pass.omittedTypeAssignments.size ? 14882 : 11500);
+  for (const { message, recordIds } of pruned) warnAboutRecords(pass, recordIds, message);
   return next;
 }

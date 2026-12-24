@@ -64,6 +64,7 @@ import { applySourceLineMutationsReported } from './step-attribute-mutations.js'
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { convertStepLineFlattening } from './schema-style-flatten.js'; import { noteRoundedRecord } from './rounded-records.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
+import { recordsNamedBy, warnAboutRecords, type WarningSink } from './record-warnings.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
 import { retainSharedAtoms } from './step-shared-atom-retention.js';
@@ -156,7 +157,7 @@ export function writeSourceEntityLines(
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
-    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, pass.warnings)) {
+    for (const [expressId, entityRef] of propertyRelationsInFileOrder(pass.effective, lastRecordPerId, pass)) {
       // Skip overlay-only entities — emitted by the overlay-created-entities
       // block back in `export()`.
       // A ref this source cannot address is skipped by the same test rather
@@ -263,7 +264,7 @@ export function writeSourceEntityLines(
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput);
         if (filtered === null) {
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          pass.warnings.push(ctx.relationshipWithheldWarning(expressId, displayRelType));
+          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), ctx.relationshipWithheldWarning(expressId, displayRelType));
           continue;
         }
         nextEntityText = filtered;
@@ -287,7 +288,7 @@ export function writeSourceEntityLines(
         const filtered = filterHiddenRefsFromRelationshipLine(nextEntityText, isOmittedFromOutput, pass.sourceSchema);
         if (filtered === null) {
           pass.enums.boundaries.noteWithheldReferrer(expressId);
-          pass.warnings.push(styleEntityWithheldWarning(expressId, displayRelType));
+          warnAboutRecords(pass, recordsNamedBy(nextEntityText, isOmittedFromOutput), styleEntityWithheldWarning(expressId, displayRelType));
           continue;
         }
         nextEntityText = filtered;
@@ -330,7 +331,7 @@ export function writeSourceEntityLines(
       }
 
       if (pass.filterRetypedAssignment && effectiveRelType === 'IFCRELDEFINESBYTYPE') {
-        const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass.warnings);
+        const filtered = pass.filterRetypedAssignment(nextEntityText, expressId, pass);
         if (filtered === null) {
           pass.omittedTypeAssignments.add(expressId);
           continue;
@@ -340,7 +341,7 @@ export function writeSourceEntityLines(
 
       // Past every branch that can withhold this line, so the pipeline's own
       // reports are now true statements about a record this pass is writing.
-      pass.warnings.push(...mutationWarnings);
+      warnAboutRecords(pass, [expressId], ...mutationWarnings);
 
       // A retype or a positional edit that CHANGED the line is what makes
       // this entity count; a named attribute edit was already nominated by
@@ -380,12 +381,12 @@ export function writeSourceEntityLines(
  * adjacent and the last of a run is the last in the file. Each record dropped
  * is reported in `warnings`, in the Rust writer's words.
  */
-function* lastRecordPerId<T>(entries: Iterable<[number, T]>, warnings: string[]): Generator<[number, T]> {
+function* lastRecordPerId<T>(entries: Iterable<[number, T]>, sink: WarningSink): Generator<[number, T]> {
   let held: [number, T] | undefined;
   for (const entry of entries) {
     if (held !== undefined) {
       if (held[0] === entry[0]) {
-        warnings.push(
+        warnAboutRecords(sink, [held[0]],
           `Entity #${held[0]} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
         );
       } else {

@@ -9,6 +9,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
+import { statsAfterSectionCut } from './section-warnings.js';
 import { stepExportSource } from './step-records.js';
 
 // Re-exported so ExportDialog reaches it through an import it already has.
@@ -49,17 +50,21 @@ export async function exportModelStep(input: {
   // Crop first: its visible-only closure keeps only what products and relationships
   // reference, so a schedule spliced earlier would lose its unattached tasks.
   let exported: { content: string | Uint8Array } = result;
+  let stats = result.stats;
   if (input.section) {
     const bytes = typeof result.content === 'string' ? new TextEncoder().encode(result.content) : result.content;
     const { exportSectionedStep } = await import('@ifc-lite/export');
-    exported = await exportSectionedStep(bytes, input.section);
+    const cropped = await exportSectionedStep(bytes, input.section);
+    exported = cropped;
+    // Before the schedule: its new records can take the ids of removed ones.
+    stats = statsAfterSectionCut(stats, bytes, cropped.content);
   }
   const spliced = spliceSchedule
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule)
     : exported;
   return {
     content: spliced.content,
-    stats: input.section ? { ...result.stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : result.stats,
+    stats: input.section ? { ...stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : stats,
     resources: serialized.resources,
   };
 }

@@ -26,6 +26,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import type { WarningSink } from './record-warnings.js';
 
 /** The subset of an entity reference the exporters read. */
 export interface ExportEntityRef {
@@ -135,10 +136,10 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
  */
 export function propertyRelationsInFileOrder(
   index: EffectiveEntityIndex,
-  read: (index: EffectiveEntityIndex, warnings: string[]) => Iterable<[number, ExportEntityRef]>,
-  warnings: string[],
+  read: (index: EffectiveEntityIndex, sink: WarningSink) => Iterable<[number, ExportEntityRef]>,
+  sink: WarningSink,
 ): Iterable<[number, ExportEntityRef]> {
-  const records = read(index, warnings);
+  const records = read(index, sink);
   // Nearly every file has them in order already, which takes no copy to see.
   let lastId = -1, lastOffset = -1;
   const inOrder = (index.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []).every(id => {
@@ -155,7 +156,7 @@ export function propertyRelationsInFileOrder(
   const isRelation = ([id, ref]: [number, ExportEntityRef]) =>
     index.effectiveType(id, ref.type) === 'IFCRELDEFINESBYPROPERTIES' && !index.isOverlayCreated(id);
   const inFile: [number, ExportEntityRef][] = [];
-  for (const record of read(index, [])) if (isRelation(record)) inFile.push(record);
+  for (const record of read(index, { warnings: [], recordWarnings: [] })) if (isRelation(record)) inFile.push(record);
   inFile.sort(([, a], [, b]) => a.byteOffset - b.byteOffset);
   return {
     *[Symbol.iterator]() {

@@ -71,6 +71,9 @@ import { computeSourceFingerprint } from '@ifc-lite/cache';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { setCached } from '../services/cacheService.js';
+import { clearCache } from '../services/ifc-cache.js';
+import { clearIfcCache } from '../services/ifc-cache-clear.js';
+import { FolderOpfs } from '@/test/folder-opfs.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { getOpfsFastReopen, registerOpfsFastReopen } from './opfsReopenBridge.js';
 import { registerPickStarter } from './ingest/pickStart.js';
@@ -394,4 +397,18 @@ it('#12980 a refused OPFS adoption resumes the normal cache load after its prima
   assert.equal(attempts, 1);
   assert.equal(resets, 1);
   assert.equal(starts, 1, 'normal pick starters ran once after the refusal');
+});
+
+it('#14851 the stored entry of an open model is not cleared, and is once the model is closed', async t => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: new FolderOpfs().env({}).locks });
+  t.after(() => { Reflect.deleteProperty(navigator, 'locks'); });
+  await clearCache();
+  await captureCacheHitPayload('cleared-while-open.ifc', 'exact', 'high');
+  const whileOpen = await clearIfcCache(navigator.locks);
+  assert.deepEqual([whileOpen.freed, whileOpen.inUse, whileOpen.unchecked], [0, 1, 0]);
+  await act(async () => { useViewerStore.getState().clearAllModels(); });
+  await act(async () => { await settle('lock given back'); });
+  const closed = await clearIfcCache(navigator.locks);
+  assert.ok(closed.freed > 0);
+  assert.deepEqual([closed.inUse, closed.unchecked, closed.failed], [0, 0, 0]);
 });

@@ -5,6 +5,7 @@
 /** The browser's file storage and Web Locks as several tabs see them, for tests of the real storage host. */
 
 import { createBrowserOpfsHost, UNBOUNDED_OPFS_ROOT_DIR, type OpfsStorageHost, type SignOfLife } from '../lib/unbounded/opfs-storage-host.js';
+import { OPFS_CACHE_ROOT_DIR } from '../services/opfs-cache/opfs-format.js';
 import { MemoryOpfs } from './memory-opfs.js';
 
 const named = (name: string) => Object.assign(new Error(name), { name });
@@ -49,6 +50,17 @@ export class FolderOpfs extends MemoryOpfs {
   seed(key: string, bytes: number, date: number, files = ['manifest.json', 'props.sst', 'tiles_cache_0.bin']): void {
     this.folders.set(`m_${key}`, new Map(files.map(name => [name,
       { bytes: Uint8Array.of(1), padding: name === files.at(-1) ? bytes - files.length : 0, date }])));
+  }
+
+  /** The copies for fast reopening. */
+  get copies(): Tree {
+    const found = this.root.get(OPFS_CACHE_ROOT_DIR) ?? new Map();
+    this.root.set(OPFS_CACHE_ROOT_DIR, found);
+    return found as Tree;
+  }
+
+  seedCopy(name: string, bytes: number, files = ['gpu.bin', 'meta.bin', 'source.bin', 'cpu.bin']): void {
+    this.copies.set(name, new Map(files.map(file => [file, { bytes: new Uint8Array(bytes / files.length), padding: 0, date: 1 }])));
   }
 
   /** The keys of all folders that a later visit can find. */
@@ -131,7 +143,7 @@ export class FolderOpfs extends MemoryOpfs {
       tree.set(name, entry);
       return handle(name, entry);
     };
-    const listed = async () => { if (path.startsWith(UNBOUNDED_OPFS_ROOT_DIR)) await this.onList?.(path); };
+    const listed = async () => { if (path) await this.onList?.(path); };
     return {
       kind: 'directory', name: path.split('/').at(-2) ?? '',
       getDirectoryHandle: async (name: string, options?: { create?: boolean }) => get(name, options?.create, true),
@@ -139,7 +151,7 @@ export class FolderOpfs extends MemoryOpfs {
       removeEntry: async (name: string, options?: { recursive?: boolean }) => {
         const entry = tree.get(name);
         if (!entry) throw named('NotFoundError');
-        if (path.startsWith(UNBOUNDED_OPFS_ROOT_DIR)) await this.onRemove?.(path + name);
+        if (path) await this.onRemove?.(path + name);
         if (entry instanceof Map ? entry.size && !options?.recursive : entry.openIn) {
           throw named(entry instanceof Map ? 'InvalidModificationError' : 'NoModificationAllowedError');
         }

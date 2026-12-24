@@ -18,6 +18,7 @@ import {
   entryBytes,
 } from './ifc-cache-quota.js';
 import type { SceneSnapshotWrite } from './cacheService.js';
+import { noteLockedUse } from './stored-model-lock.js';
 
 export { openDatabase } from './ifc-cache-connection.js';
 export {
@@ -68,6 +69,7 @@ export async function getCached(key: string): Promise<CacheResult | null> {
       request.onsuccess = () => {
         const entry = request.result as CacheEntry | undefined;
         if (entry) {
+          noteLockedUse(key, entry.createdAt);
           resolve({
             buffer: entry.buffer,
             sourceBuffer: entry.sourceBuffer,
@@ -159,7 +161,7 @@ export async function setCached(
         sourceContentKey: meta?.sourceContentKey,
       };
 
-      tx.oncomplete = () => done(true);
+      tx.oncomplete = () => { noteLockedUse(key, createdAt); done(true); };
       tx.onabort = () => {
         console.warn('[IFC Cache] Cache write transaction aborted (quota / blob too large); skipping', tx.error);
         done();

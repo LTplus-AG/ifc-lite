@@ -8,7 +8,8 @@
  * Federation alignment rewrites the vertices of ordinary meshes. An occurrence
  * has no vertices of its own, only a transform, so it gets the alignment as one
  * affine map: the point map linearised at the centre of the part. For models
- * that share a CRS the map is affine and the result exact. For a reprojection
+ * that share a CRS the map is affine and the result exact. Small parts close to
+ * each other share the linearisation (`cellAt`). For a reprojection
  * the remainder grows with the square of the part's size (`measureInstances`
  * reports it), and a part it is too large for has to be drawn as a mesh.
  *
@@ -44,6 +45,47 @@ export function readInstanceSource(data: ArrayBuffer, canonicalAnchors?: Float64
   return { base, anchors };
 }
 
+/** Side of the cubes that share one derivative, metres, and how far a part that uses it may reach from its centre. */
+const CELL_M = 32, CELL_PART_REACH_M = 8;
+/** A cell is used only where its affine image stays this close to the map, up to the reach of its parts. */
+const CELL_ERROR_M = 2e-4;
+
+interface Cell { derivative: number[]; error: number }
+
+/** Per map and cell; null where the map bends too much, or has no image. A map is asked about each cell once. */
+const cells = new WeakMap<InstancePointMap, Map<string, Cell | null>>();
+
+/**
+ * The derivative shared by the small parts around `p`. A projection hardly
+ * bends over a few metres, so evaluating it 15 times per part is waste: with
+ * 100,000 parts that froze the page for seconds. The cell depends on the map
+ * and the place alone, so whoever frames a part gets the same result.
+ */
+function cellAt(map: InstancePointMap, p: readonly [number, number, number]): Cell | null {
+  let known = cells.get(map);
+  if (!known) cells.set(map, known = new Map());
+  const index = p.map((v) => Math.floor(v / CELL_M)), key = index.join();
+  let cell = known.get(key);
+  if (cell === undefined) known.set(key, cell = measureCell(map, index.map((v) => (v + 0.5) * CELL_M)));
+  return cell;
+}
+
+function measureCell(map: InstancePointMap, c: readonly number[]): Cell | null {
+  const reach = CELL_M / 2 + CELL_PART_REACH_M, at = map(c[0], c[1], c[2]);
+  const j = at && derivative(map, [c[0], c[1], c[2]], reach);
+  if (!at || !j) return null;
+  let error = 0;
+  // Faces and corners: together they see the bend along every axis and across.
+  for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+    const outward = Math.abs(x) + Math.abs(y) + Math.abs(z);
+    if (outward !== 1 && outward !== 3) continue;
+    const d = [x * reach, y * reach, z * reach], exact = map(c[0] + d[0], c[1] + d[1], c[2] + d[2]);
+    if (!exact) return null;
+    error = Math.max(error, Math.hypot(...exact.map((v, row) => v - at[row] - j[row] * d[0] - j[3 + row] * d[1] - j[6 + row] * d[2])));
+  }
+  return error <= CELL_ERROR_M ? { derivative: j, error } : null;
+}
+
 /** The map's derivative at `p`, column-major, from differences `step` metres either way. */
 function derivative(map: InstancePointMap, p: readonly [number, number, number], step: number): number[] | null {
   const out: number[] = [];
@@ -58,7 +100,11 @@ function derivative(map: InstancePointMap, p: readonly [number, number, number],
 
 const finiteBox = (box: LocalBox | undefined): box is LocalBox => !!box && [...box.min, ...box.max].every(Number.isFinite);
 
-interface FramedOccurrence { linear: number[]; anchor: [number, number, number] }
+interface FramedOccurrence {
+  linear: number[]; anchor: [number, number, number];
+  /** Bound on the distance to the map, where a cell's derivative was used. */
+  cellError?: number;
+}
 
 /** One occurrence's linear part and anchor in the mapped frame; null when the map has no image there. */
 function frameOccurrence(map: InstancePointMap, source: InstanceSource, i: number, box: LocalBox | undefined): FramedOccurrence | null {
@@ -73,14 +119,16 @@ function frameOccurrence(map: InstancePointMap, source: InstanceSource, i: numbe
     centre[row] = source.anchors[i * 3 + row] + at(row, mid);
     reach = Math.max(reach, Math.abs(m[row]) * half[0] + Math.abs(m[3 + row]) * half[1] + Math.abs(m[6 + row]) * half[2]);
   }
-  const mapped = map(...centre), j = mapped && derivative(map, centre, Math.max(MIN_STEP_M, reach * 0.7));
+  const mapped = map(...centre), cell = mapped && reach <= CELL_PART_REACH_M ? cellAt(map, centre) : null;
+  const j = cell ? cell.derivative : mapped && derivative(map, centre, Math.max(MIN_STEP_M, reach * 0.7));
   if (!mapped || !j || !mapped.every(Number.isFinite)) return null;
   const linear: number[] = [];
   for (let c = 0; c < 3; c++) for (let row = 0; row < 3; row++) {
     linear.push(j[row] * m[c * 3] + j[3 + row] * m[c * 3 + 1] + j[6 + row] * m[c * 3 + 2]);
   }
   const anchor = [0, 1, 2].map((row) => mapped[row] - (linear[row] * mid[0] + linear[3 + row] * mid[1] + linear[6 + row] * mid[2]));
-  return { linear, anchor: anchor as [number, number, number] };
+  // The centre is exact, so a vertex is off by its own error in the cell and by the centre's.
+  return { linear, anchor: anchor as [number, number, number], ...(cell ? { cellError: 2 * cell.error } : {}) };
 }
 
 /** `source` in the mapped frame. An occurrence without an image keeps its source record; the alignment refuses such a model. */
@@ -130,7 +178,7 @@ export interface InstanceExtent {
   unmapped: number;
   /** Entities with a part whose affine image is further than the tolerance from the map. */
   oversized: Set<number>;
-  /** The largest such distance found, metres. */
+  /** The largest such distance, metres: measured for large parts, a bound of a fraction of a millimetre for small ones. */
   maxError: number;
 }
 
@@ -145,21 +193,23 @@ export function measureInstance(
   if (!finiteBox(box)) return;
   const framed = frameOccurrence(map, source, i, box);
   if (!framed) { extent.unmapped++; return; }
-  const m = source.base.subarray(i * 12, i * 12 + 9), anchor = source.anchors.subarray(i * 3, i * 3 + 3), { linear } = framed;
+  const m = source.base.subarray(i * 12, i * 12 + 9), anchor = source.anchors.subarray(i * 3, i * 3 + 3), { linear } = framed, image = [0, 0, 0];
   extent.count++;
+  const known = framed.cellError !== undefined && framed.cellError <= toleranceM ? framed.cellError : undefined;
+  if (known !== undefined && known > extent.maxError) extent.maxError = known;
   for (let corner = 0; corner < 8; corner++) {
     const x = corner & 1 ? box.max[0] : box.min[0], y = corner & 2 ? box.max[1] : box.min[1], z = corner & 4 ? box.max[2] : box.min[2];
-    const from = [0, 1, 2].map((row) => anchor[row] + m[row] * x + m[3 + row] * y + m[6 + row] * z);
-    const exact = map(from[0], from[1], from[2]);
-    if (!exact || !exact.every(Number.isFinite)) { extent.unmapped++; return; }
-    let square = 0;
     for (let row = 0; row < 3; row++) {
       const v = framed.anchor[row] + linear[row] * x + linear[3 + row] * y + linear[6 + row] * z;
       if (v < extent.min[row]) extent.min[row] = v;
       if (v > extent.max[row]) extent.max[row] = v;
-      square += (v - exact[row]) ** 2;
+      image[row] = v;
     }
-    const error = Math.sqrt(square);
+    if (known !== undefined) continue;
+    const from = [0, 1, 2].map((row) => anchor[row] + m[row] * x + m[3 + row] * y + m[6 + row] * z);
+    const exact = map(from[0], from[1], from[2]);
+    if (!exact || !exact.every(Number.isFinite)) { extent.unmapped++; return; }
+    const error = Math.hypot(image[0] - exact[0], image[1] - exact[1], image[2] - exact[2]);
     if (error > extent.maxError) extent.maxError = error;
     if (error > toleranceM) extent.oversized.add(entityId);
   }

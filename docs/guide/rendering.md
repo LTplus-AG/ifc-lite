@@ -1609,7 +1609,8 @@ where it has no image; the frame applies before heading and translation, also to
 occurrences that arrive later, and `null` in place of the frame clears it. Frames
 compare by identity. Each occurrence keeps one affine transform, so for a map
 that is not affine ask `getScene().measureModelInstances(modelIndex, map,
-toleranceMetres)` first: it returns the mapped box, the largest error and the
+toleranceMetres)` first: it returns the mapped box, the largest error (for small
+parts an upper bound) and the
 entities with a part beyond the tolerance, and changes nothing.
 
 For a separately streamed scan, call

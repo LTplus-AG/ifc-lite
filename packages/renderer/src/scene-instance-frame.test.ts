@@ -135,4 +135,21 @@ describe('the frame of a model\'s instanced occurrences (#14862)', () => {
     s.removeMeshesForEntity(41);
     assert.equal(s.measureModelInstances(MODEL, bend, 0.001).oversized.size, 0, 'a part replaced by a mesh is not measured again');
   });
+
+  it('asks the map little for many small parts, and still places them within a millimetre', () => {
+    // Curved about as much as a reprojection to Web Mercator.
+    const curve = (x: number, z: number) => [x + 1.3e-7 * (x * x - z * z), z + 2.6e-7 * x * z];
+    let calls = 0;
+    const map: InstancePointMap = (x, y, z) => { calls++; const [e, n] = curve(x, z); return [e, y, n]; };
+    const many = shard(), [first] = many.instances, count = 10_000;
+    many.instances = Array.from({ length: count }, (_, i) => ({ ...first, entityId: i + 1,
+      transform: new Float32Array([1, 0, 0, (i % 100) * 3, 0, 1, 0, Math.floor(i / 100) * 3, 0, 0, 1, 0, 0, 0, 0, 1]) }));
+    const s = scene(many), source = [1, 5050, count].map((id) => drawn(s, id));
+    const extent = s.measureModelInstances(MODEL, map, 0.001);
+    s.setModelInstanceFrame(MODEL, { map });
+    assert.ok(calls < 4 * count, `${calls} calls`);
+    assert.equal(extent.oversized.size, 0);
+    assert.ok(extent.maxError > 0 && extent.maxError < 0.0005, `${extent.maxError}`);
+    [1, 5050, count].forEach((id, i) => near(drawn(s, id), mapped(source[i], map), extent.maxError + 1e-5, `part ${id}`));
+  });
 });

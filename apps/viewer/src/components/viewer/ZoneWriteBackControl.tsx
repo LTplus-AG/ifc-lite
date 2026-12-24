@@ -38,6 +38,8 @@ import { isMutationDenialReason, mutationDenialKey, mutationPermission, type Mut
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { TranslationKey } from '@/i18n';
 import { useZoneWriteBack, zonePropertySetNamesOnElement } from '@/hooks/useZoneWriteBack';
+import { ensureZoneApportionmentAsync } from '@/hooks/zoneFacts';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useZoneSpatialZones } from '@/hooks/useZoneSpatialZones';
 import { useZoneTableExport, type ZoneTableFormat } from '@/hooks/useZoneTableExport';
 import { emitRefusalText } from '@/lib/zones/emit-spatial-zones';
@@ -115,6 +117,8 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
   // as the geometry export in `ZonesPanel`.
   const exportingTableRef = useRef(false);
   const [exportingTable, setExportingTable] = useState<ZoneTableFormat | null>(null);
+  const writingRef = useRef(false);
+  const [writing, setWriting] = useState(false);
 
   const runTableExport = async (format: ZoneTableFormat) => {
     if (exportingTableRef.current) return;
@@ -169,43 +173,60 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
           variant="outline"
           size="sm"
           className="h-6 flex-1 text-2xs"
-          disabled={!!writeDenial}
+          disabled={!!writeDenial || writing}
           aria-describedby={writeDenial ? denialId : undefined}
           title={messageFor(writeDenial) ?? t('zonesPanel.writeBack.writeButtonTitle', { psetName: zonePropertySetName(zoneSet.name) })}
           onClick={() => {
-            let result: ReturnType<typeof write>;
-            try {
-              result = write(zoneSet, basis);
-            } catch (error) {
-              if (!(error instanceof OccurrenceQuantityReadError)) throw error;
-              toast.error(t('properties.panel.occurrenceUnavailable', { reason: error.message }));
-              return;
-            }
-            if (reportMutationDenial(result.blocked, 'zonesPanel.writeBack.collabReadOnlyWrite')) return;
-            if (result.blocked === 'duplicate-set-name') {
-              // Both set names carry the display name, so two sets sharing one
-              // would write to the same place and each would clear the other's
-              // numbers. Renaming is the user's call, not this run's.
-              toast.error(t('zonesPanel.writeBack.duplicateSetNameWrite', { name: zoneSet.name }));
-              return;
-            }
-            if (result.summary.written === 0) {
-              toast.info(t('zonesPanel.writeBack.noMembersWrite'));
-              return;
-            }
-            const { written, withVolumes, refused } = result.summary;
-            toast.success(
-              refused > 0
-                ? t('zonesPanel.writeBack.writeSuccessRefused', {
-                    written: written.toLocaleString(),
-                    withVolumes: withVolumes.toLocaleString(),
-                    refused: refused.toLocaleString(),
-                  })
-                : t('zonesPanel.writeBack.writeSuccess', {
-                    written: written.toLocaleString(),
-                    withVolumes: withVolumes.toLocaleString(),
-                  }),
-            );
+            if (writingRef.current) return;
+            writingRef.current = true;
+            setWriting(true);
+            void (async () => {
+              let result: ReturnType<typeof write>;
+              try {
+                await ensureZoneApportionmentAsync(zoneSet);
+                result = write(zoneSet, basis);
+              } catch (error) {
+                if (error instanceof ModelShapesUnreadableError) {
+                  toast.error(error.message);
+                  return;
+                }
+                if (error instanceof OccurrenceQuantityReadError) {
+                  toast.error(t('properties.panel.occurrenceUnavailable', { reason: error.message }));
+                  return;
+                }
+                console.error('[zones] write-back failed', error);
+                toast.error(error instanceof Error ? error.message : String(error));
+                return;
+              } finally {
+                writingRef.current = false;
+                setWriting(false);
+              }
+              if (reportMutationDenial(result.blocked, 'zonesPanel.writeBack.collabReadOnlyWrite')) return;
+              if (result.blocked === 'duplicate-set-name') {
+                // Both set names carry the display name, so two sets sharing one
+                // would write to the same place and each would clear the other's
+                // numbers. Renaming is the user's call, not this run's.
+                toast.error(t('zonesPanel.writeBack.duplicateSetNameWrite', { name: zoneSet.name }));
+                return;
+              }
+              if (result.summary.written === 0) {
+                toast.info(t('zonesPanel.writeBack.noMembersWrite'));
+                return;
+              }
+              const { written, withVolumes, refused } = result.summary;
+              toast.success(
+                refused > 0
+                  ? t('zonesPanel.writeBack.writeSuccessRefused', {
+                      written: written.toLocaleString(),
+                      withVolumes: withVolumes.toLocaleString(),
+                      refused: refused.toLocaleString(),
+                    })
+                  : t('zonesPanel.writeBack.writeSuccess', {
+                      written: written.toLocaleString(),
+                      withVolumes: withVolumes.toLocaleString(),
+                    }),
+              );
+            })();
           }}
         >
           <FileOutput className="h-3 w-3 mr-1" />

@@ -12,7 +12,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { atLevel } from '@/lib/geometry-backing/stored-placement';
-import { currentLevelYForModels } from '@/lib/level-arrival';
+import { currentLevelYForModels } from '@/lib/level-state';
 import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import type { ViewerState } from '@/store';
 import type { ReleasedExportContext } from '@/utils/instancedExport';

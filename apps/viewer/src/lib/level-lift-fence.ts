@@ -12,7 +12,7 @@
 
 import type { FederatedModel } from '@/store/types';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
-import { currentLevelYForModels, sceneLevelY, type SceneLevelState } from './level-arrival.js';
+import { currentLevelYForModels, sceneLevelY, type SceneLevelState } from './level-state.js';
 
 interface LevelState { models: ReadonlyMap<string, FederatedModel>; appliedEntityLevelOffsets: AppliedEntityLevelOffsets }
 const appliedLevelY = (state: LevelState) => currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);

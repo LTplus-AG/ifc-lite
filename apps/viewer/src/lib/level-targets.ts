@@ -14,7 +14,7 @@ import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice
 import type { FederatedModel } from '@/store/types';
 import { effectiveLevelElevations } from './effective-level-elevations';
 import { effectiveScheduleGroups } from './effective-spatial-groups';
-import { modelGeometryRefs } from './level-arrival';
+import { modelGeometryRefs } from './level-state';
 import { buildEntityLevelOffsets, computeStoreyOffsets, type StoreyOffsets } from './level-offsets';
 
 type Entry = AppliedEntityLevelOffsets extends Map<string, infer E> ? E : never;

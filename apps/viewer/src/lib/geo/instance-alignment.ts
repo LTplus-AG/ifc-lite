@@ -15,7 +15,7 @@
 
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { InstanceExtent, InstanceFrame, InstancePointMap, Renderer, SceneContents } from '@ifc-lite/renderer/core';
-import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
+import { moveShapes } from '@/lib/geometry-backing/shape-moves';
 import { currentLevel } from '@/lib/geometry-backing/stored-placement';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { peekViewerStore } from '@/store/viewerStoreHandle';

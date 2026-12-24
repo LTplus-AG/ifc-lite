@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, expect, it } from 'vitest';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -253,6 +253,28 @@ describe('standard footprint roof plane measurements (#9357)', () => {
     const exported = await parse(exportText(s));
     expect(exported.entityIndex.byType.get('IFCSLAB')).toHaveLength(6);
     expect(exported.entityIndex.byType.get('IFCROOF')).toHaveLength(2);
+  });
+
+  it('a copied roof and its planes keep the own unit of a saved area after another quantity of the set was edited (#14672)', async () => {
+    const initial = await session(), { roofId } = addRoofToStore(initial.editor, initial.anchor, HIP);
+    let areas = 0;
+    const text = exportText(initial)
+      .replace(/(IFCQUANTITYAREA\('(?:GrossArea|ProjectedArea)',\$,)\$,[^,)]+/g, (_, head) => { areas++; return `${head}#900001,5000000.`; })
+      .replace('DATA;\n', 'DATA;\n#900001=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);\n');
+    expect(areas).toBeGreaterThanOrEqual(5);
+    const store = await parse(text), view = new MutablePropertyView(null, 'own-units');
+    view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+    const editor = new StoreEditor(store, view), s = { ...initial, store, view, editor };
+    view.setQuantity(parts(s, roofId)[0], 'Qto_SlabBaseQuantities', 'GrossVolume', 2, QuantityType.Volume);
+    view.setQuantity(roofId, 'Qto_RoofBaseQuantities', 'Edited', 2, QuantityType.Count);
+    const [copy] = copyBatchInStore(store, editor, [roofId], [{ offset: [20, 0, 0] }]);
+    const copied = parts(s, copy.copyId), reopened = await parse(exportText(s));
+    const saved = (id: number, set: string, name: string) => extractQuantitiesOnDemand(reopened, id).find(q => q.name === set)!.quantities.find(q => q.name === name);
+    const own = { value: 5_000_000, explicitUnitSiScale: 1e-6 };
+    expect(copied).toHaveLength(4);
+    for (const id of [...parts(s, roofId), ...copied]) expect(saved(id, 'Qto_SlabBaseQuantities', 'GrossArea'), `#${id}`).toMatchObject(own);
+    for (const id of [roofId, copy.copyId]) expect(saved(id, 'Qto_RoofBaseQuantities', 'ProjectedArea'), `#${id}`).toMatchObject(own);
+    expect(saved(copied[0], 'Qto_SlabBaseQuantities', 'GrossVolume')?.value).toBe(2);
   });
 
   it('copy merges saved measurements with unrelated edits and explicit deletions when source extractors are empty (#9357 review)', async () => {

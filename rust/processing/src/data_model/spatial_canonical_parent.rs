@@ -11,6 +11,7 @@
 
 use super::super::types::Relationship;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::borrow::Cow;
 
 /// Upper bound on aggregate-graph node visits spent on back-edge cycle checks
 /// for one upload. The check only runs for children named by MORE THAN ONE
@@ -21,6 +22,27 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Mirrors `CYCLE_CHECK_VISIT_BUDGET` in
 /// `packages/parser/src/spatial-hierarchy-canonical-parent.ts`.
 pub(super) const CYCLE_CHECK_VISIT_BUDGET: u64 = 2_000_000;
+
+/// The relationships with every space held by an `IFCRELNESTS` counted as an
+/// aggregated one, in the same order: `packages/parser` files nesting as
+/// aggregation (`REL_TYPE_MAP`), and both must put the space on the same storey
+/// (#14643). Nesting of anything else, such as ports, stays out of the tree.
+pub(super) fn count_nested_spaces_as_aggregated(
+    relationships: &[Relationship],
+    is_space: impl Fn(u32) -> bool,
+) -> Cow<'_, [Relationship]> {
+    let nests_space = |rel: &Relationship| {
+        rel.rel_type.eq_ignore_ascii_case("IFCRELNESTS") && is_space(rel.related_id)
+    };
+    if !relationships.iter().any(nests_space) {
+        return Cow::Borrowed(relationships);
+    }
+    let mut counted = relationships.to_vec();
+    for rel in counted.iter_mut().filter(|rel| nests_space(rel)) {
+        rel.rel_type = "IFCRELAGGREGATES".to_string();
+    }
+    Cow::Owned(counted)
+}
 
 /// Aggregated descendants of `child_id` (transitive, forward
 /// `IFCRELAGGREGATES`), charged against `budget`. `None` when the budget ran

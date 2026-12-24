@@ -23,6 +23,7 @@ import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCacheKey.js';
+import type { ServedCacheHit } from '../hooks/ingest/cacheRevalidation.js';
 import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
 import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
@@ -177,8 +178,11 @@ END-ISO-10303-21;`;
 /**
  * Open the same file again: served from the stored copy, into an empty scene. It draws before it reads the rest of the
  * copy (#14752), unless `drawFirst` is false. `inGap` runs between the two, with the scene drawn and the model still empty.
+ * `revalidate` gets the served copy that is to be confirmed.
  */
-export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean; inGap?: () => void | Promise<void> } = {}): Promise<Scene> {
+export async function reopen({ drawFirst = true, inGap, revalidate = () => {} }: {
+  drawFirst?: boolean; inGap?: () => void | Promise<void>; revalidate?: (hit: ServedCacheHit) => void;
+} = {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
   for (const entry of Object.values(disk.entries)) { if (drawFirst) entry.worldView = false; else delete entry.worldView; }
@@ -204,7 +208,7 @@ export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean;
       assert.ok(store && result && finish?.publishWith && finish.publishIf?.());
       finish.publishWith(() => publish(store, result));
     },
-    settleLoadUi() {}, revalidateServedCacheHit: async () => {},
+    settleLoadUi() {}, revalidateServedCacheHit: async (hit) => { revalidate(hit); },
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   await gap; // its failure first

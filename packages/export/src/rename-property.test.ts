@@ -2683,7 +2683,7 @@ const r12GeneratorContext = (store: IfcDataStore, view: MutablePropertyView, ent
     isReadableSourceRef: createSourceRefReader(store.source),
     allocateExpressId: () => nextId++,
     ownerHistory: { fallbackRef: null, byEntity: new Map() },
-    applySourceLineMutations: (_id, text) => ({ text, attributed: false, retyped: false, positional: false, unreadable: false }),
+    applySourceLineMutations: (_id, text, type) => ({ text, type, attributed: false, retyped: false, positional: false, unreadable: false }),
   };
 };
 

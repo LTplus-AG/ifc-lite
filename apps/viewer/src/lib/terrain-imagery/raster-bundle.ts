@@ -99,3 +99,10 @@ export function resolveGeoRasterBundles(files: readonly File[]): ResolvedGeoRast
   }
   return { bundles, rest, orphans };
 }
+
+/** One raster, prepared or as picked with its sidecars: it is draped on the open terrain and replaces no model. */
+export function isOneGeoRaster(files: readonly File[]): boolean {
+  if (files.length === 1 && files[0] instanceof GeoRasterBundle) return true;
+  const { bundles, rest } = resolveGeoRasterBundles(files);
+  return bundles.length === 1 && rest.length === 0;
+}

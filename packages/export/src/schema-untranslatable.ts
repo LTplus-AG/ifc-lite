@@ -19,6 +19,7 @@ import { deterministicGlobalId, getInheritanceChainAcrossSchemas, type IfcDataSt
 import { withoutComments } from './step-comment-skip.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import { omitsQuantityNumber } from './quantity-number-omission.js';
 import { varyingTarget } from './schema-converter-structural-varying.js';
 
 /**
@@ -75,12 +76,14 @@ export const VERBATIM_UPGRADE: ReadonlySet<string> = new Set([
  *    warnings name it here: an IFC2X3 varying action on an IFC4 target by the
  *    structural pass, which reports it (#9668), an IfcPresentationStyleAssignment on an IFC4X3
  *    target by style flattening (D57);
- *  - `omitted`: withheld by the whole-file reference pass (#10970);
+ *  - `omitted`: withheld by the whole-file reference pass (#10970), as is an
+ *    IfcQuantityNumber below IFC4X3 (#14882);
  *  - `verbatim`: written as it is under a name the target lacks, and reported
  *    lossy (the dates and property subtypes in {@link VERBATIM_UPGRADE}).
  */
 export function missingTypeRoute(entityType: string, fromSchema: IfcSchemaVersion, toSchema: IfcSchemaVersion, inSource: boolean, inTarget: boolean): 'written' | 'unrepresented' | 'handled' | 'omitted' | 'verbatim' {
   if (inTarget) return 'written';
+  if (omitsQuantityNumber(entityType, toSchema)) return 'omitted';
   // An IFC2X3 target refuses even a name no table knows (`#1=IFCLABEL('x');`, #7683).
   if (toSchema === 'IFC2X3') return 'unrepresented';
   if (!inSource) return 'written';

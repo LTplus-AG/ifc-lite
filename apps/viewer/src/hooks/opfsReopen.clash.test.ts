@@ -28,7 +28,9 @@ import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
+import { waitFor } from '../test/render.js';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, show, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
+import type { ServedCacheHit } from './ingest/cacheRevalidation.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -201,6 +203,18 @@ it('#14752 of two runs started in between only the later one publishes, whicheve
       await both;
     });
     assert.deepEqual([kinds, useViewerStore.getState().clashRunning], [[REQUESTS[second]], false], `${first}, then ${second}`);
+  }
+});
+
+it('#14860 a stored copy without a full hash is not taken for the contents of the file', async () => {
+  await firstOpening();
+  for (const drawFirst of [true, false]) {
+    const hits: ServedCacheHit[] = [];
+    let early = -1;
+    await reopen({ drawFirst, revalidate: (hit) => { hits.push(hit); }, inGap: drawFirst ? () => { early = hits.length; } : undefined });
+    await waitFor(() => hits.length > 0, 'the served copy is handed on to be confirmed');
+    assert.deepEqual(hits.map(({ modelId, expectedHash }) => [modelId, expectedHash]), [[MODEL, undefined]]);
+    assert.equal(early, drawFirst ? 0 : -1, 'not before the model has its data, which is what is marked as not confirmed');
   }
 });
 

@@ -23,8 +23,8 @@ export const coordinationGeorefOperations = [
   }, async (i, c) => {
     const [{ realignLoadedModels }, { coordinationModelAdder }, { isNativeWorkflowBusy }, { isModelLoadPending }] = await Promise.all([import('@/lib/geo/realign-loaded-models'), import('@/services/coordination-loader'), import('@/lib/flow/run-session'), import('@/hooks/modelLoadCanceller')]);
     // Re-align reloads every model from its source file, so unexported edits and undo history would be lost.
-    const { collectChangedModels, totalChangeCount } = await import('@/lib/export/model-changes');
-    if (totalChangeCount(collectChangedModels(useViewerStore.getState())) > 0) throw unavailable('Re-align reloads models from their source files; export or discard the unexported edits first.');
+    const { unexportedEdits } = await import('@/lib/export/unexported-edits');
+    if (unexportedEdits().count > 0) throw unavailable('Re-align reloads models from their source files; export or discard the unexported edits first.');
     return c.commitAsync(() => {
       const s = useViewerStore.getState(); if (JSON.stringify([...s.models.keys()].sort()) !== JSON.stringify([...i.expected_model_ids].sort()) || s.mutationVersion !== i.expected_mutation_version || s.geometryContentVersion !== i.expected_geometry_version) throw stale('Federation sources or revisions changed; inspect before realigning.');
       if (isNativeWorkflowBusy()) throw unavailable('A workflow is running; wait or cancel it before realigning.');

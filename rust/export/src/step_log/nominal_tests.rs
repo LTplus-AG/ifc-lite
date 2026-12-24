@@ -74,17 +74,20 @@ fn an_aggregate_value_type_is_refused_as_an_aggregate_8142() {
     }
 }
 
-/// (#8142) Known gap, pinned as `main` behaves: IFC4X3 declares
-/// `IfcCountMeasure` over INTEGER, but every path still reads IFC4's NUMBER,
-/// so a count is checked and written as a real in IFC4X3 too. The fix is the
-/// follow-up on `fix/ifc4x3-count-measure`.
+/// (#14817) `IfcCountMeasure` is a NUMBER in IFC4 and an INTEGER in IFC4X3, so
+/// a count is checked and written as a whole number there.
 #[test]
-fn an_ifc4x3_count_is_still_a_real_known_gap_8142() {
-    for schema in ["IFC4", "IFC4X3"] {
-        assert!(check_literal_measure(fam(schema), "IfcCountMeasure", "3.", true).is_ok(), "{schema}");
-        assert_eq!(canonical_literal(fam(schema), "IfcCountMeasure", "3"), "3.", "{schema}");
-        assert_eq!(check_real_measure(fam(schema), "IfcCountMeasure", 3.5, true), Ok(MeasureNumber::Real), "{schema}");
-    }
+fn a_count_is_a_whole_number_in_ifc4x3_14817() {
+    assert!(check_literal_measure(fam("IFC4"), "IfcCountMeasure", "3.", true).is_ok());
+    assert_eq!(canonical_literal(fam("IFC4"), "IfcCountMeasure", "3"), "3.");
+    assert_eq!(check_real_measure(fam("IFC4"), "IfcCountMeasure", 3.5, true), Ok(MeasureNumber::Real));
+
+    assert!(check_literal_measure(fam("IFC4X3"), "IfcCountMeasure", "3", true).is_ok());
+    assert!(check_literal_measure(fam("IFC4X3"), "IfcCountMeasure", "3.5", true).is_err());
+    assert_eq!(canonical_literal(fam("IFC4X3"), "IfcCountMeasure", "3."), "3");
+    assert_eq!(check_real_measure(fam("IFC4X3"), "IfcCountMeasure", 3.0, true), Ok(MeasureNumber::Integer(3)));
+    assert!(check_real_measure(fam("IFC4X3"), "IfcCountMeasure", 3.5, true).unwrap_err().contains("takes a whole number in IFC4X3"));
+
     assert_eq!(serialize_nominal_value(&json!(3), pvt::INTEGER, Some("IFCCOUNTMEASURE")), "IFCCOUNTMEASURE(3.)");
     assert_eq!(super::super::values::typed_marker("IfcCountMeasure", &json!(3)).unwrap(), "IFCCOUNTMEASURE(3.)");
 }

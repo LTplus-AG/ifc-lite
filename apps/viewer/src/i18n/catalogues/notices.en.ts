@@ -93,6 +93,21 @@ export const noticesEn = {
   'notices.reload.cancelled': "Refresh cancelled: couldn't re-read {files}. Keeping the loaded models.",
   'notices.reload.file': 'Refreshed "{file}"',
   'notices.reload.models': { one: 'Refreshed {count} model', other: 'Refreshed {count} models' },
+  'notices.reload.unchanged': '"{file}" has not changed on disk. The model stays open with its unexported changes.',
+  'notices.reload.editedMeanwhile': 'The models changed during the refresh, so nothing was replaced. Refresh again.',
+  'notices.reload.failed': 'Could not load again: {files}. Retry, or open the files again.',
+  'notices.reload.discarded': 'The unexported changes of {edited} are discarded.',
+  'notices.reload.onlyRetry': 'Only "Retry" can bring back the unexported changes of {edited}. Opening the files again does not. Closing this message discards them.',
+  'notices.reload.retryFirst': 'A model that did not load again still has unexported changes. Use "Retry" in the message, or close that message to give the changes up. Then refresh.',
+  'notices.reload.discardConfirm': 'Discard and refresh',
+  'notices.reload.retryDiscardDescription': {
+    one: 'Changed on disk, or not comparable: {files}. The {count} unexported change there cannot be brought back, because it could end up on another element. Loading the file as it is now discards it for good. To keep it, cancel, put the earlier version of the file back, and use "Retry" again.',
+    other: 'Changed on disk, or not comparable: {files}. The {count} unexported changes there cannot be brought back, because they could end up on other elements. Loading the file as it is now discards them for good. To keep them, cancel, put the earlier version of the file back, and use "Retry" again.',
+  },
+  'notices.reload.discardDescription': {
+    one: 'Changed on disk, or not comparable: {files}. Refreshing discards {count} unexported change there, because it could end up on another element. This cannot be undone. To keep it in a file, cancel and export it first.',
+    other: 'Changed on disk, or not comparable: {files}. Refreshing discards {count} unexported changes there, because they could end up on other elements. This cannot be undone. To keep them in a file, cancel and export them first.',
+  },
   'notices.tags.noModel': 'Open a model first — tags are put on loaded models.',
   // BCF
   'notices.bcf.noModel': "BCF imported. Load the model this BCF refers to, to view its topics' viewpoints in 3D.",

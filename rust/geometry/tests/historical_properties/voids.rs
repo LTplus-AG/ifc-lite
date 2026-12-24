@@ -621,8 +621,7 @@ proptest! {
     }
 
     // #10752: a recess straddling the seam of three touching closed wall bodies
-    // stays watertight, keeps the core and leaves at most the jamb pull-in under
-    // both default and csg_manifold_gate builds.
+    // stays watertight, keeps the core and reaches it under both default and csg_manifold_gate builds.
     #[test]
     fn three_body_split_wall_recess_stays_closed_and_keeps_the_core(
         wall_y_mm in 1800i32..2800,
@@ -651,10 +650,7 @@ proptest! {
         let expected = WALL_LEN * WALL_H * (core + finish) - RECESS * RECESS * finish;
         let vol = mesh_volume(&mesh);
         prop_assert!(vol >= expected - 5.0e-4, "core over-cut: got {vol}, expected {expected}");
-        // Default builds read the recess floor as a jamb on about half of these
-        // walls, and `CutterFrame::shrink()` then stops the cut 1 mm short of the
-        // core. Bound that skin, as `flush_recess_preserves_core_and_closure` does.
-        let jamb_skin = RECESS * RECESS * 1.0e-3;
-        prop_assert!(vol <= expected + jamb_skin + 5.0e-4, "under-cut: got {vol}, expected {expected}");
+        // #14571: about half of these walls kept a skin of 1 mm on the core.
+        prop_assert!(vol <= expected + 5.0e-5, "under-cut: got {vol}, expected {expected}");
     }
 }

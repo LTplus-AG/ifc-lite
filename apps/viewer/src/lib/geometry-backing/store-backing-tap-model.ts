@@ -5,6 +5,8 @@
 /** The backing tap's per-model state and its status rows (#10264), kept apart from the tap's ingestion logic. */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { modelIndices } from '@/lib/model-placement/model-indices';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/instancedShardQueue';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
@@ -123,6 +125,7 @@ export function releaseCandidateOf(modelId: string, tracked: Tracked | undefined
  * Writes what the scene moves into the tracked models it belongs to (#14895). A flat mesh is found by the array that was
  * written, so elements made in the session, whose ids lie above the file's, count too. Repeated shapes come from the file
  * alone (every `enqueueInstancedShards` is a loader's), so the file's id range finds them; ids two models share count for both.
+ * A moved instance is kept in its model's own frame, so a move in a turned model is turned back first, as the scene does (#14908).
  */
 export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: () => TapState['models']): ShapeMoveListener {
   let last: Move = [0, 0, 0];
@@ -140,15 +143,16 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
       }
     },
     instancesMoved(moves) {
-      const now = models();
+      const now = models(), indices = modelIndices(now), scene = getGlobalRenderer()?.getScene();
       for (const [modelId, { placement }] of tracked) {
         const model = now.get(modelId);
         if (!model) continue;
+        const angle = scene?.getModelRotation?.(indices.get(modelId) ?? 0)?.angle ?? 0, cos = Math.cos(angle), sin = Math.sin(angle);
         const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
         for (const [id, [x, y, z]] of moves) {
           if (id < from || id > to) continue;
           const [dx, dy, dz] = placement.instanceMoves.get(id) ?? [0, 0, 0];
-          placement.instanceMoves.set(id, shared(x + dx, y + dy, z + dz));
+          placement.instanceMoves.set(id, shared(dx + x * cos - z * sin, y + dy, dz + x * sin + z * cos));
           placement.revision++;
         }
       }

@@ -29,7 +29,7 @@ import {
 } from './property-overlay-ops.js';
 import {
   createQuantitySetOverlay, deleteQuantityOverlay, deleteQuantitySetOverlayOp,
-  readQuantitiesForEntity, removeQuantityMutationOverlay, writeQuantityOverlay, FILE_UNIT, type QuantityOverlayContext,
+  readQuantitiesForEntity, removeQuantityMutationOverlay, writeQuantityOverlay, type QuantityOverlayContext,
 } from './quantity-overlay-ops.js';
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
@@ -193,8 +193,8 @@ export class MutablePropertyView extends MutableOverlayState {
   setQuantity(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType = QuantityType.Count, unit?: string | null, skipHistory: boolean = false): Mutation {
     return writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, unit, skipHistory);
   }
-  /** Set a value and give the quantity its unit from the file again, whatever unit an edit named or removed (#14755). */
-  setQuantityInFileUnit(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType, skipHistory: boolean = false): Mutation { return writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, FILE_UNIT, skipHistory); }
+  /** Set a value in the unit the file states, whatever an edit named or removed. `symbol` is that unit's: `null` if it cannot be read, `undefined` if this kind does not use it. In a file with another unit there, `symbol` is written, and `null` throws (#14755). */
+  setQuantityInFileUnit(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType, symbol: string | null | undefined, skipHistory: boolean = false): Mutation { return writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, { symbol }, skipHistory); }
   deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory); }
   deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): Mutation {
     return options === undefined ? deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName)
@@ -375,7 +375,7 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      sourceQuantitySets: id => this.sourceQuantitySets(id),
+      sourceQuantitySets: id => this.sourceQuantitySets(id), hasQuantityBase: () => this.hasQuantityBase(),
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       sourcePropertySets: id => this.sourcePropertySets(id),

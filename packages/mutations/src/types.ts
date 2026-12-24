@@ -71,9 +71,9 @@ export interface Mutation {
   oldQuantityType?: number;
   /** Previous unit; null records an explicitly absent unit. */
   oldUnit?: string | null;
-  /** The quantity had (or, by this write, has) the file's own unit; `oldUnit` (or `unit`) is only its symbol, if it has one (#14755). */
-  oldUnitFromFile?: true;
-  unitFromFile?: true;
+  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
+  oldUnitFromFile?: true | 'unused';
+  unitFromFile?: true | 'unused';
   /** Unit (for quantities) */
   unit?: string;
   /** Explicitly removed unit in a quantity edit; absent in older histories. */

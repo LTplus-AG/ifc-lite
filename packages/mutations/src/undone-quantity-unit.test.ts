@@ -13,9 +13,9 @@ const SET = 'Qto_Own';
 const NAMED: Quantity = { name: 'Length', type: QuantityType.Length, value: 30, explicitUnit: 'mm', explicitUnitSiScale: 1e-3 };
 const UNREADABLE: Quantity = { name: 'Length', type: QuantityType.Length, value: 30, explicitUnitUnresolved: true };
 
-function open(quantity: Quantity) {
+function open(quantity?: Quantity) {
   const view = new MutablePropertyView(null, 'm');
-  view.setQuantityExtractor(() => [{ name: SET, quantities: [quantity] }]);
+  view.setQuantityExtractor(() => [{ name: SET, quantities: quantity ? [quantity] : [] }]);
   return {
     view,
     set: (value: number, type = QuantityType.Length, unit?: string | null) => view.setQuantity(1, SET, 'Length', value, type, unit),
@@ -54,6 +54,85 @@ describe.each([['with a symbol', NAMED], ['that cannot be read', UNREADABLE]])('
     replay(first, 'undo');
     expect(read()).toEqual({ ...source, unit: undefined });
   });
+
+  it('is still there after two edits of the kind, of which the second is undone', () => {
+    const { set, replay, read, row } = open(source);
+    set(31, QuantityType.Area);
+    const second = set(32, QuantityType.Area);
+    replay(second, 'undo');
+    expect(read()).toEqual({ name: 'Length', type: QuantityType.Area, value: 31, unit: undefined });
+    expect(row()?.unitRemoved).toBe(false);
+    set(30);
+    expect(read()).toEqual({ ...source, unit: undefined });
+  });
+
+  it('is back after undoing and redoing the edit that gives the quantity its kind again', () => {
+    const { set, replay, read } = open(source);
+    set(7, QuantityType.Area);
+    const other = read(), second = set(8);
+    replay(second, 'undo');
+    expect(read()).toEqual(other);
+    replay(second, 'redo');
+    expect(read()).toEqual({ ...source, value: 8, unit: undefined });
+  });
+
+  it.each([undefined, 'cm', null])('is back in a set created over the one of the file (edit names %s)', unit => {
+    const { view, set, replay, read } = open(source);
+    view.createQuantitySet(1, SET, [{ name: 'Length', value: 6, quantityType: QuantityType.Length }]);
+    const created = read();
+    expect(created).toEqual({ ...source, value: 6, unit: undefined });
+    replay(set(7, QuantityType.Length, unit), 'undo');
+    expect(read()).toEqual(created);
+  });
+
+  it('is there after a journal was applied before the file was connected', () => {
+    const late = new MutablePropertyView(null, 'm');
+    late.applyMutations(JSON.parse(JSON.stringify([open(source).set(31)])));
+    late.setQuantityExtractor(() => [{ name: SET, quantities: [source] }]);
+    expect(late.getQuantitiesForEntity(1)[0].quantities[0]).toMatchObject({ ...source, value: 31 });
+  });
+});
+
+describe('a record in the unit of the file, replayed on another file', () => {
+  const OTHERS: [string, Quantity | undefined][] = [
+    ['does not have the quantity', undefined],
+    ['states no unit there', { name: 'Length', type: QuantityType.Length, value: 5 }],
+    ['states centimetres there', { name: 'Length', type: QuantityType.Length, value: 5, explicitUnit: 'cm', explicitUnitSiScale: 1e-2 }],
+  ];
+  const MILLIMETRES: (typeof OTHERS)[number] = ['states millimetres there', NAMED];
+  const DIRECTIONS = ['undo', 'redo'] as const;
+  const record = (source: Quantity, direction: 'undo' | 'redo') => {
+    const { view, set, replay } = open(source), edit = set(3, QuantityType.Length, 'cm');
+    if (direction === 'undo') return edit;
+    replay(edit, 'undo', false);
+    return view.getMutations().at(-1)!;
+  };
+
+  it.each(OTHERS)('names the recorded unit if that file %s', (_, quantity) => {
+    for (const direction of DIRECTIONS) {
+      const { replay, read } = open(quantity);
+      replay(record(NAMED, direction), direction);
+      expect(read()).toEqual({ name: 'Length', type: QuantityType.Length, value: 30, unit: 'mm' });
+    }
+    const { view, read } = open(quantity);
+    view.applyMutations([open(NAMED).set(31)]);
+    expect(read()).toEqual({ name: 'Length', type: QuantityType.Length, value: 31, unit: 'mm' });
+  });
+
+  it.each([...OTHERS, MILLIMETRES])('refuses a unit without a symbol and writes nothing if that file %s', (_, quantity) => {
+    for (const direction of DIRECTIONS) {
+      const { view, replay, row } = open(quantity);
+      expect(() => replay(record(UNREADABLE, direction), direction, false)).toThrow('Cannot restore the unit of quantity "Qto_Own.Length" on #1');
+      expect(row()).toBeUndefined();
+      expect(view.getMutations()).toEqual([]);
+    }
+  });
+
+  it('does not take a unit the other kind left unused from a file that states one for that kind', () => {
+    const { replay, read } = open({ name: 'Length', type: QuantityType.Area, value: 5, explicitUnit: 'cm²', explicitUnitSiScale: 1e-4 });
+    replay(open(NAMED).set(7, QuantityType.Area), 'redo');
+    expect(read()).toEqual({ name: 'Length', type: QuantityType.Area, value: 7, unit: undefined });
+  });
 });
 
 describe.each([['with a symbol', NAMED], ['that cannot be read', UNREADABLE]])('a recorded undo to a unit of the file %s', (_, source) => {
@@ -85,6 +164,20 @@ it('a target that cannot ask for the unit of the file gets its symbol, and is re
     if (unit) undo(); else expect(undo).toThrow('Cannot restore the unit of quantity "Qto_Own.Length" on #1');
     expect(calls).toEqual(unit ? [[1, SET, 'Length', 30, QuantityType.Length, unit, true]] : []);
   }
+});
+
+it('a target that only has setQuantity gets the symbol for the kind it belongs to, and no unit for another kind', () => {
+  const { view, set, read } = open(NAMED), host = { setQuantity: view.setQuantity.bind(view) };
+  const first = set(7, QuantityType.Area), other = read(), second = set(8);
+  const shown = { type: QuantityType.Length, explicitUnit: 'mm', explicitUnitSiScale: 1e-3 };
+  replayQuantityMutation(host, second, 'undo', true);
+  expect(read()).toEqual(other);
+  replayQuantityMutation(host, first, 'undo', true);
+  expect(read()).toMatchObject({ ...shown, value: 30 });
+  replayQuantityMutation(host, first, 'redo', true);
+  expect(read()).toEqual(other);
+  replayQuantityMutation(host, second, 'redo', true);
+  expect(read()).toMatchObject({ ...shown, value: 8 });
 });
 
 it('undo still restores a unit an edit named or removed, and leaves a quantity without a unit without one', () => {

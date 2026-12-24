@@ -45,27 +45,57 @@ END-ISO-10303-21;
 const parse = (bytes: Uint8Array): Promise<IfcDataStore> =>
   new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
 
+const open = (store: IfcDataStore) => {
+  const view = new MutablePropertyView(null, 'm');
+  view.setQuantityExtractor(entity => getInheritanceChainAcrossSchemas(store.entityIndex.byId.get(entity)!.type).includes('IfcTypeObject')
+    ? extractTypeEntityOwnQuantities(store, entity) : extractQuantitiesOnDemand(store, entity));
+  const save = () => {
+    const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    return { content, text: new TextDecoder().decode(content), warnings: stats.warnings };
+  };
+  return { view, save };
+};
+
 const CASES = (['an element', 'a type'] as const).flatMap(owner => (['Millimetres', 'Course', 'Odd'] as const)
   .flatMap(name => ([undefined, 'cm', null] as const).map(unit => [owner, name, unit] as const)));
 
 it.each(CASES)('the quantity of %s keeps its unit after an undone edit (%s, edit names %s)', async (owner, name, unit) => {
   const id = owner === 'a type' ? 60 : 20;
   const store = await parse(new TextEncoder().encode(FILE));
-  const view = new MutablePropertyView(null, 'm');
-  view.setQuantityExtractor(entity => getInheritanceChainAcrossSchemas(store.entityIndex.byId.get(entity)!.type).includes('IfcTypeObject')
-    ? extractTypeEntityOwnQuantities(store, entity) : extractQuantitiesOnDemand(store, entity));
+  const { view, save } = open(store);
   const edit = view.setQuantity(id, 'Qto_Own', name, 35, QuantityType.Length, unit);
   const [value, reference] = { Millimetres: ['30.', '#30'], Course: ['4.', '#37'], Odd: ['6.', '#31'] }[name];
   for (const direction of ['undo', 'redo', 'undo'] as const) {
     replayQuantityMutation(view, edit, direction, true);
-    const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
-    const text = new TextDecoder().decode(content);
+    const { content, text, warnings } = save();
     const saved = await parse(content);
     const set = (owner === 'a type' ? extractTypeEntityOwnQuantities(saved, id) : extractQuantitiesOnDemand(saved, id)).find(qset => qset.name === 'Qto_Own')!;
     expect(set.quantities).toHaveLength(3);
     const written = new Set(text.match(new RegExp(`IFCQUANTITYLENGTH\\('${name}',[^;]*`, 'g'))!.map(line => line.split(',').slice(2, 4).join()));
     if (direction === 'undo') expect([...written]).toEqual([`${reference},${value}`]);
     else expect(set.quantities.find(q => q.name === name)?.value).toBe(35);
-    expect(stats.warnings).toEqual([]);
+    expect(warnings).toEqual([]);
   }
+});
+
+it.each([['an element', 20], ['a type', 60]] as const)('two edits of the kind, the second undone, still report the unit of %s, and the next edit of the length is saved in it', async (_, id) => {
+  const { view, save } = open(await parse(new TextEncoder().encode(FILE)));
+  view.setQuantity(id, 'Qto_Own', 'Millimetres', 31, QuantityType.Area);
+  const second = view.setQuantity(id, 'Qto_Own', 'Millimetres', 32, QuantityType.Area);
+  replayQuantityMutation(view, second, 'undo', true);
+  expect(save().warnings).toEqual([expect.stringContaining('Qto_Own.Millimetres')]);
+  view.setQuantity(id, 'Qto_Own', 'Millimetres', 35, QuantityType.Length);
+  const { text, warnings } = save();
+  expect(text).toMatch(/IFCQUANTITYLENGTH\('Millimetres',[^,]*,#30,35\.,/);
+  expect(warnings).toEqual([]);
+});
+
+it('an undo replayed on a file in metres is saved in the millimetres it was recorded in', async () => {
+  const edit = open(await parse(new TextEncoder().encode(FILE))).view.setQuantity(20, 'Qto_Own', 'Millimetres', 3, QuantityType.Length, 'cm');
+  const { view, save } = open(await parse(new TextEncoder().encode(FILE.replaceAll("('Millimetres','as built',#30,", "('Millimetres','as built',$,"))));
+  replayQuantityMutation(view, edit, 'undo', true);
+  const { content, warnings } = save();
+  const set = extractQuantitiesOnDemand(await parse(content), 20).find(qset => qset.name === 'Qto_Own')!;
+  expect(set.quantities.find(q => q.name === 'Millimetres')).toMatchObject({ value: 30, explicitUnit: 'mm', explicitUnitSiScale: 1e-3 });
+  expect(warnings).toEqual([]);
 });

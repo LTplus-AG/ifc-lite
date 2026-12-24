@@ -10,9 +10,9 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
-  /** Sets the value and takes back any unit an edit named or removed. Needed for a unit of the file without a symbol. */
+  /** Sets the value in the unit the file states, `symbol`: `null` if it cannot be read, `undefined` if this kind does not use it. */
   setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
-    type: QuantityType, skipHistory?: boolean): unknown;
+    type: QuantityType, symbol: string | null | undefined, skipHistory?: boolean): unknown;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -35,17 +35,18 @@ export function replayQuantityMutation(
   // the current class/unit; a prior type change cannot be reconstructed.
   const type = ((undo ? mutation.oldQuantityType : mutation.quantityType) ?? current?.type ?? QuantityType.Count) as QuantityType;
   const recorded = undo ? mutation.oldUnit : mutation.unit;
-  if (undo ? mutation.oldUnitFromFile : mutation.unitFromFile) {
+  const fromFile = undo ? mutation.oldUnitFromFile : mutation.unitFromFile;
+  if (fromFile) {
     if (target.setQuantityInFileUnit) {
-      target.setQuantityInFileUnit(entityId, psetName, propName, Number(value), type, skipHistory);
+      target.setQuantityInFileUnit(entityId, psetName, propName, Number(value), type, fromFile === 'unused' ? undefined : recorded ?? null, skipHistory);
       return;
     }
     // Its symbol means the file's unit as well. Without one, a plain write would keep the edit's unit without a word.
-    if (typeof recorded !== 'string') {
+    if (fromFile !== 'unused' && typeof recorded !== 'string') {
       throw new Error(`Cannot restore the unit of quantity "${psetName}.${propName}" on #${entityId}: the file's unit has no readable symbol and the target has no setQuantityInFileUnit.`);
     }
   }
-  const unit = undo
+  const unit = fromFile === 'unused' ? null : undo
     ? recorded === null ? null : recorded ?? current?.unit
     : mutation.unitRemoved ? null : mutation.quantityType === undefined ? recorded ?? current?.unit : recorded;
   target.setQuantity(entityId, psetName, propName, Number(value), type, unit, skipHistory);

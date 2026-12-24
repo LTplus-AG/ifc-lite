@@ -22,6 +22,7 @@ import { useInstancedShardDrain } from '@/components/viewer/useInstancedShardDra
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { releaseVerifiedGeometry, runningGeometryBacking, startGeometryBacking, stopGeometryBacking, type ReleaseState } from '@/lib/geometry-backing/active-backing';
+import { GpuOnlyResidency, PRODUCT_DEPS, type GpuOnlyState } from '@/lib/geometry-backing/gpu-only-residency';
 import { rebuildReleasedScene } from '@/lib/geometry-backing/released-device-recovery';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -74,16 +75,40 @@ function Drains({ renderer, modelId, lift, epoch = 0 }: { renderer: Renderer; mo
   return null;
 }
 
-/** A stored model with an ordinary mesh and a repeated shape, both drawn. Each mesh gets its own chunk. `lift`: the height the repeated shape arrived at. */
-export async function load(t: TestContext, lift = 0, instancedAt?: [number, number, number]) {
+/** The controller behind `?perf.gpuOnly`, armed as at the start of a load. The returned release is the one it makes once the scene has settled. */
+function armGpuOnly(t: TestContext, model: FederatedModel, renderer: Renderer, startTap: typeof PRODUCT_DEPS.startTap): () => Promise<void> {
+  let settled: ((ok: boolean) => void) | undefined;
+  useViewerStore.setState({ models: new Map([[model.id, { ...model, geometryResult: null, fileSize: 1, loadState: 'pending' }]]) } as never);
+  const controller = new GpuOnlyResidency(useViewerStore as unknown as StoreApi<GpuOnlyState>, { ...PRODUCT_DEPS, requested: () => true, startTap,
+    renderer: () => renderer, whenSettled: (done) => { settled = done; return () => {}; } });
+  t.after(controller.install());
+  Object.assign(model, { fileSize: 1, loadState: 'complete' });
+  return async () => {
+    assert.ok(settled, 'setup: the load is complete');
+    settled(true);
+    while (controller.status().phase === 'streaming' || controller.status().phase === 'releasing') await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.equal(controller.status().phase, 'released', controller.status().error);
+  };
+}
+
+/**
+ * A stored model with an ordinary mesh and a repeated shape, both drawn. Each mesh gets its own chunk. `lift`: the height
+ * the repeated shape arrived at. `inApp`: the app's own controller stores and releases it, not the test.
+ */
+export async function load(t: TestContext, lift = 0, instancedAt?: [number, number, number], inApp = false) {
   const id = `moved-${++ids}`, scene = new Scene(), gpu = { scene, device: device as GPUDevice | null }, mesh = triangle(FLAT);
   const model = { id, name: id, ifcDataStore: {}, idOffset: 0, maxExpressId: 9, visible: true,
     geometryResult: { meshes: [mesh], totalTriangles: 1, totalVertices: 3, coordinateInfo: {} } as unknown as GeometryResult } as unknown as FederatedModel;
-  const renderer = { getScene: () => gpu.scene, getGPUDevice: () => gpu.device, getPipeline: () => ({}), clearCaches() {}, requestRender() {} } as unknown as Renderer;
+  const renderer = { getScene: () => gpu.scene, getGPUDevice: () => gpu.device, getPipeline: () => ({}), clearCaches() {}, requestRender() {},
+    setModelRotation: (...turn: Parameters<Scene['setModelRotation']>) => gpu.scene.setModelRotation(...turn) } as unknown as Renderer;
   scene.rebuildPendingBatches = () => { scene.pendingBatchKeys.clear(); }; // no GPU to rebuild on
-  useViewerStore.setState({ models: new Map([[id, model]]), geometryResult: null, removedMeshes: new Map() } as never);
+  const startTap = () => startGeometryBacking(store, { chunkBytes: 64, database: { name: `${t.name}-${process.pid}`, locks: null } } as never);
+  useViewerStore.setState({ models: new Map(), geometryResult: null, removedMeshes: new Map() } as never);
+  const releaseInApp = inApp ? armGpuOnly(t, model, renderer, startTap) : undefined;
+  if (inApp) await startTap(); // the one that the controller started
+  useViewerStore.setState({ models: new Map([[id, model]]) } as never);
   setGlobalRendererRef({ current: renderer });
-  const tap = await startGeometryBacking(store, { chunkBytes: 64, database: { name: `${t.name}-${process.pid}`, locks: null } } as never);
+  const tap = await startTap();
   scene.addMeshData(mesh);
   enqueueInstancedShards(id, [buildShardBytes(INSTANCED, instancedAt)], instancedShardSupplyToken(id));
   root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -104,7 +129,8 @@ export async function load(t: TestContext, lift = 0, instancedAt?: [number, numb
     await act(async () => { root!.render(<Drains renderer={renderer} modelId={id} lift={lift} epoch={1} />); });
     return gpu.scene;
   };
-  return { scene, tap, mesh, model, renderer, redrawn, loseDevice, release: () => releaseVerifiedGeometry(tap, store, renderer) };
+  const release = async (): Promise<void> => { if (releaseInApp) await releaseInApp(); else await releaseVerifiedGeometry(tap, store, renderer); };
+  return { scene, tap, mesh, model, renderer, redrawn, loseDevice, release };
 }
 /** A parsed file with one wall. */
 export const storeOf = (wall: number) => new IfcParser().parseColumnar(new TextEncoder().encode(['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",

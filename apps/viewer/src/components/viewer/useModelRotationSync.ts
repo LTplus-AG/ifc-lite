@@ -103,7 +103,7 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
   // The bake puts arrays back that may hold an older storey lift. Only what is drawn is lifted on its upload (#14952).
   const level = sceneLevelY(state);
   for (const modelId of moved) liftArrivals(state.models.get(modelId)?.geometryResult?.meshes ?? [], level);
-  state.bumpGeometryContentVersion();
+  state.bumpGeometryContentVersion(true);
   const next = useViewerStore.getState();
   for (const modelId of moved) {
     const model = next.models.get(modelId) as FederatedModel | undefined;
@@ -131,7 +131,7 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
   suspended += 1;
   try {
     const state = useViewerStore.getState();
-    modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
+    const unbaked = modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
     // Flat vertices are un-baked above for the whole re-align; clear the
     // renderer's instanced-occurrence rotation too, or an instanced model
     // stays turned there while its flat meshes sit unrotated underneath —
@@ -139,6 +139,8 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // halves together once the operation has finished writing.
     const renderer = getGlobalRenderer();
     if (renderer) clearRendererRotations(renderer, modelIndices(state.models));
+    // A stored copy that is being written would get these vertices under the old heading (#14908): it starts again.
+    if (unbaked.length > 0) state.bumpGeometryContentVersion(true);
     return await run();
   } finally {
     suspended -= 1;

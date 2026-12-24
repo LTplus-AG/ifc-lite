@@ -23,6 +23,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneContents } from '@ifc-lite/renderer';
 import type { ViewerState } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { turnOwnMesh } from '@/lib/model-placement/rotation-geometry';
 import { activeGeometryBackingTap } from './backing-debug-hook';
 import { GeometryNotBackedError } from './backing-reader';
 import { type BackingSource, GeometryUnavailableError, meshIsResident } from './geometry-readback';
@@ -34,7 +35,7 @@ import { geometryOwnerNeedsReadback, type GeometryOwnerScene } from './geometry-
 
 export const DEFAULT_EXPORT_READBACK_BYTES = 1024 * 1024 * 1024;
 
-type ExportScene = Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene;
+type ExportScene = Pick<SceneContents, 'placeAppearanceSource' | 'getModelRotation'> & GeometryOwnerScene;
 
 export interface ReleasedExportGeometry {
   /** Released store mesh → its read-back copy (same fields, live arrays). */
@@ -59,6 +60,7 @@ export async function prepareReleasedExport(
   once = false,
 ): Promise<ReleasedExportGeometry> {
   const tap = activeGeometryBackingTap();
+  if (tap?.replacements.busy) await tap.replacements.done(); // a turn has them stored again (#14908)
   // A federation can publish its next model before that model has geometry.
   // Such an entry contributes nothing to the view and needs no backing yet.
   // Preserve shard-only geometry and reject explicitly missing model owners.
@@ -113,7 +115,8 @@ async function readScope(
     const modelIndex = indices.get(modelId) ?? 0;
     instancedModelIndices.add(modelIndex);
     for (const mesh of await readInstancedOccurrences(backing, ids, modelIndex, { budgetBytes: Math.max(0, budgetBytes - bytes) })) {
-      instanced.push(scene.placeAppearanceSource(mesh));
+      // The copy has them as the file does: turn, then move, as the renderer draws them (#14908).
+      instanced.push(scene.placeAppearanceSource(turnOwnMesh(mesh, scene.getModelRotation?.(modelIndex))));
     }
     assertInPlace(modelId);
   };

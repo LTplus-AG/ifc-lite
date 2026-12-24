@@ -149,3 +149,10 @@ export async function releaseVerifiedGeometry(tap: StoreGeometryBackingTap, stor
   rebuildOn = renderer;
   return tap.status();
 }
+
+/** The app's release: nobody seals the stored copies by hand afterwards, so they complete themselves (#14908). */
+export async function releaseVerifiedGeometryForGood(...args: Parameters<typeof releaseVerifiedGeometry>): Promise<ModelBackingStatus[]> {
+  const status = await releaseVerifiedGeometry(...args);
+  args[0].replacements.enable();
+  return status;
+}

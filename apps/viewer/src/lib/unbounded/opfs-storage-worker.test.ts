@@ -8,7 +8,7 @@ import { setImmediate } from 'node:timers/promises';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
-import { isStorageLost } from './opfs-storage-error.js';
+import { isStorageLost, storageFailure } from './opfs-storage-error.js';
 import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
@@ -138,8 +138,10 @@ describe('storage worker while tiles load (#14653)', () => {
     const first = tab(opfs), second = tab(opfs);
     await indexStreamed(first.client, 3);
     await first.client.writeCachedTile(1, tile(1), true);
-    assert.equal((await reopen(second.client)).hit, false);
-    await assert.rejects(second.client.beginCold(STREAMED.key), /locked/);
+    const { hit, inUse } = await reopen(second.client);
+    assert.deepEqual([hit, inUse], [false, true]);
+    const refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
     second.client.dispose();
     assert.equal(await first.client.writeCachedTile(2, tile(2), true), true);
     first.client.dispose();
@@ -147,6 +149,22 @@ describe('storage worker while tiles load (#14653)', () => {
     assert.equal((await reopen(third.client)).hit, true);
     assert.deepEqual(await third.client.readCachedTile(1), tile(1));
     assert.deepEqual(await third.client.readCachedTile(2), tile(2));
+  });
+
+  it('keeps the index the first tab is saving when a second tab opens the same file at that moment (#14916)', async () => {
+    const opfs = new MemoryOpfs(), first = tab(opfs), second = tab(opfs);
+    let refused: unknown;
+    // blocks.bin and tiles_meta.bin are written and closed by now, and manifest.json is about to be.
+    opfs.onOpen = async name => {
+      if (name !== 'manifest.json' || refused) return;
+      refused = 'pending';
+      refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    };
+    await indexStreamed(first.client, 3);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
+    second.client.dispose();
+    first.client.dispose();
+    assert.equal((await reopen(tab(opfs).client)).hit, true, 'the file opens from its stored index afterwards');
   });
 
   for (const dropped of ['normal', 'private'] as const) {

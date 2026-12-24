@@ -83,6 +83,7 @@ export const pack29De = {
   'unboundedStreaming.error.storageTooSmall': 'Das Streaming dieses großen IFC-Modells benötigt {needed} Browserspeicher, diese Website kann aber nur {available} nutzen. Bitte Speicherplatz freigeben oder ein normales statt eines privaten Fensters verwenden und es erneut versuchen. Das Modell wurde nicht geöffnet.',
   'unboundedStreaming.error.storageLost': 'Der Browser kann die Arbeitsdateien dieses großen IFC-Modells nicht mehr lesen, daher lässt sich das Modell nicht vollständig anzeigen. Das kann passieren, wenn der Datenträger fast voll ist oder die Websitedaten gelöscht werden. Bitte die Datei erneut laden.',
   'unboundedStreaming.error.storageFull': 'Der Browserspeicher ist voll, daher konnte dieses große IFC-Modell nicht vorbereitet werden. Bitte Speicherplatz freigeben und die Datei erneut laden.',
+  'unboundedStreaming.error.alreadyOpen': 'Diese große IFC-Datei ist in diesem Browser bereits geöffnet, in diesem oder einem anderen Tab. Bitte dort zuerst schließen und die Datei dann erneut laden.',
   'unboundedStreaming.frame.indexing': 'Das Zoomen auf Bauteile funktioniert, sobald die ganze Datei indiziert ist',
   'unboundedStreaming.frame.locating': 'Die Auswahl wird in der Datei gesucht …',
   'unboundedStreaming.frame.noGeometry': 'Die Auswahl hat keine eigene Geometrie, auf die gezoomt werden kann',

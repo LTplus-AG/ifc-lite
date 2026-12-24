@@ -24,6 +24,11 @@ export function isLostStorageError(error: unknown): boolean {
   return LOST.has((error as { name?: string } | null)?.name ?? '');
 }
 
+/** The file is open in this tab or another one. The browser gives each stored file to one of them at a time (#14916). */
+export function isInUseStorageError(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'NoModificationAllowedError';
+}
+
 /** A failed request to the storage worker, with the name of the browser's error. */
 export class OpfsRequestError extends Error {
   constructor(message: string, readonly request: string, name = 'Error') {
@@ -51,9 +56,12 @@ export function isStorageLost(error: unknown): boolean {
   return requestError(error)?.storageLost ?? false;
 }
 
+const ALREADY_OPEN = { key: 'unboundedStreaming.error.alreadyOpen', code: 'unbounded_already_open' } as const;
+
 /** Which message and code a failure of a running session gets, or none when it is not about storage. */
 export function storageFailure(error: unknown) {
   if (isStorageLost(error)) return { key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost' } as const;
+  if (isInUseStorageError(requestError(error))) return ALREADY_OPEN;
   if (requestError(error)?.name === 'QuotaExceededError') return { key: 'unboundedStreaming.error.storageFull', code: 'unbounded_storage_full' } as const;
   return undefined;
 }
@@ -63,6 +71,8 @@ export function storageRefusal(reason: UnboundedStorageFailureReason) {
   switch (reason) {
     case 'quota-unavailable': case 'storage-failed':
       return { key: 'unboundedStreaming.error.storageCheckFailed', code: 'unbounded_storage_check_failed', retry: true } as const;
+    case 'already-open':
+      return { ...ALREADY_OPEN, retry: true } as const;
     case 'storage-full':
       return { key: 'unboundedStreaming.error.storageFull', code: 'unbounded_storage_full', retry: true } as const;
     case 'insufficient-disk-quota': case 'private-browsing-or-tiny-quota':

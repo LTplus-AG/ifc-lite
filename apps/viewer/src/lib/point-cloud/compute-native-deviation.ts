@@ -12,6 +12,7 @@ import {
   shapesEditedSince,
   type ShapeEdits,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { awaitStoredSceneRead, storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { useViewerStore, type ViewerState } from '@/store';
 import { instancedPartMissing } from '@/store/instancedShardQueue';
@@ -156,6 +157,7 @@ export async function refreshDeviationForLod(
   renderer: Pick<Renderer, 'computeDeviations'>,
   maxRange: number,
 ): Promise<boolean> {
+  if (storedSceneRead()) return false;
   const before = useViewerStore.getState();
   if (!before.pointCloudDeviationComputed) return false;
   const active = activeDeviationBvh.get(renderer);
@@ -194,6 +196,7 @@ export async function computeNativeDeviation(
   clipRange: number,
   onComputed?: (stage: { result: DeviationResult; revision: number; durationMs: number }) => void,
 ): Promise<{ result: DeviationResult; read: DeviationRead; revision: number; durationMs: number }> {
+  await awaitStoredSceneRead();
   const initialState = useViewerStore.getState();
   for (const model of initialState.models.values()) {
     if (instancedPartMissing(model.id)) throw new ModelShapesUnreadableError(model);

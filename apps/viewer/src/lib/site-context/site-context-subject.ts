@@ -18,9 +18,16 @@
 
 import { localViewerToProjected, type MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { FederatedModel } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
+import {
+  bindStoredModels,
+  keepsFlatMeshesStored,
+  mergeStoredFlatMeshes,
+  readStoredFlatMeshes,
+  whileBound,
+} from '@/lib/geometry-backing/stored-flat-meshes';
 
 /** Types whose meshes are not the building's own envelope. */
 const NOT_THE_BUILDING = new Set([
@@ -107,12 +114,22 @@ export function buildingPlanOutline(meshes: readonly MeshData[]): Array<[number,
   return ring.length >= 3 ? ring : null;
 }
 
+async function buildingMeshesForFootprint(model: FederatedModel): Promise<readonly MeshData[]> {
+  const resident = model.geometryResult?.meshes ?? [];
+  if (!keepsFlatMeshesStored(model)) return resident;
+  const bound = bindStoredModels([model.id]);
+  return whileBound(bound, async () => {
+    const stored = await readStoredFlatMeshes(model);
+    return stored ? mergeStoredFlatMeshes(useViewerStore.getState(), model.id, stored, resident) : resident;
+  });
+}
+
 /**
  * The building's footprint as one ring in the frame's projected CRS (easting,
  * northing), corners in order. Heights are irrelevant to the match.
  */
-export function modelFootprint(model: FederatedModel, frame: ModelSpatialPlacement): Array<[number, number]> | null {
-  const outline = buildingPlanOutline(model.geometryResult?.meshes ?? []);
+export async function modelFootprint(model: FederatedModel, frame: ModelSpatialPlacement): Promise<Array<[number, number]> | null> {
+  const outline = buildingPlanOutline(await buildingMeshesForFootprint(model));
   if (!outline) return null;
   const offset = totalYupOffset(frame.coordinateInfo);
   const corners: Array<[number, number]> = [];

@@ -20,6 +20,7 @@ import { mapUnitAssumedMetres } from '@/lib/geo/ifc-spatial-reference';
 import { extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { siteContextHeightRefusal } from '@/hooks/ingest/ifcGeorefAssumptions';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { modelEgid, modelFootprint } from './site-context-subject';
 
 /** Switzerland and Liechtenstein in LV95, generously: swisstopo's terrain and cadastre cover this. */
@@ -38,7 +39,7 @@ export type SiteContextAnchor =
     /** The model's own building for the buildings layer: its EGID, else its footprint in EPSG:2056. */
     subject?: { egid?: string; footprint?: Array<Array<{ x: number; y: number }>> };
   }
-  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'position-unknown' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale'; detail?: string };
+  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'position-unknown' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale' | 'shapes-unreadable'; detail?: string };
 
 /** The placement a model's geometry is in: the reference it was aligned to, else its own. */
 export function modelPlacement(model: FederatedModel, mutations = useViewerStore.getState().georefMutations.get(model.id)): {
@@ -113,6 +114,7 @@ export function captureSiteContextAnchorInputs(modelId: string) {
   const model = state.models.get(modelId);
   return {
     modelId, models: state.models, mutations: state.georefMutations, override: state.anchorModelIdOverride,
+    workspacePlacement: state.modelPlacement,
     geometry: model?.geometryResult, data: model?.ifcDataStore,
     placement: JSON.stringify({ own: model ? modelPlacement(model) : null, reference: findReferenceSpatialModel() }),
   };
@@ -126,6 +128,7 @@ export function captureSiteContextAnchorInputs(modelId: string) {
 export function siteContextAnchorInputsCurrent(inputs: ReturnType<typeof captureSiteContextAnchorInputs>): boolean {
   const now = captureSiteContextAnchorInputs(inputs.modelId);
   return inputs.mutations === now.mutations && inputs.override === now.override
+    && inputs.workspacePlacement === now.workspacePlacement
     && inputs.geometry === now.geometry && inputs.data === now.data && inputs.placement === now.placement;
 }
 
@@ -205,7 +208,15 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   const egid = modelEgid(model.ifcDataStore);
   let footprint: Array<{ x: number; y: number }> | null = null;
   if (!egid) {
-    const ring = modelFootprint(model, rendered);
+    let ring: Array<[number, number]> | null;
+    try {
+      ring = await modelFootprint(model, rendered);
+    } catch (error) {
+      if (error instanceof ModelShapesChangedError) return { ok: false, reason: 'stale' };
+      if (error instanceof ModelShapesUnreadableError) return { ok: false, reason: 'shapes-unreadable', detail: error.message };
+      throw error;
+    }
+    if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
     const lv95 = ring ? await Promise.all(ring.map(([e, n]) => toLv95(crs, e, n))) : [];
     footprint = lv95.length >= 3 && lv95.every((p) => p !== null) ? lv95 as Array<{ x: number; y: number }> : null;
   }

@@ -12,6 +12,7 @@ import { mutationDenial } from '../../store/mutation-permission.js';
 import { attributeUndoPrior } from '@/lib/actions/model-change-values';
 import { getModelForRef } from './model-compat.js';
 import { mutationViewBaseStore } from '@/utils/configureMutationView';
+import { consumeLastSetRenameConflict } from '@/store/slices/mutationSlice.dataActions';
 
 export function createMutateAdapter(store: StoreApi): MutateBackendMethods {
   const assertCanEdit = (operation: string, modelId: string): void => {
@@ -50,7 +51,10 @@ export function createMutateAdapter(store: StoreApi): MutateBackendMethods {
       // The value before the edit, so its undo restores it here and in a collab room; the legacy store too (#10810).
       // Read from the store the view is built on, so a prior never comes from another file.
       const dataStore = mutationViewBaseStore(view) ?? getModelForRef(state, ref.modelId)?.ifcDataStore;
+      consumeLastSetRenameConflict();
       state.setAttribute?.(normalizedModelId, ref.expressId, attrName, value, dataStore ? attributeUndoPrior({ dataStore, view }, ref.expressId, attrName) : undefined);
+      const conflict = consumeLastSetRenameConflict();
+      if (conflict) throw conflict;
       return undefined;
     },
     deleteProperty(ref: EntityRef, psetName: string, propName: string) {

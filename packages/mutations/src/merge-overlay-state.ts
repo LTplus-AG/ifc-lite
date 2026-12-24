@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { cooperativeOverlay, type OverlaySnapshot } from './cooperative-overlay-access.js';
+import { runMergeRenameCheck } from './renamed-set-guard.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { compoundRecords, replaceCompoundRecords, type CompoundRecord } from './compound-recording.js';
@@ -143,6 +144,7 @@ export function prepareMutationViewMerge(preferred: MutablePropertyView, others:
     const access = cooperativeOverlay(view);
     return { access, original: captureSnapshot(access), records: compoundRecords(view) };
   });
+  if (sources.length > 0) runMergeRenameCheck(preferred, [original, ...sources.map(s => s.original)]);
   let side: MergeSide = { state: original, records: compoundRecords(preferred) };
   for (const source of sources) {
     const modelId = source.access.modelId;

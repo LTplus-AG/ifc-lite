@@ -10,8 +10,8 @@
 //! never had it. This collects what the decoders of one extraction could not
 //! read and warns once.
 
-use ifc_lite_core::{parse_entity, EntityDecoder, EntityIndex, EntityScanner, ReadFailures};
-use std::collections::{BTreeMap, BTreeSet};
+use ifc_lite_core::{parse_entity, EntityDecoder, ReadFailures};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Refused and unreadable records the warning names; the rest are only counted.
@@ -20,6 +20,8 @@ const NAMED: usize = 10;
 /// The distinct records one extraction left out, shared by its decoders.
 #[derive(Default)]
 pub(super) struct RefusedRecords {
+    /// Every refusal by number, which is all a decoder says about a malformed
+    /// point. A record too wide to build is among `failures` by position too.
     refused: Mutex<BTreeSet<u32>>,
     failures: Arc<ReadFailures>,
 }
@@ -38,19 +40,25 @@ impl RefusedRecords {
     }
 
     /// Warn once for the whole extraction; silent when nothing was left out.
-    pub(super) fn warn(self, content: &[u8], index: &Arc<EntityIndex>) {
-        let ids = self.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let (unreadable, missing) = (self.failures.unreadable(), self.failures.missing());
-        if ids.is_empty() && unreadable.is_empty() && missing == 0 {
+    /// Two records with one number count as two, as in the TypeScript parser (#14738).
+    pub(super) fn warn(self, content: &[u8]) {
+        let (too_wide, unreadable) = (self.failures.too_wide(), self.failures.unreadable());
+        let missing = self.failures.missing();
+        let mut by_number = self.refused.into_inner().unwrap_or_else(PoisonError::into_inner);
+        for &(start, end) in &too_wide {
+            if let Ok(id) = number(&content[start..end]).parse() {
+                by_number.remove(&id);
+            }
+        }
+        let refused = too_wide.len() + by_number.len();
+        if refused + unreadable.len() + missing == 0 {
             return;
         }
-        let mut parts = Vec::new();
-        if !ids.is_empty() {
-            parts = reasons(content, index, ids.iter().copied().take(NAMED));
-        }
-        let room = NAMED - parts.len();
-        parts.extend(unreadable.iter().take(room).map(|&(start, end)| syntax_error(content, start, end)));
-        if ids.len() + unreadable.len() > NAMED {
+        let wide = too_wide.iter().map(|&(start, end)| too_wide_error(&content[start..end]));
+        let other = by_number.iter().map(|id| format!("Entity #{id} holds input the decoder refused"));
+        let broken = unreadable.iter().map(|&(start, end)| syntax_error(content, start, end));
+        let mut parts: Vec<String> = wide.chain(other).chain(broken).take(NAMED).collect();
+        if refused + unreadable.len() > NAMED {
             parts.push("...".to_string());
         }
         // Real files hold many of these, so they are counted and not named.
@@ -58,7 +66,7 @@ impl RefusedRecords {
             parts.push(format!("referenced records not in the file: {missing}"));
         }
         tracing::warn!(
-            refused_records = ids.len(),
+            refused_records = refused,
             unreadable_records = unreadable.len(),
             missing_records = missing,
             "STEP records left out of the data model: {}",
@@ -67,24 +75,18 @@ impl RefusedRecords {
     }
 }
 
-/// Why each record of `ids` was refused, in order. The decoders keep only ids,
-/// and the index only the last of several records with one id (#7682). So this
-/// walks the file once and asks the decoder again about each of these records.
-fn reasons(content: &[u8], index: &Arc<EntityIndex>, ids: impl Iterator<Item = u32>) -> Vec<String> {
-    let mut found: BTreeMap<u32, Option<String>> = ids.map(|id| (id, None)).collect();
-    let decoder = EntityDecoder::with_arc_index(content, index.clone());
-    let mut scanner = EntityScanner::new(content);
-    while let Some((id, _, start, end)) = scanner.next_entity() {
-        let Some(reason @ None) = found.get_mut(&id) else { continue };
-        let read = decoder.decode_at_uncached(start, end);
-        // Unreadable for another reason is not a refusal.
-        let refused = !decoder.take_refused_record_ids().is_empty();
-        *reason = read.err().filter(|_| refused).map(|error| error.to_string());
+/// The digits of the record's number, after its `#`.
+fn number(record: &[u8]) -> &str {
+    let digits = record.iter().skip(1).take_while(|byte| byte.is_ascii_digit()).count();
+    record.get(1..1 + digits).and_then(|digits| std::str::from_utf8(digits).ok()).unwrap_or_default()
+}
+
+/// Why `record` was refused, in the decoder's own words.
+fn too_wide_error(record: &[u8]) -> String {
+    match parse_entity(record) {
+        Err(error) if error.refused_record().is_some() => error.to_string(),
+        _ => format!("Entity #{} holds input the decoder refused", number(record)),
     }
-    found
-        .into_iter()
-        .map(|(id, reason)| reason.unwrap_or_else(|| format!("Entity #{id} holds input the decoder refused")))
-        .collect()
 }
 
 /// Why the record at `start..end` cannot be read. The parser counts its position
@@ -92,10 +94,9 @@ fn reasons(content: &[u8], index: &Arc<EntityIndex>, ids: impl Iterator<Item = u
 /// It quotes a few bytes only.
 fn syntax_error(content: &[u8], start: usize, end: usize) -> String {
     let record = &content[start..end];
-    let digits = record.iter().skip(1).take_while(|byte| byte.is_ascii_digit()).count();
-    let id = String::from_utf8_lossy(&record[..(1 + digits).min(record.len())]);
+    let id = number(record);
     match parse_entity(record) {
-        Err(error) => format!("Entity {id} at byte {start} cannot be read: {error}"),
-        Ok(_) => format!("Entity {id} at byte {start} cannot be read"),
+        Err(error) => format!("Entity #{id} at byte {start} cannot be read: {error}"),
+        Ok(_) => format!("Entity #{id} at byte {start} cannot be read"),
     }
 }

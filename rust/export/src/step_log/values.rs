@@ -192,7 +192,16 @@ fn step_value_at(value: &Value, force_real: bool, schema: &str, in_list: bool, t
 /// `serializeQualifiedSelectSlot`: a scalar in a SELECT slot written as the
 /// one defined-type member of its value's family, when there is exactly one.
 fn qualified_select(upper: &str, index: usize, value: &Value, schema: &str) -> Result<Option<String>, Unwritable> {
-    let Some(select) = SELECT_SLOTS.iter().find(|r| r.0 == upper && usize::from(r.1) == index).map(|r| r.2) else {
+    let bit: u8 = match schema {
+        "IFC2X3" => 1,
+        "IFC4X3" => 4,
+        _ => 2,
+    };
+    let Some(select) = SELECT_SLOTS
+        .iter()
+        .find(|r| r.0 == upper && usize::from(r.1) == index && (r.3 & bit) != 0)
+        .map(|r| r.2)
+    else {
         return Ok(None);
     };
     let families: &[&str] = match value {
@@ -212,7 +221,11 @@ fn qualified_select(upper: &str, index: usize, value: &Value, schema: &str) -> R
         }
         _ => return Ok(None),
     };
-    let leaves: Vec<(&str, &str)> = SELECT_LEAVES.iter().filter(|r| r.0 == select).map(|r| (r.1, r.2)).collect();
+    let leaves: Vec<(&str, &str)> = SELECT_LEAVES
+        .iter()
+        .filter(|r| r.0 == select && (r.3 & bit) != 0)
+        .map(|r| (r.1, r.2))
+        .collect();
     for family in families {
         let matches: Vec<&str> = leaves.iter().filter(|(_, b)| b == family).map(|(m, _)| *m).collect();
         match matches.as_slice() {

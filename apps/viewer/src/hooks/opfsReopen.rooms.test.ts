@@ -345,6 +345,46 @@ it('#14770 interactive storeyRooms reads reopened walls on demand and reports lo
   assert.match(broken.reason, /“rooms-reopen” could not be read/);
 });
 
+it('#14770 unchanged hover over a reopened storey does zero extra OPFS reads or instanced wall materializations', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime();
+  await reopenFromOpfs();
+  clearStoreyRoomsCache();
+
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  let res = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+  for (let i = 0; i < 40 && res.status === 'loading'; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    res = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+  }
+  assert.equal(res.status, 'ready');
+
+  // Spy on Scene.getInstancedMeshDataPieces: repeated hover calls must hit cache without rematerializing.
+  const { getGlobalRenderer } = await import('../lib/renderer-ref.js');
+  const scene = getGlobalRenderer()!.getScene();
+  let materializeCalls = 0;
+  const orig = scene.getInstancedMeshDataPieces.bind(scene);
+  scene.getInstancedMeshDataPieces = (id: number, exclude?: ReadonlySet<number> | null) => {
+    materializeCalls += 1;
+    return orig(id, exclude);
+  };
+  try {
+    // Prime wallsCache once, then verify repeated hover calls do zero mesh/instancing work.
+    const { storeyWalls } = await import('../lib/rooms/storey-rooms.js');
+    storeyWalls(useViewerStore.getState(), MODEL, STOREY, plane);
+    const afterPrime = materializeCalls;
+    for (let i = 0; i < 10; i++) {
+      assert.equal(storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status, 'ready');
+      assert.equal(storeyWalls(useViewerStore.getState(), MODEL, STOREY, plane).length, 4);
+    }
+    assert.equal(materializeCalls, afterPrime, 'unchanged hover performs zero instanced wall materializations');
+  } finally {
+    scene.getInstancedMeshDataPieces = orig;
+  }
+});
+
 it('#14770 editing raw Name/Description on a session-created element does not refuse a bound reopened export', async () => {
   await openFirstTime();
   await reopenFromOpfs();

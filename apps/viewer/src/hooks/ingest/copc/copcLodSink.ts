@@ -28,6 +28,7 @@
 
 import type { CopcLodNode, DecodedPointChunk } from '@ifc-lite/pointcloud';
 import { useViewerStore } from '../../../store/index.js';
+import { refreshDeviationForLod } from '../../../lib/point-cloud/compute-native-deviation.js';
 import { addPointsToScanCache } from '../pointCloudScanCache.js';
 import { swapZupChunkToYup } from '../pointCloudFrame.js';
 import type { CopcLodSink } from './copcLodController.js';
@@ -51,14 +52,13 @@ export function createCopcLodSink(ctx: CopcIngestContext): CopcLodSink & { passS
       deviationAgain = true;
       return;
     }
-    deviationRun = ctx.renderer.computeDeviations({ maxRange: 1.0, reuseBvh: true })
-      .then(() => useViewerStore.getState().bumpPointCloudDeviationRevision())
+    deviationRun = refreshDeviationForLod(ctx.renderer, 1.0)
       .catch((err: unknown) => console.warn('[copc-lod] deviation refresh failed:', err))
       .finally(() => {
         deviationRun = null;
         if (deviationAgain) {
           deviationAgain = false;
-          rerunDeviation();
+          if (useViewerStore.getState().pointCloudDeviationComputed) rerunDeviation();
         }
       });
   };

@@ -40,6 +40,7 @@ import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { appearancePreviewEnds } from '@/lib/appearance/preview-end';
+import { instancedPartMissing } from '@/store/instancedShardQueue';
 import type { CommandContext, Workplane } from '@/lib/commands/modeling/types';
 import { clearStoredRoomMeshesCache, resolveStoredRoomMeshes, storedRoomMeshesRevision } from './stored-room-meshes';
 
@@ -151,24 +152,37 @@ export function storeyRoomGeometryIds(s: ViewerState, modelId: string, storeyId:
   return [...ids];
 }
 
-let wallsCache: { modelId: string; store: unknown; view: unknown; revision: number | undefined; meshes: unknown; count: number; version: number; storedRev: number; placementRev: number; previewRev: number; plane: Workplane; storeyId: number; walls: LocalWall[] } | null = null;
+let wallsCache: {
+  modelId: string; store: unknown; view: unknown; revision: number | undefined;
+  meshes: unknown; count: number; coord: unknown; version: number;
+  storedRev: number; placementRev: number; previewRev: number; instancedMissing: boolean;
+  plane: Workplane; storeyId: number; walls: LocalWall[];
+} | null = null;
 
 /** The storey's walls in its storey-local frame (the last storey's are kept: a layer asks every frame). */
 export function storeyWalls(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, meshesOverride?: readonly MeshData[]): LocalWall[] {
   if (meshesOverride) return deriveStoreyWalls(s, modelId, storeyId, plane, meshesOverride);
-  const stored = resolveStoredRoomMeshes(s, modelId);
-  if (stored.status === 'loading' || stored.status === 'unavailable') return [];
-  const meshes = stored.status === 'ready' ? stored.meshes : s.models.get(modelId)?.geometryResult?.meshes;
-  const store = s.models.get(modelId)?.ifcDataStore, view = s.mutationViews.get(modelId), revision = view?.getMutationRevision();
-  const storedRev = storedRoomMeshesRevision(), placementRev = s.modelPlacement.revision, previewRev = appearancePreviewEnds();
+  const model = s.models.get(modelId);
+  const residentMeshes = model?.geometryResult?.meshes;
+  const coord = model?.geometryResult?.coordinateInfo;
+  const store = model?.ifcDataStore, view = s.mutationViews.get(modelId), revision = view?.getMutationRevision();
+  const storedRev = storedRoomMeshesRevision(), placementRev = s.modelPlacement.revision;
+  const previewRev = appearancePreviewEnds(), instancedMissing = instancedPartMissing(modelId);
   const c = wallsCache;
-  if (c && c.modelId === modelId && c.store === store && c.view === view && c.revision === revision && c.storedRev === storedRev
-    && c.placementRev === placementRev && c.previewRev === previewRev
-    && c.meshes === s.models.get(modelId)?.geometryResult?.meshes && c.count === (meshes?.length ?? 0) && c.version === s.mutationVersion && c.plane === plane && c.storeyId === storeyId) {
+  if (c && c.modelId === modelId && c.store === store && c.view === view && c.revision === revision
+    && c.storedRev === storedRev && c.placementRev === placementRev && c.previewRev === previewRev && c.instancedMissing === instancedMissing
+    && c.meshes === residentMeshes && c.count === (residentMeshes?.length ?? 0) && c.coord === coord
+    && c.version === s.mutationVersion && c.plane === plane && c.storeyId === storeyId) {
     return c.walls;
   }
-  const walls = deriveStoreyWalls(s, modelId, storeyId, plane, meshes);
-  wallsCache = { modelId, store, view, revision, storedRev, placementRev, previewRev, meshes: s.models.get(modelId)?.geometryResult?.meshes, count: meshes?.length ?? 0, version: s.mutationVersion, plane, storeyId, walls };
+  const stored = resolveStoredRoomMeshes(s, modelId);
+  const walls = stored.status === 'loading' || stored.status === 'unavailable'
+    ? []
+    : deriveStoreyWalls(s, modelId, storeyId, plane, stored.status === 'ready' ? stored.meshes : residentMeshes);
+  wallsCache = {
+    modelId, store, view, revision, storedRev, placementRev, previewRev, instancedMissing,
+    meshes: residentMeshes, count: residentMeshes?.length ?? 0, coord, version: s.mutationVersion, plane, storeyId, walls,
+  };
   return walls;
 }
 
@@ -228,8 +242,10 @@ interface CacheEntry {
   storedRev: number;
   placementRev: number;
   previewRev: number;
+  instancedMissing: boolean;
   meshes: readonly MeshData[] | undefined;
   meshCount: number;
+  coord: unknown;
   mutationVersion: number;
   head: string;
   layouts: number;
@@ -252,29 +268,38 @@ let cached: CacheEntry | null = null;
  */
 export function storeyRooms(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, weld = DEFAULT_WELD, minArea = DEFAULT_MIN_AREA): StoreyRooms {
   if (!spaceWasmLoaded()) return { status: 'loading' };
-  const stored = resolveStoredRoomMeshes(s, modelId);
-  if (stored.status === 'loading') return { status: 'loading' };
-  if (stored.status === 'unavailable') return { status: 'unavailable', reason: stored.reason };
-  const meshes = s.models.get(modelId)?.geometryResult?.meshes;
+  const model = s.models.get(modelId);
+  const meshes = model?.geometryResult?.meshes;
+  const coord = model?.geometryResult?.coordinateInfo;
   const head = undoHead(s, modelId);
-  const store = s.models.get(modelId)?.ifcDataStore, view = s.mutationViews.get(modelId), revision = view?.getMutationRevision();
-  const storedRev = storedRoomMeshesRevision(), placementRev = s.modelPlacement.revision, previewRev = appearancePreviewEnds();
+  const store = model?.ifcDataStore, view = s.mutationViews.get(modelId), revision = view?.getMutationRevision();
+  const storedRev = storedRoomMeshesRevision(), placementRev = s.modelPlacement.revision;
+  const previewRev = appearancePreviewEnds(), instancedMissing = instancedPartMissing(modelId);
   const c = cached;
   if (c && c.store === store && c.view === view && c.revision === revision && c.storedRev === storedRev && c.placementRev === placementRev
-    && c.previewRev === previewRev && c.meshes === meshes && c.meshCount === (meshes?.length ?? 0) && c.mutationVersion === s.mutationVersion
+    && c.previewRev === previewRev && c.instancedMissing === instancedMissing && c.meshes === meshes && c.meshCount === (meshes?.length ?? 0)
+    && c.coord === coord && c.mutationVersion === s.mutationVersion
     && c.head === head && c.layouts === layoutVersion() && c.plane === plane && c.storeyId === storeyId && c.modelId === modelId && c.weld === weld && c.minArea === minArea) {
     return c.result;
   }
-  const sourceMeshes = stored.status === 'ready' ? stored.meshes : undefined;
-  const rects = storeyWallRects(s, modelId, storeyId, plane, sourceMeshes);
-  const result: StoreyRooms = rects.length === 0
-    ? { status: 'noWalls' }
-    : {
-      status: 'ready',
-      rooms: roomCandidatesFromFaces(layoutFaces(s, modelId, storeyId, weld, rects, minArea), storeyOccupancy(s, modelId, storeyId, plane, sourceMeshes), storeySpaces(s, modelId, storeyId)),
-      walls: rects.length,
-    };
-  cached = { store, view, revision, storedRev, placementRev, previewRev, meshes, meshCount: meshes?.length ?? 0, mutationVersion: s.mutationVersion, head, layouts: layoutVersion(), plane, storeyId, modelId, weld, minArea, result };
+  const stored = resolveStoredRoomMeshes(s, modelId);
+  let result: StoreyRooms;
+  if (stored.status === 'loading') {
+    result = { status: 'loading' };
+  } else if (stored.status === 'unavailable') {
+    result = { status: 'unavailable', reason: stored.reason };
+  } else {
+    const sourceMeshes = stored.status === 'ready' ? stored.meshes : undefined;
+    const rects = storeyWallRects(s, modelId, storeyId, plane, sourceMeshes);
+    result = rects.length === 0
+      ? { status: 'noWalls' }
+      : {
+        status: 'ready',
+        rooms: roomCandidatesFromFaces(layoutFaces(s, modelId, storeyId, weld, rects, minArea), storeyOccupancy(s, modelId, storeyId, plane, sourceMeshes), storeySpaces(s, modelId, storeyId)),
+        walls: rects.length,
+      };
+  }
+  cached = { store, view, revision, storedRev, placementRev, previewRev, instancedMissing, meshes, meshCount: meshes?.length ?? 0, coord, mutationVersion: s.mutationVersion, head, layouts: layoutVersion(), plane, storeyId, modelId, weld, minArea, result };
   return result;
 }
 

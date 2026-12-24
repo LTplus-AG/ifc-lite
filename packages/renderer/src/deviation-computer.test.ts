@@ -384,4 +384,26 @@ describe('DeviationComputer shared precision frame (#10094 item 1)', () => {
       assert.ok(Math.abs(uniforms[0][12] - 0.01) < 1e-4, 'reused dispatch keeps the anchored relative translation');
     } finally { computer.destroy(); }
   });
+
+  it('rebuilds the BVH when a wall is remeshed keeping vertex 0, origin, IDs and lengths but moving its opposite end (#14770)', async () => {
+    const { computer, ctx, uploads, mesh } = fixture(0);
+    ctx.scene = { forEachMeshData: () => {} } as unknown as DeviationComputeContext['scene'];
+    try {
+      const first = await computer.compute({ meshes: [mesh as unknown as import('@ifc-lite/geometry').MeshData] }, ctx);
+      assert.equal(first.bounds!.max[1], 1);
+
+      // Keep vertex 0 (positions[0..2]), origin, expressId, modelIndex and buffer lengths identical;
+      // move vertex 2 (opposite end of the wall) from y=1 to y=9.
+      const remeshed = {
+        ...mesh,
+        positions: new Float32Array(mesh.positions),
+        indices: new Uint32Array(mesh.indices),
+      };
+      remeshed.positions[7] = 9;
+      uploads.length = 0;
+      const second = await computer.compute({ meshes: [remeshed as unknown as import('@ifc-lite/geometry').MeshData] }, ctx);
+      assert.ok(uploads.filter((data) => data.length === 12).length > 0, 'moving a non-zero vertex invalidates the fingerprint and rebuilds the BVH');
+      assert.equal(second.bounds!.max[1], 9, 'rebuilt BVH reports the remeshed wall bounds');
+    } finally { computer.destroy(); }
+  });
 });

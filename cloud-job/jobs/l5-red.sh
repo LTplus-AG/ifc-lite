@@ -11,5 +11,6 @@ one() { n=$1; sha=$2; X="$TMPDIR/x$n"; mkdir -p "$X"; export TMPDIR="$TMPDIR/t$n
   for f in $(echo "$T" | grep '^scripts/'); do cp "$X/$f" "$f"; node --test --test-reporter=tap "$f" > "$TMPDIR/s" 2>&1; echo "RC $? $f $(grep -aE '^# (tests|pass|fail) ' "$TMPDIR/s" | tr -d '#\n')"; grep -aE '^ *not ok ' "$TMPDIR/s" | head -3 | cut -c1-150 | sed 's/^/RC   red /'; git checkout -q -- "$f"; done; }
 while read -r n sha; do git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"; done < "$H/red.list"
 while read -r n sha; do (one "$n" "$sha") > "$TMPDIR/out-$n" 2>&1 < /dev/null & [ "$n" != 14777 ] || wait; done < "$H/red.list"; wait
+while read -r n sha; do echo "RC == #$n ${sha:0:10}"; awk -f "$H/l5-sum.awk" "$TMPDIR/out-$n" | fold -w 190 | sed '2,$s/^/RC   /'; done < "$H/red.list"
 while read -r n sha; do echo "RC ==== #$n $sha: its tests on main's code"; cat "$TMPDIR/out-$n"; done < "$H/red.list"
 rm -rf apps/*-red-* packages/*-red-*; exit 0

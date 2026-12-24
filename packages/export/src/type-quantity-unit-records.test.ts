@@ -226,7 +226,7 @@ describe('a deleted or unreadable unit that no quantity needs any more (#14775)'
   });
 });
 
-describe('a set that cannot be told apart by its GlobalId, once its edit is undone (#15006)', () => {
+describe.each([['with its own unit', 'Stated'], ['without one', 'Plain']])('a set that cannot be told apart by its GlobalId, once the edit of a quantity %s is undone (#15006)', (_unit, name) => {
   it.each<[string, Parameters<typeof open>[0], (session: Session) => unknown, RegExp]>([
     ['it has none', undefined, s => s.view.setPositionalAttribute(23, 0, null), /identity is missing/],
     ['another set has the same', { extra: [`#90=IFCELEMENTQUANTITY('0QuantitySetGlobalId23',$,'${SET}',$,$,(#91));`, "#91=IFCQUANTITYLENGTH('Far',$,#30,8.,$);"] },
@@ -237,11 +237,11 @@ describe('a set that cannot be told apart by its GlobalId, once its edit is undo
     prepare(session);
     const before = await both(session);
     agree(before);
-    const written = edits(session, () => view.setQuantity(TYPE, SET, 'Stated', 35, Length));
+    const written = edits(session, () => view.setQuantity(TYPE, SET, name, 35, Length));
     expect(readOnly(session).reason).toMatch(refusal);
     await expect(both(session)).rejects.toThrow(/ambiguous/);
     step(session, written, 'undo');
-    expect(view.getQuantityMutation(TYPE, SET, 'Stated')).toBeDefined();
+    expect(view.getQuantityMutation(TYPE, SET, name)).toBeDefined();
     expect(await both(session)).toEqual(before);
     step(session, written, 'redo');
     expect(readOnly(session).reason).toMatch(refusal);

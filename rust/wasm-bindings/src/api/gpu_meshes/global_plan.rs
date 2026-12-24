@@ -101,7 +101,8 @@ impl IfcAPI {
     /// (instancing armed) an unshifted model. One predicate for the batch setup
     /// (which then disarms placeholders) and the partition (which then keys).
     pub(super) fn governing_global_plan(&self, arm_instancing: bool, needs_shift: bool) -> Option<SharedGlobalPlan> {
-        if arm_instancing && !needs_shift { self.global_plan() } else { None }
+        // The plan's keys compare records, which says nothing across two units (#14634).
+        if arm_instancing && !needs_shift && self.project_units().is_none() { self.global_plan() } else { None }
     }
 
     /// Whether this instance's streaming pre-pass plans content keys.

@@ -8,7 +8,7 @@ use super::Scanned;
 use crate::mesh_frame::MeshFrame;
 use crate::prepass::UnitScales;
 use crate::processor::{
-    diagnostics, native_to_baked, FrameEvent, ProcessingRequest, ProcessingSink,
+    native_to_baked, FrameEvent, ProcessingRequest, ProcessingSink,
 };
 use ifc_lite_geometry::GeometryRouter;
 
@@ -27,7 +27,7 @@ pub(super) fn placement_phase(
     MeshFrame,
 ) {
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
-    let mut router = diagnostics::unit_router(unit_scales); // refused with the unit (#7678)
+    let mut router = GeometryRouter::for_units(unit_scales); // refused with the unit (#7678)
     router.set_tessellation_quality(req.quality);
     let mut placement = |pos: Option<(usize, usize)>| -> Option<Vec<f64>> {
         pos.and_then(|(start, end)| {
@@ -38,7 +38,7 @@ pub(super) fn placement_phase(
                 Some(scales) => {
                     scales.seed(&mut s.decoder);
                     let matrix =
-                        diagnostics::unit_router(scales).resolve_scaled_placement(&entity, &mut s.decoder);
+                        GeometryRouter::for_units(scales).resolve_scaled_placement(&entity, &mut s.decoder);
                     unit_scales.seed(&mut s.decoder);
                     matrix
                 }

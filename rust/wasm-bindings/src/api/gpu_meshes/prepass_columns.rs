@@ -76,7 +76,7 @@ pub(super) fn emit_columns(
     content: &[u8],
     discovery: &super::prepass_discovery::ColumnsDiscovery,
     decoder: &mut EntityDecoder<'_>,
-    key_plan_capped: bool,
+    plan_skipped: Option<&str>,
 ) -> Result<ifc_lite_processing::discovery::TypeGeometryPlan, JsValue> {
     // (B2) Pre-pass columns, installed on every worker via
     // `set{ReferencedRepmaps,InstantiatedTypeIds,MaterialLayerIndex}`. Emitted
@@ -93,7 +93,7 @@ pub(super) fn emit_columns(
         decoder,
     );
     api.collect_pipeline_refusals(decoder);
-    let columns_event = columns_to_js_object(&type_plan, &material_layers, key_plan_capped);
+    let columns_event = columns_to_js_object(&type_plan, &material_layers, plan_skipped);
     crate::api::set_js_prop(&columns_event, "type", &"prepass-columns".into());
     crate::js_catch::call1(on_event, &JsValue::NULL, &columns_event.into())?;
 
@@ -106,7 +106,7 @@ pub(super) fn emit_columns(
 pub(super) fn columns_to_js_object(
     type_plan: &ifc_lite_processing::discovery::TypeGeometryPlan,
     material_layers: &ifc_lite_geometry::MaterialLayerIndex,
-    key_plan_capped: bool,
+    plan_skipped: Option<&str>,
 ) -> js_sys::Object {
     let mapped_instance_plan = type_plan.browser_instance_sources();
     let mapped_instance_counts = type_plan.browser_instance_counts();
@@ -139,10 +139,10 @@ pub(super) fn columns_to_js_object(
         "mappedInstanceCounts",
         &js_sys::Uint32Array::from(mapped_instance_counts.as_slice()),
     );
-    if key_plan_capped {
-        // Key planning was requested past `GLOBAL_KEY_PLAN_MAX_JOBS`: the jobs
+    if let Some(reason) = plan_skipped {
+        // Key planning was requested and not done (`KeyPlanning`): the jobs
         // carry no plan, and the host leaves the plan unarmed, as off.
-        crate::api::set_js_prop(&columns_event, "globalPlanSkipped", &"job-cap".into());
+        crate::api::set_js_prop(&columns_event, "globalPlanSkipped", &reason.into());
     }
     crate::api::set_js_prop(
         &columns_event,

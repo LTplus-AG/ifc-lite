@@ -298,13 +298,14 @@ describe('storey deletion', () => {
 });
 
 describe('storey content limit (#9013 review)', () => {
-  /** One storey containing `count` walls: only what the content walk and the count read. */
+  /** One storey containing `count` walls: only what the content walk, the count and the project units read. */
   function crowded(count: number): StoreyInventory {
     const children = Array.from({ length: count }, (_, index) => 1000 + index);
     const rel = { id: 2, type: 'IFCRELCONTAINEDINSPATIALSTRUCTURE', parent: 1, children, parentIndex: 5, listIndex: 4 };
     const storey = { expressId: 1, GlobalId: '', Name: 'Crowded', elevation: 0, elevationAttribute: 0, placementId: null, parentId: null, aggregateRelId: null };
     const reader = { entity: (id: number) => ({ expressId: id, type: 'IFCWALL', attributes: [] }) };
-    return { storeys: [storey], relationships: [rel], outgoing: new Map([[1, [rel]]]), incoming: new Map(), reader } as unknown as StoreyInventory;
+    const store = { entityIndex: { byId: new Map(), byType: new Map() } };
+    return { store, storeys: [storey], relationships: [rel], outgoing: new Map([[1, [rel]]]), incoming: new Map(), reader } as unknown as StoreyInventory;
   }
 
   it('planning walks up to the limit and refuses beyond it', () => {

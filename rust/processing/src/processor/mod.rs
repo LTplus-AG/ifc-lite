@@ -59,6 +59,8 @@ mod scan;
 mod scheduling;
 mod schema_detection;
 mod sink;
+mod unit_lanes;
+mod unit_refusals;
 #[doc(hidden)]
 pub use sink::ClosureSink;
 pub use sink::{FrameEvent, OnBatch, ProcessingSink};

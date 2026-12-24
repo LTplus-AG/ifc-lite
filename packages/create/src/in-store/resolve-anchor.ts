@@ -18,12 +18,15 @@ import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
 import { projectMeasureScales } from './project-measure-scales.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export function resolveSpatialAnchor(
   store: IfcDataStore,
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): SpatialAnchor {
+  // The anchor has the first project's unit scale, which is wrong for a storey of a project in other units.
+  assertFirstProjectUnits(store, view, [storeyExpressId]);
   const reader = new AnchorEntityReader(store, view);
   // OwnerHistory is OPTIONAL from IFC4 onward — minimal files (including
   // ifc-lite's own exports) legitimately omit it. Builders emit `$` then.

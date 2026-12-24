@@ -61,7 +61,15 @@ impl IfcAPI {
         };
         self.collect_pipeline_refusals(&setup.decoder);
         for chunk in jobs_flat.chunks_exact(3) {
+            let group = setup.unit_group(chunk[0]);
+            let done = state.outputs.len();
+            setup.exchange_units(group);
             self.produce_batch_element(content, chunk, &mut setup, &mut batch_finishes, &mut state);
+            setup.exchange_units(group);
+            if let Some(group) = group {
+                let meshes = state.outputs[done..].iter_mut().flat_map(|output| output.meshes.iter_mut());
+                ifc_lite_processing::project_units::separate_shapes(meshes, group);
+            }
         }
 
         let super::batch_element::BatchState {
@@ -78,6 +86,7 @@ impl IfcAPI {
         let super::batch_prepare::BatchSetup {
             decoder,
             router,
+            units,
             mapped_item_cache,
             ctx: _context,
             ..
@@ -86,10 +95,15 @@ impl IfcAPI {
         // viewer's large-file path goes processAdaptive -> processParallel ->
         // Web Workers -> `processGeometryBatch`, so the logs must fire here.
         crate::api::warn_refused_products(batch_refused);
-        let csg_diag = crate::api::drain_and_log_csg_diagnostics(&router, batch_csg_failures, &failed_items);
+        // One router, and one more per other pair of units (#14634).
+        let lanes = units.map_or_else(Vec::new, |units| units.lanes);
+        let routers: Vec<_> = std::iter::once(&router).chain(lanes.iter().map(|(_, router)| router)).collect();
+        let csg_diag = crate::api::drain_and_log_csg_diagnostics(&routers, batch_csg_failures, &failed_items);
 
         // Layered-wall slicing diagnostics (#563), from this batch's one drain.
-        super::batch_host::log_layers(&router.take_layer_slice_diag());
+        for router in routers {
+            super::batch_host::log_layers(&router.take_layer_slice_diag());
+        }
 
         // #1623 Phase 3: resolve the batch's don't-bake occurrences into shard
         // instances (kept) + recovered flat meshes (sub-threshold / ineligible
@@ -121,8 +135,14 @@ impl IfcAPI {
         // The batch reuses ONE decoder across every element (the point cache is
         // already hoisted here), so its cumulative point-cache stats ARE this
         // batch's faceted-brep memoization tally.
-        let (point_cache_hits, point_cache_misses) = decoder.point_cache_stats();
+        let (mut point_cache_hits, mut point_cache_misses) = decoder.point_cache_stats();
         self.collect_pipeline_refusals(&decoder);
+        for (decoder, _) in &lanes {
+            let (hits, misses) = decoder.point_cache_stats();
+            point_cache_hits += hits;
+            point_cache_misses += misses;
+            self.collect_pipeline_refusals(decoder);
+        }
         self.record_pipeline_batch(
             batch_elements,
             batch_meshes,

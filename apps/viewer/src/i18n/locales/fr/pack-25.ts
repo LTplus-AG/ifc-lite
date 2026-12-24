@@ -283,10 +283,16 @@ export const pack25Fr = {
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans l’unité du premier projet ({first}) ; les objets des autres projets peuvent donc avoir une taille et une position incorrectes.',
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D affiche chaque objet dans l’unité de son propre projet. Certaines valeurs du fichier, comme les quantités, sont encore lues dans l’unité du premier projet ({first}), et la géométrie des objets des autres projets ne peut pas être modifiée.',
   'loadReportPanel.mixedAngleUnits':
+    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D affiche chaque objet dans l’unité de son propre projet. Certains angles du fichier sont encore lus dans l’unité du premier projet ({first}), et la géométrie des objets des autres projets ne peut pas être modifiée.',
+  'loadReportPanel.streamedMixedLengthUnits':
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans l’unité du premier projet ({first}) ; les objets des autres projets peuvent donc avoir une taille et une position incorrectes.',
+  'loadReportPanel.streamedMixedAngleUnits':
     '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D dessine tout dans l’unité du premier projet ({first}) ; les arcs et les pentes des autres projets peuvent donc être incorrects.',
   'loadReportPanel.unreadableUnit': 'unité illisible',
+  'loadReportPanel.laterLengthUnitRefused':
+    '« {name} » contient un projet dont l’unité de longueur est inutilisable (nulle, négative ou non numérique). Les objets de ce projet n’ont donc pas été dessinés. Leurs propriétés restent disponibles.',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',

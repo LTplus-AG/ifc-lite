@@ -21,6 +21,7 @@
  */
 
 import { asExpressIdRef } from './placement-reference.js';
+import { otherUnitsRefusal } from './other-units-refusal.js';
 import { attachedKind } from '../storey/storey-attached.js';
 import { refreshTopAttachmentsInStore } from '../top-attachment-refresh.js';
 import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
@@ -239,6 +240,8 @@ export function translateProduct(
   delta: [number, number, number],
   options: { readonly refreshAttachedTops?: boolean } = {},
 ): TranslateResult {
+  const units = otherUnitsRefusal(dataStore, view, [expressId]);
+  if (units) return { ok: false, reason: units };
   const chain = resolvePlacementChain(dataStore, view, editor, expressId);
   if (!chain) {
     return {

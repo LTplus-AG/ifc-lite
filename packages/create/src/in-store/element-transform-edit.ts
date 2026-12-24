@@ -15,6 +15,7 @@ import { effectiveStoreyId } from './edit/effective-storey.js';
 import { assertCarriedJoinsMoveTogether, carryWallJoinsInStore } from './element-transform-joins.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { EditTarget } from './edit/target.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 type Vec2 = [number, number];
 export type StoreyTransformOp =
@@ -55,6 +56,7 @@ export function transformElementsInStore(input: ElementTransformInput): ElementT
 }
 
 function transformElementsInDraft(input: ElementTransformInput): ElementTransformResult {
+  assertFirstProjectUnits(input.dataStore, input.view, input.selected);
   const opFor = (storeyId: number) => input.operationForStorey?.(storeyId) ?? input.op;
   const plan = planElementTransform({ ...input, storeyOf: input.storeyOf ?? (id => effectiveStoreyId(input.dataStore, input.view, id) ?? null) });
   if (plan.refused.length > 0) throw new Error(`Can't move ${plan.refused.map(describeTransformRefusal).join(', ')}.`);

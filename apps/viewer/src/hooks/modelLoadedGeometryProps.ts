@@ -181,12 +181,18 @@ export function reportOmittedTypeRecords(
  * Tell the user that a model draws nothing because its length unit is unusable
  * (#7678). The geometry stream carries a `unitRefused` event instead of silently
  * completing empty. Properties, hierarchy and the other data panels still work:
- * the data model keeps its own scale, so only the 3D view is affected.
+ * the data model keeps its own scale, so only the 3D view is affected. With
+ * `laterProjects` only the objects of a later project of the file are missing (#14634).
  */
 export function reportRefusedLengthUnit(
   fileName: string,
   notify: (message: string) => void,
+  laterProjects = false,
 ): void {
+  if (laterProjects) {
+    notify(resolve('loadReportPanel.laterLengthUnitRefused', { name: fileName }));
+    return;
+  }
   console.warn(`[useIfc] ${fileName}: length unit is unusable; geometry was refused (#7678)`);
   notify(
     `"${fileName}" has an unusable length unit (zero, negative or non-numeric), so its 3D geometry was not drawn. ` +

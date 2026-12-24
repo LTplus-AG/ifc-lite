@@ -16,6 +16,7 @@ import { effectiveStoreyId } from './edit/effective-storey.js';
 import { readHostedCuts } from './edit/wall-hosted-cuts.js';
 import { planTrimAxis } from './trim-extend-plan.js';
 import type { ReachBoundary, ReachMode } from './edit/trim-extend-geometry.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export interface ElementTrimExtendParams {
   readonly mode: ReachMode;
@@ -41,6 +42,7 @@ export function trimExtendElementInStore(store: IfcDataStore, editor: StoreEdito
   if (params.click.length !== 2 || !params.click.every(Number.isFinite)) throw new Error('Trim/extend click must be finite');
   return editor.runAtomic(draft => {
     const view = draft.getMutationView(), scale = getModelLengthUnitScale(store);
+    assertFirstProjectUnits(store, view, [id]);
     const type = draft.getEntityType(id)?.toUpperCase();
     const isWall = type === 'IFCWALL' || type === 'IFCWALLSTANDARDCASE';
     if (!isWall && type !== 'IFCBEAM' && type !== 'IFCMEMBER') throw new Error('Trim/extend requires a wall, beam or member');

@@ -19,6 +19,7 @@ import { resolve as resolveI18n } from '@/i18n/registry';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { keepsFlatMeshesStored, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import {
   getOpfsAnalysisBacking,
   hasOpfsFlatEntity,
@@ -213,6 +214,10 @@ export function resolveSelectionMeshAreas(
     }
 
     const model: StoredAreaModel | undefined = models.size === 0 ? legacyModel : models.get(modelKey);
+    if (storedSceneRead() && (!model || !model.ifcDataStore || !model.geometryResult)) {
+      meshAreaLoading += 1;
+      continue;
+    }
     if (
       model
       && !mutationViews.get(modelKey)?.isDeleted(ref.expressId)

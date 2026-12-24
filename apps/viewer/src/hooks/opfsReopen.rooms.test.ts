@@ -148,10 +148,10 @@ const allWalls = (): MeshData[] => BOX.map(([a, b], i) => wallMesh(21 + i, a, b,
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
 
 let file: File;
-function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): void {
+function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult, editEnabled = true): void {
   useViewerStore.setState({
     ...fixtureModels({ ...fixtureModel(MODEL, { name: 'rooms-reopen' }), ifcDataStore, maxExpressId: 25, geometryResult }),
-    geometryResult, editEnabled: true, collabRoomId: null, canCollabEdit: () => true,
+    geometryResult, editEnabled, collabRoomId: null, canCollabEdit: () => true,
     mutationViews: new Map(), storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
     modelPlacement: emptyPlacementState(),
   });
@@ -210,18 +210,19 @@ async function reopenFromOpfs(): Promise<void> {
   const scene = newScene();
   show(scene);
   federationRegistry.clear();
-  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
+  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, editEnabled: false, modelPlacement: emptyPlacementState() });
   let geometry: GeometryResult | null = null;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: (g) => { geometry = g; }, updateModel() {},
-    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
+    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result, false); },
     settleLoadUi() {}, revalidateServedCacheHit: async () => {},
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   assert.equal(outcome, 'served', 'the stored copy was used');
   assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no flat mesh was read back at opening');
+  useViewerStore.setState({ editEnabled: true });
 }
 
 const turn = (angle: number) => useViewerStore.setState({

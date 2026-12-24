@@ -66,7 +66,10 @@ The operation reads effective values, including earlier edits. It creates a miss
 
 Pass the source set's `globalId` from `view.getForEntity(entityId)` or
 `view.getQuantitiesForEntity(entityId)` to remove only that instance from the
-selected element. Omitting the option removes all sets of that name. The view
+selected element. Omitting the option removes all ordinary sets of that name. A
+predefined set such as `IfcDoorLiningProperties` is read-only: a deletion by name
+throws if one has the name. With `{ besidePredefined: true }` it removes the
+ordinary sets and keeps the predefined one. The view
 built in the quick start reads no quantities, so install a quantity extractor
 before reading quantity set GlobalIds.
 

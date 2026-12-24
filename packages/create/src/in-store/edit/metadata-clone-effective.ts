@@ -74,14 +74,15 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
     carryDetachedSets(store, editor, target, changes);
+    // The target may share a predefined set of the name, which stays (#14924).
     for (const { kind, setName, setGlobalId } of changes) {
       if (setName === undefined || setGlobalId !== undefined) continue;
-      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));
+      if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName, { besidePredefined: true }));
       if (kind === 'qset-deleted' && !existingQuantities.has(setName)) retainDeletedSet(view, view.deleteQuantitySet(target, setName));
     }
     for (const change of changes) {
       if (!change.deleted || change.setName === undefined) continue;
-      if (change.kind === 'property' && !properties.some(set => set.name === change.setName)) retainDeletedSet(view, view.deletePropertySet(target, change.setName));
+      if (change.kind === 'property' && !properties.some(set => set.name === change.setName)) retainDeletedSet(view, view.deletePropertySet(target, change.setName, { besidePredefined: true }));
       if (change.kind === 'quantity' && !quantities.some(set => set.name === change.setName)) retainDeletedSet(view, view.deleteQuantitySet(target, change.setName));
     }
     for (const set of quantities) {

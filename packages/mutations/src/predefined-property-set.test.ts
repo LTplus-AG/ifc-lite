@@ -259,4 +259,46 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(sets.find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
     expect(sets.find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Reference', 'NewMember']);
   });
+
+  /** An ordinary set was deleted by name before the reader listed the predefined one (#14924). */
+  function deletedBeforeReader(): MutablePropertyView {
+    const view = new MutablePropertyView(null, 'm');
+    const ordinary = { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 250 }, { name: 'Other', type: PropertyValueType.Real, value: 5 }] };
+    view.setOnDemandExtractor(() => [ordinary]);
+    view.deletePropertySet(60, 'Twin');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] }, ordinary]);
+    return view;
+  }
+
+  it('a deletion by name never hides the predefined set, whose own values are read (#14924)', () => {
+    const view = deletedBeforeReader();
+    expect(view.getForEntity(60)).toEqual([{ name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] }]);
+    expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
+    expect(view.getPropertyValue(60, 'Twin', 'Other')).toBeNull();
+    expect(view.getEffectiveChanges(60).map(change => [change.kind, change.setName])).toEqual([['pset-deleted', 'Twin']]);
+    expect(() => view.setProperty(60, 'Twin', 'LiningDepth', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+  });
+
+  it('a new ordinary set after such a deletion is listed beside the predefined one (#14924)', () => {
+    const view = deletedBeforeReader();
+    view.createPropertySet(60, 'Twin', [{ name: 'New', value: 1, type: PropertyValueType.Integer }], true);
+    expect(view.getForEntity(60).map(set => [set.predefined ?? false, set.properties.map(p => p.name)])).toEqual([[true, ['LiningDepth']], [false, ['New']]]);
+  });
+
+  it('deletes an ordinary set beside a predefined one only when asked to, and undoes it (#14924)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    const before = view.getForEntity(60);
+    expect(() => view.deletePropertySet(60, 'Twin')).toThrow(/predefined property set/);
+    const mutation = view.deletePropertySet(60, 'Twin', { besidePredefined: true });
+    expect(view.getForEntity(60).map(set => set.globalId)).toEqual(['g1']);
+    expect(mutation.setOverlay!.after.entries.map(([key]) => key)).toEqual(['60:Twin:Other']);
+    view.restoreSetOverlay(mutation.setOverlay!.before);
+    expect(view.getForEntity(60)).toEqual(before);
+    expect(view.hasChanges()).toBe(false);
+  });
 });

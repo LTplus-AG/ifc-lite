@@ -20,6 +20,7 @@ import {
   type StoredBinding,
   type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -42,8 +43,23 @@ export function zoneModelIdsForElements(state: ViewerState, globalIds: Iterable<
   return [...ids];
 }
 
+/**
+ * Refuse whenever any reopened model's stored flat shapes are displaced (turned
+ * or moved to a shared frame): its flat elements were omitted from
+ * `zoneAssignments`, so proceeding would silently omit them from a zone volume
+ * table, write-back, or GLB export.
+ */
+export function assertNoDisplacedStoredModels(state: ViewerState): void {
+  for (const model of state.models.values()) {
+    if (storedShapesDisplaced(state, model)) {
+      throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
+    }
+  }
+}
+
 /** Refuse a synchronous caller that skipped reading stored flat meshes for a reopened model. */
 export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterable<number>): void {
+  assertNoDisplacedStoredModels(state);
   for (const modelId of zoneModelIdsForElements(state, globalIds)) {
     const model = state.models.get(modelId);
     if (model && keepsFlatMeshesStored(model)) {
@@ -54,10 +70,12 @@ export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterab
 
 /**
  * Bind and read stored flat meshes for every reopened model owning any element
- * in `globalIds`. Returns `null` when none of those models keep flat meshes in OPFS.
+ * in `globalIds`. Refuses immediately if any loaded reopened model is displaced.
+ * Returns `null` when none of the targeted models keep flat meshes in OPFS.
  */
 export async function readZoneStoredPieces(globalIds: Iterable<number>): Promise<ZoneStoredPieces | null> {
   const initial = useViewerStore.getState();
+  assertNoDisplacedStoredModels(initial);
   const modelIds = zoneModelIdsForElements(initial, globalIds);
   if (modelIds.length === 0) return null;
   const bound = bindStoredModels(modelIds);
@@ -67,6 +85,7 @@ export async function readZoneStoredPieces(globalIds: Iterable<number>): Promise
   assertBoundInPlace(bound);
 
   const state = useViewerStore.getState();
+  assertNoDisplacedStoredModels(state);
   const piecesByGlobalId = new Map<number, MeshData[]>();
   const flatMeshesByModel = new Map<string, readonly MeshData[]>();
   for (const [modelId, read] of stored.flat) {
@@ -91,18 +110,26 @@ export async function readZoneStoredPieces(globalIds: Iterable<number>): Promise
 export function verifyZoneStoredPieces(loaded: ZoneStoredPieces): void {
   assertBoundInPlace(loaded.bound);
   const state = useViewerStore.getState();
+  assertNoDisplacedStoredModels(state);
   for (const [modelId, merged] of loaded.flatMeshesByModel) {
     const model = state.models.get(modelId);
     if (model) assertModelShapesComplete(state, model, merged, merged.length, true);
   }
 }
 
-/** World-space mesh pieces for one element from pre-read stored meshes or the live scene. */
+/**
+ * World-space mesh pieces for one element, combining flat pieces (from pre-read
+ * OPFS meshes or resident scene data) with any GPU-instanced occurrences of the
+ * same entity so mixed entities never lose their instanced parts.
+ */
 export function resolveZoneMeshPieces(globalId: number, loaded: ZoneStoredPieces | null): MeshData[] | null {
-  const fromStored = loaded?.piecesByGlobalId.get(globalId);
-  if (fromStored && fromStored.length > 0) return fromStored;
   const scene = getGlobalRenderer()?.getScene();
-  if (!scene) return null;
-  const pieces = scene.getMeshDataPieces(globalId) ?? scene.getInstancedMeshDataPieces?.(globalId);
-  return pieces && pieces.length > 0 ? pieces : null;
+  const flat = loaded?.piecesByGlobalId.get(globalId) ?? scene?.getMeshDataPieces(globalId);
+  const instanced = scene?.getInstancedMeshDataPieces?.(globalId);
+  const hasFlat = Boolean(flat && flat.length > 0);
+  const hasInstanced = Boolean(instanced && instanced.length > 0);
+  if (hasFlat && hasInstanced) return [...flat!, ...instanced!];
+  if (hasFlat) return flat!;
+  if (hasInstanced) return instanced!;
+  return null;
 }

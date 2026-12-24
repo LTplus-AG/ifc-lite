@@ -14,13 +14,17 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
-import { setModelRotation } from '@/lib/model-placement/state';
+import { setModelRotation, placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import type { SplitMeshByZonesFn } from '@/lib/zones/split';
 import type { Zone, ZoneSet } from '@/lib/zones';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
+import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
+import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
+import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
+import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store/index';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { cleanup, render, waitFor } from '@/test/render';
@@ -98,6 +102,7 @@ beforeEach(() => {
     drawing2DStatus: 'idle',
     drawing2DError: null,
     activeTool: 'select',
+    editEnabled: false,
   });
 });
 afterEach(() => {
@@ -210,6 +215,49 @@ function turnModel(radians = 0.5): void {
   useViewerStore.setState({
     modelPlacement: setModelRotation(state.modelPlacement, MODEL, { angle: radians, pivot: [0, 0, 0] }),
   });
+}
+
+function translateModelX(dx: number): void {
+  const state = useViewerStore.getState();
+  const prev = placementFor(state.modelPlacement, MODEL);
+  const placements = new Map(state.modelPlacement.placements);
+  placements.set(MODEL, { ...prev, translation: [dx, 0, 0] });
+  useViewerStore.setState({
+    modelPlacement: { ...state.modelPlacement, placements, revision: state.modelPlacement.revision + 1 },
+  });
+}
+
+/** Extract sorted vertex-position signatures of every primitive in a GLB so geometry equality is checked directly. */
+function glbPrimitivePositions(glb: Uint8Array): string[] {
+  const view = new DataView(glb.buffer, glb.byteOffset);
+  const jsonLength = view.getUint32(12, true);
+  const gltf = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength)));
+  const floats = (index: number) => {
+    const { bufferView, byteOffset = 0, count, componentType } = gltf.accessors[index];
+    const { byteOffset: start = 0, byteStride = 12 } = gltf.bufferViews[bufferView];
+    assert.equal(componentType, 5126);
+    const out: number[] = [];
+    for (let i = 0; i < count; i++) {
+      for (let c = 0; c < 3; c++) {
+        out.push(Math.round(view.getFloat32(28 + jsonLength + start + byteOffset + i * byteStride + c * 4, true) * 1000));
+      }
+    }
+    return out;
+  };
+  const boxes: string[] = [];
+  for (const mesh of gltf.meshes ?? []) {
+    for (const primitive of mesh.primitives ?? []) {
+      const coords = floats(primitive.attributes.POSITION);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i + 2 < coords.length; i += 3) {
+        minX = Math.min(minX, coords[i]); maxX = Math.max(maxX, coords[i]);
+        minY = Math.min(minY, coords[i + 1]); maxY = Math.max(maxY, coords[i + 1]);
+        minZ = Math.min(minZ, coords[i + 2]); maxZ = Math.max(maxZ, coords[i + 2]);
+      }
+      boxes.push(`${coords.length}:${minX}..${maxX},${minY}..${maxY},${minZ}..${maxZ}`);
+    }
+  }
+  return boxes.sort();
 }
 
 describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zones', () => {
@@ -372,11 +420,11 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     const runSplit = async () => {
       useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
       recomputeZoneAssignmentsNow();
-      const emitted: Array<{ filename: string; bytes: number }> = [];
+      const emitted: Array<{ filename: string; bytes: Uint8Array }> = [];
       const res = await exportZoneGeometry(ZONE_SET, 0, {
         split: fakeSplit,
         batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
-        emit: (bytes, filename) => emitted.push({ filename, bytes: bytes.byteLength }),
+        emit: (bytes, filename) => emitted.push({ filename, bytes }),
       });
       return { res, emitted };
     };
@@ -401,6 +449,11 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       assert.equal(again.res.summary.volumeM3, first.res.summary.volumeM3);
     }
     assert.equal(again.emitted.length, 1);
+    assert.deepEqual(
+      glbPrimitivePositions(again.emitted[0].bytes),
+      glbPrimitivePositions(first.emitted[0].bytes),
+      'emitted GLB geometry must match first opening',
+    );
 
     disk.files.set('cpu.bin', new ArrayBuffer(64));
     await reopen();
@@ -417,11 +470,27 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     );
     assert.equal(badEmitted, false);
 
+    // Point 3: turn FIRST, then recompute assignments so displaced flat elements leave zoneAssignments.
+    await firstOpening();
+    await reopen();
+    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
+    turnModel(0.5);
+    recomputeZoneAssignmentsNow();
+    await assert.rejects(
+      exportZoneGeometry(ZONE_SET, 0, {
+        split: fakeSplit,
+        batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
+        emit: () => { badEmitted = true; },
+      }),
+      /turned, or moved/,
+    );
+    assert.equal(badEmitted, false);
+
     await firstOpening([]);
     await reopen();
     useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
-    recomputeZoneAssignmentsNow();
     turnModel(0.5);
+    recomputeZoneAssignmentsNow();
     await assert.rejects(
       exportZoneGeometry(ZONE_SET, 0, {
         split: fakeSplit,
@@ -449,5 +518,173 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       /turned, or moved/,
     );
     assert.equal(badEmitted, false);
+  });
+
+  it('keeps both flat and instanced parts of a shared entity in a whole-element zone GLB', async () => {
+    const ALL_ZONE: ZoneSet = {
+      id: 'set-all',
+      name: 'Whole',
+      zones: [{ id: 'z-all', name: 'All', center: [10, 0.5, 0.5], size: [30, 4, 4], rotationY: 0 }],
+      visible: true,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const exportAll = async () => {
+      useViewerStore.setState({ zoneSets: [ALL_ZONE], zoneAssignments: new Map(), zoneApportionment: new Map() });
+      recomputeZoneAssignmentsNow();
+      let glb: Uint8Array | null = null;
+      const res = await exportZoneGeometry(ALL_ZONE, 0, {
+        split: fakeSplit,
+        batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
+        emit: (bytes) => { glb = bytes; },
+      });
+      assert.equal(res.ok, true);
+      assert.ok(glb);
+      return glbPrimitivePositions(glb);
+    };
+
+    await firstOpening();
+    const firstBoxes = await exportAll();
+    // Wall 5 owns both flat box [20..21] and instanced box [-0.5..0.5], both inside ALL_ZONE.
+    assert.ok(firstBoxes.some((b) => b.includes('-500..500')), 'instanced part of shared Wall 5 is exported');
+    assert.ok(firstBoxes.some((b) => b.includes('20000..21000')), 'flat part of shared Wall 5 is exported');
+
+    await reopen();
+    const reopenedBoxes = await exportAll();
+    assert.deepEqual(reopenedBoxes, firstBoxes, 'reopened whole-element GLB preserves both flat and instanced parts of Wall 5');
+  });
+
+  it('recomputes cached zone shares for CSV and write-back after translating a reopened model', async () => {
+    await firstOpening([]);
+    await reopen();
+    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
+    recomputeZoneAssignmentsNow();
+
+    let csvBefore = '';
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', (bytes) => { csvBefore = new TextDecoder().decode(bytes); });
+    assert.match(csvBefore, /Wall 2.*0\.5000/);
+
+    // Translate Wall 2 from [0.5..1.5] (50/50) to [0.75..1.75] (25% in Zone A, 75% in Zone B).
+    translateModelX(0.25);
+    recomputeZoneAssignmentsNow();
+
+    let csvAfter = '';
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', (bytes) => { csvAfter = new TextDecoder().decode(bytes); });
+    assert.notEqual(csvAfter, csvBefore);
+    assert.match(csvAfter, /0\.2500/);
+    assert.match(csvAfter, /0\.7500/);
+  });
+
+  it('refuses apportionment and UI write-back when the zone set moves or is deleted mid-readback', async () => {
+    await firstOpening([]);
+    await reopen();
+    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
+    recomputeZoneAssignmentsNow();
+
+    const store = model().ifcDataStore;
+    const origBacking = getOpfsAnalysisBacking(store);
+    assert.ok(origBacking);
+    setOpfsAnalysisBacking(store, {
+      ...origBacking,
+      readMeshes: async () => {
+        const meshes = await origBacking.readMeshes();
+        useViewerStore.setState({ zoneSets: [] });
+        return meshes;
+      },
+    });
+
+    let computeSet!: ReturnType<typeof useZoneApportionment>['computeSet'];
+    function Harness(): null {
+      ({ computeSet } = useZoneApportionment());
+      return null;
+    }
+    render(<Harness />);
+    await assert.rejects(async () => { await computeSet(ZONE_SET); }, /changed/);
+    assert.equal(useViewerStore.getState().zoneApportionment.size, 0);
+    cleanup();
+
+    // Also verify ZoneWriteBackControl refuses to write when zones change during its async readback.
+    await firstOpening([]);
+    await reopen();
+    useViewerStore.setState({ editEnabled: true, zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
+    recomputeZoneAssignmentsNow();
+    const store2 = model().ifcDataStore;
+    const origBacking2 = getOpfsAnalysisBacking(store2);
+    assert.ok(origBacking2);
+    let readDone!: () => void;
+    const readSettled = new Promise<void>((resolve) => { readDone = resolve; });
+    setOpfsAnalysisBacking(store2, {
+      ...origBacking2,
+      readMeshes: async () => {
+        const meshes = await origBacking2.readMeshes();
+        useViewerStore.setState({ zoneSets: [] });
+        queueMicrotask(readDone);
+        return meshes;
+      },
+    });
+    const rendered = render(<ZoneWriteBackControl zoneSet={ZONE_SET} />);
+    const buttons = [...rendered.container.querySelectorAll('button')];
+    const writeBtn = buttons.find((b) => /write/i.test(b.textContent ?? ''));
+    assert.ok(writeBtn, 'write-back button rendered');
+    assert.equal(writeBtn.disabled, false, 'write-back button is enabled in edit mode');
+    await act(async () => {
+      writeBtn.click();
+      await readSettled;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    assert.equal(useViewerStore.getState().mutationViews.get(MODEL)?.getMutations().length ?? 0, 0);
+    cleanup();
+  });
+
+  it('zones.writeback.prepare and apply succeed on a fresh reopened straddler and refuse if moved after prepare', async () => {
+    await firstOpening([]);
+    await reopen();
+    useViewerStore.setState({ editEnabled: true, zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
+    recomputeZoneAssignmentsNow();
+
+    const prepareOp = zoneWriteOperations.find((op) => op.id === 'zones.writeback.prepare');
+    const applyOp = zoneWriteOperations.find((op) => op.id === 'zones.writeback.apply');
+    assert.ok(prepareOp && applyOp);
+
+    const host = {} as OperationExecutionContext['host'];
+    const ctx: OperationExecutionContext = {
+      host,
+      signal: new AbortController().signal,
+      model: { id: MODEL, name: MODEL, expressIdOffset: 0, maxExpressId: 7 } as unknown as OperationExecutionContext['model'],
+      commit: (fn) => fn(),
+      commitAsync: async (fn) => fn(),
+      artifacts: { create: async () => ({ artifact_id: 'a', filename: 'a', mime_type: 'application/octet-stream', bytes: 0 }) } as unknown as OperationExecutionContext['artifacts'],
+      ownGeometry: async (work) => work(),
+      retain: () => {},
+    };
+
+    const rawPreview = await prepareOp.execute(
+      { set_id: ZONE_SET.id, model_ids: [MODEL], basis: 'mesh', action: 'write' },
+      ctx,
+    ) as { native_json: string };
+    const preview = JSON.parse(rawPreview.native_json) as { token: string; row_count: number; rows: Array<{ ExpressId: number; VolumeM3: number | null }> };
+    assert.ok(preview.token);
+    const wall2Rows = preview.rows.filter((r) => r.ExpressId === 2);
+    assert.equal(wall2Rows.length, 2, 'Wall 2 has two zone rows in the preview');
+    assert.deepEqual(wall2Rows.map((r) => Math.round((r.VolumeM3 ?? 0) * 100)), [50, 50]);
+
+    // Translating between prepare and apply must refuse as stale.
+    translateModelX(0.25);
+    await assert.rejects(
+      applyOp.execute({ token: preview.token }, ctx),
+      /changed after review/i,
+    );
+
+    // Re-preparing after the translation succeeds and applies cleanly with the new 25/75 shares.
+    recomputeZoneAssignmentsNow();
+    const rawPreview2 = await prepareOp.execute(
+      { set_id: ZONE_SET.id, model_ids: [MODEL], basis: 'mesh', action: 'write' },
+      ctx,
+    ) as { native_json: string };
+    const preview2 = JSON.parse(rawPreview2.native_json) as { token: string; rows: Array<{ ExpressId: number; VolumeM3: number | null }> };
+    const wall2Moved = preview2.rows.filter((r) => r.ExpressId === 2).map((r) => Math.round((r.VolumeM3 ?? 0) * 100)).sort((a, b) => a - b);
+    assert.deepEqual(wall2Moved, [25, 75]);
+    const applied = await applyOp.execute({ token: preview2.token }, ctx) as { native_json: string };
+    assert.ok(JSON.parse(applied.native_json).summary.written > 0);
   });
 });

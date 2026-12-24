@@ -12284,6 +12284,78 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "merged-several-sets-to-ifc2x3",
+   "why": "#14665: a relation over several sets becomes one relation per set in IFC2X3, in a model as the file has it and in one with an edit.",
+   "schema": "IFC2X3",
+   "models": [
+    {
+     "source": "several-sets-typed",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "several-sets-three-walls",
+     "log": {
+      "modelId": "model",
+      "mutations": [
+       {
+        "id": "m1",
+        "timestamp": 0,
+        "modelId": "model",
+        "type": "UPDATE_PROPERTY",
+        "entityId": 1,
+        "psetName": "Pset_A",
+        "propName": "Fire",
+        "newValue": "EI90",
+        "valueType": 0
+       }
+      ],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCWALL('1AAAAAAAAAAAAAAAAAAAA1',#9,'Wall 1',$,$,$,$,$);",
+    "#2=IFCWALL('1AAAAAAAAAAAAAAAAAAAA2',#9,'Wall 2',$,$,$,$,$);",
+    "#3=IFCWALL('1AAAAAAAAAAAAAAAAAAAA3',#9,'Wall 3',$,$,$,$,$);",
+    "#5=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#6=IFCORGANIZATION($,'Org',$,$,$);",
+    "#7=IFCPERSONANDORGANIZATION(#5,#6,$);",
+    "#8=IFCAPPLICATION(#6,'1.0','Tool','Tool');",
+    "#9=IFCOWNERHISTORY(#7,#8,$,.ADDED.,$,$,$,1714557600);",
+    "#10=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI60'),$);",
+    "#11=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('kept'),$);",
+    "#12=IFCPROPERTYSET('1DDDDDDDDDDDDDDDDDDD12',#9,'Pset_A',$,(#10,#11));",
+    "#20=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('o'),$);",
+    "#22=IFCPROPERTYSET('1DDDDDDDDDDDDDDDDDDD22',#9,'Pset_B',$,(#20));",
+    "#30=IFCQUANTITYLENGTH('Length',$,$,5.);",
+    "#31=IFCQUANTITYLENGTH('Height',$,$,3.);",
+    "#32=IFCELEMENTQUANTITY('1DDDDDDDDDDDDDDDDDDD32',#9,'Qto_C',$,$,(#30,#31));",
+    "#40=IFCRELDEFINESBYPROPERTIES('1EEEEEEEEEEEEEEEEEEE40',#9,'defs',$,(#1,#2),#12);",
+    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#9,'defs',$,(#1,#2),#22);",
+    "#86=IFCRELDEFINESBYPROPERTIES('<GUID>',#9,'defs',$,(#1,#2),#32);",
+    "#45=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#46=IFCORGANIZATION($,'Org',$,$,$);",
+    "#47=IFCPERSONANDORGANIZATION(#45,#46,$);",
+    "#49=IFCOWNERHISTORY(#47,#8,$,.ADDED.,$,$,$,1714557600);",
+    "#51=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('kept'),$);",
+    "#80=IFCRELDEFINESBYPROPERTIES('<GUID>',#49,'defs',$,(#2,#3),#12);",
+    "#87=IFCRELDEFINESBYPROPERTIES('<GUID>',#49,'defs',$,(#2,#3),#22);",
+    "#88=IFCRELDEFINESBYPROPERTIES('<GUID>',#49,'defs',$,(#2,#3),#32);",
+    "#81=IFCRELDEFINESBYPROPERTIES('<GUID>',#49,'defs',$,(#1),#22);",
+    "#89=IFCRELDEFINESBYPROPERTIES('<GUID>',#49,'defs',$,(#1),#32);",
+    "#82=IFCPROPERTYSINGLEVALUE('Fire',$,IFCLABEL('EI90'),$);",
+    "#83=IFCPROPERTYSET('<GUID>',#49,'Pset_A',$,(#82,#51));",
+    "#84=IFCRELDEFINESBYPROPERTIES('<GUID>',#49,$,$,(#1),#83);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "refusedCases": [

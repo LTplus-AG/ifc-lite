@@ -6,6 +6,7 @@
 use super::{output::Body, single_parents::ParentClaims, MergedStats};
 use crate::schema_enum::ConversionChecks;
 use crate::schema_ifc2x3_placements as placements;
+use crate::schema_relation_sets::RelationSets;
 use crate::schema_unrooted_upgrade as upgrade;
 use crate::step_text::{data_scanner, ref_spans};
 use std::collections::{HashMap, HashSet};
@@ -74,6 +75,28 @@ impl Body<'_> {
             selected.install(self);
             stats.written += added;
         }
+    }
+
+    /// One relation per property set for IFC2X3 (#14665), each beside its original.
+    pub(super) fn relation_sets(&mut self, sets: &mut RelationSets, offset: u32, stats: &mut MergedStats) {
+        if !sets.defers() {
+            return;
+        }
+        let (mut max, mut used, mut pending) = (offset, HashSet::new(), Vec::new());
+        for (pos, line) in self.rows() {
+            let Some((id, ty, _, _)) = data_scanner(line.as_bytes()).next_entity() else { continue };
+            max = max.max(id);
+            if ty.eq_ignore_ascii_case(crate::step_log::DEFINES_BY_PROPERTIES) {
+                used.extend(super::read_leading_guid(&line));
+                if sets.pending(id) {
+                    pending.push((pos, id, line.into_owned()));
+                }
+            }
+        }
+        let mut ids = crate::step_ids::IdAllocator::after(max);
+        let added: HashMap<_, _> = pending.into_iter().map(|(pos, id, line)| (pos, sets.relations_after(id, &line, &mut ids, &mut used))).collect();
+        stats.written += added.values().map(Vec::len).sum::<usize>();
+        self.insert_after(added);
     }
 
     pub(super) fn temporal(&mut self, checks: &mut ConversionChecks, stats: &mut MergedStats) {

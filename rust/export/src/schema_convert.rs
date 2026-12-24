@@ -153,6 +153,7 @@ pub fn convert_step_line(
         if let Some(repointed) = checks.structural.values.placement(express_id).and_then(|p| crate::step_log::replace_argument(&converted, 5, &format!("#{p}"))) {
             converted = repointed;
         }
+        converted = checks.relation_sets.apply(express_id, converted, cto);
         let formed = checks.forms.apply(converted, cfrom, cto, express_id, &mut checks.attribute_values_dropped)?;
         converted = if cto == "IFC2X3" { checks.enums.apply_with_source(formed, cto, Some((&line, cfrom))) }
             else { checks.enums.apply(formed, cto) };

@@ -102,6 +102,7 @@ impl<'r> MergeRun<'r> {
         checks.merged = true;
         checks.forms.defer_temporal_values();
         checks.typed_properties.enabled = true;
+        checks.relation_sets.divides = true;
         Self {
             refused_refs_total: 0,
             unit_notes: UnitNotes::default(),
@@ -247,6 +248,7 @@ impl<'r> MergeRun<'r> {
         drop(self.guid_to_final);
         drop(self.emitted_guids);
         body.typed(&mut self.checks, self.offset, &mut stats);
+        body.relation_sets(&mut self.checks.relation_sets, self.offset, &mut stats);
         stats.warnings.extend(self.slot_fill.warnings());
         body.temporal(&mut self.checks, &mut stats);
         // Folding can save a relationship from omission. Retyping must wait

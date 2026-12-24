@@ -27,9 +27,9 @@
  * name the same set, as a copy and its source do, still both name it.
  */
 
-import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { ExportPass, StepExportOptions } from './step-export-types.js';
 import { readLeadingGuid } from './merged-guid.js';
+import { splitGlobalIds } from './schema-converter-relation-sets.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
@@ -106,24 +106,6 @@ export function splitRelation(
     leaving,
     setIds: own === untouched ? null : own.setIds,
     parts: rest.map(part => ({ ...part, globalId: mintGlobalId(part) })),
-  };
-}
-
-/**
- * GlobalIds for the relations a split adds. Each is named from the original's
- * GlobalId and what the relation holds, so exporting the same model twice
- * writes the same one; a name `taken` by a relation of the file, which can be
- * the result of an earlier split, is passed over.
- */
-function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
-  let used: Set<string | null> | undefined;
-  return (original, { related, setIds }) => {
-    used ??= new Set(taken());
-    const seed = `rel-split|${original}|${related.join()}|${setIds.join()}`;
-    let globalId = deterministicGlobalId(seed);
-    for (let n = 1; used.has(globalId); n++) globalId = deterministicGlobalId(`${seed}|${n}`);
-    used.add(globalId);
-    return globalId;
   };
 }
 

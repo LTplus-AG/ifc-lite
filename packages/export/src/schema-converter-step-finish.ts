@@ -12,11 +12,18 @@ export function finishStepConversion(
   const { entities, enums } = pass;
   enums.forms.durations.finish(entities);
   const next = enums.typedProperties.finish(entities, pass.ifc4Slots, nextExpressId, enums.structural);
+  // Last, as an added relation shifts `countedRanges`.
+  const divideRelations = (): number => {
+    const before = entities.length;
+    const free = enums.relationSets.finish(entities, next);
+    pass.newEntityCount += entities.length - before;
+    return free;
+  };
   const varyingStart = entities.length;
   pass.newEntityCount += enums.structural.finishEffectiveVarying(entities);
   if (!pass.omittedTypeAssignments.size && !removesObsoleteResources(pass.sourceSchema, pass.schema)) {
     enums.forms.dates.finish(entities);
-    return next;
+    return divideRelations();
   }
 
   // Count the previously credited additions, including deferred varying records.
@@ -29,5 +36,5 @@ export function finishStepConversion(
   pass.warnings.push(...pruneUpgradeFromSource(entities, pass.sourceSchema, pass.schema, enums.boundaries.pruningSeeds(), pass.omittedTypeAssignments, (id) => {
     if (countedIds.delete(id)) pass.newEntityCount--;
   }));
-  return next;
+  return divideRelations();
 }

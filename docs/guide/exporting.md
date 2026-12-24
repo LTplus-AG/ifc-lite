@@ -816,7 +816,8 @@ export rejects this option. Ordinary exports preserve their existing coordinate
 structure and bytes.
 
 An `IfcRelDefinesByProperties` that names several sets becomes one relation per
-set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. In IFC4 and IFC4X3, a
+set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. This holds for single
+and merged exports, in TypeScript and in Rust. In IFC4 and IFC4X3, a
 relation the session created or edited (a copied, mirrored or split element or
 room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 

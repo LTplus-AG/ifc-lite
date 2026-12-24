@@ -231,11 +231,12 @@ async function together(id: string, tolerance: number): Promise<void> {
   assert.ok(furthest(vertices(exported), mesh) < tolerance, 'exported');
   const shard = decodeInstancedShard(handedOver.get(id)!.copy.slice().buffer);
   for (const instance of shard.instances) instance.entityId = globalId(id);
-  const backing = { modelId: id, generation: 1, isCurrent: true, isComplete: true, directory: { shardsOf: () => [0] },
+  const index = modelIndices(state().models).get(id)!; // a stored copy's own id names its generation, not the model
+  const backing = { modelId: `${id}\u00011`, generation: 1, isCurrent: true, isComplete: true, directory: { shardsOf: () => [0] },
     reader: { async *instancedShards() { yield shard; } } } as unknown as ModelGeometryBacking;
-  const read = await readInstancedOccurrences(backing, new Set([globalId(id)]), 1);
+  const read = await readInstancedOccurrences(backing, new Set([globalId(id)]), index);
   assert.ok(furthest(vertices(read), mesh) < tolerance, 'read back from storage');
-  for await (const group of materializeBackedOccurrences(backing, 1, () => true)) assert.ok(furthest(vertices(group), mesh) < tolerance, 'in a 2D drawing');
+  for await (const group of materializeBackedOccurrences(backing, index, () => true)) assert.ok(furthest(vertices(group), mesh) < tolerance, 'in a 2D drawing');
   const { live, copy } = handedOver.get(id)!;
   assert.deepEqual(new Uint8Array(live), copy, 'the bytes the cache stores are as the kernel made them');
 }

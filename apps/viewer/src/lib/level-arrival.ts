@@ -74,6 +74,11 @@ export function placeNewMeshesAtCurrentLevel(
   });
 }
 
+/** What lifts `instance` by `dy` metres on screen, before `frame`, the alignment it is drawn in. In the render frame (Y up). */
+export function liftInShard({ transform: t }: DecodedInstancedShard['instances'][number], dy: number, frame?: InstanceFrame | null): [number, number, number] {
+  return frame ? sourceDisplacement(frame.map, [t[3], t[11], -t[7]], [0, dy, 0]) : [0, dy, 0];
+}
+
 /** Apply Exploded lifts to instances in a newly decoded shard. IFNS transforms
  * are row-major IFC Z-up matrices; adding to translation[11] raises renderer Y.
  * IDs must be globalized before this is called. Instances of `except` are left where they are.
@@ -92,7 +97,7 @@ export function liftNewInstancedOccurrences(
     const dy = currentLevelY.get(instance.entityId);
     if (dy === undefined || dy === 0) continue;
     const t = instance.transform;
-    const [x, y, z] = frame ? sourceDisplacement(frame.map, [t[3], t[11], -t[7]], [0, dy, 0]) : [0, dy, 0];
+    const [x, y, z] = liftInShard(instance, dy, frame);
     t[3] += x; t[7] -= z; t[11] += y;
   }
 }

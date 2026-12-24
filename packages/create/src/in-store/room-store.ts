@@ -17,6 +17,7 @@ import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
 import { readAttributes } from './edit/placement-core.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
+import { rehomeSpaceContents } from './edit/space-contents.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { polygonArea as polyArea, pointInPolygon as pointInPoly } from './polygon-2d.js';
@@ -229,6 +230,8 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       rewriteRoomOutlineInStore(store, draft, plan.link.expressId, plan.chain, outlineOf(face, plan.link), areasOf(face));
       out.remesh.push(plan.link.expressId);
     }
+    // A room without a face was merged into the room that keeps its first one.
+    rehomeSpaceContents(store, draft, new Map(merged.map(({ link, faces }) => [link.expressId, keepers.get(faces[0].face)!.link.expressId])));
     for (const { link } of merged) {
       if (!draft.removeEntity(link.expressId)) throw new Error('Room layout could not remove merged room');
       out.deleted.push(link.expressId);

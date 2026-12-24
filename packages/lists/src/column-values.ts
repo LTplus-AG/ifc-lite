@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PropertySet, Property, QuantitySet, Quantity } from '@ifc-lite/data';
+import { roundedPropertyValue, type PropertySet, type Property, type QuantitySet, type Quantity } from '@ifc-lite/data';
 import { parsePropertyValue } from '@ifc-lite/encoding';
 import { compileNameMatcher } from './name-pattern.js';
 import { extractGeometryColumnValue } from './geometry-column.js';
@@ -158,7 +158,7 @@ export function extractColumnValues(
         // the instance has no matching property do we consult the type's.
         let prop = findPropertyEntry(psets ?? [], col.psetName ?? '', col.propertyName);
         if (!prop) prop = findPropertyEntry(getTypePsets(), col.psetName ?? '', col.propertyName);
-        values[i] = prop ? resolvePropertyValue(prop.value) : null;
+        values[i] = prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
         if (prop?.dataType && columnMeta[i].dataType === undefined) columnMeta[i].dataType = prop.dataType;
         break;
       }
@@ -220,7 +220,7 @@ export function getPropertyValue(
   const prop = findPropertyEntry(provider.getPropertySets(entityId), psetName, propName)
     // Type fallback (issue #1745) so conditions filter on type-inherited values too.
     ?? findPropertyEntry(provider.getTypePropertySets?.(entityId) ?? [], psetName, propName);
-  return prop ? resolvePropertyValue(prop.value) : null;
+  return prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
 }
 
 export function getQuantityValue(

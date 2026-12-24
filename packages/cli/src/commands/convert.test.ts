@@ -320,7 +320,7 @@ END-ISO-10303-21;`);
       const written = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
       expect(written.data.map((node) => node.attributes?.['bsi::ifc::prop::Name']).filter(Boolean)).toEqual(['Proj', 'Loose wall', 'Lot 1']);
       expect(JSON.parse(stdoutBuf).warnings).toEqual([
-        expect.stringMatching(/^12 openings are not written as elements, .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
+        expect.stringMatching(/^12 openings are not written as elements of their own .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
         expect.stringMatching(/, so 1 group has no members in the file: "Lot 1" \(#80\)\.$/), // #14922
       ]);
     });
@@ -383,6 +383,21 @@ END-ISO-10303-21;`);
       captureStderr();
       await expect(convertCommand([badUtf8, '--schema', 'IFC5', '--out', join(dir, 'nope2.ifcx')])).rejects.toThrow();
       expect(stderrBuf).toContain('Invalid IFCX file');
+    });
+
+    it('warns about an integer beyond 2^53 that the IFCX file holds as a bare number (#14585)', async () => {
+      const { dir, src } = await makeInput();
+      await writeFile(src, MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));").replace('ENDSEC;\nEND-ISO', `#50=IFCPROPERTYSINGLEVALUE('NumberOfStoreys',$,IFCINTEGER(1234567890123456789),$);
+#51=IFCPROPERTYSINGLEVALUE('Tag',$,IFCINTEGER(1234567890123456789),$);
+#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#51));
+#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);
+ENDSEC;
+END-ISO`));
+      captureStdout(); captureStderr();
+      await convertCommand([src, '--schema', 'IFC5', '--out', join(dir, 'out.ifcx'), '--json']);
+      expect(JSON.parse(stdoutBuf).warnings).toEqual([
+        'Integer "NumberOfStoreys" of Pset_A on #1 is beyond 2^53: the file has every digit, but a reader that parses JSON numbers as doubles rounds it.',
+      ]);
     });
 
     it('round-trips a native IFCX file through IFC4 STEP and upgrades cleanly to IFC4X3', async () => {

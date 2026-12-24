@@ -230,9 +230,9 @@ export async function handleBridgeCommand(
       // geometry-less assembly id keyed here paints nothing until it becomes its meshed parts.
       const entries = Object.entries(payload.colorMap).map(([k, c]) => [Number(k), c] as const);
       const updates = resolvePresentationColorMap(state.cameraCallbacks.resolveHighlightIds, entries);
-      // `override` so the displaced colors are captured and RESET_COLORS can
-      // put them back.
-      state.updateMeshColors(updates, { override: true });
+      // An override, so the displaced colors are captured and RESET_COLORS can
+      // put them back, in every model that has one of the elements (#14917).
+      state.overrideMeshColors(updates);
       if (requestId) emitToParent(createResponse(requestId));
       return;
     }

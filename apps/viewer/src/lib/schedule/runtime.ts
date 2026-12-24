@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore, toGlobalIdFromModels, type ForwardModelMapLike } from '@/store';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpers';
 import { computeAnimationFrame, type RGBA } from '@/components/viewer/schedule/schedule-animator';
 function localIdsToGlobal<T>(
@@ -25,7 +27,10 @@ function localIdsToGlobal<T>(
   return out;
 }
 
-const untaskedCache = new WeakMap<readonly unknown[], { length: number; sourceModelId: string | null; ids: Set<number> }>();
+const untaskedCache = new WeakMap<
+  readonly unknown[],
+  { length: number; sourceModelId: string | null; backing: unknown; shapeRev: number; ids: Set<number> }
+>();
 function publishScheduleFrame(): void {
   const { animationEnabled, scheduleData, playbackTime, animationSettings, activeWorkScheduleId } = useViewerStore.getState();
     const store = useViewerStore.getState();
@@ -55,10 +60,18 @@ function publishScheduleFrame(): void {
       const sourceModelId = resolveScheduleSourceModelId(fullModels, activeModelId);
       const sourceModel = sourceModelId ? fullModels.get(sourceModelId) : undefined;
       const meshes = sourceModel?.geometryResult?.meshes;
-      if (meshes && meshes.length > 0) {
+      const backing = sourceModel?.ifcDataStore ? getOpfsAnalysisBacking(sourceModel.ifcDataStore) : undefined;
+      if (sourceModel && meshes && (meshes.length > 0 || backing)) {
         // Every frame needs the same set; resolving each mesh again per frame is 100k+ lookups.
+        const shapeRev = sourceModelId ? (store.getMutationView(sourceModelId)?.getShapeRevision() ?? 0) : 0;
         const cached = untaskedCache.get(meshes);
-        if (cached && cached.length === meshes.length && cached.sourceModelId === sourceModelId) {
+        if (
+          cached
+          && cached.length === meshes.length
+          && cached.sourceModelId === sourceModelId
+          && cached.backing === backing
+          && cached.shapeRev === shapeRev
+        ) {
           allLocalIds = cached.ids;
         } else {
           allLocalIds = new Set<number>();
@@ -66,7 +79,13 @@ function publishScheduleFrame(): void {
             const ref = store.resolveGlobalIdFromModels(mesh.expressId);
             if (ref?.modelId === sourceModelId) allLocalIds.add(ref.expressId);
           }
-          untaskedCache.set(meshes, { length: meshes.length, sourceModelId, ids: allLocalIds });
+          if (backing) {
+            for (const { globalId } of storedFlatElements(store, sourceModel)) {
+              const ref = store.resolveGlobalIdFromModels(globalId);
+              if (ref?.modelId === sourceModelId) allLocalIds.add(ref.expressId);
+            }
+          }
+          untaskedCache.set(meshes, { length: meshes.length, sourceModelId, backing, shapeRev, ids: allLocalIds });
         }
       }
     }

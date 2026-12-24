@@ -252,7 +252,7 @@ export class GpuInstancePool {
    * occurrences (amortised O(n) copies while shards stream in), no fixed
    * floor. `trim` gives the slack back once the load settles.
    */
-  private ensureCapacity(needed: number): void {
+  ensureCapacity(needed: number): void {
     if (needed <= this.capacity) return;
     this.resize(Math.min(roundCapacity(Math.max(needed, this.capacity * 1.5)), this.maxOccurrences)); // allocate keeps `needed` within it
   }

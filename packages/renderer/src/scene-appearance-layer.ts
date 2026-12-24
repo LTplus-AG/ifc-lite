@@ -48,7 +48,7 @@ export abstract class SceneAppearanceLayer extends SceneEntityLayer {
         this.releaseTexturedMeshTexture(mesh);
       },
       invalidate: id => {
-        this.boundingBoxes.delete(id); this.evictHighlightMeshes(id);
+        this.boundingBoxes.delete(id); this.flatBoundsUnfolded.delete(id); this.evictHighlightMeshes(id);
         if (!this.instanceSuppression.has(id)) this.recomputeInstancedBounds(id);
       },
     };

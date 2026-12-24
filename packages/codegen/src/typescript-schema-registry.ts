@@ -14,34 +14,35 @@ import {
   SCHEMA_REGISTRY_DECODER_SOURCE,
 } from './schema-registry-codec.js';
 
-/**
- * Generate schema registry with runtime metadata.
- *
- * Everything inside the template below is EMITTED TEXT. A bare backtick in it
- * closes the literal (only `tsc` on this package catches that), and every
- * lookup it emits must be an own-property check: registry objects are plain
- * objects, so `in` and `obj[key]` would answer for `constructor`,
- * `toString` and `__proto__` (#3063).
- */
-export function generateSchemaRegistry(schema: ExpressSchema): string {
-  return `${registryModule(schema, '')}
-${SCHEMA_REGISTRY_DECODER_SOURCE}`;
-}
-
 /** File name of the decoder module written beside a generated `schema-registry.ts`. */
 export const SCHEMA_REGISTRY_DECODER_FILE = 'schema-registry-decoder.ts';
 
+export interface SchemaRegistryModules {
+  /** One module that carries its decoder itself. */
+  selfContained: string;
+  /** The same module, importing the decoder from {@link SCHEMA_REGISTRY_DECODER_FILE}. */
+  registry: string;
+  /** The text of {@link SCHEMA_REGISTRY_DECODER_FILE}. */
+  decoder: string;
+}
+
 /**
- * The registry as the generator writes it to disk: the same module as
- * {@link generateSchemaRegistry}, with the decoder imported from
- * {@link SCHEMA_REGISTRY_DECODER_FILE} instead of repeated. The decoder's text
- * is the same for every schema, so a package that carries several registries
- * can let them share one copy: the browser viewer's parser worker carries
- * three.
+ * Generate schema registry with runtime metadata, in both forms and from one
+ * build of the registry.
+ *
+ * The generator writes the split form to disk. The decoder's text is the same
+ * for every schema, so a package that carries several registries can let them
+ * share one copy: the browser viewer's parser worker carries three.
  */
-export function generateSchemaRegistryFiles(schema: ExpressSchema): { registry: string; decoder: string } {
+export function generateSchemaRegistryModules(schema: ExpressSchema): SchemaRegistryModules {
+  const registry = buildSchemaRegistry(schema);
+  const encoded = JSON.stringify(JSON.stringify(encodeSchemaRegistry(registry)));
+  const relationships = JSON.stringify(concreteRelationshipTypes(registry));
+  const moduleWith = (imports: string): string => registryModule(schema.name, encoded, relationships, imports);
   return {
-    registry: registryModule(schema, `import { decodeSchemaRegistry, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
+    selfContained: `${moduleWith('')}
+${SCHEMA_REGISTRY_DECODER_SOURCE}`,
+    registry: moduleWith(`import { decodeSchemaRegistry, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
 
 `),
     decoder: `/* This Source Code Form is subject to the terms of the Mozilla Public
@@ -61,11 +62,20 @@ ${SCHEMA_REGISTRY_DECODER_SOURCE.replace(/^(?=interface EncodedSchemaRegistry |f
   };
 }
 
-/** Everything of the registry module but its decoder, with `imports` below the file comment. */
-function registryModule(schema: ExpressSchema, imports: string): string {
+/**
+ * Everything of the registry module but its decoder, with `imports` below the
+ * file comment. `encoded` and `relationships` are source text already.
+ *
+ * Everything inside the template below is EMITTED TEXT. A bare backtick in it
+ * closes the literal (only `tsc` on this package catches that), and every
+ * lookup it emits must be an own-property check: registry objects are plain
+ * objects, so `in` and `obj[key]` would answer for `constructor`,
+ * `toString` and `__proto__` (#3063).
+ */
+function registryModule(schemaName: string, encoded: string, relationships: string, imports: string): string {
   return `/**
  * IFC Schema Registry
- * Generated from EXPRESS schema: ${schema.name}
+ * Generated from EXPRESS schema: ${schemaName}
  *
  * Runtime metadata for IFC entities, types, and relationships.
  *
@@ -104,7 +114,7 @@ export interface SchemaRegistry {
  * \`packages/codegen/src/schema-registry-codec.ts\`, decoded on first use.
  * A bundle that never asks a question of this schema only scans the string.
  */
-const ENCODED_SCHEMA_REGISTRY = ${JSON.stringify(JSON.stringify(encodeSchemaRegistry(buildSchemaRegistry(schema))))};
+const ENCODED_SCHEMA_REGISTRY = ${encoded};
 
 let decodedSchemaRegistry: SchemaRegistry | undefined;
 
@@ -132,14 +142,14 @@ function eagerSchemaRegistry(marker: string, get: () => SchemaRegistry): SchemaR
   return get();
 }
 
-export const SCHEMA_REGISTRY: SchemaRegistry = /* @__PURE__ */ eagerSchemaRegistry('ifc-lite-eager-table:SCHEMA_REGISTRY:${schema.name}', getSchemaRegistry);
+export const SCHEMA_REGISTRY: SchemaRegistry = /* @__PURE__ */ eagerSchemaRegistry('ifc-lite-eager-table:SCHEMA_REGISTRY:${schemaName}', getSchemaRegistry);
 
 /**
  * Every concrete (non-abstract) \`IfcRelationship\` subtype of this schema, as
  * an upper-cased STEP keyword, in registry order. Generated from the registry,
  * so a relationship gate can be built without decoding it.
  */
-export const CONCRETE_RELATIONSHIP_TYPES: readonly string[] = ${JSON.stringify(concreteRelationshipTypes(buildSchemaRegistry(schema)))};
+export const CONCRETE_RELATIONSHIP_TYPES: readonly string[] = ${relationships};
 
 /**
  * Get entity metadata by name (case-insensitive)

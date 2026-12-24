@@ -198,6 +198,12 @@ export const NO_MARKER_REQUIRED = new Map([
     'mesh. Nothing here originates from an entity a user or a host script named.',
   ],
   [
+    'apps/viewer/src/hooks/ingest/modelDataWriters.ts',
+    'Hands the colours that geometryStreamState.ts collects while a file is loading to the model ' +
+    'that is loaded (#14847). It is the same write as in the entry above, bound to one model, and ' +
+    'geometryStreamState.ts is its only caller. No id comes from a user or a host script.',
+  ],
+  [
     'apps/viewer/src/hooks/ingest/initialHiddenState.ts',
     'Hides what a loaded source file itself marks hidden (a Rhino .3dm object, or a layer that ' +
     'is off), once, right after the model is registered. The importer builds the list: every ' +

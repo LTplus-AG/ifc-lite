@@ -3,10 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useRef } from 'react';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
-import { restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey } from '@/lib/model-placement/persistence';
+import { saveWorkspacePlacements, placementFrameKey } from '@/lib/model-placement/persistence';
+import { placementsInFrame, savedPlacements } from '@/lib/model-placement/saved-pivots';
 import type { ModelPlacement } from '@/lib/model-placement/state';
+
+const save = (state: ViewerState) => saveWorkspacePlacements(localStorage, { ...state,
+  modelPlacement: { ...state.modelPlacement, placements: placementsInFrame(state.modelPlacement.placements, state, 'workspace') } });
 
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
@@ -39,9 +43,9 @@ export function useModelPlacementPersistence(): void {
         if (state.modelPlacement.placements.get(id) !== placement || !fingerprint) automatic.current.delete(id);
         else if (counts.get(fingerprint) !== 1) { revoked.add(id); automatic.current.delete(id); }
       }
-      const restored = restoreWorkspacePlacements(localStorage, state);
+      const { placements: restored, unturned } = savedPlacements(localStorage, state);
       if (restored.size === 0 && revoked.size === 0) {
-        if (identityCompleted) saveWorkspacePlacements(localStorage, state);
+        if (identityCompleted) save(state);
         return;
       }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
@@ -59,7 +63,8 @@ export function useModelPlacementPersistence(): void {
           placements, preview: cancelPreview ? null : preview,
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
-      if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState());
+      for (const id of unturned) toast.info(translate('notices.placement.headingNotApplied', { model: state.models.get(id)?.name ?? '' }));
+      if (identityCompleted) save(useViewerStore.getState());
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
@@ -88,7 +93,7 @@ export function useModelPlacementPersistence(): void {
       : state.models !== previous.models ||
         (state.modelPlacement.placements === previous.modelPlacement.placements &&
           state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey)) return;
-    try { saveWorkspacePlacements(localStorage, state); }
+    try { save(state); }
     catch (error) {
       console.warn('[Reposition] Placement persistence failed:', error);
       toast.error(translate('notices.placement.notSaved'));

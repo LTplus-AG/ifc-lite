@@ -144,6 +144,7 @@ export const noticesEn = {
   'notices.dxf.alignedToModel': 'It is aligned to the model georeference.',
   'notices.dxf.assumedMillimetres': 'The file states no units, so millimetres were assumed. Georeference alignment is off, because a wrong unit guess would misplace the drawing far away; enable it manually once the units are confirmed.',
   // Placement and federation
+  'notices.placement.headingNotApplied': 'The saved rotation of “{model}” was not applied: an earlier version of the viewer had saved it about a wrong point, far away from the model. Turn the model again.',
   'notices.placement.notRestored': 'Saved model placements could not be restored. You can import a placement manifest.',
   'notices.placement.notSaved': 'Model placement is active but could not be saved. Export a placement manifest to keep it.',
   'notices.placement.notStarted': 'Could not start repositioning.',

@@ -90,6 +90,20 @@ function adoptMeshlessLandXmlFrame(
   return adopted;
 }
 
+function settledModels(): Array<[string, FederatedModel]> {
+  return [...useViewerStore.getState().models].filter(
+    (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
+  );
+}
+
+/** The settled models {@link convergeFederationRtcFrame} would move: until then they stand in a frame of their own. */
+export function modelsToConverge(): FederatedModel[] {
+  const settled = settledModels().map(([, model]) => model);
+  const anchor = chooseSharedRtcOffset(settled);
+  if (!anchor) return [];
+  return settled.filter((model) => rtcConvergeAction(model.geometryResult!, anchor, () => hasInstancedShards(model.id)) === 'move');
+}
+
 /**
  * Converge every settled federated model onto the federation's RTC anchor
  * (the earliest-loaded settled model with a `wasmRtcOffset`). A no-op while
@@ -100,10 +114,7 @@ function adoptMeshlessLandXmlFrame(
  * converges, so at most those models render apart.
  */
 export function convergeFederationRtcFrame(): void {
-  const models = useViewerStore.getState().models;
-  const settled = [...models].filter(
-    (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
-  );
+  const settled = settledModels();
   const adoptedIds = adoptMeshlessLandXmlFrame(settled);
   const anchor = chooseSharedRtcOffset(settled.map(([, model]) => model));
   if (!anchor) {

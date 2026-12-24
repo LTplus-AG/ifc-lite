@@ -179,6 +179,27 @@ impl EdgeAdjacency {
         }
     }
 
+    /// Stage-2 cold helper: `Some(true)` for boundary (`count == 1`),
+    /// `Some(false)` for paired interior (`count == 2`), `None` for non-manifold.
+    #[inline]
+    pub(super) fn edge_is_boundary(&self, edge: Edge, slot: usize) -> Option<bool> {
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        let _ = edge;
+        match &self.storage {
+            Storage::Dense { links, .. } => match links[slot] {
+                UNPAIRED => Some(true),
+                NONMANIFOLD => None,
+                _ => Some(false),
+            },
+            #[cfg(any(not(target_arch = "wasm32"), test))]
+            Storage::Wide(edges) => match edges[&edge].count() {
+                1 => Some(true),
+                2 => Some(false),
+                _ => None,
+            },
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn wide_for_test() -> Self {
         Self { storage: Storage::Wide(FxHashMap::default()), force_wide: true }

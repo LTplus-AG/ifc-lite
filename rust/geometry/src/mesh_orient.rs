@@ -42,6 +42,7 @@ use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;
 
+mod close_open;
 mod weld;
 #[cfg(test)]
 use weld::WELD_SCALE;
@@ -227,10 +228,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     visited.resize(ntri, false);
     closed_tris.clear(); closed_spans.clear();
     let mut any_flip = false;
-    // The verdict, folded across components as they are discovered. `all_*`
-    // start TRUE because they are conjunctions over the components; a mesh with
-    // zero components never reaches here (`ntri < 2` bailed above), and a
-    // vacuously closed component or an inexact weld clears them below.
+    let mut open_comp_count = 0u32;
     let mut verdict = OrientVerdict {
         flipped: false,
         all_closed: true,
@@ -243,18 +241,11 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
             continue;
         }
         verdict.components += 1;
-        // BFS the component, propagating a consistent orientation. `comp`/`stack`
-        // are cleared per component (pre-pool freshly allocated them) — identical order.
         comp.clear();
         stack.clear();
         stack.push(seed);
         visited[seed] = true;
         let mut orientable = true;
-        // Only a CLOSED manifold (every welded edge shared by exactly two tris) has
-        // a meaningful "outward". An OPEN component — an `IfcTriangulatedFaceSet`
-        // TIN (`Closed=.F.`), a `SurfaceModel` sheet — would be flipped by its
-        // (meaningless) signed volume, reversing the authored normals. Track any
-        // boundary/non-manifold edge and leave such a component untouched.
         let mut closed = true;
 
         while let Some(t) = stack.pop() {
@@ -291,23 +282,33 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
             }
         }
 
-        // A lone needle or collapsed triangle is closed only vacuously (it
-        // pairs with itself or has no edge); the flips keep the plain answer.
-        verdict.all_closed &= closed && comp.len() > 1;
         verdict.all_orientable &= orientable;
-
         if !orientable || !closed {
             for &t in comp.iter() {
                 flip[t] = false; // open / non-orientable — leave winding as authored
             }
+            if !orientable || !exact_weld {
+                verdict.all_closed &= closed && comp.len() > 1;
+            } else {
+                open_comp_count += 1;
+            }
             continue;
         }
+        verdict.all_closed &= comp.len() > 1;
 
-        // Which way it faces is decided once all are known (`nesting`); only its
-        // signed volume (AABB-centred, `kernel::signed_volume`) is taken here.
         let vol6 = signed_volume6_of(comp.iter().map(|&t| corners(t, flip[t])));
         closed_spans.push(nesting::ClosedSpan::new(closed_tris.len(), comp, flip, vol6));
         closed_tris.extend_from_slice(comp);
+    }
+
+    if open_comp_count > 0 {
+        let (merged_reduction, any_still_open) = close_open::try_close_open(
+            mesh, ntri, &tv, edge_tris, visited, flip, comp, stack, closed_tris, closed_spans, &corners,
+        );
+        verdict.components -= merged_reduction;
+        if any_still_open {
+            verdict.all_closed = false;
+        }
     }
 
     // Face every closed component outward; a nested cavity faces inward (#7755).

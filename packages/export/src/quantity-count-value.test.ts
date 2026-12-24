@@ -107,7 +107,7 @@ describe('a count set in the session (#14817)', () => {
     expect(countLines((await exported('IFC4', counts(8, 'Qto_New', 1e21))).text)).toEqual(["IFCQUANTITYCOUNT('N0',$,$,1.E+21,$)"]);
   });
 
-  describe.each([[8, 'an element'], [33, 'a type']] as const)('in a merge, on %s (%s)', (id) => {
+  describe.each([{ id: 8, kind: 'an element' }, { id: 33, kind: 'a type' }] as const)('in a merge, on $id ($kind)', ({ id }) => {
     const merged = async (from: Schema, to: Schema) => {
       const { store, view } = await model(from);
       counts(id, 'Qto_New', 2.5)(view);

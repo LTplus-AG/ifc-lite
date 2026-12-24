@@ -19,6 +19,7 @@ import type { StoreApi } from 'zustand';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { rememberReleasedLift } from './moved-shapes';
 import type { ModelBackingOptions, ModelGeometryBacking } from './geometry-backing-registry';
 import type { BackingDatabaseOptions } from './backing-database';
 import { StoreGeometryBackingTap, type ModelBackingStatus, type TapState } from './store-backing-tap';
@@ -68,6 +69,9 @@ export interface ReleaseState extends TapState {
   geometryResult?: { meshes: MeshData[] } | null;
   /** The delete-undo stash. */
   removedMeshes?: ReadonlyMap<unknown, { meshes?: readonly MeshData[] }>;
+  /** Moves that have not reached the shapes yet. */
+  pendingMeshTranslations?: ReadonlyMap<number, unknown> | null;
+  pendingMeshRotations?: ReadonlyMap<number, unknown> | null;
 }
 
 type Verified = Map<string, { backing: ModelGeometryBacking; meshes: MeshData[] }>;
@@ -98,6 +102,8 @@ function allowlisted(tap: StoreGeometryBackingTap, state: ReleaseState, verified
   for (const stash of state.removedMeshes?.values() ?? []) {
     if (stash.meshes && stash.meshes.length > 0) throw new Error('Removed-mesh undo geometry is not backed; nothing was released');
   }
+  // A move on its way to the shapes would find none left to move (#14895).
+  if (state.pendingMeshTranslations?.size || state.pendingMeshRotations?.size) throw new Error('Elements are being moved; nothing was released');
   return [...lists];
 }
 
@@ -136,7 +142,7 @@ export async function releaseVerifiedGeometry(tap: StoreGeometryBackingTap, stor
   }
   scene.releaseGeometryData();
   if (scene.isGeometryDataReleased() !== true) throw new Error('The scene refused to release; store geometry was kept');
-  for (const meshes of lists) releaseCpuMeshBuffers(meshes);
+  for (const meshes of lists) { rememberReleasedLift(meshes); releaseCpuMeshBuffers(meshes); }
   // A device loss from here on rebuilds from the backing (no CPU restore); without this it is refused.
   renderer.setReleasedSceneRebuild?.(rebuildReleasedScene);
   rebuildOn = renderer;

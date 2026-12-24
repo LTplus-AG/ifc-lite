@@ -69,7 +69,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       const meshes = withPendingInstanceMoves(withInstancedMeshes(geometry, {
         modelId: model.id, idOffset: model.idOffset ?? 0,
         maxExpressId: model.maxExpressId ?? 0,
-      }, context).meshes, flatMeshes.length, current.pendingMeshTranslations, context);
+      }, context).meshes, flatMeshes.length, current.pendingMeshTranslations);
       assertModelShapesComplete(state, model, meshes, flatMeshes.length);
       assertNoShapeHidden(state, model);
       if (meshes.length === 0) continue;
@@ -110,6 +110,6 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, contex
       recordGatheredModel(federationIdentity, modelId, model);
     }
     rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-    rememberDetectedLift(federationIdentity, state);
+    rememberDetectedLift(federationIdentity, state, context?.prepared?.flat.keys());
     return { elements, exclusions, federationIdentity };
 }

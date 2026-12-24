@@ -17,7 +17,9 @@
 //! (quirks: two refused placements; output bytes unchanged), and once when
 //! IFC2X3 output began placing one product per placement (#9209): every
 //! IFC2X3 scenario but `delete_storey_placement` gains one 37-byte copy of the
-//! placement two products share; IFC4 is unchanged. Any implementation change that alters
+//! placement two products share; IFC4 is unchanged, and once when the finding on
+//! a repeated id got a shorter text (#14870; every scenario reports it, output
+//! bytes unchanged). Any implementation change that alters
 //! a single output byte, a count, a refusal or a finding fails here.
 //!
 //! To re-record after an intended output change:
@@ -76,29 +78,29 @@ fn run_all() -> Vec<(String, String)> {
 }
 
 const PINNED: &[(&str, &str)] = &[
-    ("IFC2X3/preserve", "ab693db8904310ba:124226"),
-    ("IFC2X3/rename_by_guid", "4c827df678f41e51:124242"),
-    ("IFC2X3/placements", "7ce04d727726bf5b:125102"),
+    ("IFC2X3/preserve", "a146077589aa2c21:124226"),
+    ("IFC2X3/rename_by_guid", "7614c049bc865df8:124242"),
+    ("IFC2X3/placements", "7c2fa30c167de5c6:125102"),
     // `props` and `benchmark` each write one IfcQuantityLength value. It is
     // written bare (`7.`), not as `IFCLENGTHMEASURE(7.)`: LengthValue is the
     // defined type itself, not a SELECT. 18 bytes shorter per scenario.
-    ("IFC2X3/props", "2d63a7ee5d89205a:124790"),
-    ("IFC2X3/delete_with_opening_and_boundary", "8e8de201a824f201:121900"),
-    ("IFC2X3/delete_storey", "48b2ff02b282094f:123820"),
+    ("IFC2X3/props", "0c8cff0848574141:124790"),
+    ("IFC2X3/delete_with_opening_and_boundary", "a3bb5b9828c784c8:121900"),
+    ("IFC2X3/delete_storey", "10741596dee69982:123820"),
     // `delete_storey_placement` reaches the quirks block's dangling reference.
     // It names no record, so it is not counted in `deleted`. It and
     // `delete_whole_group` also delete every wall bounding one space. The
     // space used to be pruned with its last boundary; as an object the plan
     // did not delete it now stays (one 70-byte IFCSPACE line more in each,
     // nothing else moved).
-    ("IFC2X3/delete_storey_placement", "68fd48c10ae89f54:84042"),
-    ("IFC2X3/delete_whole_group", "6293a3c3f4310e49:75049"),
-    ("IFC2X3/delete_type", "ca392d068aa1b586:123868"),
+    ("IFC2X3/delete_storey_placement", "8efef7870afd3f65:84042"),
+    ("IFC2X3/delete_whole_group", "9ccb16818f3712b0:75049"),
+    ("IFC2X3/delete_type", "6398885880b191f5:123868"),
     // `delete_wins_and_unknowns` includes an Add keyed by a wall that
     // already exists. It is refused and writes nothing, so the output bytes
     // are unchanged; only the report moved (a refusal, `added` 0).
-    ("IFC2X3/delete_wins_and_unknowns", "b6f17bd7acf2eca6:123027"),
-    ("IFC2X3/quirks", "99b09b375dda1f54:124432"),
+    ("IFC2X3/delete_wins_and_unknowns", "422788ce5908ee95:123027"),
+    ("IFC2X3/quirks", "d1f27489cb5f894f:124432"),
     // `benchmark` deletes a wall from a shared-pset group and patches
     // another wall of the SAME group in one plan. The delete's own list
     // rewrite and the patch's copy-on-write detach used to be resolved
@@ -108,28 +110,28 @@ const PINNED: &[(&str, &str)] = &[
     // of its new one, and the validator flagged the resulting duplicate
     // `Pset_Shared`. Composing both strips into one rewrite drops that
     // stray reference (6 fewer bytes) and the finding along with it.
-    ("IFC2X3/benchmark", "345ad0bd2065df2d:129181"),
+    ("IFC2X3/benchmark", "c41a0e899bf1257c:129181"),
     // New bodies for eight walls (one with an opening, one with a space
     // boundary), each replacing an extruded solid and its profile chain.
-    ("IFC2X3/geometry", "31ad94378d5ca40f:136426"),
+    ("IFC2X3/geometry", "4177f17caca414c2:136426"),
     // Two of three storeys and every wall they contain.
-    ("IFC2X3/bulk_delete", "6e43d2da160df417:45415"),
-    ("IFC4/preserve", "bd388bd3c7e550c2:124703"),
-    ("IFC4/rename_by_guid", "82e307937639bf61:124719"),
-    ("IFC4/placements", "f6119086b8ffe1a4:125579"),
-    ("IFC4/props", "b2e98127eb353a1b:125267"),
-    ("IFC4/delete_with_opening_and_boundary", "30a92c7c7ff10b40:122367"),
-    ("IFC4/delete_storey", "5d6cbab320e92424:124297"),
+    ("IFC2X3/bulk_delete", "e9fe1404f4417d8a:45415"),
+    ("IFC4/preserve", "e95640098077b269:124703"),
+    ("IFC4/rename_by_guid", "297c2241746dee28:124719"),
+    ("IFC4/placements", "eb6dc41c6d8180bf:125579"),
+    ("IFC4/props", "53bb001fbca9f406:125267"),
+    ("IFC4/delete_with_opening_and_boundary", "351404bd0d5e9cc3:122367"),
+    ("IFC4/delete_storey", "4ac92bbc80a8a43f:124297"),
     // Same space as in IFC2X3, see above.
-    ("IFC4/delete_storey_placement", "d43c18bf0f615a99:84378"),
-    ("IFC4/delete_whole_group", "f262523aaedc86ba:75316"),
-    ("IFC4/delete_type", "cc3eda45c1ac0247:124345"),
-    ("IFC4/delete_wins_and_unknowns", "3b9736287ed34429:123498"),
-    ("IFC4/quirks", "3088e24e98413835:124907"),
+    ("IFC4/delete_storey_placement", "a8af53eb04a965ee:84378"),
+    ("IFC4/delete_whole_group", "1845612485c51e21:75316"),
+    ("IFC4/delete_type", "ff2d008d5efc8b9a:124345"),
+    ("IFC4/delete_wins_and_unknowns", "ebf159ab6136fa10:123498"),
+    ("IFC4/quirks", "20c9c6f43e9eb744:124907"),
     // Same fix, same scenario, IFC4: see the IFC2X3 comment above.
-    ("IFC4/benchmark", "0ac47b1862130c3a:129644"),
-    ("IFC4/geometry", "6b055df60c996be8:125923"),
-    ("IFC4/bulk_delete", "7f9fd7d71e72f5ea:45556"),
+    ("IFC4/benchmark", "c47dd02060d212a1:129644"),
+    ("IFC4/geometry", "40e153ccf39cfeeb:125923"),
+    ("IFC4/bulk_delete", "28e87658841fdcf1:45556"),
 ];
 
 #[test]

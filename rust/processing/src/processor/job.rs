@@ -9,7 +9,8 @@
 //! GlobalId, Name and `IfcProductDefinitionShape` reference, and
 //! [`AppearanceResolver::resolve`] turns that reference into the element colour
 //! and presentation layer. The native pass runs the first step under
-//! `par_iter_mut` and the second serially; the wasm32 build runs both serially.
+//! `par_iter_mut` and the second serially, over records it read ahead on all
+//! threads; the wasm32 build runs both serially.
 //! Each step has one body, whichever scheduler calls it.
 
 use crate::style::GeometryStyleInfo;
@@ -147,6 +148,10 @@ impl AppearanceResolver {
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "job_read_ahead.rs"]
+mod read_ahead;
 
 #[cfg(test)]
 #[path = "job_appearance_tests.rs"]

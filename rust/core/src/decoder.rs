@@ -35,6 +35,11 @@ pub use representation_context::RepresentationContextCache;
 mod fast_buffers;
 #[path = "decoder/leaf_read.rs"]
 mod leaf_read;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "decoder/read_ahead.rs"]
+mod read_ahead;
+#[cfg(not(target_arch = "wasm32"))]
+pub use read_ahead::ReadAhead;
 #[path = "decoder/precision.rs"]
 mod precision;
 #[path = "decoder/precision_certificate.rs"]

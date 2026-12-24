@@ -30,8 +30,9 @@ pub(super) fn element_material_fallbacks(
 
 /// Fill in a chunk's identity (GlobalId, Name, shape reference), then its
 /// appearance. The native pass decodes the identities in parallel with a
-/// thread-local decoder and resolves the appearances serially (cache-hit
-/// dominated); the wasm32 build runs both steps serially on the shared decoder.
+/// thread-local decoder, reads the appearance records ahead in parallel and
+/// resolves the appearances serially (cache hits). The wasm32 build runs both
+/// steps serially on the shared decoder.
 pub(super) fn populate_metadata(
     chunk: &mut [EntityJob],
     ctx: &PassContext<'_>,
@@ -54,6 +55,7 @@ pub(super) fn populate_metadata(
                 };
                 job.set_identity(&entity);
             });
+            appearance.read_ahead(chunk, &ctx.geometry_style_index, decoder);
         } else {
             let local_decoder = ctx.entity_index.decoder(content);
             for job in chunk.iter_mut() {

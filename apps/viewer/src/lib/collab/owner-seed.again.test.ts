@@ -17,8 +17,11 @@ import { roomSlotRef } from './model-slot-ref.js';
 import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths.js';
 import { attachRemoteApply, mirrorAttribute } from './mutation-bridge.js';
 import { runOwnerSeed } from './owner-seed.js';
+import { collabAttemptApis } from './session-attempt.js';
 
 const slot = roomSlotRef(0);
+/** The helpers as the app hands them to the bridge. */
+const { doc: api } = collabAttemptApis(collab);
 const fileOf = (wall: string): string => JSON.stringify({
   header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {},
   data: [
@@ -68,7 +71,7 @@ describe('the owner shares an IFCX model again into the same room (#14948)', () 
         }
         assert.equal(collab.getGeometryRef(session.doc, inRoom)?.geomIds.length, 1);
 
-        mirrorAttribute(collab, session, owner.store, owner.wall, 'Name', 'by the owner');
+        mirrorAttribute(api, session, owner.store, owner.wall, 'Name', 'by the owner');
         const entity = collab.getEntity(session.doc, inRoom);
         assert.ok(entity);
         assert.match(JSON.stringify(collab.entityToJSON(entity).attributes), /by the owner/);
@@ -76,8 +79,9 @@ describe('the owner shares an IFCX model again into the same room (#14948)', () 
         // Someone else has the room too, and edits the wall there.
         const received: unknown[][] = [];
         const ignore = (): void => {};
-        const detach = attachRemoteApply(collab, session, () => ({ modelId: 'm', store: owner.store }), {
-          onProperty: ignore, onPropertyDelete: ignore, onAttribute: (...edit) => received.push(edit),
+        const detach = attachRemoteApply(api, session, () => ({ modelId: 'm', store: owner.store }), {
+          isLocallyDeleted: () => false, onRejectedWrite: (reason) => assert.fail(reason), onProperty: ignore, onPropertyDelete: ignore,
+          onAttribute: (...edit) => received.push(edit),
         });
         const guest = collab.createCollabDoc();
         Y.applyUpdate(guest, Y.encodeStateAsUpdate(session.doc));
@@ -108,7 +112,7 @@ describe('the owner shares an IFCX model again into the same room (#14948)', () 
       collab.deleteEntity(session.doc, '/m0/gone');
 
       await share(session, blobStore, text, loaded);
-      mirrorAttribute(collab, session, store, added, 'Name', 'by the owner');
+      mirrorAttribute(api, session, store, added, 'Name', 'by the owner');
       const entity = collab.getEntity(session.doc, '/m0/added');
       assert.ok(entity);
       assert.match(JSON.stringify(collab.entityToJSON(entity).attributes), /by the owner/);

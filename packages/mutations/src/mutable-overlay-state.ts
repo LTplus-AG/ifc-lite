@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
+import { attached, detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
 import { overlayChanged } from './overlay-change-tracker.js';
 import { OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
 import { indexedHistory } from './indexed-mutation-history.js';
@@ -319,8 +319,17 @@ export class MutableOverlayState extends OverlayRevisions {
   /** Whether a base property set is masked by a whole-set deletion. */
   isPropertySetDeleted(entityId: number, psetName: string): boolean { return this.deletedPsets.has(`${entityId}:${psetName}`); }
 
-  /** Whether a base quantity set is masked by a whole-set deletion. */
+  /** The same for a base quantity set. */
   isQuantitySetDeleted(entityId: number, qsetName: string): boolean { return this.deletedQsets.has(`${entityId}:${qsetName}`); }
+
+  /** `sets` of an element, read from the file, without those the session deleted, also under another name (#15076). */
+  withoutDeletedSets<T extends { name: string; globalId?: string; predefined?: boolean }>(entityId: number, kind: SetOverlaySnapshot['kind'], sets: readonly T[]): T[] {
+    const deleted = kind === 'property' ? this.deletedPsets : this.deletedQsets;
+    return attached(this.detachedSets, entityId, kind, sets.filter(set => !deleted.has(`${entityId}:${set.name}`)), () => [...sets]);
+  }
+
+  /** Whether a deletion of a set of the element is kept with the record `setId`, whatever its name is now (#13829, #15076). */
+  isSetRecordDeleted(entityId: number, setId: number): boolean { return [...this.detachedSets.get(entityId)?.values() ?? []].some(row => row.expressId === setId); }
 
   /** Borrowed only for synchronous comparison; never returned to callers. */
   protected overlayState() {

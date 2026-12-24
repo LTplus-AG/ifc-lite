@@ -98,6 +98,8 @@ A full STEP export keeps the other sets and their GlobalIds. Other elements
 sharing the detached set retain it. The exporter removes an empty relationship
 and drops the set and its members only when unreferenced.
 
+A set deleted by its name stays deleted when its record gets another name later, and a set that takes the name of a deleted one is not deleted with it. If your code reads sets from the file itself, pass them through `view.withoutDeletedSets(entityId, kind, sets)`: `isPropertySetDeleted` and `isQuantitySetDeleted` only compare names.
+
 Selective deletions use separate `DETACH_PROPERTY_SET` and `DETACH_QUANTITY_SET`
 journal records. Add both cases to exhaustive `MutationType` handlers before
 upgrading to the release that introduces them. Selectors apply only to source sets. Selecting a locally created

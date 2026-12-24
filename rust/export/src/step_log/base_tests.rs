@@ -160,7 +160,7 @@ fn an_unrepresentable_quantity_value_is_dropped_not_zeroed() {
 ENDSEC;\nEND-ISO-10303-21;\n";
     let src = Source::index(text.as_bytes());
     let mut base = BaseSets::new(&src, "IFC4", &HashSet::from([10]));
-    let sets = base.qsets(10);
+    let sets = base.qsets(&Overlay::default(), 10);
     let got: Vec<(String, f64)> = sets[0].quantities.iter().map(|q| (q.name.clone(), q.value)).collect();
     assert_eq!(got, vec![("Unset".to_string(), 0.0), ("Ok".to_string(), 2.5)]);
 }

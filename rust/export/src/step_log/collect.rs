@@ -22,6 +22,7 @@ use super::pass::Pass;
 use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
 use super::record::effective_record;
+use super::renamed_deletions::{collect_detached, retain_detached_references};
 use super::refs::{authored_refs, record_refs, Slot};
 use super::values::Unwritable;
 
@@ -58,7 +59,7 @@ fn groups(pass: &Pass<'_, '_>, quantity: bool) -> Vec<(u32, Vec<String>)> {
 }
 
 /// entity -> `(relationship, set)` pairs.
-type RelsByEntity = HashMap<u32, Vec<(u32, u32)>>;
+pub(crate) type RelsByEntity = HashMap<u32, Vec<(u32, u32)>>;
 
 /// `buildRelDefinesByPropertiesIndex`: entity -> (rel, set) pairs, and each
 /// rel's related entities.
@@ -107,6 +108,8 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
     // A shared set reached by an edit is only withheld once nothing else is
     // left on it (#5794).
     let mut detachments = SharedSetDetachments::default();
+    let attached = collect_detached(pass, &rels, &mut detachments)?;
+    let left = attached.as_ref().unwrap_or(&rels);
 
     for (entity, names) in prop_groups {
         if pass.is_deleted(entity) {
@@ -118,7 +121,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let mut rel_defined: HashSet<String> = HashSet::new();
         // Each edited set name's source sets and the relations that reach them, in the order the reuse below reads them.
         let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
-        for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
+        for &(rel, set) in left.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let name = current_set_name(pass, set);
             let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
             rel_defined.insert(name.clone());
@@ -129,7 +132,10 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
         }
         if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
-            let owned = type_owned_ids(pass, entity)?;
+            let owned = match pass.type_owned_ids.get(&entity) {
+                Some(ids) => ids.clone(),
+                None => type_owned_ids(pass, entity)?,
+            };
             let mut affected: Vec<String> = Vec::new();
             for &set in &owned {
                 let name = current_set_name(pass, set);
@@ -149,6 +155,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
                 }
             }
             if !affected.is_empty() {
+                pass.type_owned_names.retain(|(e, _)| *e != entity);
                 pass.type_owned_names.push((entity, affected));
                 pass.type_owned_ids.insert(entity, owned);
                 pass.rewritten.insert(entity);
@@ -177,13 +184,14 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
-        let copies = collect_quantity_sets(pass, base, entity, names, rels.get(&entity).map_or(&[], Vec::as_slice), &mut detachments)?;
+        let copies = collect_quantity_sets(pass, base, entity, names, left.get(&entity).map_or(&[], Vec::as_slice), &mut detachments)?;
         if !copies.is_empty() {
             out.new_qsets.push((entity, copies));
         }
     }
 
     detachments.settle(pass, &related_by_rel, &rels)?;
+    retain_detached_references(pass);
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
     retain_quantity_members(pass, &out.new_qsets);
 

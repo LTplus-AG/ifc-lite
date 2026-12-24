@@ -97,7 +97,7 @@ export function createElementFamilyReader(
       // the merge dedupes by set name.
       cached = !mutationView ? base
         : mutationView.hasQuantityBase() ? mutationView.getQuantitiesForEntity(id)
-          : overlayFirst(mutationView.getQuantitiesForEntity(id), base.filter((set) => !mutationView.isQuantitySetDeleted(id, set.name)));
+          : overlayFirst(mutationView.getQuantitiesForEntity(id), mutationView.withoutDeletedSets(id, 'quantity', base));
       occurrenceQsets.set(id, cached);
     }
     return cached;
@@ -110,7 +110,8 @@ export function createElementFamilyReader(
       // The overlay's extractor only knows occurrence-oriented sets, so the
       // type's own HasPropertySets quantities come from the provider; an edit
       // on the type object still wins by set name (review find).
-      const base = (provider.getTypeQuantitySets?.(id) ?? []).filter((set) => !mutationView?.isQuantitySetDeleted(typeId, set.name));
+      const saved = provider.getTypeQuantitySets?.(id) ?? [];
+      const base = mutationView ? mutationView.withoutDeletedSets(typeId, 'quantity', saved) : saved;
       const overlay = mutationView?.hasChanges(typeId) ? mutationView.getQuantitiesForEntity(typeId) : [];
       cached = overlay.length > 0 ? overlayFirst(overlay, base) : base;
       typeQsets.set(typeId, cached);

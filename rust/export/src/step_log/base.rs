@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use ifc_lite_core::slot;
 use serde_json::Value;
 
+use super::renamed_deletions::{SetRecord, NAME_SLOT};
 use super::extract::is_unrepresentable_numeric;
 use super::jsval::JsVal;
 use super::live_members::LiveMember;
@@ -69,6 +70,8 @@ pub(crate) struct Prop {
 pub(crate) struct PSet {
     pub(crate) name: String,
     pub(crate) global_id: String,
+    /// The record it was read from; `None` for a set of the session.
+    pub(crate) source: Option<u32>,
     pub(crate) properties: Vec<Prop>,
 }
 
@@ -163,7 +166,26 @@ impl<'s, 'a> BaseSets<'s, 'a> {
 
     /// The viewer's property base for `id`, as the view `o` reads it now.
     pub(crate) fn psets(&mut self, o: &Overlay, id: u32) -> Vec<PSet> {
-        self.current(o, id).psets.clone()
+        let mut sets = self.current(o, id).psets.clone();
+        sets.retain(|s| s.source.is_none_or(|set| !o.is_detached(id, set)));
+        sets
+    }
+
+    /// The source sets of `id` under the names they have now, also the detached ones.
+    pub(crate) fn set_records(&mut self, o: &Overlay, id: u32, quantity: bool) -> Vec<SetRecord> {
+        let identified = |global_id: &str| !global_id.trim().is_empty();
+        if !quantity {
+            let sets = self.current(o, id).psets.iter();
+            return sets.filter_map(|s| Some(SetRecord { id: s.source?, name: s.name.clone(), identified: identified(&s.global_id) })).collect();
+        }
+        let sets = self.source_qsets(id).into_iter().filter_map(|s| {
+            let set = s.source?;
+            let global_id = self.src.entity(set).and_then(|(_, attrs)| attrs.first()?.as_str().map(str::to_string));
+            let named = o.attributes.get(&set).and_then(|a| a.iter().find(|(name, _)| name == "Name")).map(|(_, v)| v.as_str());
+            let name = o.positionals(set).iter().find(|(slot, _)| *slot == NAME_SLOT).and_then(|(_, v)| v.as_str()).or(named);
+            Some(SetRecord { id: set, name: name.map_or(s.name, str::to_string), identified: identified(&global_id.unwrap_or_default()) })
+        });
+        sets.collect()
     }
 
     /// The predefined sets `id` carries now (`extractPredefinedPropertySetNames`).
@@ -179,8 +201,15 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         &self.cache_p[&id]
     }
 
+    /// The quantity sets of `id` the session left on it.
+    pub(crate) fn qsets(&mut self, o: &Overlay, id: u32) -> Vec<QSet> {
+        let mut sets = self.source_qsets(id);
+        sets.retain(|s| s.source.is_none_or(|set| !o.is_detached(id, set)));
+        sets
+    }
+
     /// `extractQuantitiesOnDemand`.
-    pub(crate) fn qsets(&mut self, id: u32) -> Vec<QSet> {
+    fn source_qsets(&mut self, id: u32) -> Vec<QSet> {
         if let Some(hit) = self.cache_q.get(&id) {
             return hit.clone();
         }

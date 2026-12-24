@@ -7,7 +7,7 @@
 import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type DetachContext, type PropertySetDeletion } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
-import { recordIfRenamed } from './compound-recording.js';
+import { recordIfRenamed } from './compound-recording.js'; import { mayRename, renameBesideDeletions } from './renamed-deleted-sets.js';
 import { completesRecord, journalToExport, markRestored, replayRecorded, type Replaying, writeUnrecorded, type JournalScope } from './settled-journal.js';
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
@@ -169,7 +169,8 @@ export class MutablePropertyView extends MutableOverlayState {
   replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T { return replayRecorded(() => this.overlayContext(), record, direction, write, this.replaying); }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
   private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, forgets = false): T {
-    return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, forgets) : edit();
+    const run = !mayRename(scope) ? edit : () => renameBesideDeletions(this, () => this.overlayContext(), [this.getShapeRevision(), this.setRevision], entityId, edit);
+    return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, run, forgets) : run();
   }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     this.write(this.replaying.id === null && !completesRecord(this.mutationHistory, snapshot), snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));

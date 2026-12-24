@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
+use super::renamed_deletions::NAME_SLOT;
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
 use super::wire::{LogMutation, LogNewEntity, MutationKind};
@@ -16,7 +17,7 @@ use super::wire::{LogMutation, LogNewEntity, MutationKind};
 impl Overlay {
     /// `setQuantity`.
     pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, quantity: Quantity, names_unit: bool) {
-        let in_base = base.qsets(e).iter().any(|q| q.name == set);
+        let in_base = base.qsets(self, e).iter().any(|q| q.name == set);
         let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
         if !in_base && !in_new {
             self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity.clone()] });
@@ -51,7 +52,7 @@ impl Overlay {
     /// marker and the history record survive even when the member exists in
     /// neither the base nor the session.
     pub(crate) fn delete_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) {
-        let in_base = base.qsets(e).iter().any(|q| q.name == set && q.quantities.iter().any(|x| x.name == name));
+        let in_base = base.qsets(self, e).iter().any(|q| q.name == set && q.quantities.iter().any(|x| x.name == name));
         let in_new = self
             .new_qsets
             .get(&e)
@@ -92,7 +93,7 @@ impl Overlay {
                 self.drop_quant(e, set, &q.name);
             }
         }
-        for qset in base.qsets(e) {
+        for qset in base.qsets(self, e) {
             if qset.name != set {
                 continue;
             }
@@ -221,7 +222,12 @@ pub(crate) fn replay(
             },
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    o.set_attribute(e, attr, json_to_js_string(value));
+                    let value = json_to_js_string(value);
+                    if attr == "Name" {
+                        o.rename(base, e, |o| o.set_attribute(e, attr, value));
+                    } else {
+                        o.set_attribute(e, attr, value);
+                    }
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -237,7 +243,12 @@ pub(crate) fn replay(
                     continue;
                 }
                 if let Some(value) = m.new_value.as_ref() {
-                    o.set_positional(e, index as usize, value.clone());
+                    let index = index as usize;
+                    if index == NAME_SLOT {
+                        o.rename(base, e, |o| o.set_positional(e, index, value.clone()));
+                    } else {
+                        o.set_positional(e, index, value.clone());
+                    }
                 }
             }
             MutationKind::UpdateEntityType => {

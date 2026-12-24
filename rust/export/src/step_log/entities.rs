@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use super::overlay::Overlay;
+use super::renamed_deletions::NAME_SLOT;
 use super::values::{attribute_slot, Unwritable};
 use super::wire::LogNewEntity;
 
@@ -31,6 +32,7 @@ impl Overlay {
     /// `restoreNewEntity`: `Map.set` (in place when the id is there).
     pub(crate) fn restore(&mut self, entity: LogNewEntity) {
         self.entity_revision += 1;
+        self.shape_revision += 1;
         self.tombstones.remove(&entity.express_id);
         self.next_allocated = self.next_allocated.max(entity.express_id);
         match self.new_entities.iter_mut().find(|e| e.express_id == entity.express_id) {
@@ -42,6 +44,7 @@ impl Overlay {
     /// `deleteEntity`.
     pub(crate) fn delete_entity(&mut self, id: u32) {
         self.entity_revision += 1;
+        self.shape_revision += 1;
         if let Some(at) = self.new_entities.iter().position(|e| e.express_id == id) {
             self.new_entities.remove(at);
             self.tombstones.insert(id);
@@ -70,12 +73,14 @@ impl Overlay {
         self.new_qsets.remove(&id);
         self.deleted_psets.retain(|(e, _)| *e != id);
         self.deleted_qsets.retain(|(e, _)| *e != id);
+        self.detached.retain(|d| d.entity != id);
         self.history.retain(|t| t.entity != id);
     }
 
     /// `setPositionalAttribute`.
     pub(crate) fn set_positional(&mut self, id: u32, index: usize, value: Value) {
         self.entity_revision += 1;
+        self.shape_revision += u64::from(index != NAME_SLOT);
         let slots = self.positional.entry(id).or_default();
         match slots.iter_mut().find(|(i, _)| *i == index) {
             Some(slot) => slot.1 = value,
@@ -86,6 +91,7 @@ impl Overlay {
     /// `setEntityType`'s overlay write.
     pub(crate) fn set_retype(&mut self, id: u32, new_type: String, predefined: Option<String>) {
         self.entity_revision += 1;
+        self.shape_revision += 1;
         if self.retypes.insert(id, (new_type, predefined)).is_none() {
             self.retype_order.push(id);
         }

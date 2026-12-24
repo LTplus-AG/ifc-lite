@@ -271,7 +271,7 @@ pub(crate) fn live_set_members(
                     .entity(set)
                     .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
                     .unwrap_or_default();
-                base.push(PSet { name: set_name.to_string(), global_id, properties: reader.member_rows(set, &members) });
+                base.push(PSet { name: set_name.to_string(), global_id, source: Some(set), properties: reader.member_rows(set, &members) });
             } else {
                 continue;
             }

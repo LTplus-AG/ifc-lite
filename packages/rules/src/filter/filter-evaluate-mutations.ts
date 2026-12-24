@@ -42,7 +42,7 @@ export function typePropertySetsFor(typeBasePsets: PsetSets, typeId: number, mut
   if (!mutationView?.hasChanges(typeId)) return typeBasePsets;
   const overlay = mutationView.getForEntity(typeId);
   const overlayNames = new Set(overlay.map((set) => set.name));
-  const visibleBase = typeBasePsets.filter((set) => !mutationView.isPropertySetDeleted(typeId, set.name));
+  const visibleBase = mutationView.withoutDeletedSets(typeId, 'property', typeBasePsets);
   return [...overlay, ...visibleBase.filter((set) => !overlayNames.has(set.name))];
 }
 
@@ -77,7 +77,7 @@ export function quantitySetsFor(store: IfcDataStore, expressId: number, mutation
   if (!mutationView) return extractQuantitiesOnDemand(store, expressId);
   const overlay = mutationView.getQuantitiesForEntity(expressId);
   if (mutationView.hasQuantityBase()) return overlay;
-  const base = extractQuantitiesOnDemand(store, expressId).filter((set) => !mutationView.isQuantitySetDeleted(expressId, set.name));
+  const base = mutationView.withoutDeletedSets(expressId, 'quantity', extractQuantitiesOnDemand(store, expressId));
   return overlayFirstQtySets(overlay, base);
 }
 

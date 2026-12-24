@@ -25,11 +25,17 @@ function translationScope(scene: SceneEntityLayer, bridge: SceneEntityTransformB
     placedTemplate: (slot: number) => scene.refreshPoolTemplates([slot]),
     unionBounds: (id: number, view: DataView, offset: number, anchors: Float64Array, min: [number, number, number], max: [number, number, number]) =>
       scene.unionInstancedWorldAabb(id, view, offset, anchors, ...min, ...max),
+    clearUnfolded: (id: number) => { scene.flatBoundsUnfolded.delete(id); },
   };
 }
 
 function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
-  for (const id of scene.instanceSuppression.suppressedIds()) if (!scene.meshDataMap.has(id)) scene.boundingBoxes.delete(id);
+  for (const id of scene.instanceSuppression.suppressedIds()) {
+    if (!scene.meshDataMap.has(id)) {
+      scene.boundingBoxes.delete(id);
+      scene.flatBoundsUnfolded.delete(id);
+    }
+  }
 }
 
 /**

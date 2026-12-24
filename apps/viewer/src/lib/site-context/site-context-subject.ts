@@ -114,12 +114,26 @@ export function buildingPlanOutline(meshes: readonly MeshData[]): Array<[number,
   return ring.length >= 3 ? ring : null;
 }
 
+const pendingStoredReads = new WeakMap<IfcDataStore, Promise<MeshData[] | null>>();
+
+function readStoredFlatMeshesShared(model: FederatedModel): Promise<MeshData[] | null> {
+  const store = model.ifcDataStore;
+  if (!store) return readStoredFlatMeshes(model);
+  const existing = pendingStoredReads.get(store);
+  if (existing) return existing;
+  const run = readStoredFlatMeshes(model);
+  pendingStoredReads.set(store, run);
+  const forget = () => { if (pendingStoredReads.get(store) === run) pendingStoredReads.delete(store); };
+  void run.then(forget, forget);
+  return run;
+}
+
 async function buildingMeshesForFootprint(model: FederatedModel): Promise<readonly MeshData[]> {
   const resident = model.geometryResult?.meshes ?? [];
   if (!keepsFlatMeshesStored(model)) return resident;
   const bound = bindStoredModels([model.id]);
   return whileBound(bound, async () => {
-    const stored = await readStoredFlatMeshes(model);
+    const stored = await readStoredFlatMeshesShared(model);
     return stored ? mergeStoredFlatMeshes(useViewerStore.getState(), model.id, stored, resident) : resident;
   });
 }

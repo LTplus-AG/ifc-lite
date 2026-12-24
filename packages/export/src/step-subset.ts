@@ -32,6 +32,7 @@ export type { StepRecord, Subset } from './step-subset-relations.js';
 
 export interface ParsedStep {
   header: string;
+  /** Every record by id, in the order of the file. */
   instances: Map<number, StepRecord>;
   /** 22-char GlobalId → expressId, for rooted entities. */
   guidToId: Map<string, number>;
@@ -315,14 +316,11 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   return { keep, rewritten: spatial.rewritten };
 }
 
-/** Serialize the subset back into a valid STEP file (header preserved). Records are sorted by number, but
- * the property relations keep their order in the file, which orders the sets of an element (#14588). */
+/** Serialize the subset back into a valid STEP file (records in the order of the file, header preserved). */
 export function serializeSubset({ keep, rewritten }: Subset, parsed: ParsedStep): string {
-  const kept = [...keep].filter((id) => parsed.instances.has(id)).sort((a, b) => a - b);
-  const relations = new Set<number>();
-  for (const [id, { type }] of parsed.instances) if (type === 'IFCRELDEFINESBYPROPERTIES' && keep.has(id)) relations.add(id);
-  const inFile = relations.values();
-  const lines = kept.map((id) => relations.has(id) ? inFile.next().value! : id).map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
+  const lines: string[] = [];
+  // By file order, not by number: it is the order of an element's property sets (#14624).
+  for (const [id, record] of parsed.instances) if (keep.has(id)) lines.push(rewritten.get(id) ?? record.full);
   return parsed.header + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
 }
 

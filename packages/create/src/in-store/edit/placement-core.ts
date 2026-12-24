@@ -113,6 +113,18 @@ export function readAttributes(
   return attrs;
 }
 
+/**
+ * The attributes of a relationship as the next export writes them: `readAttributes`
+ * leaves out an attribute edited by name and a changed class. Only a record with
+ * such an edit pays for the full read, since a caller can go over every
+ * relationship of a file.
+ */
+export function readRelationAttributes(dataStore: IfcDataStore, view: MutablePropertyView, editor: PlacementEditor, expressId: number): EntityAttrs | null {
+  return view.getEntityTypeMutation(expressId) || view.getAttributeMutationsForEntity(expressId).length > 0
+    ? readPlacementAttributes(dataStore, view, editor, expressId)
+    : readAttributes(dataStore, view, editor, expressId);
+}
+
 export { asExpressIdRef };
 
 export function asCoordinateTriple(value: unknown): [number, number, number] | null {

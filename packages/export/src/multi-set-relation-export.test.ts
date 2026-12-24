@@ -335,7 +335,8 @@ describe('#14588 the spelling of a relation naming several sets', () => {
     const { expressId } = new StoreEditor(s.store, s.view).addEntity('IfcRelDefinesByProperties',
       ['1EEEEEEEEEEEEEEEEEEE42', null, null, null, ['#3'], ['#12', '#22', '#12']]);
     expect(relation(save(s), expressId)).toContain(`(#3),${SPELLINGS.typed('#12,#22')})`);
-    expect(relation(save(s, { schema: 'IFC2X3' }), expressId)).toMatch(/\(#3\),#12\)$/);
+    // #40 keeps #12, so this one takes #22, for the elements of both (#14635).
+    expect(relation(save(s, { schema: 'IFC2X3' }), expressId)).toMatch(/\(#1,#2,#3\),#22\)$/);
   });
 
   it('a list with a member that is no reference is not relabelled', async () => {

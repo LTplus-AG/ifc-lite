@@ -3,13 +3,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { addColumnToStore } from './column.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { resolveDuplicateSource } from './resolve-source.js';
+import { sourceSpatialContext } from './source-relationships.js';
+import { copyBatchInStore } from './copy-batch.js';
+import { createRoomsInStore } from './room-store.js';
 
 async function session() {
   const bytes = readFileSync(new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url));
@@ -36,6 +39,8 @@ describe('source relationship lookup #8452', () => {
   it('honours positional and named endpoint edits, retypes and deletion', async () => {
     const { store, view, editor, column } = await session();
     const other = editor.addEntity('IfcBuildingStorey', ['guid', null, 'Other', null, null, null, null, null, null, 3]).expressId;
+    // Building #36 of the file; a storey nothing attaches to the project does not count (#14643).
+    editor.addEntity('IfcRelAggregates', ['guid', null, null, null, '#36', [`#${other}`]]);
     const material = editor.addEntity('IfcMaterial', ['Concrete']).expressId;
     const rel = editor.addEntity('IfcRelAssociatesMaterial', ['guid', null, null, null, ['#1222'], `#${material}`]).expressId;
     editor.setPositionalAttribute(rel, 4, [`#${column.columnId}`]);
@@ -74,4 +79,36 @@ it('metadata cloning visits only candidate authored associations #8452', async (
   cloneElementMetadata(store, view, editor, column.columnId, [target.columnId]);
   expect(view.getPositionalMutationsForEntity(rel)?.get(4)).toEqual([`#${column.columnId}`, `#${target.columnId}`]);
   expect(visits).toBe(0);
+});
+
+describe('storey of a new room among many (#14643)', () => {
+  const rooms = async (count: number) => {
+    const s = await session();
+    const ids = createRoomsInStore(s.store, s.editor, 42, Array.from({ length: count }, (_, i) => (
+      { outline: [[i * 5, 20], [i * 5 + 4, 20], [i * 5 + 4, 23], [i * 5, 23]] as [number, number][], height: 3, z: 0, Name: `Room ${i}`, grossArea: 12, netArea: 12, derived: false })));
+    return { ...s, ids };
+  };
+
+  it('collects the relationship of the room, not those of its neighbours', async () => {
+    const { store, view, ids } = await rooms(50);
+    const { relationships } = sourceSpatialContext(store, view, ids[7]).relationships;
+    expect(relationships.map(({ relating, related }) => [relating, related])).toEqual([[[42], [ids[7]]]]);
+  });
+
+  it('looks through them once when many elements of the storey are copied', async () => {
+    const { store, view, editor } = await rooms(50);
+    const columns = Array.from({ length: 12 }, (_, i) => addColumnToStore(editor, resolveSpatialAnchor(store, 42, view), { Position: [i, 0, 0], Width: 0.3, Depth: 0.3, Height: 3 }).columnId);
+    const lookups = vi.spyOn(MutablePropertyView.prototype, 'getNewEntitiesReferencing');
+    const during = (sources: number[]) => {
+      lookups.mockClear();
+      const copies = copyBatchInStore(store, editor, sources, [{ offset: [0, 10, 0] }]);
+      expect(copies).toHaveLength(sources.length);
+      return lookups.mock.calls.filter(([id]) => id === 42).length;
+    };
+    try {
+      const few = during(columns.slice(0, 2));
+      expect(few).toBeGreaterThan(0);
+      expect(during(columns)).toBe(few);
+    } finally { lookups.mockRestore(); }
+  });
 });

@@ -816,9 +816,18 @@ export rejects this option. Ordinary exports preserve their existing coordinate
 structure and bytes.
 
 An `IfcRelDefinesByProperties` that names several sets becomes one relation per
-set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. In IFC4 and IFC4X3, a
-relation the session created or edited (a copied, mirrored or split element or
-room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
+set in IFC2X3, which has no `IfcPropertySetDefinitionSet`. IFC2X3 also lets only
+one relation name a set, so when an IFC4 or IFC4X3 model is saved as IFC2X3,
+relations to the same set (an element and its copy, for example) are written as
+one relation that lists every element carrying the set. In the order of the
+file, each relation keeps its record and `GlobalId` for the first of its sets
+that no earlier one took; the `Name` and `Description` of a relation that is
+left without a set are dropped with it, with a warning if the session edited
+them. An element's sets can change places when an earlier relation takes over
+one of them. If two sets with the same name swap, an edit by that name can reach
+a different one, and `stats.warnings` names the elements and the set. In IFC4
+and IFC4X3, a relation the session created or edited (a copied, mirrored or
+split element or room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 
 When downgrading IFC4 or IFC4X3 to IFC2X3, MEP occurrences that have a
 native IFC2X3 base use that base: for example, `IfcDuctSegment` becomes
@@ -1656,14 +1665,15 @@ const saved = gp.exportStep(bytes, '', undefined, view.exportMutations());
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates
 (regenerated property and quantity sets and their relationships), which the
-Rust writer derives instead of drawing at random, and except an
-`IfcRelDefinesByProperties` that names several sets: only `StepExporter` splits
-such a relation when an edit reaches one of its sets, writes the list as
+Rust writer derives instead of drawing at random, and except for
+`IfcRelDefinesByProperties`. When one names several sets, only `StepExporter`
+splits it when an edit reaches one of its sets, and writes the list as
 `IFCPROPERTYSETDEFINITIONSET((#a,#b))` when the session created or edited the
-relation, and gives each set its own relation in IFC2X3. `StepExporter` also keeps
-every `IfcRelDefinesByProperties` in file order, where the Rust writer sorts them
-by number: in a file whose relations are not in ascending order, that writer can
-change which of two sets with one name comes first. The shared parity fixture
+relation. In IFC2X3, `StepExporter` gives each set of such a relation a relation of its
+own, also when nobody edited it, while the Rust writer leaves the relation without
+a set and warns. `StepExporter` also joins the relations to one set that this export
+rewrites, including those that name a single set. Both writers keep the records of
+the source in the order of the file. The shared parity fixture
 `rust/export/tests/fixtures/step_log_parity_vectors.json` pins this from both
 sides. The log applies property and quantity edits (create, update, delete, whole-set
 deletion), root-attribute and positional edits, retypes, entity deletion (with
@@ -1895,3 +1905,57 @@ the built WASM runtime; it is deliberately opt-in and does not run during normal
 model loading or ordinary IFC export.
 
 Native export options expose `layer_slicing` (GLB: `with_layer_slicing(true)`); it defaults to false for GLB, OBJ, USD and BOS. Native callers can use `ProcessingRequest::layer_slicing(true)` directly.
+
+## Reading `.xlsx` workbooks
+
+`@ifc-lite/export` provides a bounded OOXML `.xlsx` reader (`readXlsxWorkbook`
+and `selectXlsxHeaderRow`). The Flow nodes
+read workbooks with their own `readXlsxTable`. It inflates only the selected worksheet, preserves cell
+types, dates, shared and rich text, number formats, alignment indentation,
+merged ranges, and sheet visibility state, and refuses files over the configured
+limits with a structured `XlsxReadError`. A limit you pass must be a whole number
+of 0 or more; `undefined` keeps the default.
+
+The reader takes the files that spreadsheet programs write. No value it understands
+is returned wrong or left out without a message: it either refuses the file with the
+code `INVALID_XLSX` or adds a line to `warnings`.
+
+| Part | Read | Refused | Read with a warning |
+| --- | --- | --- | --- |
+| Workbook | Transitional and Strict form, sheets in any order, hidden sheets; chart, dialog and macro sheets are skipped | A sheet, string or format file that is declared but missing, a sheet that points to another kind of file, two sheets with one name or one file | |
+| XML | Any prefix, CDATA, comments; elements of other namespaces and `extLst` are skipped, and `mc:Fallback` is used | A part that is cut off or has tags that do not match, a document type, an unknown entity in a text the reader uses, a row, cell, value or format without the namespace of the file | |
+| Rows and cells | Any order, missing references | A row or cell that is given twice, a reference to another row, two values in one cell, a value that does not match the cell type | Values and formulas hidden behind merged cells, merged ranges that overlap, errors, formulas without a result |
+| Numbers and dates | Built-in formats, also the East Asian and Thai ones, sections and conditions of a format | A cell format the workbook does not define, a number whose format it does not define, an invalid number or date | Numbers no date can stand for, 29 February 1900, built-in formats whose meaning depends on the language |
+| Text | Shared, rich and inline text, `_xHHHH_` escapes | A string number the workbook does not have | An escape in a cell that names no character |
+
+It is no validator: XML that is broken in ways no program writes can still be read
+when the table itself is not affected.
+
+Reading is synchronous. A sheet near the limits can take a few seconds, so call the
+reader in a worker when the files may be large and a page must stay responsive.
+
+A number outside the dates of Excel (day 0 to 31 December 9999) in a cell with a
+date format is read as a number, with a warning. A cell with a time-only format
+gives the time as `value` and the stored number as `rawNumber`, because that
+number can hold a date as well.
+
+Cells and rows without content count against a limit of their own
+(`maxEmptyCells`, 1,000,000 by default), so a sheet with large formatted blank
+areas can still be read. A workbook can hold 1,000,000 shared strings
+(`maxSharedStrings`). `escapeXlsxCellText` prepares text for a cell of a
+workbook you write yourself: without it, a literal `_x0041_` is read back as `A`.
+Some programs write such a text without that preparation, also in sheet names; the
+format then says `A`, and the reader gives `A` without a warning.
+
+```typescript
+import { readXlsxWorkbook, selectXlsxHeaderRow } from '@ifc-lite/export';
+
+// Reads the first visible sheet. Pass `sheet: 'Name'` for another one.
+const workbook = readXlsxWorkbook(bytes, {
+  visibleOnlyDefault: true,
+  mergeMode: 'master-only',
+});
+console.log(workbook.sheets.map((sheet) => `${sheet.name} (${sheet.state})`));
+const { headers, dataRows } = selectXlsxHeaderRow(workbook);
+console.log(headers, dataRows.length);
+```

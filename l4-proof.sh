@@ -25,9 +25,10 @@ proof 63a2fd2bb6d9537a7af211a978283dccd0509560 0c985d03eff98e69fc58ca1453deef661
 proof 0c985d03eff98e69fc58ca1453deef66190a1b22 e20464e1cdbb05d07515802769e073b62eebef86 14598-hung $V/useGeometryStreaming.lateRenderer.test.tsx
 proof $M 8e850db61d619c0815f9ca17a1a616246ab70a52 14592-14647 $H/sceneSnapshotLoad.supply.test.ts $H/useIfcFederation.cachedOffset.test.tsx $H/useIfcFederation.sharedOffset.test.tsx $H/useIfcLoader.fallbackStreaming.test.tsx
 proof $M 20b17e4ace652e5cc22963686a941303c28610ad 14767 $U/opfs-folder-cleanup.test.ts $U/opfs-storage-worker.test.ts $U/unbounded-data-store.test.ts
-proof 20b17e4ace652e5cc22963686a941303c28610ad 59b5107d7c67c5491fb22cad508494e4029d7f51 14653 $U/opfs-storage-replacement.test.ts $H/ingest/unboundedIfcLoad.test.ts $U/opfs-storage-worker.test.ts
+proof 20b17e4ace652e5cc22963686a941303c28610ad bdb4b13d9577c09679615ccd979d4d10890e2ff6 14653 $U/opfs-storage-replacement.test.ts $H/ingest/unboundedIfcLoad.test.ts $U/opfs-storage-worker.test.ts
+proof 59b5107d7c67c5491fb22cad508494e4029d7f51 bdb4b13d9577c09679615ccd979d4d10890e2ff6 14653-hidden $U/opfs-storage-replacement.test.ts
 # Each head that lands on its own: viewer types with tests, and lint.
-for c in 6a85ded30bcea97c5894f064bc9413f0c3575f26 e20464e1cdbb05d07515802769e073b62eebef86 8e850db61d619c0815f9ca17a1a616246ab70a52 20b17e4ace652e5cc22963686a941303c28610ad; do
+for c in 6a85ded30bcea97c5894f064bc9413f0c3575f26 e20464e1cdbb05d07515802769e073b62eebef86 8e850db61d619c0815f9ca17a1a616246ab70a52 20b17e4ace652e5cc22963686a941303c28610ad bdb4b13d9577c09679615ccd979d4d10890e2ff6; do
   git checkout -q -f --detach $c
   for w in "types:pnpm --filter @ifc-lite/viewer run typecheck" "lint:pnpm lint"; do
     timeout 900 bash -c "${w#*:}" > "$P/check.log" 2>&1 < /dev/null; rc=$?; echo "${c:0:8} ${w%%:*} exit=$rc" >> "$P/summary.txt"

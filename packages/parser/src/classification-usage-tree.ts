@@ -219,10 +219,40 @@ function build(store: IfcDataStore, view: ClassificationReadView | undefined): C
     return tree.finish();
 }
 
+const TREE_TYPES: ReadonlySet<string> = new Set(['IFCCLASSIFICATION', 'IFCCLASSIFICATIONREFERENCE', 'IFCRELASSOCIATESCLASSIFICATION', 'IFCRELDEFINESBYTYPE']);
+
+/**
+ * The edits of a session that can change the tree, as one comparable text: every
+ * deletion, retype and copy, and what is written on the records the tree is read
+ * from. Undefined when the view cannot list its edits: then any edit may count.
+ */
+function treeEdits(store: IfcDataStore, view: ClassificationReadView): string | undefined {
+    if (!view.getTombstones || !view.getAttributeOverrideEntityIds) return undefined;
+    const retypes = view.getTypeMutations?.() ?? new Map<number, { newType: string }>();
+    const isTreeRecord = (id: number, type?: string) =>
+        [type, retypes.get(id)?.newType].some(name => name !== undefined && TREE_TYPES.has(name.toUpperCase()));
+    const created: unknown[] = [];
+    for (const { expressId, type, attributes } of view.getNewEntities()) {
+        const base = view.resolveBaseEntityId?.(expressId) ?? expressId;
+        if (isTreeRecord(expressId, type)) created.push([expressId, base, type, attributes]);
+        else if (base !== expressId) created.push([expressId, base]);
+    }
+    const written: unknown[] = [];
+    for (const id of view.getAttributeOverrideEntityIds()) {
+        // @raw-entity-enumeration-ok point lookup of the class an edited record was parsed as; its retype is checked beside it
+        const type = view.getNewEntity(id)?.type ?? store.entityIndex.byId.get(id)?.type ?? store.deferredEntityIndex?.get(id)?.type;
+        // A record of unknown class may be one of the tree's.
+        if (type !== undefined && !isTreeRecord(id, type)) continue;
+        written.push([id, view.getAttributeMutationsForEntity(id), [...(view.getPositionalMutationsForEntity(id) ?? [])]]);
+    }
+    return JSON.stringify([[...view.getTombstones()], [...retypes].map(([id, { newType }]) => [id, newType]), created, written]);
+}
+
 interface Memo {
     source: IfcDataStore['source'];
     relationships: IfcDataStore['relationships'];
     revision: number | undefined;
+    edits: string | undefined;
     tree: ClassificationUsageNode[];
 }
 const memos = new WeakMap<IfcDataStore, { plain?: Memo; views: WeakMap<ClassificationReadView, Memo> }>();
@@ -230,15 +260,22 @@ const memos = new WeakMap<IfcDataStore, { plain?: Memo; views: WeakMap<Classific
 /**
  * Every classification used in the model, with its references and elements.
  * Classifications and references that apply to nothing are left out. Memoised
- * per store and edit revision; callers must not change the result.
+ * per store until an edit can change it: a property edit does not read the
+ * relations of a large model again. Callers must not change the result.
  */
 export function buildClassificationUsageTree(store: IfcDataStore, view?: ClassificationReadView): ClassificationUsageNode[] {
     let model = memos.get(store);
     if (!model) memos.set(store, model = { views: new WeakMap() });
     const revision = view?.getMutationRevision();
     const known = view ? model.views.get(view) : model.plain;
-    if (known && known.source === store.source && known.relationships === store.relationships && known.revision === revision) return known.tree;
-    const memo: Memo = { source: store.source, relationships: store.relationships, revision, tree: build(store, view) };
+    const sameStore = known !== undefined && known.source === store.source && known.relationships === store.relationships;
+    if (sameStore && known.revision === revision) return known.tree;
+    const edits = view && treeEdits(store, view);
+    if (sameStore && edits !== undefined && known.edits === edits) {
+        known.revision = revision;
+        return known.tree;
+    }
+    const memo: Memo = { source: store.source, relationships: store.relationships, revision, edits, tree: build(store, view) };
     if (view) model.views.set(view, memo); else model.plain = memo;
     return memo.tree;
 }

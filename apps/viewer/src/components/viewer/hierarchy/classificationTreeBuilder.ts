@@ -107,8 +107,7 @@ export function buildClassificationTree(
       const children = node.children.map(child => rows.get(child)!).filter(child => child.all.length > 0)
         .sort((a, b) => names.compare(a.label.name, b.label.name)
           || names.compare(a.label.secondaryName ?? '', b.label.secondaryName ?? ''));
-      const own = node.elementIds.map(memberOf).filter(row => row !== null)
-        .sort((a, b) => names.compare(a.name, b.name) || a.expressId - b.expressId);
+      const own = node.elementIds.map(memberOf).filter(row => row !== null);
       const all = children.length === 0 ? own : own.length === 0 && children.length === 1 ? children[0].all
         : [...new Set([...children.flatMap(child => child.all), ...own])];
       rows.set(node, { usage: node, label: rowLabel(node, systemName, labels), children, own, all });
@@ -133,7 +132,9 @@ export function buildClassificationTree(
       });
       if (!isExpanded) continue;
       // Elements coded with this very reference first, then the finer references below it.
-      for (const member of row.own) nodes.push({
+      // Only an open row needs its elements in order.
+      const ordered = [...row.own].sort((a, b) => names.compare(a.name, b.name) || a.expressId - b.expressId);
+      for (const member of ordered) nodes.push({
         id: `${id}-${member.expressId}`, type: 'group-member', depth: depth + 1,
         name: member.name, ifcType: member.ifcType,
         // The eye acts on globalIds: an assembly is drawn by its parts.

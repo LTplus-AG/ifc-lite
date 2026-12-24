@@ -18,26 +18,37 @@ import type { FederatedModel } from '@/store/types';
 
 type Models = ReadonlyMap<string, FederatedModel>;
 
-const covers = ({ idOffset, maxExpressId }: FederatedModel, id: number) =>
-  id >= (idOffset ?? 0) && id <= (maxExpressId ? (idOffset ?? 0) + maxExpressId : Infinity);
+/** What the scene did with the elements that move. */
+export interface SceneHolds {
+  /** The elements whose ordinary shapes it wrote, and the arrays it wrote for them. */
+  ids: ReadonlySet<number>;
+  arrays: ReadonlySet<Float32Array>;
+  /** Whether it draws the element as a repeated shape. */
+  instanced(id: number): boolean;
+  /** Shapes were released on this page: it may lack some shapes of an element it wrote others of, or draws repeated. */
+  partial: boolean;
+}
 
 /**
- * Run `write` once for each vertex array of `ids` in the store that the scene does not hold. `held`: the elements whose
- * ordinary shapes it does. `instanced`: its repeated shapes. A drag asks this on every step, so the meshes of a model
- * are only walked if it can have such a shape. Returns how many arrays were written.
+ * Run `write` once for each vertex array of `ids` in the store that the scene did not write. `owns`: whether a model has
+ * an element, made in the session or not. A drag asks this on every step, so the meshes of a model are only walked if it
+ * can have such a shape. Returns how many arrays were written.
  */
 export function writeUndrawn(
-  models: Models, ids: Iterable<number>, held: ReadonlySet<number>, instanced: (id: number) => boolean,
+  models: Models, ids: Iterable<number>, owns: (modelId: string, id: number) => boolean, scene: SceneHolds,
   beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void,
 ): number {
-  const missed = [...ids].filter((id) => !held.has(id));
+  const missed = [...ids].filter((id) => scene.partial || !scene.ids.has(id));
   if (missed.length === 0) return 0;
-  // An element made in the session lies above every file's range: any model can have it.
-  const unlisted = new Set(missed.filter((id) => ![...models.values()].some((model) => covers(model, id))));
-  const written = new Set<Float32Array>();
+  // An element no model knows as its own yet can be in any of them.
+  const unowned = new Set(missed.filter((id) => ![...models.keys()].some((modelId) => owns(modelId, id))));
+  const written = new Set(scene.arrays);
+  let count = 0;
   for (const [modelId, model] of models) {
-    const drawnOtherwise = (id: number) => model.visible !== false && (instanced(id) || getGpuParametricEntityIds(modelId)?.has(id) === true);
-    const wanted = new Set(missed.filter((id) => (unlisted.has(id) || covers(model, id)) && !drawnOtherwise(id)));
+    // Otherwise the scene holds all ordinary shapes of a model it shows, so an element it did not write has none.
+    const drawnOtherwise = (id: number) => !scene.partial && model.visible !== false
+      && (scene.instanced(id) || getGpuParametricEntityIds(modelId)?.has(id) === true);
+    const wanted = new Set(missed.filter((id) => (unowned.has(id) || owns(modelId, id)) && !drawnOtherwise(id)));
     if (wanted.size === 0) continue;
     for (const mesh of model.geometryResult?.meshes ?? []) {
       if (!wanted.has(mesh.expressId) || hostsOtherEntities(mesh)) continue;
@@ -46,9 +57,10 @@ export function writeUndrawn(
       beforeWrite(mesh);
       write(mesh);
       written.add(mesh.positions);
+      count++;
     }
   }
-  return written.size;
+  return count;
 }
 
 export function translateMesh({ positions }: MeshData, [dx, dy, dz]: readonly [number, number, number]): void {

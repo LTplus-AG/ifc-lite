@@ -11,7 +11,8 @@ import { bringToLevel, heldLift, noteHeldLift } from '@/lib/held-lift';
 import { currentLevelYForModels, sceneLevelY } from '@/lib/level-arrival';
 import { redrawReleasedShapes, redrawReleasedShapesSoon } from '@/lib/geometry-backing/released-redraw';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
-import { rotateMesh, translateMesh, writeUndrawn } from './undrawn-moves.js';
+import { shapesWereReleased } from '@/lib/released-mesh-provenance';
+import { rotateMesh, translateMesh, writeUndrawn, type SceneHolds } from './undrawn-moves.js';
 import { runGpuUpload } from './gpu-upload-guard.js';
 
 type Scene = ReturnType<Renderer['getScene']>;
@@ -28,22 +29,31 @@ type Params = PlacementMutation & {
 };
 
 /**
- * Shapes of `ids` were written that the scene does not hold. Once it drew released shapes again it holds none, not even
- * of a model that is shown, so that one is drawn from the store again. A drag comes here on every step: it waits for a rest.
+ * Shapes of `ids` were written that the scene does not hold. Once it drew released shapes again it lacks some, even of a
+ * model that is shown, so that one is drawn from the store again. A drag comes here on every step: it waits for a rest.
  */
-function redrawWritten(scene: Scene, ids: ReadonlyMap<number, unknown>): void {
-  if (!sceneGeometryReleased({ getScene: () => scene })) return;
+function redrawWritten(ids: ReadonlyMap<number, unknown>): void {
+  if (!shapesWereReleased()) return;
   const shown = [...getViewerStoreApi().getState().models.values()].filter((model) => model.visible !== false);
   redrawReleasedShapesSoon(shown.map((model) => model.geometryResult?.meshes ?? []), (id) => ids.has(id));
 }
+
+/** Collects what the scene writes: pass it `note` as its `beforeWrite`. */
+function sceneWrites(scene: Scene, write: (mesh: MeshData) => void) {
+  const ids = new Set<number>(), arrays = new Set<Float32Array>();
+  const holds: SceneHolds = { ids, arrays, instanced: (id) => scene.isInstancedEntity(id), partial: shapesWereReleased() };
+  return { holds, note: (mesh: MeshData) => { write(mesh); ids.add(mesh.expressId); arrays.add(mesh.positions); } };
+}
+
+/** Whether the element is the model's, from its file or made in the session. */
+const owns = (modelId: string, id: number) => getViewerStoreApi().getState().resolveGlobalIdInModel(modelId, id) !== null;
 
 /**
  * Move the elements in the scene, then note how much of each move was an Exploded lift; the rest was a move by
  * hand. Meshes the scene does not hold, such as those of a hidden model, get both here (#14952).
  */
 function translateMeshes(scene: Scene, pending: Map<number, [number, number, number]>, write: (mesh: MeshData) => void): number {
-  const state = getViewerStoreApi().getState(), held = new Set<number>();
-  const beforeWrite = (mesh: MeshData) => { held.add(mesh.expressId); write(mesh); };
+  const state = getViewerStoreApi().getState(), { holds, note: beforeWrite } = sceneWrites(scene, write);
   /** The moves by hand. A sum of zero hides one if it cancels a lift, so the lift is taken off first. */
   const moveUndrawn = (liftOf: (id: number) => number) => {
     const byHand = new Map<number, [number, number, number]>();
@@ -51,11 +61,11 @@ function translateMeshes(scene: Scene, pending: Map<number, [number, number, num
       const up = y - liftOf(id);
       if (x !== 0 || z !== 0 || Math.abs(up) > 1e-6) byHand.set(id, [x, up, z]);
     }
-    return writeUndrawn(state.models, byHand.keys(), held, (id) => scene.isInstancedEntity(id), write, (mesh) => translateMesh(mesh, byHand.get(mesh.expressId)!));
+    return writeUndrawn(state.models, byHand.keys(), owns, holds, write, (mesh) => translateMesh(mesh, byHand.get(mesh.expressId)!));
   };
   if (state.levelOffsetsBeforePending === null) { // moves by hand alone
     const inScene = scene.translateMeshesForEntities(pending, beforeWrite), undrawn = moveUndrawn(() => 0);
-    if (undrawn > 0) redrawWritten(scene, pending);
+    if (undrawn > 0) redrawWritten(pending);
     return inScene + undrawn;
   }
   const before = sceneLevelY(state), now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
@@ -73,19 +83,19 @@ function translateMeshes(scene: Scene, pending: Map<number, [number, number, num
   }
   const inScene = scene.translateMeshesForEntities(pending, note), undrawn = moveUndrawn(liftOf);
   for (const { geometryResult } of state.models.values()) if (geometryResult) bringToLevel(geometryResult.meshes, now, write);
-  if (undrawn > 0) redrawWritten(scene, pending);
+  if (undrawn > 0) redrawWritten(pending);
   redrawReleasedShapes([...state.models.values()].map((model) => model.geometryResult?.meshes ?? []), (id) => liftOf(id) !== 0,
     sceneGeometryReleased({ getScene: () => scene }));
   return cancelled.length + inScene + undrawn;
 }
 
 function rotateMeshes(scene: Scene, pending: Map<number, { angle: number; pivot: [number, number, number] }>, write: (mesh: MeshData) => void): number {
-  const held = new Set<number>();
-  const moved = scene.rotateMeshesForEntities(pending, (mesh) => { held.add(mesh.expressId); write(mesh); });
+  const { holds, note } = sceneWrites(scene, write);
+  const moved = scene.rotateMeshesForEntities(pending, note);
   const turned = [...pending.keys()].filter((id) => pending.get(id)!.angle !== 0);
-  const undrawn = writeUndrawn(getViewerStoreApi().getState().models, turned, held, (id) => scene.isInstancedEntity(id), write,
+  const undrawn = writeUndrawn(getViewerStoreApi().getState().models, turned, owns, holds, write,
     (mesh) => { const { angle, pivot } = pending.get(mesh.expressId)!; rotateMesh(mesh, angle, pivot); });
-  if (undrawn > 0) redrawWritten(scene, pending);
+  if (undrawn > 0) redrawWritten(pending);
   return moved + undrawn;
 }
 

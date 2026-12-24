@@ -103,7 +103,7 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
   // The bake puts arrays back that may hold an older storey lift. Only what is drawn is lifted on its upload (#14952).
   const level = sceneLevelY(state);
   for (const modelId of moved) liftArrivals(state.models.get(modelId)?.geometryResult?.meshes ?? [], level);
-  state.bumpGeometryContentVersion();
+  state.bumpGeometryContentVersion(true);
   const next = useViewerStore.getState();
   for (const modelId of moved) {
     const model = next.models.get(modelId) as FederatedModel | undefined;

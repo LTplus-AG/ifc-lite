@@ -18,6 +18,8 @@
 import { copyLiftedPositions, replacePositions } from '../held-lift.js';
 import type { EntityWorldAabb, GeometryResult, MeshData, Vec3 } from '@ifc-lite/geometry';
 import { rebaseOriginByRtcDelta } from '@ifc-lite/geometry/rtc-rebase';
+import type { ModelRotation } from './rotation.js';
+import { toRenderTranslation } from './translation.js';
 import { totalYupOffset } from '../geo/coordinate-frame.js';
 
 export type Geometry = Pick<GeometryResult, 'meshes' | 'coordinateInfo' | 'instancedGeometryAabbs'>;
@@ -337,16 +339,23 @@ export function baselineIsForeign(geometry: Geometry, baseline: RotationBaseline
  * and the baseline's `shiftedBounds` are left untouched: they carry the yaw's
  * PLACEMENT effect, are small, and a later zero-angle bake still needs them to
  * restore the released mesh's un-rotated placement (2def32421).
+ * One `origin` does change (#14908): a turn moves the centre of a mesh far from zero into it, and the released
+ * vertices are stored around that centre. The baseline takes it over, turned back from `applied`, the current heading.
  *
- * Called from `ModelRotationBaker.reconcile` on every pass that touches an
- * existing baseline, so a release that happens between bakes is picked up the
- * next time the model is visited rather than only at capture time.
+ * The baker calls it before it changes a baseline's heading, so a release between bakes is picked up then.
  */
-export function dropReleasedVertexBaselines(geometry: Geometry, baseline: RotationBaseline): void {
+export function dropReleasedVertexBaselines(geometry: Geometry, baseline: RotationBaseline, applied: ModelRotation): void {
+  const cos = Math.cos(applied.angle), sin = Math.sin(applied.angle), [px, , pz] = toRenderTranslation(applied.pivot);
   for (const mesh of geometry.meshes) {
     if (mesh.positions.length !== 0) continue;
     const pristine = baseline.meshes.get(mesh);
     if (!pristine || pristine.positions.length === 0) continue;
+    if (mesh.origin) {
+      const [x, y, z] = mesh.origin, dx = x - px, dz = z - pz;
+      const back: [number, number, number] = [px + dx * cos - dz * sin, y, pz + dx * sin + dz * cos];
+      const before = pristine.origin;
+      if (!before || back.some((value, axis) => Math.abs(value - before[axis]) > 1e-6)) pristine.origin = back;
+    }
     pristine.positions = new Float32Array(0);
     pristine.normals = undefined;
   }

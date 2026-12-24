@@ -6,6 +6,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import type { ModelHeading } from '@/lib/model-placement/rotation-geometry';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/instancedShardQueue';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
@@ -19,6 +20,21 @@ import type { ModelGeometryBacking } from './geometry-backing-registry';
 export interface TapState {
   models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
   geometryContentVersion: number;
+  /** How many of its bumps only turned models. */
+  geometryTurns?: number;
+}
+
+/**
+ * Compares the content of each state with the last one. After a bump that only turned models (`onlyTurned`) the stored
+ * shards still count: they hold no heading, and the moves beside them are in the model's own frame (#14908).
+ */
+export function contentWatch(first: TapState): (state: TapState) => { versionChanged: boolean; onlyTurned: boolean } {
+  let version = first.geometryContentVersion, turns = first.geometryTurns ?? 0;
+  return (state) => {
+    const bumps = state.geometryContentVersion - version, turned = (state.geometryTurns ?? 0) - turns;
+    version += bumps; turns += turned;
+    return { versionChanged: bumps !== 0, onlyTurned: bumps !== 0 && bumps === turned };
+  };
 }
 
 export interface Tracked extends ResupplyState {
@@ -42,6 +58,8 @@ export interface Tracked extends ResupplyState {
   occurrences: number;
   /** The store list changed after a CPU release: this generation is kept durable but no longer answers. */
   stale?: Error;
+  /** The heading its flat records hold: they are stored as they stand in memory (#14908). */
+  heading?: ModelHeading | null;
   areas: MeshAreas; // per-entity mesh area of this generation, summed as one pass over the whole list would
   flatSealed?: boolean; // instancing lost, every flat record flushed by a seal and nothing written since (`flatComplete`)
   /** Replaced (or removed) before its generation began: superseded as soon as it does (#10876). */

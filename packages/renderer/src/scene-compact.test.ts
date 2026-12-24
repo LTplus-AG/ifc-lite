@@ -1212,6 +1212,22 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.deepEqual([...lod1Of(page0, 0), ...lod1Of(page1, 0)].sort(), bucketLod1, 'per-page clustering: no entity spans the two pages here');
   });
 
+  it('writes a page in the same order whatever order its meshes arrived in, as a see-through page blends with itself (#14934)', async () => {
+    // Compact cell 1 holds boxes of chunk cells 0 and 1, so its page has two parts.
+    const boxes = [...lodBoxes(2000, 17, 14), ...lodBoxes(3000, 33, 12)];
+    const drawn = async (order: readonly Box[]): Promise<string[]> => {
+      const scene = await lodScene(true), gpu = fakeGpu();
+      upload(scene, gpu, compactBatch(order, 1));
+      settle(scene, gpu);
+      const [page] = pages(scene);
+      assert.equal(page.lodParts?.length, 2);
+      return triangles(page, u16(page.indexBuffer));
+    };
+    const first = await drawn(boxes);
+    assert.equal(first.length, boxes.length * 12);
+    assert.deepEqual(await drawn([...boxes].reverse()), first);
+  });
+
   it('move the meshes of a bucket that would stay exact f32 (#9068) to buckets at the end of the stream', async () => {
     const on = await lodScene(true), gpu = fakeGpu();
     // Row 1 is a sliver on level 11 (the fixture writes 1024 steps per metre; read on level 11, its 1-step-thick
@@ -1753,18 +1769,21 @@ describe('a stream end that moves many compact meshes to buckets', () => {
     expressId: firstId + i, at: [-8 + (i % 32) * 0.5, -8 + Math.floor(i / 32) * 0.5, z] as [number, number, number], size: 0.25, color,
   }));
   const FAR: Box = { expressId: 90, at: [55, 0, 0], size: 1, color: GREY };
+  /** In entity order its two meshes are the 342nd and 343rd of their group: either side of the second cut (6,144 indices, 36 a box). */
+  const PARTED = 1341;
   const LOOSE: Box = { expressId: 91, at: [2, 2, 5], size: 1, color: RED };
 
   /**
    * 1,500 grey boxes and one 55 m away (their bucket stays exact f32), 1,500 red ones beside an f32 mesh of their
-   * bucket, 40 blue ones that stay paged. `parted`: entity 90 has a second mesh, half-way through its group.
+   * bucket, 40 blue ones that stay paged. `parted`: the far box is PARTED and has a second mesh beside the others.
    */
   async function streamed(gpu: ReturnType<typeof fakeGpu>, parted = false): Promise<Scene> {
     const scene = await newScene();
     scene.setLodBuildsEnabled(true);
-    const grey = grid(1000, 1500, 0, GREY);
-    if (parted) grey.splice(750, 0, { ...FAR, at: [4, 4, 9] });
-    upload(scene, gpu, [...compactBatch([...grey, ...grid(3000, 1500, 2, RED), ...grid(5000, 40, 4, BLUE)]), ...compactBatch([FAR], 1), ...f32Boxes([LOOSE])]);
+    const far = parted ? { ...FAR, expressId: PARTED } : FAR;
+    const grey = grid(1000, 1500, 0, GREY).map((box) => (parted && box.expressId >= PARTED ? { ...box, expressId: box.expressId + 1 } : box));
+    if (parted) grey.splice(750, 0, { ...far, at: [4, 4, 9] });
+    upload(scene, gpu, [...compactBatch([...grey, ...grid(3000, 1500, 2, RED), ...grid(5000, 40, 4, BLUE)]), ...compactBatch([far], 1), ...f32Boxes([LOOSE])]);
     assert.equal(pages(scene).length, 4);
     return scene;
   }
@@ -1830,8 +1849,8 @@ describe('a stream end that moves many compact meshes to buckets', () => {
   it('never parts an entity\'s meshes of one bucket, which the lattice check judges together', async () => {
     const gpu = fakeGpu(), scene = await streamed(gpu, true), onPages = new Set<number>(), left = new Set<number>();
     await inTurns(scene.finalizeStreamingAsync(gpu.device, gpu.pipeline, 0), () => {
-      onPages.add(pages(scene).flatMap((page) => page.expressIds).filter((id) => id === FAR.expressId).length);
-      left.add(entitiesOf(pages(scene)).filter((id) => id >= 1000 && id < 2500).length);
+      onPages.add(pages(scene).flatMap((page) => page.expressIds).filter((id) => id === PARTED).length);
+      left.add(entitiesOf(pages(scene)).filter((id) => id >= 1000 && id <= 2500).length);
     });
     assert.ok([...left].some((count) => count > 0 && count < 1500), 'its group moved in more than one chunk');
     assert.deepEqual([...onPages].sort(), [0, 2]);

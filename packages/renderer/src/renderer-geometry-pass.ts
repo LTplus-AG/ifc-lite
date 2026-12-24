@@ -34,6 +34,7 @@ import { MESH_FLAG_ENTITY_VISIBILITY } from './entity-visibility-table.js';
 import { bindSectionExclusions } from './section-exclusions.js';
 import { indexedBatchesHolding } from './batch-highlight.js';
 import { drawSelectionHighlights } from './selection-highlight-draw.js';
+import { transparentDrawOrderOf } from './transparent-draw-order.js';
 import { computeNativeTransparentSplitDepth } from './external-tile-layer.js';
 import { drawInstancedOpaqueSubpass, drawInstancedTransparentSubpass, drawTexturedSubpass, drawTransparentIndividualMeshes } from './renderer-subpasses.js';
 import {
@@ -322,7 +323,7 @@ function encodeBatchedGeometry(f: GeometryPassFrame, allBatchedMeshes: readonly 
     if (instancedTransparent) {
         counters.drawCalls += drawInstancedTransparentSubpass({
             pass: main.pass, device, pipeline, instancedPipeline: instancedTransparentPipeline,
-            bindPipeline: main.bind, tpl, instancePool, visibleInstanced, visibleInstancedRuns,
+            bindPipeline: main.bind, tpl, instancePool, visibleInstanced, visibleInstancedRuns, drawOrder: transparentDrawOrderOf(scene),
         });
     }
 

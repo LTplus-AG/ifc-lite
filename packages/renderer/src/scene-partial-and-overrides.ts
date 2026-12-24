@@ -124,7 +124,8 @@ export function getOrCreatePartialBatchInScene(
   const own = scene.fragmentPieces.forSlot(sourceBatchKey, colorKey);
   // A colour-merged piece is listed under every id it holds: collect it once (#9220).
   const pieces = new Set<MeshData>();
-  for (const expressId of visibleIds) {
+  // In id order: a see-through subset blends with itself, and the set's order is the load's (#14934).
+  for (const expressId of sortedIds) {
     for (const piece of scene.meshDataMap.get(expressId) ?? []) {
       if (own) own.collect(piece, pieces);
       else if (bucket ? scene.meshDataBucket.get(piece) === bucket : scene.bucketBaseKey(piece) === baseKey) pieces.add(piece);

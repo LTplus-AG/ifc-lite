@@ -29,6 +29,7 @@ import { isRteAabbVisible } from './rte-frustum.js';
 import type { InstancedTemplateGPU } from './scene-instance-types.js';
 import { bindSectionExclusions } from './section-exclusions.js';
 import type { TexturedMesh } from './textured-drawable.js';
+import type { TransparentDrawOrder } from './transparent-draw-order.js';
 import type { ClipBox, ExtraClipPlane, Mesh } from './types.js';
 import type { AlphaBatchLike } from './xray-alpha.js';
 
@@ -89,6 +90,7 @@ export interface InstancedTransparentSubpassFrame {
   instancePool: Pick<GpuInstancePool, 'draw'> | null;
   visibleInstanced: readonly InstancedTemplateGPU[];
   visibleInstancedRuns: readonly (readonly InstanceRun[])[];
+  drawOrder: Pick<TransparentDrawOrder, 'templateOrder'>;
 }
 
 /** Inputs for transparent per-mesh draws inside the main batched frame. */
@@ -291,7 +293,8 @@ export function drawInstancedTransparentSubpass(f: InstancedTransparentSubpassFr
   f.pass.setBindGroup(1, f.pipeline.getEnvironmentBindGroup());
   bindSectionExclusions(f.pass, f.device, 2);
   if (f.instancePool) drawCalls += f.instancePool.draw(f.pass);
-  for (const [i, it] of f.visibleInstanced.entries()) {
+  for (const i of f.drawOrder.templateOrder(f.visibleInstanced)) { // not in arrival order (#14934)
+    const it = f.visibleInstanced[i]!;
     f.pass.setVertexBuffer(0, it.vertexBuffer);
     f.pass.setVertexBuffer(1, it.instanceBuffer);
     f.pass.setVertexBuffer(INSTANCED_RTE_DELTA_SLOT, it.rteDeltas.buffer);

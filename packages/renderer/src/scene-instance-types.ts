@@ -32,6 +32,8 @@ export interface InstancedTemplateGPU {
    *  selected occurrence is exempt from contribution culling so the highlight
    *  can't vanish while the entity is the user's focus. */
   selectedCount: number;
+  /** Lowest entity id among the occurrences: places the template in the see-through draw order (#14934). */
+  firstEntityId?: number;
   /** Draw group in the GPU-driven pool (`gpu-instance-pool.ts`); absent on the per-template path. */
   poolGroup?: number;
 }

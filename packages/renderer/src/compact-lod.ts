@@ -44,6 +44,7 @@ import type { SceneCompactHost } from './scene-compact-host.js';
 import { bucketKeyOf, collectGroups, type StreamWrites, type Group } from './compact-groups.js';
 import type { MoveReason } from './compact-moves.js';
 import { lod1Vertices } from './compact-lod-vertices.js';
+import { inEntityOrder } from './transparent-draw-order.js';
 
 /** Position xyz (page frame), u32 entity lane, then the authored normal xyz. */
 const SCRATCH_FLOATS = 7;
@@ -81,7 +82,7 @@ export function settlePages(
   const only = keys && !keys.has(undefined) ? keys : undefined;
   if (!retired) for (const reason of ['exact', 'shared'] as const) {
     const moving = [...groups.values()].filter((group) => group.move === reason && group.members.length > 0);
-    if (moving.length > 0) toBuckets(moving.map((group) => group.members), reason);
+    if (moving.length > 0) toBuckets(moving.map((group) => inEntityOrder(group.members)), reason); // the bucket's draw order (#14934)
   }
   store.stats.settleMs += performance.now() - t0;
   if (judgeOnly || !host.lodBuildsEnabled) return null;
@@ -150,6 +151,8 @@ function* buildPageLods(
   pages?: (page: CompactPage) => boolean,
 ): Generator<void, void, void> {
   const { simplify, lodCellSize, lodMinTriangles, lodMaxKeptFraction } = deps.bucket;
+  // Parts are written by group key, not in arrival order: a see-through page blends with itself (#14934).
+  const rank = new Map([...groups.keys()].sort().map((key, i) => [groups.get(key)!, i]));
   const groupOf = new Map<MeshData, Group>();
   for (const group of groups.values()) for (const mesh of group.members) groupOf.set(mesh, group);
   // Allocated by the first page that clusters: positions and lanes, and the records' own u16 nodes.
@@ -172,7 +175,7 @@ function* buildPageLods(
     if (!whole || byGroup.size === 0) continue;
     const plan: PagePlan = { page, parts: [] };
     let decoded = false;
-    for (const [group, meshes] of byGroup) {
+    for (const [group, meshes] of [...byGroup].sort((a, b) => rank.get(a[0])! - rank.get(b[0])!)) {
       meshes.sort((a, b) => a.expressId - b.expressId); // stable: an entity's meshes keep their order
       let lod1: Uint16Array | null = null, records: Uint8Array | null = null;
       const runs: EntityRun[] = [];

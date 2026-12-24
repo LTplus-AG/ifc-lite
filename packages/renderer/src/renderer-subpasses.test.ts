@@ -383,4 +383,22 @@ describe('Renderer frame sub-passes (#13378)', () => {
     assert.equal(draws.filter((d) => d.pipeline === h.pipelines.instancedOpaque).length, 1);
     assert.equal(draws.filter((d) => d.pipeline === h.pipelines.instancedTransparent).length, 1);
   });
+
+  it('draws translucent repeated shapes in the same order however their shards arrived, and the opaque ones as before (#14934)', () => {
+    const PLACE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    // A shape's index count names it: 3 for entity 401, 6 for 402, 9 for 403.
+    const shard = (n: number): DecodedInstancedShard => ({ carriesItemIds: false,
+      templates: [{ positions: new Float32Array([-1, -1, 0, 1, -1, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: new Uint32Array(Array.from({ length: n * 3 }, (_, i) => i % 3)), origin: [0, 0, 0] }],
+      instances: [{ templateIndex: 0, entityId: 400 + n, color: [0.3, 0.7, 0.9, 1], transform: new Float32Array(PLACE) }] });
+    const drawn = (arrival: number[]) => {
+      const h = makeSubpassHarness();
+      for (const n of arrival) h.scene.addInstancedShard(h.device, shard(n), 0);
+      const draws = h.render({ transparencyOverrides: new Map([[401, 0.4], [402, 0.4], [403, 0.4]]) });
+      const of = (pipeline: unknown) => draws.filter((d) => d.pipeline === pipeline).map((d) => d.indexCount / 3);
+      return { seeThrough: of(h.pipelines.instancedTransparent), opaque: of(h.pipelines.instancedOpaque) };
+    };
+    assert.deepEqual(drawn([1, 2, 3]).seeThrough, [1, 2, 3]);
+    assert.deepEqual(drawn([3, 1, 2]), { seeThrough: [1, 2, 3], opaque: [3, 1, 2] });
+  });
 });

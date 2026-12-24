@@ -81,6 +81,19 @@ describe('Scene partial batch partitioning, color overrides, and resident GPU by
     assert.ok(getDestroyed() > destroyedBefore);
   });
 
+  it('holds the pieces of a subset in entity order, whatever order the elements arrived in (#14934)', () => {
+    const grey: [number, number, number, number] = [0.5, 0.5, 0.5, 1];
+    const { device } = makeDevice(), pipeline = makePipeline();
+    const subsetOf = (ids: number[]) => {
+      const scene = new Scene();
+      scene.appendToBatches(ids.map((id) => makeMesh(id, grey)), device, pipeline);
+      const batch = scene.getBatchedMeshes()[0]!;
+      return scene.getOrCreatePartialBatch('slot', batch.colorKey, new Set(ids.filter((id) => id !== 9)), device, pipeline, 1)!.expressIds;
+    };
+    assert.deepEqual(subsetOf([5, 9, 3, 7]), [3, 5, 7]);
+    assert.deepEqual(subsetOf([7, 3, 9, 5]), [3, 5, 7]);
+  });
+
   it('clones caller override tuples, bumps generation, and clears override state', () => {
     const scene = new Scene();
     const { device } = makeDevice();

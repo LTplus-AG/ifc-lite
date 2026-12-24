@@ -33,6 +33,7 @@ import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import { batchForWholeDraw, pushSplit } from './residency.js';
 import { isRteAabbVisible } from './rte-frustum.js';
 import type { Scene } from './scene.js';
+import { transparentDrawOrderOf } from './transparent-draw-order.js';
 import type { BatchedMesh, ClipBox, ExtraClipPlane } from './types.js';
 import type { AlphaBatchLike, XRayAlpha } from './xray-alpha.js';
 
@@ -223,7 +224,7 @@ export function classifyFrameBatches(input: ClassifyFrameBatchesInput): Classify
   if (input.partialEpochChanged) input.scene.retireUnusedAlphaSlots(partialRequests.requestedKeys());
 
   return {
-    opaqueBatches, transparentBatches, filtered, lodBatches,
+    opaqueBatches, transparentBatches: transparentDrawOrderOf(input.scene).sortBatches(transparentBatches, 'batches'), filtered, lodBatches,
     partiallyVisibleBatches: partialRequests.items,
     frustumCulled, contributionCulled, notResident,
   };
@@ -348,7 +349,7 @@ export function drawPartialSubBatches(ctx: DrawPartialSubBatchesContext): void {
       ),
     );
   }
-  for (const subBatch of transparentSubBatches) {
+  for (const subBatch of transparentDrawOrderOf(ctx.scene).sortBatches(transparentSubBatches, 'subsets')) {
     ctx.bindPipeline(ctx.pipeFor(subBatch, 'transparent'));
     ctx.drawBatch(subBatch, true);
   }

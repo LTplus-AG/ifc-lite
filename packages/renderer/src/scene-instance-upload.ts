@@ -182,6 +182,7 @@ export function registerInstancedOccurrences(
   for (let i = 0; i < t.instanceCount; i++) {
     const byteOffset = i * INSTANCE_STRIDE_BYTES;
     const eid = t.entityIds[i];
+    if (!(eid >= template.firstEntityId!)) template.firstEntityId = eid;
     const originalColor: [number, number, number, number] = [
       cdv.getFloat32(byteOffset + INSTANCE_COLOR_OFFSET, true),
       cdv.getFloat32(byteOffset + INSTANCE_COLOR_OFFSET + 4, true),

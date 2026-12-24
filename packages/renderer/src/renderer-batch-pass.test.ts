@@ -316,6 +316,28 @@ describe('Renderer batched mesh pass (#13378)', () => {
     assert.deepEqual([f32[56], f32[57], f32[58], f32[59]], [1, 2, 3, 0.25]);
   });
 
+  it('draws see-through colour groups in the same order however they arrived, and leaves the opaque order alone (#14934)', () => {
+    const glass = (id: number, c: number): MeshData => ({ ...triangleAt(id, [c, 0.4, 0.6, 0.3]), indices: new Uint32Array(Array.from({ length: id * 3 }, (_, i) => i % 3)) });
+    const solid = (id: number, c: number): MeshData => ({ ...glass(id, c), color: [c, 0.4, 0.6, 1] });
+    // An element's triangle count is its id, so a draw's index count names its group.
+    const drawnIn = (order: number[], make: typeof glass, options: RenderOptions = {}) => {
+      const h = makeBatchPassHarness();
+      for (const id of order) h.scene.appendToBatches([make(id, id / 10)], h.device, h.pipeline as never, false);
+      for (const batch of h.scene.getBatchedMeshes()) batch.bounds = undefined;
+      return h.render(options).map((d) => [d.pipeline === h.pipelines.transparent, d.indexCount / 3]);
+    };
+    const first = drawnIn([1, 2, 3, 4, 5], glass);
+    assert.equal(first.length, 5);
+    assert.ok(first.every(([transparent]) => transparent));
+    assert.deepEqual(drawnIn([4, 2, 5, 1, 3], glass), first);
+    assert.deepEqual(drawnIn([5, 4, 3, 2, 1], glass), first);
+    // X-Ray subsets: faded elements of opaque groups.
+    const fade = { transparencyOverrides: new Map([1, 2, 3, 4, 5].map((id) => [id, 0.2])) };
+    assert.deepEqual(drawnIn([4, 2, 5, 1, 3], solid, fade), drawnIn([1, 2, 3, 4, 5], solid, fade));
+    // Without bounds the opaque groups keep the order of the scene's list.
+    assert.deepEqual(drawnIn([4, 2, 5, 1, 3], solid), [4, 2, 5, 1, 3].map((id) => [false, id]));
+  });
+
   it('draws opaque partial sub-batches before transparent ones and retires unused slots on epoch changes', () => {
     const h = makeBatchPassHarness();
     h.scene.appendToBatches(

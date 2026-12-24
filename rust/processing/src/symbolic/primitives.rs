@@ -247,8 +247,9 @@ pub enum SymbolicFillStyle {
     },
 }
 
-/// A single `IfcGridAxis` tag + axis curve (server-friendly endpoint-pair
-/// representation; the wasm pipeline emits the same data via
+/// A single `IfcGridAxis` tag + the ends of its curve (server-friendly
+/// endpoint-pair representation. A curved or bent axis follows its curve only in
+/// its polyline, matched by `express_id`; the wasm pipeline emits the same data via
 /// [`SymbolicPolyline`] axis lines and [`SymbolicText`] bubbles, both of
 /// which are also populated below).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,7 +257,7 @@ pub struct SymbolicGridAxis {
     pub express_id: u32,
     pub grid_express_id: u32,
     pub tag: String,
-    /// Endpoint pair `[x0, y0, x1, y1]` in metres (plan view).
+    /// First and last point of the curve, `[x0, y0, x1, y1]` in metres (plan view).
     pub endpoints: [f32; 4],
     /// World-Y elevation (see [`SymbolicPolyline::world_y`]).
     #[serde(with = "nan_as_null")]

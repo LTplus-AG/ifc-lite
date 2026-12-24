@@ -80,6 +80,7 @@ export const noticesDe = {
   'notices.export.models': { one: '{models} Modelle exportiert ({count} Änderung)', other: '{models} Modelle exportiert ({count} Änderungen)' },
   'notices.export.emptySets': { one: '{count} leerer Eigenschaftssatz ausgelassen (IFCX kann keinen leeren Satz darstellen)', other: '{count} leere Eigenschaftssätze ausgelassen (IFCX kann keinen leeren Satz darstellen)' },
   'notices.export.sharedNames': { one: '{count} Eigenschaft hat in mehreren Eigenschaftssätzen denselben Namen; nur ein Wert blieb erhalten', other: '{count} Eigenschaften haben in mehreren Eigenschaftssätzen denselben Namen; jeweils nur ein Wert blieb erhalten' },
+  'notices.export.roundedIntegers': { one: '{count} Ganzzahl jenseits von 2^53 wurde gerundet geschrieben', other: '{count} Ganzzahlen jenseits von 2^53 wurden gerundet geschrieben' },
   'notices.export.quantitiesUnnamed': { one: '{count} Menge ausgelassen, weil IFC5 dafür keinen offiziellen Namen hat ({names}). „{option}“ ausschalten, um sie zu exportieren', other: '{count} Mengen ausgelassen, weil IFC5 dafür keine offiziellen Namen hat ({names}). „{option}“ ausschalten, um sie zu exportieren' },
   'notices.export.quantitiesLeftOut': { one: '{count} Menge konnte nicht geschrieben werden ({names}): {reason}', other: '{count} Mengen konnten nicht geschrieben werden ({names}): {reason}' },
   'notices.export.quantityReason.unknownUnit': 'die Einheit ist nicht bekannt',

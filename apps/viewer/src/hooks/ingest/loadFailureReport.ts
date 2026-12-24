@@ -12,6 +12,7 @@
  */
 
 import { useViewerStore } from '@/store';
+import { instancedShardsSince } from '@/store/instancedShardModels';
 import { showLoadError as reportLoadError } from '@/lib/analytics';
 import { classifyLoadError } from '@/lib/load-errors';
 import { formatLoadError } from '@/lib/load-error-message';
@@ -100,7 +101,8 @@ export async function settleKernelRefusal(
  * A primary load of `file` registers a placeholder model before it knows the
  * file is loadable. When the load fails having published nothing (no geometry,
  * no data store, no instanced shards), that row is a phantom: an "IFC Model"
- * with 0 entities. Drop it; the error card already carries the refusal. Kept:
+ * with 0 entities. Drop it; the error card already carries the refusal, and a
+ * size prompt the user declined needs none (`loadError: 'declined'`). Kept:
  * a stale-deployment failure (reload-resume reopens it), a cancel (callers
  * read `loadError: 'cancelled'` to tell it from a failure) and a processed
  * model, which has no `sourceFile` and whose host start view reads the record.
@@ -109,6 +111,7 @@ export async function settleKernelRefusal(
  *
  * Call as the load starts: shards are counted from then, since a model id can
  * be reused and the shard registry remembers every id that ever had shards.
+ * Those of a stored scene that was withdrawn do not count.
  */
 export function failedPlaceholderDiscard(modelId: string): (file: File | undefined, placeholderFile?: File) => void {
   const shardsAtStart = instancedShardRevision(modelId);
@@ -117,7 +120,7 @@ export function failedPlaceholderDiscard(modelId: string): (file: File | undefin
     const model = state.models.get(modelId);
     const ownsRow = model !== undefined && (placeholderFile !== file ? model.sourceFile === placeholderFile : (model.sourceFile ?? file) === file);
     if (!file || !ownsRow || model.loadState !== 'error') return;
-    if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
+    if (model.geometryResult || model.ifcDataStore || instancedShardsSince(modelId, shardsAtStart)) return;
     if (model.loadError === 'cancelled' || (model.sourceFile && isStaleDeploymentLoadFailure(file))) return; // reload-resume reopens only a model with its own file
     state.removeModel(modelId);
   };

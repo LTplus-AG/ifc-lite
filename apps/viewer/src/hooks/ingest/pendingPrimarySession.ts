@@ -4,7 +4,7 @@
 
 import type { Vec3 } from '@ifc-lite/geometry';
 import { chooseSharedRtcOffset, type FrameCandidate } from '@ifc-lite/geometry/world-frame';
-import type { FinalizeModel } from './modelFinalize.js';
+import type { FinalizeModel, RefusableFinalizeModel } from './modelFinalize.js';
 
 /** What adds wait for while a primary loads; each promise also settles when the primary ends without it. */
 interface UnregisteredPrimary { ids: Promise<boolean>; frame: Promise<boolean>; rtcOffset?: Vec3 }
@@ -80,10 +80,10 @@ export async function sharedRtcOffsetForAdd(models: () => Iterable<FrameCandidat
  * The finalizer, in id order: an add parses and meshes beside the primary but aligns and registers
  * after it, so it also finds the primary as its georeference anchor.
  */
-export function finalizeInIdOrder(finalize: FinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
+export function finalizeInIdOrder(finalize: RefusableFinalizeModel, primary: ReturnType<typeof pendingPrimarySession> | null, signal: AbortSignal): FinalizeModel {
   return async (...args) => {
     if (!primary && !await waitForPrimaryIds(signal)) return;
-    await finalize(...args);
-    primary?.releaseIds(); // not after a throw: that load may still go on, or its end releases them
+    const outcome = await finalize(...args);
+    if (outcome !== 'refused') primary?.releaseIds(); // nor after a throw: that load may still go on, or its end releases them
   };
 }

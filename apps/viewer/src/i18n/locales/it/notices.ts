@@ -96,8 +96,9 @@ export const noticesIt = {
   'notices.reload.models': { one: '{count} modello aggiornato', many: '{count} modelli aggiornati', other: '{count} modelli aggiornati' },
   'notices.reload.unchanged': '"{file}" non è cambiato sul disco. Il modello resta aperto con le modifiche non esportate.',
   'notices.reload.editedMeanwhile': 'I modelli sono cambiati durante l’aggiornamento, quindi non è stato sostituito nulla. Aggiorna di nuovo.',
-  'notices.reload.failed': 'Impossibile ricaricare {files}. Apri di nuovo i file.',
-  'notices.reload.failedAfterDiscard': 'Impossibile ricaricare {files}. Le modifiche non esportate di {edited} sono state scartate. Apri di nuovo i file.',
+  'notices.reload.failed': 'Impossibile ricaricare {files}. Riprova oppure apri di nuovo i file.',
+  'notices.reload.discarded': 'Le modifiche non esportate di {edited} sono state scartate.',
+  'notices.reload.onlyRetry': 'Solo "Riprova" può ripristinare le modifiche non esportate di {edited}. Aprire di nuovo i file non le ripristina.',
   'notices.reload.discardConfirm': 'Scarta e aggiorna',
   'notices.reload.discardDescription': {
     one: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifica non esportata, perché potrebbe finire su un altro elemento. L’operazione non si può annullare. Per conservarla in un file, annulla ed esportala prima.',

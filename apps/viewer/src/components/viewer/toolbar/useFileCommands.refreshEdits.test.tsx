@@ -147,11 +147,12 @@ describe('Refresh of several models with unsaved edits (#14860)', () => {
       editProperty('b');
       disk['a.ifc'] = 'another version of a';
       await refresh();
-      let left: unknown;
-      useViewerStore.setState({ clearAllModels: () => { left = kept(); clearedWithEdits.push(edited()); } });
+      let left: unknown, others: string[] = [];
+      const stop = useViewerStore.subscribe(({ loading }) => { if (loading) { stop(); left = kept(); others = edited(); } });
       await answer('Discard and refresh');
-      assert.equal(left, false, 'the edit is gone');
-      assert.deepEqual(clearedWithEdits, [['b']]);
+      stop();
+      assert.equal(left, false, 'the edit is gone when the first file is loaded');
+      assert.deepEqual(others, ['b']);
     });
   }
 
@@ -172,6 +173,21 @@ describe('Refresh of several models with unsaved edits (#14860)', () => {
     await answer('Discard and refresh');
     assert.deepEqual(clearedWithEdits, [], 'nothing was replaced');
     assert.deepEqual(edited().sort(), ['a', 'b']);
+    assert.match(latestToast(), /nothing was replaced/);
+  });
+
+  it('nor is a second edit of a schedule that no export can write', async () => {
+    const task = (name: string) => ({ expressId: 42, globalId: 'task', name, isMilestone: false, childGlobalIds: [], productExpressIds: [1], productGlobalIds: [], controllingScheduleGlobalIds: [] });
+    const plan = (name: string) => useViewerStore.setState({ scheduleIsEdited: true, scheduleSourceModelId: 'a',
+      scheduleData: { hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [], tasks: [task(name)] } });
+    useViewerStore.getState().updateModel('a', { schemaVersion: 'IFC5' });
+    plan('Pour');
+    disk['a.ifc'] = 'another version of a';
+    await refresh();
+    act(() => plan('Cast'));
+    await answer('Discard and refresh');
+    assert.deepEqual(clearedWithEdits, [], 'nothing was replaced');
+    assert.equal(useViewerStore.getState().scheduleData?.tasks[0].name, 'Cast');
     assert.match(latestToast(), /nothing was replaced/);
   });
 

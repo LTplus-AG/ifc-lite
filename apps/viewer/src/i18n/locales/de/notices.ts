@@ -96,12 +96,13 @@ export const noticesDe = {
   'notices.reload.models': { one: '{count} Modell aktualisiert', other: '{count} Modelle aktualisiert' },
   'notices.reload.unchanged': '„{file}“ hat sich auf der Festplatte nicht geändert. Das Modell bleibt mit den nicht exportierten Änderungen offen.',
   'notices.reload.editedMeanwhile': 'Die Modelle haben sich während der Aktualisierung geändert, deshalb wurde nichts ersetzt. Bitte erneut aktualisieren.',
-  'notices.reload.failed': 'Konnte nicht erneut geladen werden: {files}. Bitte die Dateien neu öffnen.',
-  'notices.reload.failedAfterDiscard': 'Konnte nicht erneut geladen werden: {files}. Die nicht exportierten Änderungen an {edited} sind verworfen. Bitte die Dateien neu öffnen.',
+  'notices.reload.failed': 'Konnte nicht erneut geladen werden: {files}. Bitte erneut versuchen oder die Dateien neu öffnen.',
+  'notices.reload.discarded': 'Die nicht exportierten Änderungen an {edited} sind verworfen.',
+  'notices.reload.onlyRetry': 'Nur „Erneut versuchen“ kann die nicht exportierten Änderungen an {edited} zurückbringen, das neue Öffnen der Dateien nicht.',
   'notices.reload.discardConfirm': 'Verwerfen und aktualisieren',
   'notices.reload.discardDescription': {
-    one: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren wird dort {count} nicht exportierte Änderung verworfen, weil sie an einem anderen Element landen könnte. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',
-    other: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren werden dort {count} nicht exportierte Änderungen verworfen, weil sie an anderen Elementen landen könnten. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',
+    one: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren wird dort {count} nicht exportierte Änderung verworfen, weil sie an einem anderen Bauteil landen könnte. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',
+    other: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren werden dort {count} nicht exportierte Änderungen verworfen, weil sie an anderen Bauteilen landen könnten. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',
   },
   'notices.tags.noModel': 'Zuerst ein Modell öffnen – Tags gehören zu geladenen Modellen.',
   // BCF

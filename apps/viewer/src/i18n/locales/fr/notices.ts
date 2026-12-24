@@ -96,8 +96,9 @@ export const noticesFr = {
   'notices.reload.models': { one: '{count} modèle actualisé', many: '{count} modèles actualisés', other: '{count} modèles actualisés' },
   'notices.reload.unchanged': '« {file} » n’a pas changé sur le disque. Le modèle reste ouvert avec ses modifications non exportées.',
   'notices.reload.editedMeanwhile': 'Les modèles ont changé pendant l’actualisation, rien n’a donc été remplacé. Actualisez de nouveau.',
-  'notices.reload.failed': 'Impossible de recharger {files}. Rouvrez les fichiers.',
-  'notices.reload.failedAfterDiscard': 'Impossible de recharger {files}. Les modifications non exportées de {edited} sont abandonnées. Rouvrez les fichiers.',
+  'notices.reload.failed': 'Impossible de recharger {files}. Réessayez ou rouvrez les fichiers.',
+  'notices.reload.discarded': 'Les modifications non exportées de {edited} sont abandonnées.',
+  'notices.reload.onlyRetry': 'Seul « Réessayer » peut rétablir les modifications non exportées de {edited}. Rouvrir les fichiers ne les rétablit pas.',
   'notices.reload.discardConfirm': 'Abandonner et actualiser',
   'notices.reload.discardDescription': {
     one: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modification non exportée, car elle pourrait se retrouver sur un autre élément. Cette action est irréversible. Pour la conserver dans un fichier, annulez et exportez-la d’abord.',

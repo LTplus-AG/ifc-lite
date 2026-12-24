@@ -135,7 +135,7 @@ export function dismiss(id: number) {
 /** Imperative toast API. Errors stay until the user dismisses them. */
 export const toast = {
   success: (message: string, action?: Toast['action'], key?: string): void => { addToast('success', message, action ? null : 3000, action, key); },
-  error: (message: string, key?: string): void => { addToast('error', message, null, undefined, key); },
+  error: (message: string, key?: string, action?: Toast['action']): void => { addToast('error', message, null, action, key); },
   info: (message: string, action?: Toast['action']): void => { addToast('info', message, action ? null : 3000, action); },
   /**
    * An error about an in-progress tool gesture, which means nothing once the

@@ -5,12 +5,13 @@
 import { useCallback } from 'react';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
+import { isUnconfirmedCacheContent } from '@/hooks/ingest/cacheRevalidation';
 import type { useIfcFederation } from '@/hooks/useIfcFederation';
 import type { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useTranslation } from '@/i18n';
 import { collectChangedModels } from '@/lib/export/model-changes';
-import { editedSince, unexportedEdits } from '@/lib/export/unexported-edits';
-import { startWorkflowRun } from '@/lib/flow/run-session';
+import { unexportedEdits } from '@/lib/export/unexported-edits';
+import { isNativeWorkflowBusy, startWorkflowRun } from '@/lib/flow/run-session';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
@@ -51,6 +52,7 @@ async function readable(file: File, end = file.size): Promise<boolean> {
 /** The file on disk against the loaded one, over every byte. What cannot be compared counts as changed. */
 async function compare({ model, fresh }: Read): Promise<'same' | 'changed' | 'unreadable'> {
   const identity = await placementSourceIdentity(fresh);
+  if (isUnconfirmedCacheContent(useViewerStore.getState().models.get(model.id)?.ifcDataStore)) return 'changed';
   if (identity) return identity === model.sourceContentHash ? 'same' : 'changed';
   return await readable(fresh) ? 'changed' : 'unreadable';
 }
@@ -61,13 +63,20 @@ function isLoaded(modelId: string): boolean {
   return model !== undefined && (model.loadState ?? 'complete') === 'complete';
 }
 
-/** Drop everything that names the model's elements by record number: its edits, their undo history and its schedule. */
-function dropEdits(modelId: string): void {
+/**
+ * Close every model, and drop what names the elements of these ones by record number: their edits, the undo
+ * history and their schedule. In this order: a discarded georeference of an open model would be sent to a shared room.
+ */
+function closeModels(withoutEdits: readonly { model: Target }[]): void {
   const state = useViewerStore.getState();
+  const owner = state.scheduleSourceModelId ?? collectChangedModels(state).scheduleTargetModelId;
+  state.clearAllModels();
   // As a whole: `clearMutations` drops the generated tasks of a schedule, but not the edits of one from the file.
-  if (state.scheduleSourceModelId === modelId || collectChangedModels(state).scheduleTargetModelId === modelId) state.setScheduleData(null);
-  state.clearMutations(modelId);
-  state.clearMutationView(modelId);
+  if (withoutEdits.some(({ model }) => model.id === owner)) state.setScheduleData(null);
+  for (const { model } of withoutEdits) {
+    state.clearMutations(model.id);
+    state.clearMutationView(model.id);
+  }
 }
 
 /**
@@ -105,11 +114,12 @@ export function useModelRefresh(
     // A workflow may have started while the reads (and any permission prompt) were pending.
     if (refuseWhileWorkflowBusy(t)) return;
 
-    const agreed = unexportedEdits();
+    const agreed = unexportedEdits().version;
     const hasEdits = (modelId: string) => modelHasMutationFootprint(useViewerStore.getState(), modelId);
     const before = unsavedChanges();
-    const compared = await Promise.all(ok.filter(({ model }) => before.has(model.id) || hasEdits(model.id))
-      .map(async (read) => ({ ...read, contents: await compare(read) })));
+    const compared: (Read & { contents: Awaited<ReturnType<typeof compare>> })[] = [];
+    // One after another: each comparison reads a whole file.
+    for (const read of ok) if (before.has(read.model.id) || hasEdits(read.model.id)) compared.push({ ...read, contents: await compare(read) });
     if (refuseUnreadable(compared.filter(({ contents }) => contents === 'unreadable'))) return;
     const changed = compared.filter(({ contents }) => contents === 'changed');
     const unsaved = unsavedChanges();
@@ -135,7 +145,8 @@ export function useModelRefresh(
     /** The models as they were compared, without an edit nobody was asked about. */
     const untouched = () => {
       const { models } = useViewerStore.getState();
-      return !editedSince(agreed) && models.size === targets.length
+      const edited = unexportedEdits().version.some((part, i) => part !== agreed[i]) && unsavedChanges().size > 0;
+      return !edited && models.size === targets.length
         && targets.every(({ id, ifcDataStore }) => models.has(id) && models.get(id)?.ifcDataStore === ifcDataStore
           && (!hasEdits(id) || compared.some(({ model }) => model.id === id)));
     };
@@ -147,48 +158,67 @@ export function useModelRefresh(
     recordRecentFiles(ok.map((r) => ({ name: r.fresh.name, size: r.fresh.size })));
     void cacheFileBlobs(ok.map((r) => r.fresh));
 
-    /** Models that did not come back. */
-    const failed: Read[] = [];
+    /** Say which models did not come back, and what that means for their edits. */
+    const reportFailed = (failed: readonly Read[], retry?: () => void) => {
+      if (failed.length === 0) return;
+      const waiting = failed.filter(({ model }) => unsaved.has(model.id) && !losing.some((lost) => lost.model.id === model.id));
+      toast.error([
+        t('notices.reload.failed', { files: quoted(failed) }),
+        losing.length > 0 && t('notices.reload.discarded', { edited: quoted(losing) }),
+        waiting.length > 0 && t('notices.reload.onlyRetry', { edited: quoted(waiting) }),
+      ].filter(Boolean).join(' '), undefined, retry && { label: t('common.retry'), onClick: retry });
+    };
     if (targets.length === 1) {
       const [read] = ok, reloadedId = crypto.randomUUID();
       let replaced = false;
       // Await so the success toast only fires once the reload has completed. Opening it resets the session, edits included.
       await loadFile(read.fresh, { kind: 'primary', modelId: reloadedId }, {
         sourceHandle: read.model.sourceHandle,
-        // Once the scene is replaced there is nothing left to protect, and Retry on the error card comes through here again.
-        beforePrimaryReset: () => { if (!replaced && !untouched()) throw new Error(t('notices.reload.editedMeanwhile')); },
+        beforePrimaryReset: () => {
+          if (isNativeWorkflowBusy()) throw new Error(t('flowAssistant.preflightRunningWorkflow'));
+          // Retry on the error card comes through here again, when the old model can be open and edited again.
+          if (replaced ? unsavedChanges().size > 0 : !untouched()) throw new Error(t('notices.reload.editedMeanwhile'));
+        },
         onPrimaryReset: () => { replaced = true; },
       });
-      if (isLoaded(reloadedId)) restoreModelTags(useViewerStore.getState(), carry, read.model.id, reloadedId);
-      else {
-        // Another model is there: the old one, because the file was refused before anything was replaced and the load's own
-        // message says why, or a file that was opened meanwhile (#14904).
-        const { models, loading } = useViewerStore.getState();
-        if (loading || [...models.keys()].some((id) => id !== reloadedId)) return;
-        failed.push(read);
+      if (isLoaded(reloadedId)) {
+        restoreModelTags(useViewerStore.getState(), carry, read.model.id, reloadedId);
+        toast.success(t('notices.reload.file', { file: read.fresh.name }));
+        return;
       }
-    } else {
+      // Another model is there: the old one, because the file was refused before anything was replaced and the load's own
+      // message says why, or a file that was opened meanwhile (#14904).
+      const { models, loading } = useViewerStore.getState();
+      if (!loading && [...models.keys()].every((id) => id === reloadedId)) reportFailed([read]);
+      return;
+    }
+
+    const { activeModelId } = useViewerStore.getState();
+    /** Load these files under the ids their models had, so the edits that are left apply to them again. */
+    const load = async (list: readonly Read[], close?: () => void): Promise<void> => {
+      const failed: Read[] = [];
       // Rebuild from fresh bytes (id + order + state kept), holding the lease like Re-align so a flow run cannot refuse the remaining adds.
       const lease = startWorkflowRun('refresh');
       try {
-        // Also of a model without unsaved edits: a redo would apply by record number too.
-        for (const { model } of changed) dropEdits(model.id);
-        useViewerStore.getState().clearAllModels();
-        for (const read of ok) {
+        close?.();
+        for (const read of list) {
           const { id, name, loadedAt, visible, collapsed, sourceHandle } = read.model;
           const reloadedId = await addModel(read.fresh, { name, modelId: id, loadedAt, visible, collapsed, sourceHandle, workflowOwner: lease.id });
           if (!reloadedId || !isLoaded(reloadedId)) failed.push(read);
           if (reloadedId) restoreModelTags(useViewerStore.getState(), carry, id, reloadedId);
           if (reloadedId && visible === false) useViewerStore.getState().setModelVisibility(id, false);
+          if (id === activeModelId && isLoaded(id)) useViewerStore.getState().setActiveModel(id);
         }
       } finally { lease.release(); }
-    }
-    if (failed.length > 0) {
-      toast.error(losing.length > 0
-        ? t('notices.reload.failedAfterDiscard', { files: quoted(failed), edited: quoted(losing) })
-        : t('notices.reload.failed', { files: quoted(failed) }));
-    }
-    const count = ok.length - failed.length;
-    if (count > 0) toast.success(ok.length === 1 ? t('notices.reload.file', { file: ok[0].fresh.name }) : t('notices.reload.models', { count }));
+      const retry = () => {
+        if (refuseWhileWorkflowBusy(t)) reportFailed(failed, retry);
+        else void load(failed.filter(({ model }) => !isLoaded(model.id)));
+      };
+      reportFailed(failed, retry);
+      const count = list.filter(({ model }) => isLoaded(model.id)).length;
+      if (count > 0) toast.success(t('notices.reload.models', { count }));
+    };
+    // Without the edits of every changed file, also of one without unsaved edits: a redo would apply by record number too.
+    await load(ok, () => closeModels(changed));
   }, [loadFile, addModel, confirmDialog, t]);
 }

@@ -13,6 +13,7 @@ import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
+import { startWorkflowRun, type WorkflowRun } from '@/lib/flow/run-session';
 import { useFileCommands, type FileCommands } from './useFileCommands.js';
 
 let commands: FileCommands | null = null;
@@ -68,7 +69,8 @@ describe('Refresh of one model (#14904)', () => {
     assert.deepEqual(messages(), []);
   });
 
-  it('another file that is opened meanwhile gets no message about the first', async () => {
+  /** A file whose load waits, once it has begun, until it may go on. */
+  function held() {
     let reading!: () => void, goOn!: () => void;
     const started = new Promise<void>((done) => { reading = done; }), gate = new Promise<void>((done) => { goOn = done; });
     const fresh = glb('a.glb'), slice = fresh.slice.bind(fresh);
@@ -77,6 +79,29 @@ describe('Refresh of one model (#14904)', () => {
       part.arrayBuffer = async () => { reading(); await gate; return read(); };
       return part;
     };
+    return { fresh, started, goOn };
+  }
+
+  it('a workflow that starts meanwhile keeps the model it works on', async () => {
+    const { fresh, started, goOn } = held();
+    onDisk(fresh);
+    let run: WorkflowRun | undefined;
+    try {
+      await act(async () => {
+        const refreshed = commands!.handleRefresh();
+        await started;
+        run = startWorkflowRun();
+        goOn();
+        await refreshed;
+      });
+      assert.deepEqual([...state().models.keys()], ['a'], 'the old model');
+      assert.match(state().error ?? '', /A workflow is running/);
+      assert.deepEqual(messages(), []);
+    } finally { run?.release(); }
+  });
+
+  it('another file that is opened meanwhile gets no message about the first', async () => {
+    const { fresh, started, goOn } = held();
     onDisk(fresh);
     await act(async () => {
       const refreshed = commands!.handleRefresh();
@@ -93,7 +118,7 @@ describe('Refresh of one model (#14904)', () => {
     onDisk(glb('a.glb'));
     let opened: Promise<unknown> | undefined;
     const stop = useViewerStore.subscribe(({ models }) => {
-      if (!opened && !models.has('a') && models.size === 1) opened = openFile(glb('b.glb', 2));
+      if (!models.has('a') && models.size === 1) { stop(); opened = openFile(glb('b.glb', 2)); }
     });
     await refresh();
     stop();
@@ -108,7 +133,7 @@ describe('Refresh of one model (#14904)', () => {
     onDisk(file);
     await refresh();
     assert.equal(state().models.has('a'), false, 'the old model is closed');
-    assert.deepEqual(messages(), ['Could not load again: "a.glb". Open the files again.']);
+    assert.deepEqual(messages(), ['Could not load again: "a.glb". Retry, or open the files again.']);
 
     const whole = glb('a.glb');
     for (const read of ['slice', 'arrayBuffer', 'stream'] as const) Object.defineProperty(file, read, { value: whole[read].bind(whole) });
@@ -126,6 +151,16 @@ describe('Refresh of several models (#14904)', () => {
     onDisk(glb('a.glb'), webPage('b.glb'), glb('c.glb', 3));
     await refresh();
     assert.deepEqual(open().filter((name) => !name.includes('failed')), ['a.glb', 'c.glb']);
-    assert.deepEqual(messages().sort(), ['Could not load again: "b.glb". Open the files again.', 'Refreshed 2 models']);
+    assert.deepEqual(messages().sort(), ['Could not load again: "b.glb". Retry, or open the files again.', 'Refreshed 2 models']);
+  });
+
+  it('does not count one that was closed again before the end', async () => {
+    onDisk(glb('a.glb'), glb('b.glb', 2));
+    const stop = useViewerStore.subscribe(({ models, loadingFileName }) => {
+      if (loadingFileName === 'b.glb' && models.has('a')) { stop(); state().removeModel('a'); }
+    });
+    await refresh();
+    assert.deepEqual(open(), ['b.glb']);
+    assert.deepEqual(messages(), ['Refreshed 1 model']);
   });
 });

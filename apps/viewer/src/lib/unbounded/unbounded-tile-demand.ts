@@ -2,59 +2,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { UNBOUNDED_INSTANCE_STRIDE, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { tilePoolBytes, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
 } from './unbounded-demand-scheduler.js';
+import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
-import type { TileTask } from './unbounded-sparse-tile.js';
+import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
+import { TilePlaces } from './unbounded-tile-places.js';
+import { TileSizes } from './unbounded-tile-sizes.js';
 
 type Point = readonly [number, number, number];
-export interface ProductBounds { min: Point; max: Point }
-/** `box` is null when none of the elements read has geometry. */
-export interface MeasuredBounds { box: ProductBounds | null; unread: number }
-interface ProbeJob {
-  signal: AbortSignal;
-  run(): Promise<void>;
-  cancel(): void;
-}
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
-type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'>;
+type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>;
 
-export function center(min: Point, max: Point): [number, number, number] {
-  return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-}
-
-export function completeTile(result: EncodedTile): boolean {
-  return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
-}
-
-const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
-
-export function isPermanentTileBudgetError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return PERMANENT_TILE_BUDGET_PATTERN.test(message);
-}
-
-/** The diagnostic mesh has one requested root. Flat pages use the product
- * table, but mapped occurrences carry their own little-endian u32 Express ID
- * after the transform and colour. A shared prototype cannot identify a pick. */
-function hasProductGeometry(tile: UnboundedTilePayload, id: number): boolean {
-  if (tile.flatTriangles && tile.productIds.includes(id)) return true;
-  if (!tile.instanceCount) return false;
-  let count = 0;
-  for (const { instances } of tile.instancedGroups) {
-    if (instances.byteLength % UNBOUNDED_INSTANCE_STRIDE !== 0) return false;
-    const view = new DataView(instances.buffer, instances.byteOffset, instances.byteLength);
-    for (let end = UNBOUNDED_INSTANCE_STRIDE; end <= view.byteLength; end += UNBOUNDED_INSTANCE_STRIDE) {
-      if (view.getUint32(end - Uint32Array.BYTES_PER_ELEMENT, true) !== id) return false;
-      count++;
-    }
-  }
-  return count === tile.instanceCount;
-}
+/** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
+const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
+/** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
+const MAX_PLACED_IN_VAIN = 8;
 
 interface DemandOptions {
   cache: TileCache;
@@ -72,22 +39,34 @@ export class TileDemand {
   private readonly running = new Set<number>();
   private readonly attempted = new Set<number>();
   private readonly permanentFailed = new Set<number>();
+  /** The parts of tiles that were too large, by the id of each part. The first keeps the id of the tile. */
+  private readonly parts = new Map<number, UnboundedTileMeta[]>();
+  /** The products of each part. */
+  private readonly split = new Map<number, Uint32Array>();
+  private lastId?: number;
+  private readonly sizes = new TileSizes();
+  private readonly places: TilePlaces;
+  private placing = false;
+  private placedInVain = 0;
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
-  private queuedProbe?: ProbeJob;
-  private probing = false;
+  private probeProduct?: number;
+  private readonly bounds: BoundsProbe;
   private last?: { eye: Point; height: number; forward?: Point };
   private lastRefresh = -Infinity;
   private pending?: ReturnType<typeof setTimeout>;
   private latest?: { eye: Point; height: number; forward?: Point };
 
-  constructor(private readonly tiles: UnboundedTileMeta[], private readonly options: DemandOptions) {
+  constructor(tiles: readonly UnboundedTileMeta[], private readonly options: DemandOptions) {
+    this.places = new TilePlaces(tiles);
+    this.bounds = new BoundsProbe(options.meshers, options.signal, () => this.pump());
     options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
   }
 
   update(eye: Point, height: number, now = performance.now(), forward?: Point): void {
     if (this.options.signal.aborted) return;
+    this.replaceLost();
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
       this.latest = { eye: [...eye], height, forward };
@@ -105,6 +84,7 @@ export class TileDemand {
       (forward === last.forward || forward?.every((v, i) => v === last.forward?.[i]))) return;
     this.last = { eye: [...eye], height, forward };
     this.lastRefresh = now;
+    this.placedInVain = 0;
     this.cameraTargets = this.rankCameraTargets(eye, height, forward);
     this.refreshTargets();
   }
@@ -113,87 +93,84 @@ export class TileDemand {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
-    return selectDemandTiles({
-      tiles: this.tiles, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+    const ranked = selectDemandTiles({
+      tiles: this.places.known, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
-      hasTile: id => this.permanentFailed.has(id),
+      hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
     });
+    if (!this.parts.size) return ranked;
+    const parts = ranked.map(tile => this.partsOf(tile));
+    return [...parts.flatMap(some => some.slice(0, MAX_PARTS)), ...parts.flatMap(some => some.slice(MAX_PARTS))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
-  /** Keep a requested probe tile first under the same read and residency budgets. */
-  setProbeTile(tile?: UnboundedTileMeta): void {
-    if (this.probeTile === tile || this.options.signal.aborted) return;
+  /** Nothing of this tile, or of this part of one, can be shown. */
+  hasFailed(id: number): boolean { return this.permanentFailed.has(id); }
+
+  /** The part of `tile` that has the product: the tile itself, unless it was split. */
+  partWith(tile: UnboundedTileMeta, productId: number): UnboundedTileMeta {
+    return this.parts.get(tile.tileId)?.find(part => this.split.get(part.tileId)?.includes(productId)) ?? tile;
+  }
+
+  /** All parts rank as the tile does. With ids of their own they would come last among tiles that are equally near. */
+  private partsOf(tile: UnboundedTileMeta): UnboundedTileMeta[] {
+    return (this.parts.get(tile.tileId) ?? [tile]).filter(part => !this.permanentFailed.has(part.tileId));
+  }
+
+  /** Keep a requested probe tile first under the same read and residency budgets, and of its parts the one with the product. */
+  setProbeTile(asked?: UnboundedTileMeta, productId?: number): void {
+    const tile = asked && this.places.own(asked);
+    if ((this.probeTile === tile && this.probeProduct === productId) || this.options.signal.aborted) return;
     this.probeTile = tile;
+    this.probeProduct = productId;
     this.refreshTargets();
   }
 
-  /** Mesh only the requested product to recover its bounds. It shares the
-   * tile worker limit and never uploads or caches this diagnostic mesh. */
+  /** The box of one product, which must have geometry. */
   probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
-    const task = { tileId: tile.tileId, originYup: center(tile.min, tile.max), productIds: Uint32Array.of(id) };
-    return this.queueProbe(task, signal, result => {
-      const payload = decodeTilePayload(result.buffer);
-      if (!payload || payload.tileId !== tile.tileId || !hasProductGeometry(payload, id)) {
-        throw new Error('Streaming product ' + id + ' has no mesh bounds');
-      }
-      return { min: payload.boundsMin, max: payload.boundsMax };
-    });
+    return this.bounds.ofProduct(tile, id, signal);
   }
 
-  /** The box around several products, and how many of them could not be read. Works before their
-   * tiles are loaded, and like the probe above it leaves tiles and cache alone (#14750). */
+  /** The box around several products, also before their tiles are loaded (#14750). */
   meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> {
-    const task = { tileId: 0, originYup: [...originYup] as [number, number, number], productIds };
-    return this.queueProbe(task, signal, result => {
-      const payload = decodeTilePayload(result.buffer);
-      if (!payload) throw new Error('Invalid IFC mesh response for product bounds');
-      // With a reference to a record the file does not have, any of them can lack a part or all of its geometry.
-      const unread = result.missingDependencies ? productIds.length : result.missingProducts.length + result.failedProducts.length;
-      const hasGeometry = payload.flatTriangles > 0 || payload.instanceCount > 0;
-      return { box: hasGeometry ? { min: payload.boundsMin, max: payload.boundsMax } : null, unread };
-    });
-  }
-
-  private queueProbe<T>(task: TileTask, signal: AbortSignal, read: (result: EncodedTile) => T): Promise<T> {
-    const { meshers, signal: session } = this.options;
-    const abort = AbortSignal.any([signal, session]);
-    if (abort.aborted) return Promise.reject(abort.reason);
-    if (this.queuedProbe) return Promise.reject(new Error('A streaming bounds probe is waiting'));
-    return new Promise((resolve, reject) => {
-      const job: ProbeJob = {
-        signal: abort,
-        cancel: () => {
-          if (this.queuedProbe === job) this.queuedProbe = undefined;
-          reject(abort.reason);
-        },
-        run: async () => {
-          try {
-            resolve(read(await meshers.mesh(task, abort)));
-          } catch (error) {
-            reject(error);
-          }
-        },
-      };
-      this.queuedProbe = job;
-      abort.addEventListener('abort', job.cancel, { once: true });
-      this.pump();
-    });
+    return this.bounds.ofProducts(productIds, originYup, signal);
   }
 
   private buildTargets(): UnboundedTileMeta[] {
-    const probe = this.probeTile && !this.permanentFailed.has(this.probeTile.tileId) ? this.probeTile : undefined;
-    return probe
-      ? [probe, ...this.cameraTargets.filter(tile => tile.tileId !== probe.tileId)].slice(0, DEFAULT_MAX_RESIDENT_TILES)
-      : this.cameraTargets;
+    if (!this.probeTile) return this.cameraTargets;
+    const probe = this.partsOf(this.probeTile), own = this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
+    // The part with the product first, then the others in their order.
+    probe.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
+    probe.length = Math.min(probe.length, MAX_PARTS);
+    const ids = new Set(probe.map(part => part.tileId));
+    return [...probe, ...this.cameraTargets.filter(tile => !ids.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
   private markPermanentFailure(id: number): void {
     this.permanentFailed.add(id);
-    if (this.last) {
-      this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
-    }
+    this.places.drop(id);
+    this.rankAgain();
+  }
+
+  private rankAgain(): void {
+    if (this.last) this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
     this.targets = this.buildTargets();
+  }
+
+  /** Objects that share a tile by their position can need more mesh than a tile may have. Show them in two tiles then. */
+  private splitTile(tile: UnboundedTileMeta, productIds: Uint32Array): boolean {
+    const half = productIds.length >>> 1;
+    if (!half) return false;
+    const parts = this.parts.get(tile.tileId) ?? [tile], first = parts[0]!.tileId;
+    this.lastId = (this.lastId ?? this.places.tiles.length) + 1;
+    const other = { ...tile, tileId: this.lastId, sampleProductId: productIds[half]!, suppressHlod: true };
+    parts.splice(parts.findIndex(part => part.tileId === tile.tileId) + 1, 0, other);
+    this.parts.set(first, parts).set(other.tileId, parts);
+    this.split.set(tile.tileId, productIds.slice(0, half)).set(other.tileId, productIds.slice(half));
+    this.places.split(tile, other);
+    this.attempted.delete(tile.tileId);
+    this.rankAgain();
+    return true;
   }
 
   private refreshTargets(): void {
@@ -203,34 +180,123 @@ export class TileDemand {
   }
 
   private pump(): void {
-    const { layer, signal, onWarning } = this.options;
+    const { layer, signal } = this.options;
     if (signal.aborted) return;
-    const probe = this.queuedProbe;
-    if (probe && !this.probing && this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) {
-      this.queuedProbe = undefined;
-      probe.signal.removeEventListener('abort', probe.cancel);
-      this.probing = true;
-      void probe.run().finally(() => {
-        this.probing = false;
-        this.pump();
-      });
-    }
+    if (this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) this.bounds.startNext();
+    const worthLoading = this.sizes.inOrder(layer, this.attempted);
     for (const tile of this.targets) {
-      if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
+      if (this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
-      if (this.running.has(id) || this.attempted.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
-      this.running.add(id);
-      this.attempted.add(id);
-      void this.load(tile).catch(error => {
-        if (signal.aborted) return;
-        const err = error instanceof Error ? error : new Error(String(error));
-        if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
-        onWarning(err);
-      }).finally(() => {
-        this.running.delete(id);
-        this.pump();
-      });
+      if (worthLoading(id, this.productsIn(tile)) && !this.running.has(id) && !this.permanentFailed.has(id)) this.start(tile, this.load);
     }
+    // Everything the view asks for is there or on its way.
+    if (this.placing || this.placedInVain >= MAX_PLACED_IN_VAIN || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
+    const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
+    if (!next) return;
+    this.placing = true;
+    // Each counts once, whether it is out of view, fails or has nothing to show. One that is shown starts the count again.
+    this.placedInVain++;
+    this.start(next, this.place);
+  }
+
+  private productsIn(tile: UnboundedTileMeta): number { return this.split.get(tile.tileId)?.length ?? tile.productCount; }
+
+  private start(tile: UnboundedTileMeta, job: (tile: UnboundedTileMeta) => Promise<void>): void {
+    const { signal, onWarning } = this.options, id = tile.tileId;
+    this.running.add(id);
+    this.attempted.add(id);
+    void job.call(this, tile).catch(error => {
+      if (signal.aborted) return;
+      const err = error instanceof Error ? error : new Error(String(error));
+      if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
+      onWarning(err);
+    }).finally(() => {
+      this.running.delete(id);
+      if (job === this.place) this.placing = false;
+      this.pump();
+    });
+  }
+
+  /** Mesh a tile only to learn where it is. From then on it counts by its distance like any other. */
+  private async place(tile: UnboundedTileMeta): Promise<void> {
+    const { cache, signal } = this.options, ready = await this.fetch(tile, () => !signal.aborted);
+    if (!ready || signal.aborted) return;
+    // Before it is stored: that can fail, and the tile is to be shown all the same.
+    this.attempted.delete(tile.tileId);
+    if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
+  }
+
+  /** The box of the whole tile grows with each part, so its other parts may deserve room now that was refused before. */
+  private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
+    const parts = this.parts.get(tile.tileId) ?? [tile];
+    this.places.set(tile, parts[0]!, payload);
+    for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
+    this.rankAgain();
+  }
+
+  /** The resident tiles this view needs less than `id`, the least important first. The preview stands in for all. */
+  private lessImportant(id: number): number[] {
+    const { layer } = this.options;
+    const order = new Map(this.targets.map((tile, i) => [tile.tileId, i]));
+    const rank = (tileId: number) => order.get(tileId) ?? Infinity;
+    const less = [...this.resident].filter(key => rank(key) > rank(id)).sort((a, b) => rank(a) === rank(b) ? 0 : rank(b) - rank(a));
+    return layer.hasTile(0) ? [0, ...less] : less;
+  }
+
+  /** Waits for the GPU, but not longer than for the end of the session. `false` when there is nothing to wait for. */
+  private memoryFreed(): Promise<boolean> {
+    const { layer, signal } = this.options;
+    return new Promise((resolve, reject) => {
+      const stop = () => resolve(false);
+      signal.addEventListener('abort', stop, { once: true });
+      layer.memoryFreed().then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+    });
+  }
+
+  /** Upload in place of less important tiles, as soon as the GPU has freed their memory. */
+  private async upload(id: number, payload: UnboundedTilePayload): Promise<boolean> {
+    const { layer } = this.options;
+    let left = false, done = false;
+    while (this.wanted(id)) {
+      const spare = this.lessImportant(id);
+      done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
+      // At once: a load that runs beside this one may need the room.
+      if (done) this.resident.add(id);
+      if (done && layer.hasTile(0)) layer.evictTile(0);
+      for (const key of spare) {
+        if (layer.hasTile(key)) continue;
+        this.resident.delete(key);
+        left = true;
+      }
+      if (done || left) this.sizes.memoryChanged();
+      if (done) break;
+      // As it is now: the view can change while this waits.
+      const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
+      if (await this.memoryFreed()) continue;
+      if (layer.isFull()) this.sizes.refuse(id, beside, changes);
+      break;
+    }
+    if (done) this.placedInVain = 0;
+    // Where tiles left, a smaller one may fit now that did not before, or one of those that left.
+    if (left) this.retryBelow(id);
+    if (!done && this.wanted(id) && !layer.isFull()) this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
+    return done;
+  }
+
+  /** Try all tiles again that this view needs less than `id`. Never `id` itself or a better one, so a still camera comes to rest. */
+  private retryBelow(id: number): void {
+    for (const { tileId } of this.targets.slice(this.targets.findIndex(tile => tile.tileId === id) + 1)) this.attempted.delete(tileId);
+  }
+
+  /** The layer gives a tile up when the GPU reports later that its buffer failed. Others may fit now. */
+  private replaceLost(): void {
+    const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
+    for (const id of lost) {
+      this.resident.delete(id);
+      this.sizes.memoryChanged();
+      this.retryBelow(id);
+    }
+    if (lost.length) this.pump();
   }
 
   private wanted(id: number): boolean {
@@ -238,25 +304,40 @@ export class TileDemand {
   }
 
   private async load(tile: UnboundedTileMeta): Promise<void> {
-    const { cache, meshers, layer, signal, onUpload, onWarning } = this.options;
-    const id = tile.tileId;
-    const cached = await cache.readCachedTile(id);
-    if (!this.wanted(id)) return;
+    const { cache, signal, onUpload } = this.options, id = tile.tileId;
+    const ready = await this.fetch(tile, () => this.wanted(id));
+    if (!ready || !this.wanted(id)) return;
+    if (await this.upload(id, ready.payload)) onUpload(ready.payload);
+    // Also without room: the next view asks for many of the same tiles.
+    // decodeTilePayload owns its page data, so the encoded bytes can move.
+    if (ready.save && !signal.aborted) await cache.writeCachedTile(id, ready.save, true);
+  }
+
+  /** The mesh of a tile, and what to store of it. Nothing when it was split, has nothing to show or is not `needed` any more. */
+  private async fetch(tile: UnboundedTileMeta, needed: () => boolean): Promise<{ payload: UnboundedTilePayload; save?: ArrayBuffer } | undefined> {
+    const { cache, meshers, signal, onWarning } = this.options, id = tile.tileId;
+    const part = this.split.get(id), cached = await cache.readCachedTile(id);
+    if (!needed()) return;
     let payload = cached && decodeTilePayload(cached);
     let save: ArrayBuffer | undefined;
     if (!payload || payload.tileId !== id) {
-      const productIds = await cache.readTileProducts(id);
-      if (!this.wanted(id)) return;
-      if (!productIds.length || productIds.length !== tile.productCount) {
+      const productIds = part ?? await cache.readTileProducts(id);
+      if (!needed()) return;
+      if (!part && (!productIds.length || productIds.length !== tile.productCount)) {
         throw new Error('Invalid IFC tile product index for tile ' + id);
       }
-      const result = await meshers.mesh({
-        tileId: id, productIds, originYup: center(tile.min, tile.max),
-      }, signal);
-      if (!this.wanted(id)) return;
+      let result: EncodedTile;
+      try {
+        result = await meshers.mesh({ tileId: id, productIds, originYup: center(tile.min, tile.max) }, signal);
+      } catch (error) {
+        if (!signal.aborted && isPermanentTileBudgetError(error) && this.splitTile(tile, productIds)) return;
+        throw error;
+      }
+      if (!needed()) return;
       payload = decodeTilePayload(result.buffer);
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
-      if (completeTile(result)) save = result.buffer;
+      // The store knows a tile by its id and all its products.
+      if (completeTile(result)) save = part ? undefined : result.buffer;
       else {
         const message = 'Incomplete IFC tile ' + id + ' (' + result.missingDependencies +
           ' missing references, ' + result.missingProducts.length + ' missing products, ' +
@@ -270,21 +351,8 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
-    if (!this.wanted(id)) return;
-    for (const existing of this.resident) {
-      if (!layer.hasTile(existing)) this.resident.delete(existing);
-    }
-    if (this.resident.size >= DEFAULT_MAX_RESIDENT_TILES) {
-      const victim = [...this.resident].find(key => !this.wanted(key));
-      if (victim === undefined) return;
-      layer.evictTile(victim);
-      this.resident.delete(victim);
-    }
-    if (!layer.uploadTile(payload)) throw new Error('GPU upload refused for IFC tile ' + id);
-    this.resident.add(id);
-    if (layer.hasTile(0)) layer.evictTile(0);
-    onUpload(payload);
-    // decodeTilePayload owns its page data, so the encoded bytes can move.
-    if (save && !signal.aborted) await cache.writeCachedTile(id, save, true);
+    this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));
+    if (this.places.isOpen(tile)) this.setPlace(tile, payload);
+    return { payload, save };
   }
 }

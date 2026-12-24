@@ -1,0 +1,192 @@
+{
+  "about": "Shared schema-aware SELECT qualification parity examples (#14981), tested by both TypeScript (packages/export/src/select-qualification-parity.test.ts) and Rust (rust/export/tests/step_log_select_parity.rs).",
+  "timeStamp": "2026-12-24T10:00:00",
+  "cases": [
+    {
+      "name": "ifc2x3-boundary-conditions-positional",
+      "schema": "IFC2X3",
+      "source": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+        "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+        "FILE_SCHEMA(('IFC2X3'));",
+        "ENDSEC;",
+        "DATA;",
+        "#1=IFCBOUNDARYNODECONDITION('n',100.,$,$,$,$,$);",
+        "#2=IFCBOUNDARYNODECONDITIONWARPING('w',100.,$,$,$,$,$,$);",
+        "#3=IFCBOUNDARYEDGECONDITION('e',100.,$,$,$,$,$);",
+        "#4=IFCBOUNDARYFACECONDITION('f',100.,$,$);",
+        "ENDSEC;",
+        "END-ISO-10303-21;"
+      ],
+      "log": {
+        "modelId": "model",
+        "mutations": [
+          { "id": "m1", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "timestamp": 0, "modelId": "model", "entityId": 1, "attributeName": "@1", "newValue": 2000 },
+          { "id": "m2", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "timestamp": 0, "modelId": "model", "entityId": 1, "attributeName": "@4", "newValue": 300 },
+          { "id": "m3", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "timestamp": 0, "modelId": "model", "entityId": 2, "attributeName": "@7", "newValue": 450 },
+          { "id": "m4", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "timestamp": 0, "modelId": "model", "entityId": 3, "attributeName": "@1", "newValue": 500 },
+          { "id": "m5", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "timestamp": 0, "modelId": "model", "entityId": 3, "attributeName": "@4", "newValue": 600 },
+          { "id": "m6", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "timestamp": 0, "modelId": "model", "entityId": 4, "attributeName": "@1", "newValue": 700 }
+        ],
+        "exportedAt": 0
+      },
+      "expectedLines": [
+        "#1=IFCBOUNDARYNODECONDITION('n',2000.,$,$,300.,$,$);",
+        "#2=IFCBOUNDARYNODECONDITIONWARPING('w',100.,$,$,$,$,$,450.);",
+        "#3=IFCBOUNDARYEDGECONDITION('e',500.,$,$,600.,$,$);",
+        "#4=IFCBOUNDARYFACECONDITION('f',700.,$,$);"
+      ],
+      "forbiddenSubstrings": [
+        "IFCLINEARSTIFFNESSMEASURE(",
+        "IFCROTATIONALSTIFFNESSMEASURE(",
+        "IFCWARPINGMOMENTMEASURE(",
+        "IFCMODULUSOFLINEARSUBGRADEREACTIONMEASURE(",
+        "IFCMODULUSOFROTATIONALSUBGRADEREACTIONMEASURE(",
+        "IFCMODULUSOFSUBGRADEREACTIONMEASURE("
+      ]
+    },
+    {
+      "name": "ifc2x3-boundary-conditions-created",
+      "schema": "IFC2X3",
+      "source": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+        "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+        "FILE_SCHEMA(('IFC2X3'));",
+        "ENDSEC;",
+        "DATA;",
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "ENDSEC;",
+        "END-ISO-10303-21;"
+      ],
+      "log": {
+        "modelId": "model",
+        "mutations": [
+          { "id": "m1", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 2, "attributeName": "IfcBoundaryNodeCondition" },
+          { "id": "m2", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 3, "attributeName": "IfcBoundaryNodeConditionWarping" },
+          { "id": "m3", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 4, "attributeName": "IfcBoundaryEdgeCondition" },
+          { "id": "m4", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 5, "attributeName": "IfcBoundaryFaceCondition" }
+        ],
+        "exportedAt": 0,
+        "newEntities": [
+          { "expressId": 2, "type": "IfcBoundaryNodeCondition", "attributes": ["n2", 2000, null, null, 300, null, null] },
+          { "expressId": 3, "type": "IfcBoundaryNodeConditionWarping", "attributes": ["w2", 2000, null, null, null, null, null, 450] },
+          { "expressId": 4, "type": "IfcBoundaryEdgeCondition", "attributes": ["e2", 500, null, null, 600, null, null] },
+          { "expressId": 5, "type": "IfcBoundaryFaceCondition", "attributes": ["f2", 700, null, null] }
+        ]
+      },
+      "expectedLines": [
+        "#2=IFCBOUNDARYNODECONDITION('n2',2000.,$,$,300.,$,$);",
+        "#3=IFCBOUNDARYNODECONDITIONWARPING('w2',2000.,$,$,$,$,$,450.);",
+        "#4=IFCBOUNDARYEDGECONDITION('e2',500.,$,$,600.,$,$);",
+        "#5=IFCBOUNDARYFACECONDITION('f2',700.,$,$);"
+      ],
+      "forbiddenSubstrings": [
+        "IFCLINEARSTIFFNESSMEASURE(",
+        "IFCROTATIONALSTIFFNESSMEASURE(",
+        "IFCWARPINGMOMENTMEASURE(",
+        "IFCMODULUSOFLINEARSUBGRADEREACTIONMEASURE(",
+        "IFCMODULUSOFROTATIONALSUBGRADEREACTIONMEASURE(",
+        "IFCMODULUSOFSUBGRADEREACTIONMEASURE("
+      ]
+    },
+    {
+      "name": "ifc4-boundary-conditions-created",
+      "schema": "IFC4",
+      "source": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+        "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+        "FILE_SCHEMA(('IFC4'));",
+        "ENDSEC;",
+        "DATA;",
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "ENDSEC;",
+        "END-ISO-10303-21;"
+      ],
+      "log": {
+        "modelId": "model",
+        "mutations": [
+          { "id": "m1", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 2, "attributeName": "IfcBoundaryNodeCondition" }
+        ],
+        "exportedAt": 0,
+        "newEntities": [
+          { "expressId": 2, "type": "IfcBoundaryNodeCondition", "attributes": ["bc", true, 2000, null, null, null, null] }
+        ]
+      },
+      "expectedLines": [
+        "#2=IFCBOUNDARYNODECONDITION('bc',IFCBOOLEAN(.T.),IFCLINEARSTIFFNESSMEASURE(2000.),$,$,$,$);"
+      ],
+      "forbiddenSubstrings": []
+    },
+    {
+      "name": "ifc2x3-metric-and-applied-value-selects",
+      "schema": "IFC2X3",
+      "source": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+        "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+        "FILE_SCHEMA(('IFC2X3'));",
+        "ENDSEC;",
+        "DATA;",
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "ENDSEC;",
+        "END-ISO-10303-21;"
+      ],
+      "log": {
+        "modelId": "model",
+        "mutations": [
+          { "id": "m1", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 2, "attributeName": "IfcMetric" },
+          { "id": "m2", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 3, "attributeName": "IfcAppliedValue" }
+        ],
+        "exportedAt": 0,
+        "newEntities": [
+          { "expressId": 2, "type": "IfcMetric", "attributes": ["M", null, ".HARD.", null, null, null, null, ".EQUALTO.", null, "pass"] },
+          { "expressId": 3, "type": "IfcAppliedValue", "attributes": ["V", null, true, null, null, null] }
+        ]
+      },
+      "expectedLines": [
+        "#2=IFCMETRIC('M',$,.HARD.,$,$,$,$,.EQUALTO.,$,IFCTEXT('pass'));",
+        "#3=IFCAPPLIEDVALUE('V',$,.T.,$,$,$);"
+      ],
+      "forbiddenSubstrings": [
+        "IFCBOOLEAN("
+      ]
+    },
+    {
+      "name": "ifc4x3-rigid-operation-select",
+      "schema": "IFC4X3",
+      "source": [
+        "ISO-10303-21;",
+        "HEADER;",
+        "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+        "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+        "FILE_SCHEMA(('IFC4X3_ADD2'));",
+        "ENDSEC;",
+        "DATA;",
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "ENDSEC;",
+        "END-ISO-10303-21;"
+      ],
+      "log": {
+        "modelId": "model",
+        "mutations": [
+          { "id": "m1", "type": "CREATE_ENTITY", "timestamp": 0, "modelId": "model", "entityId": 2, "attributeName": "IfcRigidOperation" }
+        ],
+        "exportedAt": 0,
+        "newEntities": [
+          { "expressId": 2, "type": "IfcRigidOperation", "attributes": ["#1", "#1", "note", null, null] }
+        ]
+      },
+      "expectedLines": [
+        "#2=IFCRIGIDOPERATION(#1,#1,IFCDESCRIPTIVEMEASURE('note'),$,$);"
+      ],
+      "forbiddenSubstrings": []
+    }
+  ]
+}

@@ -74,7 +74,7 @@ const { getEntityLengthPlan } = await src('packages/export/src/unit-normalize.ts
 const { getAngleSlots, SEGMENTS_2D } = await src('packages/export/src/merged-unit-values.ts');
 const { entityLengthPlanSection } = await import('./lib/entity-length-plans.mjs');
 const { resolveExpressBase } = await src('packages/export/src/step-serialization.ts');
-const { getAttributeNamesForSchema, getAllAttributesForEntity, SCHEMA_REGISTRY, getSchemaRegistryForVersion } = await src('packages/parser/dist/index.js');
+const { getAttributeNamesForSchema, SCHEMA_REGISTRY, getSchemaRegistryForVersion } = await src('packages/parser/dist/index.js');
 const { ENTITIES_IFC2X3, ENTITIES_IFC4_EXPRESS, ENTITIES_IFC4X3, PropertyValueType } = await src('packages/data/dist/index.js');
 const { ENTITY_NAME_ALIASES, getAttributeNamesAcrossSchemas } = await src('packages/parser/dist/ifc-schema.js');
 
@@ -198,23 +198,50 @@ for (const [schema, table] of [['IFC2X3', ENTITIES_IFC2X3], ['IFC4', ENTITIES_IF
 retypeRows.sort();
 
 // Select qualification (`select-qualification.ts`): non-aggregate SELECT slots
-// of the pinned registry, and each select's defined-type leaves.
-const selectSlotRows = [];
-const selectsUsed = new Set();
-for (const upper of [...universe.keys()].sort()) {
-  getAllAttributesForEntity(universe.get(upper)).forEach((attr, i) => {
-    if (!attr.isArray && !attr.isList && !attr.isSet && Object.hasOwn(SCHEMA_REGISTRY.selects, attr.type)) {
-      selectSlotRows.push(`    (${JSON.stringify(upper)}, ${i}, ${JSON.stringify(attr.type)}),`);
-      selectsUsed.add(attr.type);
-    }
-  });
-}
-const selectLeafRows = [];
-for (const sel of [...selectsUsed].sort()) {
-  for (const [member, base] of getSelectDefinedLeaves(sel)) {
-    selectLeafRows.push(`    (${JSON.stringify(sel)}, ${JSON.stringify(member)}, ${JSON.stringify(base)}),`);
+// and each select's defined-type leaves across IFC2X3, IFC4 and IFC4X3 (#14981).
+// Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+const SELECT_SCHEMAS = [['IFC2X3', 1], ['IFC4', 2], ['IFC4X3', 4]];
+const selectSlotMasks = new Map();
+const selectsBySchema = new Map(SELECT_SCHEMAS.map(([s]) => [s, new Set()]));
+for (const [schema, bit] of SELECT_SCHEMAS) {
+  const registry = getSchemaRegistryForVersion(schema);
+  for (const [name, meta] of Object.entries(registry.entities)) {
+    const upper = name.toUpperCase();
+    const attrs = meta.allAttributes ?? meta.attributes ?? [];
+    attrs.forEach((attr, i) => {
+      if (!attr.isArray && !attr.isList && !attr.isSet && Object.hasOwn(registry.selects, attr.type)) {
+        const key = `${upper}\u0000${i}\u0000${attr.type}`;
+        selectSlotMasks.set(key, (selectSlotMasks.get(key) ?? 0) | bit);
+        selectsBySchema.get(schema).add(attr.type);
+      }
+    });
   }
 }
+const selectSlotRows = [...selectSlotMasks.entries()]
+  .map(([key, bits]) => {
+    const [upper, slot, selectName] = key.split('\u0000');
+    return [upper, Number(slot), selectName, bits];
+  })
+  .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1] || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0)))
+  .map(([upper, slot, selectName, bits]) => `    (${JSON.stringify(upper)}, ${slot}, ${JSON.stringify(selectName)}, ${bits}),`);
+
+const selectLeafMasks = new Map();
+const selectLeafOrder = [];
+const allSelectsUsed = [...new Set([...selectsBySchema.values()].flatMap((set) => [...set]))].sort();
+for (const sel of allSelectsUsed) {
+  for (const [schema, bit] of SELECT_SCHEMAS) {
+    if (!selectsBySchema.get(schema).has(sel)) continue;
+    const registry = getSchemaRegistryForVersion(schema);
+    for (const [member, base] of getSelectDefinedLeaves(sel, registry)) {
+      const key = `${sel}\u0000${member}\u0000${base}`;
+      if (!selectLeafMasks.has(key)) selectLeafOrder.push([sel, member, base, key]);
+      selectLeafMasks.set(key, (selectLeafMasks.get(key) ?? 0) | bit);
+    }
+  }
+}
+const selectLeafRows = selectLeafOrder.map(
+  ([sel, member, base, key]) => `    (${JSON.stringify(sel)}, ${JSON.stringify(member)}, ${JSON.stringify(base)}, ${selectLeafMasks.get(key)}),`,
+);
 const definedBaseRows = Object.keys(SCHEMA_REGISTRY.types)
   .map((t) => [t, resolveExpressBase(t)])
   .filter(([, b]) => b !== null)
@@ -294,15 +321,15 @@ pub static RETYPE_ROWS: &[(&str, &str, u16, u16)] = &[
 ${retypeRows.join('\n')}
 ];
 
-/// \`(UPPERCASE type, slot, SELECT name)\` for every non-aggregate SELECT slot
-/// (\`getSelectSlots\`), sorted.
-pub static SELECT_SLOTS: &[(&str, u8, &str)] = &[
+/// \`(UPPERCASE type, slot, SELECT name, schema mask)\` for every non-aggregate
+/// SELECT slot (\`getSelectSlots\`), sorted. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_SLOTS: &[(&str, u8, &str, u8)] = &[
 ${selectSlotRows.join('\n')}
 ];
 
-/// \`(SELECT, defined-type member, EXPRESS base)\` (\`getSelectDefinedLeaves\`),
-/// sorted by SELECT, members in the registry's order.
-pub static SELECT_LEAVES: &[(&str, &str, &str)] = &[
+/// \`(SELECT, defined-type member, EXPRESS base, schema mask)\` (\`getSelectDefinedLeaves\`),
+/// sorted by SELECT, members in the registries' order. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_LEAVES: &[(&str, &str, &str, u8)] = &[
 ${selectLeafRows.join('\n')}
 ];
 

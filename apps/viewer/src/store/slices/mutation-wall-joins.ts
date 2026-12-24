@@ -34,7 +34,7 @@ import type { ViewerState } from '../index.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale.js';
 import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls.js';
-import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
+import { readModelMutationView, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 
 /** Why a model cannot take wall joins at all, or null. */
 export function wallJoinRefusal(state: ViewerState, modelId: string): Refusal | null {
@@ -88,9 +88,9 @@ export function joinPlacedWallIn(
   const state = store.getState();
   const refusal = mutationRefusal(state, modelId) ?? wallJoinRefusal(state, modelId);
   if (refusal) return refused(refusal);
-  const target = modelEditTarget(state, modelId);
-  if (!target) return refused(modelUnavailable(modelId));
-  const { dataStore, view } = target;
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  const view = readModelMutationView(state, modelId);
+  if (!dataStore || !view) return refused(modelUnavailable(modelId));
   const scale = getModelLengthUnitScale(dataStore);
   const placed = readWallJoinTarget(dataStore, view, wallId, scale);
   if (!placed) return refused(editRefusal('editRefusal.wallJoinBody', { id: String(wallId) }));
@@ -148,12 +148,12 @@ export function reshapeWallsIn(
   const state = store.getState();
   const denial = mutationRefusal(state, modelId);
   if (denial) return refused(denial);
-  const target = modelEditTarget(state, modelId);
-  if (!target) return refused(modelUnavailable(modelId));
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  if (!dataStore) return refused(modelUnavailable(modelId));
   try {
     const result = recordModellingEdit(store, modelId, (_methods, draft) => {
-      const anchor = resolveWallJoinAnchor(target.dataStore, draft.getMutationView());
-      return reshapeWallsInStore(draft, target.dataStore, anchor, edits, options);
+      const anchor = resolveWallJoinAnchor(dataStore, draft.getMutationView());
+      return reshapeWallsInStore(draft, dataStore, anchor, edits, options);
     }, batchId);
     return { ok: true, walls: result.walls, droppedJoins: result.droppedRelIds.length };
   } catch (error) {
@@ -163,11 +163,12 @@ export function reshapeWallsIn(
 
 /** The walls joined to any of `wallIds` (not those themselves): the ones a change to `wallIds` re-cuts. */
 export function joinedPartnersOf(state: ViewerState, modelId: string, wallIds: readonly number[]): number[] {
-  const target = modelEditTarget(state, modelId);
-  if (!target) return [];
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  const view = readModelMutationView(state, modelId);
+  if (!dataStore || !view) return [];
   const own = new Set(wallIds);
   const partners = new Set<number>();
-  for (const rel of readWallJoinRels(target.dataStore, target.view, own)) {
+  for (const rel of readWallJoinRels(dataStore, view, own)) {
     for (const id of [rel.relatingId, rel.relatedId]) if (!own.has(id)) partners.add(id);
   }
   return [...partners];

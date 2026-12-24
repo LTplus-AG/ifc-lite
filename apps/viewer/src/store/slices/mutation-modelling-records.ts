@@ -52,6 +52,34 @@ export function readModelEditTarget(state: ViewerState, modelId: string): ModelE
   return { modelId, dataStore, view, editor };
 }
 
+const coldReadViews = new WeakMap<IfcDataStore, Map<string, MutablePropertyView>>();
+
+/**
+ * The model's registered mutation view, or, on a freshly opened model
+ * (`mutationViews` has no entry yet, #15068), a cached cold read-only view
+ * that is never registered: reading walls or joins must not mark the model as
+ * edited (#8947). Keyed weakly by `IfcDataStore` so closing or reloading a
+ * model drops the entry, and the first commit switches callers to the live
+ * view. Callers must not mutate the returned view.
+ */
+export function readModelMutationView(state: ViewerState, modelId: string): MutablePropertyView | null {
+  const dataStore = state.models.get(modelId)?.ifcDataStore;
+  if (!dataStore) return null;
+  const live = state.mutationViews.get(modelId);
+  if (live) return live;
+  let byModel = coldReadViews.get(dataStore);
+  if (!byModel) {
+    byModel = new Map();
+    coldReadViews.set(dataStore, byModel);
+  }
+  let cold = byModel.get(modelId);
+  if (!cold) {
+    cold = createModelMutationView(dataStore, modelId);
+    byModel.set(modelId, cold);
+  }
+  return cold;
+}
+
 /** A model's parsed data, its mutation view and the store's cached editor, created on first use. */
 export function modelEditTarget(state: ViewerState, modelId: string): ModelEditTarget | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;

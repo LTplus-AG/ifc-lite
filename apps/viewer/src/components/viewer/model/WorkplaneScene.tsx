@@ -14,6 +14,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { useViewerStore, type ViewerState } from '@/store';
+import { readModelMutationView } from '@/store/slices/mutation-modelling-records';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import type { Vec2 } from '@/lib/snap/types';
 import type { Workplane } from '@/lib/commands/modeling/types';
@@ -39,7 +40,7 @@ function grow(box: Box | null, p: Vec2): Box {
 function storeyPlanBounds(s: ViewerState, plane: Workplane, storeyId: number): Box {
   const modelId = plane.modelId;
   const store = s.models.get(modelId)?.ifcDataStore;
-  const view = s.mutationViews.get(modelId);
+  const view = readModelMutationView(s, modelId);
   let box: Box | null = null;
   if (store && view) {
     for (const axis of storeyWallAxes(store, view, storeyId)) box = grow(grow(box, axis.a), axis.b);
@@ -82,6 +83,7 @@ function workplaneOutline(s: ViewerState, plane: Workplane, storeyId: number): W
 export function WorkplaneScene() {
   const session = useViewerStore((s) => s.session);
   const models = useViewerStore((s) => s.models);
+  const mutationView = useViewerStore((s) => (session ? s.mutationViews.get(session.modelId) : undefined));
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const placement = useViewerStore((s) => s.modelPlacement);
   const projector = useSceneProjector();
@@ -91,13 +93,14 @@ export function WorkplaneScene() {
   }, [projector, session?.workplane]);
   const outline = useMemo(() => {
     void mutationVersion; // walls drawn or moved change the extent
+    void mutationView;
     void placement;
     if (!session?.workplane || session.storeyId === null) return null;
     const s = useViewerStore.getState();
     const plane = resolveWorkplane(s, session.modelId, session.workplane);
     return 'refused' in plane ? null : workplaneOutline(s, plane, session.storeyId);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resolveWorkplane and storeyPlanBounds read the models from the store, so models is their change key.
-  }, [session?.modelId, session?.storeyId, session?.workplane, models, mutationVersion, placement]);
+  }, [session?.modelId, session?.storeyId, session?.workplane, models, mutationView, mutationVersion, placement]);
 
   if (!outline) return null;
   return (

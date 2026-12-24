@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
+import { readModelMutationView } from '@/store/slices/mutation-modelling-records';
 import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
 
@@ -18,7 +19,7 @@ let cache: {
 export function modelWallAxes(modelId: string, storeyId: number): ReadonlyMap<number, WallAxis> {
   const s = useViewerStore.getState();
   const store = s.models.get(modelId)?.ifcDataStore;
-  const view = s.mutationViews.get(modelId);
+  const view = readModelMutationView(s, modelId);
   if (!store || !view) return EMPTY;
   if (!cache || cache.modelId !== modelId || cache.storeyId !== storeyId
     || cache.version !== s.mutationVersion || cache.store.deref() !== store || cache.view.deref() !== view) {

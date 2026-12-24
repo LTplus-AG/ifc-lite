@@ -7,8 +7,8 @@
  * (`serializeEntitySubgraph`) through `remeshOnApi` — the exact body of
  * `remesh.worker.ts` — must produce the same triangles as meshing the whole
  * file on load, with the load's frame, style wire, material colours and
- * config. Compared per element by an FNV-1a hash of positions + indices, and
- * by colour and local-frame origin (world = origin + position, so the RTC
+ * config. Compared per element by an FNV-1a hash of positions + indices, by
+ * texture, and by colour and local-frame origin (world = origin + position, so the RTC
  * frame lands in the origin rather than in the positions).
  *
  * Runs against the built packages (`dist/`) and the real wasm runtime.
@@ -55,6 +55,16 @@ function placementAndColour(meshes) {
   return meshes.map((mesh) => `${Array.from(mesh.color)}@${Array.from(mesh.origin ?? [0, 0, 0])}`).join('|');
 }
 
+/** The texture each mesh shows, how it repeats and where: `-` when it has none. */
+function textures(meshes) {
+  return meshes.map((mesh) => {
+    const rgba = mesh.texture?.rgba ?? mesh.textureRgba;
+    const image = mesh.textureRef?.url || mesh.textureUrl || (rgba?.length ? `pixels ${Array.from(rgba)}` : '');
+    const from = mesh.textureRef ?? mesh.texture ?? { repeatS: mesh.textureRepeatS, repeatT: mesh.textureRepeatT };
+    return image ? `${image} ${Boolean(from.repeatS)} ${Boolean(from.repeatT)} @${Array.from(mesh.uvs ?? [])}` : '-';
+  }).join('|');
+}
+
 /** Mesh the whole file once, grouped by express id, in `frame`. */
 function loadMeshes(api, bytes, frame) {
   // The viewer captures the wire the same way, through a separate whole-file
@@ -77,7 +87,9 @@ function loadMeshes(api, bytes, frame) {
         if (!mesh) continue;
         try {
           const list = byId.get(mesh.expressId) ?? [];
-          list.push({ positions: mesh.positions, indices: mesh.indices, color: mesh.color, origin: mesh.origin, geometryItemId: mesh.geometryItemId });
+          list.push({ positions: mesh.positions, indices: mesh.indices, color: mesh.color, origin: mesh.origin, geometryItemId: mesh.geometryItemId,
+            uvs: mesh.uvs, textureUrl: mesh.textureUrl, textureRgba: mesh.textureRgba,
+            textureRepeatS: mesh.textureRepeatS, textureRepeatT: mesh.textureRepeatT });
           byId.set(mesh.expressId, list);
         } finally {
           mesh.free();
@@ -127,6 +139,7 @@ function remeshDiffs(api, store, load, targets) {
       assert.equal(mesh.appearanceSource?.sourceIndices, mesh.indices, `#${id}: a re-meshed item carries no canonical corner provenance`);
     }
     if (fnv(result.meshes) !== fnv(expected) || placementAndColour(result.meshes) !== placementAndColour(expected)
+      || textures(result.meshes) !== textures(expected)
       || itemProvenance(result.meshes) !== itemProvenance(expected)) diffs.push(id);
     meshed++;
   }
@@ -151,6 +164,9 @@ const FIXTURES = [
   },
 ];
 
+/** Colours per triangle (#17), a texture (#28), and each of them on a cut shape (#38, #57). */
+const PRESENTATION = new URL('../../tests/fixtures/synthetic-retained/f-t-face-set-presentation.ifc', import.meta.url);
+
 /** Register the re-mesh contracts. Async: parsing the fixtures is. */
 export async function runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, test, skip }) {
   console.log('\n📋 Re-mesh from entity subgraph (#6232)');
@@ -174,6 +190,28 @@ export async function runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, 
           assert.ok(targets.length >= fixture.min, `expected meshed ${fixture.types?.join('/') ?? 'products'} in ${fixture.path}`);
           const { diffs, meshed } = remeshDiffs(api, store, load, targets);
           assert.deepEqual(diffs, [], `${diffs.length}/${meshed} elements differ from the load`);
+        });
+      }
+    }
+
+    {
+      const file = readFileSync(PRESENTATION, 'utf8');
+      // The same shapes with a second map each, first in the file and higher by id.
+      const texture = /#22=(IFCINDEXEDTRIANGLETEXTUREMAP)\(\(#20\)(.*)/;
+      const doubled = file
+        .replace('#11=IFCINDEXEDCOLOURMAP', '#90=IFCINDEXEDCOLOURMAP(#9,1.,#10,(3,3,3,3,3,3,3,3,3,3,3,1));\n#11=IFCINDEXEDCOLOURMAP')
+        .replace(texture, "#91=IFCIMAGETEXTURE(.F.,.T.,$,$,$,'first.png');\n#92=$1((#91)$2\n$&");
+      for (const [name, text, picture, red] of [['its', file, 'checker.png', 4], ['the first of two', doubled, 'first.png', 1]]) {
+        const bytes = new TextEncoder().encode(text);
+        const store = await new IfcParser().parseColumnar(bytes.slice().buffer);
+        test(`a re-meshed element keeps ${name} colours per triangle and texture`, () => {
+          const load = loadMeshes(api, bytes);
+          const reds = load.byId.get(17).find((mesh) => mesh.color[0] === 1 && mesh.color[1] === 0);
+          assert.equal(reds?.indices.length / 3, red, '#17: red triangles on load');
+          assert.ok(textures(load.byId.get(28)).startsWith(picture), '#28: its picture on load');
+          const targets = targetsOf(store, load.byId);
+          for (const id of [17, 28, 38, 57]) assert.ok(targets.includes(id), `#${id} meshed on load`);
+          assert.deepEqual(remeshDiffs(api, store, load, targets), { diffs: [], meshed: targets.length });
         });
       }
     }

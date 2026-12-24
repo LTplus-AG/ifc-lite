@@ -13,7 +13,7 @@ import { formatSize } from '../../lib/unbounded/opfs-quota-guard.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
-import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
+import { webGPUUnavailable } from '../useWebGPU.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
 
@@ -61,7 +61,7 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
 export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' | 'fallback'> {
   const { file, modelId, signal, isCurrent } = args;
   // The load mounts the viewport, so the renderer may still be starting here.
-  const renderer = await waitRendererReady(() => !isCurrent() || signal.aborted, RENDERER_START_MS);
+  const renderer = await waitRendererReady(() => !isCurrent() || signal.aborted);
   if (!isCurrent() || signal.aborted) return 'handled';
   if (!renderer) {
     if (args.fallbackAllowed) {
@@ -90,7 +90,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   const session = new UnboundedSessionCoordinator(
     file,
     renderer,
-    (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
+    (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted))),
     (onRendererChanged) => {
       const read = () => {
         const current = getGlobalRenderer();

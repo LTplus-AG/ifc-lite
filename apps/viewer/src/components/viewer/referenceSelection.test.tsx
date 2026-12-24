@@ -232,7 +232,7 @@ test('RTC-only frame changes retain normal reference picking (#4308)', async () 
 
 test('#9232 Select rechecks after reference readback before the IFC pick', async () => {
   const f = await fixture();
-  Object.assign(f.ctx.renderer, { renderWithResult: () => true, getGPUDevice: () => null });
+  Object.assign(f.ctx.renderer, { renderWithResult: () => true, pendingFrameTables: () => null, getGPUDevice: () => null });
   const unregister = registerViewportCapture(f.ctx.renderer, f.canvas, () => ({}));
   try {
     f.setReferencePick(async () => null);
@@ -256,7 +256,7 @@ test('#9232 Select rechecks after reference readback before the IFC pick', async
 
 test('#9232 a refused Select click breaks the double-click chain so Ctrl still toggles', async () => {
   const f = await fixture(); f.setReferencePick(async () => null);
-  Object.assign(f.ctx.renderer, { renderWithResult: () => true, getGPUDevice: () => null });
+  Object.assign(f.ctx.renderer, { renderWithResult: () => true, pendingFrameTables: () => null, getGPUDevice: () => null });
   const unregister = registerViewportCapture(f.ctx.renderer, f.canvas, () => ({}));
   const dateNow = Date.now;
   Date.now = () => 10000;

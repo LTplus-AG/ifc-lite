@@ -1,0 +1,107 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The title block, bottom right on every sheet. Here it is the instrument. */
+
+.world {
+  --block: 92px;
+  /* The whole instrument with an open note: never more of the picture than this. At rest it is less than half. */
+  --tall: max(min(500px, 100svh - 48px), 55svh);
+  --margin: 72px;
+}
+.world .block {
+  position: fixed; z-index: 5; right: var(--edge); bottom: var(--edge); width: var(--panel); height: var(--block);
+  max-width: none; margin: 0; padding: 0; display: grid; grid-template: 51px 1fr / 184px 1fr 76px;
+  background: var(--ifl-paper); border: var(--rule);
+}
+.world .block .row { display: flex; align-items: center; min-width: 0; }
+.block .k { color: var(--ifl-ink-3); font-size: 0.6875rem; }
+.world .block > :is(.sheet, .scale, .steps) { border-bottom: var(--rule); }
+
+.world .block > .sheet { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-left: 20px; }
+.cell { line-height: 1.25; white-space: nowrap; }
+.cell.no { order: -1; display: flex; gap: 0.4em; font-size: 0.6875rem; color: var(--ifl-ink-3); }
+.cell #entity { font: 400 0.75rem var(--ifl-mono); }
+
+.world .block > .scale { grid-area: 1 / 2; justify-content: flex-end; padding-right: 14px; }
+.world .block > .scale .k { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.odo { display: flex; align-items: flex-start; height: 28px; overflow: hidden; font-size: 1.375rem; line-height: 28px; font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.odo span { display: block; white-space: pre; }
+.odo .d { width: 0.61em; text-align: center; transition: transform 0.16s linear; will-change: transform; }
+.odo .d::before { content: '0\A 1\A 2\A 3\A 4\A 5\A 6\A 7\A 8\A 9'; display: block; }
+.odo .c::before { content: attr(data-char); }
+
+.world .block .steps { grid-area: 1 / 3; display: flex; }
+.steps button { flex: 1; border: 0; border-left: var(--rule); background: none; padding: 0; cursor: pointer; }
+.steps svg { width: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; vertical-align: middle; }
+:is(.steps button, .world .fold):active { background: var(--ifl-ink); color: var(--ifl-paper); }
+
+.world .block .modes { grid-area: 2 / 1 / 3 / 4; justify-self: start; gap: 14px; padding-left: 20px; }
+.modes label { height: 100%; position: relative; cursor: pointer; }
+.modes input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.modes input + span { display: grid; place-items: center; height: 100%; font-size: 0.8125rem; font-weight: 600; color: var(--ifl-ink-3); }
+.modes label:active span { color: var(--ifl-ink); }
+.modes :checked + span { color: var(--ifl-ink); text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 0.35em; }
+.modes :focus-visible + span { outline: 2px solid var(--ifl-focus); outline-offset: 2px; }
+.world .block .links { grid-area: 2 / 1 / 3 / 4; justify-self: end; gap: 16px; padding-right: 20px; font-size: 0.8125rem; }
+.world .links a { display: flex; align-items: center; min-height: 39px; }
+/* The name stands at the head of the sheet, on the same paper as the margin. */
+.world .links .brand { position: fixed; top: 0; left: var(--margin); min-height: 40px; margin: 0; padding: 0 14px 0 16px; background: var(--ifl-paper); border: var(--rule); border-width: 0 1px 1px 0; font-size: 1rem; }
+
+/* The binding margin: a sheet has a wide one on the left. Ten places on a logarithmic scale. */
+.world .ruler {
+  display: block; position: fixed; z-index: 4; inset: 0 auto 0 0; width: var(--margin); padding: var(--edge) 0;
+  background: var(--ifl-paper); border-right: var(--rule);
+}
+.ruler ol { position: relative; height: 100%; }
+.ruler .marks { position: absolute; inset: var(--edge) 0; pointer-events: none; }
+.ruler li { position: absolute; left: 0; right: 0; top: calc(var(--at) * 100%); height: 0; }
+.ruler a { position: absolute; inset: -14px 0 auto 0; height: 28px; display: flex; align-items: center; justify-content: flex-end; padding-right: 20px; text-decoration: none; }
+/* The mark stays at its size. Where sizes crowd, the figure steps aside. */
+.ruler .size { transform: translateY(var(--nudge, 0)); font: 400 0.6875rem var(--ifl-mono); color: var(--ifl-ink-2); white-space: nowrap; }
+.ruler a::after { content: ''; position: absolute; right: 0; top: 50%; width: 12px; border-top: var(--rule); }
+.ruler .name { position: absolute; left: calc(100% + 18px); padding: 4px 8px; background: var(--ifl-paper); border: var(--rule); font: 400 0.75rem var(--ifl-mono); opacity: 0; pointer-events: none; }
+.ruler a:focus-visible .name { opacity: 1; }
+.ruler a[aria-current] .size { color: var(--ifl-ink); }
+.ruler .tick { position: absolute; right: 0; top: calc(var(--at) * 100%); width: 5px; border-top: 1px solid var(--ifl-line-strong); }
+/* Outside the edge, clear of the figures. As tall as the scale, so it moves in shares of it. */
+.ruler .hand { position: absolute; inset: 0 -14px 0 auto; width: 22px; pointer-events: none; will-change: transform; }
+.ruler .hand::before { content: ''; position: absolute; inset: -1px 0 auto; height: 3px; background: var(--ifl-red); }
+
+/* A scale bar, as on a map: the length is round, the bar stretches. */
+.world .bar { display: block; position: fixed; z-index: 3; left: var(--margin); bottom: 0; padding: 6px 14px 12px var(--edge); background: var(--ifl-paper); border: var(--rule); border-width: 1px 1px 0 0; pointer-events: none; }
+.bar i { display: block; width: var(--w, 120px); height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px; }
+.bar b { display: block; height: 20px; font: 400 0.8125rem/18px var(--ifl-mono); }
+
+/* Whose land this is, in the corner of the picture. */
+.world .source { display: block; position: fixed; z-index: 3; top: 0; right: 0; padding: 0 12px; background: var(--ifl-paper); border: var(--rule); border-width: 0 0 1px 1px; font-size: 0.75rem; line-height: 26px; text-decoration: none; }
+.world .source:active { text-decoration: underline; }
+.world .source[hidden] { display: none; }
+
+/* What is under the pointer, on a leader line. */
+.world .callout { display: block; position: fixed; z-index: 6; left: 0; top: 0; width: max-content; max-width: 300px; pointer-events: none; will-change: transform; }
+.callout .leader { position: absolute; width: 28px; height: 1.5px; top: 16px; background: var(--ink); right: 100%; }
+.callout .leader::before { content: ''; position: absolute; left: -2px; top: -4px; height: 9px; border-left: 1.5px solid var(--ink); }
+.callout[data-side='left'] .leader { right: auto; left: 100%; }
+.callout[data-side='left'] .leader::before { left: auto; right: -2px; }
+.callout:is([data-side='above'], [data-side='below']) .leader { width: 1.5px; height: 28px; left: var(--point); right: auto; top: 100%; }
+.callout[data-side='below'] .leader { top: auto; bottom: 100%; }
+.callout:is([data-side='above'], [data-side='below']) .leader::before { left: -4px; top: 100%; width: 9px; height: 0; border-left: 0; border-top: 1.5px solid var(--ink); }
+.callout[data-side='below'] .leader::before { top: 0; }
+.callout .card { padding: 9px 12px 10px; background: var(--ifl-paper); border: var(--rule); font-size: var(--small); line-height: 1.4; }
+.callout .card > * { display: block; }
+.callout code { font-size: 0.75rem; }
+.callout .card b { font-weight: 600; }
+.callout .id { color: var(--ifl-ink-3); }
+.callout .card dl { margin-top: 6px; padding-top: 6px; border-top: var(--thin); display: grid; grid-template-columns: auto auto; gap: 1px 14px; }
+.callout dt { color: var(--ifl-ink-3); }
+.callout dd { text-align: right; overflow-wrap: anywhere; }
+
+@media (hover: hover) and (pointer: fine) {
+  .steps button:hover { background: var(--ifl-ink); color: var(--ifl-paper); }
+  .modes label:hover span { color: var(--ifl-ink); }
+  .ruler a:hover .name { opacity: 1; }
+  .ruler a:hover .size { color: var(--ifl-ink); text-decoration: underline; text-underline-offset: 0.2em; }
+  .world .source:hover { text-decoration: underline; }
+}

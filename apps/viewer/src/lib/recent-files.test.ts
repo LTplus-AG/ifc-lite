@@ -28,6 +28,8 @@ import {
   getCachedFileNames,
   getCachedFile,
 } from './recent-files.js';
+import { decideCacheHit } from '../hooks/cacheTier.js';
+import { PLACEMENT_IDENTITY_PREFIX } from './model-placement/source-identity.js';
 
 interface MemoryStorageLike {
   getItem(key: string): string | null;
@@ -237,6 +239,16 @@ describe('IndexedDB blob cache — round trip', () => {
     assert.deepStrictEqual(warnings, [], 'the happy path must stay quiet');
   });
 
+  it('#14864 gives a file back with its own date, so its stored model still counts as current', async () => {
+    const opened = new File([new Uint8Array([1])], 'dated.ifc', { lastModified: 1_783_106_247_580 });
+    await cacheFileBlobs([opened]);
+    const file = await getCachedFile('dated.ifc');
+    assert.strictEqual(file?.lastModified, opened.lastModified);
+    const verdict = (freshMtime?: number) => decideCacheHit({ sourceDecoupled: true, storedMtime: opened.lastModified, freshMtime, fullSourceHash: `${PLACEMENT_IDENTITY_PREFIX}x` }).serve;
+    assert.strictEqual(verdict(file.lastModified), true);
+    assert.strictEqual(verdict(opened.lastModified + 1), false, 'a file that changed still replaces its stored model');
+  });
+
   it('answers null for a name that was never cached', async () => {
     assert.strictEqual(await getCachedFile('never-seen.ifc'), null);
   });
@@ -278,5 +290,6 @@ describe('IndexedDB blob cache — round trip', () => {
     const back = await getCachedFile('legacy.ifc');
     assert.ok(back, 'a legacy ArrayBuffer record must still load');
     assert.deepStrictEqual(new Uint8Array(await back.arrayBuffer()), new Uint8Array([7, 8, 9]));
+    assert.strictEqual(back.lastModified, 0, 'its date is unknown (#14864), not the current time');
   });
 });

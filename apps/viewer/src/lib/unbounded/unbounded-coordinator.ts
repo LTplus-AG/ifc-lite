@@ -6,12 +6,13 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { browserStorageProbeEnv, checkUnboundedStorageSupport, requestPersistentStorage } from './opfs-quota-guard.js';
+import { checkStorageAndMakeRoom } from './opfs-admission.js';
+import { requestPersistentStorage } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driver.js';
-import { scanTransfers, type ScanCompletePayload } from './unbounded-scan-protocol.js';
+import type { ScanCompletePayload } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
 import { addPlacementElevations } from './storey-placement-elevation.js';
 import { buildSpatialHierarchyFacade } from './unbounded-spatial-tree.js';
@@ -102,12 +103,11 @@ export class UnboundedSessionCoordinator {
     }
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {
-      const support = await checkUnboundedStorageSupport(file.size,
-        browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported));
-      signal.throwIfAborted();
-      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
       const fingerprint = await streamingFileKey(file);
       signal.throwIfAborted();
+      const support = await checkStorageAndMakeRoom(opfs, fingerprint, file.size);
+      signal.throwIfAborted();
+      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
       await this.ensureLiveRenderer(true);
       signal.throwIfAborted();
       callbacks.onAdmitted();
@@ -357,7 +357,8 @@ export class UnboundedSessionCoordinator {
     store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
       file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
-    }, ids => opfs.lookupTileSideData(ids, scanTransfers({ ids })));
+    }, ids => opfs.lookupTileSideData(ids));
+    opfs.onFailure = error => this.track(Promise.reject(error), cb);
     store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
     const indexState: BoundIndexState<SessionCallbacks> = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb };
     this.boundIndex = indexState;
@@ -366,8 +367,7 @@ export class UnboundedSessionCoordinator {
       this.attachedSession.boundsMaxYup = boundsMaxYup;
       this.attachedSession.previewBuffer = null;
     }
-    const liveLayer = this.layer;
-    const liveDevice = this.renderer.getGPUDevice();
+    const liveLayer = this.layer, liveDevice = this.renderer.getGPUDevice();
     if (liveLayer && liveDevice === this.attachedDevice && this.renderer.getExternalTileLayer() === liveLayer) {
       this.bindActiveIndex(liveLayer, indexState, meshers, { store, opfs });
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {

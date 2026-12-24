@@ -1,0 +1,76 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<footer id="index" class="index" aria-labelledby="index-h">
+  <div class="index-head">
+    <h2 id="index-h" tabindex="-1">Sheet index</h2>
+    <button class="btn" type="button" data-close-index hidden>Close</button>
+  </div>
+  <div class="index-body">
+    <nav aria-label="All sheets"><ol class="register"><!-- register --></ol></nav>
+    <div class="index-side">
+      <section aria-labelledby="docs-h">
+        <h3 id="docs-h">Documentation</h3>
+        <ul>
+          <li><a href="/docs/">All documentation</a></li>
+          <li><a href="/docs/guide/quickstart/">Quick start</a></li>
+          <li><a href="/docs/guide/installation/">Installation</a></li>
+          <li><a href="/docs/api/typescript/">TypeScript API</a></li>
+          <li><a href="/docs/api/rust/">Rust API</a></li>
+          <li><a href="/docs/api/python/">Python API</a></li>
+          <li><a href="/docs/api/wasm/">WebAssembly API</a></li>
+          <li><a href="/docs/guide/embedding/">Embed the viewer</a></li>
+          <li><a href="/docs/guide/desktop/">Your own desktop app</a> <span class="fine">we ship none</span></li>
+        </ul>
+      </section>
+      <section aria-labelledby="pack-h">
+        <h3 id="pack-h">Packages</h3>
+        <ul class="packs">
+          <li><a href="https://www.npmjs.com/package/create-ifc-lite">create-ifc-lite</a><span>project templates</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/parser">@ifc-lite/parser</a><span>read IFC</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/geometry">@ifc-lite/geometry</a><span>make meshes</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/renderer">@ifc-lite/renderer</a><span>draw with WebGPU</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/query">@ifc-lite/query</a><span>ask, fluent or SQL</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/mutations">@ifc-lite/mutations</a><span>edit</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/export">@ifc-lite/export</a><span>write IFC and others</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/drawing-2d">@ifc-lite/drawing-2d</a><span>plans and sections</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/ids">@ifc-lite/ids</a><span>validate</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/clash">@ifc-lite/clash</a><span>find clashes</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/bcf">@ifc-lite/bcf</a><span>exchange issues</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/cli">@ifc-lite/cli</a><span>terminal</span></li>
+          <li><a href="https://www.npmjs.com/package/@ifc-lite/mcp">@ifc-lite/mcp</a><span>agents</span></li>
+        </ul>
+        <p><a href="/docs/api/typescript/">All {{packages.count}} packages</a></p>
+      </section>
+      <section aria-labelledby="proj-h">
+        <h3 id="proj-h">Project</h3>
+        <ul>
+          <li><a href="https://github.com/LTplus-AG/ifc-lite">GitHub</a></li>
+          <li><a href="https://github.com/LTplus-AG/ifc-lite/issues">Report an issue</a></li>
+          <li><a href="https://discord.gg/NtGyhM9pCX">Discord</a></li>
+          <li><a href="https://github.com/LTplus-AG/ifc-lite/blob/main/CONTRIBUTING.md">Contribute</a></li>
+          <li><a href="https://github.com/LTplus-AG/ifc-lite/blob/main/LICENSE">Licence, MPL-2.0</a></li>
+        </ul>
+      </section>
+    </div>
+    <section id="results" class="results" aria-labelledby="results-h">
+      <h3 id="results-h">Benchmark, all {{bench.models}} models</h3>
+      <p>Seconds to parse a file and turn it into triangles, read out in JavaScript for the two WebAssembly engines. IFClite {{bench.version}} and {{bench.webifc}} on {{bench.hardware}}. One cold run per file, {{bench.recorded}}. IFClite is at {{engine.version}} now, not measured here. IFClite cuts openings exactly, web-ifc approximates them, so the results differ in quality as well as time. <a href="https://github.com/louistrue/profiling/tree/apples-to-apples-with-native">Method and raw runs</a></p>
+      <div class="scroll" tabindex="0" role="region" aria-labelledby="results-h">
+        <table>
+          <thead><tr><th scope="col">Model</th><th scope="col">MB</th><th scope="col">Products</th><th scope="col">IFClite native<br>10 threads</th><th scope="col">IFClite WebAssembly<br>1 thread</th><th scope="col">web-ifc<br>1 thread</th></tr></thead>
+          <tbody>
+<!-- bench-rows -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  <section id="credits" class="credits" aria-labelledby="credits-h">
+    <h3 id="credits-h">Credits</h3>
+<!-- credits -->
+  </section>
+  <div class="index-foot">
+    <p><a href="https://ifclite.com">Viewer, ifclite.com</a> <span aria-current="page">Toolkit, ifclite.dev</span></p>
+    <p><span>LTplus AG, Switzerland</span> <a href="#credits">© swisstopo and other credits</a></p>
+    <button class="btn" type="button" data-theme-toggle hidden>Dark</button>
+  </div>
+</footer>

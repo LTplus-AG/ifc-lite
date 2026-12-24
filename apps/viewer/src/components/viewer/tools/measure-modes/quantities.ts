@@ -25,6 +25,8 @@
  * that won recorded so the reader can see which one it was.
  */
 
+import type { Quantity } from '@ifc-lite/data';
+
 /**
  * Whether a quantity includes or excludes openings, read off its name prefix.
  *
@@ -40,8 +42,12 @@ export type QuantityBasis = 'net' | 'gross' | 'unqualified';
 /** The minimal shape this module needs from an extracted quantity set. */
 export interface QuantitySetLike {
   name: string;
-  quantities: ReadonlyArray<{ name: string; type: number; value: number }>;
+  quantities: ReadonlyArray<MeasuredQuantity>;
 }
+
+/** One extracted quantity, with the `Unit` it declares for itself, if any. */
+export type MeasuredQuantity =
+  Pick<Quantity, 'name' | 'value' | 'explicitUnitSiScale' | 'explicitUnitUnresolved'> & { type: number };
 
 /** One quantity chosen to represent a (type, basis) bucket for one element. */
 export interface PickedQuantity {
@@ -58,8 +64,10 @@ export interface PickedQuantity {
 }
 
 /**
- * Converts one raw quantity value from the file's declared unit into SI base
- * (metres, square metres, cubic metres, kilograms).
+ * Converts one raw quantity from its unit into SI base (metres, square metres,
+ * cubic metres, kilograms). Takes the whole quantity because it can declare its
+ * own `Unit`, which wins over the file's (#14956). NaN when that unit cannot be
+ * read: nobody can say how large the quantity is.
  *
  * This exists because a federation can mix units: a millimetre model and a
  * metre model both declare a `NetVolume`, and adding those numbers as they
@@ -69,9 +77,9 @@ export interface PickedQuantity {
  *
  * Omitting it is legitimate ONLY when every value is already SI.
  */
-export type ToSiConverter = (value: number, quantityType: number) => number;
+export type ToSiConverter = (quantity: MeasuredQuantity) => number;
 
-const IDENTITY_SI: ToSiConverter = (value) => value;
+const IDENTITY_SI: ToSiConverter = (quantity) => quantity.value;
 
 /**
  * `QuantityType` values this tool reports. Count and Time are deliberately
@@ -138,6 +146,13 @@ const BASIS_ORDER: Readonly<Record<QuantityBasis, number>> = {
   unqualified: 2,
 };
 
+/** What one element contributes to the totals, and what had to stay out. */
+export interface ElementQuantities {
+  picked: PickedQuantity[];
+  /** Quantities that would have been picked, but whose own unit cannot be read. */
+  unreadable: number;
+}
+
 /**
  * Choose at most one quantity per (type, basis) bucket for a single element.
  *
@@ -151,8 +166,9 @@ const BASIS_ORDER: Readonly<Record<QuantityBasis, number>> = {
 export function pickElementQuantities(
   qsets: ReadonlyArray<QuantitySetLike>,
   toSi: ToSiConverter = IDENTITY_SI,
-): PickedQuantity[] {
+): ElementQuantities {
   const chosen = new Map<string, { picked: PickedQuantity; rank: number }>();
+  const unreadable = new Map<string, number>();
 
   for (const qset of qsets) {
     for (const q of qset.quantities) {
@@ -167,11 +183,14 @@ export function pickElementQuantities(
       // and the pick is stable under the extractor's set ordering.
       if (existing && existing.rank <= rank) continue;
 
-      const si = toSi(q.value, q.type);
+      const si = toSi(q);
       // A converter that returns garbage must not poison the total either —
       // the finiteness check above was on the RAW value, which says nothing
       // about what came back.
-      if (!Number.isFinite(si)) continue;
+      if (!Number.isFinite(si)) {
+        unreadable.set(key, Math.min(rank, unreadable.get(key) ?? rank));
+        continue;
+      }
 
       chosen.set(key, {
         rank,
@@ -185,10 +204,14 @@ export function pickElementQuantities(
     }
   }
 
-  return [...chosen.values()]
-    .map((c) => c.picked)
-    .sort((a, b) =>
-      a.quantityType - b.quantityType || BASIS_ORDER[a.basis] - BASIS_ORDER[b.basis]);
+  return {
+    picked: [...chosen.values()]
+      .map((c) => c.picked)
+      .sort((a, b) =>
+        a.quantityType - b.quantityType || BASIS_ORDER[a.basis] - BASIS_ORDER[b.basis]),
+    // A better-ranked quantity found later would have replaced it anyway.
+    unreadable: [...unreadable].filter(([key, rank]) => (chosen.get(key)?.rank ?? Infinity) >= rank).length,
+  };
 }
 
 /** A (type, basis) total across a selection of elements. */

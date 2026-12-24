@@ -14,6 +14,7 @@
  */
 
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { copyLiftedPositions } from '@/lib/held-lift';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { remeshAuthoredElement } from './authoredFallbackMesh.js';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
@@ -98,7 +99,7 @@ export function stashAndPruneEntityMesh(
       if (idx < 0 || idx >= snap.positions.length) return undefined;
       const origin = snap.origins[idx];
       return {
-        positions: new Float32Array(snap.positions[idx]),
+        positions: copyLiftedPositions(snap.positions[idx]),
         normals: snap.normals[idx] ? new Float32Array(snap.normals[idx]!) : undefined,
         origin: origin ? [...origin] : undefined,
         geometryAabb: snap.geometryAabbs[idx],

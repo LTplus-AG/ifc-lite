@@ -6,7 +6,7 @@ import { useCallback, useMemo, type RefObject } from 'react';
 import type { PickResult, Renderer } from '@ifc-lite/renderer/core';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { loadedInstancedModelIndices } from '@/lib/visibility/model-hidden-entities.js';
-import { currentLevelYForModels } from '@/lib/level-arrival';
+import { useSceneLevelY } from '@/hooks/useSceneLevelY';
 import { useViewerStore } from '@/store';
 import type { FederatedModel, SectionPlane } from '@/store/types';
 import {
@@ -89,14 +89,13 @@ export function useViewportRuntimeHooks(p: UseViewportRuntimeHooksParams): void 
     pruneGeometryMeshes, clearPendingMeshTranslations, clearPendingMeshRotations,
   } = useColorUpdateState();
 
-  const appliedEntityLevelOffsets = useViewerStore((s) => s.appliedEntityLevelOffsets);
   // modelId → express-id offset, for re-homing a federated model's instanced shard occurrences (#1912).
   const modelIdToOffset = useMemo(() => {
     const map = new Map<string, number>();
     for (const [modelId, model] of models) map.set(modelId, model.idOffset ?? 0);
     return map;
   }, [models]);
-  const currentLevelY = useMemo(() => currentLevelYForModels(models, appliedEntityLevelOffsets), [appliedEntityLevelOffsets, models]);
+  const currentLevelY = useSceneLevelY();
   // Hidden models retain their one-time instance uploads; useVisibilityState masks them without changing user hides or isolation (#4428).
   const presentInstancedModelIndices = useMemo(() => loadedInstancedModelIndices(models, modelIdToIndex), [modelIdToIndex, models]);
   const appearanceSourceGeometry = useAppearanceSourceGeometry(models, modelIdToIndex, p.geometryContentVersion);

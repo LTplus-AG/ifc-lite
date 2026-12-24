@@ -42,7 +42,7 @@ async function findProductPixel(
 
 /** Bridge the gigabyte probe's init script to this session only. Camera changes
  * go through normal demand scheduling. The harness performs the actual pick. */
-type ProbeDemand = Pick<TileDemand, 'setProbeTile' | 'probeProductBounds'>;
+type ProbeDemand = Pick<TileDemand, 'setProbeTile' | 'partWith' | 'hasFailed' | 'probeProductBounds'>;
 
 export function attachStreamingProbe(
   signal: AbortSignal, warmHit: boolean,
@@ -91,14 +91,19 @@ export function attachStreamingProbe(
       if (!activeDemand || focusing) throw new Error('Streaming focus is unavailable');
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
       focusing = true;
-      activeDemand.setProbeTile(tile);
+      activeDemand.setProbeTile(tile, id);
       let ready = false;
       try {
         const camera = renderer.getCamera();
         camera.fitToBounds(xyz(tile.min), xyz(tile.max));
         renderer.requestRender();
-        while (!layer.getTileBounds(tile.tileId) && !deadline.aborted) await frame();
-        if (deadline.aborted) throw new Error('Streaming tile ' + tile.tileId + ' did not become resident for product ' + id);
+        // A tile with too much mesh is split while this waits.
+        const part = () => activeDemand.partWith(tile, id).tileId;
+        while (!layer.getTileBounds(part()) && !deadline.aborted) {
+          if (activeDemand.hasFailed(part())) throw new Error('Streaming tile ' + part() + ' cannot be shown for product ' + id);
+          await frame();
+        }
+        if (deadline.aborted) throw new Error('Streaming tile ' + part() + ' did not become resident for product ' + id);
         const bounds = await activeDemand.probeProductBounds(tile, id, deadline);
         camera.fitToBounds(xyz(bounds.min), xyz(bounds.max));
         renderer.requestRender();
@@ -110,7 +115,7 @@ export function attachStreamingProbe(
         const point = await findProductPixel(renderer, id, rect.width, rect.height, deadline);
         if (!point) throw new Error('No visible pixel for streaming product ' + id + ' in tile ' + tile.tileId);
         ready = true;
-        return { tileId: tile.tileId, ...point };
+        return { tileId: part(), ...point };
       } finally {
         if (!ready) {
           focusing = false;

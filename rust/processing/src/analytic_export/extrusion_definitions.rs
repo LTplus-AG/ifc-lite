@@ -44,6 +44,8 @@ pub struct ExtrusionDefinitions {
     pub coordinate_space: &'static str,
     pub model_sha256: String,
     pub schema: Option<String>,
+    /// Of the file's first project. A source of a later project in other units
+    /// has its own in its key.
     pub length_unit_scale: f64,
     pub sources: Vec<ExtrusionDefinition>,
     pub instances: BTreeMap<u32, Vec<ExtrusionInstance>>,
@@ -58,9 +60,8 @@ impl ExtrusionDefinitions {
             sources: Vec::new(), instances: BTreeMap::new(), diagnostics: Vec::new() }
     }
 
-    pub(super) fn key(&self, context: AnalyticSourceContext, solid_id: u32) -> AnalyticSourceKey {
-        source_key(&self.model_sha256, self.schema.as_deref(), self.length_unit_scale,
-            context, solid_id)
+    pub(super) fn key(&self, context: AnalyticSourceContext, solid_id: u32, unit_scale: f64) -> AnalyticSourceKey {
+        source_key(&self.model_sha256, self.schema.as_deref(), unit_scale, context, solid_id)
     }
 }
 

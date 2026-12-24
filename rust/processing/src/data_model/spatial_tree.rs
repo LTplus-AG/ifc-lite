@@ -10,6 +10,7 @@
 
 use super::spatial_elevation::extract_elevation_if_storey;
 use super::super::types::{EntityMetadata, SpatialNode};
+use crate::project_units::LengthScales;
 use ifc_lite_core::EntityDecoder;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -35,7 +36,7 @@ pub(super) fn build_spatial_nodes_recursive(
     decoder: &mut EntityDecoder,
     nodes_map: &mut FxHashMap<u32, SpatialNode>,
     visited: &mut FxHashSet<u32>,
-    length_unit_scale: f64,
+    length_scales: LengthScales,
 ) -> bool {
     // Guard against cyclic IfcRelAggregates / promoted-IfcRelContainedInSpatialStructure
     // edges, mirroring `ctx.visited` in
@@ -88,7 +89,7 @@ pub(super) fn build_spatial_nodes_recursive(
 
     // Extract elevation for storeys (with unit scale applied)
     let elevation =
-        extract_elevation_if_storey(&entity.type_name, entity_id, decoder, length_unit_scale);
+        extract_elevation_if_storey(&entity.type_name, entity_id, decoder, length_scales.of(entity_id));
 
     // Get contained elements
     let element_ids = element_containment_map
@@ -128,7 +129,7 @@ pub(super) fn build_spatial_nodes_recursive(
             decoder,
             nodes_map,
             visited,
-            length_unit_scale,
+            length_scales,
         ) {
             children_ids.push(child_id);
         }

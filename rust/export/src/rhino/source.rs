@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ifc_lite_core::{slot, EntityDecoder, EntityIndex, SchemaVersion, SiteRefLocation};
+use ifc_lite_core::{slot, EntityDecoder, EntityIndex, ProjectUnitMap, SchemaVersion, SiteRefLocation};
 use ifc_lite_geometry::GeometryRouter;
 use ifc_lite_processing::data_model::{extract_elevation_if_storey, spatial_walk};
 use ifc_lite_processing::ModelMetadata;
@@ -125,15 +125,21 @@ impl ModelInfo {
                 types.entry(ty).or_insert_with(|| root_info(&mut decoder, ty, false));
             }
         }
-        let length_unit_scale = metadata.length_unit_scale.unwrap_or(1.0);
+        // A site or storey is written in its own project's units (#14634).
+        let units = ifc_lite_processing::project_units::units_of_file(content, &mut decoder);
+        let length_unit_scale = |id| match units.as_ref().and_then(|units| units.scales_for(id)) {
+            Some(own) => own.length_unit_refused.is_none().then_some(own.length_unit_scale),
+            None => metadata.length_unit_scale,
+        };
         let elevations = rows
             .values()
             .filter_map(|r| {
-                extract_elevation_if_storey(&r.ifc_type, r.express_id, &mut decoder, length_unit_scale)
+                let scale = length_unit_scale(r.express_id).unwrap_or(1.0);
+                extract_elevation_if_storey(&r.ifc_type, r.express_id, &mut decoder, scale)
                     .map(|e| (r.express_id, e))
             })
             .collect();
-        let anchor_site = anchor_site(&rows, &index, &mut decoder, metadata.length_unit_scale, site_transform);
+        let anchor_site = anchor_site(&rows, &index, &mut decoder, units.as_ref(), length_unit_scale, site_transform);
         let true_north = ifc_lite_core::model_true_north(content, &mut decoder);
 
         ModelInfo {
@@ -228,15 +234,18 @@ pub(super) struct AnchorSite {
     /// it. `None` when that placement did not resolve (the pipeline's site
     /// without a `site_transform` included) or the length unit was refused.
     pub(super) origin: Option<[f64; 3]>,
+    /// Metres per length unit of the site's project, `None` when refused.
+    pub(super) length_unit_scale: Option<f64>,
 }
 
 /// The first `IfcSite` by express id with RefLatitude / RefLongitude, and
-/// its origin. `length_unit_scale` is `None` for a refused unit.
+/// its origin. `length_unit_scale` of a site is `None` for a refused unit.
 fn anchor_site(
     rows: &HashMap<u32, EntityRow>,
     index: &EntityIndex,
     decoder: &mut EntityDecoder,
-    length_unit_scale: Option<f64>,
+    units: Option<&ProjectUnitMap>,
+    length_unit_scale: impl Fn(u32) -> Option<f64>,
     site_transform: Option<&[f64]>,
 ) -> Option<AnchorSite> {
     let mut sites: Vec<u32> = rows.values().filter(|r| r.ifc_type == "IfcSite").map(|r| r.express_id).collect();
@@ -244,16 +253,20 @@ fn anchor_site(
     let pipeline_site = sites.iter().copied().min_by_key(|id| index.get(id).map_or(usize::MAX, |&(start, _)| start));
     let (id, location) =
         sites.into_iter().find_map(|id| ifc_lite_core::site_ref_location(decoder, id).ok().flatten().map(|l| (id, l)))?;
+    let length_unit_scale = length_unit_scale(id);
     let origin = if Some(id) == pipeline_site {
         site_transform.filter(|m| m.len() >= 16).map(|m| [m[12], m[13], m[14]])
     } else {
         length_unit_scale.and_then(|scale| {
             let site = decoder.decode_by_id(id).ok()?;
+            if let Some(own) = units.and_then(|units| units.scales_for(id)) {
+                own.seed(decoder);
+            }
             let m = GeometryRouter::with_scale(scale).resolve_scaled_placement(&site, decoder).ok()?;
             Some([m[12], m[13], m[14]])
         })
     };
-    Some(AnchorSite { location, origin })
+    Some(AnchorSite { location, origin, length_unit_scale })
 }
 
 /// A schema-declared attribute value from `EntityRow::attributes`.

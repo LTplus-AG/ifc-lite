@@ -33,6 +33,9 @@ use super::IfcAPI;
 #[path = "alignment_lines_tests.rs"]
 mod alignment_lines_tests;
 
+#[path = "project_units_overlay_tests.rs"]
+mod project_units_overlay_tests;
+
 /// A panic on another thread while it holds one of the cache mutexes
 /// (e.g. a malformed entity deep in a lazy cache rebuild) must not
 /// brick every later call on this `IfcAPI` instance. Poison

@@ -1,0 +1,12 @@
+pnpm --filter @ifc-lite/create typecheck
+pnpm --filter @ifc-lite/create test
+pnpm --filter @ifc-lite/export test
+pnpm --filter @ifc-lite/sdk test
+pnpm --filter @ifc-lite/mcp test
+pnpm --filter @ifc-lite/cli test
+pnpm --filter @ifc-lite/parser test
+VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='split|room|store-adapter-room' pnpm --filter @ifc-lite/viewer test
+(cd packages/create && pnpm exec vitest run src/in-store/split-edited-identity.test.ts --reporter=verbose 2>&1 | tee ~/b-green.txt; c=${PIPESTATUS[0]}; grep -aE '^ *Tests ' ~/b-green.txt | sed 's/^/[# with the fix:/'; exit $c)
+{ git cat-file -e 57bff6797b270c28c4bf1e6f6223cb9cf7832355^{commit} 2>/dev/null || git fetch -q origin 57bff6797b270c28c4bf1e6f6223cb9cf7832355; } && git checkout -q 57bff6797b270c28c4bf1e6f6223cb9cf7832355 -- packages/create/src/in-store/edit/split-guid.ts packages/create/src/in-store/element-split.ts packages/create/src/in-store/room-store.ts
+(cd packages/create && pnpm exec vitest run src/in-store/split-edited-identity.test.ts --reporter=verbose)
+git checkout -q HEAD -- packages

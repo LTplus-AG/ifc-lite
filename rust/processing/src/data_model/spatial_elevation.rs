@@ -82,6 +82,11 @@ fn extract_placement_elevation(placement_id: u32, decoder: &mut EntityDecoder) -
     let axis = decoder.decode_by_id(axis_id).ok()?;
     let location_id = axis.get_ref(AXIS_PLACEMENT_LOCATION_INDEX)?;
 
-    let (_x, _y, z) = decoder.get_cartesian_point_fast(location_id)?;
+    let Some((_x, _y, z)) = decoder.get_cartesian_point_fast(location_id) else {
+        // The fast read says nothing about a record with a syntax error; this
+        // decode notes it, so the lost elevation is reported (#14600).
+        let _noted = decoder.decode_by_id(location_id);
+        return None;
+    };
     Some(z)
 }

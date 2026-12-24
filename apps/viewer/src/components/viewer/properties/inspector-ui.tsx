@@ -24,11 +24,11 @@ import { CopyValueButton } from './CopyValueButton';
 export const INSPECTOR_SECTION = 'w-full max-w-full overflow-hidden border-b border-border last:border-b-0';
 
 /** Header row of a collapsible section: 32 px, chevron at the trailing edge. */
-export const INSPECTOR_TRIGGER = 'group/disclosure flex h-8 w-full min-w-0 items-center gap-1.5 overflow-hidden px-3 text-left transition-colors hover:bg-muted/60';
+export const INSPECTOR_TRIGGER = 'group/disclosure flex min-h-8 w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 overflow-hidden px-3 py-1 text-left transition-colors hover:bg-muted/60';
 
 /** Title, count and chevron classes for cards that compose their own header. */
 export const INSPECTOR_TITLE = 'min-w-0 flex-1 truncate text-xs font-semibold text-foreground';
-export const INSPECTOR_COUNT = 'shrink-0 text-2xs tabular-nums text-muted-foreground';
+export const INSPECTOR_COUNT = 'max-w-full shrink-0 truncate text-2xs tabular-nums text-muted-foreground';
 export const INSPECTOR_CHEVRON = 'inspector-chevron size-3.5 shrink-0 text-muted-foreground';
 export const INSPECTOR_SUBHEADING = 'mb-0.5 text-2xs font-medium text-muted-foreground';
 

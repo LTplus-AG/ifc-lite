@@ -10,7 +10,7 @@ import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
-import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { findQuantityInBaseSets, rememberQuantitySource } from './base-qset-lookup.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { inheritedFileUnit, isRecordedFileUnit, keptExplicitUnit } from './quantity-explicit-unit.js';
 import { ownUnitSize, symbolKeepsSize, type RecordedUnit } from './quantity-unit-size.js';
@@ -99,6 +99,12 @@ export function readQuantitiesForEntity(
     }
   }
 
+  if (baseQsets.length && ctx.quantityKeysByEntity.has(entityId)) {
+    // A deleted member can still regain its file unit. A deleted set cannot.
+    rememberQuantitySource(result, ctx.deletedQsets.size
+      ? baseQsets.filter(set => !ctx.deletedQsets.has(`${entityId}:${set.name}`))
+      : baseQsets);
+  }
   return result;
 }
 

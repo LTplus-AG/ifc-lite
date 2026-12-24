@@ -1,0 +1,1 @@
+bash ~/runner/cloud-job/red-m7b.sh | tee ~/red-m7b.txt

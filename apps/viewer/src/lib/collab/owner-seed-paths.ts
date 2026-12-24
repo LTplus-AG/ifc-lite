@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ModelSlotRef } from '@ifc-lite/collab';
+import type { CollabSession, ModelSlotRef } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { pathForEntity, registerEntityMaps, registerStoreSlot } from './entity-paths';
 
@@ -42,4 +42,22 @@ export function roomPathOf(
   const fit = (paths: ReadonlySet<string>, others: ReadonlySet<string>): number =>
     [...paths].reduce((sum, path) => (others.has(path) ? sum : sum + (held.has(path) ? 1 : -1)), 0);
   return fit(older, newer) > fit(newer, older) ? before : (path) => now(slot, path);
+}
+
+/** The paths of an IFCX store by id: its GlobalIds. */
+export function pathsOf({ entities }: IfcDataStore): Map<number, string> {
+  // @raw-entity-enumeration-ok the paths the source file gives its elements, which edits do not change in the room
+  return new Map(Array.from(entities.expressId.subarray(0, entities.count), (id) => [id, entities.getGlobalId(id)] as const).filter(([, path]) => path));
+}
+
+/** Bind an IFCX store to the paths of its elements in the room, and return them by id. */
+export function registerIfcxPaths(
+  store: IfcDataStore, filePaths: ReadonlyMap<number, string>, slot: ModelSlotRef,
+  collab: Pick<typeof import('@ifc-lite/collab'), 'iterEntities' | 'prefixPathForSlot'>, doc: CollabSession['doc'],
+): Map<number, string> {
+  const held = new Set(Array.from(collab.iterEntities(doc), ([path]) => path));
+  const inRoom = roomPathOf(held, slot, [...filePaths.values()], collab.prefixPathForSlot);
+  const idToPath = new Map(Array.from(filePaths, ([id, path]) => [id, inRoom(path)] as const));
+  registerEntityMaps(store, idToPath, new Map(Array.from(idToPath, ([id, path]) => [path, id] as const)));
+  return idToPath;
 }

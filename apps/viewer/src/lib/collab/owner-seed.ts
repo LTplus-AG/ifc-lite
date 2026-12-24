@@ -42,11 +42,11 @@ import {
 } from './geometry-seed-signal';
 import { createRoomSpatialContext } from './room-spatial-context';
 import { buildStepSeedSource } from './step-seed';
-import { pathForEntity, registerEntityMaps } from './entity-paths';
+import { pathForEntity } from './entity-paths';
 import { pathInRoomSlot } from './model-slot-ref';
 import { seedPhaseFromOutcome, type CollabSeedProgress } from './seed-phase';
 import { assertPortableSourceHash, assertPortableSourceSize, DEFAULT_UPLOAD_RETRIES, DEFAULT_UPLOAD_RETRY_DELAYS_MS, putBlobWithRetry } from './blob-upload';
-import { registerLiveSeedStore, roomPathOf } from './owner-seed-paths';
+import { pathsOf, registerIfcxPaths, registerLiveSeedStore } from './owner-seed-paths';
 
 const MAX_PORTABLE_STEP_SOURCE_BYTES = 96 * 1024 * 1024;
 
@@ -248,7 +248,11 @@ async function seedModel(
     }
   }
 
-  if (slotHasGeometry(deps, slot)) return { report: null, wrote };
+  if (slotHasGeometry(deps, slot)) {
+    // Nothing to upload, but edits still need the paths of this store (#14948).
+    if (model.isIfcx) registerIfcxPaths(store, pathsOf(store), slot, collab, doc);
+    return { report: null, wrote };
+  }
   const opts = {
     onProgress: (uploaded: number, total: number) =>
       deps.onProgress({ uploaded, total, modelIndex: order, modelCount: count }),
@@ -261,18 +265,7 @@ async function seedModel(
     // seeding, plan Fix 2.) The file's paths are re-homed under the slot by
     // the runtime's own rule, exactly as `seedFromIfcx` re-homed the entities.
     const parsed = await deps.parseIfcx(toArrayBuffer(store.source.materialize()));
-    const idToPath = new Map<number, string>();
-    const pathToId = new Map<string, number>();
-    if (parsed.idToPath) {
-      const held = new Set(Array.from(collab.iterEntities(doc), ([path]) => path));
-      const inRoom = roomPathOf(held, slot, [...parsed.idToPath.values()], collab.prefixPathForSlot);
-      for (const [id, path] of parsed.idToPath) {
-        const qualified = inRoom(path);
-        idToPath.set(id, qualified);
-        pathToId.set(qualified, id);
-      }
-      registerEntityMaps(store, idToPath, pathToId);
-    }
+    const idToPath = parsed.idToPath ? registerIfcxPaths(store, parsed.idToPath, slot, collab, doc) : new Map<number, string>();
     const meshes = parsed.geometryResult.meshes;
     if (meshes.length === 0) return { report: null, wrote };
     deps.onPhase('geometry');

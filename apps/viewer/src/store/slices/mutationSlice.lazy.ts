@@ -129,6 +129,13 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       });
     },
 
+    // Without the authoring runtime nothing can have been edited.
+    rebuildRoomModel: (modelId, install) => {
+      get().clearMutationView(modelId, { keepGeoref: true });
+      install();
+      return [];
+    },
+
     clearMutationView: (modelIds, options) => {
       set((initial) => {
         const mutationViews = new Map(initial.mutationViews);

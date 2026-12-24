@@ -35,7 +35,9 @@ export interface SessionCallbacks {
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
-  onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
+  onIndexComplete: (info: Summary & Bounds & {
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+  }) => void;
   /** The scan found no position for any object. This is the box of the first tile that tells where it is. */
   onFirstPlace?: (bounds: Bounds) => void;
   /** Whether parts of the picture stay out because there is no room for them. */

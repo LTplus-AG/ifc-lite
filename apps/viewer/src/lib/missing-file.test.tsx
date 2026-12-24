@@ -18,7 +18,7 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
-import { cleanup, click, render, settle, type } from '@/test/render.js';
+import { cleanup, click, press, render, settle, type } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { installWasmVersionSkewRecovery } from './wasm-version-skew.js';
 import { __setChunkReloadPendingForTests, installChunkVersionSkewRecovery } from './chunk-version-skew.js';
@@ -238,19 +238,27 @@ describe('#14702 what counts as open', () => {
     });
   }
 
-  it('an entry begun while the notice is up is named too', async () => {
-    newer();
-    openModel();
-    const ui = render(<><StaleDeploymentNotice /><input /></>);
-    await fail('an engine binary, unhandled');
-    const warned = () => notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsavedEntries'));
-    assert.equal(warned(), false, 'the page was not used yet');
-    used = true;
-    const field = ui.querySelector('input');
-    assert.ok(field);
-    type(field, 'Walls');
-    assert.equal(warned(), true);
-  });
+  // The button stops its click, as menus do: the notice has to hear of it all the same.
+  for (const [what, use] of Object.entries<(field: HTMLInputElement, add: HTMLButtonElement) => void>({
+    typed: (field) => type(field, 'Walls'),
+    'made with a click, like a new clash category': (_, add) => click(add),
+    'made with a key': (_, add) => press(add, 'Delete'),
+  })) {
+    it(`an entry ${what} while the notice is up is named too`, async () => {
+      newer();
+      openModel();
+      const ui = render(<><StaleDeploymentNotice /><input /><button data-add onClick={(event) => event.stopPropagation()} /></>);
+      await fail('an engine binary, unhandled');
+      const warned = () => notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsavedEntries'));
+      assert.equal(warned(), false, 'the page was not used yet');
+      used = true;
+      const field = ui.querySelector('input');
+      const add = ui.querySelector<HTMLButtonElement>('[data-add]');
+      assert.ok(field && add);
+      use(field, add);
+      assert.equal(warned(), true);
+    });
+  }
 
   it('a stored BCF project does not', async () => {
     newer();

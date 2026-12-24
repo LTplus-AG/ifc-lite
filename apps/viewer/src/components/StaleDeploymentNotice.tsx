@@ -54,9 +54,11 @@ function MissingFileNotice(): ReactNode {
   );
 }
 
-function subscribeToEntries(changed: () => void): () => void {
-  window.addEventListener('input', changed);
-  return () => window.removeEventListener('input', changed);
+/** Anything that can begin an entry. In the capture phase, because menus and fields stop their events. */
+function subscribeToUse(changed: () => void): () => void {
+  const events = ['input', 'click', 'keydown'];
+  for (const event of events) window.addEventListener(event, changed, true);
+  return () => { for (const event of events) window.removeEventListener(event, changed, true); };
 }
 
 function ReloadNotice({ notice }: { notice: 'offline' | 'stale' | 'reconnected' }): ReactNode {
@@ -64,7 +66,7 @@ function ReloadNotice({ notice }: { notice: 'offline' | 'stale' | 'reconnected' 
   const drafts = useViewerStore(hasUnsavedDrafts);
   const unsaved = totalChangeCount(useChangedModels()) > 0 || drafts;
   // Nobody can say what is half entered in a form, only that the page was used (../lib/open-work.ts).
-  const used = useSyncExternalStore(subscribeToEntries, pageWasUsed, pageWasUsed);
+  const used = useSyncExternalStore(subscribeToUse, pageWasUsed, pageWasUsed);
   return (
     <div
       role="alert"

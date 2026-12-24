@@ -6,7 +6,21 @@ import { RelationshipType } from '@ifc-lite/data';
 import { extractTypePropertiesOnDemand, extractTypeQuantitiesOnDemand } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EntityRef, TypePropertiesData } from '../types.js';
+import type { EntityRef, QuantityData, TypePropertiesData } from '../types.js';
+
+/**
+ * A quantity as `bim` returns it. Its own `Unit` rides along when it declares
+ * one, also one that cannot be read: without it, a sum would take the number
+ * for one in the project's unit (#14775). Unitless rows keep their shape.
+ */
+export function quantityData({ name, type, value, explicitUnit, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData): QuantityData {
+  return {
+    name, type, value,
+    ...(explicitUnit !== undefined && { explicitUnit }),
+    ...(explicitUnitSiScale !== undefined && { explicitUnitSiScale }),
+    ...(explicitUnitUnresolved && { explicitUnitUnresolved }),
+  };
+}
 
 /**
  * `typeProperties(ref)` for the headless query adapter: the property sets and
@@ -45,7 +59,7 @@ export function createTypePropertiesReader(
     if (typeQuantities) {
       result.quantities = typeQuantities.quantities.map((qset) => ({
         name: qset.name,
-        quantities: qset.quantities.map((q) => ({ name: q.name, type: q.type, value: q.value })),
+        quantities: qset.quantities.map(quantityData),
       }));
     }
     return result;

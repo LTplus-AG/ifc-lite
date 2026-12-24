@@ -9,7 +9,6 @@ import type {
   EntityData,
   EntityAttributeData,
   PropertySetData,
-  QuantityData,
   QuantitySetData,
   ClassificationData,
   MaterialData,
@@ -39,7 +38,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
-import { createTypePropertiesReader } from './backend-query-type-properties.js';
+import { createTypePropertiesReader, quantityData } from './backend-query-type-properties.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
 // so this module's consumers are unaffected by where it lives.
@@ -165,13 +164,7 @@ export function createQueryAdapter(
       : new EntityNode(store, ref.expressId).quantities();
     return qsets.map((qset) => ({
       name: qset.name,
-      // An own `Unit` rides along only when declared, so unitless rows keep their shape.
-      quantities: qset.quantities.map(({ name, type, value, explicitUnit, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData) => ({
-        name, type, value,
-        ...(explicitUnit !== undefined && { explicitUnit }),
-        ...(explicitUnitSiScale !== undefined && { explicitUnitSiScale }),
-        ...(explicitUnitUnresolved && { explicitUnitUnresolved }),
-      })),
+      quantities: qset.quantities.map(quantityData),
     }));
   }
 

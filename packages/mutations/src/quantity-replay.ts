@@ -10,7 +10,7 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
-  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean, markDeleted?: boolean): unknown;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
   /** Sets the value in the unit the file states, `symbol`: `null` if it cannot be read, `undefined` if this kind does not use it. */
   setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
@@ -34,9 +34,17 @@ export function replayQuantityMutation(
   if (undo && (mutation.type === 'CREATE_QUANTITY' || value === null)) {
     // An early history, which names no old unit, may just not know the old value: then nothing is deleted.
     if (mutation.type !== 'CREATE_QUANTITY' && mutation.oldUnit === undefined) return;
-    // `null`: neither the file nor an added set has it, so only its own row has to go.
+    // One that was not deleted before goes with its own row: a reader that came later may show one of
+    // the file, which must stay. One that was is marked as deleted again, also without a reader.
+    const onlyRow = skipHistory && mutation.type === 'CREATE_QUANTITY' && !mutation.oldDeleted
+      && target.removeQuantityMutation !== undefined;
     replay(() => {
-      if (!target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
+      if (mutation.oldDeleted && target.deleteQuantity) {
+        target.deleteQuantity(entityId, psetName, propName, skipHistory, true);
+        return;
+      }
+      // `null`: neither the file nor an added set has it.
+      if (onlyRow || !target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, skipHistory) === null) {
         target.removeQuantityMutation?.(entityId, psetName, propName);
       }
     });

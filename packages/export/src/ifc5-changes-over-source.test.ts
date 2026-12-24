@@ -170,6 +170,99 @@ describe('a changes-only file over its source gives the tree of a full export (#
     }
   }
 
+  describe('an element whose parent the session removed or retyped', () => {
+    const parentsIn = async (source: string, session: Session, selected: number[], name = 'moved'): Promise<string[]> => {
+      const { content } = session.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set(selected) });
+      const lines = [await laidOver(source, content), tree(await readIfcx(session.export({}).content))];
+      return lines.map((all) => all.find((line) => line.startsWith(`IfcWall ${name} in`)) ?? 'missing');
+    };
+
+    for (const [from, open] of Object.entries({ STEP: fromStep, IFCX: fromIfcx })) {
+      it(`${from}: moves to where a full export has it`, async () => {
+        const { store, text } = await open({});
+        const session = new Session(store);
+        const site = session.id(guid(2));
+        session.view.deleteEntity(site);
+        expect(await parentsIn(text, session, [site])).toEqual(['IfcWall moved in Project', 'IfcWall moved in Project']);
+        // Two sites have a `Wall`; only the one of the deleted site moves.
+        const walls = (lines: string[]) => lines.filter((line) => line.startsWith('IfcWall Wall'));
+        const { content } = session.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([site]) });
+        expect(walls(await laidOver(text, content))).toEqual(['IfcWall Wall in Project', 'IfcWall Wall in two']);
+      });
+
+      it(`${from}: stays when the deletion is not selected`, async () => {
+        const { store, text } = await open({});
+        const session = new Session(store);
+        session.view.deleteEntity(session.id(guid(2)));
+        session.set(session.id(guid(22)), 'Description', 'edited');
+        expect((await parentsIn(text, session, [session.id(guid(22))]))[0]).toBe('IfcWall moved in one');
+      });
+    }
+
+    it('IFCX: a door listed below an opening keeps that entry, until the wall of the opening is deleted', async () => {
+      const { store, text } = await ifcxFile({ one: { wall: 'wall' } }, { path: 'wall', children: { hole: 'hole' } },
+        node('hole', 'IfcOpeningElement', { door: 'door' }), node('door', 'IfcDoor'))();
+      const session = new Session(store);
+      const holders = (): string[] => {
+        const { data } = JSON.parse(session.changesOnly().content) as { data: { path: string; children?: Record<string, string | null> }[] };
+        return data.flatMap(({ path, children }) => Object.entries(children ?? {}).map(([, child]) => `${path}: ${child}`)).sort();
+      };
+      session.set(session.id('door'), 'Description', 'edited');
+      expect(holders()).toEqual([]);
+      session.view.deleteEntity(session.id('wall'));
+      session.changed.add(session.id('wall'));
+      expect(holders()).toEqual(['hole: null', 'one: door']);
+    });
+
+    it('IFCX: a wall below an opening that the session turned into a wall moves there', async () => {
+      const { store } = await ifcxFile({ one: { wall: 'wall' } }, { path: 'wall', children: { hole: 'hole' } },
+        node('hole', 'IfcOpeningElement', { door: 'door' }), node('door', 'IfcDoor'))();
+      const session = new Session(store);
+      session.view.setEntityType(session.id('hole'), 'IfcWall');
+      session.changed.add(session.id('hole'));
+      const { data } = JSON.parse(session.changesOnly().content) as { data: { path: string; children?: object }[] };
+      expect(data.filter(({ children }) => children)).toEqual([]); // the source lists the door there already
+    });
+  });
+
+  describe('a move is in the file only when the selection names it', () => {
+    for (const [from, open] of Object.entries({ STEP: fromStep, IFCX: fromIfcx })) {
+      it.each(['the other element', 'the moved element', 'the new relation', 'nothing in particular'] as const)(`${from}: %s`, async (selected) => {
+        const { store, text } = await open({});
+        const session = new Session(store);
+        const [moved, other] = [session.id(guid(20)), session.id(guid(22))];
+        session.leave(30);
+        const relation = session.put(moved, session.id(guid(3)));
+        session.set(other, 'Description', 'edited');
+        const isolatedEntityIds = { 'the other element': new Set([other]), 'the moved element': new Set([moved]),
+          'the new relation': new Set([other, relation]), 'nothing in particular': undefined }[selected];
+        const { content } = session.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds });
+        expect(await laidOver(text, content)).toContain(`IfcWall moved in ${selected === 'the other element' ? 'one' : 'two'}`);
+      });
+    }
+
+    it('STEP: the relation that was edited or deleted names it too', async () => {
+      const { store, text } = await fromStep({});
+      const retarget = new Session(store);
+      retarget.view.setPositionalAttribute(30, 5, '#3');
+      const edited = retarget.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([30]) }).content;
+      expect(await laidOver(text, edited)).toContain('IfcWall moved in two');
+      const remove = new Session(store);
+      remove.leave(30);
+      const deleted = remove.export({ changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([30]) }).content;
+      expect(await laidOver(text, deleted)).toContain('IfcWall moved in nothing');
+    });
+
+    it('a hidden element does not move', async () => {
+      const { store, text } = await fromStep({});
+      const session = new Session(store);
+      session.leave(30);
+      session.put(20, 3);
+      const { content } = session.export({ changesOnly: true, visibleOnly: true, hiddenEntityIds: new Set([20]) });
+      expect(await laidOver(text, content)).toContain('IfcWall moved in one');
+    });
+  });
+
   it.each([['with a node there', { path: ROOT, attributes: { note: 'transform' } }], ['with no node there', { path: 'unused' }]])(
     'a new loose element does not get into a storey that lists the path of the root, %s (#14869)', async (_, extra) => {
       const { store, text } = await ifcxFile({ one: { xform: ROOT, wall: 'wall' } }, extra)();

@@ -16,7 +16,7 @@ import { buildIfc5EntityMaps, type Ifc5EntityMaps } from './ifc5-entity-maps.js'
 import { generateUuid, stripNodePathPrefix } from './ifc5-export-helpers.js';
 import { ifc5ElementIds, ifc5ElementKinds, type Ifc5ElementRef } from './ifc5-left-out.js';
 import { buildIfc5TreeScope, TREE_RELATIONS, type Ifc5TreeScope } from './ifc5-tree-scope.js';
-import type { IfcxNodeOutput } from './ifc5-types.js';
+import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
 
 type Children = Record<string, string | null>;
 
@@ -75,14 +75,13 @@ export function globalIdsLeftOut(dataStore: IfcDataStore, written: readonly Ifc5
     .map(({ expressId, type, name }) => ({ entityId: expressId, type, name }));
 }
 
-/** Path of the node that lists each element. */
-function parentPaths(maps: Ifc5EntityMaps): Map<number, string> {
-  const paths = new Map<number, string>();
+/** The element that lists each element, or `undefined` for the root node. */
+function listedBy(maps: Ifc5EntityMaps): Map<number, number | undefined> {
+  const parents = new Map<number, number | undefined>();
   for (const [parent, children] of maps.childrenOf) {
-    const path = parent === undefined ? maps.rootPath : maps.entityUuids.get(parent);
-    if (path !== undefined) for (const child of children) paths.set(child, path);
+    if (parent === undefined || maps.entityUuids.has(parent)) for (const child of children) parents.set(child, parent);
   }
-  return paths;
+  return parents;
 }
 
 /** The entries of an IFCX source under the paths this export gives its nodes. */
@@ -90,21 +89,51 @@ function* ifcxEntries({ entries }: IfcxSourceTree, stripPathPrefix: string | und
   for (const [holder, name, child] of entries) yield [stripNodePathPrefix(holder, stripPathPrefix), name, stripNodePathPrefix(child, stripPathPrefix)];
 }
 
-/** The entries a full export of the source has, for a source that is no IFCX file. `allRows`: that export holds more than elements. */
-function* exportedEntries(dataStore: IfcDataStore, before: Ifc5TreeScope, stripPathPrefix: string | undefined, allRows: boolean): Iterable<[holder: string, name: string, child: string]> {
+/** The tree a full export of the source has. `allRows`: that export holds more than elements. */
+function exportedTree(dataStore: IfcDataStore, before: Ifc5TreeScope, stripPathPrefix: string | undefined, allRows: boolean): { maps: Ifc5EntityMaps; parents: Map<number, number | undefined> } {
   const rows = ifc5EntityRows(dataStore, null, false);
   const elements = ifc5ElementIds(rows, ifc5ElementKinds(dataStore, getEffectiveEntityIndex(dataStore, null, false), null), before.treeIds);
   const maps = buildIfc5EntityMaps(rows, (id) => !allRows && !elements.has(id), before, stripPathPrefix, () => true, sourceGlobalIds(dataStore));
-  for (const [id, holder] of parentPaths(maps)) yield [holder, maps.childNames.get(id)!, maps.entityUuids.get(id)!];
+  return { maps, parents: listedBy(maps) };
 }
 
-/** Nodes that list new elements at their parent, and take moved ones from the old parent to the new. `maps` and `scope` describe the whole model. */
+/** Its entries, for a source that is no IFCX file. */
+function* exportedEntries({ maps, parents }: ReturnType<typeof exportedTree>): Iterable<[holder: string, name: string, child: string]> {
+  for (const [id, holder] of parents) yield [holder === undefined ? maps.rootPath : maps.entityUuids.get(holder)!, maps.childNames.get(id)!, maps.entityUuids.get(id)!];
+}
+
+/** Whether the selection names what moved an element: the element, a relation that places it, or a parent that is not in the file, or only now. */
+function selectsMove(id: number, isSelected: (id: number) => boolean, scopes: readonly Ifc5TreeScope[], maps: Ifc5EntityMaps, isRetyped: (id: number) => boolean): boolean {
+  return scopes.some(({ parentOf, relationsOf }) => {
+    const seen = new Set<number>();
+    for (let at: number | undefined = id; at !== undefined && !seen.has(at); at = parentOf.get(at)) {
+      if (at !== id && maps.entityUuids.has(at)) return isRetyped(at) && isSelected(at);
+      if (isSelected(at) || relationsOf(at).some(isSelected)) return true;
+      seen.add(at);
+    }
+    return false;
+  });
+}
+
+/** Nodes that list new elements at their parent, and take moved ones from the old parent to the new. `maps` and `scope` describe the whole model.
+ *  `isWritten` tells which new elements the file holds. The move of another one is held if the selection names what moved it. */
 export function changedPlaces(
   dataStore: IfcDataStore, view: MutablePropertyView, maps: Ifc5EntityMaps, scope: Ifc5TreeScope,
-  isWritten: (id: number) => boolean, stripPathPrefix: string | undefined, allRows: boolean, readTree?: IfcxSourceTree | null,
+  isWritten: (id: number) => boolean, { hiddenEntityIds, isolatedEntityIds, stripPathPrefix }: Pick<Ifc5ExportOptions, 'hiddenEntityIds' | 'isolatedEntityIds' | 'stripPathPrefix'>,
+  allRows: boolean, readTree?: IfcxSourceTree | null,
 ): IfcxNodeOutput[] {
+  const isSelected = (id: number): boolean => !isolatedEntityIds || isolatedEntityIds.has(id);
   const before = buildIfc5TreeScope(dataStore, getEffectiveEntityIndex(dataStore, null, false), null);
-  const parents = parentPaths(maps);
+  const parents = listedBy(maps);
+  let exported: ReturnType<typeof exportedTree> | undefined;
+  const source = () => exported ??= exportedTree(dataStore, before, stripPathPrefix, allRows);
+  // An element with the same parent can still be listed elsewhere, if the file holds that parent only before or only after the edits.
+  const isRetyped = (id: number): boolean => Boolean(view.getEntityTypeMutation?.(id));
+  const isListedElsewhere = (id: number): boolean => {
+    const parent = scope.parentOf.get(id);
+    if (!isRetyped(id) && (parent === undefined || (maps.entityUuids.has(parent) && !isRetyped(parent)))) return false;
+    return !source().parents.has(id) || source().parents.get(id) !== parents.get(id);
+  };
   const lists = new Map<string, Children>();
   const listOf = (path: string): Children => {
     let children = lists.get(path);
@@ -117,10 +146,12 @@ export function changedPlaces(
   const moved = new Map<string, string>();
   const unlisted = new Map<string, [name: string, parent: string]>();
   for (const [id, path] of maps.entityUuids) {
-    const parent = parents.get(id);
-    if (parent === undefined) continue;
+    if (!parents.has(id)) continue;
+    const holder = parents.get(id);
+    const parent = holder === undefined ? maps.rootPath : maps.entityUuids.get(holder)!;
     if (view.hasNewEntity(id)) { if (!isWritten(id)) continue; }
-    else if (scope.parentOf.get(id) === before.parentOf.get(id) && !(scope.placed.has(id) && hasPlaceElsewhere(id))) continue;
+    else if (scope.parentOf.get(id) === before.parentOf.get(id) && !(scope.placed.has(id) && hasPlaceElsewhere(id)) && !isListedElsewhere(id)) continue;
+    else if (hiddenEntityIds?.has(id) || !selectsMove(id, isSelected, [scope, before], maps, isRetyped)) continue;
     else moved.set(path, parent);
     unlisted.set(path, [`${maps.childNames.get(id)}_${path}`, parent]);
   }
@@ -128,7 +159,7 @@ export function changedPlaces(
   const names = new Set<string>();
   if (unlisted.size > 0) {
     const sourceTree = readTree === undefined ? ifcxSourceTree(dataStore) : readTree;
-    for (const [holder, name, child] of sourceTree ? ifcxEntries(sourceTree, stripPathPrefix) : exportedEntries(dataStore, before, stripPathPrefix, allRows)) {
+    for (const [holder, name, child] of sourceTree ? ifcxEntries(sourceTree, stripPathPrefix) : exportedEntries(source())) {
       names.add(name);
       const parent = moved.get(child);
       if (parent === holder) unlisted.delete(child); // the source lists it there already

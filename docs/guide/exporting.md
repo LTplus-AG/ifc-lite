@@ -1267,9 +1267,10 @@ restores the exact IFCX document while reconciling pending `MutablePropertyView`
 attribute, property, property-set, and entity-deletion edits.
 
 With `visibleOnly`, openings, projections and surface features follow their host
-as in the [visible-only export](#visible-only-export) of an IFC file. By default
-only entities in the spatial tree are written, which leaves out most openings;
-`onlyTreeEntities: false` includes them.
+as in the [visible-only export](#visible-only-export) of an IFC file. An opening
+itself is written only with `onlyTreeEntities: false`. Otherwise
+`stats.leftOutElements` names it, also when it was selected without its host.
+With `changesOnly` each edited element counts for itself.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

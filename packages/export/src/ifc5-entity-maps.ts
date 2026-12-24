@@ -256,6 +256,7 @@ export function getIfc5ChildrenForEntity(
 /**
  * Build visible entity set if visibility filtering is requested. Openings,
  * projections and surface features follow their host as in the STEP export (#14627).
+ * Not with `changesOnly`: those ids are the edits, and each edit counts for itself.
  */
 export function buildIfc5VisibleSet(
   options: Pick<Ifc5ExportOptions, 'visibleOnly' | 'changesOnly' | 'hiddenEntityIds' | 'isolatedEntityIds'>,
@@ -276,7 +277,7 @@ export function buildIfc5VisibleSet(
     const set = !hidden.has(id) && (!isolated || isolated.has(id)) ? visible : omitted;
     set.add(id);
   }
-  propagateOpeningVisibility(dataStore, visible, omitted, hidden, isolated, effective);
+  if (!options.changesOnly) propagateOpeningVisibility(dataStore, visible, omitted, hidden, isolated, effective);
 
   return visible;
 }

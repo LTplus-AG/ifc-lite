@@ -58,11 +58,14 @@ const visibleOnly = ({ hidden = [], isolated }: Visibility) => ({
   visibleOnly: true, hiddenEntityIds: new Set(hidden), isolatedEntityIds: isolated ? new Set(isolated) : null,
 });
 
-/** The products of an IFCX export, by the express id each carries as its name. */
-function ifcxProducts(store: IfcDataStore, visibility: Visibility, view?: MutablePropertyView, more: Ifc5ExportOptions = {}): number[] {
-  const { content } = new Ifc5Exporter(store, null, view).export({ ...visibleOnly(visibility), ...more });
+/** What an IFCX export writes, by the express id each product carries as its name, and what it names as left out. */
+function ifcxExport(store: IfcDataStore, visibility: Visibility, view?: MutablePropertyView, more: Ifc5ExportOptions = {}): { written: number[]; named: number[] } {
+  const { content, stats } = new Ifc5Exporter(store, null, view).export({ ...visibleOnly(visibility), ...more });
   const nodes = (JSON.parse(content) as { data: { attributes?: Record<string, unknown> }[] }).data;
-  return nodes.map((node) => Number(node.attributes?.['bsi::ifc::prop::Name'])).filter((id) => id >= 30).sort((a, b) => a - b);
+  return {
+    written: nodes.map((node) => Number(node.attributes?.['bsi::ifc::prop::Name'])).filter((id) => id >= 30).sort((a, b) => a - b),
+    named: stats.leftOutElements.map(({ entityId }) => entityId),
+  };
 }
 
 function stepProducts(store: IfcDataStore, visibility: Visibility): number[] {
@@ -70,34 +73,50 @@ function stepProducts(store: IfcDataStore, visibility: Visibility): number[] {
   return [...new TextDecoder().decode(content).matchAll(/^#(3\d|4\d)=/gm)].map((match) => Number(match[1])).sort((a, b) => a - b);
 }
 
-const CASES: [string, Visibility, number[]][] = [
-  ['an isolated host brings its features', { isolated: [1, 10, 30] }, [30, 40, 41, 42, 43]],
-  ['a feature hidden itself stays out', { isolated: [1, 10, 30], hidden: [41, 43] }, [30, 40, 42]],
-  ['a hidden host takes its features out', { hidden: [30] }, [31, 44]],
-  ['a hidden host takes them out of an isolation too', { isolated: [1, 10, 30, 31, 40, 42], hidden: [30] }, [31, 44]],
-  ['a feature isolated without its host stays out', { isolated: [1, 10, 31, 42] }, [31, 44]],
-  ['a hidden feature does not hide its host', { hidden: [40, 44] }, [30, 31, 41, 42, 43]],
+/**
+ * The products of the IFC export, and the openings the IFCX export names. It never writes an opening among its
+ * elements (#14869), so it names one that the IFC file has, and one that was selected and went out with its host.
+ */
+const CASES: [string, Visibility, number[], number[]][] = [
+  ['an isolated host brings its features', { isolated: [1, 10, 30] }, [30, 40, 41, 42, 43], [40]],
+  ['a feature hidden itself stays out', { isolated: [1, 10, 30], hidden: [41, 43] }, [30, 40, 42], [40]],
+  ['a hidden host takes its features out', { hidden: [30] }, [31, 44], []],
+  ['a hidden host takes them out of an isolation too', { isolated: [1, 10, 30, 31, 40, 42], hidden: [30] }, [31, 44], [40]],
+  ['a feature isolated without its host stays out', { isolated: [1, 10, 31, 42] }, [31, 44], []],
+  ['an opening isolated without its host stays out', { isolated: [1, 10, 31, 40] }, [31, 44], [40]],
+  ['a hidden feature does not hide its host', { hidden: [40, 44] }, [30, 31, 41, 42, 43], []],
 ];
 
 describe('hosted features in a visible-only IFCX export (#14627)', () => {
-  it.each(CASES)('%s, as in the IFC export', async (_name, visibility, products) => {
+  const withoutOpening = (products: number[]) => products.filter((id) => id !== 40);
+
+  it.each(CASES)('%s, as in the IFC export', async (_name, visibility, products, named) => {
     const store = await parse();
     expect(stepProducts(store, visibility)).toEqual(products);
-    expect(ifcxProducts(store, visibility)).toEqual(products);
-    expect(ifcxProducts(store, visibility, undefined, { onlyTreeEntities: false })).toEqual(products);
+    expect(ifcxExport(store, visibility)).toEqual({ written: withoutOpening(products), named });
+    // With all entities the file has the openings as well, so only one that is not in it is named.
+    expect(ifcxExport(store, visibility, undefined, { onlyTreeEntities: false }))
+      .toEqual({ written: products, named: named.filter((id) => !products.includes(id)) });
   });
 
-  it.each(CASES)('%s in a store without source bytes', async (_name, visibility, products) => {
+  it.each(CASES)('%s in a store without source bytes', async (_name, visibility, products, named) => {
     const store = { ...await parse(), source: EMPTY_SOURCE_BYTES };
-    expect(ifcxProducts(store, visibility)).toEqual(products);
+    expect(ifcxExport(store, visibility)).toEqual({ written: withoutOpening(products), named });
+  });
+
+  it.each([[30, true], [31, true], [40, false], [41, true], [42, true]])('a changes-only file has the edited #%i and nothing of its host or features', async (id, isWritten) => {
+    const store = await parse();
+    const view = new MutablePropertyView(null, 'm');
+    view.setAttribute(id, 'Description', 'edited');
+    expect(ifcxExport(store, { isolated: [id] }, view, { changesOnly: true })).toEqual(isWritten ? { written: [id], named: [] } : { written: [], named: [id] });
   });
 
   it('reads a relation of the session, unless the export leaves the edits out', async () => {
     const store = await parse();
     const view = new MutablePropertyView(null, 'm');
     new StoreEditor(store, view).setPositionalAttribute(63, 4, '#30');
-    expect(ifcxProducts(store, { hidden: [30] }, view)).toEqual([31]);
-    expect(ifcxProducts(store, { hidden: [30] }, view, { applyMutations: false })).toEqual([31, 44]);
+    expect(ifcxExport(store, { hidden: [30] }, view).written).toEqual([31]);
+    expect(ifcxExport(store, { hidden: [30] }, view, { applyMutations: false }).written).toEqual([31, 44]);
   });
 });
 

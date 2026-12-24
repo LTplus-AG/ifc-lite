@@ -42,7 +42,7 @@ export function copiedUnits(store: IfcDataStore, view: MutablePropertyView, owne
   const fileUnits = once(() => {
     // @raw-entity-enumeration-ok unit records of the file, less the deleted ones; `view` supplies their current attributes
     const ids = UNIT_RECORDS.flatMap(type => store.entityIndex.byType.get(type) ?? []).filter(id => !view.isDeleted(id));
-    return readFileUnits(store, ids, view);
+    return { now: readFileUnits(store, ids, view), saved: once(() => readFileUnits(store, ids)) };
   });
   const single = (found: FileUnit | 'ambiguous' | null): FileUnit | null => found === 'ambiguous' ? null : found;
   /** How a copy names the file's unit `name` of the size `siScale` and, for a temperature, the offset `siOffset`. */
@@ -53,11 +53,15 @@ export function copiedUnits(store: IfcDataStore, view: MutablePropertyView, owne
     const isReference = /^#\d+$/.test(name.trim());
     const isStandard = unitType !== null && standardUnit(name, unitType) !== null;
     if (isStandard && siOffset === 0 && unitNameStatesScale(name, siScale, unitType)) return name;
-    const record = single(findFileUnit(fileUnits().filter(unit => (unit.siOffset ?? 0) === siOffset), { name, unitType, siScale }));
+    const sized = (units: readonly FileUnit[]) => findFileUnit(units.filter(unit => (unit.siOffset ?? 0) === siOffset), { name, unitType, siScale });
+    const found = sized(fileUnits().now), record = single(found);
     // A file can call another size `FOOT`, or two of its units by one name.
-    if (record) return !isStandard && !isReference && single(findFileUnit(fileUnits(), { name, unitType })) ? name : `#${record.id}`;
-    // The record is gone or not the only one. A name with the size in it fits no unit, so the export reports it as lost.
-    return isStandard || isReference ? `${name} (${siScale} in SI units)` : name;
+    if (record) return !isStandard && !isReference && single(findFileUnit(fileUnits().now, { name, unitType })) ? name : `#${record.id}`;
+    // The quantity reader shows the file. If the session gave that unit another size, the copy follows it, as the original does.
+    const resized = found ? null : single(sized(fileUnits().saved()));
+    if (resized) return `#${resized.id}`;
+    // The record is gone or not the only one, and the bare name could mean another unit. With the size in it, it fits none, so the export reports it as lost.
+    return isStandard || isReference || !found ? `${name} (${siScale} in SI units)` : name;
   };
   const unresolved = unresolvedUnits(store, view, owner);
   return {

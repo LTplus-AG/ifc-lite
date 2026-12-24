@@ -173,7 +173,7 @@ export interface MutationGeometryActions {
    * refuses walls that don't follow the `addWallToStore` shape.
    *
    * `batchId` joins an ongoing step: an endpoint drag passes one id for
-   * all its frames (as the move gizmo does with `translateEntity`), and
+   * all its frames (as a caller of `translateEntity` can), and
    * then calls `refreshWallMesh` on release. Without it the local mesh
    * is rebuilt straight away (see `mutation-wall-resize.ts`).
    */

@@ -3,12 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The Model workspace's stand-in for the select tool's move gizmo (charter
- * #6232, C2): two handles beside the selection's centre that start
- * `element.move` and `element.rotate` on it. There, a move or turn is a
- * command — snapped, typed, one undo step, hosted fillings carried — for
- * authored and file elements alike, so the free per-axis drag of
- * `GizmoOverlay` (which stays as it is outside the workspace) gives way.
+ * The Model workspace's way to move and turn a selection (charter #6232, C2):
+ * two handles beside its centre that start `element.move` and
+ * `element.rotate` on it. A move or turn is a command — snapped, typed, one
+ * undo step, hosted fillings carried — for authored and file elements alike.
  * Shown for any selection the commands can take, single or multiple.
  */
 

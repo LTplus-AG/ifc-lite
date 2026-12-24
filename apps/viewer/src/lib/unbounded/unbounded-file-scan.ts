@@ -5,8 +5,10 @@
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
 import { EntityBlockIndex } from './entity-block-index.js';
+import { FirstProducts } from './first-products.js';
 import { readStepPreamble } from './step-record-decode.js';
 import { detectUnitsFromHeadTail } from './step-unit-decode.js';
+import { LatePlacements, pick, type ProductColumns } from './unbounded-late-placements.js';
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
 import { hashStripeSample, STRIPE_INTERVAL_BYTES } from './unbounded-stripe-hash.js';
@@ -111,7 +113,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   };
 }
 
-/** Each next() permits at most one window read. The caller owns the yielded arrays. */
+/** Each next() permits at most one window, and the placements it refers to. The caller owns the yielded arrays. */
 export async function* scanFile(
   file: FileSource,
   frame: ScanFrame,
@@ -120,12 +122,22 @@ export async function* scanFile(
   const index = new EntityBlockIndex();
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
+  const firsts = new FirstProducts();
+  const late = new LatePlacements(read);
   const spatial = new UnboundedSpatialTreeBuilder();
   const [effRtcX, effRtcY, effRtcZ] = frame.needsShift ? frame.rtcZup : [0, 0, 0];
   const stripeHashes: string[] = [];
   let totalEntities = 0, oversizedIdCount = 0, truncatedRecordCount = 0;
 
-  function consume(out: UnboundedScanChunk) {
+  function assign({ prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent }: ProductColumns) {
+    const tile = binner.assignBatch({
+      prodIds, prodRgba8, prodWorldXyz, prodUnresolvedParent, lengthScale: frame.lengthScale, effRtcX, effRtcY, effRtcZ,
+    });
+    if (binner.tileCount > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
+    return tile;
+  }
+
+  async function consume(out: UnboundedScanChunk, bytes: Uint8Array, start: number) {
     totalEntities += out.entityCount;
     oversizedIdCount += out.oversizedIdCount;
     truncatedRecordCount += out.truncatedRecordCount;
@@ -133,11 +145,10 @@ export async function* scanFile(
     spatial.addNodes(out.spatialNodeIds, out.spatialNodeKinds, out.spatialNodeElevations, out.spatialNodeNames);
     spatial.addAggregateEdges(out.aggParents, out.aggChildren);
     spatial.addStoreyCounts(out.spatialContainIds, out.spatialContainCounts);
-    const tile = binner.assignBatch({
-      prodIds: out.prodIds, prodRgba8: out.prodRgba8, prodWorldXyz: out.prodWorldXyz,
-      prodUnresolvedParent: out.prodUnresolvedParent, lengthScale: frame.lengthScale, effRtcX, effRtcY, effRtcZ,
-    });
-    if (binner.tiles.length > MAX_TILES) throw new RangeError('IFC tile metadata budget exceeded');
+    // In the order of the file, so before some products have to wait for their placement.
+    const rows = firsts.rows(out.prodIds);
+    if (rows.length < out.prodIds.length) Object.assign(out, pick(out, rows));
+    const tile = assign(await late.take(out, bytes, start, index));
     const { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
       voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals } = out;
     return { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
@@ -150,21 +161,25 @@ export async function* scanFile(
       const end = Math.min(start + WINDOW, file.size);
       const bytes = await read(start, end);
       if (start % STRIPE_INTERVAL_BYTES === 0) stripeHashes.push(hashStripeSample(bytes));
-      const batch = consume(scanner.pushChunk(bytes, start >>> 0, Math.floor(start / 2 ** 32)));
+      const batch = await consume(scanner.pushChunk(bytes, start >>> 0, Math.floor(start / 2 ** 32)), bytes, start);
       yield { kind: 'scanBatch', batch, bytesScanned: end, totalEntities };
     }
     const tail = scanner.finish();
     if (tail.truncatedEof) throw new Error('Incomplete STEP file at end of scan');
-    const batch = consume(tail);
+    const batch = await consume(tail, new Uint8Array(), file.size);
     if (Object.values(batch).some(column => column.length)) {
       yield { kind: 'scanBatch', batch, bytesScanned: file.size, totalEntities };
     }
   } finally {
     freeWasmInstanceQuietly(scanner);
   }
+  const blocks = index.finalize();
+  for await (const products of late.rest(index)) {
+    yield { kind: 'scanBatch', batch: assign(products), bytesScanned: file.size, totalEntities };
+  }
   return {
     totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts: binner.totalProducts,
-    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks: index.finalize(), tiles: binner.tiles,
+    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles: binner.tiles,
     boundsMinYup: binner.getBoundsMinYup(), boundsMaxYup: binner.getBoundsMaxYup(),
     spatialTree: spatial.finalize(),
   };

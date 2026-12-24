@@ -14,7 +14,8 @@ import { bindProductBounds } from './unbounded-product-bounds.js';
 import type { attachStreamingProbe } from './unbounded-probe.js';
 import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
-import { center, completeTile, TileDemand } from './unbounded-tile-demand.js';
+import { TileDemand } from './unbounded-tile-demand.js';
+import { center, completeTile } from './unbounded-tile-mesh.js';
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
@@ -175,7 +176,12 @@ export function bindTileLayerIndex(args: {
     if (!isActiveLayer()) return;
     const camera = renderer.getCamera();
     const p = camera.getPosition(), t = camera.getTarget();
-    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z]);
+    const up = camera.getUp(), shift = camera.getActiveLensShift();
+    // The lens describes a picture around the view direction. A shifted one is not, so only the direction counts there.
+    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z], shift.x || shift.y ? undefined : {
+      up: [up.x, up.y, up.z], fovY: camera.getFOV(), aspect: camera.getAspect(),
+      orthoHalfHeight: camera.getProjectionMode() === 'orthographic' ? camera.getOrthoSize() : undefined,
+    });
   });
   renderer.requestRender();
 }

@@ -44,7 +44,7 @@ impl ClippingProcessor {
     /// in file units, so a millimetre file read on the bare metre grid was
     /// audited at 0.1 µm and its sub-0.1 mm consolidation seams read as tears
     /// (#7982). Metre callers (`length_unit_scale == 1.0`) are unchanged.
-    fn closed_or_hairline(&self, mesh: &Mesh) -> bool {
+    pub(super) fn closed_or_hairline(&self, mesh: &Mesh) -> bool {
         ClosureVerdict::for_mesh_in_units(mesh, self.length_unit_scale).closed_enough_to_emit()
     }
 

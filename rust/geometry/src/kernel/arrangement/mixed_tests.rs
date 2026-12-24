@@ -49,7 +49,7 @@ fn issue_7292_mixed_crossing_components_and_nary_share_builder() {
     let _lock=budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let _element=budget::enter_element();budget::begin();
     let a=[host()];let b=[raw()];let c=[cop()];let q=e([1.,1.,0.]);
-    let arr=binary::arrange_components(&a,&[&b,&c]);
+    let arr=binary::arrange_components(&a,a.len(),&[&b,&c]);
     assert!(used(&arr.interner,&arr.tris_a,&q)&&used(&arr.interner,&arr.tris_b,&q));
     let arr=arrange_many(&[&a,&b,&c]);assert!(!budget::tripped());
     assert!(used(&arr.interner,&arr.subtris[0],&q)&&used(&arr.interner,&arr.subtris[1],&q));

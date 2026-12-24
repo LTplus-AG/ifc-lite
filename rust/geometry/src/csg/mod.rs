@@ -21,6 +21,7 @@ mod degenerate_check;
 mod group_cut;
 mod half;
 mod normals;
+mod open_host;
 pub(crate) mod plane_eps;
 mod topology_diagnostic;
 mod union;
@@ -363,7 +364,12 @@ impl ClippingProcessor {
         if self.accept_gates_reject(BoolOp::Difference, &result) {
             return GroupCut::Rejected(GroupReject::GateRejected);
         }
-        self.record_topology_tear(BoolOp::Difference, &result);
+        let result = if changed && opening {
+            self.recut_open_host(result, host_mesh, &[opening_mesh])
+        } else {
+            self.record_topology_tear(BoolOp::Difference, &result);
+            result
+        };
         if changed {
             #[cfg(feature = "opening-perf-trace")]
             crate::opening_perf_trace::record(|c| c.single_changed_results = c.single_changed_results.saturating_add(1));

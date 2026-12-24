@@ -8,11 +8,12 @@ use crate::kernel::near_band::NearBand;
 
 pub(super) fn arrange(a: &[Tri], b: &[Tri]) -> Arrangement {
     if !operands_admitted(&[a, b]) { return super::admission::refused(); } // #7677
-    arrange_scoped(a, b, &vec![0; b.len()], vec![NearBand::from_operands(a, b)])
+    arrange_scoped(a, a.len(), b, &vec![0; b.len()], vec![NearBand::from_operands(a, b)])
 }
 
 /// Preserve disjoint subtraction's A×B-only work and source component ownership.
-pub(super) fn arrange_components(a: &[Tri], comps: &[&[Tri]]) -> Arrangement {
+/// Only the first `owned` triangles of `a` are the operand's own; the rest cap it.
+pub(super) fn arrange_components(a: &[Tri], owned: usize, comps: &[&[Tri]]) -> Arrangement {
     if !operands_admitted(&[a]) || !operands_admitted(comps) {
         return super::admission::refused(); // #7677: before near bands or BVH work.
     }
@@ -24,10 +25,10 @@ pub(super) fn arrange_components(a: &[Tri], comps: &[&[Tri]]) -> Arrangement {
         owners.resize(b.len(), k);
         bands.push(NearBand::from_operands(a, component));
     }
-    arrange_scoped(a, &b, &owners, bands)
+    arrange_scoped(a, owned, &b, &owners, bands)
 }
 
-fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec<NearBand>) -> Arrangement {
+fn arrange_scoped(a: &[Tri], owned: usize, b: &[Tri], parent_component_b: &[usize], bands: Vec<NearBand>) -> Arrangement {
     // 1. accumulate raw intersection segments (Segment pairs) + coplanar overlaps
     let mut raw_a: Vec<Vec<RawSeg>> = (0..a.len()).map(|_| Vec::new()).collect();
     let mut raw_b: Vec<Vec<RawSeg>> = (0..b.len()).map(|_| Vec::new()).collect();
@@ -86,8 +87,12 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
     // 3. re-triangulate each operand over the SHARED interner ⇒ conforming surfaces
     let mut interner = Interner::new();
     let mut unrecovered = 0usize;
-    let (tris_a, coplanar_a, _) =
-        retriangulate_each(a, &ca.constraints, &pt_a, &cop_parent_a, &mut interner, &mut unrecovered, None);
+    // Each parent's children follow those of the parent before it.
+    let capped: Option<Vec<usize>> =
+        (owned < a.len()).then(|| (0..a.len()).map(|i| usize::from(i >= owned)).collect());
+    let (tris_a, coplanar_a, caps) =
+        retriangulate_each(a, &ca.constraints, &pt_a, &cop_parent_a, &mut interner, &mut unrecovered, capped.as_deref());
+    let owned_a = tris_a.len() - caps.iter().filter(|&&cap| cap == 1).count();
     let (tris_b, coplanar_b, component_b) =
         retriangulate_each(b, &cb.constraints, &pt_b, &cop_parent_b, &mut interner, &mut unrecovered, Some(parent_component_b));
     let n_pts = interner.len();
@@ -95,6 +100,7 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
         interner,
         tris_a,
         tris_b,
+        owned_a,
         coplanar_a,
         coplanar_b,
         component_b,

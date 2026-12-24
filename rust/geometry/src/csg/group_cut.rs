@@ -215,6 +215,9 @@ impl ClippingProcessor {
             if changed { cut = Some(next); } else { retessellated = Some(next); }
         }
         match cut {
+            Some(result) if OPENING && live.len() <= MAX_CUTTERS_PER_ARRANGEMENT => {
+                GroupCut::Cut(self.recut_open_host(result, host_mesh, &live))
+            }
             Some(result) => {
                 self.record_final_tear(&result);
                 GroupCut::Cut(result)

@@ -20,6 +20,9 @@ use batch_oracle::validate_lenient_batch;
 mod batch_subtract;
 pub use batch_subtract::BatchSubtract;
 
+mod capped_host;
+pub(crate) use capped_host::subtract_from_capped;
+
 mod solid_boolean;
 pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 

@@ -505,7 +505,7 @@ pub(super) fn boolean_vids_components(
     let dedup = matches!(op, BoolOp::Union | BoolOp::Intersection);
     let mut a_kept: HashSet<[Vid; 3]> = HashSet::new();
     let mut out = Vec::new();
-    for (i, &tri) in arr.tris_a.iter().enumerate() {
+    for (i, &tri) in arr.tris_a[..arr.owned_a].iter().enumerate() {
         if super::super::budget::tripped() { return (Vec::new(), true); }
         let own_pts = tri.map(|v| to_f64_pt(arr, v));
         let c = centroid_of_points(own_pts);
@@ -614,7 +614,7 @@ pub(super) fn boolean_vids_components(
             out.push(if flip { [tri[0], tri[2], tri[1]] } else { tri });
         }
     }
-    let changed = a_kept_count != arr.tris_a.len() || out.len() != a_kept_count;
+    let changed = a_kept_count != arr.owned_a || out.len() != a_kept_count;
     (out, changed)
 }
 

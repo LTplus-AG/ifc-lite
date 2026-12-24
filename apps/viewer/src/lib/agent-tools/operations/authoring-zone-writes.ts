@@ -16,6 +16,7 @@ import { invalidInput, stale } from './refusals';
 import { mutationRefusal } from './mutation-refusal';
 import { findZoneSet } from './authoring-zone-set';
 import { captureZoneExportInputs, sameGeometry, sameModels } from './zone-operation-inputs';
+import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
 
 const WRITEBACK_STALE = 'Zone/model inputs changed after review.';
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
@@ -24,7 +25,7 @@ const meta = (id: string, description: string, effect: 'read' | 'model' | 'artif
   capability: effect === 'read' ? 'read' as const : 'commands-and-edits' as const, implementation: 'native-store' as const, outputSchema,
   policy: effect === 'model' ? { model: 'native-reviewed' as const } : effect === 'artifact' ? { artifact: 'native-export' as const } : undefined });
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
-interface Candidate { setId: string; basis: VolumeBasis; modelIds: string[]; action: 'write' | 'remove'; models: ViewerState['models']; revision: number; geometry: ViewerState['geometryResult']; content: number; inputs: string; result?: unknown }
+interface Candidate { setId: string; basis: VolumeBasis; modelIds: string[]; action: 'write' | 'remove'; models: ViewerState['models']; revision: number; geometry: ViewerState['geometryResult']; content: number; placementRevision: number; inputs: string; result?: unknown }
 const hosts = new WeakMap<ToolHost, Map<string, Candidate>>();
 function owned(c: OperationContext) { let value = hosts.get(c.host); if (!value) { value = new Map(); hosts.set(c.host, value); } return value; }
 function zoneSet(id: string) { const set = findZoneSet(id); if (!set) throw invalidInput('unknown-target', 'Unknown zone set.'); return set; }
@@ -48,7 +49,7 @@ function validate(candidate: Candidate) {
   // Geometry too: a geometry-only update changes the proved volumes without touching mutationVersion, and an in-place
   // one (realignFederation) bumps only geometryContentVersion.
   if (!sameModels(state.models, candidate.models) || state.mutationVersion !== candidate.revision || !sameGeometry(state.geometryResult, candidate.geometry)
-    || state.geometryContentVersion !== candidate.content) throw stale(WRITEBACK_STALE);
+    || state.geometryContentVersion !== candidate.content || state.modelPlacement.revision !== candidate.placementRevision) throw stale(WRITEBACK_STALE);
   // Equal but for colour: track the current objects, so the next check is an identity check, not another walk.
   candidate.models = state.models; candidate.geometry = state.geometryResult;
   const permission = mutationPermissionForModels(state, candidate.modelIds); if (!permission.allowed) throw mutationRefusal(permission.reason, candidate.modelIds.find(id => !mutationPermission(state, id).allowed), 'Native write refused: ');
@@ -67,13 +68,32 @@ export const zoneWriteOperations = [
     type: 'object', properties: { set_id: { type: 'string', minLength: 1, maxLength: 200 }, model_ids: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 100, uniqueItems: true },
       basis: { type: 'string', enum: ['mesh', 'net', 'gross', 'unqualified'] }, action: { type: 'string', enum: ['write', 'remove'] } }, required: ['set_id', 'model_ids', 'basis', 'action'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ buildZoneTable }, { planZoneRemoval }] = await Promise.all([import('@/hooks/useZoneTableExport'), import('@/hooks/useZoneWriteBack')]);
-    assertToolActive(c); const state = useViewerStore.getState();
-    const current = [...state.models].filter(([, model]) => model.ifcDataStore).map(([id]) => id).sort();
-    if (JSON.stringify([...i.model_ids].sort()) !== JSON.stringify(current) || !i.model_ids.includes(c.model.id)) throw invalidInput('wrong-target', 'model_ids must explicitly name every currently loaded IFC target.');
+    const [{ buildZoneTable }, { planZoneRemoval }, { ensureZoneApportionmentAsync }] = await Promise.all([
+      import('@/hooks/useZoneTableExport'), import('@/hooks/useZoneWriteBack'), import('@/hooks/zoneFacts'),
+    ]);
+    assertToolActive(c);
+    const before = useViewerStore.getState();
+    const currentModels = (s: ViewerState) => [...s.models].filter(([, model]) => model.ifcDataStore).map(([id]) => id).sort();
+    const expectedIds = JSON.stringify([...i.model_ids].sort());
+    if (expectedIds !== JSON.stringify(currentModels(before)) || !i.model_ids.includes(c.model.id)) throw invalidInput('wrong-target', 'model_ids must explicitly name every currently loaded IFC target.');
+    const initialSet = zoneSet(i.set_id);
+    if (i.action === 'write') {
+      const beforeRev = zoneSetRevision(initialSet);
+      await ensureZoneApportionmentAsync(initialSet);
+      assertToolActive(c);
+      const after = useViewerStore.getState();
+      const liveSet = findZoneSet(i.set_id);
+      if (!liveSet || zoneSetRevision(liveSet) !== beforeRev || liveSet.name !== initialSet.name
+        || after.zoneAssignments !== before.zoneAssignments || !sameModels(after.models, before.models)
+        || !sameGeometry(after.geometryResult, before.geometryResult)
+        || after.mutationVersion !== before.mutationVersion || after.geometryContentVersion !== before.geometryContentVersion
+        || after.modelPlacement.revision !== before.modelPlacement.revision
+        || expectedIds !== JSON.stringify(currentModels(after))) throw stale(WRITEBACK_STALE);
+    }
+    const state = useViewerStore.getState();
     const set = zoneSet(i.set_id), { rows } = writebackRows(i, set, { buildZoneTable, planZoneRemoval });
     const candidate: Candidate = { setId: i.set_id, basis: i.basis, modelIds: [...i.model_ids], action: i.action, models: state.models, revision: state.mutationVersion, geometry: state.geometryResult, content: state.geometryContentVersion,
-      inputs: writebackInputs(set, rows) };
+      placementRevision: state.modelPlacement.revision, inputs: writebackInputs(set, rows) };
     validate(candidate); evictOldest(owned(c), 32); const token = crypto.randomUUID();
     retainCandidate(c, owned(c), token, candidate, { keep: entry => entry.result !== undefined });
     // The token covers every row; the preview carries as many as fit the result limit (#10794).
@@ -86,8 +106,17 @@ export const zoneWriteOperations = [
     type: 'object', properties: { token: { type: 'string', minLength: 1, maxLength: 100 } }, required: ['token'], additionalProperties: false,
   }, async (i, c) => {
     const candidate = owned(c).get(i.token); if (!candidate) throw invalidInput('unknown-target', 'Unknown zone candidate for this host.'); if (candidate.result) return out(candidate.result);
-    const [{ applyZoneWriteBack, removeZoneWriteBack, planZoneRemoval }, { buildZoneTable }] = await Promise.all([import('@/hooks/useZoneWriteBack'), import('@/hooks/useZoneTableExport')]);
+    const [{ applyZoneWriteBack, removeZoneWriteBack, planZoneRemoval }, { buildZoneTable }, { ensureZoneApportionmentAsync }] = await Promise.all([
+      import('@/hooks/useZoneWriteBack'), import('@/hooks/useZoneTableExport'), import('@/hooks/zoneFacts'),
+    ]);
     validate(candidate); assertToolActive(c);
+    if (candidate.action === 'write') {
+      const liveSet = findZoneSet(candidate.setId);
+      if (!liveSet) throw stale(WRITEBACK_STALE);
+      await ensureZoneApportionmentAsync(liveSet);
+      assertToolActive(c);
+    }
+    validate(candidate);
     // A refusal throws inside commit, so it is never reported as a committed write.
     candidate.result = c.commit(() => {
       const { set, removal } = validateInputs(candidate, { buildZoneTable, planZoneRemoval });

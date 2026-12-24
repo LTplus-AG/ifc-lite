@@ -19,8 +19,11 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { OccurrenceQuantityReadError, readCurrentProjectUnits, readCurrentTypeQuantities, type IfcDataStore, type TypeQuantityInfo } from '@ifc-lite/parser';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
+import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
+import { zoneResultSource } from '@/lib/zones/result-source';
+import { assertNoDisplacedStoredModels } from '@/lib/zones/zone-stored-meshes';
 import {
   declaredVolumeBases,
   volumeBasisFromQuantityName,
@@ -30,9 +33,10 @@ import {
   type ElementZoneFacts,
   type VolumeBasis,
   type WriteBackRefusal,
+  type ZoneApportionmentEntry,
   type ZoneSet,
 } from '@/lib/zones';
-import { computeZoneApportionmentAsync, computeZoneApportionmentNow, gatherProvedVolumes, type ProvedVolumes } from './useZoneApportionment.js';
+import { computeZoneApportionmentAsync, computeZoneApportionmentNow, gatherProvedVolumes, straddlerIdsFor, type ProvedVolumes } from './useZoneApportionment.js';
 
 /** Per-model things the loop would otherwise re-derive per element. */
 export interface ModelContext {
@@ -231,13 +235,48 @@ export interface ZoneFactsRow {
   volumeSiScale: number;
 }
 
+/**
+ * A cached apportionment entry that is current for `zoneSet` AND for the live
+ * models, geometry, placement, and straddler population (#14770). Translating a
+ * model or adding a straddler leaves `zoneSetRevision` unchanged, so checking
+ * zone geometry alone would serve stale splits to CSV exports and write-back.
+ */
+export function freshZoneApportionmentEntry(
+  state: ViewerState,
+  zoneSet: ZoneSet,
+): ZoneApportionmentEntry | null {
+  const entry = validEntry(state.zoneApportionment, zoneSet);
+  if (!entry) return null;
+  for (const id of straddlerIdsFor(zoneSet.id)) {
+    if (!entry.byElement.has(id) && !entry.refused.has(id)) return null;
+  }
+  const source = zoneResultSource(entry);
+  if (source) {
+    const live = {
+      mutationVersion: state.mutationVersion,
+      geometryContentVersion: state.geometryContentVersion,
+      models: state.models,
+      modelPlacement: state.modelPlacement,
+    };
+    if (isAnalysisStale(source.stamp, live)) return null;
+    for (const row of source.rows.values()) {
+      if (row && isAnalysisStale(row.stamp, live)) return null;
+    }
+  }
+  return entry;
+}
+
 export function ensureZoneApportionment(zoneSet: ZoneSet) {
-  return validEntry(useViewerStore.getState().zoneApportionment, zoneSet) ?? computeZoneApportionmentNow(zoneSet);
+  const state = useViewerStore.getState();
+  assertNoDisplacedStoredModels(state);
+  return freshZoneApportionmentEntry(state, zoneSet) ?? computeZoneApportionmentNow(zoneSet);
 }
 
 /** Async sibling of {@link ensureZoneApportionment} that reads OPFS-stored meshes first (#14770). */
 export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet) {
-  return validEntry(useViewerStore.getState().zoneApportionment, zoneSet) ?? computeZoneApportionmentAsync(zoneSet);
+  const state = useViewerStore.getState();
+  assertNoDisplacedStoredModels(state);
+  return freshZoneApportionmentEntry(state, zoneSet) ?? computeZoneApportionmentAsync(zoneSet);
 }
 
 /**

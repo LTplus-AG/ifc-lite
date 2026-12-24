@@ -28,7 +28,7 @@ import { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import { displayedTranslation } from '@/lib/model-placement/state';
@@ -38,14 +38,11 @@ import { assignElementsToZoneSets, type ElementAABB } from '../lib/zones/index.j
 const RECOMPUTE_DEBOUNCE_MS = 200;
 const NO_MODEL_INPUTS: readonly unknown[] = [];
 
-/** Gather a world-space AABB for every entity the renderer's `Scene` has
- *  mesh data for — this already includes every loaded model (the scene is
- *  shared across federation) and already folds `MeshData.origin` (see
- *  `Scene.getEntityBoundingBox`), so no separate per-model AABB folding is
- *  needed here. */
-function gatherElementBounds(): ElementAABB[] {
-  const renderer = getGlobalRenderer();
-  const scene = renderer?.getScene();
+/** Gather world-space AABBs across the live Scene and any OPFS-stored flat elements. */
+export function gatherZoneElementBounds(
+  state: Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId' | 'modelPlacement'> = useViewerStore.getState(),
+  scene = getGlobalRenderer()?.getScene(),
+): ElementAABB[] {
   if (!scene) return [];
   const byId = new Map<number, ElementAABB>();
   const add = (globalId: number, min: [number, number, number], max: [number, number, number]) => {
@@ -65,7 +62,6 @@ function gatherElementBounds(): ElementAABB[] {
     if (!bbox) continue;
     add(globalId, [bbox.min.x, bbox.min.y, bbox.min.z], [bbox.max.x, bbox.max.y, bbox.max.z]);
   }
-  const state = useViewerStore.getState();
   for (const model of state.models.values()) {
     const [dx, dy, dz] = toRenderTranslation(displayedTranslation(state.modelPlacement, model.id));
     for (const { globalId, renderBox } of storedFlatElements(state, model)) {
@@ -92,7 +88,7 @@ export function recomputeZoneAssignmentsNow(): void {
     }
     return;
   }
-  const elements = gatherElementBounds();
+  const elements = gatherZoneElementBounds(state);
   const t0 = performance.now();
   const assignments = assignElementsToZoneSets(elements, state.zoneSets);
   const elapsedMs = performance.now() - t0;

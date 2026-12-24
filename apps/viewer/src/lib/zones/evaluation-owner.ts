@@ -5,11 +5,13 @@ import type { ViewerState } from '@/store';
 import { shallow } from 'zustand/shallow';
 import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { getGlobalRenderer } from '@/hooks/useBCF';
+import { gatherZoneElementBounds } from '@/hooks/useZoneAssignmentSync';
 import type { ElementAABB } from './types';
 /** #7322: ownership of the actual native Scene evaluation, never inferred from a timestamp. */
 const owners = new WeakMap<ViewerState['zoneAssignments'], { id: string; signature: string; scene: unknown; bounds: string }>();
 function signature(state: ViewerState) {
   return { sets: JSON.stringify(state.zoneSets), tick: state.geometryUpdateTick, geometry: state.geometryContentVersion,
+    placement: state.modelPlacement.revision,
     modelInputs: selectModelEvidenceInputs(state),
     models: [...state.models].map(([id, model]) => ({ id, store: model.ifcDataStore, source: model.ifcDataStore?.source,
       geometry: model.geometryResult, hash: model.sourceContentHash, fingerprint: model.sourceFingerprint,
@@ -29,17 +31,14 @@ export function zoneEvaluationIsCurrent(state: ViewerState, initializingModel?: 
   if (!owner || !saved || !scene || owner.scene !== scene || owner.signature !== JSON.stringify([...state.zoneAssignments])) return false;
   const next = signature(state);
   if (saved.sets !== next.sets || saved.tick !== next.tick || saved.geometry !== next.geometry
+    || saved.placement !== next.placement
     || saved.models.length !== next.models.length || !shallow(saved.modelInputs, next.modelInputs)
     || saved.models.some((row, index) => Object.keys(row).some(key => {
       if ((key === 'view' || key === 'revision') && row.id === initializingModel && !row.view && !state.mutationViews.get(row.id)?.getEffectiveChanges().length) return false;
       return row[key as keyof typeof row] !== next.models[index][key as keyof typeof row];
     }))) return false;
-  const elements: ElementAABB[] = [];
-  for (const globalId of scene.getAllMeshDataExpressIds()) {
-    if (elements.length > 10000) return false;
-    const bounds = scene.getEntityBoundingBox(globalId); if (!bounds) continue;
-    elements.push({ globalId, min: [bounds.min.x, bounds.min.y, bounds.min.z], max: [bounds.max.x, bounds.max.y, bounds.max.z] });
-  }
+  const elements = gatherZoneElementBounds(state, scene);
+  if (elements.length > 10000) return false;
   return JSON.stringify(elements) === owner.bounds;
 }
 

@@ -40,7 +40,7 @@ import * as IfcWasm from '@ifc-lite/wasm';
 import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
-import { readZoneStoredPieces, resolveZoneMeshPieces, verifyZoneStoredPieces } from '@/lib/zones/zone-stored-meshes';
+import { assertNoDisplacedStoredModels, readZoneStoredPieces, resolveZoneMeshPieces, verifyZoneStoredPieces } from '@/lib/zones/zone-stored-meshes';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { type SplitMeshByZonesFn } from '@/lib/zones/split.js';
 import {
@@ -343,6 +343,7 @@ async function runExport(
     if (volumeM3 !== null) volumeM3 += piece.volumeM3;
   }
 
+  if (!customPieces) assertNoDisplacedStoredModels(useViewerStore.getState());
   if (stored) verifyZoneStoredPieces(stored);
   if (meshes.length === 0) return { ok: false, reason: 'no-geometry' };
 

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Without the kept shape references, every step of a drag goes through the shapes of every open model again (#14953).",
+  "key": "apps/viewer/src/lib/level-targets.ts",
+  "mutation": "tests/evidence/viewer-14953-level-targets/viewer-14953-level-targets.oracle.patch",
+  "test": "apps/viewer/src/hooks/useLevelDisplayEffect.drag.test.tsx"
+}

@@ -108,6 +108,7 @@ mod schema_tessellation_read;
 mod schema_owner_history;
 mod schema_grid_frames;
 mod schema_plan;
+mod schema_relation_sets;
 mod schema_renames;
 mod schema_retyped;
 mod schema_userdefined;

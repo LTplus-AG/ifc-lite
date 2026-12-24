@@ -23,6 +23,7 @@ import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { withoutComments } from './step-comment-skip.js';
 import { frameArgs, stepRecordFrame, stepRecordHead, withFrameArgs } from './step-record-frame.js';
 import { TypedPropertyUpgrade } from './schema-converter-typed-properties.js';
+import { RelationSetSplits } from './schema-converter-relation-sets.js';
 import { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import { DocumentLinks } from './schema-converter-document-links.js';
 import { GeorefPsets } from './schema-converter-georef-psets.js';
@@ -79,6 +80,8 @@ const LOSS_TEXT: Record<Loss, string> = {
 /** Enum reconciliation for one export: rewrites, and counts what it lost. */
 export class EnumReconciliation {
   readonly typedProperties: TypedPropertyUpgrade;
+  /** A relation over several property sets, one per set in IFC2X3 (#14665). */
+  readonly relationSets: RelationSetSplits;
 
   /** Reuses this per-export collector so both STEP writers forward structural losses. */
   readonly structural: StructuralDiagnostics;
@@ -101,6 +104,7 @@ export class EnumReconciliation {
     this.structural = structural;
     this.forms = new ValueForms(deferConversions);
     this.typedProperties = new TypedPropertyUpgrade(deferConversions);
+    this.relationSets = new RelationSetSplits(deferConversions);
     this.materials = new MaterialReferents();
   }
   private readonly losses = new Map<Loss, Map<string, number>>();

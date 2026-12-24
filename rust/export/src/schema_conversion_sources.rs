@@ -11,6 +11,7 @@ impl ConversionChecks {
         let (from, to) = (crate::schema_convert::canon(from), crate::schema_convert::canon(to));
         // Read from the source's types alone, so it runs for every export (#10763).
         let mut checks = Self::new(crate::schema_material_referent::MaterialReferents::scan(content, from, to, !unchanged, kept));
+        checks.relation_sets.divides = true;
         if !(unchanged && opts.included.is_none() && opts.attribute_mutations.is_empty() && opts.copy_on_write.is_empty()) {
             checks.structural.defer_varying = from == "IFC2X3" && to == "IFC4";
             return checks;

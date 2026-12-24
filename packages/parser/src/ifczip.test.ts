@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import JSZip from 'jszip';
+import { crc32 } from './crc32.js';
 import {
   isZipBuffer,
   unwrapIfcZip,
@@ -51,6 +52,15 @@ function forgeCentralSizeOf(buffer: ArrayBuffer, name: string, size: number): Ar
     }
   }
   throw new Error(`test ZIP has no central entry named ${name}`);
+}
+
+/** Flip one bit of the stored text `marker`, as a bad copy or disk would. */
+function damageStored(buffer: ArrayBuffer, marker: string): ArrayBuffer {
+  const bytes = new Uint8Array(buffer.slice(0));
+  const at = new TextDecoder('latin1').decode(bytes).indexOf(marker);
+  if (at < 0) throw new Error(`test ZIP does not store "${marker}"`);
+  bytes[at] ^= 1;
+  return bytes.buffer;
 }
 
 function forgeEndRecord(buffer: ArrayBuffer, mutate: (view: DataView, offset: number) => void): ArrayBuffer {
@@ -717,4 +727,51 @@ it('reports extraction omissions at the entry cap without reporting complete arc
   expect(partial.originalResources.size).toBe(256);
   expect(partial.resourcesIncomplete).toBe(true);
   expect((await unwrapIfcZipWithResources(toArrayBuffer(STEP_HEADER))).resourcesIncomplete).toBe(false);
+});
+
+describe('entry checksums (#14998)', () => {
+  const POINT = '#10=IFCCARTESIANPOINT((4.125,0.5,0.));';
+
+  it('refuses a stored model with one flipped bit', async () => {
+    const zip = await makeZip({ 'model.ifc': POINT });
+    expect(new TextDecoder().decode(await unwrapIfcZip(zip))).toBe(POINT);
+    await expect(unwrapIfcZip(damageStored(zip, '4.125'))).rejects.toThrow(/"model\.ifc" is damaged/);
+  });
+
+  it('never returns altered content from a damaged deflated model', async () => {
+    const text = Array.from({ length: 300 }, (_, i) => `#${i + 10}=IFCCARTESIANPOINT((${i}.125,${(i * 37) % 991}.5,0.));`).join('\n');
+    const zip = await makeDeflatedZip({ 'model.ifc': text });
+    const { central } = centralRecordOf(new Uint8Array(zip));
+    const dataStart = 30 + 'model.ifc'.length;
+    let checksumRefusals = 0;
+    for (let at = dataStart; at < central; at += 7) {
+      const damaged = new Uint8Array(zip.slice(0));
+      damaged[at] ^= 1;
+      // A flip in DEFLATE padding changes nothing, so exact content is fine too.
+      const outcome = await unwrapIfcZip(damaged.buffer).then(
+        (model) => new TextDecoder().decode(model) === text ? 'exact' : 'altered',
+        (error: Error) => error.message,
+      );
+      expect(outcome, `bit flipped at byte ${at}`).not.toBe('altered');
+      if (/does not match its checksum/.test(outcome)) checksumRefusals++;
+    }
+    expect(checksumRefusals).toBeGreaterThan(0);
+  });
+
+  it('skips a damaged image, says so, and still loads the model', async () => {
+    const zip = await makeZip({ 'model.ifc': STEP_HEADER, 'bad.png': 'brick texture', 'good.png': 'roof texture' });
+    const result = await unwrapIfcZipWithResources(damageStored(zip, 'brick'));
+    expect(new TextDecoder().decode(result.model)).toBe(STEP_HEADER);
+    expect([...result.resources.keys()]).toEqual(['good.png']);
+    expect(result.resourcesIncomplete).toBe(true);
+  });
+
+  it('computes the standard CRC-32, whole or in chunks of any length', () => {
+    const bytes = new TextEncoder().encode('123456789');
+    expect(crc32(bytes)).toBe(0xcbf43926);
+    expect(crc32(new Uint8Array(0))).toBe(0);
+    for (let cut = 0; cut <= bytes.length; cut++) {
+      expect(crc32(bytes.subarray(cut), crc32(bytes.subarray(0, cut)))).toBe(0xcbf43926);
+    }
+  });
 });

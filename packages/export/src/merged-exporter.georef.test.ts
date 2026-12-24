@@ -166,4 +166,13 @@ describe('mergeWarningLabel (#10669)', () => {
     for (const models of sets) expect(new Set(labels(models)).size, JSON.stringify(labels(models))).toBe(models.length);
     expect(labels([{ id: 'a', name: 'House' }, { id: 'b', name: 'Terrain' }])).toEqual(['House', 'Terrain']);
   });
+
+  it('falls back to the model id when the name is empty or only spaces (#15066)', () => {
+    expect(labels([{ id: 'a', name: '' }])).toEqual(['a']);
+    expect(labels([{ id: 'a', name: '   ' }])).toEqual(['a']);
+    expect(labels([{ id: 'a', name: '' }, { id: 'b', name: '' }])).toEqual(['a', 'b']);
+    expect(labels([{ id: 'a', name: '  ' }, { id: 'b', name: '\t' }])).toEqual(['a', 'b']);
+    expect(labels([{ id: 'a', name: '' }, { id: 'b', name: 'a' }])).toEqual(['a (a)', 'a (b)']);
+    expect(labels([{ id: 'a', name: '' }, { id: 'b', name: 'a (a)' }])).toEqual(['a', 'a (a) (b)']);
+  });
 });

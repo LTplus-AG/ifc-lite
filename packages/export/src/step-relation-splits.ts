@@ -35,6 +35,7 @@ import { entityLineText, type PropertySetContext } from './step-property-set-rea
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
 import { writtenRelationLine } from './step-property-set-index.js';
+import { warnAboutElements, warnAboutRecords } from './record-warnings.js';
 import { droppedRelationEditWarning, settleSetOrder, type MergedRelation } from './step-relation-set-order.js';
 import { typedPropertyDefinitions, withPropertyDefinitions } from './step-reference-list-slot.js';
 
@@ -248,7 +249,7 @@ export function splitRelationsForIfc2x3(
       && (options.deltaOnly !== true || pass.isOverlayCreated(relId))));
     return inFileOrder(pass, written).map(({ relId, relation }) => before.get(relId) ?? { relId, groups: [relation] });
   }, wanted => assignSets(merged, wanted));
-  pass.warnings.push(...warnings);
+  for (const { message, elements } of warnings) warnAboutElements(pass, elements, message);
 
   const mint = splitRelationIds(pass, ctx);
   for (const [relId, relation] of settled) {
@@ -257,7 +258,8 @@ export function splitRelationsForIfc2x3(
     if (setId === undefined || carriers === undefined) {
       pass.skipRelationshipIds.add(relId);
       const dropped = droppedRelationEditWarning(ctx, relId);
-      if (dropped !== null) pass.warnings.push(dropped);
+      // The relation itself is not in the file: the line is of use while one of its elements is.
+      if (dropped !== null) warnAboutRecords(pass, relation.related, dropped);
       continue;
     }
     const listed = new Set(relation.related);

@@ -335,6 +335,7 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
       timestamp: Date.now(),
       modelId: ctx.modelId,
       entityId: expressId,
+      undone: true, // Nothing is left to delete, and its number may be given again (#14640).
     });
     return true;
   }

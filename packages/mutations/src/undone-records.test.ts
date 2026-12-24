@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** What the journal and its replay hold after an undo or redo that names its record (#14640). */
+/** What the journal and its replay hold after an undo or redo that names its record, and after removals (#14640). */
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
@@ -162,6 +162,57 @@ describe('replayRecord', () => {
     view.replayRecord({ ...edit, id: 'from-elsewhere' }, 'undo', () => write(view, 'good', 'Note', true));
     expect(undone(view)).toEqual(['new']);
   });
+});
+
+describe('removals', () => {
+  it('takes back a quantity set without the one whose name goes on after a colon', () => {
+    const view = open();
+    view.setQuantity(WALL, 'Q', 'N0', 5, Length);
+    view.setQuantity(WALL, 'Q', 'New', 6, Length);
+    view.setQuantity(WALL, 'Q:Extra', 'N0', 7, Length);
+    view.removeQuantityMutation(WALL, 'Q');
+    const other = open();
+    other.setQuantity(WALL, 'Q:Extra', 'N0', 7, Length);
+    expect(shown(view)).toEqual(shown(other));
+    expect(view.getQuantityMutation(WALL, 'Q:Extra', 'N0')).toEqual(other.getQuantityMutation(WALL, 'Q:Extra', 'N0'));
+    expect(journal(view).map(row => row.psetName)).toEqual(['Q:Extra']);
+    expectReplay(view);
+  });
+
+  it('keeps the deletion of a quantity set of the file, and only that', () => {
+    const view = open();
+    view.setQuantity(WALL, 'Q', 'N0', 5, Length);
+    view.deleteQuantitySet(WALL, 'Q');
+    view.createQuantitySet(WALL, 'Q', [{ name: 'New', value: 3, quantityType: Length }]);
+    view.removeQuantityMutation(WALL, 'Q');
+    expect(shown(view)[1]).toEqual([['Q:Extra', [['N0', 1], ['N1', 1]]]]);
+    expectReplay(view);
+  });
+
+  it('leaves the number of an added and deleted element free', () => {
+    const view = open(), { expressId } = view.createEntity('IfcSlab', ['x']);
+    view.deleteEntity(expressId);
+    const fresh = open();
+    fresh.applyMutations(view.getMutations());
+    expect([...fresh.getTombstones()]).toEqual([]);
+    expect(fresh.createEntity('IfcSlab', ['y']).expressId).toBe(expressId);
+    expect(fresh.isDeleted(expressId)).toBe(false);
+  });
+});
+
+it('reads the file once before and once after a write, however many edits there were', () => {
+  let reads = 0;
+  const count = (edits: number) => {
+    const view = open({ quantities: edits, onRead: () => { reads++; } });
+    for (let i = 0; i < edits; i++) {
+      view.setQuantity(WALL, 'Q', 'New', i, Length);
+      view.removeQuantityMutation(WALL, 'Q', 'New');
+    }
+    reads = 0;
+    view.setQuantity(WALL, 'Q', 'New', 1, Length, undefined, true); // Any of the undone edits can be meant.
+    return reads;
+  };
+  expect(count(60)).toBe(count(6));
 });
 
 it('refuses a saved session whose undo fields are of the wrong kind', () => {

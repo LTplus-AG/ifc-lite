@@ -99,7 +99,7 @@ export interface Mutation {
    * content keeps both sides as first recorded, for a further replay (#14584).
    */
   setOverlay?: Record<'before' | 'after', SetOverlaySnapshot> & { recorded?: Record<'before' | 'after', SetOverlaySnapshot> };
-  undone?: true; // Undone and not redone (#14640): an exported journal leaves the record out, a replay skips it.
+  undone?: true; // Undone and not redone, or the deletion of an added element (#14640): left out of an exported journal and a replay.
 }
 
 /**

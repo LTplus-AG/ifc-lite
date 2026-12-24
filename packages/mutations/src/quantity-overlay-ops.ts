@@ -13,6 +13,7 @@ import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
+import { rowsOfOtherSets } from './other-set-rows.js';
 import { historyRows, type QuantityRow } from './set-history-rows.js';
 import {
   generateMutationId, quantityKey,
@@ -25,6 +26,7 @@ export interface QuantityOverlayContext {
   modelId: string;
   quantityMutations: Map<string, QuantityMutation>;
   quantityKeysByEntity: Map<number, Set<string>>;
+  quantityTargets: Map<string, readonly [string, string]>;
   deletedQsets: Set<string>;
   newQsets: Map<number, Map<string, QuantitySet>>;
   refuseParameterValues: (entityId: number, name: string, action: string) => void;
@@ -243,6 +245,8 @@ export function removeQuantityMutationOverlay(
     return;
   }
 
+  // The rows of `Q:Extra` start like those of `Q`, and stay.
+  const others = rowsOfOtherSets(ctx, { kind: 'quantity', entityId, setName: qsetName }, () => ctx.getBaseQuantitiesForEntity(entityId));
   const entityQsets = ctx.newQsets.get(entityId);
   if (entityQsets) {
     entityQsets.delete(qsetName);
@@ -253,7 +257,7 @@ export function removeQuantityMutationOverlay(
     const prefix = `${entityId}:${qsetName}:`;
     const toRemove: string[] = [];
     for (const key of bucket) {
-      if (key.startsWith(prefix)) toRemove.push(key);
+      if (key.startsWith(prefix) && !others.has(key)) toRemove.push(key);
     }
     for (const key of toRemove) ctx.deleteQuantityMutation(entityId, key);
   }

@@ -170,8 +170,8 @@ export class MutablePropertyView extends MutableOverlayState {
     return this.replaying ? write() : replayRecorded(() => this.overlayContext(), record, direction, write, on => { this.replaying = on; });
   }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
-  private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T): T {
-    return unrecorded && !this.replaying ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit) : edit();
+  private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, forgets = false): T {
+    return unrecorded && !this.replaying ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, forgets) : edit();
   }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     this.write(!completesRecord(this.mutationHistory, snapshot), snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));
@@ -217,7 +217,7 @@ export class MutablePropertyView extends MutableOverlayState {
     return options === undefined ? deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName)
       : detachSet(this.overlayContext(), entityId, 'quantity', qsetName, options.globalId);
   }
-  removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { this.write(true, entityId, ['quantity', qsetName, quantName], () => removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName)); }
+  removeQuantityMutation(entityId: number, qsetName: string, quantName?: string): void { this.write(true, entityId, ['quantity', qsetName, quantName], () => removeQuantityMutationOverlay(this.overlayContext(), entityId, qsetName, quantName), !quantName); }
   // --- Attributes, Positional & Retype ---
   setAttribute(entityId: number, attrName: string, value: string, oldValue?: string, skipHistory: boolean = false): Mutation {
     return this.write(skipHistory, entityId, ['attribute', attrName], () => writeAttributeOverlay(this.overlayContext(), entityId, attrName, value, oldValue, skipHistory));

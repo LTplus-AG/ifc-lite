@@ -15,6 +15,7 @@
  * of edit is reduced to the slots it wrote, with their state before and after.
  */
 
+import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
@@ -35,7 +36,8 @@ interface Edit { row: Mutation; writes: Write[] }
 /** `file`: before it the file's own member showed, without a row. `rows`: the exact rows, where the record has them. */
 interface Write { slot: Slot; before: State | undefined; after: State; file?: true; rows?: Record<'before' | 'after', State> }
 
-type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs;
+/** `shown` and `quantities`: what was read before or after one write, since many edits ask for the same. */
+type Overlay = PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs & { shown?: Map<string, State>; quantities?: () => QuantitySet[] };
 
 const NONE: State = { row: 'none' };
 const ABSENT: State = { row: 'absent' };
@@ -60,21 +62,26 @@ function quantityState(row: QuantityMutation | undefined): State {
 }
 
 function memberSlot(overlay: Overlay, kind: Kind, entityId: number, setName: string, name: string): Slot {
+  const once = (read: () => State) => () => {
+    const state = overlay.shown?.get(name) ?? read();
+    overlay.shown?.set(name, state);
+    return state;
+  };
   if (kind === 'property') return {
     key: name,
     row: () => propertyState(readPropertyMutation(overlay.propertyMutations, overlay.propertyTargets, entityId, setName, name)),
-    shown: () => {
+    shown: once(() => {
       const value = readPropertyValue(overlay, entityId, setName, name);
       return value === undefined ? ABSENT : set(value);
-    },
+    }),
   };
   return {
     key: name,
     row: () => quantityState(overlay.quantityMutations.get(quantityKey(entityId, setName, name))),
-    shown: () => {
-      const quantity = findQuantityInBaseSets(readQuantitiesForEntity(overlay, entityId), setName, name);
+    shown: once(() => {
+      const quantity = findQuantityInBaseSets(overlay.quantities?.() ?? readQuantitiesForEntity(overlay, entityId), setName, name);
       return quantity ? set(quantity.value) : ABSENT;
-    },
+    }),
   };
 }
 
@@ -212,9 +219,12 @@ export function replayRecorded<T>(
   return result;
 }
 
-/** Run a write that is not recorded, and mark the edits it undoes or redoes. */
-export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T): T {
-  const [kind, , member] = scope, overlay = context();
+/** Run a write that is not recorded, and mark the edits it undoes or redoes. With `forgets` it removes all rows of the set. */
+export function writeUnrecorded<T>(context: () => Overlay, entityId: number, scope: JournalScope, write: () => T, forgets = false): T {
+  const [kind, , member] = scope, current = context(), shown = new Map<string, State>();
+  let base: PropertySet[] | undefined, quantities: QuantitySet[] | undefined;
+  const overlay: Overlay = { ...current, shown,
+    getBasePropertiesForEntity: id => base ??= current.getBasePropertiesForEntity(id), quantities: () => quantities ??= readQuantitiesForEntity(current, entityId) };
   const edits = recordsOf(overlay, entityId, scope).map((row): Edit => ({ row, writes: writesOf(overlay, row) }));
   if (!edits.length) return write();
 
@@ -241,11 +251,15 @@ export function writeUnrecorded<T>(context: () => Overlay, entityId: number, sco
   // Only from the state before it can an edit be redone, and the oldest one first.
   const redoable = candidates(true).filter(edit => at('before', edit)).reverse();
   const result = write();
+  shown.clear();
+  base = quantities = undefined;
 
   const mark = (rows: Edit[], undone: boolean) => {
     for (const { row } of rows) setMark(overlay.mutationHistory, row, undone);
     return result;
   };
+  // Without its rows, only the deletion of the file's set is left of the edits of a set.
+  if (forgets) return mark(edits.filter(({ row }) => !row.undone && row.type !== 'DELETE_QUANTITY_SET'), true);
   const live = candidates(false);
   // Without its override row, an attribute or class shows the file again.
   if (single && edits[0].writes[0].slot.row().row === 'none') return mark(live, true);

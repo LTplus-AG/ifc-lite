@@ -644,6 +644,7 @@ function makeStubRenderer(
       getTarget: () => ({ ...target }),
       getUp: () => ({ ...up }),
       getFOV: () => fov,
+      getAspect: () => 1.5,
       getProjectionMode: () => projectionMode,
       getOrthoSize: () => orthoSize,
       setPosition: (x: number, y: number, z: number) => { position = { x, y, z }; },

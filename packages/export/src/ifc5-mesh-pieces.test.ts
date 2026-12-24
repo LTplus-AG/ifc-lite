@@ -240,6 +240,32 @@ describe('IFCX elements with several pieces (#14901)', () => {
   });
 });
 
+describe('a changes-only file over a source with geometry (#14901)', () => {
+  const changesOnly: Ifc5ExportOptions = { changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([5]) };
+  const one = [piece(5, 0, RED), piece(5, 10, RED)], two = [piece(5, 0, RED), piece(5, 10, GLASS)];
+  const three = [piece(5, 0, RED), piece(5, 10, GLASS), piece(5, 20, GREY)], image = [textured(5, 0, 1), textured(5, 10, 2)];
+  // An earlier version wrote the source with one merged mesh on the element, as `one colour` still is.
+  const shapes: Array<[string, MeshData[], MeshData[]]> = [
+    ['one colour, then several', one, two], ['several, then one', two, one], ['more, then fewer', three, two], ['fewer, then more', two, three],
+    ['the same', two, two], ['one colour, then textured', one, image], ['textured, then one colour', image, one],
+  ];
+
+  it.each(shapes)('refuses a second geometry, and draws that of the source once without it: %s', async (_name, before, after) => {
+    const source = (await write(before)).content;
+    await expect(write(after, changesOnly)).rejects.toThrow('changesOnly cannot be combined with geometry');
+    const { content, file, stats } = await write(after, { ...changesOnly, includeGeometry: false });
+    expect(nodeAt(file, WALL).attributes).toMatchObject({ 'bsi::ifc::prop::Name': 'Wall' });
+    expect({ nodes: meshNodes(file), count: stats.meshCount }).toEqual({ nodes: [], count: 0 });
+    const over = await parseFederatedIfcx([{ name: 'source.ifcx', buffer: bytes(source) }, { name: 'changes.ifcx', buffer: bytes(content) }]);
+    expect(drawn(over)).toEqual(drawn(await parseIfcx(bytes(source))));
+    expect(drawn(over)).toHaveLength(before.length);
+  });
+
+  it('needs no option when the exporter has no meshes', async () => {
+    expect(nodeAt((await write([], changesOnly)).file, WALL)).toBeDefined();
+  });
+});
+
 describe('IFCX elements with several pieces to STEP (#14901)', () => {
   /** The first X of every face set with the colour and transparency its styled item gives it. */
   function styledFaceSets(step: string): string[] {

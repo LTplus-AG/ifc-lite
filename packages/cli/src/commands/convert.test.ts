@@ -7,6 +7,7 @@ import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyzeConversionLoss } from '@ifc-lite/export';
+import { IFCX_GEOREFERENCE } from '@ifc-lite/ifcx';
 import { loadIfcFile } from '../loader.js';
 import { convertCommand } from './convert.js';
 
@@ -340,7 +341,12 @@ ENDSEC;\nEND-ISO`));
         captureStderr();
         await convertCommand([src, '--schema', 'IFC5', '--out', out, '--json']);
         expect(JSON.parse(stdoutBuf).warnings).toEqual(warnings);
-        expect((await readFile(out, 'utf8')).includes('"Eastings"')).toBe(warnings.length === 0);
+        const { data } = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
+        const written = data.flatMap(({ attributes }) => attributes?.[IFCX_GEOREFERENCE] ?? []);
+        expect(written).toEqual(warnings.length ? [] : [{
+          IfcProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+          IfcMapConversion: { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 },
+        }]);
       }
     });
 

@@ -1434,6 +1434,36 @@ for (const open of ['cold', 'warm'] as const) for (const moves of [false, true])
   });
 }
 
+for (const [count, missing] of [[96, false], [97, true]] as const) {
+  it(`${missing ? 'tells' : 'has nothing to tell'} the model when ${count} tiles are in view and 96 have a place (#14618)`, async () => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const fixture = await makeWarmFixture('crowded.ifc', 33);
+      serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }), unplacedAt: Array<number>(count).fill(0) });
+      const { renderer, layer } = makeStubRenderer(device);
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      const says = () => useViewerStore.getState().models.get('crowded')?.streamingPartsMissing;
+      try {
+        await loadUnboundedIfc({
+          file: fixture.file, modelId: 'crowded', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => addStreamingModel('crowded'), publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('crowded')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.equal(says(), undefined);
+        layer()!.onCameraFrame!([17, 15, 17], 1, 800);
+        await waitFor(() => layer()!.hasTile!(96) && says() !== undefined, 'the view is at rest');
+        for (let i = 0; i < 50; i++) await setImmediate();
+        assert.equal(says(), missing);
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    });
+  });
+}
+
 const NOT_FOUND = { name: 'NotFoundError', error: 'A requested file or directory could not be found at the time an operation was processed.' };
 const FULL = { name: 'QuotaExceededError', error: 'The operation failed because it would cause the application to exceed its storage quota.' };
 for (const [when, failing, failure, code, says] of [

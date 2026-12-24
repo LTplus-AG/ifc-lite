@@ -35,7 +35,7 @@ import { advance, cleanup, click, render } from '@/test/render';
 import { addStoredModel, disk, editable, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, SHAPE_EDITS, SHAPELESS_EDITS, wall } from '@/test/reopened-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
-import { computeNativeDeviation, NativeDeviationError } from './compute-native-deviation';
+import { computeNativeDeviation } from './compute-native-deviation';
 
 Object.assign(globalThis, {
   GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
@@ -64,6 +64,7 @@ interface DeviationHarness {
 function installDeviationRenderer(scene: Scene, opts: {
   onBeforeCompute?: () => void;
   delayCompute?: () => Promise<void>;
+  delayRead?: () => Promise<void>;
 } = {}): DeviationHarness {
   let dispatches = 0;
   let bvhUploads = 0;
@@ -120,7 +121,10 @@ function installDeviationRenderer(scene: Scene, opts: {
       lastResult = result;
       return result;
     },
-    readDeviationDistances: async () => distances,
+    readDeviationDistances: async () => {
+      if (opts.delayRead) await opts.delayRead();
+      return distances;
+    },
     appendPointCloudChunk() {},
     removePointCloudChunk: () => 0,
   } as unknown as Renderer;
@@ -336,7 +340,11 @@ it('#14770 federates all loaded stored models regardless of visibility, matching
 
   // A corrupt loaded stored model refuses cleanly rather than silently computing partial triangles.
   addStoredModel('broken', null, false);
-  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), UNREADABLE);
+  await assert.rejects(computeNativeDeviation(harness.renderer, 1.0), (err: unknown) => {
+    assert.ok(err instanceof ModelShapesUnreadableError);
+    assert.match(err.message, /Some shapes of “broken” could not be read/);
+    return true;
+  });
 });
 
 it('#14770 COPC LOD chunk refresh reuses the cached complete BVH on a reopened model instead of dropping stored flat meshes', async () => {
@@ -541,18 +549,50 @@ it('#14770 a superseded or ModelShapesChangedError failure never clears a newer 
   for (let i = 0; i < 50 && !oldEntered; i++) await advance(10);
   assert.ok(oldEntered);
 
-  // A newer run completes on a replacement renderer while the older run is still blocked.
-  const freshHarness = installDeviationRenderer(scene);
+  // While the older reopened run is still blocked inside withReleasedExportGeometry, a replacement
+  // model and renderer complete a newer run without waiting on the old export queue.
+  const freshScene = await firstOpening();
+  const freshHarness = installDeviationRenderer(freshScene);
   await computeNativeDeviation(freshHarness.renderer, 1.0);
   assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
   const newerRevision = state().pointCloudDeviationRevision;
 
-  // Now mutate the model so the older run fails with ModelShapesChangedError when released.
-  editable().deleteEntity(1);
+  // Release the older run: its model was replaced so it rejects with ModelShapesChangedError,
+  // which must never clear the newer run's computed state or colour mode.
   releaseOld();
   await advance(25);
 
   assert.equal(state().pointCloudDeviationRevision, newerRevision);
   assert.equal(state().pointCloudDeviationComputed, true, 'old rejected run never clears the newer run');
+  assert.equal(state().pointCloudColorMode, 'deviation');
   cleanup();
+
+  // Also cover post-publication readback supersession on the same reopened model (exportTail already free).
+  await firstOpening();
+  const reopenedScene = await reopen();
+  let releaseRead = () => {};
+  let readEntered = false;
+  const oldReadHarness = installDeviationRenderer(reopenedScene, {
+    delayRead: () => new Promise<void>((resolve) => {
+      readEntered = true;
+      releaseRead = resolve;
+    }),
+  });
+  const pendingOldRead = computeNativeDeviation(oldReadHarness.renderer, 1.0);
+  for (let i = 0; i < 50 && !readEntered; i++) await advance(10);
+  assert.ok(readEntered);
+
+  const replacementHarness = installDeviationRenderer(reopenedScene);
+  await computeNativeDeviation(replacementHarness.renderer, 1.0);
+  const replacementRevision = state().pointCloudDeviationRevision;
+  assert.equal(state().pointCloudDeviationComputed, true);
+
+  // Mutate the model before releasing the superseded readback; it must reject without invalidating replacementRevision.
+  editable().deleteEntity(1);
+  releaseRead();
+  await assert.rejects(pendingOldRead, /superseded/);
+  assert.equal(state().pointCloudDeviationRevision, replacementRevision);
+  assert.equal(state().pointCloudDeviationComputed, true, 'superseded post-publication check never clears the newer run');
+  assert.equal(state().pointCloudColorMode, 'deviation');
 });

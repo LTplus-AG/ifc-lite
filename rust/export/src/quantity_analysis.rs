@@ -363,6 +363,10 @@ fn analyze_with_limits(
                 refs.retain(|&id| unique.insert(id) && set_kinds.may_be_quantity_set(id));
                 refs
             });
+            // Its sets are read once, for the first object it defines (#14634).
+            if !defs.is_empty() && units_of.differ(type_id, *id) {
+                report_once(&mut diagnostics, "a type with quantities is used by objects of projects in different units; its quantities are read in those of the first object it defines");
+            }
             add_sets(&mut decoder, &mut units_of, &index, product,
                 SourceSets { ids: defs, owner: type_id, origin: QuantityOrigin::Type(type_id) }, &mut budget,
                 &mut diagnostics);

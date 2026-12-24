@@ -288,6 +288,13 @@ pub(super) fn build_rebar_schedule_impl(
             fabrication_precheck_skipped_reason: None,
             diagnostics: type_diagnostics,
         };
+        // A type holds one set of numbers for the bars of both projects (#14634).
+        if let Some(type_id) = type_id.filter(|&type_id| units.differ(type_id, *id)) {
+            row.diagnostics.push(format!(
+                "type #{type_id} is used by objects of projects in different units; its values are read in those of the \
+                 first object it defines"
+            ));
+        }
         let nominal_diameter_conflict = match &schema {
             Some(schema_label) => populate_authored_attributes(
                 *id,

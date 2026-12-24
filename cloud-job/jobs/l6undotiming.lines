@@ -1,0 +1,1 @@
+bash bench/run.sh > ~/bench.log 2>&1

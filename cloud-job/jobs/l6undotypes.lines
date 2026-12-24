@@ -1,0 +1,2 @@
+pnpm typecheck
+pnpm --filter @ifc-lite/mutations test

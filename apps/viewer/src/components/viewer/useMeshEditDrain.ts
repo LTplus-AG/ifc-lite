@@ -109,8 +109,13 @@ export function useMeshEditDrain(params: MeshEditDrainParams): void {
 
   // ─── Re-meshed elements (replaceEntityMeshes) ─────────────────────────
   useEffect(() => {
+    if (pendingMeshEdits === null) return;
+    // In the store first: `geometry` lacks hidden models, whose meshes are read at the height of the others (#14935).
+    for (const { geometryResult } of useViewerStore.getState().models.values()) {
+      if (geometryResult) liftArrivals(geometryResult.meshes.filter((mesh) => pendingMeshEdits.ids.has(mesh.expressId)), currentLevelY);
+    }
     // A streamed batch is appended by index; wait until the stream settles.
-    if (pendingMeshEdits === null || !isInitialized || !geometry || isStreaming) return;
+    if (!isInitialized || !geometry || isStreaming) return;
     const renderer = rendererRef.current;
     if (!renderer) return;
     const device = renderer.getGPUDevice();

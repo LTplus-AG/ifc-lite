@@ -113,7 +113,7 @@ export async function seedGeometryToRoom(
         skippedNoEntity++;
         continue;
       }
-      jobs.push({ mesh: atLoadedHeight(mesh), path }); // the others in the room choose their own view
+      jobs.push({ mesh, path });
     }
   });
 
@@ -154,7 +154,8 @@ export async function seedGeometryToRoom(
       const job = jobs[nextJob++];
       try {
         const texture = await uploadTexture(job.mesh);
-        const meta = await putBlobWithRetry(blobStore, encodeMesh(job.mesh, texture), retries, retryDelaysMs);
+        // The others in the room choose their own view. Asked now: Exploded can be switched during the uploads.
+        const meta = await putBlobWithRetry(blobStore, encodeMesh(atLoadedHeight(job.mesh), texture), retries, retryDelaysMs);
         refs.push({ path: job.path, hash: meta.hash, textureHash: texture?.hash });
         uploaded++;
         if (opts.onProgress && uploaded % 50 === 0) opts.onProgress(uploaded, jobs.length);

@@ -161,7 +161,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
     // in lockstep with the viewer's ExportDialog / ExportChangesButton
     // so bugs can't differ across surfaces.
     const exportResult = exporter.export(exportOptions);
-    const spliced = spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
+    const spliced = options.includeMutations === false ? exportResult : spliceScheduleIntoExport(exportResult, modelId, model.ifcDataStore as IfcDataStore, {
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,
       scheduleSourceModelId: state.scheduleSourceModelId ?? null,

@@ -30,9 +30,9 @@ export async function exportModelStep(input: {
   const { StepExporter } = await import('@/lib/export/step-export-runtime');
   const { modelId, options } = input;
   const schedule = options.applyMutations === false ? null : input.scheduleState;
-  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule);
   const portable = stepExportSource(input.dataStore, input.mutationView, modelId);
   const dataStore = portable?.dataStore ?? input.dataStore;
+  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule, dataStore);
   const view = portable ? portable.mutationView : input.mutationView;
   const serialized = prepareAppearanceSerialization(modelId, dataStore, options.applyMutations !== false ? view : undefined);
   const toSourceId = (id: number) => portable ? portable.toSourceIds(new Set([id]))?.values().next().value : id;

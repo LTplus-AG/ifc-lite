@@ -72,6 +72,7 @@ export const noticesFr = {
   'notices.export.lostLags': { one: '{count} dépendance a été exportée sans son décalage, illisible dans le fichier source', many: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source', other: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source' },
   'notices.export.scheduleNotInIfc2x3': 'Les modifications du planning ne sont pas exportées, car un planning ne peut pas être écrit dans un fichier IFC2X3.',
   'notices.export.scheduleDatesFromIfc2x3': 'Les modifications du planning ne sont pas exportées, car les dates du planning IFC2X3 seraient perdues.',
+  'notices.export.scheduleNotInMerged': 'Les modifications du planning ne sont pas exportées, car un fichier fusionné ne les contient pas. Exportez le modèle seul pour les conserver.',
   'notices.export.everythingElse': 'Tout le reste est exporté.',
   'notices.export.ifcx': 'IFCX exporté. Nœuds : {nodes}, maillages : {meshes}, propriétés : {properties}',
   'notices.export.csv.entities': 'Entités exportées en CSV',

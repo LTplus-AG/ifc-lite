@@ -71,6 +71,7 @@ export const noticesEn = {
   'notices.export.lostLags': { one: '{count} dependency was exported without its lag, because the lag in the source file could not be read', other: '{count} dependencies were exported without their lags, because the lags in the source file could not be read' },
   'notices.export.scheduleNotInIfc2x3': 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.',
   'notices.export.scheduleDatesFromIfc2x3': 'Schedule changes are not exported, because the dates of the IFC2X3 schedule would be lost.',
+  'notices.export.scheduleNotInMerged': 'Schedule changes are not exported, because a merged file does not include them. Export the model on its own to keep them.',
   'notices.export.everythingElse': 'Everything else is exported.',
   'notices.export.ifcx': 'Exported IFCX: {nodes} nodes, {meshes} meshes, {properties} properties',
   'notices.export.csv.entities': 'Exported entities CSV',

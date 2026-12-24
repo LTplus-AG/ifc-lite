@@ -72,6 +72,7 @@ export const noticesDe = {
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.scheduleNotInIfc2x3': 'Änderungen am Terminplan werden nicht exportiert, weil ein Terminplan nicht in eine IFC2X3-Datei geschrieben werden kann.',
   'notices.export.scheduleDatesFromIfc2x3': 'Änderungen am Terminplan werden nicht exportiert, weil die Termine des IFC2X3-Terminplans verloren gingen.',
+  'notices.export.scheduleNotInMerged': 'Änderungen am Terminplan werden nicht exportiert, weil eine zusammengeführte Datei sie nicht enthält. Das Modell einzeln exportieren, um sie zu behalten.',
   'notices.export.everythingElse': 'Alles andere wird exportiert.',
   'notices.export.ifcx': 'IFCX exportiert. Knoten: {nodes}, Netze: {meshes}, Eigenschaften: {properties}',
   'notices.export.csv.entities': 'Entitäten als CSV exportiert',

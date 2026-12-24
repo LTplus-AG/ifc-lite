@@ -39,10 +39,10 @@ import { landXmlExportExtension } from '@/lib/export/landXmlIfcImagery.js';
 import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
-import { pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
 import { scheduleRefusalNotice, scheduleStopsIfc2x3 } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
-import { mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
+import { mergedModels, mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
 import { exportOutputInfo } from './export-output-format.js';
 import { ExportDialogShell } from './ExportDialogShell';
 import { ExportDialogScopeOptions } from './export-dialog-scope-options';
@@ -240,8 +240,14 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     ? mergeSkipNotice(statedMergeSkips(models), t) : '';
   // Still offered (`exportModelStep` refuses it by name, #10099); said before the click.
   const noRecordsNote = !isIfc5 && !changesOnly && exportScope === 'single' && !landXmlSource && selectedModel && stepSkipReason(selectedModel.ifcDataStore) === 'noRecords' ? t('exportDialog.stepRecords.noRecords', { model: selectedModel.name }) : '';
-  const scheduleRefusal = !isIfc5 && !changesOnly && exportScope === 'single' && !landXmlSource && applyMutations && selectedModel?.ifcDataStore && !scheduleStopsIfc2x3(selectedModel.ifcDataStore)
-    ? pendingScheduleRefusal(selectedModelId, schema, selectedModel.ifcDataStore, { scheduleData, scheduleIsEdited, scheduleSourceModelId, loadedModelCount: models.size }) : null;
+  // An export that a schedule in the file stops writes nothing, so nothing is said about its changes.
+  const scheduleSources = isIfc5 || changesOnly || landXmlSource || !applyMutations ? []
+    : (exportScope === 'merged' ? mergedModels(models) : selectedModel ? [selectedModel] : []).map(({ id, ifcDataStore }) => ({ id, dataStore: ifcDataStore }));
+  const scheduleState = { scheduleData, scheduleIsEdited, scheduleSourceModelId, loadedModelCount: models.size };
+  const scheduleRefusal = schema === 'IFC2X3' && scheduleSources.some(({ dataStore }) => dataStore && scheduleStopsIfc2x3(dataStore)) ? null
+    : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
+      : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState);
+  const leftOutNote = [mergeSkipNote, scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)].filter(Boolean).join(' ');
   const stepContainer = landXmlSource ? landXmlExportExtension(landXmlSource.document, landXmlSource.imagery)
     : exportScope === 'single' && modelAppearanceAssets.hasResources(selectedModelId) ? '.ifczip' : '.ifc';
   const outputInfo = useMemo(() => exportOutputInfo(isIfc5, changesOnly, stepContainer), [isIfc5, changesOnly, stepContainer]);
@@ -289,7 +295,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       }
       icon={<Download className="h-5 w-5" />}
       title={t('exportDialog.title')}
-      description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || mergeSkipNote || (scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)) || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
+      description={!exportAllowed && canExportIfc && !changesOnly ? t('exportDialog.noStepRecords.error') : noRecordsNote || leftOutNote || (isIfc5 && !changesOnly ? t('exportDialog.description.ifc5') : t('exportDialog.description.default'))}
       cancelLabel={t('common.cancel')}
       exportLabel={t('exportDialog.exportButton')}
       exportingLabel={t('exportDialog.exportingLabel')}

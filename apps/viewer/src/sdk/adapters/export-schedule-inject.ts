@@ -33,7 +33,10 @@ export interface InjectScheduleOptions {
   scheduleIsEdited?: boolean;
 }
 
-export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean): boolean {
+/** `source` is the file the schedule belongs to; without it an edit always counts. */
+export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean, source?: Pick<IfcDataStore, 'entityIndex'> | null): boolean {
+  // Without tasks an edit can only have deleted some: those of the file, or new ones that the file never had.
+  if (edited && source && !schedule?.tasks.length) return (source.entityIndex.byType.get('IFCTASK')?.length ?? 0) > 0;
   return edited || schedule?.tasks.some((task) => !task.expressId || task.expressId <= 0) === true;
 }
 

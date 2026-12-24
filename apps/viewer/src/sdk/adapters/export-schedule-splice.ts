@@ -41,14 +41,16 @@ export interface ExportResultLike {
   content: string | Uint8Array;
   /** Set when the file is complete except for the changes of the schedule. */
   scheduleRefused?: ScheduleRefusal;
+  /** Whether the changes of the schedule are in the file. */
+  scheduleWritten?: boolean;
 }
 
-export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState): boolean {
+export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState, source: IfcDataStore | null | undefined): boolean {
   if (state.scheduleSourceModelId !== modelId) {
     if (state.scheduleSourceModelId !== null) return false;
     if (state.loadedModelCount !== undefined ? state.loadedModelCount > 1 : !(state.scheduleData?.tasks.length)) return false;
   }
-  return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
+  return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited, source);
 }
 
 /** Why an export of this model will leave its pending schedule changes out, or null when there are none or they are written. */
@@ -58,8 +60,19 @@ export function pendingScheduleRefusal(
   source: IfcDataStore | null | undefined,
   state: ExportScheduleState,
 ): ScheduleRefusal | null {
-  if (!source || !hasScheduleChangesForModel(modelId, state)) return null;
+  if (!source || !hasScheduleChangesForModel(modelId, state, source)) return null;
   return scheduleRefusal(targetSchema, source, state.scheduleIsEdited);
+}
+
+/** Why a merged export of these models leaves pending schedule changes out, or null when there are none: it never writes them. */
+export function mergedScheduleRefusal(
+  models: readonly { id: string; dataStore: IfcDataStore | null | undefined }[],
+  targetSchema: string,
+  state: ExportScheduleState,
+): ScheduleRefusal | null {
+  const changed = models.find(({ id, dataStore }) => dataStore && hasScheduleChangesForModel(id, state, dataStore));
+  // Where an export of the model on its own cannot write them either, that is the reason to give.
+  return changed ? pendingScheduleRefusal(changed.id, targetSchema, changed.dataStore, state) ?? 'notices.export.scheduleNotInMerged' : null;
 }
 
 /**
@@ -86,7 +99,7 @@ export function spliceScheduleIntoExport(
   dataStore: IfcDataStore,
   state: ExportScheduleState,
 ): ExportResultLike {
-  if (!hasScheduleChangesForModel(modelId, state)) return result;
+  if (!hasScheduleChangesForModel(modelId, state, dataStore)) return result;
 
   // STEP is textual by spec but the underlying exporter sometimes
   // returns Uint8Array (pre-encoded bytes). Decode on the way in,
@@ -96,7 +109,7 @@ export function spliceScheduleIntoExport(
   const stepText = typeof raw === 'string'
     ? raw
     : new TextDecoder('utf-8', { fatal: false }).decode(raw);
-  const refusal = scheduleRefusal(stepFileSchema(stepText), dataStore, state.scheduleIsEdited === true);
+  const refusal = scheduleRefusal(stepFileSchema(raw), dataStore, state.scheduleIsEdited === true);
   if (refusal) {
     toast.error(scheduleRefusalNotice(refusal));
     return { ...result, scheduleRefused: refusal };
@@ -110,5 +123,6 @@ export function spliceScheduleIntoExport(
   return {
     ...result,
     content: typeof raw === 'string' ? injected : new TextEncoder().encode(injected),
+    scheduleWritten: injected !== stepText,
   };
 }

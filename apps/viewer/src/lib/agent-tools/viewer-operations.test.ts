@@ -11,7 +11,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { coordinationDashboard } from '@/lib/charts/presets';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { configuredView } from '@/test/agent-tools-fixture';
+import { configuredView, parseProjectOnly } from '@/test/agent-tools-fixture';
 import { ClashNamespace, createBimContext } from '@ifc-lite/sdk';
 import { summarizeClashes, type ClashResult } from '@ifc-lite/clash';
 import { LocalBackend } from '@/sdk/local-backend';
@@ -156,7 +156,7 @@ describe('parameterized native viewer operations (#10525 follow-up)', () => {
   });
   it('gives the reason when a schedule that IFC2X3 cannot hold is the only change', async () => {
     const before = useViewerStore.getState(), models = new Map(before.models), model = models.get('A')!;
-    models.set('A', { ...model, schemaVersion: 'IFC2X3', ifcDataStore: { ...model.ifcDataStore!, schemaVersion: 'IFC2X3' } });
+    models.set('A', { ...model, schemaVersion: 'IFC2X3', ifcDataStore: await parseProjectOnly('IFC2X3') });
     const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
     const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
     const only = { models, scheduleData, scheduleIsEdited: false, scheduleSourceModelId: 'A' };

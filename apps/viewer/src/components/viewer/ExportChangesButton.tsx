@@ -31,7 +31,7 @@ import { buildExportFilename, downloadFile } from '@/lib/export/download';
 import {
   collectChangedModels,
   totalChangeCount,
-  buildChangedArtifacts,
+  buildChangedArtifacts, skippedReason,
   type ChangedModelsResult,
 } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
@@ -211,7 +211,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
     setExportStatus('idle');
 
     try {
-      const { files, skipped } = await buildChangedArtifacts(
+      const { files, skipped, scheduleRefused } = await buildChangedArtifacts(
         useViewerStore.getState(),
         defaultBuildArtifactsDeps,
       );
@@ -245,7 +245,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       if (files.length === 0) {
         if (skipped.length > 0) {
           flashStatus('error', 3000);
-          toast.error(t('lists.resultsTable.exportFailed', { message: skipped[0].reason }));
+          toast.error(t('lists.resultsTable.exportFailed', { message: skippedReason(skipped, scheduleRefused) }));
         } else {
           toast.info(t('notices.export.noChanges'));
         }
@@ -283,7 +283,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         // The empty-pset note rides along: a skipped model must not hide it (#5201).
         toast.info(
           t('notices.export.someSkipped', {
-            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipped[0].reason,
+            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skippedReason(skipped, scheduleRefused),
           }) + unrepresentedPsetsNote(unrepresented),
         );
       } else if (unrepresented > 0) {

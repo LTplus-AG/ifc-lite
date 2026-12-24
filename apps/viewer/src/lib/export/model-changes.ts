@@ -28,6 +28,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { FederatedModel, SchemaVersion } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChanges } from '@/sdk/adapters/export-schedule-inject';
 import { scheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 // Import from the pure helpers module (not the slice) so this stays free of the
 // slice's runtime graph — keeps the module and its tests hermetic.
@@ -38,6 +39,7 @@ import type { ChangesExportArtifact, IfcxExportInvocation, StepExportInvocation 
 import { roomExportPathPrefix, type RoomExportPathState } from '@/lib/collab/room-export-paths';
 
 export type { ChangesExportArtifact, IfcxExportInvocation, StepExportInvocation } from './model-changes-artifact.js';
+export { skippedReason } from './model-changes-artifact.js';
 
 /** Synthetic id for the legacy single-model store (no federation map). */
 export const LEGACY_MODEL_ID = '__legacy__';
@@ -139,9 +141,10 @@ function scheduleChangeCount(state: ChangesExportState): number {
   return state.scheduleIsEdited === true ? 1 : 0;
 }
 
-/** A model the STEP schedule splice can actually write into. */
-function isSpliceCapable(m: ResolvedModel | null): boolean {
-  return m != null && m.schemaVersion !== 'IFC5' && m.ifcDataStore != null && m.ifcDataStore.sourceKind !== 'tabular';
+/** A model the STEP schedule splice can actually write into, and that the schedule changes. */
+function isSpliceCapable(state: ChangesExportState, m: ResolvedModel | null): boolean {
+  return m != null && m.schemaVersion !== 'IFC5' && m.ifcDataStore != null && m.ifcDataStore.sourceKind !== 'tabular'
+    && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, m.ifcDataStore);
 }
 
 /**
@@ -167,11 +170,11 @@ function resolveScheduleTarget(state: ChangesExportState, candidates: string[]):
 
   const src = state.scheduleSourceModelId;
   if (src != null) {
-    return candidates.includes(src) && isSpliceCapable(resolveModel(state, src)) ? src : null;
+    return candidates.includes(src) && isSpliceCapable(state, resolveModel(state, src)) ? src : null;
   }
 
   for (const id of candidates) {
-    if (isSpliceCapable(resolveModel(state, id))) return id;
+    if (isSpliceCapable(state, resolveModel(state, id))) return id;
   }
   return null;
 }
@@ -356,7 +359,7 @@ export async function buildChangedArtifacts(
           scheduleState: scheduleArg,
           description: `Exported from IFClite with ${changeCount} modifications`,
         });
-        if (scheduleArg && !refusal) scheduleSpliced = true;
+        if (artifact.scheduleWritten) scheduleSpliced = true;
       }
 
       const base = uniqueArtifactBase(

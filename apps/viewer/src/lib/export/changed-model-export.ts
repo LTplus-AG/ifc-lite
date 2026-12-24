@@ -22,7 +22,7 @@ import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { packagePortableIfcAsync } from './portable-ifc.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { hasScheduleChangesForModel, spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike } from '@/sdk/adapters/export-schedule-splice';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type {
   BuildArtifactsDeps,
@@ -46,7 +46,7 @@ export async function exportChangedModelToStep(
   const serialized = prepareAppearanceSerialization(modelId, dataStore, view);
   const exporter = new StepExporter(dataStore, viewerDrawingAnnotations(modelId, dataStore, serialized.view));
   const preserveSource = invocation.schema === dataStore.schemaVersion
-    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState))
+    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState, dataStore))
     ? 'prefer' : false;
   const result = await exporter.exportAsync({
     schema: invocation.schema,
@@ -59,12 +59,12 @@ export async function exportChangedModelToStep(
     application: 'ifc-lite',
   });
 
-  let content: string | Uint8Array = result.content;
+  let exported: ExportResultLike = { content: result.content };
   if (invocation.scheduleState) {
-    content = spliceScheduleIntoExport({ content }, modelId, dataStore, invocation.scheduleState).content;
+    exported = spliceScheduleIntoExport(exported, modelId, dataStore, invocation.scheduleState);
   }
 
-  return packagePortableIfcAsync(modelId, content, serialized.resources);
+  return { ...await packagePortableIfcAsync(modelId, exported.content, serialized.resources), scheduleWritten: exported.scheduleWritten };
 }
 
 /**

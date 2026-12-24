@@ -38,6 +38,7 @@ const STUB_STORE: IfcDataStore = {
   entities: {
     getExpressIdByGlobalId: (gid: string) => (gid === 'wall-A' ? 11 : -1),
   } as unknown as IfcDataStore['entities'],
+  entityIndex: { byId: new Map(), byType: new Map([['IFCTASK', [12]]]) },
 } as unknown as IfcDataStore;
 
 function genSchedule(): ScheduleExtraction {

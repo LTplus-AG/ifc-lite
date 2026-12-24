@@ -384,7 +384,7 @@ function fakeDeps(overrides: Partial<BuildArtifactsDeps> = {}): {
         hasSchedule: inv.scheduleState != null,
         scheduleSourceId: inv.scheduleState?.scheduleSourceModelId ?? null,
       });
-      return { content: `STEP:${modelId}`, ext: 'ifc', mime: 'text/plain' };
+      return { content: `STEP:${modelId}`, ext: 'ifc', mime: 'text/plain', scheduleWritten: inv.scheduleState != null };
     },
     exportIfcx: async (modelId): Promise<ChangesExportArtifact> => {
       ifcxCalls.push(modelId);

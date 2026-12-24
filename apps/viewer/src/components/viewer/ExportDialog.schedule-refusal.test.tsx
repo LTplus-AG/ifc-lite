@@ -9,10 +9,11 @@ import assert from 'node:assert/strict';
 import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { exportModelStep } from '@/lib/export/model-step-export';
-import { advance, click, press, render, cleanup } from '@/test/render';
+import { advance, click, press, render, cleanup, waitFor } from '@/test/render';
+import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
-import { openExportDialog, shellText } from './export-dialog-scope.test-support';
+import { chooseMerged, exportButton, openExportDialog, shellText } from './export-dialog-scope.test-support';
 import { ExportDialog } from './ExportDialog';
 
 const NOTE = /Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file\. Everything else is exported\./;
@@ -66,6 +67,26 @@ describe('export dialog with schedule changes that cannot be written', () => {
       cleanup();
       const exported = exportModelStep({ modelId: 'house.ifc', dataStore: ifcDataStore, options: { schema: 'IFC2X3' }, scheduleState: null });
       if (note) await exported; else await assert.rejects(exported, /IFCTASKTIME has no representation in IFC2X3/);
+    }
+  });
+
+  it('says before and after a merged export that the schedule changes are not in the file', async () => {
+    const MERGED = /Schedule changes are not exported, because a merged file does not include them\. Export the model on its own to keep them\./;
+    for (const [schemaVersion, scheduleSourceModelId, note] of [
+      ['IFC4', 'annex.ifc', MERGED], ['IFC2X3', 'annex.ifc', NOTE], ['IFC4', 'unloaded.ifc', null],
+    ] as const) {
+      const ifcDataStore = { ...await parseFixtureModel(), schemaVersion };
+      const models = [fixtureModel('house.ifc'), fixtureModel('annex.ifc', { idOffset: 1_000_000 })].map((model) => ({ ...model, ifcDataStore, schemaVersion }));
+      useViewerStore.setState({ ...fixtureModels(...models), dirtyModels: new Set(), scheduleData: schedule, scheduleIsEdited: false, scheduleSourceModelId });
+      openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
+      await chooseMerged();
+      const check = () => { if (note) assert.match(shellText(), note); else assert.doesNotMatch(shellText(), /Schedule changes are not exported/); };
+      check();
+      click(exportButton());
+      await waitFor(() => downloadedNames().length === 1, 'the merged file did not download');
+      assert.match(shellText(), /Merged 2 models/);
+      check();
+      cleanup(); clearDownloads();
     }
   });
 

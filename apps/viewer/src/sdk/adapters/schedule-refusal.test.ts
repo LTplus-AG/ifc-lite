@@ -15,7 +15,10 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { defaultBuildArtifactsDeps, exportChangedModelToStep } from '@/lib/export/changed-model-export';
 import { buildChangedArtifacts, type ChangesExportState } from '@/lib/export/model-changes';
-import { fixtureModel } from '@/test/store-fixture';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { useViewerStore } from '@/store';
+import type { ExportScheduleState } from './export-schedule-splice.js';
+import { createExportAdapter } from './export-adapter.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
 
@@ -152,7 +155,62 @@ describe('schedule changes that cannot be exported', () => {
     assert.deepEqual(messages(), [NOT_IN_IFC2X3]);
   });
 
-  const changes = ({ dataStore, mutationView }: { dataStore: IfcDataStore; mutationView?: MutablePropertyView }, schedule = editedSchedule(dataStore)) => {
+  it('finds the version in a header that also has ENDSEC; in a text or spaces around the name', async () => {
+    const quoted = WITH_SCHEDULE.replace("FILE_NAME('','',(''),(''),", "FILE_NAME('','',('Example ENDSEC; Company'),(''),");
+    const spaced = WITH_SCHEDULE.replace("(('IFC2X3'))", "(( ' IFC2X3 ' ))");
+    for (const source of [quoted, spaced]) {
+      assert.notEqual(source, WITH_SCHEDULE);
+      clearMessages();
+      const model = await editedModel(source);
+      assert.equal(model.dataStore.schemaVersion, 'IFC2X3');
+      const result = await changes(model);
+      assert.deepEqual(scheduleRecords(asText(result.files[0].content)), SCHEDULE.split('\n'));
+      assert.deepEqual([result.scheduleSpliced, result.scheduleRefused], [false, REASON]);
+      assert.deepEqual(messages(), [NOT_IN_IFC2X3]);
+    }
+  });
+
+  it('has nothing to export after the only new task is deleted again', async () => {
+    const empty: ExportScheduleState = { scheduleData: { ...NEW_SCHEDULE, hasSchedule: false, tasks: [] }, scheduleIsEdited: true, scheduleSourceModelId: 'm' };
+    // A work schedule without tasks in the file is not something the person deleted either.
+    const plan = `${PROJECT}\n#22=IFCWORKSCHEDULE('0GUID00000000000000022',#2,'Plan',$,$,'S1','2024-01-01T08:00:00',$,$,$,$,'2024-01-01T08:00:00',$,.PLANNED.);`;
+    for (const source of [step('IFC2X3', PROJECT), step('IFC4', PROJECT), step('IFC4', plan)]) {
+      const alone = await changes({ dataStore: await parse(source) }, empty);
+      assert.deepEqual([alone.files, alone.skipped, alone.scheduleSpliced, alone.scheduleRefused], [[], [], false, null]);
+      const model = await editedModel(source);
+      const result = await changes(model, empty);
+      assert.equal(result.files[0].changeCount, 1);
+      assert.deepEqual([result.scheduleSpliced, result.scheduleRefused], [false, null]);
+      const single = await exportModelStep({ modelId: 'm', ...model, options: { schema: model.dataStore.schemaVersion as Schema }, scheduleState: empty });
+      assert.equal(asText(single.content).includes('IFCWORKSCHEDULE'), source.includes('IFCWORKSCHEDULE'));
+      assert.deepEqual(messages(), []);
+    }
+  });
+
+  it('still removes the tasks of the file when the person deleted them', async () => {
+    const task = "#21=IFCTASK('0GUID00000000000000021',$,'Pour',$,$,'T1',$,$,$,.F.,$,$,.CONSTRUCTION.);";
+    const deleted: ExportScheduleState = { scheduleData: { ...NEW_SCHEDULE, hasSchedule: false, tasks: [] }, scheduleIsEdited: true, scheduleSourceModelId: 'm' };
+    const result = await changes({ dataStore: await parse(step('IFC4', `${PROJECT}\n${task}`)) }, deleted);
+    assert.doesNotMatch(asText(result.files[0].content), /IFCTASK/);
+    assert.deepEqual([result.scheduleSpliced, result.scheduleRefused], [true, null]);
+    const refused = await changes({ dataStore: await parse(WITH_SCHEDULE) }, deleted);
+    assert.deepEqual([refused.files, refused.scheduleRefused], [[], REASON]);
+  });
+
+  it('leaves the schedule out without a message when a script asks for no changes', async () => {
+    for (const schema of ['IFC2X3', 'IFC4'] as const) {
+      const dataStore = await parse(step(schema, PROJECT));
+      useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: dataStore, schemaVersion: schema }), ...newSchedule });
+      const text = (options: object) => asText(createExportAdapter(useViewerStore as never).ifc(undefined, options) as string | Uint8Array);
+      clearMessages();
+      assert.doesNotMatch(text({ includeMutations: false }), /IFCTASK/);
+      assert.deepEqual(messages(), []);
+      assert.equal(/IFCTASK/.test(text({})), schema === 'IFC4');
+      assert.deepEqual(messages(), schema === 'IFC4' ? [] : [NOT_IN_IFC2X3]);
+    }
+  });
+
+  const changes = ({ dataStore, mutationView }: { dataStore: IfcDataStore; mutationView?: MutablePropertyView }, schedule: ExportScheduleState = editedSchedule(dataStore)) => {
     const state: ChangesExportState = {
       models: new Map([['m', { ...fixtureModel('m'), ifcDataStore: dataStore, schemaVersion: dataStore.schemaVersion }]]),
       ifcDataStore: null, geometryResult: null, georefMutations: new Map(),

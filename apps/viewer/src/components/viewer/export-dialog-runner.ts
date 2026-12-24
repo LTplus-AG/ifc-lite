@@ -26,7 +26,8 @@ import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
-import { hasScheduleChangesForModel, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
+import { scheduleRefusalNotice } from '@/sdk/adapters/schedule-refusal';
 import { countGeneratedTasks, useViewerStore } from '@/store';
 import { hasRetainedSectionExport, hasRetainedShapeOnlyModel, RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -93,8 +94,8 @@ export function countExportModifications(p: CountExportModificationsParams): num
     // The single-model STEP export also applies the selected model's
     // georeferencing edits, so count them (+1) when present.
     if (hasGeorefEdits(p.georefMutations.get(p.selectedModelId))) count += 1;
-    const schedule = { ...p, loadedModelCount: p.models.size };
-    if (hasScheduleChangesForModel(p.selectedModelId, schedule) && !pendingScheduleRefusal(p.selectedModelId, p.schema, p.models.get(p.selectedModelId)?.ifcDataStore, schedule)) {
+    const schedule = { ...p, loadedModelCount: p.models.size }, source = p.models.get(p.selectedModelId)?.ifcDataStore;
+    if (hasScheduleChangesForModel(p.selectedModelId, schedule, source) && !pendingScheduleRefusal(p.selectedModelId, p.schema, source, schedule)) {
       const generated = countGeneratedTasks(p.scheduleData);
       count += generated > 0 ? generated : 1;
     }
@@ -245,7 +246,10 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       // Named for the first model: `keep-first` makes its IfcProject the merged file's.
       downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
 
-      const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
+      const state = useViewerStore.getState();
+      const scheduleRefusal = applyMutations ? mergedScheduleRefusal(mergeInputs, schema, { ...state, loadedModelCount: state.models.size }) : null;
+      const leftOut = [mergeSkipNotice(skipped, t), scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)].filter(Boolean).join(' ');
+      const msg = mergedExportSummary(result.stats, leftOut, prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
       return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings], t);
     }

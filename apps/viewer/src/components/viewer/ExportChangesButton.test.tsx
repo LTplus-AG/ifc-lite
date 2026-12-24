@@ -169,6 +169,38 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     }
   });
 
+  it('gives the reason for the schedule also when another model was skipped before it', async () => {
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    const NO_DATA = 'Model data is unavailable for export';
+    const parse = (schema: string) => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const missing = { ...makeModel(), id: 'missing', name: 'missing', ifcDataStore: null };
+    const planned = { ...makeModel(), id: 'planned', name: 'planned', schemaVersion: 'IFC2X3' as const, ifcDataStore: await parse('IFC2X3') };
+    const good = { ...makeModel(), id: 'good', name: 'good', ifcDataStore: await parse('IFC4') };
+    const edit = (id: string) => { const view = new MutablePropertyView(null, id); view.setAttribute(1, 'Name', 'Edit'); return [id, view] as const; };
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      for (const [models, message] of [
+        [[missing, planned], `error: Export failed: ${NO_DATA}; ${REASON}`],
+        [[missing, planned, good], `info: Exported 1 of 3 models — 2 skipped (${NO_DATA}; ${REASON})`],
+        [[planned, missing, good], `info: Exported 1 of 3 models — 2 skipped (${REASON})`],
+      ] as const) {
+        shown.length = 0;
+        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map([edit('missing'), edit('good')]), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned' });
+        const container = renderButton();
+        await act(async () => { findToolbarButton(container).click(); });
+        await act(async () => { findDialogExportButton().click(); });
+        await waitFor(() => shown.length > 0, 'the export never reported a result');
+        assert.deepEqual(shown, [message]);
+        unmountAll();
+      }
+    } finally {
+      for (const m of toasts) m.mock.restore();
+    }
+  });
+
   it('refuses to export and keeps the dialog open when the overlay changes while the review is open, bypassing tracked set()', async () => {
     const view = makeView();
     view.setProperty(7, 'Pset_Base', 'Status', 'Edited', PropertyValueType.Label);

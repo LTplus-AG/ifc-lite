@@ -148,6 +148,7 @@ export const noticesDe = {
   'notices.placement.notRestored': 'Gespeicherte Modellplatzierungen konnten nicht wiederhergestellt werden. Ein Platzierungsmanifest lässt sich importieren.',
   'notices.placement.notSaved': 'Die Modellplatzierung ist aktiv, konnte aber nicht gespeichert werden. Ein Platzierungsmanifest exportieren, um sie zu behalten.',
   'notices.placement.notStarted': 'Das Neupositionieren konnte nicht gestartet werden.',
+  'notices.placement.stillLoading': 'Dieses Modell wird noch geladen. Es lässt sich verschieben, drehen oder sperren, sobald es geladen ist.',
   'notices.federation.unknownCrs': 'unbekanntes KBS',
   'notices.federation.reprojected': '„{file}“ wurde für die Föderationsausrichtung von {source} nach {target} umprojiziert.',
   'notices.federation.notAligned': '„{file}“ konnte nicht am Föderationsanker ausgerichtet werden – {reason}. Das Modell wird in seinem eigenen lokalen Bezugssystem angezeigt und liegt möglicherweise nicht am richtigen Ort.',

@@ -215,6 +215,25 @@ describe('authoring operations write the named target (#10793)', () => {
     assert.deepEqual(after.preview?.modelIds, [OTHER]); assert.equal(after.placements.has(OTHER), false);
   });
 
+  it('#14889 a model whose saved heading cannot be read before it has loaded is not moved, turned, locked, reset, imported or exported', async () => {
+    const s = useViewerStore.getState(), rotation = { angle: 1, pivot: [1, 2, 0] as const }, frame = placementFrameKey(s);
+    const modelPlacement = { ...s.modelPlacement, placements: new Map([[SAMPLE_MODEL, { translation: [0, 0, 0] as const, rotation, locked: false, unread: 'loading' as const }]]) };
+    useViewerStore.setState({ modelPlacement, models: new Map([...s.models, [OTHER, fixtureModel(OTHER)]]) });
+    const placement_revision = modelPlacement.revision;
+    const content = JSON.stringify({ version: 1, units: 'm', axes: 'engineering-z-up', frameKey: frame, models: [{ instanceId: SAMPLE_MODEL, sourceContentHash: null, translation: [0, 0, 0], locked: false }] });
+    for (const [id, input] of [
+      ['placement.translation.preview', { delta: [1, 0, 0], placement_revision }], ['placement.translation.preview', { delta: [1, 0, 0], model_ids: [SAMPLE_MODEL, OTHER], placement_revision }],
+      ['placement.rotation', { ...rotation, placement_revision }], ['placement.lock', { locked: true, placement_revision }],
+      ['placement.translation.action', { action: 'reset', placement_revision }],
+      ['placement.manifest.import', { content, bindings: [{ saved_instance_id: SAMPLE_MODEL, model_id: SAMPLE_MODEL }], placement_revision }], ['placement.manifest.export', {}],
+    ] as const) {
+      const result = await invoke(id, input);
+      assert.equal(result.errorCode, 'UNSUPPORTED_OPERATION', `${id}: ${result.text}`);
+      assert.match(result.text, /still loading/, id);
+      assert.equal(useViewerStore.getState().modelPlacement, modelPlacement, id);
+    }
+  });
+
   it('#60 undo, redo and reset keep another model\'s preview', async () => {
     previewOtherModel();
     for (const action of ['undo', 'redo', 'reset'] as const) {

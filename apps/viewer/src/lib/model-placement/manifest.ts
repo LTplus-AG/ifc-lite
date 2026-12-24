@@ -90,7 +90,8 @@ export function makePlacementManifest(
   models: ReadonlyMap<string, PlacementSource>, placements: ReadonlyMap<string, ModelPlacement>, frameKey: string,
 ): PlacementManifest {
   return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey,
-    models: [...models].map(([instanceId, model]) => ({ instanceId, sourceContentHash: model.sourceContentHash ?? null,
+    // A heading whose record could not be read for certain is a guess, and written it would pass for one that is known (#14889).
+    models: [...models].filter(([id]) => !placements.get(id)?.unread).map(([instanceId, model]) => ({ instanceId, sourceContentHash: model.sourceContentHash ?? null,
       translation: placements.get(instanceId)?.translation ?? [0, 0, 0],
       // Written only when there is a heading to write, so an unrotated
       // workspace produces byte-identical manifests to before this existed.

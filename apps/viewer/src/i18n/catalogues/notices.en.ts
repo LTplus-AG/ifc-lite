@@ -147,6 +147,7 @@ export const noticesEn = {
   'notices.placement.notRestored': 'Saved model placements could not be restored. You can import a placement manifest.',
   'notices.placement.notSaved': 'Model placement is active but could not be saved. Export a placement manifest to keep it.',
   'notices.placement.notStarted': 'Could not start repositioning.',
+  'notices.placement.stillLoading': 'This model is still loading. Move, turn or lock it once it has loaded.',
   'notices.federation.unknownCrs': 'unknown CRS',
   'notices.federation.reprojected': 'Reprojected "{file}" from {source} to {target} for federation alignment.',
   'notices.federation.notAligned': 'Could not align "{file}" with the federation anchor — {reason}. The model is shown in its own local frame and may appear at the wrong real-world position.',

@@ -23,6 +23,11 @@ import type { Translation } from '@/lib/model-placement/translation';
 import { ToolOverlays } from '../ToolOverlays';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { LocalTab } from './LocalTab';
+import { registerLocale, resolve as translate, setLocale } from '@/i18n/registry';
+import de from '@/i18n/locales/de';
+import fr from '@/i18n/locales/fr';
+import it_ from '@/i18n/locales/it';
+import ru from '@/i18n/locales/ru';
 
 // These interactions start with the Reposition runtime already available.
 await import('../ToolOverlays').then(m => m.loadRepositionTool?.());
@@ -62,7 +67,7 @@ describe('two-point align panel (#11505)', () => {
     act(() => useViewerStore.getState().openReposition(['ifc']));
     ui = render(<><Probe /><SceneOverlayRoot><ToolOverlays /></SceneOverlayRoot><LocalTab /></>);
   });
-  afterEach(() => { cleanup(); setGlobalRendererRef({ current: null }); });
+  afterEach(() => { cleanup(); setLocale('en'); setGlobalRendererRef({ current: null }); });
 
   function pressCanvasEnter() {
     const canvas = ui.querySelector('canvas') ?? ui.appendChild(document.createElement('canvas'));
@@ -84,6 +89,29 @@ describe('two-point align panel (#11505)', () => {
     act(() => useViewerStore.getState().registerSiteContextModel('scan', { kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0] }));
     assert.equal(ui.querySelectorAll('[role="switch"][aria-label="scan"]').length, 0, 'surroundings cannot be moved');
     assert.equal(ui.querySelectorAll('[role="switch"][aria-label="ifc"]').length, 1, 'the project can');
+  });
+
+  it('#14889 says in the panel, in every language, why a model whose saved heading cannot be read yet stays as it is', () => {
+    const { modelPlacement } = useViewerStore.getState();
+    const placements = new Map([['scan', { translation: [0, 0, 0] as const, rotation: { angle: 1, pivot: [1, 2, 0] as const }, locked: false, unread: 'loading' as const }]]);
+    act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements } }));
+    const alerts = () => [...ui.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+    const messages = new Set<string>();
+    for (const [locale, catalogue] of [['en', null], ['de', de], ['fr', fr], ['it', it_], ['ru', ru]] as const) {
+      if (catalogue) registerLocale(locale, catalogue);
+      act(() => setLocale(locale));
+      const lock = ui.querySelector<HTMLButtonElement>(`button[aria-label="${translate('repositionPanel.toggleLockAriaLabel', { action: translate('repositionPanel.lockAction'), name: 'scan' })}"]`);
+      assert.ok(lock, locale);
+      click(lock);
+      const message = translate('notices.placement.stillLoading');
+      assert.deepEqual(alerts(), [message], locale);
+      messages.add(message);
+    }
+    act(() => setLocale('en'));
+    assert.equal(messages.size, 5);
+    assert.equal(placementFor(useViewerStore.getState().modelPlacement, 'scan').locked, false);
+    click(button(ui, 'Export placements'));
+    assert.equal(alerts().length, 2, 'nor is it exported');
   });
 
   it('walks the four prompts in order and enables Apply only once the result exists', () => {

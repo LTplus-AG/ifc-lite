@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
+import { loadingPlacementRefusal } from '@/lib/model-placement/loading-refusal';
 
 /** Imported files are validated before offering an explicit instance mapping. */
 export function PlacementFiles() {
@@ -38,7 +39,9 @@ export function PlacementFiles() {
   return <details className="border-t pt-2 text-xs"><summary>{t('repositionPanel.files.summary')}</summary>
     <p className="text-muted-foreground">{t('repositionPanel.files.intro')}</p>
     <Button size="sm" variant="outline" onClick={() => {
-      const state = useViewerStore.getState();
+      const state = useViewerStore.getState(), refusal = loadingPlacementRefusal(state.modelPlacement, state.models.keys());
+      setError(refusal ?? '');
+      if (refusal) return;
       const value = makePlacementManifest(state.models, state.modelPlacement.placements, placementFrameKey(state));
       downloadBlob(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), `${sanitizeFilename('model-placements')}.json`);
       trackExportCompleted({ format: 'json', surface: 'placement_panel' });

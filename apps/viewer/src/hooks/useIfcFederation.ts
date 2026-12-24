@@ -14,6 +14,7 @@ import { resolve as translate } from '@/i18n/registry';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import type { ModelLoadOptions, FederationAddModelOptions, CompositionOutcome, CompositionReplacement, IfcxOverlayAddOptions } from './modelLoadOptions.js';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
+import { loadingPlacementRefusal } from '@/lib/model-placement/loading-refusal';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { remeshAlignedGpuParametricModels } from '../components/viewer/gpu-parametric-fallback.js';
 import { useCallback, useRef } from 'react';
@@ -216,6 +217,8 @@ export function useIfcFederation(
     const realignSession = ++realignSessionRef.current;
     const state = useViewerStore.getState();
     if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return; }
+    const refusal = loadingPlacementRefusal(state.modelPlacement, state.models.keys());
+    if (refusal) { toast.info(refusal); return; }
 
     const referenceSelection = findReferenceSpatialModel();
     if (!referenceSelection) {

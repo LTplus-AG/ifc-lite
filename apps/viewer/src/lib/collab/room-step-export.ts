@@ -105,10 +105,9 @@ function snapshotView(
     for (const qset of originalQsets) {
       // What the room was never given is not gone from it.
       const given = qset.quantities.filter(quantity => quantityInRoom(roomStore, quantity, units) !== null);
-      if (!roomQsetNames.has(qset.name)) {
-        if (given.length > 0 || qset.quantities.length === 0) view.deleteQuantitySet(sourceId, qset.name);
-      } else for (const quantity of given) {
-        if (!(quantity.name in roomQsets[qset.name]!)) view.deleteQuantity(sourceId, qset.name, quantity.name);
+      if (!roomQsetNames.has(qset.name) && given.length === qset.quantities.length) view.deleteQuantitySet(sourceId, qset.name);
+      else for (const quantity of given) {
+        if (!(quantity.name in (roomQsets[qset.name] ?? {}))) view.deleteQuantity(sourceId, qset.name, quantity.name);
       }
     }
     for (const [qsetName, quantities] of Object.entries(roomQsets)) for (const [quantityName, value] of Object.entries(quantities)) {

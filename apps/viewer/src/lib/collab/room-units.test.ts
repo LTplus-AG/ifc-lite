@@ -272,6 +272,16 @@ describe('the units of a shared file', () => {
     assert.deepEqual((await lengths((await join(shared))[0]!)).sets, untouched.sets);
   });
 
+  it('exports the quantity the room was never given when all others of its set were removed there', async () => {
+    const text = new TextEncoder().encode(OWN), shared = await room(seed('a', await parse(OWN), { portableStepSource: text, portableStepSourceFormat: 'step' }));
+    const set = 'Qto_WallBaseQuantities', paths = [...collab.entitiesMap(shared.doc).keys()];
+    const wall = paths.find((path) => collab.getQuantityValue(shared.doc, path, set, 'Height') === 3000)!;
+    for (const name of ['Length', 'Height']) collab.deleteQuantityValue(shared.doc, wall, set, name);
+    const [store] = await join(shared), source = roomStepExportSource(store!, new MutablePropertyView(store!.properties, 'a'), 'a')!;
+    assert.deepEqual(source.mutationView!.getQuantitiesForEntity(10).map(({ name, quantities }) => [name, quantities.map((each) => [each.name, each.value])]),
+      [[set, [['Depth', 2]]], ['Qto_Odd', [['Depth', 2]]]]);
+  });
+
   it('leaves IFCX rooms in SI, also those from before models had a record', async () => {
     const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
     for (const legacy of [false, true]) {

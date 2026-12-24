@@ -13,6 +13,7 @@
 //! at the open-edge endpoints that lie on it, which makes the two subdivisions
 //! agree. For a material interface (#11604), keep the original positions and
 //! require balanced edges at f32 precision and on the 1 mm grid.
+//! A cut whose only defect is such a split is closed the same way (#14552).
 
 use super::super::frame_snap::closed_and_consistently_wound;
 use super::super::geom::mesh_signed_volume;
@@ -23,20 +24,45 @@ use crate::mesh_check::{Degenerate, surface_area, EdgeLedger, Key3, VertexKey};
 /// The 0.1 mm lattice the closure audits key on.
 const LATTICE: VertexKey = VertexKey::GridMul(1.0e4);
 
+/// The most pairs of open edge and split point [`close_split_seams`] compares:
+/// about a thousand of each. A cut with more stays as it is.
+const MAX_SPLIT_PAIRS: usize = 1 << 20;
+
 /// Split hairline seams when the boundary checks for the host frame pass.
 pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
-    if host.origin == [0.0; 3] {
-        return close_material_seams(cut, host);
+    let closed = if host.origin == [0.0; 3] {
+        close_material_seams(cut, host)
+    } else {
+        // The welded pass wants each edge used once each way. Two layers that share
+        // an interface never pass that, whichever frame they are stored in (#14569).
+        close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
+    };
+    closed.or_else(|| close_split_seams(cut, host))
+}
+
+/// A cut with no surplus edge use, whose faces only split shared lines at
+/// different points: give both sides the same points (#14552). Consolidation
+/// can leave this around round openings. Accepted only if every edge is then
+/// paired, at f32 precision and on the audit lattice.
+fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
+    let ledgers = |mesh: &Mesh| {
+        [VertexKey::BitsZeroFolded, LATTICE].map(|key| EdgeLedger::build(mesh, key, Degenerate::SkipTriangle))
+    };
+    if !ledgers(cut).iter().all(|ledger| ledger.multiplicity_defects().is_clean()) {
+        return None;
     }
-    // The welded pass wants each edge used once each way. Two layers that share
-    // an interface never pass that, whichever frame they are stored in (#14569).
-    close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
+    let mut closed = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, VertexKey::BitsZeroFolded, None, MAX_SPLIT_PAIRS)?;
+    // Two of the points can lie closer together than the kernel's grid.
+    if closed.needs_degenerate_cleanup() {
+        closed = super::stored_seam::collapse_short_edge(closed, host)?;
+    }
+    ledgers(&closed).iter().all(EdgeLedger::strictly_paired).then_some(closed)
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     let welded = dedup_cut_vertices_within(cut, host, true);
     let tol = weld_tolerance(&welded, host, &vec![true; welded.positions.len() / 3], true);
-    let closed = close_t_junctions(&welded, tol, LATTICE, None)?;
+    let closed = close_t_junctions(&welded, tol, LATTICE, None, usize::MAX)?;
     if !closed_and_consistently_wound(&closed) { return None; }
     // The split moves nothing; the weld moves each vertex by at most `tol`, so
     // the enclosed volume can move by at most `tol` times the surface area.
@@ -56,7 +82,7 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
         return None;
     }
     let mut fans = Vec::new();
-    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans))?;
+    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans), usize::MAX)?;
     let before_exact = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
     let conflicts = |mesh: &Mesh| {
         super::seam_face::Conflicts::between(mesh, [(exact, &before_exact), (grid, &before)])
@@ -73,12 +99,14 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
 
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
-/// Callers certify the resulting boundary in its original frame.
+/// Callers certify the resulting boundary in its original frame. Every open edge
+/// is compared with every endpoint; above `max_pairs` nothing is done.
 fn close_t_junctions(
     cut: &Mesh,
     tol: f64,
     lattice: VertexKey,
     mut fans: Option<&mut Vec<std::ops::Range<usize>>>,
+    max_pairs: usize,
 ) -> Option<Mesh> {
     let exact = lattice == VertexKey::BitsZeroFolded;
     let end_tol = if exact { 0.0 } else { tol };
@@ -110,11 +138,12 @@ fn close_t_junctions(
             }
         }
     }
-    if candidates.is_empty() {
-        return None;
-    }
+    let open_edges = candidates.len() / 2;
     candidates.sort_unstable();
     candidates.dedup();
+    if candidates.is_empty() || open_edges.saturating_mul(candidates.len()) > max_pairs {
+        return None;
+    }
 
     let mut indices = Vec::with_capacity(cut.indices.len() + 16);
     let mut changed = false;
@@ -254,5 +283,59 @@ mod tests {
         let mut cut = t_junction_tetrahedron(0.0);
         cut.indices.truncate(cut.indices.len() - 3);
         assert!(close_welded_seams(&cut, &cut).is_none(), "a hole is not a seam");
+        assert!(close_split_seams(&cut, &cut).is_none(), "a hole is not a seam");
+    }
+
+    #[test]
+    fn a_split_edge_of_a_single_body_in_world_coordinates_is_closed_14552() {
+        let cut = t_junction_tetrahedron(3.0);
+        assert!(close_material_seams(&cut, &cut).is_none(), "premise: not a seam between two bodies");
+        let closed = close_seams(&cut, &cut).expect("the split edge closes");
+        assert!(closed_and_consistently_wound(&closed));
+        assert_eq!(closed.positions[..cut.positions.len()], cut.positions, "no vertex moves");
+        assert_eq!(closed.triangle_count(), cut.triangle_count() + 1);
+    }
+
+    #[test]
+    fn a_split_edge_beside_a_doubled_face_is_left_alone_14552() {
+        let mut cut = t_junction_tetrahedron(0.0);
+        cut.indices.extend_from_within(9..12);
+        assert!(close_split_seams(&cut, &cut).is_none(), "a doubled face is not a split seam");
+    }
+
+    /// One closed shell, an `n`-sided prism, whose side faces split each top edge at its
+    /// midpoint while the top does not: `n` split seams.
+    fn prism_with_split_rim(n: u32) -> Mesh {
+        let mut mesh = Mesh::new();
+        let at = |i: f64| (i * std::f64::consts::TAU / f64::from(n)).sin_cos();
+        let mut add = |x: f64, y: f64, z: f64| mesh.add_vertex(Point3::new(x, y, z), Vector3::zeros());
+        for i in 0..n {
+            let ((s, c), (sn, cn)) = (at(f64::from(i)), at(f64::from(i + 1)));
+            add(20.0 * c, 20.0 * s, 0.0);
+            add(20.0 * c, 20.0 * s, 1.0);
+            add(10.0 * (c + cn), 10.0 * (s + sn), 1.0);
+        }
+        add(0.0, 0.0, 0.0);
+        add(0.0, 0.0, 1.0);
+        let (low, high) = (3 * n, 3 * n + 1);
+        for i in 0..n {
+            let (a, b) = (3 * i, 3 * ((i + 1) % n));
+            for t in [[a, b, b + 1], [a, b + 1, a + 2], [a, a + 2, a + 1], [high, a + 1, b + 1], [low, b, a]] {
+                mesh.add_triangle(t[0], t[1], t[2]);
+            }
+        }
+        mesh
+    }
+
+    #[test]
+    fn a_cut_with_very_many_split_seams_is_left_alone_14552() {
+        let few = prism_with_split_rim(64);
+        assert!(!closed_and_consistently_wound(&few), "premise: the rim is split on one side only");
+        let closed = close_seams(&few, &few).expect("64 seams close");
+        assert!(closed_and_consistently_wound(&closed));
+        assert_eq!(closed.triangle_count(), few.triangle_count() + 64);
+        // 3 open edges and 2 points per side: above the limit from 419 sides.
+        assert!(close_split_seams(&prism_with_split_rim(418), &few).is_some());
+        assert!(close_split_seams(&prism_with_split_rim(419), &few).is_none());
     }
 }

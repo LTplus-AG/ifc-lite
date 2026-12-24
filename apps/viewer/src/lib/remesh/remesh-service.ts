@@ -304,8 +304,7 @@ async function remeshHeld(
       if (error instanceof ModelShapesChangedError || get().models.get(modelId)?.ifcDataStore !== store) return { status: 'stale' };
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof ModelShapesUnreadableError) {
-        const key = `${modelId}:stored:${message}`;
-        if (!noticed.has(key)) { noticed.add(key); toast.error(message); }
+        const key = `${modelId}:stored:${message}`; if (!noticed.has(key)) { noticed.add(key); toast.error(message); }
       } else notice(modelId, 'remesh.failed', { message });
       return { status: 'failed', message };
     }
@@ -323,6 +322,9 @@ async function remeshHeld(
   const mergedGlobalIds = colourMergedAmong(liveModel, new Set([...targets].map((id) => toGlobalIdFromModels(liveState.models, modelId, id))));
   const merged = [...targets].filter((id) => mergedGlobalIds.has(toGlobalIdFromModels(liveState.models, modelId, id)));
   if (merged.length > 0) {
+    // A colour-merged mesh can't be swapped on its own. An edit of it is
+    // refused whole; a new element still gets its mesh, and only the merged
+    // context it would have re-cut (a host) keeps its old one (#6232).
     if (cause !== 'created' || merged.length === targets.size) return refuse(modelId, 'colourMerged');
     notice(modelId, REFUSAL_NOTICES.colourMerged);
     for (const id of merged) targets.delete(id);

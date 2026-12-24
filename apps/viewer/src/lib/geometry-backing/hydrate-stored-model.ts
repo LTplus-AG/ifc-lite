@@ -18,12 +18,15 @@
  * edit path.
  */
 
-import type { GeometryResult } from '@ifc-lite/geometry';
-import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { copyMeshShell, meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { clearDirectSnapshotOwner } from '@/components/viewer/sceneSnapshotOwnership';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { clearOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
+import type { RemovedMeshStash } from '@/store/slices/mutation-mesh-stash';
 import {
   assertBoundInPlace,
   bindStoredModels,
@@ -74,6 +77,36 @@ async function hydrateNow(modelId: string): Promise<boolean> {
     totalVertices,
   };
 
+  // Elements deleted while the model was still OPFS-backed had no resident mesh
+  // for `stashAndPruneEntityMesh` to save. Stash their stored flat meshes now
+  // (global ids, pristine unrotated frame) before clearing the backing so undo
+  // can still restore them, without keeping them in `geometryResult.meshes`.
+  const edits = state.getMutationView(modelId);
+  let nextRemovedMeshes: Map<string, RemovedMeshStash> | undefined;
+  if (edits) {
+    const deletedByKey = new Map<string, MeshData[]>();
+    for (const mesh of stored) {
+      const localId = mesh.expressId;
+      if (!edits.isDeleted(localId) || hostsOtherEntities(mesh)) continue;
+      const key = `${modelId}:${localId}`;
+      if (state.removedMeshes.get(key)?.meshes.length) continue;
+      const globalId = state.toGlobalId(modelId, localId);
+      let globalMesh = mesh;
+      if (globalId !== localId) {
+        globalMesh = copyMeshShell(mesh);
+        globalMesh.expressId = globalId;
+      }
+      const pristine = modelRotationBaker.inModelFrame(globalMesh);
+      const list = deletedByKey.get(key);
+      if (list) list.push(pristine);
+      else deletedByKey.set(key, [pristine]);
+    }
+    if (deletedByKey.size > 0) {
+      nextRemovedMeshes = new Map(state.removedMeshes);
+      for (const [key, meshes] of deletedByKey) nextRemovedMeshes.set(key, { meshes });
+    }
+  }
+
   clearOpfsAnalysisBacking(store);
   hydratedStores.add(store);
   clearDirectSnapshotOwner({ modelId, keepInstanced: true, preserveCamera: true });
@@ -85,6 +118,7 @@ async function hydrateNow(modelId: string): Promise<boolean> {
   useViewerStore.setState({
     models: nextModels,
     ...(mirrorsActive ? { geometryResult: nextGeometry } : {}),
+    ...(nextRemovedMeshes ? { removedMeshes: nextRemovedMeshes } : {}),
     geometryUpdateTick: state.geometryUpdateTick + 1,
     geometryContentVersion: state.geometryContentVersion + 1,
   });

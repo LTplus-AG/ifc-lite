@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs one test job on a cloud machine: cloud-run.sh <name> <commit> [shards <k> <n> [pattern]]
-# Without "shards" it runs jobs/<name>.cmd. Progress: ~/job/progress, result: ~/job/report.txt, end marker: ~/job/done
+#   or: cloud-run.sh <name> <commit> checks <main commit>   = lint, types, all node-guards of CI and pre-handoff on both merged
+# Without a mode it runs jobs/<name>.cmd. Progress: ~/job/progress, result: ~/job/report.txt, end marker: ~/job/done
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); NAME=$1; SHA=$2; MODE=${3:-cmd}
 W=$HOME/job; rm -rf "$W"; mkdir -p "$W/tmp" "$W/tools"; R=$W/report.txt; T0=$SECONDS
@@ -18,6 +19,11 @@ git worktree add -q --detach "$W/repo" "$SHA" && cd "$W/repo" && [ "$(git rev-pa
 note "HEAD $(git rev-parse HEAD)"
 if [ $MODE = cmd ] && [ -f "$HERE/jobs/$NAME.patch" ]; then
   git apply --index --whitespace=nowarn "$HERE/jobs/$NAME.patch" || { note "STOP: patch does not apply"; exit 1; }; note "with patch"
+fi
+if [ $MODE = checks ]; then
+  M=$4; git cat-file -e "$M^{commit}" 2>/dev/null || git fetch -q origin "$M"
+  git -c user.name=cloud-check -c user.email=cloud-check@invalid merge -q --no-edit "$M" || { note "STOP: conflict with $M"; git status --short | grep '^U' >> "$R"; exit 1; }
+  note "merged with $M: tree $(git rev-parse 'HEAD^{tree}')"
 fi
 step tools npm install --prefix "$W/tools" node@22.23.2 pnpm@10.8.1 || exit 1
 export PATH="$W/tools/node_modules/.bin:$PATH"; hash -r; note "node $(node -v), pnpm $(pnpm -v)"
@@ -53,6 +59,31 @@ if [ $MODE = shards ]; then
     node --import tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-reporter=tap "$f" > "$W/again" 2>&1; rc=$?
     note "AGAIN ALONE $f exit=$rc"; [ $rc = 0 ] || grep -aE -A12 '^ *not ok ' "$W/again" | cut -c1-220 | head -40 >> "$R"
   done
+elif [ $MODE = checks ]; then
+  export W; mkdir -p "$W/g"
+  one() { local n=${1%%:*} c=${1#*:} t=$SECONDS rc; bash -c "$c" > "$W/g/$n.log" 2>&1 < /dev/null; rc=$?; echo "$rc $n $((SECONDS-t))s $c" >> "$W/g/res"; }
+  export -f one
+  python3 - > "$W/g/list" <<'P'
+import re
+t=open('.github/workflows/test.yml').read().split('\n')
+s=next(i for i,l in enumerate(t) if l=='  node-guards:'); e=next(i for i in range(s+1,len(t)) if re.match(r'  \S.*:$',t[i]))
+for l in t[s:e]:
+    m=re.search(r'(?:run:\s*|^\s+)((?:node|pnpm|python3|bash)\s+.*)$',l)
+    if m and not l.strip().startswith('#') and 'pnpm install' not in l: print(m.group(1))
+P
+  note "$(wc -l < "$W/g/list") commands in the CI job node-guards"
+  grep -vE '^pnpm (fixtures|fixtures:check|test:packed)$' "$W/g/list" | sed "s#^node scripts/check-source-text-assertions.mjs\$#& --base $M#" | grep -n '' > "$W/g/run"
+  one 'lint:pnpm lint'
+  one 'types:pnpm typecheck'
+  one 'viewerbuild:pnpm --filter @ifc-lite/viewer run build'
+  tr '\n' '\0' < "$W/g/run" | xargs -0 -P3 -I{} bash -c 'one "$1"' _ {}
+  one 'packed:pnpm test:packed'
+  one "prehandoff:node scripts/pre-handoff.mjs --base $M"
+  note "CHECKS: $(wc -l < "$W/g/res") ran, $(grep -c '^0 ' "$W/g/res") green, $((SECONDS-T1)) s"
+  grep -E ' (lint|types|viewerbuild|packed|prehandoff) ' "$W/g/res" >> "$R"
+  grep -v '^0 ' "$W/g/res" | while read -r rc n s c; do echo "RED $rc $c"; tail -15 "$W/g/$n.log" | cut -c1-300; done >> "$R"
+  grep -aE "(PASS|FAIL|SKIP)" "$W/g/prehandoff.log" | cut -c1-200 | tail -25 >> "$R"
+  note "tracked changes: $(git status --short | wc -l)"
 else
   eval "set -- $(cat "$HERE/jobs/$NAME.cmd")"; "$@" > "$W/command.log" 2>&1; rc=$?
   tail -c 14000 "$W/command.log" >> "$R"; note "COMMAND exit=$rc after $((SECONDS-T1)) s"

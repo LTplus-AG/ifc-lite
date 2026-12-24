@@ -97,10 +97,11 @@ const realSlotCache = new Map<string, Set<number>>();
 
 /**
  * The set of zero-based positional attribute indices on `entityType` whose
- * declared type is unambiguously REAL-backed (`xs:double`, and NOT also
- * `xs:integer`). An index that also admits an integer — a genuine
- * `SELECT(IfcInteger, IfcReal)` — stays out of the set: it is truly ambiguous,
- * and the explicit `{ real }` marker is the caller's way to disambiguate it.
+ * declared type is unambiguously REAL-backed: `xs:double`, and NOT also
+ * `xs:integer` unless the schema declares a REAL type there. An index that
+ * admits an integer — a genuine `SELECT(IfcInteger, IfcReal)` — stays out of
+ * the set: it is truly ambiguous, and the explicit `{ real }` marker is the
+ * caller's way to disambiguate it.
  *
  * Returns an empty set for entities the registry does not know (vendor
  * extensions, unmapped schema), preserving the historical default there.
@@ -116,15 +117,18 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   // attribute in some places (#14967). A class that schema does not have
   // resolves across the bundled schemas.
   const names = getAttributeNamesForSchema(entityType, dataVersion);
-  const { entities } = getSchemaRegistryForVersion(dataVersion);
+  const registry = getSchemaRegistryForVersion(dataVersion);
+  const { entities } = registry;
   const declared = entities[IFC_ENTITY_NAMES[upperType] ?? entityType]?.allAttributes;
   const slots = new Set<number>();
   for (let i = 0; i < names.length; i++) {
     const xsd = getAttributeXsdTypes(dataVersion, upperType, names[i]);
-    if (xsd && xsd.includes('xs:double') && !xsd.includes('xs:integer')) {
+    if (!xsd?.includes('xs:double')) continue;
+    const own = declared?.[i];
+    // The XSD table also lists `xs:integer` for some lengths, such as the Width of an L profile (#14996).
+    if (!xsd.includes('xs:integer') || (own && resolveExpressBase(own.type, registry) === 'REAL')) {
       // The XSD writes the numbers of a point list in place; in STEP the slot is a reference to it. A list
       // of such records stays refused, as one edit by name cannot give a list.
-      const own = declared?.[i];
       if (own && !own.isList && !own.isSet && !own.isArray && Object.hasOwn(entities, own.type)) continue;
       slots.add(i);
     }

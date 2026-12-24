@@ -11027,6 +11027,832 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "whole-lengths-keep-the-decimal-point-in-ifc2x3",
+   "why": "#14996: a whole number in a length attribute keeps its decimal point, given on creation or set later, also on IfcChamferEdgeFeature.",
+   "source": "ifc2x3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 25,
+      "attributeName": "IfcCartesianPoint"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 26,
+      "attributeName": "IfcAxis2Placement3D"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 27,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 28,
+      "attributeName": "IfcCShapeProfileDef"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 29,
+      "attributeName": "IfcRectangularPyramid"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 30,
+      "attributeName": "IfcRightCircularCone"
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 31,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 32,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 33,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m10",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 34,
+      "attributeName": "IfcChamferEdgeFeature"
+     },
+     {
+      "id": "m11",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 32,
+      "attributeName": "Width",
+      "newValue": "90",
+      "oldValue": null
+     },
+     {
+      "id": "m12",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 33,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": 4
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 25,
+      "type": "IfcCartesianPoint",
+      "attributes": [
+       [
+        0,
+        0,
+        0
+       ]
+      ]
+     },
+     {
+      "expressId": 26,
+      "type": "IfcAxis2Placement3D",
+      "attributes": [
+       "#25",
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 27,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L",
+       null,
+       120,
+       100,
+       10,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 28,
+      "type": "IfcCShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "C",
+       null,
+       200,
+       80,
+       5,
+       20,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 29,
+      "type": "IfcRectangularPyramid",
+      "attributes": [
+       "#26",
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "expressId": 30,
+      "type": "IfcRightCircularCone",
+      "attributes": [
+       "#26",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 31,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#26",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 32,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L edited",
+       null,
+       120,
+       null,
+       10,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 33,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#26",
+       null,
+       1
+      ]
+     },
+     {
+      "expressId": 34,
+      "type": "IfcChamferEdgeFeature",
+      "attributes": [
+       "1wT3m2S5v0Nw1LqG8Y3y2P",
+       null,
+       "Chamfer",
+       null,
+       null,
+       null,
+       null,
+       null,
+       200,
+       10,
+       20
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView_V2.0]','Re-exported by ifc-lite, 10 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('A'),('B'),'ifc-lite','Tool 2','');",
+    "FILE_SCHEMA(('IFC2X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCOWNERHISTORY(#3,#4,$,.MODIFIED.,$,$,$,1714557601);",
+    "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#8=IFCUNITASSIGNMENT((#7));",
+    "#9=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,$,#8);",
+    "#10=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#11=IFCWALLSTANDARDCASE('3nZ2y9nY9FExK3Wg9nLvXz',#6,'Wall',$,$,$,$,'W1');",
+    "#12=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',#6,'Door',$,$,$,$,$,2.1,0.9);",
+    "#13=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#11,#12),#10);",
+    "#14=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.T.),$);",
+    "#15=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(0.24),#7);",
+    "#16=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#6,'Pset_WallCommon',$,(#14,#15));",
+    "#17=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#6,$,$,(#11),#16);",
+    "#18=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+    "#19=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Pset_DoorCommon',$,(#18));",
+    "#20=IFCDOORSTYLE('2kL3m4N5o6P7q8R9s0T1uV',#5,'Door style',$,$,(#19),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
+    "#21=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#12),#20);",
+    "#22=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#23=IFCELEMENTQUANTITY('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'BaseQuantities',$,$,(#22));",
+    "#24=IFCRELDEFINESBYPROPERTIES('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,$,$,(#11),#23);",
+    "#25=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#26=IFCAXIS2PLACEMENT3D(#25,$,$);",
+    "#27=IFCLSHAPEPROFILEDEF(.AREA.,'L',$,120.,100.,10.,$,$,$,$,$);",
+    "#28=IFCCSHAPEPROFILEDEF(.AREA.,'C',$,200.,80.,5.,20.,$,$);",
+    "#29=IFCRECTANGULARPYRAMID(#26,3.,4.,5.);",
+    "#30=IFCRIGHTCIRCULARCONE(#26,3.,1.);",
+    "#31=IFCRIGHTCIRCULARCYLINDER(#26,3.,1.);",
+    "#32=IFCLSHAPEPROFILEDEF(.AREA.,'L edited',$,120.,90.,10.,$,$,$,$,$);",
+    "#33=IFCRIGHTCIRCULARCYLINDER(#26,4.,1.);",
+    "#34=IFCCHAMFEREDGEFEATURE('1wT3m2S5v0Nw1LqG8Y3y2P',$,'Chamfer',$,$,$,$,$,200.,10.,20.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "whole-lengths-keep-the-decimal-point-in-ifc4",
+   "why": "#14996: a whole number in a length attribute keeps its decimal point, given on creation or set later.",
+   "source": "walls",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 48,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 49,
+      "attributeName": "IfcCShapeProfileDef"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 50,
+      "attributeName": "IfcRectangularPyramid"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 51,
+      "attributeName": "IfcRightCircularCone"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 52,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 53,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 54,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 53,
+      "attributeName": "Width",
+      "newValue": "90",
+      "oldValue": null
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 54,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": 4
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 48,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L",
+       null,
+       120,
+       100,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 49,
+      "type": "IfcCShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "C",
+       null,
+       200,
+       80,
+       5,
+       20,
+       null
+      ]
+     },
+     {
+      "expressId": 50,
+      "type": "IfcRectangularPyramid",
+      "attributes": [
+       "#11",
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "expressId": 51,
+      "type": "IfcRightCircularCone",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 52,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 53,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L edited",
+       null,
+       120,
+       null,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 54,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       null,
+       1
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 7 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCLSHAPEPROFILEDEF(.AREA.,'L',$,120.,100.,10.,$,$,$);",
+    "#49=IFCCSHAPEPROFILEDEF(.AREA.,'C',$,200.,80.,5.,20.,$);",
+    "#50=IFCRECTANGULARPYRAMID(#11,3.,4.,5.);",
+    "#51=IFCRIGHTCIRCULARCONE(#11,3.,1.);",
+    "#52=IFCRIGHTCIRCULARCYLINDER(#11,3.,1.);",
+    "#53=IFCLSHAPEPROFILEDEF(.AREA.,'L edited',$,120.,90.,10.,$,$,$);",
+    "#54=IFCRIGHTCIRCULARCYLINDER(#11,4.,1.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "whole-lengths-keep-the-decimal-point-in-ifc4x3",
+   "why": "#14996: a whole number in a length attribute keeps its decimal point, given on creation or set later, also on IfcRigidOperation.",
+   "source": "uri-ifc4x3",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 49,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 50,
+      "attributeName": "IfcCShapeProfileDef"
+     },
+     {
+      "id": "m3",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 51,
+      "attributeName": "IfcRectangularPyramid"
+     },
+     {
+      "id": "m4",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 52,
+      "attributeName": "IfcRightCircularCone"
+     },
+     {
+      "id": "m5",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 53,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m6",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 54,
+      "attributeName": "IfcLShapeProfileDef"
+     },
+     {
+      "id": "m7",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 55,
+      "attributeName": "IfcRightCircularCylinder"
+     },
+     {
+      "id": "m8",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 56,
+      "attributeName": "IfcProjectedCRS"
+     },
+     {
+      "id": "m9",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 57,
+      "attributeName": "IfcProjectedCRS"
+     },
+     {
+      "id": "m10",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_ENTITY",
+      "entityId": 58,
+      "attributeName": "IfcRigidOperation"
+     },
+     {
+      "id": "m11",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_ATTRIBUTE",
+      "entityId": 54,
+      "attributeName": "Width",
+      "newValue": "90",
+      "oldValue": null
+     },
+     {
+      "id": "m12",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "entityId": 55,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": 4
+     }
+    ],
+    "exportedAt": 0,
+    "newEntities": [
+     {
+      "expressId": 49,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L",
+       null,
+       120,
+       100,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 50,
+      "type": "IfcCShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "C",
+       null,
+       200,
+       80,
+       5,
+       20,
+       null
+      ]
+     },
+     {
+      "expressId": 51,
+      "type": "IfcRectangularPyramid",
+      "attributes": [
+       "#11",
+       3,
+       4,
+       5
+      ]
+     },
+     {
+      "expressId": 52,
+      "type": "IfcRightCircularCone",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 53,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       3,
+       1
+      ]
+     },
+     {
+      "expressId": 54,
+      "type": "IfcLShapeProfileDef",
+      "attributes": [
+       ".AREA.",
+       "L edited",
+       null,
+       120,
+       null,
+       10,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 55,
+      "type": "IfcRightCircularCylinder",
+      "attributes": [
+       "#11",
+       null,
+       1
+      ]
+     },
+     {
+      "expressId": 56,
+      "type": "IfcProjectedCRS",
+      "attributes": [
+       "EPSG:2056",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 57,
+      "type": "IfcProjectedCRS",
+      "attributes": [
+       "EPSG:21781",
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     },
+     {
+      "expressId": 58,
+      "type": "IfcRigidOperation",
+      "attributes": [
+       "#56",
+       "#57",
+       {
+        "typed": {
+         "type": "IfcLengthMeasure",
+         "value": 10
+        }
+       },
+       {
+        "typed": {
+         "type": "IfcLengthMeasure",
+         "value": 20
+        }
+       },
+       5
+      ]
+     }
+    ]
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 10 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4X3'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);",
+    "#9=IFCUNITASSIGNMENT((#6,#7,#8));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#12),#9);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhQ',#5,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCBUILDING('1Ft6j5nDX5ceP1YjUiqD7Y',#5,'Building',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#17=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#18=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#13,(#15));",
+    "#19=IFCRELAGGREGATES('1bVCC9Y7z6MPCcD9FbM7dn',#5,$,$,#15,(#16));",
+    "#20=IFCRELAGGREGATES('2c5E0Hn7L0WOfQVvqAkDZ5',#5,$,$,#16,(#17));",
+    "#21=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXz',#5,'Wall A','A wall',$,$,$,'W-A',.STANDARD.);",
+    "#22=IFCWALL('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,'Wall B',$,$,$,$,'W-B',.STANDARD.);",
+    "#23=IFCSLAB('2w1QZ7m8b3ExpQ1LwVfq3K',#5,'Slab',$,$,$,$,$,.FLOOR.);",
+    "#24=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1X',#5,$,$,(#21,#22,#23),#17);",
+    "#25=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);",
+    "#27=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);",
+    "#28=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W01'),$);",
+    "#29=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_WallCommon',$,(#25,#26,#27,#28));",
+    "#30=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#21),#29);",
+    "#31=IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('Long note'),$);",
+    "#32=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$);",
+    "#33=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(200.),$);",
+    "#34=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Custom',$,(#31,#32,#33,#48));",
+    "#35=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5F',#5,$,$,(#21,#22),#34);",
+    "#36=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
+    "#37=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
+    "#38=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
+    "#39=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#36,#37,#38));",
+    "#40=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#39);",
+    "#41=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);",
+    "#42=IFCPROPERTYSET('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Pset_WallCommon',$,(#41));",
+    "#43=IFCWALLTYPE('3Gg4Ff5Ee6Dd7Cc8Bb9Aa0',#5,'Basic Wall',$,$,(#42),$,$,$,.STANDARD.);",
+    "#44=IFCRELDEFINESBYTYPE('1Zz2Yy3Xx4Ww5Vv6Uu7Tt8',#5,$,$,(#21,#22),#43);",
+    "#45=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('New'),$);",
+    "#46=IFCPROPERTYSET('0Qq1Rr2Ss3Tt4Uu5Vv6Ww7',#5,'Pset_SlabCommon',$,(#45));",
+    "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
+    "#48=IFCPROPERTYSINGLEVALUE('Link',$,IFCURIREFERENCE('http://a'),$);",
+    "#49=IFCLSHAPEPROFILEDEF(.AREA.,'L',$,120.,100.,10.,$,$,$);",
+    "#50=IFCCSHAPEPROFILEDEF(.AREA.,'C',$,200.,80.,5.,20.,$);",
+    "#51=IFCRECTANGULARPYRAMID(#11,3.,4.,5.);",
+    "#52=IFCRIGHTCIRCULARCONE(#11,3.,1.);",
+    "#53=IFCRIGHTCIRCULARCYLINDER(#11,3.,1.);",
+    "#54=IFCLSHAPEPROFILEDEF(.AREA.,'L edited',$,120.,90.,10.,$,$,$);",
+    "#55=IFCRIGHTCIRCULARCYLINDER(#11,4.,1.);",
+    "#56=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);",
+    "#57=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);",
+    "#58=IFCRIGIDOPERATION(#56,#57,IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(20.),5.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [

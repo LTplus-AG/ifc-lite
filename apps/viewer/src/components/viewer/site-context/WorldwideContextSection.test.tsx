@@ -658,6 +658,11 @@ test('the panel says when the pad was not cut into every terrain, and names the 
   show(first, 'Hill.glb', true);
   await cutPad();
   assert.deepEqual(alerts(root), leftOut('Hill.glb (2)'));
+  // Another model is really called that: its name is not given to the terrain.
+  const { name } = state().models.get('project')!;
+  act(() => state().updateModel('project', { name: 'Hill.glb (2)' }));
+  assert.deepEqual(alerts(root), leftOut('Hill.glb (3)'));
+  act(() => state().updateModel('project', { name }));
 
   // The message follows the model list, and goes with the terrain it is about.
   act(() => state().updateModel('second', { name: 'Ridge.glb' }));

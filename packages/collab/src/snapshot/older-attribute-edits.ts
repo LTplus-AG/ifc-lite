@@ -11,14 +11,28 @@
  * and a current viewer removes it with every value it writes. So while it is there, no current viewer wrote after it.
  */
 
+import { getAttributeXsdTypes } from '@ifc-lite/data';
+
 const PROPERTY = 'bsi::ifc::prop::';
 /** The spelling of an attribute in EXPRESS. IFCX and USD names have a namespace or begin in lower case. */
 const ATTRIBUTE_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
-/** Attributes that are text, in which `#51` is just that. */
-const TEXT = new Set(['Name', 'Description', 'ObjectType', 'LongName', 'Tag']);
+const RECORD = /^#\d+$/;
+/** Text in some class or schema, and a reference in another, where the table of types does not tell the two apart. */
+const EITHER = new Set(['ElectronicFormat', 'Location', 'Operator', 'Role', 'Usage']);
+
+/** Whether the attribute is text, in which `#51` is just that. */
+function isText(attributes: Record<string, unknown>, name: string): boolean {
+  const before = attributes[PROPERTY + name];
+  if (typeof before === 'string' && !RECORD.test(before)) return true;
+  const { code } = attributes['bsi::ifc::class'] as { code?: unknown };
+  return typeof code === 'string' && !EITHER.has(name)
+    && (['IFC4X3', 'IFC4', 'IFC2X3'] as const).some((schema) => getAttributeXsdTypes(schema, code, name)?.includes('xs:string'));
+}
+
 /** Anywhere else it is the record of that number in the sender's file, which says nothing in another model (#14773). */
-const isForeignRecord = (name: string, value: string): boolean => !TEXT.has(name) && /^#\d+$/.test(value);
+const isForeignRecord = (attributes: Record<string, unknown>, name: string, value: string): boolean =>
+  RECORD.test(value) && !isText(attributes, name);
 
 /** The value such an edit stands for: it is text, with `$` for no value. */
 function editedValue(text: string, before: unknown): unknown {
@@ -28,10 +42,10 @@ function editedValue(text: string, before: unknown): unknown {
 
 /** The attributes of an entity, with older edits in the place readers look at. `null` is an attribute without a value. */
 export function withOlderAttributeEdits(attributes: Record<string, unknown>): Record<string, unknown> {
-  if (attributes['bsi::ifc::class'] === undefined) return attributes;
+  if (!attributes['bsi::ifc::class']) return attributes;
   const edits = Object.keys(attributes).filter((name) => {
     const value = attributes[name];
-    return typeof value === 'string' && ATTRIBUTE_NAME.test(name) && !isForeignRecord(name, value);
+    return typeof value === 'string' && ATTRIBUTE_NAME.test(name) && !isForeignRecord(attributes, name, value);
   });
   if (edits.length === 0) return attributes;
   const current = { ...attributes };

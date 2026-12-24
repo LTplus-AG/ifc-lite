@@ -523,6 +523,36 @@ describe('bim.store collaboration mirroring (#5008)', () => {
     for (const points of published.values()) assert.ok((points as object[]).every(point => 'ifc-lite::entityPath' in point));
   });
 
+  describe('an edited list of a record of the file that the room does not have yet (#14773)', () => {
+    const lineStore = () => {
+      const store = Object.create(dataStore) as IfcDataStore;
+      Object.defineProperty(store, 'getEntity', {
+        value: (expressId: number) => expressId === 3
+          ? { expressId, type: 'IfcPolyline', attributes: [[4, 4]] }
+          : expressId === 4
+            ? { expressId, type: 'IfcCartesianPoint', attributes: [[0, 0, 0]] }
+            : undefined,
+      });
+      return store;
+    };
+    const boundary = { type: 'IFCARBITRARYCLOSEDPROFILEDEF', attributes: ['.AREA.', null, '#3'] };
+
+    it('is published as long as it is', () => {
+      const { adapter, calls, view } = fixture(true, lineStore(), () => true);
+      view.setPositionalAttribute(3, 0, Array.from({ length: 5_000 }, () => '#4'));
+      adapter.addEntity(MODEL, boundary);
+      const sent = calls.find((call) => call.kind === 'attribute' && call.args[1] === 3 && call.args[2] === 'bsi::ifc::prop::Points');
+      assert.equal((sent?.args[3] as unknown[] | undefined)?.length, 5_000);
+    });
+
+    it('is refused when it refers to nothing', () => {
+      const { adapter, calls, view } = fixture(true, lineStore(), () => true);
+      view.setPositionalAttribute(3, 0, ['#4', '#999']);
+      assert.throws(() => adapter.addEntity(MODEL, boundary), /Points of #3 refers to #999/);
+      assert.deepEqual(calls, []);
+    });
+  });
+
   for (const scope of ['single', 'private'] as const) {
     it(`skips room source traversal for a ${scope}-user model`, () => {
       const broadStore = Object.create(dataStore) as IfcDataStore;

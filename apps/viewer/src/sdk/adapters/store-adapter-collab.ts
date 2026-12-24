@@ -52,6 +52,8 @@ interface MaterializedEntry {
   roomKey: string;
   /** Present only for a source-store record, never an overlay entity. */
   sourceExpressId?: number;
+  /** The attributes that were edited here. */
+  edited: ReadonlyMap<number, unknown>;
 }
 
 function availableSyntheticRoomKey(
@@ -71,7 +73,7 @@ function availableSyntheticRoomKey(
 
 function roomKeyForOverlay(
   dataStore: IfcDataStore,
-  entry: Omit<MaterializedEntry, 'roomKey'>,
+  entry: Omit<MaterializedEntry, 'roomKey' | 'edited'>,
   claimedPaths: ReadonlySet<string>,
 ): string {
   const globalId = entry.names[0] === 'GlobalId' && typeof entry.values[0] === 'string'
@@ -161,6 +163,7 @@ export function ensureSourceRoomEntities(
     entries.push({
       ...base,
       roomKey,
+      edited,
       ...(overlay ? {} : { sourceExpressId: expressId }),
     });
     if (!overlay) fileRecords += 1;
@@ -174,11 +177,19 @@ export function ensureSourceRoomEntities(
     });
   }
   const resolvePath = (expressId: number) => candidates.get(expressId) ?? pathForEntity(dataStore, expressId);
-  for (const { sourceExpressId, type, values } of entries) {
+  for (const { sourceExpressId, type, names, values, edited } of entries) {
     if (sourceExpressId === undefined) continue;
     // A list without some of its items is another list, so such an attribute goes as a whole.
     referenceAttributeSlotsForStore(dataStore, type).forEach((mayRefer, index) => {
-      if (mayRefer && !hasAllItRefersTo(values[index], resolvePath)) values[index] = undefined;
+      if (!mayRefer) return;
+      if (!edited.has(index)) {
+        if (!hasAllItRefersTo(values[index], resolvePath)) values[index] = undefined;
+        return;
+      }
+      // An edit is never left out: it goes to the room, however long, or the step is refused.
+      for (const id of referencedExpressIds(values[index], true)) {
+        if (!resolvePath(id)) throw new Error(`bim.store: ${names[index]} of #${sourceExpressId} refers to #${id}, which does not exist`);
+      }
     });
   }
   // Encode every value before publishing any shell. A value that is too large cannot

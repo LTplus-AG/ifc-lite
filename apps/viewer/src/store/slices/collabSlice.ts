@@ -291,7 +291,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
     attempt.placementAppliedLoc.delete(globalId);
     attempt.placementAppliedYaw.delete(globalId);
-    attempt.placementInFile.delete(globalId);
+    // `placementInFile` stays: undoing the deletion brings back the edits that hold it (#14949).
   },
 
   mirrorEntityRestore: (modelId, entityId, meshes) => {
@@ -310,6 +310,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
     if (!session || !store || !attempt || !apis || !get().canCollabEdit()) return;
+    attempt.placementInFile.delete(toGlobalIdFromModels(get().models, modelId, entityId)); // of an earlier element with this id
     runMirrorEntityCreate({
       session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),

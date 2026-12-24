@@ -11,6 +11,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { dismiss, getToasts } from '@/components/ui/toast-store.js';
+import { toast } from '@/components/ui/toast.js';
 import { resolve as translate } from '@/i18n/registry.js';
 import { __resetStaleDeploymentForTests } from '@/lib/stale-deployment.js';
 import { useViewerStore } from '@/store/index.js';
@@ -1385,6 +1386,41 @@ for (const [open, scanFails] of [['cold', false], ['cold', true], ['warm', false
         assert.deepEqual(numbers(), ['4,411', '3', 'Not available while streaming', '5,926,345']);
         assert.equal(row('Name'), 'Tower');
         assert.doesNotMatch(panel.textContent ?? '', /No classification systems/, 'the scan does not index classifications');
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    });
+  });
+}
+
+for (const open of ['cold', 'warm'] as const) {
+  it(`tells the user on a ${open} open for how many storeys the height could not be read (#14661)`, async (t) => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
+      const { file, warmPayload } = await makeWarmFixture(`scattered-${open}.ifc`, 33);
+      // So many places for each id that the viewer does not look at them all.
+      const count = 300_000, index = new EntityBlockIndex(count), all = (value: number) => new Uint32Array(count).fill(value);
+      index.appendBatch(all(1), Uint32Array.from({ length: count }, (_, i) => 100 + i), all(55), all(0), all(20));
+      const blocks = index.finalize(), nodes = [
+        { expressId: 1, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'Tower', parentId: 0, containedCount: 0 },
+        ...[10, 11].map((expressId) => ({ expressId, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'Level', parentId: 1, containedCount: 0 })),
+      ];
+      serveStreamingIndex({ open, file, blocks, warmPayload: { ...warmPayload, blocksBuf: serializeBlocksToBuffer(blocks) }, lengthScale: 1, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+      const said: string[] = [];
+      t.mock.method(toast, 'info', (message: string) => { said.push(message); });
+      const { renderer } = makeStubRenderer(device);
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      try {
+        await loadUnboundedIfc({
+          file, modelId: 'scattered', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => addStreamingModel('scattered'), publish: () => {}, settle: () => {}, onError: (message) => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('scattered')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.equal(said.filter(message => message.startsWith('Storeys whose height could not be read: 2.')).length, 1, said.join(' | '));
       } finally {
         useViewerStore.getState().clearAllModels();
       }

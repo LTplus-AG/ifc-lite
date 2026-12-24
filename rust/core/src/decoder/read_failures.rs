@@ -10,16 +10,27 @@ use crate::error::Error;
 use rustc_hash::FxHashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// The records that several decoders of one file failed to read. A record too
-/// wide to build is not among them: that is a refusal, and
-/// [`EntityDecoder::refused_records`] counts it.
+/// The records that several decoders of one file failed to read. Records are
+/// kept by position, as a file may use one number for several of them.
 #[derive(Debug, Default)]
 pub struct ReadFailures {
+    too_wide: Mutex<FxHashSet<(usize, usize)>>,
     unreadable: Mutex<FxHashSet<(usize, usize)>>,
     missing: Mutex<FxHashSet<u32>>,
 }
 
+fn sorted(spans: &Mutex<FxHashSet<(usize, usize)>>) -> Vec<(usize, usize)> {
+    let mut spans: Vec<_> = spans.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().collect();
+    spans.sort_unstable();
+    spans
+}
+
 impl ReadFailures {
+    #[cold]
+    pub(super) fn note_too_wide(&self, start: usize, end: usize) {
+        self.too_wide.lock().unwrap_or_else(PoisonError::into_inner).insert((start, end));
+    }
+
     #[cold]
     pub(super) fn note_unreadable(&self, start: usize, end: usize) {
         self.unreadable.lock().unwrap_or_else(PoisonError::into_inner).insert((start, end));
@@ -30,12 +41,15 @@ impl ReadFailures {
         self.missing.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
     }
 
+    /// Byte spans of the records refused as too wide to build, in file order.
+    /// [`EntityDecoder::refused_records`] counts these too, by number.
+    pub fn too_wide(&self) -> Vec<(usize, usize)> {
+        sorted(&self.too_wide)
+    }
+
     /// Byte spans of the records with a syntax error, in file order.
     pub fn unreadable(&self) -> Vec<(usize, usize)> {
-        let mut spans: Vec<_> =
-            self.unreadable.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().collect();
-        spans.sort_unstable();
-        spans
+        sorted(&self.unreadable)
     }
 
     /// How many distinct ids were looked up that the file does not declare.

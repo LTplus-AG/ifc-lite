@@ -697,7 +697,7 @@ describe('storeys that move while a clash run is going (#14707)', () => {
     });
 
     for (const [change, apply] of [
-      ['recoloured', () => useViewerStore.getState().updateMeshColors(new Map([[2, [1, 0, 0, 1]]]), { override: true })],
+      ['recoloured', () => useViewerStore.getState().overrideMeshColors(new Map([[2, [1, 0, 0, 1]]]))],
       ['released from memory', () => { useViewerStore.setState({ boundedGeometryMode: true }); useViewerStore.getState().releaseGeometryMemory(); }],
     ] as const) {
       it(`#14840 ${what} is not ended for changed models when the shapes it has read are ${change}`, async (t) => {
@@ -706,7 +706,7 @@ describe('storeys that move while a clash run is going (#14707)', () => {
         await mount(worker !== null, cachedModel);
         restoreWorker = atMidRun(worker, cachedModel);
         const { clashRunSeq: seq, models } = useViewerStore.getState();
-        // Both act on the active model's geometry.
+        // Releasing acts on the active model's geometry.
         useViewerStore.setState({ geometryResult: models.get('A')!.geometryResult });
         let changes = 0;
         midRun = () => { if (!changes++) apply(); };

@@ -40,16 +40,17 @@ function isInstalledFrom(spec, target) {
 
 /**
  * Whether the tracked files under `paths`, as they are on disk, equal the release tag `spec`: true, false,
- * or null when that cannot be told (no git checkout, or a tag neither here nor on origin).
+ * or null when that cannot be told (no git checkout, or no such tag). Without `fetchTag` only a tag that is
+ * already here counts; with it, a missing one is fetched from origin.
  */
-export function matchesRelease(rootDir, spec, paths) {
+export function matchesRelease(rootDir, spec, paths, { fetchTag = true } = {}) {
   const git = (...args) => spawnSync('git', args, {
     cwd: rootDir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
   const prefix = git('rev-parse', '--show-prefix');
   if (prefix.status !== 0 || prefix.stdout.trim() !== '') return null;
   const tag = `refs/tags/${spec}`;
-  if (git('rev-parse', '-q', '--verify', `${tag}^{commit}`).status !== 0) {
+  if (fetchTag && git('rev-parse', '-q', '--verify', `${tag}^{commit}`).status !== 0) {
     // A depth would cut the history of a full clone.
     const depth = git('rev-parse', '--is-shallow-repository').stdout.trim() === 'true' ? ['--depth=1'] : [];
     git('fetch', '--no-tags', ...depth, 'origin', `+${tag}:${tag}`);
@@ -67,10 +68,10 @@ export function warnUnlessRelease(matches, spec, what) {
 }
 
 /** Compare, warn, and return the sources hash the release's binary may be recorded with, or null. */
-function releasedSources(rootDir, spec) {
+function releasedSources(rootDir, spec, options) {
   let matches = null;
   try {
-    matches = matchesRelease(rootDir, spec, contextInputs(rootDir));
+    matches = matchesRelease(rootDir, spec, contextInputs(rootDir), options);
   } catch { /* An unreadable input list leaves it unknown. */ }
   warnUnlessRelease(matches, spec, 'tiles3d context');
   return matches ? contextSourcesHash(rootDir) : null;
@@ -87,7 +88,8 @@ export function installPrebuiltContextWasm(rootDir, { force = false } = {}) {
   const spec = `@ifc-lite/tiles3d@${version}`;
   if (!force && isInstalledFrom(spec, directory)) {
     // Unless they are provably the release's, an earlier record knows more than this run does.
-    const sources = releasedSources(rootDir, spec);
+    // Nothing is downloaded here, so nothing may wait for the network either.
+    const sources = releasedSources(rootDir, spec, { fetchTag: false });
     if (sources !== null) writeContextRecord(directory, sources);
     return `Context WASM from ${spec} already present at ${target}`;
   }

@@ -1133,6 +1133,12 @@ export class IfcAPI {
     */
     exportObj(content: Uint8Array | number[], include_normals: boolean, hidden: Uint32Array | number[], isolated?: Uint32Array | number[] | null): Uint8Array;
     /**
+    * [`Self::export_step`] with the warnings of the export (#14870), one text
+    * per thing the file holds otherwise than given: a fraction rounded for a
+    * whole-number property, a value the target schema has no place for.
+    */
+    exportStepWithWarnings(content: Uint8Array | number[], schema: string, included: Uint32Array | number[] | null | undefined, mutations_json: string): { content: Uint8Array; warnings: string[] };
+    /**
     * Re-serialize the model in `content` to STEP/IFC UTF-8 bytes.
     *
     * Returned as UTF-8 bytes (`Uint8Array`) so output is not capped by the

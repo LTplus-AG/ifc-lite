@@ -15,7 +15,7 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
-import { declared, defaulted, unknownUnitMessage, type ResolvedLengthUnit } from './length-unit-source.js';
+import { declared, defaulted, unknownUnitMessage, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
@@ -88,6 +88,18 @@ function conversionValue(attr: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+/**
+ * The multiplier of an IfcSIUnit's Prefix, in any case. An absent one is the base unit; so is one that is not an
+ * `IfcSIPrefix` member, but that is a guess and goes to `onUnknown`. Twin of `si_prefix_scale` in rust/core/src/units_prefix.rs.
+ */
+function siPrefixScale(prefix: unknown, onUnknown: (prefix: string) => void): number {
+  if (prefix === null || prefix === undefined || prefix === '$') return 1.0;
+  const name = typeof prefix === 'string' ? prefix.replace(/\./g, '').toUpperCase() : '';
+  const multiplier = SI_PREFIX_MULTIPLIERS[name];
+  if (multiplier === undefined) onUnknown(name);
+  return multiplier ?? 1.0;
+}
+
 type UnitRecordReader = (id: number) => { type: string; attributes?: unknown[] } | null;
 
 /** How many conversion-based units a UnitComponent chain may name; `MAX_COMPONENT_DEPTH` in Rust. */
@@ -99,11 +111,13 @@ const MAX_COMPONENT_DEPTH = 8;
  * cap; 0 when a unit of the chain has an unusable factor ({@link conversionValue}).
  * Twin of `component_scale` in rust/core/src/units.rs.
  */
-function componentLengthScale(read: UnitRecordReader, ref: unknown, depth = 0): number | undefined {
+function componentLengthScale(
+  read: UnitRecordReader, ref: unknown, onUnknownPrefix: (prefix: string) => void, depth = 0,
+): number | undefined {
   const unit = typeof ref === 'number' ? read(ref) : null;
   const attrs = unit?.attributes ?? [];
   const token = (attr: unknown) => typeof attr === 'string' ? attr.replace(/\./g, '').toUpperCase() : '';
-  if (unit?.type.toUpperCase() === 'IFCSIUNIT') return SI_PREFIX_MULTIPLIERS[token(attrs[2])] ?? 1.0;
+  if (unit?.type.toUpperCase() === 'IFCSIUNIT') return siPrefixScale(attrs[2], onUnknownPrefix);
   if (unit?.type.toUpperCase() !== 'IFCCONVERSIONBASEDUNIT' || depth >= MAX_COMPONENT_DEPTH
     || token(attrs[1]) !== 'LENGTHUNIT') return undefined;
   const known = namedLengthFactor(attrs[2]);
@@ -111,7 +125,7 @@ function componentLengthScale(read: UnitRecordReader, ref: unknown, depth = 0): 
   const measure = typeof attrs[3] === 'number' ? read(attrs[3])?.attributes ?? [] : [];
   const value = conversionValue(measure[0]);
   if (value === 0) return 0;
-  const component = componentLengthScale(read, measure[1], depth + 1);
+  const component = componentLengthScale(read, measure[1], onUnknownPrefix, depth + 1);
   return component === undefined ? undefined : value * component;
 }
 
@@ -132,10 +146,10 @@ const warnedEntityIndexes = new WeakSet<object>();
  * without this, a millimetre model whose unit declaration is malformed reads
  * as metres with no signal that the value is a guess rather than a fact.
  */
-function warnUnknownUnit(entityIndex: object, reason: string): void {
+function warnUnknownUnit(entityIndex: object, message: string): void {
   if (warnedEntityIndexes.has(entityIndex)) return;
   warnedEntityIndexes.add(entityIndex);
-  console.warn(`[UnitExtractor] ${unknownUnitMessage(reason)}`);
+  console.warn(`[UnitExtractor] ${message}`);
 }
 
 /**
@@ -193,8 +207,9 @@ export function resolveLengthUnit(
     ? defaulted('No IFCPROJECT found')
     : resolveLengthUnitForProjectId(resolvedProjectId, source, entityIndex);
   if (resolved.reason !== undefined) {
-    warnUnknownUnit(entityIndex, resolved.reason);
-    onDiagnostic?.(`units: ${unknownUnitMessage(resolved.reason)}`);
+    const message = unknownUnitMessage(resolved.reason, resolved.assumption);
+    warnUnknownUnit(entityIndex, message);
+    onDiagnostic?.(`units: ${message}`);
   }
   return resolved;
 }
@@ -258,6 +273,10 @@ function resolveLengthUnitForProjectId(
     return defaulted('IFCUNITASSIGNMENT.Units is not a list');
   }
 
+  let unknownPrefix: string | undefined;
+  const onUnknownPrefix = (prefix: string) => { unknownPrefix = prefix; };
+  const unknownPrefixReason = () => `Unrecognized SI prefix "${unknownPrefix}"`;
+
   // Search for length unit
   for (const unitRef of unitsList) {
     if (typeof unitRef !== 'number') continue;
@@ -283,25 +302,8 @@ function resolveLengthUnitForProjectId(
 
       if (!isLengthUnit) continue;
 
-      // Extract prefix (can be null/$, enum like .MILLI., or string)
-      const prefix = unitAttrs[2];
-
-      if (prefix === null || prefix === undefined || prefix === '$') {
-        // No prefix = base meters
-        return declared(1.0);
-      }
-
-      // Clean up enum value (remove dots)
-      const prefixStr = typeof prefix === 'string'
-        ? prefix.replace(/\./g, '').toUpperCase()
-        : '';
-
-      const multiplier = SI_PREFIX_MULTIPLIERS[prefixStr];
-      if (multiplier !== undefined) {
-        return declared(multiplier);
-      }
-
-      return defaulted(`Unrecognized SI prefix "${prefixStr}"`);
+      const scale = siPrefixScale(unitAttrs[2], onUnknownPrefix);
+      return unknownPrefix === undefined ? declared(scale) : defaulted(unknownPrefixReason());
     }
 
     // Handle IFCCONVERSIONBASEDUNIT (imperial units)
@@ -325,11 +327,10 @@ function resolveLengthUnitForProjectId(
         return ref ? extractor.extractEntity(ref) : null;
       };
       const measure = read(unitAttrs[3])?.attributes ?? [];
-      const scale = conversionValue(measure[0]) * (componentLengthScale(read, measure[1]) ?? 1.0);
+      const scale = conversionValue(measure[0]) * (componentLengthScale(read, measure[1], onUnknownPrefix) ?? 1.0);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
-      return Number.isFinite(scale) && scale > 0
-        ? declared(scale)
-        : defaulted('ConversionFactor is not a positive finite number');
+      if (!Number.isFinite(scale) || scale <= 0) return defaulted('ConversionFactor is not a positive finite number');
+      return unknownPrefix === undefined ? declared(scale) : withoutPrefix(unknownPrefixReason(), scale);
     }
   }
 

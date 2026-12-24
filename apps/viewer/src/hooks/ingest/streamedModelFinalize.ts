@@ -15,6 +15,7 @@ import type { GeometryResult, MeshData, TessellationQuality } from '@ifc-lite/ge
 import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { type ViewerState, useViewerStore } from '@/store';
+import { loadedModelData } from './modelDataWriters.js';
 import { completeInstancedShardSupply } from '@/store/instancedShardQueue';
 import { instancedShardsReadable } from '@/lib/instanced-shards-readable';
 import { whenSceneSettled } from '@/lib/scene-settled';
@@ -94,7 +95,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       console.warn(`[useIfc] finalize ABORTED: stale session (${describeSession()}) — model will blank`);
       return;
     }
-    console.log(`[useIfc] finalizing: session=${ctx.session()} meshes=${useViewerStore.getState().geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
+    console.log(`[useIfc] finalizing: session=${ctx.session()} meshes=${loadedModelData(modelId).geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
 
     // Neither cache format carries surface textures (#1781) or generated IFGP batches (#13182).
     // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341).
@@ -163,7 +164,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     const setCacheTier = (tier: string) => { ctx.noteCacheTier(tier); trace.setAttrs({ cacheTier: tier }); };
     ctx.noteCacheTier(opfsCacheable ? 'opfs' : cacheable ? cachePlan.tier : 'none');
     try {
-      await trace.span('load.finalize', () => finalizeModel(dataStore, useViewerStore.getState().geometryResult, getViewerSchemaVersion(dataStore), {
+      await trace.span('load.finalize', () => finalizeModel(dataStore, loadedModelData(modelId).geometryResult, getViewerSchemaVersion(dataStore), {
         loadState: 'complete',
         cacheState: (opfsCacheable || cacheable) ? 'writing' : 'none', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards));

@@ -151,17 +151,24 @@ pub struct MergedStats {
 /// An unsupported explicit target schema or an unrepresentable bounded property
 /// (#11117) yields empty output and a diagnostic in `stats.warnings`.
 pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (String, MergedStats) {
-    match emit_text(models, opts) {
-        Ok(result) => result,
-        Err(error) => MergedStats::new(models.len()).refused(error),
-    }
+    let (text, stats, _) = merge_with_offsets(models, opts);
+    (text, stats)
 }
 
-pub(super) fn emit_text(models: &[MergedModel<'_>], opts: &MergedOptions) -> std::io::Result<(String, MergedStats)> {
+/// [`export_merged_models`], and what was added to the record ids of each model
+/// written, in their order.
+pub(crate) fn merge_with_offsets(models: &[MergedModel], opts: &MergedOptions) -> (String, MergedStats, Vec<u32>) {
+    emit_text(models, opts).unwrap_or_else(|error| {
+        let (text, stats) = MergedStats::new(models.len()).refused(error);
+        (text, stats, Vec::new())
+    })
+}
+
+pub(super) fn emit_text(models: &[MergedModel<'_>], opts: &MergedOptions) -> std::io::Result<(String, MergedStats, Vec<u32>)> {
     let schema = header::resolve_output_schema(models, opts)?;
-    let mut text = String::new();
-    let stats = emit(models, opts, schema, output::Destination::Text(&mut text))?;
-    Ok((text, stats))
+    let (mut text, mut offsets) = (String::new(), Vec::new());
+    let stats = emit(models, opts, schema, output::Destination::Text(&mut text), &mut offsets)?;
+    Ok((text, stats, offsets))
 }
 
 /// Merge into a buffered destination and flush it. Inspect `unmerged_model_count`
@@ -179,12 +186,12 @@ pub fn export_merged_models_to_writer<W: std::io::Write>(
     use std::io::Write;
     let schema = header::resolve_output_schema(models, opts)?;
     let mut out = std::io::BufWriter::with_capacity(1 << 20, writer);
-    let stats = emit(models, opts, schema, output::Destination::Writer(&mut out))?;
+    let stats = emit(models, opts, schema, output::Destination::Writer(&mut out), &mut Vec::new())?;
     out.flush()?;
     Ok(stats)
 }
 
-fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, schema: String, out: output::Destination<'_>) -> std::io::Result<MergedStats> {
+fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, schema: String, out: output::Destination<'_>, offsets: &mut Vec<u32>) -> std::io::Result<MergedStats> {
     let header = header::merged_header(opts, &schema);
     let mut stats = MergedStats::new(models.len());
     if models.is_empty() {
@@ -201,6 +208,7 @@ fn emit(models: &[MergedModel<'_>], opts: &MergedOptions, schema: String, out: o
             break;
         }
     }
+    *offsets = std::mem::take(&mut merge.offsets);
     merge.finish(&schema, header, stats, body, out)
 }
 

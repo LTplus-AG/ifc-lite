@@ -99,3 +99,52 @@ fn a_slot_beside_a_touching_pair_stays_open() {
         assert_eq!(wall.hits(&mesh, 2007.0, 900.25), 0, "local frame {local_frame}: the slot");
     }
 }
+
+/// The limit of the alignment. Within 1 km f32 moves faces by up to 86 um, so
+/// wall thinner than 0.19 mm between two openings can read as one face there;
+/// near the origin 0.16 mm stays, and 0.5 mm stays 850 m out.
+#[test]
+fn thin_wall_between_openings_stays_near_the_origin_and_half_a_millimetre_far_out() {
+    for (away, web) in [(0.0, 0.16), (850e3, 0.5)] {
+        let half = web / 2.0;
+        let along = [
+            [340.0, 1000.0 - half, -100.0, 400.0, 500.0, 2500.0],
+            [1000.0 + half, 1600.0, -100.0, 400.0, 500.0, 2500.0],
+        ];
+        for degrees in [20.0_f64, 45.0] {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let wall = TurnedWall { run: [cos, sin], ..wall(away, along.to_vec()) };
+            for local_frame in [true, false] {
+                let mesh = wall.cut_as_stored(local_frame);
+                let hits = |x| wall.hits(&mesh, x, 1000.3);
+                assert_eq!((hits(707.0), hits(1307.0)), (0, 0), "{away} mm out: the openings");
+                assert_eq!(hits(1000.0), 2, "{away} mm out, {degrees} degrees, local frame {local_frame}: {web} mm");
+            }
+        }
+    }
+}
+
+/// A wall across the 1 km line: the doorway's boxes are stored in the world, the
+/// third opening near its own origin. The doorway comes out as without it.
+#[test]
+fn an_opening_beyond_1_km_leaves_the_doorway_before_it_open() {
+    for third in [vec![], vec![[30000.0, 31000.0, -300.0, 600.0, 900.0, 2000.0]]] {
+        let doorway = [
+            [400.0, 1000.0, 150.0, 600.0, -15.0, 2295.0],
+            [400.0, 1000.0, -300.0, 150.0, -15.0, 2295.0],
+            [1000.0, 1500.0, 150.0, 600.0, 385.0, 2295.0],
+            [1000.0, 1500.0, -300.0, 150.0, 385.0, 2295.0],
+        ];
+        let wall = TurnedWall {
+            at: [990e3, 300e3],
+            size: [40000.0, 300.0, 3000.0],
+            ..wall(0.0, [doorway.to_vec(), third.clone()].concat())
+        };
+        for local_frame in [true, false] {
+            let mesh = wall.cut_as_stored(local_frame);
+            let hits = |x| wall.hits(&mesh, x, 1000.3);
+            assert_eq!((hits(707.0), hits(1207.0)), (0, 0), "{} openings, local frame {local_frame}", 4 + third.len());
+            assert_eq!(hits(30500.0), if third.is_empty() { 2 } else { 0 }, "the third opening");
+        }
+    }
+}

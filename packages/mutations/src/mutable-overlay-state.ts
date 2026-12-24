@@ -4,7 +4,7 @@
 
 import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
 import { overlayChanged } from './overlay-change-tracker.js';
-import { OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
+import { isIfcRootType, OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
 import { indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
@@ -101,6 +101,12 @@ export class MutableOverlayState extends OverlayRevisions {
     if (id === this.allocatedId) return;
     this.allocatedId = id;
     if (this.allocatorNotificationDepth === 0) this.onNextExpressIdChange?.();
+  }
+
+  /** Whether a session-created entity inherits from `IfcRoot`; undefined when `id` is not a created record. */
+  protected createdHasGlobalId(id: number): boolean | undefined {
+    const created = this.newEntities.get(id);
+    return created ? isIfcRootType(this.typeMutations.get(id)?.newType ?? created.type) : undefined;
   }
 
   /** Supply an external ownership floor without coupling mutations to a registry.

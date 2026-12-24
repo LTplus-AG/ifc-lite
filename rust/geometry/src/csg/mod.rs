@@ -164,6 +164,9 @@ pub struct ClippingProcessor {
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.
     failures: RefCell<Vec<BoolFailure>>,
+    /// The topology gate records an open result but does not refuse it.
+    #[cfg(feature = "csg_topology_gate")]
+    keep_open_results: bool,
 }
 
 impl ClippingProcessor {
@@ -173,6 +176,8 @@ impl ClippingProcessor {
             epsilon: 1e-6,
             length_unit_scale: 1.0,
             failures: RefCell::new(Vec::new()),
+            #[cfg(feature = "csg_topology_gate")]
+            keep_open_results: false,
         }
     }
 

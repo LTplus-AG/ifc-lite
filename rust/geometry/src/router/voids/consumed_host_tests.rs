@@ -344,11 +344,8 @@ fn split(mesh: &mut Mesh, t: usize, weights: [f32; 3]) {
     }
 }
 
-/// A box with a corner cut off and the sloped face missing has eleven triangles and three
-/// open edges too. It is not filled up: 2.325 m3 stay, where the whole box has 2.825.
-#[test]
-fn a_box_with_a_cut_off_corner_is_not_filled_up() {
-    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+/// Eleven triangles and three open edges: a box with a corner cut off and the sloped face missing.
+fn box_with_a_cut_off_corner() -> Mesh {
     let corners: [[f32; 3]; 8] = [
         [0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 0.25, 0.0], [0.0, 0.25, 0.0], // bottom
         [0.0, 0.0, 3.0], [2.0, 0.0, 3.0], [4.0, 0.25, 3.0], [0.0, 0.25, 3.0], // top
@@ -369,21 +366,55 @@ fn a_box_with_a_cut_off_corner_is_not_filled_up() {
             host.normals.extend(normal);
         }
     }
-    let open = |m: &Mesh| {
-        EdgeLedger::build(m, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
-    };
-    assert_eq!((host.triangle_count(), open(&host)), (11, 3));
+    host
+}
+
+fn open_edges(m: &Mesh) -> usize {
+    use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+    EdgeLedger::build(m, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced().count()
+}
+
+/// A box with a corner cut off and the sloped face missing is not filled up: 2.325 m3 stay,
+/// where the whole box has 2.825.
+#[test]
+fn a_box_with_a_cut_off_corner_is_not_filled_up() {
+    let host = box_with_a_cut_off_corner();
+    assert_eq!((host.triangle_count(), open_edges(&host)), (11, 3));
     let router = GeometryRouter::new();
     let window = context(vec![rect([0.5, -0.1, 0.5], [1.2, 0.35, 1.5])], None);
     let cut = router.apply_void_context(host, &window, ID);
     assert_eq!(router.take_rect_fast_stats().fired, 0);
-    // That gate refuses every open cut, also of a host that was open before.
-    if cfg!(feature = "csg_topology_gate") {
-        return;
-    }
-    assert_eq!(open(&cut), 3);
+    // That gate refuses every open cut, also of a host that was open before. The refusal is
+    // recorded, but the box cut that would replace it leaves 46 open edges (#14533).
+    let refused = router.take_csg_failures().get(&ID).is_some_and(|failures| {
+        failures.iter().any(|f| f.reason == crate::BoolFailureReason::OpenTopologyRejected)
+    });
+    assert_eq!(refused, cfg!(feature = "csg_topology_gate"));
+    assert_eq!(open_edges(&cut), 3);
     let volume = crate::mesh_check::signed_volume(&cut);
     assert!((volume - 2.325).abs() < 1e-3, "{volume} m3");
+}
+
+/// The topology gate refuses the cut of an open box, and a second cut that keeps open
+/// results is less open. Both count against the element's one kernel budget, so when only
+/// the first fits, the box cut stays.
+#[test]
+#[cfg(feature = "csg_topology_gate")]
+fn a_second_cut_beyond_the_kernel_budget_is_dropped_14533() {
+    use crate::kernel::budget;
+    let cut = |cap: Option<u64>| {
+        let profile = budget::TestProfile::new();
+        profile.set_element_cap(cap);
+        let _element = budget::enter_element();
+        let window = context(vec![rect([0.5, -0.1, 0.5], [1.2, 0.35, 1.5])], None);
+        let cut = GeometryRouter::new().apply_void_context(box_with_a_cut_off_corner(), &window, ID);
+        (open_edges(&cut), budget::count(), budget::element_count())
+    };
+    let (open, one_cut, both) = cut(None);
+    assert_eq!(open, 3, "premise: the second cut is used");
+    assert!(one_cut > 0 && both == 2 * one_cut, "both cuts count: {one_cut}, {both}");
+    let (open, _, _) = cut(Some(both - 1));
+    assert!(open > 3, "the second cut ran out of budget, yet it was used");
 }
 
 /// On the axes the wall's own coordinates show its rounding. An opening that enters

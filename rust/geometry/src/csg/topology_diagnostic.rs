@@ -108,7 +108,7 @@ impl ClippingProcessor {
             return false;
         }
         self.record_failure(op, BoolFailureReason::OpenTopologyRejected);
-        true
+        !self.keep_open_results
     }
 
     /// Default-build twin of the above: always `false`, no closure predicate
@@ -118,6 +118,24 @@ impl ClippingProcessor {
     #[inline(always)]
     pub(crate) fn topology_gate_reject(&self, _op: BoolOp, _mesh: &Mesh) -> bool {
         false
+    }
+
+    /// This processor's settings with no failures yet, and a topology gate that
+    /// records an open result and returns it. The void router compares a wall
+    /// cut this way with its box cuts (#14533).
+    #[cfg(feature = "csg_topology_gate")]
+    pub(crate) fn keeping_open_results(&self) -> Self {
+        Self { epsilon: self.epsilon, keep_open_results: true, ..Self::with_unit_scale(self.length_unit_scale) }
+    }
+
+    /// Whether the topology gate alone refused a result since `since` (a prior
+    /// `failure_count()`). A mesh the manifold gate refuses too is not usable.
+    #[cfg(feature = "csg_topology_gate")]
+    pub(crate) fn only_topology_rejected_since(&self, since: usize) -> bool {
+        let failures = self.failures.borrow();
+        let recent = &failures[since.min(failures.len())..];
+        recent.iter().any(|f| f.reason == BoolFailureReason::OpenTopologyRejected)
+            && !recent.iter().any(|f| matches!(f.reason, BoolFailureReason::NonManifoldRejected { .. }))
     }
 
     /// #3440 step 3: the other half of the accept gate, behind its own

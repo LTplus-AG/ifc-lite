@@ -15,20 +15,19 @@ use super::wire::{LogMutation, LogNewEntity, MutationKind};
 
 impl Overlay {
     /// `setQuantity`.
-    pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str, value: f64, ty: u8) {
+    pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, quantity: Quantity, names_unit: bool) {
         let in_base = base.qsets(e).iter().any(|q| q.name == set);
         let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
-        let quantity = Quantity { name: name.to_string(), ty, value };
         if !in_base && !in_new {
-            self.put_new_qset(e, QSet { name: set.to_string(), quantities: vec![quantity] });
+            self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity.clone()] });
         } else if in_new {
             let qset = self.new_qsets.get_mut(&e).and_then(|s| s.iter_mut().find(|q| q.name == set)).expect("checked");
-            match qset.quantities.iter_mut().find(|q| q.name == name) {
-                Some(slot) => *slot = quantity,
-                None => qset.quantities.push(quantity),
+            match qset.quantities.iter_mut().find(|q| q.name == quantity.name) {
+                Some(slot) => *slot = quantity.clone(),
+                None => qset.quantities.push(quantity.clone()),
             }
         }
-        self.set_quant(e, set, name, QuantMut { op: Op::Set, value: Some(value), quantity_type: Some(ty) });
+        self.set_quant(e, set, &quantity.name, QuantMut { op: Op::Set, value: Some(quantity.value), quantity_type: Some(quantity.ty), names_unit });
         self.touch(e, set, true);
     }
 
@@ -41,9 +40,9 @@ impl Overlay {
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
             quantities.push(Quantity { name, ty, value });
         }
-        self.put_new_qset(e, QSet { name: set.to_string(), quantities: quantities.clone() });
+        self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: quantities.clone() });
         for q in quantities {
-            self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty) });
+            self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty), names_unit: false });
         }
         self.touch(e, set, true);
     }
@@ -60,7 +59,7 @@ impl Overlay {
             .is_some_and(|q| q.quantities.iter().any(|x| x.name == name));
         if in_base || in_new {
             if in_base {
-                self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None });
+                self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
             } else {
                 self.drop_quant(e, set, name);
             }
@@ -75,7 +74,7 @@ impl Overlay {
                 self.remove_new_qset(e, set);
             }
         }
-        self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None });
+        self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
         self.touch(e, set, true);
     }
 
@@ -92,7 +91,7 @@ impl Overlay {
             }
             self.deleted_qsets.insert((e, set.to_string()));
             for q in qset.quantities {
-                self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None });
+                self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
             }
         }
         self.deleted_qsets.insert((e, set.to_string()));
@@ -202,7 +201,8 @@ pub(crate) fn replay(
             MutationKind::CreateQuantity | MutationKind::UpdateQuantity => match (set, name, m.new_value.as_ref()) {
                 (Some(set), Some(name), Some(value)) => {
                     let ty = m.quantity_type.map_or(qty::COUNT, |t| t as u8);
-                    o.set_quantity(base, e, set, name, js_to_number(value), ty);
+                    let quantity = Quantity { name: name.to_string(), ty, value: js_to_number(value) };
+                    o.set_quantity(base, e, set, quantity, m.unit.is_some());
                 }
                 (Some(set), _, Some(Value::Array(members))) if m.kind == MutationKind::CreateQuantity => {
                     o.create_quantity_set(e, set, members);

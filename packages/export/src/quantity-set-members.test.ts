@@ -1,0 +1,182 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #15056: an edit of one quantity leaves the other members of its set as the
+ * records of the file, and touches no other set of the same name.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { QuantityType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { StepExporter } from './step-exporter.js';
+
+type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
+const guid = (id: number): string => `1${'A'.repeat(18)}${String(id).padStart(3, '0')}`;
+
+/** Set `Q` (#15): `L` #14, an area in mm² #13 and a complex quantity #19 that holds #12. `second` is another set of wall #1. */
+const records = (schema: Schema) => {
+  const formula = (text: string) => schema === 'IFC2X3' ? '' : `,${text}`;
+  return {
+    area: `#13=IFCQUANTITYAREA('Untouched','keep',#18,3.${formula("'A*B'")});`,
+    group: "#19=IFCPHYSICALCOMPLEXQUANTITY('Group','grouped',(#12),'part',$,$);",
+    set: `#15=IFCELEMENTQUANTITY('${guid(15)}',$,'Q','first','method',(#14,#13,#19));`,
+    rest: `#12=IFCQUANTITYLENGTH('Inner',$,$,2.${formula('$')});
+#14=IFCQUANTITYLENGTH('L',$,$,5.${formula('$')});
+#18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);
+`,
+    second: (name: string) => `#16=IFCQUANTITYLENGTH('L','second l',$,1.${formula("'x'")});
+#17=IFCELEMENTQUANTITY('${guid(17)}',$,'${name}','second','other',(#16));
+#22=IFCRELDEFINESBYPROPERTIES('${guid(22)}',$,$,$,(#1),#17);
+`,
+  };
+};
+
+const model = (schema: Schema, options: { second?: string; walls?: string } = {}): string => {
+  const { area, group, set, rest, second } = records(schema);
+  const tag = schema === 'IFC2X3' ? '' : ',$';
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');
+FILE_NAME('t.ifc','2026-12-24T00:00:00',(''),(''),'t','t','');
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#1=IFCWALL('${guid(1)}',$,'W1',$,$,$,$,$${tag});
+#2=IFCWALL('${guid(2)}',$,'W2',$,$,$,$,$${tag});
+#6=IFCPROJECT('${guid(6)}',$,'P',$,$,$,$,$,$);
+${area}
+${group}
+${set}
+${rest}#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${options.walls ?? '#1'}),#15);
+${options.second ? second(options.second) : ''}ENDSEC;
+END-ISO-10303-21;
+`;
+};
+
+async function open(text: string, live = true) {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor((id, reader = view, owner = id) => extractPropertiesOnDemand(store, id, reader, owner));
+  view.setQuantityExtractor((id, reader) => extractQuantitiesOnDemand(store, id, live ? reader : undefined));
+  return { store, view };
+}
+type Session = Awaited<ReturnType<typeof open>>;
+
+const save = ({ store, view }: Session, schema: Schema): string =>
+  new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true }).content);
+
+/** The quantity sets of the file: GlobalId, name with texts, and the records they name. */
+const setsOf = (text: string) => [...text.matchAll(/=IFCELEMENTQUANTITY\('([^']*)',\$,('[^']*'),([^,]*),([^,]*),\(([^)]*)\)\);/g)]
+  .map(([, globalId, name, description, method, members]) => ({
+    globalId,
+    says: [name, description, method].join(),
+    members: members.split(',').map(ref => text.split('\n').find(line => line.startsWith(`${ref}=`)) ?? `${ref} is missing`),
+  }));
+
+/** A record without its id. */
+const body = (line: string) => line.slice(line.indexOf('=') + 1);
+
+const readers: [string, boolean][] = [['the session', true], ['the file alone', false]];
+
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity set in %s', schema => {
+  const { area, group, set: sourceSet, second } = records(schema);
+  const length = `IFCQUANTITYLENGTH('L',$,$,7.${schema === 'IFC2X3' ? '' : ',$'});`;
+  const edit = (s: Session, set: string) => s.view.setQuantity(1, set, 'L', 7, QuantityType.Length);
+
+  describe.each([['as it is', 'Q'], ['after a rename', 'R']])('%s', (_, name) => {
+    const start = async (live = true) => {
+      const s = await open(model(schema), live);
+      if (name !== 'Q') s.view.setAttribute(15, 'Name', name);
+      return s;
+    };
+
+    it.each(readers)('keeps the records nobody edited, complex ones too (view of %s)', async (_view, live) => {
+      const s = await start(live);
+      edit(s, name);
+      const text = save(s, schema);
+      const sets = setsOf(text);
+      expect(sets).toHaveLength(1);
+      expect(sets[0]).toMatchObject({ globalId: guid(15), says: `'${name}','first','method'` });
+      expect(sets[0].members.slice(1)).toEqual([area, group]);
+      expect(body(sets[0].members[0])).toBe(length);
+      expect(text).toContain("#12=IFCQUANTITYLENGTH('Inner'");
+      expect(text).toContain('#18=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);');
+      expect(text).not.toMatch(/^#14=/m);
+    });
+
+    it('keeps the unit of the edited quantity', async () => {
+      const s = await start();
+      s.view.setQuantity(1, name, 'Untouched', 9, QuantityType.Area);
+      const [set] = setsOf(save(s, schema));
+      expect(body(set.members[1])).toMatch(/^IFCQUANTITYAREA\('Untouched',[^,]*,#18,9\./);
+    });
+
+    it('loses only the deleted quantity', async () => {
+      const s = await start();
+      s.view.deleteQuantity(1, name, 'L');
+      expect(setsOf(save(s, schema)).map(set => set.members)).toEqual([[area, group]]);
+      s.view.deleteQuantity(1, name, 'Untouched');
+      expect(setsOf(save(s, schema)).map(set => set.members)).toEqual([[group]]);
+    });
+  });
+
+  // A view of the file alone goes on using the old name, and there the unit of the edit stands under that one.
+  it('writes the unit an edit names, also under the old name of a renamed set', async () => {
+    const s = await open(model(schema), false);
+    s.view.setAttribute(15, 'Name', 'R');
+    s.view.setQuantity(1, 'Q', 'Untouched', 9, QuantityType.Area, 'cm²');
+    const text = save(s, schema);
+    const [set] = setsOf(text);
+    expect(set.says).toBe("'R','first','method'");
+    const unit = /^IFCQUANTITYAREA\('Untouched',[^,]*,(#\d+),9\./.exec(body(set.members[1]))?.[1];
+    expect(text).toContain(`${unit}=IFCSIUNIT(*,.AREAUNIT.,.CENTI.,.SQUARE_METRE.);`);
+  });
+
+  it('gives the edited wall a set of its own, and the other wall keeps the shared one', async () => {
+    const s = await open(model(schema, { walls: '#1,#2' }));
+    edit(s, 'Q');
+    const text = save(s, schema);
+    expect(text).toContain(sourceSet);
+    expect(text).toMatch(/^#14=IFCQUANTITYLENGTH\('L',\$,\$,5\./m);
+    const own = setsOf(text).filter(set => set.globalId !== guid(15));
+    expect(own).toHaveLength(1);
+    expect(own[0].says).toBe("'Q','first','method'");
+    expect(own[0].members.slice(1)).toEqual([area, group]);
+  });
+
+  it('a set created anew under the name of a deleted one takes no member from it', async () => {
+    const s = await open(model(schema));
+    s.view.deleteQuantitySet(1, 'Q');
+    s.view.createQuantitySet(1, 'Q', [{ name: 'L', value: 7, quantityType: QuantityType.Length }]);
+    expect(setsOf(save(s, schema)).map(set => set.members.map(body))).toEqual([[length]]);
+  });
+
+  // `Q` twice in the file, or `Q` renamed onto the `R` the file has.
+  describe.each([['in the file', 'Q'], ['after a rename', 'R']])('two sets of one name, %s', (_, name) => {
+    it.each(readers)('writes the edit into the one the session shows it in, and leaves the other as it is (view of %s)', async (_view, live) => {
+      const s = await open(model(schema, { second: name }), live);
+      if (name !== 'Q') s.view.setAttribute(15, 'Name', name);
+      edit(s, name);
+      const shown = s.view.getQuantitiesForEntity(1).find(set => set.quantities.some(q => q.value === 7))?.globalId;
+      // To a view of the file alone, `R` is the set that has this name in the file.
+      expect(shown).toBe(guid(live || name === 'Q' ? 15 : 17));
+      const text = save(s, schema);
+      const sets = setsOf(text);
+      expect(sets.map(set => set.globalId).sort()).toEqual([guid(15), guid(17)]);
+      const [first, other] = [15, 17].map(id => sets.find(set => set.globalId === guid(id))!);
+      expect([first.says, other.says]).toEqual([`'${name}','first','method'`, `'${name}','second','other'`]);
+      if (shown === guid(15)) {
+        for (const line of second(name).trim().split('\n')) expect(text).toContain(line);
+        expect(first.members.map(body)).toEqual([length, body(area), body(group)]);
+      } else {
+        expect(text).toContain(sourceSet.replace("'Q'", `'${name}'`));
+        expect(first.members.slice(1)).toEqual([area, group]);
+        expect(other.members).toHaveLength(1);
+        expect(other.members[0]).toMatch(/=IFCQUANTITYLENGTH\('L',[^,]*,\$,7\./);
+      }
+    });
+  });
+});

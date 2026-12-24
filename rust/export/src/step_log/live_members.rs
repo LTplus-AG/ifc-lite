@@ -73,15 +73,20 @@ pub(crate) fn current_line<'a>(pass: &Pass<'_, 'a>, id: u32) -> Result<Option<Co
 /// An unwritable member list must not hide the set from a deletion. Defer
 /// its error to `refuse_unwritable_members` if regeneration still needs it.
 pub(crate) fn current_set_name(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+    current_name(pass, id, property_set_name)
+}
+
+/// [`current_set_name`] of the set class `read` takes the Name from; `Name` is slot 2 of a quantity set too.
+pub(crate) fn current_name(pass: &Pass<'_, '_>, id: u32, read: fn(&str) -> Option<String>) -> Option<String> {
     match current_line(pass, id) {
-        Ok(line) => line.and_then(|text| property_set_name(&text)),
+        Ok(line) => line.and_then(|text| read(&text)),
         Err(_) => {
             let slot = ifc_lite_core::slot::IfcPropertySet::NAME.index();
             if let Some(name) = attribute_edit(pass, id, slot, "Name") {
                 return name.map(str::to_owned);
             }
             pass.overlay.created(id).and_then(|e| e.attributes.get(slot)?.as_str().map(str::to_owned))
-                .or_else(|| pass.src.line(id).and_then(|text| property_set_name(&text)))
+                .or_else(|| pass.src.line(id).and_then(|text| read(&text)))
         }
     }
 }
@@ -160,7 +165,7 @@ pub(crate) fn refuse_unwritable_members(
 /// `getPropertyIdsInSet`: the members of source set `set`'s closing list, read
 /// off its line with the session's named or positional edits applied, as
 /// `currentSetLine` renders it; an error when those edits cannot be written.
-fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable> {
+pub(crate) fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable> {
     Ok(current_line(pass, set)?.map(|line| property_ids_in_set(&line)).unwrap_or_default())
 }
 

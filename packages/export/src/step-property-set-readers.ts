@@ -25,7 +25,7 @@ import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index
 import { HAS_PROPERTY_SETS_SLOT } from './type-owned-psets.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { firstWrittenOwnerHistoryRef } from './schema-converter-owner-history.js';
-import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetName, setNameOfLine } from './step-native-set-record.js';
+import { nativeSetLine, decodeNativeSetLine, currentSetLine, currentSetName } from './step-native-set-record.js';
 import { frameArgs, stepRecordFrame, stepRecordHead } from './step-record-frame.js';
 import { withoutComments } from './step-comment-skip.js';
 import type { SourceLineMutations } from './step-exporter.js';
@@ -166,13 +166,9 @@ export function entityLineText(ctx: PropertySetContext, entityId: number): strin
 export const getPropertySetName = (ctx: PropertySetContext, psetId: number): string | null =>
   currentSetName(ctx, psetId, 'IFCPROPERTYSET');
 
-/** The same for a quantity set, session edits included ({@link getElementQuantityName} reads the source only). */
-export const getCurrentQuantitySetName = (ctx: PropertySetContext, qsetId: number): string | null =>
+/** The same for a quantity set: the name the session gives it, which an edit of its quantities goes by (#14842). */
+export const getElementQuantityName = (ctx: PropertySetContext, qsetId: number): string | null =>
   currentSetName(ctx, qsetId, 'IFCELEMENTQUANTITY');
-
-/** Get the DECODED name of an element quantity set (see {@link getPropertySetName}). */
-export const getElementQuantityName = (ctx: PropertySetContext, entityId: number): string | null =>
-  setNameOfLine(entityLineText(ctx, entityId), 'IFCELEMENTQUANTITY');
 
 function propertyIdsFromLine(entityText: string | null): number[] {
   if (entityText === null) return [];

@@ -19,6 +19,7 @@ import { escapeStepString, quantityTypeToIfcType } from './step-serialization.js
 import type { SourceMembers } from './step-pset-copy-on-write.js';
 import { renamedMemberLine, type MemberCopy } from './step-renamed-members.js';
 import { changedIntegerProperty, type ChangedValue } from './changed-integer-values.js';
+import type { QuantitySetMember } from './step-quantity-set-sources.js';
 import { declaredNominalValueType, serializeNominalValue } from './declared-property-type.js';
 import type { SourceEnumeration } from './step-property-set-enumerations.js';
 import { changedCount, quantityValueToken, wholeCountMeasure } from './quantity-count-value.js';
@@ -344,6 +345,7 @@ export function generateQuantitySetEntities(
   keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
   keptUnit?: (quantity: Quantity, ifcType: string) => number | undefined,
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
+  members?: readonly QuantitySetMember[], canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
 ): { lines: string[]; count: number; generatedSetIds: number[]; changedValues: ChangedValue[] } {
   const lines: string[] = [];
   const changedValues: ChangedValue[] = [];
@@ -354,15 +356,19 @@ export function generateQuantitySetEntities(
   for (const qset of qsets) {
     // `Quantities` is `SET [1:?] OF IfcPhysicalQuantity` — same rule and same
     // reasoning as `HasProperties` above; see that comment (#5199).
-    if (qset.quantities.length === 0) continue;
     const quantityIds: number[] = [];
 
-    for (const q of qset.quantities) {
+    for (const { id, row: q } of members ?? qset.quantities.map((row): QuantitySetMember => ({ row }))) {
+      // A quantity nobody edited stays the record of the file, a complex one with all it holds (#15056).
+      if (id !== undefined && canReferenceSourceMember(id)) { quantityIds.push(id); continue; }
+      if (!q) continue;
       const atom = generateQuantityAtom(ctx, q, effective, { entityId, setName: qset.name }, keptUnit, target);
       const changed = changedCount(ctx.dataStore, entityId, atom.id, qset.name, q, target);
       if (changed !== null) changedValues.push(changed);
       lines.push(atom.line); quantityIds.push(atom.id); count++;
     }
+
+    if (quantityIds.length === 0) continue;
 
     // Create IfcElementQuantity
     const qsetId = ctx.allocateExpressId();

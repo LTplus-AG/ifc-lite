@@ -82,6 +82,8 @@ pub(crate) struct Quantity {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QSet {
     pub(crate) name: String,
+    /// The record it was read from; `None` for a set of the session.
+    pub(crate) source: Option<u32>,
     pub(crate) quantities: Vec<Quantity>,
 }
 
@@ -281,7 +283,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
             }
         }
-        (!quantities.is_empty()).then_some(QSet { name, quantities })
+        (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
     }
 }
 

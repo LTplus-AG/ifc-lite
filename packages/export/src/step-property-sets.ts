@@ -135,7 +135,7 @@ export function generatePropertyAndQuantitySetEntities(
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).
   for (const collected of pass.newQuantitySets) {
-    const { entityId, qsets, sourceSets, replaces, sourceText } = collected;
+    const { entityId, qsets, sourceSets, replaces, sourceText, members } = collected;
     if (!pass.willBeEmitted(entityId)) continue;
     const typeOwned = pass.typeOwnedQuantityIdsByEntity.has(entityId);
     const keptGlobalId = keptGlobalIds(entityId, replaces), keptUnits = keptQuantityUnits(ctx, pass, collected);
@@ -144,7 +144,7 @@ export function generatePropertyAndQuantitySetEntities(
       const generated = source
         ? generateTypeQuantityCopy(pass, freshGlobalId, ctx, entityId, qset, source)
         : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText, keptGlobalId,
-          keptUnits(qset), pass.countSchema);
+          keptUnits(qset), pass.countSchema, members, canReferenceSourceMember);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).
       append(generated);

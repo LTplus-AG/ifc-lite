@@ -19,15 +19,16 @@ use ifc_lite_core::slot;
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
-use super::base::{qty, PSet, QSet};
+use super::base::{qty, PSet};
 use super::collect::Collected;
-use super::cow::{next_occurrence, ReuseByName, SourceSets};
+use super::cow::{next_occurrence, ReuseByName};
 use super::enumerated::enumerated_tokens;
 use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
+use super::quantity_sources::QuantityCopy;
 use super::units::{find_length_unit_reference, normalize_map_unit_name};
 use super::values::Unwritable;
 
@@ -47,13 +48,8 @@ fn defines_by_properties(rel: u32, guid: &str, owner: &str, host: u32, set: u32)
 }
 
 #[inline(never)]
-fn set_record(id: u32, guid: &str, owner: &str, name: &str, refs: &str, quantity: bool) -> Line {
-    let (class, separator) = if quantity {
-        ("IFCELEMENTQUANTITY", "$,$,")
-    } else {
-        ("IFCPROPERTYSET", "$,")
-    };
-    (id, format!("#{id}={class}('{guid}',{owner},{},{separator}({refs}));", quoted(name)))
+fn set_record(id: u32, guid: &str, owner: &str, class: &str, name: &str, text: &str, refs: &str) -> Line {
+    (id, format!("#{id}={class}('{guid}',{owner},{},{text},({refs}));", quoted(name)))
 }
 
 /// The generated property-set lines, and the ids of the sets written for a
@@ -71,7 +67,7 @@ fn pset_token(ids: &[u32]) -> String {
     }
 }
 
-fn quantity_entity(ty: u8) -> &'static str {
+pub(crate) fn quantity_entity(ty: u8) -> &'static str {
     match ty {
         qty::LENGTH => "IFCQUANTITYLENGTH",
         qty::AREA => "IFCQUANTITYAREA",
@@ -224,7 +220,7 @@ fn pset_lines(
         let set_id = pass.allocate()?;
         let kept = source.map(|source| (source.set, source.rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
+        lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, "$", &refs));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
                 Some(entry) => entry.1 = set_id,
@@ -245,18 +241,20 @@ fn pset_lines(
 fn qset_lines(
     pass: &mut Pass<'_, '_>,
     host: u32,
-    qsets: &[QSet],
-    replaces: &SourceSets<()>,
+    qsets: &[QuantityCopy],
     claimed: &mut HashSet<u32>,
 ) -> Result<Vec<Line>, Unwritable> {
     let mut lines = Vec::new();
     let owner = pass.owner_history_token(host);
     for qset in qsets {
-        if qset.quantities.is_empty() {
-            continue;
-        }
         let mut refs = String::new();
-        for q in &qset.quantities {
+        for member in &qset.members {
+            // A quantity nobody edited stays the record of the file, a complex one with all it holds (#15056).
+            if let Some(id) = member.id.filter(|&id| pass.will_be_emitted(id) && !pass.skip.contains(&id)) {
+                append_reference(&mut refs, id);
+                continue;
+            }
+            let Some(q) = &member.row else { continue };
             let id = pass.allocate()?;
             let entity = quantity_entity(q.ty);
             // Formula was added in IFC4; the canonical schema registry also
@@ -273,11 +271,13 @@ fn qset_lines(
             lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
+        if refs.is_empty() {
+            continue;
+        }
         let set_id = pass.allocate()?;
-        let source = replaces.get(&qset.name);
-        let kept = source.map(|source| (source.set, source.rels.as_slice()));
+        let kept = qset.replaces.as_ref().map(|(set, rels)| (*set, rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, &qset.name, &refs, true));
+        lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
@@ -379,11 +379,11 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
     }
 
-    for (host, qsets, replaces) in &collected.new_qsets {
+    for (host, qsets) in &collected.new_qsets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
-        let lines = qset_lines(pass, *host, qsets, replaces, &mut claimed)?;
+        let lines = qset_lines(pass, *host, qsets, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::QuantitySet);
         }

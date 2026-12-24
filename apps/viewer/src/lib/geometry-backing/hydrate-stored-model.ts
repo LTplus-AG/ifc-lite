@@ -35,6 +35,7 @@ import {
   ModelShapesChangedError,
   readStoredFlatMeshes,
 } from './stored-flat-meshes';
+import { storedSceneRead } from './stored-scene-read';
 
 const inFlight = new WeakMap<IfcDataStore, Promise<boolean>>();
 const hydratedStores = new WeakSet<IfcDataStore>();
@@ -131,10 +132,12 @@ async function hydrateNow(modelId: string): Promise<boolean> {
  * Throws `ModelShapesUnreadableError` / `ModelShapesChangedError` if the stored
  * shapes cannot be read, are displaced, or the model changed while reading.
  */
-export function hydrateStoredModelMeshes(modelId: string): Promise<boolean> {
+export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSignal): Promise<boolean> {
+  const unread = storedSceneRead(signal);
+  if (unread) await unread;
   const model = useViewerStore.getState().models.get(modelId);
   const store = model?.ifcDataStore;
-  if (!model || !store || !keepsFlatMeshesStored(model)) return Promise.resolve(false);
+  if (!model || !store || !keepsFlatMeshesStored(model)) return false;
   const existing = inFlight.get(store);
   if (existing) return existing;
   const run = hydrateNow(modelId);

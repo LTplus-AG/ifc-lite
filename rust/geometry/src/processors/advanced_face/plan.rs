@@ -30,7 +30,8 @@ pub(super) enum FaceGeometry {
     Cylinder(CylinderPlan),
     Patch(Box<super::parametric::Patch>),
     Revolution(RevolutionPlan),
-    /// A face on a surface of linear extrusion, meshed on that surface.
+    /// A face on a surface of linear extrusion or a cylinder, meshed on that
+    /// surface from the points of its loops.
     Extrusion(ExtrusionMesh),
 }
 impl FaceGeometry {
@@ -214,8 +215,7 @@ fn lower_surface(
             }
         }
         "IFCCYLINDRICALSURFACE" => (
-            super::surfaces::lower_cylindrical(face, surface, decoder, quality, rtc)?
-                .map_or(FaceGeometry::Empty, FaceGeometry::Cylinder),
+            super::surfaces::lower_cylindrical(face, surface, decoder, quality, rtc)?,
             true,
         ),
         "IFCSURFACEOFREVOLUTION" => (

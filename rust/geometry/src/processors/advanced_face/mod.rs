@@ -29,6 +29,7 @@ mod bspline_trim;
 mod bspline_trim_mesh;
 mod conics;
 mod curves;
+mod cylinder_band;
 pub(super) mod edge_loop;
 mod extrusion;
 mod parametric;
@@ -111,6 +112,31 @@ fn note_untrimmed_bspline_face(face_id: u32, bound_count: usize) {
                 "[ifc-lite][advanced_face] B-spline face #{} untrimmed ({} bounds ignored)",
                 face_id, bound_count
             );
+        }
+    );
+}
+
+/// Bounded faces on a cylinder that were drawn on a grid of their own since
+/// the last [`take_unshared_cylinder_faces`]; counted like
+/// [`UNTRIMMED_BSPLINE_FACES`].
+static UNSHARED_CYLINDER_FACES: AtomicU64 = AtomicU64::new(0);
+
+/// Read and reset the count of cylinder faces that do not use the points of
+/// their own edges, so that they can leave slits to the faces beside them.
+#[cfg(test)]
+pub(crate) fn take_unshared_cylinder_faces() -> u64 {
+    UNSHARED_CYLINDER_FACES.swap(0, Ordering::Relaxed)
+}
+
+fn note_unshared_cylinder_face(face_id: u32) {
+    UNSHARED_CYLINDER_FACES.fetch_add(1, Ordering::Relaxed);
+    #[cfg(not(any(feature = "debug_geometry", feature = "observability")))]
+    let _ = face_id;
+    crate::diag::diag_debug!(
+        { face_id = face_id, "advanced_face: cylinder face drawn on its own grid, not from its edges" }
+        else {
+            #[cfg(feature = "debug_geometry")]
+            eprintln!("[ifc-lite][advanced_face] cylinder face #{} drawn on its own grid", face_id);
         }
     );
 }

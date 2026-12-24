@@ -304,7 +304,7 @@ fn cylinder_face(surface: &str) -> String {
         #11=IFCAXIS2PLACEMENT3D(#12,$,$);#12=IFCCARTESIANPOINT((0.,0.,0.));{surface}")
 }
 
-fn lower_cylinder(surface: &str) -> Result<Option<CylinderPlan>> {
+fn lower_cylinder(surface: &str) -> Result<FaceGeometry> {
     let source = cylinder_face(surface);
     let mut decoder = EntityDecoder::new(&source);
     let face = decoder.decode_by_id(1).unwrap();
@@ -315,7 +315,7 @@ fn lower_cylinder(surface: &str) -> Result<Option<CylinderPlan>> {
 
 #[test]
 fn a_cylinder_whose_radius_is_not_a_positive_length_refuses_its_face_counted_a068() {
-    assert!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#11,2.);").unwrap().is_some());
+    assert!(!matches!(lower_cylinder("#10=IFCCYLINDRICALSURFACE(#11,2.);").unwrap(), FaceGeometry::Empty));
     assert!(crate::processors::take_face_refused().is_empty());
     // Zero divided the height-segment count by zero; a negative radius drew
     // the patch on the far side of the axis from its bounds; a missing one
@@ -328,6 +328,17 @@ fn a_cylinder_whose_radius_is_not_a_positive_length_refuses_its_face_counted_a06
         assert!(lower_cylinder(surface).is_err(), "{surface}");
         assert_eq!(crate::processors::take_face_refused(), [ifc_lite_core::IfcType::IfcAdvancedFace], "{surface}");
     }
+}
+
+/// Its round edges have no curve: a quarter turn known by its ends only is
+/// drawn round, on a grid that does not meet the faces beside it, and counted.
+#[test]
+fn a_cylinder_face_not_drawn_from_its_edges_is_counted_14983() {
+    let _ = crate::processors::take_unshared_cylinder_faces();
+    let face = lower_cylinder("#10=IFCCYLINDRICALSURFACE(#11,2.);").unwrap();
+    assert!(matches!(face, FaceGeometry::Cylinder(_)));
+    // Other tests of this process count too.
+    assert!(crate::processors::take_unshared_cylinder_faces() >= 1);
 }
 
 #[test]

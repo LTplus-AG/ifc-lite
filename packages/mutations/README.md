@@ -4,6 +4,8 @@ Property editing and mutation tracking for IFClite. Edit IFC properties, quantit
 
 `MutablePropertyView.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`. It returns `undefined` when no override exists. Use this live state when retaining a source unit: an explicit removal must stay removed, including after an edit which omits its unit. The append-only mutation journal is unsuitable for current-state reads after Undo or `skipHistory` writes.
 
+Renaming a property or quantity set through its `Name` / `@2` attribute throws `SetRenameConflictError` while pending edits or deletions on the source or target set name could be orphaned or collide; for quantity sets this guard requires wiring `setQuantityExtractor` on bare library views (the viewer, CLI, SDK, and MCP all wire it automatically).
+
 ## Installation
 
 ```bash

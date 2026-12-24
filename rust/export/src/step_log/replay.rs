@@ -115,7 +115,7 @@ pub(crate) fn replay(
     mutations: &[LogMutation],
     new_entities: &[LogNewEntity],
     base: &mut BaseSets<'_, '_>,
-) -> Result<Overlay, Unsupported> {
+) -> Result<(Overlay, Vec<String>), Unsupported> {
     if let Some(m) = mutations.iter().find(|m| m.kind == MutationKind::Unknown) {
         // `applyMutationsBatch` warns and skips a type it does not know, so
         // the TypeScript save writes the file without that edit. A native
@@ -152,6 +152,7 @@ pub(crate) fn replay(
         )));
     }
     let mut o = Overlay::default();
+    let mut warnings: Vec<String> = Vec::new();
     for entity in new_entities {
         o.restore(entity.clone());
     }
@@ -211,7 +212,12 @@ pub(crate) fn replay(
             },
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    o.set_attribute(e, attr, json_to_js_string(value));
+                    let text = json_to_js_string(value);
+                    if attr == "Name" {
+                        warn_set_rename(&mut o, base, e, &mut warnings, |o| o.set_attribute(e, attr, text));
+                    } else {
+                        o.set_attribute(e, attr, text);
+                    }
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -227,7 +233,12 @@ pub(crate) fn replay(
                     continue;
                 }
                 if let Some(value) = m.new_value.as_ref() {
-                    o.set_positional(e, index as usize, value.clone());
+                    let slot = index as usize;
+                    if slot == ifc_lite_core::slot::IfcPropertySet::NAME.index() {
+                        warn_set_rename(&mut o, base, e, &mut warnings, |o| o.set_positional(e, slot, value.clone()));
+                    } else {
+                        o.set_positional(e, slot, value.clone());
+                    }
                 }
             }
             MutationKind::UpdateEntityType => {
@@ -249,5 +260,94 @@ pub(crate) fn replay(
             MutationKind::Unknown => {}
         }
     }
-    Ok(o)
+    Ok((o, warnings))
+}
+
+fn pending_members_for_set(o: &Overlay, entity: u32, quantity: bool, set: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut add = |n: &str| if !names.iter().any(|x| x == n) { names.push(n.to_string()); };
+    if quantity {
+        for (s, m) in o.quant_keys.get(&entity).into_iter().flatten() {
+            if s == set && o.quants.contains_key(&(entity, s.clone(), m.clone())) { add(m); }
+        }
+        for q in o.new_qsets.get(&entity).and_then(|l| l.iter().find(|q| q.name == set)).into_iter().flat_map(|q| &q.quantities) { add(&q.name); }
+    } else {
+        for (s, m) in o.prop_keys.get(&entity).into_iter().flatten() {
+            if s == set && o.props.contains_key(&(entity, s.clone(), m.clone())) { add(m); }
+        }
+        for p in o.new_psets.get(&entity).and_then(|l| l.iter().find(|p| p.name == set)).into_iter().flat_map(|p| &p.properties) { add(&p.name); }
+    }
+    names.sort();
+    names
+}
+
+fn live_set_name(base: &BaseSets<'_, '_>, o: &Overlay, record: u32) -> Option<(bool, String)> {
+    let (ty, attrs) = base.raw_entity(record)?;
+    let quantity = match ty.as_str() { "IFCPROPERTYSET" => false, "IFCELEMENTQUANTITY" => true, _ => return None };
+    let slot = ifc_lite_core::slot::IfcPropertySet::NAME.index();
+    let file_name = attrs.get(slot).and_then(super::jsval::JsVal::as_str).unwrap_or("");
+    let name = if let Some((_, val)) = o.positionals(record).iter().find(|(s, _)| *s == slot) {
+        val.as_str().map_or_else(String::new, |s| {
+            let t = s.trim();
+            let is_ref = t.strip_prefix('#').is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()));
+            let is_enum = t.len() >= 3 && t.starts_with('.') && t.ends_with('.') && t[1..t.len() - 1].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if t == "$" || t == "*" || is_ref || is_enum { String::new() } else { s.to_string() }
+        })
+    } else if let Some((_, val)) = o.attributes.get(&record).and_then(|a| a.iter().find(|(n, _)| n == "Name")) {
+        if val == "$" { String::new() } else { val.clone() }
+    } else { file_name.to_string() };
+    Some((quantity, name))
+}
+
+fn filter_claimed(base: &BaseSets<'_, '_>, o: &Overlay, entity: u32, quantity: bool, set_name: &str, record: u32, pending: Vec<String>) -> Vec<String> {
+    let list_slot = if quantity { ifc_lite_core::slot::IfcElementQuantity::QUANTITIES.index() } else { ifc_lite_core::slot::IfcPropertySet::HAS_PROPERTIES.index() };
+    let (mut first_id, mut owner_of, mut record_members) = (None, std::collections::HashMap::<String, u32>::new(), HashSet::<String>::new());
+    for sid in base.attached_set_ids(entity) {
+        if o.tombstones.contains(&sid) || !live_set_name(base, o, sid).is_some_and(|(q, n)| q == quantity && n == set_name) { continue; }
+        first_id.get_or_insert(sid);
+        let Some(super::jsval::JsVal::Arr(items)) = base.raw_entity(sid).and_then(|(_, a)| a.into_iter().nth(list_slot)) else { continue };
+        for id in items.iter().filter_map(|i| i.as_num().map(|n| n as u32)).filter(|id| !o.tombstones.contains(id)) {
+            let Some(m) = base.raw_entity(id).and_then(|(_, a)| a.first()?.as_str().filter(|s| !s.is_empty()).map(str::to_string)) else { continue };
+            if sid == record { record_members.insert(m.clone()); }
+            owner_of.entry(m).or_insert(sid);
+        }
+    }
+    pending.into_iter().filter(|m| owner_of.get(m).map_or_else(|| record_members.contains(m) || first_id == Some(record), |&own| own == record)).collect()
+}
+
+/// Emit the exact same warning string as TS `formatRenameWarning` when a replayed set rename leaves pending edits.
+fn warn_set_rename(o: &mut Overlay, base: &BaseSets<'_, '_>, record: u32, warnings: &mut Vec<String>, edit: impl FnOnce(&mut Overlay)) {
+    if o.tombstones.contains(&record) || (o.prop_keys.is_empty() && o.quant_keys.is_empty() && o.new_psets.is_empty() && o.new_qsets.is_empty() && o.deleted_psets.is_empty() && o.deleted_qsets.is_empty()) {
+        edit(o); return;
+    }
+    let Some((quantity, before)) = live_set_name(base, o, record) else { edit(o); return; };
+    let mut entities: Vec<u32> = o.prop_keys.keys().chain(o.quant_keys.keys()).chain(o.new_psets.keys()).chain(o.new_qsets.keys()).copied()
+        .chain(o.deleted_psets.iter().chain(&o.deleted_qsets).map(|(e, _)| *e)).collect();
+    entities.sort_unstable();
+    entities.dedup();
+    let owners: Vec<(u32, Vec<String>)> = entities.into_iter().filter(|&e| base.attached_set_ids(e).contains(&record))
+        .map(|e| { let p = pending_members_for_set(o, e, quantity, &before); (e, filter_claimed(base, o, e, quantity, &before, record, p)) }).collect();
+    edit(o);
+    let Some((_, after)) = (!owners.is_empty()).then(|| live_set_name(base, o, record)).flatten() else { return };
+    if after == before { return; }
+    let target = if after.is_empty() { "\"\"".to_string() } else { format!("\"{after}\"") };
+    let deleted = if quantity { &o.deleted_qsets } else { &o.deleted_psets };
+    let mut push = |msg: String| if !warnings.contains(&msg) { warnings.push(msg); };
+    for (entity, src_members) in owners {
+        if deleted.contains(&(entity, before.clone())) {
+            push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{before}\"."));
+        } else if !src_members.is_empty() {
+            push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving pending edits ({}) on #{entity} under \"{before}\".", src_members.join(", ")));
+        }
+        if !after.is_empty() {
+            if deleted.contains(&(entity, after.clone())) {
+                push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving a pending set deletion on #{entity} under \"{after}\"."));
+            } else {
+                let members = pending_members_for_set(o, entity, quantity, &after);
+                if !members.is_empty() {
+                    push(format!("Renamed set \"{before}\" (#{record}) to {target}, leaving pending edits ({}) on #{entity} under \"{after}\".", members.join(", ")));
+                }
+            }
+        }
+    }
 }

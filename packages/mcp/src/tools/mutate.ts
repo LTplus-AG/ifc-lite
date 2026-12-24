@@ -330,7 +330,9 @@ const mutationUndo: Tool = {
     if (!view) return okResult('Nothing to undo.', { undone: 0 });
     const n = (input.n as number | undefined) ?? 1;
     const undone = undoPendingMutations(view, n);
-    return okResult(`Undone ${undone} mutation(s).`, { undone });
+    const warnings = view.drainRenameWarnings().map(w => w.text);
+    const suffix = warnings.length > 0 ? ` Warning: ${warnings.join(' ')}` : '';
+    return okResult(`Undone ${undone} mutation(s).${suffix}`, warnings.length > 0 ? { undone, warnings } : { undone });
   },
 };
 

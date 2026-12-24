@@ -29,6 +29,7 @@ import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } 
 import { roomSlotFor } from '@/lib/collab/room-model-target';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
+import { rememberPublishedReferences } from './mutation-room-history.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
 // (`store-adapter-storey`), and leaving them out keeps the storey planners off
@@ -161,6 +162,7 @@ export function recordResolvedModellingCommit<T>(
   const written = seen === null ? view.getMutations(cursor) : view.getMutations().filter(m => !seen!.has(m.id));
   if (overlayBefore) stashForgottenRecords(store, modelId, written, overlayBefore);
   store.getState().recordMutationBatch(modelId, written, batchId);
+  if (room) rememberPublishedReferences(store.getState(), modelId, written);
   return result;
 }
 

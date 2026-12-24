@@ -110,6 +110,36 @@ describe('Mapterhorn browser-direct terrain', () => {
     expect(sample(500_000, 5_246_839.812012)).toBeCloseTo(443, 2);
   });
 
+  it('takes no height from a transparent or damaged pixel (#14828)', async () => {
+    const pixels = terrariumPixels(400);
+    const at = (column: number, row: number) => (row * 512 + column) * 4;
+    pixels.fill(0, at(204, 200), at(205, 200));
+    pixels.set(terrariumPixels(20_000).subarray(0, 4), at(204, 203));
+    const read = {
+      bounds: [8.995, 47.37, 9.005, 47.38] as const,
+      decodeTile: async () => pixels,
+      fetch: async (url: string) => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+    };
+    let valid: boolean[] = [];
+    const snapshot = await prepareTerrainTileSnapshot({ ...read, decoderVersion: 'test-1', buildHeightGrid: bytes => {
+      const input = JSON.parse(new TextDecoder().decode(bytes)) as { positions: number[][]; valid: boolean[] };
+      valid = input.valid;
+      expect(input.positions.filter((_, i) => input.valid[i]).every(position => position[2] === 400)).toBe(true);
+      return fakeHeightGrid(bytes);
+    } });
+    expect(valid.filter(known => !known)).toHaveLength(2);
+    expect(snapshot.layers[0].complete).toBe(false);
+    expect(snapshot.layers[0].coverage.reasons).toEqual(['Some terrain heights for this area are missing or damaged at the source.']);
+
+    const sample = await readTerrainGround({ ...read, crs: 'EPSG:32632' });
+    // The point of the interpolation test above, between columns 204 and 205 and rows 200 and 201.
+    const [x, y] = [500_000, 5_246_839.812012];
+    expect(sample(x, y)).toBeNull();
+    // Rows 202 and 203 hold the damaged pixel; rows 201 and 202 are whole. One zoom 12 pixel is about 12.9 m here.
+    expect(sample(x, y - 2 * 12.9)).toBeNull();
+    expect(sample(x, y - 12.9)).toBeCloseTo(400, 6);
+  });
+
   it('reads the last column of a tile whose neighbours are not published', async () => {
     const sample = await readTerrainGround({
       bounds: [8.608, 47.334, 8.618, 47.344],

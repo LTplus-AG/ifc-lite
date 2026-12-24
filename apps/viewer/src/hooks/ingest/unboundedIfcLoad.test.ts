@@ -1219,9 +1219,16 @@ const tileAt = (tileId: number, at: number) => encodeTilePayload({
   transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
 });
 
-/** Answer the storage and scan workers for one cold scan or one saved index. A cold scan's result waits for `release` and fails when it rejects. */
-function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, release = Promise.resolve(), fails = () => undefined, unplacedAt }: {
-  open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number; release?: Promise<void>;
+/**
+ * Answer the storage and scan workers for one cold scan or one saved index. A cold scan starts after `scout`;
+ * its result waits for `release` and fails when it rejects. No saved index matches its file, so each is rebuilt.
+ */
+function serveStreamingIndex({
+  open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, scout = Promise.resolve(), release = Promise.resolve(),
+  fails = () => undefined, unplacedAt,
+}: {
+  open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number;
+  scout?: Promise<void>; release?: Promise<void>;
   /** The browser's error for a request to the storage worker. */
   fails?: (kind: string) => { name: string; error: string } | undefined;
   /** The scan finds no position for any object, and gives its usual box for that. The tiles 1, 2, ... are 10 m boxes at these places. */
@@ -1246,12 +1253,12 @@ function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spa
       else if (msg.kind === 'probeSyncAccessHandle') reply({ id: msg.id, ok: true, supported: true });
       else if (msg.kind === 'checkWarm') reply({ id: msg.id, ok: true, ...warm });
       else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: unplacedAt ? tileAt(msg.tileId!, unplacedAt[msg.tileId! - 1]!) : null });
-      else if (msg.kind === 'scout') reply({ kind: 'scoutDone', scout: {
+      else if (msg.kind === 'scout') void scout.then(() => reply({ kind: 'scoutDone', scout: {
         schema: 'IFC4', lengthScale, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
         preamble: new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
         blocks, firstProductIds: none, repMapIds: none, voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
         matKeys: none, matVals: none, typeKeys: none, typeVals: none, window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
-      } });
+      } }));
       else if (msg.kind === 'scanFull') void release.then(() => {
         reply({ kind: 'scanBatch', bytesScanned: file.size, totalEntities, batch: {
           props: pairs, types: pairs, voids: pairs, styles: pairs, materials: pairs, tileProducts: pairs,
@@ -1823,3 +1830,133 @@ for (const [answer, persist] of [['refuses', async () => false], ['has not answe
     });
   });
 }
+
+/** Two projects: metres, then `second` as the prefix of the metre. Both texts have one length. */
+const twoProjects = (second: '.MILLI.' | '$') => ["ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;",
+  ...[['1', '$'], ['2', second.padEnd(7)]].flatMap(([p, prefix]) => [
+    `#${p}=IFCPROJECT('p${p}',$,'P',$,$,$,$,(),#${p}0);`, `#${p}0=IFCUNITASSIGNMENT((#${p}1));`,
+    `#${p}1=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`]), 'ENDSEC;END-ISO-10303-21;'].join('\n');
+
+/** Stream a file of two projects as model `mixed`, from a cold scan or a saved index. */
+async function withTwoProjects(
+  open: 'cold' | 'warm', second: '.MILLI.' | '$', gates: { scout?: Promise<void>; release?: Promise<void>; lengthScale?: number },
+  check: (streamed: { file: File; units: () => unknown; warnings: () => string[] }) => Promise<void>,
+) {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture(`mixed-${open}.ifc`, 21, twoProjects(second));
+    const nodes = [1, 2].map((expressId) => (
+      { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
+    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+    const { renderer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    const reset = () => {
+      useViewerStore.getState().clearAllModels();
+      for (const { id } of getToasts()) dismiss(id);
+    };
+    reset();
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'mixed', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('mixed'),
+        publish: () => {}, settle: () => {}, onError: (message) => { assert.fail(message); },
+      });
+      await check({
+        file: fixture.file,
+        units: () => useViewerStore.getState().models.get('mixed')?.mixedProjectUnits,
+        warnings: () => getToasts().map(({ message }) => message).filter((message) => /different length units/.test(message)),
+      });
+    } finally {
+      reset();
+    }
+  });
+}
+
+const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'], drawn: 'm' }];
+
+for (const open of ['cold', 'warm'] as const) {
+  it(`warns when a ${open} streaming open holds projects in metres and millimetres (#14566)`, () =>
+    withTwoProjects(open, '.MILLI.', {}, async ({ units, warnings }) => {
+      await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
+      assert.match(warnings()[0]!, /\(m, mm\).*in one unit \(m\)/);
+      assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    }));
+
+  it(`names the unit a ${open} streaming open is drawn in, not the first project's (#14566)`, () =>
+    withTwoProjects(open, '.MILLI.', { lengthScale: 0.001 }, async ({ units, warnings }) => {
+      await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
+      assert.match(warnings()[0]!, /\(m, mm\).*in one unit \(mm\)/);
+      assert.deepEqual(units(), [{ kind: 'length', units: ['m', 'mm'], drawn: 'mm' }]);
+    }));
+
+  it(`stays quiet when a ${open} streaming open holds two metre projects (#14566)`, () =>
+    withTwoProjects(open, '$', {}, async ({ units, warnings }) => {
+      // The comparison stores its result, empty or not.
+      await waitFor(() => Array.isArray(units()), 'the projects are compared');
+      assert.deepEqual(units(), []);
+      assert.deepEqual(warnings(), []);
+    }));
+}
+
+for (const [how, replace] of [
+  ['closed and opened again', () => { useViewerStore.getState().removeModel('mixed'); addStreamingModel('mixed'); }],
+  ['replaced in place', () => addStreamingModel('mixed')],
+] as const) {
+  it(`a slow read says nothing about a model that was ${how} under the same id (#14566)`, async () => {
+    let release!: () => void, answer!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    await withTwoProjects('cold', '.MILLI.', { release: released }, async ({ file, units, warnings }) => {
+      const slice = file.slice.bind(file);
+      let asked = 0, served = 0;
+      Object.defineProperty(file, 'slice', { value: (start?: number, end?: number) => ({
+        arrayBuffer: async () => {
+          asked++;
+          await answered;
+          const bytes = await slice(start, end).arrayBuffer();
+          served++;
+          return bytes;
+        },
+      }) });
+      release();
+      await waitFor(() => asked > 0, 'the projects are being read');
+      replace();
+      useViewerStore.getState().updateModel('mixed', { mixedProjectUnits: [] });
+      answer();
+      // Until the old loader has read all it wants.
+      for (let quiet = 0; quiet < 20;) {
+        const before = asked;
+        await setImmediate();
+        quiet = asked === before && served === asked ? quiet + 1 : 0;
+      }
+      assert.ok(served > 1, 'premise: the old loader read on after the replacement');
+      assert.deepEqual(units(), [], 'the new model keeps its own report');
+      assert.deepEqual(warnings(), []);
+    });
+  });
+}
+
+it('drops the warning when a stale saved index is rebuilt from a file whose projects now agree (#14566)', async () => {
+  let scout!: () => void, release!: () => void;
+  const gates = {
+    scout: new Promise<void>((resolve) => { scout = resolve; }), release: new Promise<void>((resolve) => { release = resolve; }),
+  };
+  await withTwoProjects('warm', '.MILLI.', gates, async ({ file, units, warnings }) => {
+    await waitFor(() => warnings().length > 0, 'the saved index warns');
+    assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    // The file on disk changes; the rebuild reads the new content.
+    const changed = new Blob([new Uint8Array(55), twoProjects('$')]);
+    assert.equal(changed.size, file.size);
+    Object.defineProperty(file, 'slice', { value: (start?: number, end?: number) => changed.slice(start, end) });
+    scout();
+    await waitFor(() => useViewerStore.getState().models.get('mixed')?.cacheState === 'none', 'the rebuild has started');
+    assert.equal(units(), undefined, 'the old result does not outlive its index');
+    assert.deepEqual(warnings(), []);
+    release();
+    await waitFor(() => Array.isArray(units()), 'the new projects are compared');
+    assert.deepEqual(units(), []);
+    assert.deepEqual(warnings(), []);
+  });
+});

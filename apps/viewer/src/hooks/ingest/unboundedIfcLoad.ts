@@ -5,12 +5,16 @@
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
+import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
 import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
+import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { readMixedProjectUnits } from '../../lib/unbounded/unbounded-project-units.js';
+import { mixedProjectUnitMessages } from '../../lib/units/mixed-project-units.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
 import { webGPUUnavailable } from '../useWebGPU.js';
@@ -105,6 +109,17 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     const model = useViewerStore.getState().models.get(modelId);
     return model?.isUnboundedStreaming === true && (!published || (model.ifcDataStore !== null && stores.has(model.ifcDataStore)));
   };
+  let streamedStore: UnboundedDataStore | undefined;
+  const mixedUnitsNotice = `mixed-project-units:${modelId}:`;
+  /** #14566: the index knows the projects, their units are read from the file. */
+  const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[], drawn: Parameters<typeof readMixedProjectUnits>[2]) => {
+    const mixedProjectUnits = await readMixedProjectUnits(store, projectIds, drawn);
+    // The model may have been closed, or opened again under the same id, while the file was read.
+    if (streamedStore !== store || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== store) return;
+    useViewerStore.getState().updateModel(modelId, { mixedProjectUnits });
+    mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)
+      .forEach((message, i) => toast.error(message, `${mixedUnitsNotice}${i}`));
+  };
   const session = new UnboundedSessionCoordinator(
     file,
     renderer,
@@ -125,6 +140,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     },
   );
   const dispose = () => {
+    streamedStore = undefined;
     unsubscribe?.();
     signal.removeEventListener('abort', dispose);
     session.dispose();
@@ -160,6 +176,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
         stores.add(dataStore);
+        streamedStore = dataStore;
+        // A stale saved index is rebuilt from the changed file: what the old one said no longer holds.
+        for (const { id, key } of getToasts()) if (key?.startsWith(mixedUnitsNotice)) dismiss(id);
         state.setIfcDataStore(dataStore);
         state.setGeometryResult(geometryResult);
         state.updateCoordinateInfo(coordinateInfo);
@@ -167,7 +186,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           isUnboundedStreaming: true, geometryResult, ifcDataStore: dataStore,
           schemaVersion: getViewerSchemaVersion(dataStore), maxExpressId: 0xffffffff, idOffset: 0,
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
-          interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
+          interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none', mixedProjectUnits: undefined,
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         fittedPose = readPose();
@@ -178,7 +197,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, projectIds, frame }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -201,6 +220,11 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
         activeRenderer.requestRender();
+        if (streamedStore) {
+          reportMixedUnits(streamedStore, projectIds, frame).catch((error: unknown) => {
+            console.warn(`[useIfc] ${file.name}: could not compare the units of its projects`, error);
+          });
+        }
       },
       onFirstPlace({ boundsMinYup, boundsMaxYup }) {
         if (!owns() || placedByTile) return;

@@ -25,6 +25,7 @@ import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { focusLoadReportEntity } from '@/lib/load-report-focus';
 import { buildLoadReports, downloadLoadReportJSON, hasOmittedTypeRecords, type LoadReportAffectedEntity, type LoadReportSummary } from '@/lib/loadReport';
+import { mixedProjectUnitMessages } from '@/lib/units/mixed-project-units';
 import { cn } from '@/lib/utils';
 import { AssistantAction } from './assistant/AssistantAction';
 
@@ -33,8 +34,8 @@ interface LoadReportPanelProps {
 }
 
 function statusLabel(report: LoadReportSummary): { labelKey: TranslationKey; className: string } {
-  // A known type-geometry omission (#8341) is an issue even without CSG diagnostics.
-  if (!report.diagnosticsAvailable && !hasOmittedTypeRecords(report)) {
+  // A known type-geometry omission (#8341) or mixed project units (#14566) are an issue even without CSG diagnostics.
+  if (!report.diagnosticsAvailable && !hasOmittedTypeRecords(report) && report.mixedProjectUnits.length === 0) {
     return { labelKey: 'loadReportPanel.status.unavailable', className: 'text-muted-foreground' };
   }
   if (report.isClean) {
@@ -108,11 +109,12 @@ function ModelReportCard({
         {report.tessellationTier ? t('loadReportPanel.tierSuffix', { tier: report.tessellationTier }) : ''}
         {report.skipSmallCuts ? t('loadReportPanel.fastModeSuffix') : ''}
       </div>
-      {(report.actions.length > 0 || hasOmittedTypeRecords(report)) && (
+      {(report.actions.length > 0 || hasOmittedTypeRecords(report) || report.mixedProjectUnits.length > 0) && (
         <ul className="mt-2 list-disc space-y-1 pl-4 text-2xs">
           {hasOmittedTypeRecords(report) && (
             <li>{t('loadReportPanel.omittedTypeRecords', { name: report.name, count: report.omittedTypeRecords ?? 0 })}</li>
           )}
+          {mixedProjectUnitMessages(t, report.name, report.mixedProjectUnits).map((message) => <li key={message}>{message}</li>)}
           {report.actions.map((action, i) => (
             // Actions are a fixed, stable-order list built from this report's
             // own counters — no reorderable/keyed identity beyond position.

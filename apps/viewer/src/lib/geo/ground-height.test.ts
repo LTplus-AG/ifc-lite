@@ -64,6 +64,14 @@ describe('ground height from the open terrain', () => {
     assert.ok(again.ok && again.height === 400);
   });
 
+  it('#14679 a cached height just inside coverage does not extend coverage to 85 degrees', async () => {
+    tiles = stubTerrainTiles(408.5, { zoom: 17 });
+    const inside = await queryGroundHeight({ lat: 84.9999999995, lon: 8 });
+    assert.ok(inside.ok);
+    assert.deepEqual(await queryGroundHeight({ lat: 85, lon: 8 }), { ok: false, reason: 'no-data' });
+    assert.deepEqual(tiles.zooms, [17]);
+  });
+
   it('reads a place once', async () => {
     const point = place();
     tiles = stubTerrainTiles(12);

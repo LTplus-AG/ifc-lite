@@ -26,7 +26,8 @@ const found = new Map<string, GroundHeight>();
 /** Never rejects. A cancelled read reports `unavailable`; the caller that cancelled drops it. */
 export async function queryGroundHeight({ lat, lon }: LatLon, signal?: AbortSignal): Promise<GroundHeight> {
   if (!isFeatureEnabled('privacy.third-party')) return { ok: false, reason: 'disabled' };
-  const key = `${lat.toFixed(6)},${lon.toFixed(6)}`;
+  // Rounding can put a supported point and one outside coverage in the same entry.
+  const key = `${lat},${lon}`;
   const known = found.get(key);
   if (known) return known;
   try {

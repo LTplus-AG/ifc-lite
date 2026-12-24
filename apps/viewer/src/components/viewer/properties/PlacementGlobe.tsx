@@ -14,11 +14,12 @@ import type { LatLon } from '@/lib/geo/reproject';
 import type { GeocodeResult } from './location-map-geocode';
 import { insideArea, projectSite, type GlobeProject, type GlobeSite } from './globe-site';
 import type { GroundPick, PlacementScene } from './placement-globe-scene';
-import { GROUND_HEIGHT_TIMEOUT_MS } from '@/lib/geo/ground-height';
+import { GROUND_HEIGHT_TIMEOUT_MS, type GroundHeight } from '@/lib/geo/ground-height';
 import { GroundHeightNote } from './ground-height-note';
 
 type Props = GlobeProject & { onApply: (site: GlobeSite) => void };
-type Status = 'loading' | 'ready' | 'locating' | 'outside' | 'failed' | 'pinOnly' | 'preview';
+type Status = 'loading' | 'ready' | 'locating' | 'outside' | 'failed' | 'pinOnly' | 'preview'
+  | Extract<GroundHeight, { ok: false }>;
 
 function GlobeContents(props: Props) {
   const { t } = useTranslation();
@@ -65,6 +66,13 @@ function GlobeContents(props: Props) {
       if (!next) {
         globe.clear();
         setStatus('outside');
+        return;
+      }
+      // The ray intersects a plane sampled under the click, which can be far
+      // from the refined pin. Only the pin's own height can anchor this pick.
+      if (refine && !next.ground.ok) {
+        globe.clear();
+        setStatus(next.ground);
         return;
       }
       setSite(next);
@@ -154,7 +162,9 @@ function GlobeContents(props: Props) {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
         <div className="space-y-1">
-          <output className="block">{t(`properties.globe.${status}`)}</output>
+          {typeof status === 'string'
+            ? <output className="block">{t(`properties.globe.${status}`)}</output>
+            : <GroundHeightNote ground={status} />}
           {warning && <p>{t('properties.globe.noTiles')}</p>}
           {site && <p className="font-mono tabular-nums">
             {t('properties.globe.coordinates', {

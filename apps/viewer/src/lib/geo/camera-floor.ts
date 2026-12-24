@@ -27,7 +27,7 @@ export class CameraFloor {
   // All remembered heights are in world metres, including an unfinished glide.
   // Editing Scale or FactorZ changes the length of a viewer unit (#14679).
   private floor: number | null | undefined;
-  private raisedTo: number | null = null;
+  private effectiveFloor: number | null = null;
   private glide: { from: number; since: number } | null = null;
 
   constructor(private readonly clearanceMetres = 0) {}
@@ -40,13 +40,15 @@ export class CameraFloor {
       : ground === null ? null : holdCameraY(ground, frame, WORLD) + this.clearanceMetres;
     const goal = floor ?? camera;
     if (this.floor !== undefined && floorChanged(this.floor, floor)) {
-      this.glide = { from: this.raisedTo ?? Math.min(camera, goal), since: now };
+      this.glide = { from: this.effectiveFloor ?? Math.min(camera, goal), since: now };
     }
     const t = this.glide ? Math.min(1, (now - this.glide.since) / GLIDE_MS) : 1;
     if (t === 1) this.glide = null;
     const gap = this.glide ? (goal - this.glide.from) * (1 - t * t * (3 - 2 * t)) : 0;
     const drawn = goal - gap;
-    this.raisedTo = drawn > camera ? drawn : null;
+    // Even when flying above the floor, a dive on the next correction
+    // frame must stop here. A disappearing floor only lasts while lifting.
+    this.effectiveFloor = floor !== null || drawn > camera ? drawn : null;
     this.floor = floor;
     return divideByAxisScale(Math.max(0, drawn - camera), frame.viewerUpScale);
   }

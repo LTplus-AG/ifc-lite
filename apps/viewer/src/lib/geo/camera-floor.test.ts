@@ -60,6 +60,15 @@ describe('camera floor', () => {
     assert.equal(1600 + floor.lift(1660, 1600, 2100), 1660);
   });
 
+  it('#14679 a dive on a correction frame stops at the previous effective floor', () => {
+    const floor = new CameraFloor();
+    assert.equal(floor.lift(1660, 1700, 0), 0);
+    assert.equal(1600 + floor.lift(1668, 1600, 100), 1660);
+    assert.equal(floor.lift(1668, 1700, 600), 0);
+    assert.equal(1600 + floor.lift(1672, 1600, 600), 1664, 'halfway through the first correction');
+    assert.equal(1600 + floor.lift(1672, 1600, 1600), 1672);
+  });
+
   /** 1660 m from afar, corrected to `exact`: the camera at 10 m is on its way there for a tenth of a second. */
   function correcting(exact: number, late = false): CameraFloor {
     const floor = new CameraFloor();

@@ -52,11 +52,14 @@ async function openGlobe(at: { lon: number; lat: number }, photorealistic = fals
     camera, entities: { add: () => ({ id: 'pin' }) },
     screenSpaceEventHandler: { removeInputAction() {}, setInputAction(action: typeof clickGlobe) { clickGlobe = action; } },
   });
+  const appliedHeights: number[] = [];
   render(<PlacementGlobe modelId="m" crs={{ id: 2, name: 'EPSG:2154', mapUnitScale: 1 }} lengthUnitScale={1}
-    conversion={{ id: 3, sourceCRS: 1, targetCRS: 2, eastings: 0, northings: 0, orthogonalHeight: 0 }} onApply={() => {}} />);
+    conversion={{ id: 3, sourceCRS: 1, targetCRS: 2, eastings: 0, northings: 0, orthogonalHeight: 0 }}
+    onApply={site => appliedHeights.push(site.draft.orthogonalHeight)} />);
   await waitFor(() => text('properties.globe.ready'), 'the globe is ready');
   Object.assign(stubViewers[0].scene, { pick: () => undefined });
   Object.assign(stubViewers[0].scene.globe, { show: !photorealistic, pick: () => undefined });
+  return appliedHeights;
 }
 const clickAt = () => act(async () => { clickGlobe({ position: {} }); });
 
@@ -87,6 +90,29 @@ test('#14679 a new pin stops the reads of the one before, on photorealistic tile
   }
 });
 
+test('#14679 a failed read at the refined pin cannot save a sea-level placement', async () => {
+  tiles?.restore();
+  tiles = stubTerrainTiles(100, { zoom: 17 });
+  const serve = globalThis.fetch;
+  let reads = 0;
+  globalThis.fetch = (input, init) => ++reads === 1 ? serve(input, init) : Promise.resolve(new Response(null, { status: 503 }));
+  const applied = await openGlobe({ lon: 2.34, lat: 48.86 }, true);
+  await clickAt();
+  await waitFor(() => text('properties.georef.groundUnavailable'), 'the refined pin needs its own terrain height');
+  assert.deepEqual(tiles.zooms, [17], 'the initial terrain tile was served');
+  assert.ok(reads > 1, 'the contact point was sampled separately');
+  const apply = [...document.body.querySelectorAll('button')].find(b => b.textContent?.trim() === resolve('properties.globe.apply'));
+  assert.ok(apply?.disabled, 'no draft can be applied');
+  assert.equal(text('properties.globe.noTerrain'), false, 'no zero-height preview');
+
+  tiles.restore();
+  tiles = stubTerrainTiles(36, { zoom: 17 });
+  await clickAt();
+  await waitFor(() => !apply.disabled, 'the same pick can be retried when terrain is available');
+  click(apply);
+  assert.deepEqual(applied, [36], 'only the refined height is applied, never zero or the initial 100 m');
+});
+
 test('#14679 one time limit covers a whole pick, both of its reads', async (t: TestContext) => {
   const limits: AbortController[] = [];
   t.mock.method(AbortSignal, 'timeout', () => {
@@ -99,6 +125,6 @@ test('#14679 one time limit covers a whole pick, both of its reads', async (t: T
   await waitFor(() => requests.length === 1, 'the ground under the click is asked for');
   // Every limit that has started by now runs out.
   await act(async () => { for (const limit of limits) limit.abort(new DOMException('Timeout', 'TimeoutError')); });
-  await waitFor(() => text('properties.georef.groundUnavailable'), 'the pin is placed without a height');
+  await waitFor(() => text('properties.georef.groundUnavailable'), 'the failed terrain read is explained');
   assert.equal(requests.length, 1, 'the second read does not start a new wait');
 });

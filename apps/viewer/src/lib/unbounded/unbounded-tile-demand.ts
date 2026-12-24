@@ -6,7 +6,7 @@ import { tilePoolBytes, type UnboundedTileLayer } from '@ifc-lite/renderer/unbou
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
-  DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
+  DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles, type DemandLens,
 } from './unbounded-demand-scheduler.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -22,6 +22,12 @@ type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
 /** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
 const MAX_PLACED_IN_VAIN = 8;
+
+interface View { eye: Point; height: number; forward?: Point; lens?: DemandLens }
+
+const samePoint = (a?: Point, b?: Point) => a === b || !!a && !!b && a.every((v, i) => v === b[i]);
+const sameLens = (a?: DemandLens, b?: DemandLens) => a === b || !!a && !!b && samePoint(a.up, b.up)
+  && a.fovY === b.fovY && a.aspect === b.aspect && a.orthoHalfHeight === b.orthoHalfHeight;
 
 interface DemandOptions {
   cache: TileCache;
@@ -53,10 +59,10 @@ export class TileDemand {
   private probeTile?: UnboundedTileMeta;
   private probeProduct?: number;
   private readonly bounds: BoundsProbe;
-  private last?: { eye: Point; height: number; forward?: Point };
+  private last?: View;
   private lastRefresh = -Infinity;
   private pending?: ReturnType<typeof setTimeout>;
-  private latest?: { eye: Point; height: number; forward?: Point };
+  private latest?: View;
 
   constructor(tiles: readonly UnboundedTileMeta[], private readonly options: DemandOptions) {
     this.places = new TilePlaces(tiles);
@@ -64,15 +70,15 @@ export class TileDemand {
     options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
   }
 
-  update(eye: Point, height: number, now = performance.now(), forward?: Point): void {
+  update(eye: Point, height: number, now = performance.now(), forward?: Point, lens?: DemandLens): void {
     if (this.options.signal.aborted) return;
     this.replaceLost();
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
-      this.latest = { eye: [...eye], height, forward };
+      this.latest = { eye: [...eye], height, forward, lens };
       this.pending ??= setTimeout(() => {
         this.pending = undefined;
-        if (this.latest) this.update(this.latest.eye, this.latest.height, performance.now(), this.latest.forward);
+        if (this.latest) this.update(this.latest.eye, this.latest.height, performance.now(), this.latest.forward, this.latest.lens);
       }, delay);
       return;
     }
@@ -80,24 +86,24 @@ export class TileDemand {
     this.pending = undefined;
     this.latest = undefined;
     const last = this.last;
-    if (last && last.height === height && eye.every((v, i) => v === last.eye[i]) &&
-      (forward === last.forward || forward?.every((v, i) => v === last.forward?.[i]))) return;
-    this.last = { eye: [...eye], height, forward };
+    if (last && last.height === height && samePoint(eye, last.eye) && samePoint(forward, last.forward) && sameLens(lens, last.lens)) return;
+    this.last = { eye: [...eye], height, forward, lens };
     this.lastRefresh = now;
     this.placedInVain = 0;
-    this.cameraTargets = this.rankCameraTargets(eye, height, forward);
+    this.cameraTargets = this.rankCameraTargets(this.last);
     this.refreshTargets();
   }
 
-  private rankCameraTargets(eye: Point, height: number, forward?: Point): UnboundedTileMeta[] {
+  private rankCameraTargets({ eye, height, forward, lens }: View): UnboundedTileMeta[] {
     // Include residents in the ranking. Otherwise a full pool locks the
     // camera to its initial tiles, or refetches lower-ranked tiles forever.
     // Exclude permanently failed tiles so they cannot starve healthy tiles.
     const ranked = selectDemandTiles({
-      tiles: this.places.known, eye, forward, vpH: height, residentTiles: 0, inFlightCount: 0,
+      tiles: this.places.known, eye, forward, lens, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
       hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
+      isLoaded: id => this.parts.get(id)?.some(part => this.resident.has(part.tileId)) ?? this.resident.has(id),
     });
     if (!this.parts.size) return ranked;
     const parts = ranked.map(tile => this.partsOf(tile));
@@ -153,7 +159,7 @@ export class TileDemand {
   }
 
   private rankAgain(): void {
-    if (this.last) this.cameraTargets = this.rankCameraTargets(this.last.eye, this.last.height, this.last.forward);
+    if (this.last) this.cameraTargets = this.rankCameraTargets(this.last);
     this.targets = this.buildTargets();
   }
 

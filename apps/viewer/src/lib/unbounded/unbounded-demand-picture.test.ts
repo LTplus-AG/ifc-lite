@@ -1,0 +1,205 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Which streamed tiles count for a view: those in the picture before those beside it. */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { Camera, type Renderer } from '@ifc-lite/renderer';
+import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
+import { pictureWeight, selectDemandTiles, type DemandLens } from './unbounded-demand-scheduler.js';
+import { bindTileLayerIndex } from './unbounded-layer-binding.js';
+import { TileDemand } from './unbounded-tile-demand.js';
+
+type Vec = [number, number, number];
+const LENS: DemandLens = { up: [0, 1, 0], fovY: Math.PI / 4, aspect: 1.5 };
+/** A view direction, `degrees` to the right of -Z. */
+const turned = (degrees: number): Vec => [Math.sin(degrees * Math.PI / 180), 0, -Math.cos(degrees * Math.PI / 180)];
+/** A tile of 10 m, `degrees` to the right of -Z as seen from the origin. */
+function tile(tileId: number, degrees: number, distance: number, up = 0): UnboundedTileMeta {
+  const [x, , z] = turned(degrees).map(v => v * distance) as Vec;
+  return { tileId, min: [x - 5, up - 5, z - 5], max: [x + 5, up + 5, z + 5], productCount: 1, sampleProductId: tileId + 200, rgba8: 0 };
+}
+const order = (tiles: UnboundedTileMeta[], more: Partial<Parameters<typeof selectDemandTiles>[0]> = {}) => selectDemandTiles({
+  tiles, eye: [0, 0, 0], forward: [0, 0, -1], vpH: 800, residentTiles: 0, inFlightCount: 0, maxConcurrent: 96,
+  hasTile: () => false, isInFlight: () => false, ...more,
+}).map(({ tileId }) => tileId);
+
+describe('streamed tiles beside the picture', () => {
+  it('count less than those in it, but are not left out', () => {
+    // From near to far: beside, above, behind, and in the picture.
+    const tiles = [tile(1, 80, 60), tile(2, 0, 60, 70), tile(3, 180, 65), tile(4, 0, 200)];
+    assert.deepEqual(order(tiles), [1, 2, 4, 3], 'without a lens only the one behind counts less');
+    assert.equal(order(tiles, { lens: LENS })[0], 4);
+    assert.deepEqual(order(tiles, { lens: LENS }).sort(), [1, 2, 3, 4]);
+  });
+
+  it('are told by the whole picture: its width, its roll and its field of view', () => {
+    const beside = tile(1, 40, 60), far = tile(2, 0, 90), tiles = [beside, far];
+    assert.deepEqual(order(tiles, { lens: LENS }), [2, 1]);
+    assert.deepEqual(order(tiles, { lens: { ...LENS, aspect: 2.4 } }), [1, 2], 'a wider window shows it');
+    assert.deepEqual(order(tiles, { lens: { ...LENS, fovY: Math.PI / 2 } }), [1, 2], 'as does a wider field of view');
+    const wide = { ...LENS, aspect: 2.4 };
+    assert.deepEqual(order(tiles, { lens: { ...wide, up: [1, 0, 0] } }), [2, 1], 'a picture on its side does not');
+  });
+
+  it('are told in an orthographic view by its height in metres', () => {
+    const beside: UnboundedTileMeta = { ...tile(1, 0, 60), min: [55, -5, -65], max: [65, 5, -55] }, far = tile(2, 0, 150), tiles = [beside, far];
+    assert.deepEqual(order(tiles, { lens: { ...LENS, orthoHalfHeight: 20 } }), [2, 1], 'the picture is 60 m wide');
+    assert.deepEqual(order(tiles, { lens: { ...LENS, orthoHalfHeight: 60 } }), [1, 2], 'zoomed out it is 180 m wide');
+  });
+
+  it('fall back to the direction alone when the lens gives no picture', () => {
+    const tiles = [tile(1, 180, 60), tile(2, 0, 60)];
+    for (const lens of [
+      { ...LENS, up: [0, 0, 1] }, { ...LENS, up: [Number.NaN, 1, 0] }, { ...LENS, aspect: 0 }, { ...LENS, aspect: Number.NaN },
+      { ...LENS, fovY: 0 }, { ...LENS, fovY: Number.NaN }, { ...LENS, orthoHalfHeight: 0 },
+    ] as DemandLens[]) assert.deepEqual(order(tiles, { lens }), [2, 1], JSON.stringify(lens));
+  });
+
+  it('lose weight gradually at the edge, down to a tenth', () => {
+    const at = (degrees: number) => {
+      const weight = pictureWeight(turned(-degrees), LENS)!;
+      return weight(0, 0, -100, 100, 5);
+    };
+    assert.equal(at(0), 1);
+    assert.equal(at(30), 1, 'still partly in the picture');
+    for (const degrees of [60, 90, 135, 180]) assert.ok(Math.abs(at(degrees) - 0.1) < 1e-9, `${degrees}: ${at(degrees)}`);
+    let last = 1;
+    for (let degrees = 0; degrees <= 180; degrees += 0.25) {
+      const now = at(degrees);
+      assert.ok(now <= last && last - now < 0.05, `${degrees}: ${last} -> ${now}`);
+      last = now;
+    }
+  });
+
+  it('give way to a loaded tile that matters about as much', () => {
+    const tiles = [tile(1, 0, 60), tile(2, 0, 70), tile(3, 0, 100)];
+    assert.deepEqual(order(tiles, { lens: LENS }), [1, 2, 3]);
+    assert.deepEqual(order(tiles, { lens: LENS, isLoaded: id => id > 1 }), [2, 1, 3], 'but not to one that matters clearly less');
+  });
+});
+
+/** Tile demand on a GPU memory for `capacity` tiles. */
+function streamed(tiles: UnboundedTileMeta[], capacity: number) {
+  const visible = new Set<number>(), meshed: number[] = [], evicted: number[] = [], warnings: Error[] = [], controller = new AbortController();
+  const demand = new TileDemand(tiles, {
+    signal: controller.signal,
+    cache: { readCachedTile: async () => null, readTileProducts: async id => Uint32Array.of(id + 200), writeCachedTile: async () => true },
+    layer: {
+      hasTile: id => visible.has(id),
+      evictTile: id => { visible.delete(id); },
+      uploadTile({ tileId }, room) {
+        for (const id of room?.spare ?? []) if (visible.size >= capacity && visible.delete(id)) evicted.push(id);
+        if (visible.size >= capacity) return false;
+        visible.add(tileId);
+        return true;
+      },
+      fitsBeside: (kept, more) => kept + more <= capacity * 2048,
+      isFull: () => visible.size >= capacity,
+      memoryFreed: async () => false,
+    },
+    meshers: {
+      mesh: async ({ tileId }) => {
+        meshed.push(tileId);
+        return { missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array(), buffer: encodeTilePayload({
+          tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [1, 1, 1], productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(1),
+          opaquePages: [{ vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }],
+          transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+        }) };
+      },
+    },
+    onWarning: error => warnings.push(error), onUpload: () => {},
+  });
+  let now = 0;
+  return {
+    demand, visible, meshed, evicted, warnings, stop: () => controller.abort(),
+    async look(forward: Vec, lens = LENS) {
+      demand.update([0, 0, 0], 800, now += 200, forward, lens);
+      for (let i = 0; i < 200; i++) await setImmediate();
+    },
+  };
+}
+/** Tiles all around the camera, every ten degrees. */
+const around = () => Array.from({ length: 36 }, (_, i) => tile(i + 1, i * 10, 100));
+
+describe('streaming what the picture shows', () => {
+  it('spends full GPU memory on the picture first', async () => {
+    const s = streamed(around(), 7);
+    await s.look(turned(0));
+    // 58 degrees wide: 30 to the left up to 30 to the right.
+    assert.deepEqual([...s.visible].sort((a, b) => a - b), [1, 2, 3, 4, 34, 35, 36]);
+    await s.look(turned(90));
+    assert.deepEqual([...s.visible].sort((a, b) => a - b), [7, 8, 9, 10, 11, 12, 13], 'also after a turn');
+    assert.deepEqual(s.warnings, []);
+    s.stop();
+  });
+
+  it('keeps what has left the picture as long as there is room', async () => {
+    const s = streamed(around(), 40);
+    for (let degrees = 0; degrees <= 360; degrees += 45) await s.look(turned(degrees));
+    assert.equal(s.visible.size, 36);
+    assert.deepEqual(s.evicted, []);
+    assert.equal(s.meshed.length, 36, 'nothing is loaded twice');
+    s.stop();
+  });
+
+  it('does not load tiles at the edge again and again while the camera sways', async () => {
+    // Full memory, and each sway brings one tile into the picture on either side.
+    const s = streamed(around(), 7);
+    for (const degrees of [0, 3, 0, -3, 0]) await s.look(turned(degrees));
+    const settled = s.meshed.length;
+    for (let i = 0; i < 40; i++) await s.look(turned(3 * Math.sin(i)));
+    assert.equal(s.meshed.length, settled);
+    s.stop();
+  });
+
+  it('ranks again when only the picture changes', async () => {
+    const tiles = [tile(1, 0, 150), tile(2, 40, 60)];
+    for (const wider of [{ ...LENS, aspect: 2.4 }, { ...LENS, fovY: Math.PI / 2 }, { ...LENS, orthoHalfHeight: 60 }]) {
+      const s = streamed(tiles, 1);
+      await s.look([0, 0, -1]);
+      assert.deepEqual([...s.visible], [1]);
+      await s.look([0, 0, -1], wider);
+      assert.deepEqual([...s.visible], [2], JSON.stringify(wider));
+      s.stop();
+    }
+  });
+
+  it('still loads a tile outside the picture first when it is asked for', async () => {
+    const s = streamed(around(), 7);
+    await s.look(turned(0));
+    s.demand.setProbeTile(s.demand.partWith(tile(19, 180, 100), 219), 219);
+    for (let i = 0; i < 100; i++) await setImmediate();
+    assert.ok(s.visible.has(19), [...s.visible].join());
+    s.stop();
+  });
+});
+
+describe('the camera of the viewer', () => {
+  it('tells the demand what the picture shows', t => {
+    const camera = new Camera(), calls: unknown[][] = [];
+    let frame: ((eye: Vec, fovY: number, height: number) => void) | undefined;
+    t.mock.method(TileDemand.prototype, 'update', (...args: unknown[]) => { calls.push(args); });
+    const controller = new AbortController();
+    bindTileLayerIndex({
+      layer: { setHlodBoxes() {}, setOnCameraFrame(next: typeof frame) { frame = next; } } as unknown as UnboundedTileLayer,
+      renderer: { getCamera: () => camera, requestRender() {} } as unknown as Renderer,
+      isActiveLayer: () => true, store: { productBounds: null } as never, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+      meshers: {} as never, opfs: {} as never, signal: controller.signal, onWarning() {}, onStorageLost() {},
+    });
+    camera.setAspect(1.75);
+    camera.setPosition(0, 0, 10);
+    camera.setTarget(0, 0, 0);
+    frame!([0, 0, 10], camera.getFOV(), 800);
+    assert.deepEqual(calls[0]!.slice(3), [[0, 0, -10], { up: [0, 1, 0], fovY: camera.getFOV(), aspect: 1.75, orthoHalfHeight: undefined }]);
+    camera.setProjectionMode('orthographic');
+    camera.setOrthoSize(12);
+    frame!([0, 0, 10], camera.getFOV(), 800);
+    assert.equal((calls[1]![4] as DemandLens).orthoHalfHeight, 12);
+    controller.abort();
+  });
+});

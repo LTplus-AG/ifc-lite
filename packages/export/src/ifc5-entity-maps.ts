@@ -263,8 +263,8 @@ export function buildIfc5VisibleSet(
   rows: readonly Ifc5EntityRow[],
   dataStore: IfcDataStore,
   effective: EffectiveEntityIndex,
-): Set<number> | null {
-  if (!options.visibleOnly && !options.changesOnly) return null;
+): { visibleIds: Set<number> | null; excludedWithHost: ReadonlySet<number> } {
+  if (!options.visibleOnly && !options.changesOnly) return { visibleIds: null, excludedWithHost: new Set() };
 
   const hidden = options.hiddenEntityIds ?? new Set<number>();
   const isolated = options.isolatedEntityIds ?? null;
@@ -277,7 +277,9 @@ export function buildIfc5VisibleSet(
     const set = !hidden.has(id) && (!isolated || isolated.has(id)) ? visible : omitted;
     set.add(id);
   }
-  if (!options.changesOnly) propagateOpeningVisibility(dataStore, visible, omitted, hidden, isolated, effective);
+  const excludedWithHost = options.changesOnly
+    ? new Set<number>()
+    : propagateOpeningVisibility(dataStore, visible, omitted, hidden, isolated, effective);
 
-  return visible;
+  return { visibleIds: visible, excludedWithHost };
 }

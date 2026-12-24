@@ -298,3 +298,29 @@ fn a_half_space_whose_boundary_is_missing_does_not_delete_the_wall() {
         }
     }
 }
+
+/// The other side of it: the boundary is there but covers only 3 m of the wall,
+/// and the cut fails. The plane alone would take the last metre too, so the wall
+/// stays whole, on record. The cut fails because the wall's end is rounded in
+/// 100 steps: the box that is right has too few triangles beside that.
+#[test]
+fn a_failed_cut_with_a_partial_boundary_does_not_delete_the_wall() {
+    let rounded = (0..=100).map(|i| std::f64::consts::PI * f64::from(i) / 100.0);
+    let end = rounded.map(|a| [1.5 - 1.5 * a.sin(), 1.5 + 1.5 * a.cos()]);
+    let wall: Vec<[f64; 2]> = [[4.0, 0.0], [4.0, 3.0]].into_iter().chain(end).collect();
+    let area: f64 = (0..wall.len())
+        .map(|i| (wall[i], wall[(i + 1) % wall.len()]))
+        .map(|([ax, az], [bx, bz])| (ax * bz - bx * az) / 2.0)
+        .sum();
+    for unit in UNITS {
+        for above in [0.0, 0.004, 0.010, 1.0] {
+            let (mesh, failures) = clip(&wall, 3.0 + above, "T", Cutter::BoundedTo(3.0), unit);
+            let (volume, whole) = (volume_m3(&mesh, unit), 0.2 * area);
+            assert!((volume - whole).abs() < 1e-5, "unit {unit}, plane {above} m above: {volume} m3 of {whole}");
+            assert!(
+                failures.iter().any(|f| f.reason == BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
+                "unit {unit}, plane {above} m above: {failures:?}",
+            );
+        }
+    }
+}

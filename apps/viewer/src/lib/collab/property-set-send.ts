@@ -33,16 +33,16 @@ function agrees(api: CollabDocApi, there: RoomProperty, { value, type, dataType 
     : there.type.toUpperCase() === dataType.toUpperCase();
 }
 
-/** `sets`: the sets of this name the element has now, none when it was removed. False when the room lacks the element. */
+/** `sets`: the sets of this name the element has now, none when it was removed. False when the room does not hold that. */
 export function mirrorPropertySet(
   api: CollabDocApi, session: CollabSession, store: IfcDataStore, entityId: number, name: string, sets: readonly PropertySet[],
 ): boolean {
   const path = pathForEntity(store, entityId);
   if (!path || !api.hasEntity(session.doc, path)) return false;
   const wanted = new Map(sets.flatMap(({ properties }) => properties.map((property) => [property.name, property] as const)));
-  // An empty set has no form in the room, so it stays an edit the room does not hold.
-  if (sets.length > 0 && wanted.size === 0) return false;
-  const shared = roomSet(session, path, name);
+  // An empty set has no form in the room, so it stays an edit the room does not hold. What it had before goes there too.
+  const holds = sets.length === 0 || wanted.size > 0, shared = roomSet(session, path, name);
+  if (!holds && shared.size === 0) return false;
   session.transact(() => {
     for (const own of wanted.values()) {
       const { name: property, value, type, dataType } = own, there = shared.get(property);
@@ -51,5 +51,5 @@ export function mirrorPropertySet(
     }
     for (const property of shared.keys()) if (!wanted.has(property)) mirrorPropertyDelete(api, session, store, entityId, name, property);
   });
-  return true;
+  return holds;
 }

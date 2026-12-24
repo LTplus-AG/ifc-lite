@@ -367,6 +367,27 @@ describe('a whole property set in a room (#14867)', () => {
     }
   });
 
+  it('has no property left there once an undo empties it, and an empty one writes nothing', async (t) => {
+    const room = await join(t), left = () => unsentEdits(room.view(), revertedMutationIds(useViewerStore, room.modelId)).length;
+    const before = JSON.stringify(room.doc.getMap('entities').toJSON());
+    state().createPropertySet(room.modelId, room.id(WALL), 'Pset_New', []);
+    assert.equal(JSON.stringify(room.doc.getMap('entities').toJSON()), before);
+    assert.equal(left(), 1);
+    state().createPropertySet(room.modelId, room.id(WALL), 'Pset_New', [{ name: 'x', value: 5, type: PropertyValueType.Real }]);
+    assert.equal(shared(room, 'Pset_New', 'x'), 5);
+    state().undo(room.modelId);
+    assert.equal(shared(room, 'Pset_New', 'x'), undefined);
+  });
+
+  it('takes the earlier edits of its properties along, and not those of another set', async (t) => {
+    const room = await join(t), wall = room.id(WALL);
+    const left = () => unsentEdits(room.view(), revertedMutationIds(useViewerStore, room.modelId)).map(({ psetName }) => psetName);
+    recordRun(state, room.modelId)([room.view().setProperty(wall, 'Pset_Own', 'Status', 'Bulk'), room.view().setProperty(wall, 'Bulk', 'b', 'x')] as Mutation[]);
+    assert.deepEqual(left(), ['Pset_Own', 'Bulk']);
+    state().createPropertySet(room.modelId, wall, 'Pset_Own', [{ name: 'Status', value: 'Made', type: PropertyValueType.Label }]);
+    assert.deepEqual(left(), ['Bulk']);
+  });
+
   it('is gone for the others when it is removed, and an undo returns it', async (t) => {
     const room = await join(t);
     assert.equal(shared(room, 'Pset_Own', 'Status'), 'New');

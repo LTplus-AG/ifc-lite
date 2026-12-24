@@ -471,6 +471,28 @@ describe('a step from before the model was shared (#14700)', () => {
   });
 });
 
+describe('someone who can no longer edit, with a step from before the model was shared (#14700)', () => {
+  it('undoes a delete and redoes an add here only', async (t) => {
+    const errors = t.mock.method(console, 'error', () => {});
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    const { collabRoomId, collabSession, collabRoomModels } = state(), there = () => JSON.stringify(room.doc.getMap('entities').toJSON());
+    useViewerStore.setState({ collabRoomId: null, collabSession: null, collabRoomModels: new Map() });
+    const wall = added(add(state(), ELEMENTS[0]));
+    state().removeEntity(MODEL, wall);
+    const before = there(), exists = () => !!state().mutationViews.get(MODEL)!.getNewEntity(wall);
+    // As the store has it: only the attribute send does not look at the role itself.
+    useViewerStore.setState({ collabRoomId, collabSession, collabRoomModels, canCollabEdit: () => false, mirrorEntityCreate: () => {}, mirrorEntityRemove: () => {} });
+    state().undo(MODEL);
+    assert.ok(exists(), 'the delete is undone');
+    state().undo(MODEL);
+    assert.ok(!exists(), 'the add is undone');
+    state().redo(MODEL);
+    assert.ok(exists(), 'the add is redone');
+    assert.equal(there(), before);
+    assert.equal(errors.mock.callCount(), 0);
+  });
+});
+
 describe('a long polyline outside a room (#14700)', () => {
   it('can be undone and redone', async (t) => {
     const messages = t.mock.method(toast, 'error', () => {});
@@ -671,6 +693,19 @@ describe('a slot edit that reaches the room and then fails (#14700)', () => {
     useViewerStore.setState({ mirrorAttributeEdit: (model, id, name, value) => { mirror(model, id, name, value); if (value === 'Long') throw new Error('late'); } });
     assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(31, 7, 'Long')));
     assert.equal(prop(room.doc, path, 'LongName') ?? null, before);
+  });
+
+  it('leaves out what the room never had, and not the number the file has for it', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const room = await sharedRoom(), state = () => useViewerStore.getState(), mirror = state().mirrorAttributeEdit;
+    const storey = () => collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, STOREY)!) as never).attributes;
+    const before = structuredClone(storey());
+    assert.ok(!('bsi::ifc::prop::ObjectPlacement' in before));
+    for (const late of [false, true]) {
+      useViewerStore.setState({ mirrorAttributeEdit: (...args) => { if (late) mirror(...args); throw new Error('offline'); } });
+      assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(STOREY, 5, null)));
+      assert.deepEqual(storey(), before, late ? 'sent and then failed' : 'never sent');
+    }
   });
 });
 

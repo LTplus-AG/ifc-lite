@@ -198,8 +198,10 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     if (stashed) view.restoreNewEntity(stashed);
     else view.restoreFromTombstone(mutation.entityId);
     try {
-      if (!stashed) mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
-      else if (roomSlotFor(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
+      if (sharesReplay(get(), modelId)) {
+        if (stashed) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
+        else mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
+      }
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
       // Re-insert the mesh removeEntity stashed when it pruned geometryResult (#4925).
@@ -224,6 +226,9 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
   }
   mirrorHistoryStep(get, set, modelId, mutation, 'undo');
 }
+
+/** Whether an element that comes back goes to the room too. Someone who can no longer edit undoes and redoes here only. */
+const sharesReplay = (state: ViewerState, modelId: string): boolean => Boolean(roomSlotFor(state, modelId)) && state.canCollabEdit();
 
 /** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
 export function applyRedoToView(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
@@ -281,7 +286,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     if (view.hasNewEntity(mutation.entityId)) return;
     if (stashed) view.restoreNewEntity(stashed);
     try {
-      if (stashed && roomSlotFor(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+      if (stashed && sharesReplay(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
       // Source-buffer entities have no stash; the editor's deleteEntity

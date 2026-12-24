@@ -12,6 +12,9 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { reserveExpressIds } from '@ifc-lite/mutations';
 
+/** A name no path has, for the last number given to an element that was deleted since. */
+const TAKEN = '\0';
+
 export class RoomEntityIds {
   private readonly byPath = new Map<string, number>();
   /** Whose each number is or was: a restored element can have a new one, and its old one stays taken. */
@@ -29,6 +32,7 @@ export class RoomEntityIds {
     if (before === id) return;
     if (before !== undefined) this.byPath.set(`${path}\0${before}`, before);
     this.byPath.delete(`${path}\0${id}`);
+    if (this.byPath.get(TAKEN) === id) this.byPath.delete(TAKEN); // Undone, a deleted element has its number again.
     this.byPath.set(path, id);
     this.owners.set(id, path);
     if (id > this.highest) this.highest = id;
@@ -40,7 +44,7 @@ export class RoomEntityIds {
     for (const [path, id] of this.current ?? []) if ((this.owners.get(id) ?? path) === path) this.give(path, id);
     if (lastGiven <= this.highest) return;
     this.highest = lastGiven;
-    this.byPath.set('\0', lastGiven); // A name no path has. The parser numbers above it.
+    this.byPath.set(TAKEN, lastGiven); // The parser numbers above it.
   }
 
   /** Whether a parsed model gives each element the number it has by now, and none that of another: one can be added,

@@ -125,6 +125,18 @@ describe('a change that arrives during the first build (#14858)', () => {
   });
 });
 
+describe('a file that never could be read (#14858)', () => {
+  it('is said not to be shown, and not that its changes are not', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const person = joiner(roomWith('a'), new collab.MemoryBlobStore(), 'never', { beforeParse: async () => { throw new Error('unreadable'); } });
+    await person.reconstructor.refresh();
+    assert.equal(person.store.get().models.size, 0);
+    assert.equal(person.notices.length, 1);
+    assert.match(person.notices[0], /^The model of this room could not be shown/);
+    person.reconstructor.teardown();
+  });
+});
+
 describe('a runner whose pass fails (#14858)', () => {
   it('throws, but not when a newer pass was asked for and went well', async () => {
     let passes = 0;

@@ -23,6 +23,7 @@ import {
   registerEntityPath,
   registerStoreSlot,
   unregisterEntityPath,
+  pathForEntity,
 } from '@/lib/collab/entity-paths.js';
 import { deleteRemoteOverlayEntity } from '@/lib/collab/remote-entity-delete.js';
 import { createStoreAdapter } from './store-adapter.js';
@@ -512,16 +513,18 @@ describe('bim.store collaboration mirroring (#5008)', () => {
     const before = snapshotOverlay(view), modelStore = store.getState().ifcDataStore!;
     const editor = new StoreEditor(modelStore, view);
     const create = (type: string, attributes: Parameters<typeof editor.addEntity>[1]) => editor.addEntity(type, attributes).expressId;
-    const lines = Array.from({ length: 4_000 }, () => {
-      const points = [0, 1].map(x => `#${create('IFCCARTESIANPOINT', [[x, 0]])}`);
-      return create('IFCPOLYLINE', [points]);
-    });
+    const lines = new Map(Array.from({ length: 4_000 }, () => {
+      const points = [0, 1].map(x => create('IFCCARTESIANPOINT', [[x, 0]]));
+      return [create('IFCPOLYLINE', [points.map(id => `#${id}`)]), points] as const;
+    }));
     mirrorStoreOverlayDelta(store, MODEL, editor, modelStore, before, 'modelling');
     assert.equal(calls.filter(call => call.kind === 'create').length, 12_000);
     const published = new Map(calls.filter(call => call.kind === 'attribute' && call.args[2] === 'bsi::ifc::prop::Points')
       .map(call => [call.args[1], call.args[3]]));
-    assert.deepEqual([...published.keys()].sort((a, b) => Number(a) - Number(b)), lines);
-    for (const points of published.values()) assert.ok((points as object[]).every(point => 'ifc-lite::entityPath' in point));
+    assert.equal(published.size, lines.size);
+    for (const [line, points] of lines) {
+      assert.deepEqual(published.get(line), points.map(id => ({ 'ifc-lite::entityPath': pathForEntity(modelStore, id) })));
+    }
   });
 
   for (const scope of ['single', 'private'] as const) {

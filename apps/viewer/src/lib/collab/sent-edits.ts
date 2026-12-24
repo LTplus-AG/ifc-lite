@@ -49,11 +49,12 @@ function covered(parts: readonly SentPart[], mutation: Mutation, view: MutablePr
   const { type, psetName: set, propName } = mutation;
   const sent = (kind: 'property' | 'quantity', name: string | undefined): boolean =>
     parts.some((part) => part.kind === kind && part.set === set && part.name === name);
+  const wholeSet = (): boolean => parts.some((part) => part.kind === 'property-set' && part.set === set);
   switch (type) {
     case 'CREATE_ENTITY': case 'DELETE_ENTITY': return parts.some(({ kind }) => kind === 'record');
-    case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY': return sent('property', propName);
+    case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY': return sent('property', propName) || wholeSet();
     case 'CREATE_PROPERTY_SET': case 'DELETE_PROPERTY_SET': {
-      if (parts.some((part) => part.kind === 'property-set' && part.set === set)) return true;
+      if (wholeSet()) return true;
       const members = membersOf(mutation);
       return members.length > 0 && members.every((name) => sent('property', name));
     }

@@ -1,0 +1,5 @@
+---
+"@ifc-lite/wasm": patch
+---
+
+Long thin extrusions keep their end caps. A profile more than 10,000 times as long as it is wide lost both caps, so a 5 m foil of 0.4 mm was an open shell with two thirds of its volume in a millimetre file. The same foil in a metre file was complete, because the limit was compared in file units. The limit is gone, and a shape now gets the same triangles in millimetres, metres and feet.

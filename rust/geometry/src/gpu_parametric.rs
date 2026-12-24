@@ -15,7 +15,7 @@ mod profiles;
 #[path = "gpu_parametric_sweeps.rs"]
 mod sweeps;
 
-use crate::extrusion_generic::{is_approximately_circular_profile, profile_has_extreme_aspect_ratio};
+use crate::extrusion_generic::is_approximately_circular_profile;
 use crate::gpu_parametric_wire::{
     far_world_exceeds_f32_tolerance, is_f32_pos,
     is_placed_box_non_degenerate_in_f32, is_placed_parametric_non_degenerate_in_f32, mat4_mul,
@@ -99,14 +99,6 @@ fn emit_extrusion(
         let rectangle = (spec.kind == GpuParametricKind::Rectangle)
             .then(|| profile.real_at(Rect::X_DIM).zip(profile.real_at(Rect::Y_DIM)))
             .flatten();
-        let (hx, hy) = rectangle.map_or((spec.hx, spec.hy), |(x, y)| (x * 0.5, y * 0.5));
-        let extent_corners = [
-            Point2::new(-hx, -hy), Point2::new(hx, -hy),
-            Point2::new(hx, hy), Point2::new(-hx, hy),
-        ];
-        if profile_has_extreme_aspect_ratio(&extent_corners) {
-            return false;
-        }
         let Some(error) = extrusion_rounding_bound(
             &profile_frame,
             &item,
@@ -156,9 +148,6 @@ fn emit_extrusion(
         let Some(([width, height], clearance)) = profile_widths(&sanitized, cx, cy) else {
             return false;
         };
-        if profile_has_extreme_aspect_ratio(&region.outer) {
-            return false;
-        }
         let center = Translation3::new(cx, cy, 0.0).to_homogeneous();
         let Some(error) = extrusion_rounding_bound(
             &mat4_mul(&local, &center),

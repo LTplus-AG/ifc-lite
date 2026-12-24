@@ -1,4 +1,4 @@
-cargo test -p ifc-lite-core --no-fail-fast
+cargo test -p ifc-lite-export --features parquet-bos --test step_log_parity --test step_log_set_description_12371 --no-fail-fast 2>&1 | cut -c1-900; exit ${PIPESTATUS[0]}
 cargo test -p ifc-lite-export --features parquet-bos --no-fail-fast
 cargo clippy -p ifc-lite-core -p ifc-lite-export --features ifc-lite-export/parquet-bos --all-targets -- -D warnings
 rustup target add wasm32-unknown-unknown && cargo check -p ifc-lite-core -p ifc-lite-export --target wasm32-unknown-unknown

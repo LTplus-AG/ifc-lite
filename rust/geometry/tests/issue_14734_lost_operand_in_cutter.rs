@@ -249,6 +249,7 @@ fn issue_14734_a_clip_that_empties_a_cutter_does_not_restore_it() {
         let (volume, failures) = mesh(&format!("{plane}#30=IFCHALFSPACESOLID(#33,.F.);\n{cut}"), 50);
         let volume = volume.expect("meshes");
         assert!((volume - 16.0).abs() < 1e-3, "{z}: volume {volume}, expected 16; {failures:?}");
+        assert!(failures.is_empty(), "{z}: nothing left as authored is no loss (#14799): {failures:?}");
     }
 }
 
@@ -314,8 +315,8 @@ fn issue_14734_a_hole_that_its_own_clip_removes_is_gone() {
     let (volume, failures) = mesh(tail, 50);
     let volume = volume.expect("meshes");
     assert!((volume - 12.0).abs() < 1e-3, "volume {volume}, expected 12; {failures:?}");
-    // The clip itself is no loss. The empty hole is recorded as any (#14799).
-    assert!(!failures.iter().any(|reason| matches!(reason, BoolFailureReason::UnsupportedOperand(_))), "{failures:?}");
+    // Neither the clip nor the empty hole is a loss (#14799).
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 /// A hole that was read and is empty is no loss: the file cuts all of A.
@@ -326,4 +327,5 @@ fn issue_14734_a_hole_that_is_empty_as_authored_drops_nothing() {
     let (volume, failures) = mesh(tail, 50);
     let volume = volume.expect("meshes");
     assert!((volume - 12.0).abs() < 1e-3, "volume {volume}, expected 12; {failures:?}");
+    assert!(failures.is_empty(), "nor is it recorded as one (#14799): {failures:?}");
 }

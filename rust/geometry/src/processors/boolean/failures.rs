@@ -77,6 +77,11 @@ impl BooleanClippingProcessor {
         self.failures.borrow().len()
     }
 
+    /// Whether anything recorded since `mark` is a loss.
+    pub(crate) fn lost_since(&self, mark: usize) -> bool {
+        self.failures.borrow().get(mark..).is_some_and(records_a_loss)
+    }
+
     /// Take only what was recorded since `mark`. Earlier records still belong to
     /// the current attempt and follow the usual retry rules.
     pub(crate) fn take_failures_since(&self, mark: usize) -> Vec<BoolFailure> {
@@ -107,13 +112,20 @@ impl BooleanClippingProcessor {
     }
 
     /// Record the `EmptyOperand` consequence for an operand that meshed
-    /// empty — UNLESS [`Self::leaf_operand`] (or the continuation) reports its loss
-    /// already on record (an unsupported operand, or a nested one emptied by
-    /// a drop inside it). One dropped step, one record: see the flag's
+    /// empty — UNLESS its emptiness is `explained`: [`Self::leaf_operand`] (or
+    /// the continuation) reports the loss already on record (an unsupported
+    /// operand, or a nested one emptied by a drop inside it), or the operand is
+    /// empty as authored (#14799). One dropped step, one record: see the flag's
     /// rationale there.
-    pub(crate) fn record_empty_operand(&self, op: BoolOp, already_recorded: bool) {
-        if !already_recorded {
+    pub(crate) fn record_empty_operand(&self, op: BoolOp, explained: bool) {
+        if !explained {
             self.record_failure(op, BoolFailureReason::EmptyOperand);
         }
     }
+}
+
+/// Whether any of `failures` lost geometry. `NoBoundsOverlap` did not: a
+/// cutter apart from its host removes nothing by definition.
+pub(crate) fn records_a_loss(failures: &[BoolFailure]) -> bool {
+    failures.iter().any(|f| f.reason != BoolFailureReason::NoBoundsOverlap)
 }

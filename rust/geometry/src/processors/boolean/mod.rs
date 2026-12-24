@@ -55,6 +55,7 @@ pub(crate) const MAX_OPERAND_PATH_NODES: usize = 64;
 
 pub(crate) use operand::{boolean_operator, OperandPath, MAX_OPERAND_VISITS};
 pub(crate) use bounded_prism_plan::BoundedPrismPlan;
+pub(crate) use failures::records_a_loss;
 pub(crate) use half_space_plan::HalfSpacePlan;
 pub(crate) use polygonal_group_execution::GroupExecution;
 pub(crate) use polygonal_prism::host_stays_on_kept_side;

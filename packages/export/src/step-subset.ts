@@ -25,6 +25,7 @@ import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
 import { findDataSection, firstStringSlot } from './step-subset-text.js';
+import { withoutMissingRefs } from './step-subset-missing-refs.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
@@ -198,7 +199,8 @@ export function forwardClosure(seeds: Iterable<number>, parsed: ParsedStep, into
  * the whole skeleton) + spatial-structure relations, each rewritten down to
  * its kept members (so no dangling references).
  */
-export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subset {
+export function buildSubset(seedProducts: Set<number>, source: ParsedStep): Subset {
+  let parsed = source;
   const keep = new Set<number>();
   forwardClosure(seedProducts, parsed, keep);
 
@@ -208,6 +210,8 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
   // never pulls in the contents of a storey.
   const inverse = new Map<number, number[]>();
   const narrowedAssemblies = new Set<number>();
+  /** Relations of a damaged file, as they can be written (#15018). */
+  const repaired = new Map<number, StepRecord>();
   for (const inst of parsed.instances.values()) {
     const assembly = ASSEMBLY_RELATIONS.has(inst.type);
     if (!assembly && !HOSTING_RELATION_TYPES.has(inst.type)) continue;
@@ -220,12 +224,22 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
     if (!members.some((member) => parsed.instances.has(member))) continue;
     if (assembly) {
       if (parsed.instances.get(anchor)?.type !== 'IFCELEMENTASSEMBLY') continue;
+    }
+    const usable = withoutMissingRefs(inst, args, parsed.instances);
+    if (usable === null) continue;
+    if (usable !== inst) repaired.set(inst.id, usable);
+    if (assembly) {
       // A selected part narrows all decomposition records on this assembly.
       if (members.some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
     }
     const relations = inverse.get(anchor);
     if (relations) relations.push(inst.id);
     else inverse.set(anchor, [inst.id]);
+  }
+  if (repaired.size) {
+    const instances = new Map(source.instances);
+    for (const [id, relation] of repaired) instances.set(id, relation);
+    parsed = { ...source, instances };
   }
   // Set iteration also visits new members. Each anchor and relation is handled
   // once, even for deep or cyclic assembly graphs.
@@ -288,7 +302,9 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
     spatial = planSpatialRelations(parsed.instances.values(), keep);
   }
   for (const id of spatial.add) keep.add(id);
-  return { keep, rewritten: spatial.rewritten };
+  const rewritten = new Map(spatial.rewritten);
+  for (const [id, { full }] of repaired) if (!rewritten.has(id)) rewritten.set(id, full);
+  return { keep, rewritten };
 }
 
 /** Serialize the subset back into a valid STEP file (header preserved). Records are sorted by number, but

@@ -296,6 +296,9 @@ impl<'a> EntityDecoder<'a> {
             // Too wide to build (#13610): a counted refusal, not a syntax error.
             if let Error::RecordTooWide { id, .. } = e {
                 Self::note_refused_record(refused_records, id);
+                if let Some(failures) = failures {
+                    failures.note_too_wide(start, end);
+                }
                 return e;
             }
             if let Some(failures) = failures {

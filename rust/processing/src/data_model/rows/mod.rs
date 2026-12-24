@@ -236,7 +236,7 @@ fn stream_rows(
     }
     .emit(&mut decoder, &mut props, &mut f);
     refusals.collect(&decoder);
-    refusals.warn(content, entity_index);
+    refusals.warn(content);
 
     units
 }

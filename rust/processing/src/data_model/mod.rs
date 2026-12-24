@@ -210,7 +210,7 @@ where
         length_unit_scale,
         &refusals,
     );
-    refusals.warn(content, &entity_index);
+    refusals.warn(content);
 
     let extract_time = extract_start.elapsed();
     tracing::info!(

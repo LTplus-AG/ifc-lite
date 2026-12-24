@@ -663,4 +663,20 @@ describe('direct scene snapshot lifecycle, compact pages, and federated ownershi
     const revBeforeClear = target.getPickGeometryRevision(); target.clearDirectSnapshot();
     assert.ok(target.getPickGeometryRevision() > revBeforeClear);
   });
+
+  it('#14770 clearDirectSnapshot(true) drops direct flat batches while keeping GPU-instanced templates alive', async () => {
+    const gpu = fakeGpu(), target = await newScene(); assert.equal(target.setGpuInstancing(true, 0), true);
+    const adoption = target.adoptSceneSnapshot(await roundTrip((await coldLoad(pair(), gpu)).captured!.snapshot), gpu.device, gpu.pipeline);
+    assert.ok(adoption && target.commitDirectSnapshot(adoption, 0));
+    target.addInstancedShard(gpu.device, instShard(10, 500), 0);
+    assert.equal(target.hasDirectSnapshot(), true);
+    assert.equal(target.isInstancedEntity(500), true);
+    const revBefore = target.getPickGeometryRevision();
+    target.clearDirectSnapshot(true);
+    assert.equal(target.hasDirectSnapshot(), false);
+    assert.equal(target.getBatchedMeshes().length, 0);
+    assert.equal(target.isInstancedEntity(500), true, 'instanced templates survive direct-snapshot hydration');
+    assert.deepEqual(target.getInstancedModelIndices(), [0]);
+    assert.ok(target.getPickGeometryRevision() > revBefore);
+  });
 });

@@ -125,14 +125,14 @@ export class SceneSnapshotLifecycle {
     return hidden ? filterVisibleSelectionBoxes(boxes, hidden, meshDataMap, instancedEntityMap, templates, cpuTemplates) : boxes;
   }
 
-  /** Destroy a committed direct snapshot's GPU batches, compact pages, and instanced templates. */
-  clearDirect(release = true): boolean {
+  /** Destroy a committed direct snapshot's GPU batches, compact pages, and (unless `keepInstanced`) instanced templates. */
+  clearDirect(release = true, keepInstanced = false): boolean {
     const direct = this.directSnapshot;
     if (!direct) return false;
     this.directSnapshot = null; this.combinedCache = null;
     if (!release) return true;
     for (const batch of [...direct.batches, ...direct.compactPages]) destroyGpuResources(batch);
-    for (const idx of direct.modelIndices) this.scene.removeInstancedTemplatesForModel(idx);
+    if (!keepInstanced) for (const idx of direct.modelIndices) this.scene.removeInstancedTemplatesForModel(idx);
     return true;
   }
 

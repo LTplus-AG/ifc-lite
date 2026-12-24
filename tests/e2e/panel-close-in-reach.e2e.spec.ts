@@ -73,9 +73,31 @@ const NO_CLOSE: readonly WorkspacePanelId[] = [
 /**
  * Counts a panel's controls and names those that are cut off where nothing around them scrolls
  * sideways, and the buttons whose own text runs out of them (#15044, #15093). Sections that can be folded
- * are opened first.
+ * are opened first. In a shared text button, a word may only break if it is too long for a full line.
  */
 function readControls(): { count: number; hidden: string[] } {
+  // A word split over two lines although it would fit on one, if the button took the whole row.
+  const brokenWord = (button: HTMLElement): string | null => {
+    const row = button.parentElement;
+    if (!row) return null;
+    const px = (style: CSSStyleDeclaration, ...names: string[]) => names.reduce((sum, name) => sum + (parseFloat(style.getPropertyValue(name)) || 0), 0);
+    const style = getComputedStyle(button);
+    const rowWidth = row.clientWidth - px(getComputedStyle(row), 'padding-left', 'padding-right');
+    const texts = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      const beside = [...button.children].filter((child) => !child.contains(node) && child.getBoundingClientRect().width > 1);
+      const room = rowWidth - px(style, 'padding-left', 'padding-right', 'border-left-width', 'border-right-width')
+        - beside.reduce((sum, child) => sum + child.getBoundingClientRect().width + px(style, 'column-gap'), 0);
+      for (const match of (node.textContent ?? '').matchAll(/[^\s\-\u2010-\u2015/.\u2026]+/g)) {
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        const parts = [...range.getClientRects()].filter((part) => part.width > 0);
+        if (new Set(parts.map((part) => Math.round(part.top))).size > 1 && parts.reduce((sum, part) => sum + part.width, 0) < room - 1) return match[0];
+      }
+    }
+    return null;
+  };
   const root = [...document.querySelectorAll('[data-detach-root]')].filter((el) => el.getBoundingClientRect().width > 0).at(-1);
   if (!root) return { count: 0, hidden: [] };
   for (const section of root.querySelectorAll('details')) section.open = true;
@@ -101,7 +123,9 @@ function readControls(): { count: number; hidden: string[] } {
     const name = el.getAttribute('aria-label') || el.innerText.trim() || el.tagName;
     if (!scrolls && shown < box.width - 2) hidden.push(`${name} (${Math.round(Math.max(0, shown))} of ${Math.round(box.width)} px)`);
     // `truncate` shortens a label on purpose, with an ellipsis.
-    else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).textOverflow !== 'ellipsis') hidden.push(`${name} (text)`);
+    else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).textOverflow !== 'ellipsis') hidden.push(`${name} (text ${el.scrollWidth} of ${el.clientWidth} px)`);
+    const word = el.matches('.button-label') ? brokenWord(el) : null;
+    if (word) hidden.push(`${name} (broken word: ${word})`);
   }
   return { count, hidden };
 }

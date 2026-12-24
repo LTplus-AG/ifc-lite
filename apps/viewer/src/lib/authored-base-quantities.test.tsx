@@ -17,6 +17,7 @@ import { addOrdinaryElementInStore, resolveSpatialAnchor } from '@ifc-lite/creat
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { entityRefToString } from '@/store/types';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
 import { SourceQuantityInspection } from '@/components/viewer/tools/SourceQuantityInspection';
@@ -24,7 +25,7 @@ import { MeasureQuantities } from '@/components/viewer/tools/MeasureQuantities';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { setRequestRemesh } from '@/lib/commands/modeling/transaction';
 import { configureMutationView } from '@/utils/configureMutationView';
-import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+import { MESH_WALL, HUNG_SLAB, MODEL_ID, STOREY, fixtureStep, seedModelingSession } from '@/test/modeling-session-fixture';
 import { cleanup, render, settle, waitFor } from '@/test/render.js';
 
 const s = () => useViewerStore.getState();
@@ -127,6 +128,50 @@ describe('the Quantities tab on an authored element', () => {
     const text = panel.textContent ?? '';
     assert.doesNotMatch(text, /created in the overlay/);
     assert.match(text, /4\.8\s*m³/, 'gross volume 8 x 0.2 x 3');
+  });
+});
+
+describe('the Measure Quantities totals of quantities with their own unit (#14956)', () => {
+  // A millimetre file: the wall's length names a unit, the slab's 2000 is in the file's unit.
+  const totals = async (wallUnit: string, before = '') => {
+    const step = fixtureStep({ unit: 'millimetre' }).replace(/ENDSEC;\s*END-ISO-10303-21;/, `${before}#900=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#901=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#910=IFCQUANTITYLENGTH('Length',$,${wallUnit},3.,$);
+#911=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuV',$,'Qto_WallBaseQuantities',$,$,(#910));
+#912=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuW',$,$,$,(#${MESH_WALL}),#911);
+#920=IFCQUANTITYLENGTH('Length',$,$,2000.,$);
+#921=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuX',$,'Qto_SlabBaseQuantities',$,$,(#920));
+#922=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuY',$,$,$,(#${HUNG_SLAB}),#921);
+ENDSEC;
+END-ISO-10303-21;`);
+    configureMutationView(await seedModelingSession({ step }), dataStore());
+    act(() => useViewerStore.setState({
+      selectedEntitiesSet: new Set([MESH_WALL, HUNG_SLAB].map((id) => entityRefToString({ modelId: MODEL_ID, expressId: id }))),
+    }));
+    const panel = render(<MeasureQuantities />);
+    await settle();
+    return panel.textContent ?? '';
+  };
+
+  it('counts 3 m in a millimetre file as 3 m', async () => {
+    const text = await totals('#900');
+    assert.match(text, /Length\s*5 m(?![²³])/, '3 m + 2000 mm');
+    assert.doesNotMatch(text, /names its own unit/);
+  });
+
+  it('leaves out a quantity whose own unit cannot be read, and says so', async () => {
+    const text = await totals('#901'); // a length measured in square metres
+    assert.match(text, /Length\s*2 m(?![²³])/, 'only the 2000 mm');
+    assert.match(text, /1 authored quantity names its own unit, which cannot be read/);
+  });
+
+  it('does not report an unreadable quantity that a preferred one would have replaced', async () => {
+    const text = await totals('#900', `#905=IFCQUANTITYLENGTH('Height',$,#901,9.,$);
+#906=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuZ',$,'Other',$,$,(#905));
+#907=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSua',$,$,$,(#${MESH_WALL}),#906);
+`);
+    assert.match(text, /Length\s*5 m(?![²³])/);
+    assert.doesNotMatch(text, /names its own unit/);
   });
 });
 

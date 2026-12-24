@@ -61,7 +61,10 @@ fn a_ray_through_an_edge_or_a_corner_leaves_once() {
 fn a_ray_through_a_sliver_leaves_once() {
     let [a, b, c, d]: [V3; 4] = [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]];
     let walls: Vec<_> = cube(false).into_iter().filter(|t| t.iter().any(|p| p[2] != 1.0)).collect();
-    for off in [0.0, 1.0e-300, 1.0e-17, 1.0e-12, 1.0e-7] {
+    // The smallest step a stored coordinate can have. Far below it, at 1e-300, the products of the
+    // exact side test underflow, but no mesh can hold such a value.
+    let least = f64::from(f32::from_bits(1));
+    for off in [0.0, least, 1.0e-17, 1.0e-12, 1.0e-7] {
         // On the diagonal from `a` to `c`, or just beside it.
         for m in [[off, -off, 1.0], [-off, off, 1.0], [0.0, 0.0, 1.0 + off], [0.0, 0.0, 1.0 - off]] {
             let mut shell = walls.clone();

@@ -209,7 +209,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         model,
         dataStore: await ensureModelExportReady(model.id),
       })));
-      const { inputs: mergeInputs, portableByModel, skipped } = buildMergeInputs(hydratedModels, {
+      const { inputs: mergeInputs, portableByModel, skipped, warnings } = buildMergeInputs(hydratedModels, {
         // georefMutations read at export time: this callback does not re-memoize on georef edits.
         applyMutations, getMutationView, georefMutations: useViewerStore.getState().georefMutations,
       });
@@ -246,7 +246,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings], t);
+      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings, ...warnings], t);
     }
 
     if (!selectedModel) {

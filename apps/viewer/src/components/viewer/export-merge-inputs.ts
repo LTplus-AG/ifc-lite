@@ -24,6 +24,7 @@ import type { FederatedModel } from '@/store';
 import type { UseTranslationResult } from '@/i18n/useTranslation';
 import { exportableModels } from '@/lib/export/capture-export';
 import { stepSkipReason, type StepSkipReason } from './export-model-selection';
+import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file';
 import { roomMergeInput } from '@/lib/collab/room-merged-export';
 import type { RoomStepExportSource } from '@/lib/collab/room-step-export';
 
@@ -41,6 +42,8 @@ export interface MergeInputs {
   inputs: MergeModelInput[];
   portableByModel: Map<string, RoomStepExportSource>;
   skipped: MergeSkip[];
+  /** What a written model does not have as the shared room shows it. Goes with the result. */
+  warnings: string[];
 }
 
 /**
@@ -82,7 +85,7 @@ export function buildMergeInputs(
 ): MergeInputs {
   const inputs: MergeModelInput[] = [];
   const portableByModel = new Map<string, RoomStepExportSource>();
-  const skipped: MergeSkip[] = [];
+  const skipped: MergeSkip[] = [], warnings: string[] = [];
   for (const { model, dataStore } of hydrated) {
     // Split so the store narrows: `stepSkipReason` answers for both cases, but
     // only the explicit absent-store guard tells the compiler so.
@@ -95,9 +98,10 @@ export function buildMergeInputs(
       roomView, applyMutations: options.applyMutations, georefMutations: options.georefMutations.get(model.id),
     });
     if (portable) portableByModel.set(model.id, portable);
+    if (options.applyMutations) warnings.push(...omittedPlacementsWarning(portable?.omittedPlacements));
     inputs.push(input);
   }
-  return { inputs, portableByModel, skipped };
+  return { inputs, portableByModel, skipped, warnings };
 }
 
 /**

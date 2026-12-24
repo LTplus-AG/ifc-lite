@@ -11,14 +11,14 @@ import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutat
 import { roomSymbolicSource } from './room-symbolic-source';
 import { quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
-import { resolveRotationState } from '@/lib/placement-rotate';
-import '@/lib/placement-edit.boot';
+import { placementIntoSource } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
   mutationView?: MutablePropertyView;
   toSourceIds(ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined;
+  /** Elements that stand where they were when the model was shared, because their place is not certain. */
+  omittedPlacements?: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
 
@@ -38,6 +38,7 @@ function snapshotView(
   roomStore: IfcDataStore,
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
+  unplaced: string[],
 ): MutablePropertyView {
   const view = createModelMutationView(portable.dataStore, modelId), units = roomUnitsOf(portable.dataStore);
   const editor = new StoreEditor(portable.dataStore, view);
@@ -128,15 +129,9 @@ function snapshotView(
     }
 
     const placement = portable.placements.get(sourceId);
-    if (!placement) continue;
-    const chain = resolvePlacementChain(portable.dataStore, view, editor, sourceId);
-    if (chain) editor.setPositionalAttribute(chain.cartesianPointId, 0, placement.location);
-    const axisAttrs = chain ? readAttributes(portable.dataStore, view, editor, chain.axisPlacementId) : null;
-    const axisId = asExpressIdRef(axisAttrs?.[1]);
-    if (axisId && placement.axis) editor.setPositionalAttribute(axisId, 0, placement.axis);
-    const rotation = resolveRotationState(portable.dataStore, view, editor, sourceId);
-    if (rotation?.refDirectionId && placement.refDirection) {
-      editor.setPositionalAttribute(rotation.refDirectionId, 0, placement.refDirection);
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId))) {
+      const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
+      unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
   }
   return view;
@@ -186,7 +181,8 @@ export function roomStepExportSource(
     }
     return out;
   };
-  const view = snapshotView(roomStore, portable, modelId);
+  const omittedPlacements: string[] = [];
+  const view = snapshotView(roomStore, portable, modelId, omittedPlacements);
   const mutations: Mutation[] = (roomView?.getMutations() ?? []).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
@@ -199,6 +195,7 @@ export function roomStepExportSource(
     dataStore: portable.dataStore,
     mutationView: view.hasPendingChanges() ? view : undefined,
     toSourceIds,
+    omittedPlacements,
     resources: portable.resources,
   };
 }

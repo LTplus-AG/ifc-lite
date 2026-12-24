@@ -9,6 +9,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
+import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file.js';
 import { stepExportSource } from './step-records.js';
 
 // Re-exported so ExportDialog reaches it through an import it already has.
@@ -57,9 +58,10 @@ export async function exportModelStep(input: {
   const spliced = spliceSchedule
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule)
     : exported;
+  const stats = { ...result.stats, warnings: [...result.stats.warnings, ...omittedPlacementsWarning(options.applyMutations === false ? undefined : portable?.omittedPlacements)] };
   return {
     content: spliced.content,
-    stats: input.section ? { ...result.stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : result.stats,
+    stats: input.section ? { ...stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : stats,
     resources: serialized.resources,
   };
 }

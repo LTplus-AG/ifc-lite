@@ -4,14 +4,16 @@
 
 /**
  * A move or turn by someone else in a shared room, written into the edits of
- * the model it was shared from, so that the saved file has it (#14949).
+ * the model it was shared from, or into the source file the room carries, so
+ * that the saved file has it (#14949).
  *
  * Only the difference to what the edits already hold is added: changes of the
  * person who shared the model that the room never saw stay as they are.
  */
 
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
-import type { StoreEditor } from '@ifc-lite/mutations';
+import type { LocalPlacement } from '@ifc-lite/collab';
+import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store/index.js';
 import { getOrCreateStoreEditor, writeView } from '@/store/slices/mutationSlice.editor.js';
 import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission.js';
@@ -20,6 +22,8 @@ import { pointToNative } from '@/lib/length-unit-scale.js';
 import { asDirectionRatios, asExpressIdRef, readPlacementAttributes, resolvePlacementChain } from '@/lib/placement-core.js';
 import { resolveRotationState, rotateProductYaw } from '@/lib/placement-rotate.js';
 import '@/lib/placement-edit.boot';
+import { placementChange, yawOf } from './placement-sweep.js';
+import type { RoomSymbolicSource } from './room-symbolic-source.js';
 import { noteOrigin } from './sent-edits.js';
 
 type Vec3 = [number, number, number];
@@ -47,31 +51,26 @@ export function hasOwnFile(store: IfcDataStore): boolean {
   return store.sourceKind !== 'tabular' && store.source.length > 0;
 }
 
-/**
- * Add `move` (metres, the model's axes, Y-up) and `yaw` to the element's own
- * placement. Answers the records it wrote or replaced, whose earlier edits
- * must not be undone any more, or null when nothing was written: no simple placement, or one it shares.
- *
- * The element gets its own point, axes and direction first. Files share those
- * records freely, and writing into one would move or turn the others too.
- */
-export function placementIntoFile(
-  get: () => ViewerState, modelId: string, entityId: number, move: Readonly<Vec3>, yaw: number,
+/** How the element's own axes lie in its model (Y-up), as columns. They are its parent placement's. */
+function ownAxes(store: IfcDataStore, view: MutablePropertyView, entityId: number): Vec3[] {
+  const state = { models: new Map([['', { ifcDataStore: store }]]) as never, mutationViews: new Map([['', view]]) };
+  return ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map((axis) => moveInModelAxes(state, '', entityId, axis));
+}
+
+/** As `placementIntoFile`, for any store and the edits on it. */
+function writePlacement(
+  store: IfcDataStore, view: MutablePropertyView, editor: StoreEditor, entityId: number, move: Readonly<Vec3>, yaw: number,
 ): number[] | null {
-  const store = get().models.get(modelId)?.ifcDataStore, view = writeView(get, modelId);
-  const editor = view && getOrCreateStoreEditor(get, () => {}, modelId);
-  if (!store || !view || !editor || opfsPlacementRefusal(get().models, modelId, entityId)) return null;
   const chain = resolvePlacementChain(store, view, editor, entityId);
   if (!chain || editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
   if (!view.getNewEntity(chain.localPlacementId) && elementsAt(store, chain.localPlacementId) > 1) return null;
-  // The parent's axes, as the model has them, are orthonormal: projecting on them turns the move back.
-  const axes = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map((axis) => moveInModelAxes(get(), modelId, entityId, axis)), up = axes[2][1];
-  const along = axes.map(([x, y, z]) => x * move[0] + y * move[1] + z * move[2]) as Vec3;
+  const axes = ownAxes(store, view, entityId), up = axes[2][1];
   // The file turns an element about its parent's vertical axis, the room about the model's.
   if (yaw !== 0 && Math.abs(Math.abs(up) - 1) > 1e-9) return null;
+  // The axes are orthonormal: projecting on them turns the move back.
+  const along = axes.map(([x, y, z]) => x * move[0] + y * move[1] + z * move[2]) as Vec3;
   const native = pointToNative(store, along), next = chain.coordinates.map((value, i) => value + native[i]) as Vec3;
   if (!next.every(Number.isFinite)) return null;
-  const before = view.getMutationCount();
   try {
     return editor.runAtomic((draft) => {
       const edits = draft.getMutationView(), written: number[] = [];
@@ -94,9 +93,53 @@ export function placementIntoFile(
   } catch (error) {
     console.warn(`[collab] a move of #${entityId} is not in the file:`, error);
     return null;
-  } finally {
-    noteOrigin(view, view.getMutations(before).map(({ id }) => id), 'theirs');
   }
+}
+
+/**
+ * Add `move` (metres, the model's axes, Y-up) and `yaw` to the element's own
+ * placement. Answers the records it wrote or replaced, whose earlier edits
+ * must not be undone any more, or null when nothing was written: no simple placement, or one it shares.
+ *
+ * The element gets its own point, axes and direction first. Files share those
+ * records freely, and writing into one would move or turn the others too.
+ */
+export function placementIntoFile(
+  get: () => ViewerState, modelId: string, entityId: number, move: Readonly<Vec3>, yaw: number,
+): number[] | null {
+  const store = get().models.get(modelId)?.ifcDataStore, view = writeView(get, modelId);
+  const editor = view && getOrCreateStoreEditor(get, () => {}, modelId);
+  if (!store || !view || !editor || opfsPlacementRefusal(get().models, modelId, entityId)) return null;
+  const before = view.getMutationCount();
+  try { return writePlacement(store, view, editor, entityId, move, yaw); }
+  finally { noteOrigin(view, view.getMutations(before).map(({ id }) => id), 'theirs'); }
+}
+
+/**
+ * Bring an element of the source file a room carries to where the room has it.
+ * False when that is not certain, and nothing was written: the element then
+ * stands where it was when the model was shared.
+ */
+export function placementIntoSource(
+  { dataStore: store, movesAlongModel }: Pick<RoomSymbolicSource, 'dataStore' | 'movesAlongModel'>, view: MutablePropertyView, editor: StoreEditor,
+  entityId: number, placement: LocalPlacement, start: LocalPlacement | undefined,
+): boolean {
+  const change = placementChange(start ?? null, placement);
+  // A shared file starts at zero. An older version took the first move of a part without a mesh for the start.
+  const clear = !start || (start.location.every((value) => value === 0) && yawOf(start) === 0);
+  if (!change || !clear) return clear;
+  // Shared by an older version, its owner's moves are along the element's own axes and those of the others along the model's.
+  if (change.move.some((value) => value !== 0) && !movesAlongModel && ownAxes(store, view, entityId).some((axis, i) => Math.hypot(...axis.map((value, j) => value - UPRIGHT[i][j])) > 1e-9)) return false;
+  return writePlacement(store, view, editor, entityId, change.move, change.yaw) !== null;
+}
+/** The axes of an IFC file, Z-up, in the model's. */
+const UPRIGHT = [[1, 0, 0], [0, 0, -1], [0, 1, 0]] as const;
+
+/** A line for the export's result, or none. */
+export function omittedPlacementsWarning(omitted: readonly string[] | undefined): string[] {
+  if (!omitted?.length) return [];
+  const named = omitted.slice(0, 5).join(', ') + (omitted.length > 5 ? ', …' : '');
+  return [`${omitted.length} element(s) moved or turned in the shared room are at their old place in this file, where they were when the model was shared, because the new one is not certain: ${named}`];
 }
 
 /** Throws when the turn cannot be written, which takes the move back too. */

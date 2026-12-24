@@ -15,6 +15,10 @@
 
 use ifc_lite_core::{keyword_eq, parser::StepRecord};
 
+/// [`SparseFacts::unsupported`] of a file whose projects differ in their units
+/// (#14634): an element's project is found over links an arena does not hold.
+pub(super) const MIXED_UNITS: &str = "projects in different units";
+
 #[derive(Default)]
 pub(super) struct SparseFacts {
     /// Installed with everything they reference.

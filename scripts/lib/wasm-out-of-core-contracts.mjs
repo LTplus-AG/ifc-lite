@@ -22,6 +22,7 @@
  *   source or an entity index;
  * - a sparse batch outside a session throws instead of returning nothing;
  * - a file that reuses an entity id is named unsupported by the pre-pass.
+ * - a file whose projects use different units leaves the sparse pre-pass (#14634).
  */
 
 import assert from 'node:assert/strict';
@@ -159,29 +160,62 @@ function makeLz4BlockedBacking(bytes, blockSize = 4096) {
   };
 }
 
+/** The events of the sparse pre-pass over `source`, by type; `shard` is the scan of the same bytes. */
+function sparsePrepass(api, shard, source, disabledTypes) {
+  const sorted = buildSortedSabIndex(shard.ids, shard.starts, shard.lengths, shard.typeIndices);
+  const got = { jobs: [] };
+  runSparsePrepass(api, {
+    type: 'prepass-streaming-sparse', source,
+    sortedIds: sorted.ids, sortedStarts: sorted.starts, sortedLengths: sorted.lengths,
+    fileIds: shard.ids, fileStarts: shard.starts, fileLengths: shard.lengths,
+    fileClasses: shard.classes, fileTypeIndices: shard.typeIndices, typeStrings: shard.typeStrings,
+    totalRecords: shard.ids.length, chunkSize: 50_000, disabledTypes,
+  }, (evt) => {
+    if (evt.type === 'jobs') got.jobs.push(evt.jobs);
+    else got[evt.type] = evt;
+  });
+  return got;
+}
+
+function sharedCopy(bytes) {
+  const sab = new SharedArrayBuffer(bytes.byteLength);
+  new Uint8Array(sab).set(bytes);
+  return sab;
+}
+
+/** An arena does not hold the links that say which project an element belongs to. */
+function checkProjectsInDifferentUnits(IfcAPI) {
+  const metres = new TextDecoder().decode(prepassFixture());
+  const second = (prefix) => new TextEncoder().encode(metres.replace('ENDSEC;\nEND-ISO', () =>
+    `#400=IFCPROJECT('0000000000000000000400',$,'Second',$,$,$,$,(#6),#401);\n#401=IFCUNITASSIGNMENT((#402));\n`
+    + `#402=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);\nENDSEC;\nEND-ISO`));
+  for (const [prefix, unsupported] of [['.MILLI.', /different units/], ['$', undefined]]) {
+    const bytes = second(prefix);
+    const api = new IfcAPI();
+    try {
+      const got = sparsePrepass(api, api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true), sharedCopy(bytes));
+      if (unsupported) {
+        assert.match(String(got['sparse-facts'].unsupported), unsupported);
+        assert.equal(got.meta, undefined, 'no origin read in the wrong units leaves the sparse pre-pass');
+        assert.equal(got.jobs.length, 0);
+      } else {
+        assert.equal(got['sparse-facts'].unsupported, undefined, 'equal units keep the sparse pre-pass');
+        assert.equal(got.complete.totalJobs, 2);
+      }
+    } finally {
+      api.free();
+    }
+  }
+}
+
 function checkSparsePrepassParity(IfcAPI, bytes, refEvents, disabledTypes) {
   assert.ok(SPARSE_PREPASS_BUILT, 'worker-sparse-prepass dist must exist');
   const api = new IfcAPI();
   try {
     const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
     assert.ok(shard.typeIndices && shard.typeStrings, 'scanEntityIndexShard(..., true) must emit typeIndices and typeStrings');
-    const sorted = buildSortedSabIndex(shard.ids, shard.starts, shard.lengths, shard.typeIndices);
-    const sab = new SharedArrayBuffer(bytes.byteLength);
-    new Uint8Array(sab).set(bytes);
-    const blocked = makeLz4BlockedBacking(bytes);
-
-    for (const [label, source] of [['SAB', sab], ['LZ4-blocked', blocked]]) {
-      const got = { jobs: [] };
-      runSparsePrepass(api, {
-        type: 'prepass-streaming-sparse', source,
-        sortedIds: sorted.ids, sortedStarts: sorted.starts, sortedLengths: sorted.lengths,
-        fileIds: shard.ids, fileStarts: shard.starts, fileLengths: shard.lengths,
-        fileClasses: shard.classes, fileTypeIndices: shard.typeIndices, typeStrings: shard.typeStrings,
-        totalRecords: shard.ids.length, chunkSize: 50_000, disabledTypes,
-      }, (evt) => {
-        if (evt.type === 'jobs') got.jobs.push(evt.jobs);
-        else got[evt.type] = evt;
-      });
+    for (const [label, source] of [['SAB', sharedCopy(bytes)], ['LZ4-blocked', makeLz4BlockedBacking(bytes)]]) {
+      const got = sparsePrepass(api, shard, source, disabledTypes);
 
       assert.equal(got.meta.unitScale, refEvents.meta.unitScale, `${label}: unitScale`);
       assert.equal(got.meta.planeAngleToRadians, refEvents.meta.planeAngleToRadians, `${label}: planeAngleToRadians`);
@@ -325,6 +359,7 @@ export function runOutOfCoreContracts(IfcAPI, test, skip, rootDir) {
         checkSparsePrepassParity(IfcAPI, bytes, events, disabledTypes);
       }
     });
+    test('#14634: a file with projects in different units leaves the sparse pre-pass', () => checkProjectsInDifferentUnits(IfcAPI));
   } else {
     skip(typeFilterTest, 'packages/geometry is not built — run `pnpm build`');
   }

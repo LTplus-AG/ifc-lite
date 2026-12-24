@@ -88,6 +88,30 @@ fn the_first_relationship_decides_and_a_second_project_is_counted_14634() {
     assert_eq!(map.in_several_projects(), 1);
 }
 
+/// #10 is a part of both projects' sites until the containment further down
+/// says where it stands: a settled tie is no conflict.
+#[test]
+fn a_tie_that_a_stronger_link_settles_is_not_counted_14634() {
+    let ties = "#20=IFCRELAGGREGATES('a3',$,$,$,#3,(#10));\n#21=IFCRELAGGREGATES('a4',$,$,$,#4,(#10));\n";
+    let tied = map(&file(MM, ties)).expect("the units differ");
+    assert_eq!((scale(&tied, 10), tied.in_several_projects()), (None, 1), "premise: the tie alone counts");
+    let settled = map(&file(MM, &format!("{ties}#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('c',$,$,$,(#10),#4);")))
+        .expect("the units differ");
+    assert_eq!((scale(&settled, 10), settled.in_several_projects()), (Some(0.001), 0));
+}
+
+/// A reader that holds only the projects gets the answer of the whole map, and
+/// may ask with records of other kinds among them.
+#[test]
+fn the_projects_alone_say_whether_their_units_differ_14634() {
+    for (unit, differ) in [(MM, true), (M, false)] {
+        let file = file(unit, "");
+        let mut decoder = EntityDecoder::with_index(file.as_bytes(), build_entity_index(file.as_bytes()));
+        assert_eq!(ProjectUnitMap::units_differ(&[80, 1, 3, 2], &mut decoder), differ, "{unit}");
+        assert!(!ProjectUnitMap::units_differ(&[80, 1, 3], &mut decoder), "{unit}: one project");
+    }
+}
+
 /// One owner is one reference. A list there is malformed, and taking one of its
 /// members would choose a project's units by chance.
 #[test]

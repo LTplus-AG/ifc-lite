@@ -8,7 +8,9 @@
 //! Used for calculating RTC (Relative-to-Center) offset before geometry processing
 //! to avoid Float32 precision loss with large coordinates (e.g., Swiss UTM).
 
-use crate::EntityScanner;
+use crate::parser::StepRecord;
+use crate::{EntityDecoder, EntityScanner, ProjectUnitMap};
+use rustc_hash::FxHashSet;
 use std::collections::HashSet;
 
 /// Model bounds in f64 precision
@@ -258,6 +260,62 @@ where
     }
 
     bounds
+}
+
+impl ProjectUnitMap {
+    /// [`scan_placement_bounds`] of a file whose projects use different units
+    /// (#14634), in metres. A raw coordinate says nothing until its project is
+    /// known, so the points are those an element reaches over its references,
+    /// each read in the units of that element; one that elements share counts
+    /// for the first. `own_scale` is the first project's. Elements whose unit
+    /// geometry refuses are passed over: for the first project it is `None`.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn placement_bounds(&self, content: &[u8], own_scale: Option<f64>, decoder: &mut EntityDecoder) -> ModelBounds {
+        let (mut placed, mut all) = (ModelBounds::new(), ModelBounds::new());
+        let mut seen: FxHashSet<u32> = FxHashSet::default();
+        let mut open: Vec<u32> = Vec::new();
+        let mut scanner = EntityScanner::new(content);
+        while let Some((element, kind, start, end)) = scanner.next_entity() {
+            if !crate::is_geometry_job(kind, &content[start..end]) {
+                continue;
+            }
+            let scale = match self.scales_for(element) {
+                Some(scales) => scales.length_unit_refused.is_none().then_some(scales.geometry_length_scale()),
+                None => own_scale,
+            };
+            let Some(scale) = scale else { continue };
+            let point_of = |record: &StepRecord| {
+                let (x, y, z) = record.point_at(0)?;
+                let point = [x * scale, y * scale, z * scale];
+                in_mesh_range(point).then_some(point)
+            };
+            open.push(element);
+            while let Some(id) = open.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let Some(bytes) = decoder.get_raw_bytes(id) else { continue };
+                let Some(record) = StepRecord::parse(bytes) else { continue };
+                if record.keyword_is(b"IFCCARTESIANPOINT") {
+                    if let Some([x, y, z]) = point_of(&record) {
+                        all.expand(x, y, z);
+                        if crate::limits::coord_is_large((x, y, z)) {
+                            placed.expand(x, y, z);
+                        }
+                    }
+                } else if record.keyword_is(b"IFCAXIS2PLACEMENT3D") {
+                    // Read here, not when the walk comes to the point: a curve
+                    // may have reached it first.
+                    let location = extract_first_reference(bytes).and_then(|id| decoder.get_raw_bytes(id));
+                    if let Some([x, y, z]) = location.and_then(StepRecord::parse).and_then(|record| point_of(&record)) {
+                        placed.expand(x, y, z);
+                    }
+                }
+                crate::sparse_source::for_each_record_ref(bytes, |id| open.push(id));
+            }
+        }
+        if placed.is_valid() { placed } else { all }
+    }
 }
 
 /// The `Location` reference (attribute 0) of an `IfcAxis2Placement3D` record.

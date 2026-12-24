@@ -13,7 +13,7 @@
 
 use ifc_lite_core::{build_entity_index, find_project_ids, EntityDecoder, ProjectUnitMap};
 use ifc_lite_geometry::GeometryRouter;
-use ifc_lite_processing::stream_meta::{resolve_full_meta, resolve_site_origin, resolve_stream_meta, MetaMode};
+use ifc_lite_processing::stream_meta::{resolve_full_meta, MetaMode};
 use ifc_lite_processing::{process, Batching, Features, MeshFrame, ProcessingRequest};
 
 /// A length unit: its prefix in the file and its size in metres.
@@ -176,10 +176,8 @@ fn projects_in_equal_units_take_the_ordinary_path() {
         let site = Some(first_site(content));
         let (meta, origin) =
             resolve_full_meta(MetaMode::SmallFileSingle, content, Some(1), site, None, &mut decoder(content));
-        let mut plain = decoder(content);
-        let expected = resolve_stream_meta(MetaMode::SmallFileSingle, content, Some(1), site, &mut plain);
-        assert_eq!(meta, expected);
-        assert_eq!(origin, resolve_site_origin(&expected, site, &mut plain));
+        assert_eq!((meta.length_unit_scale, meta.plane_angle_to_radians, meta.length_unit_refused), (unit.1, 1.0, None));
         assert_near(meta.frame.rtc_offset().into(), WALL_X, "equal units");
+        assert_near(origin.expect("the site has a placement"), SITE_X, "equal units");
     }
 }

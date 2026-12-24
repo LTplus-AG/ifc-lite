@@ -13,7 +13,7 @@
 use crate::api::IfcAPI;
 use ifc_lite_core::{
     parser::{parse_ref, StepListItems, StepRecord},
-    EntityDecoder, SparseIndex,
+    EntityDecoder, ProjectUnitMap, SparseIndex,
 };
 use ifc_lite_processing::{
     stream_meta::{resolve_site_origin, resolve_stream_meta_sparse, StreamMeta},
@@ -226,17 +226,17 @@ impl IfcAPI {
         crate::api::set_js_prop(&facts_obj, "preamble", &js_sys::Uint8Array::from(preamble.as_slice()));
         set_u32_prop(&facts_obj, "inverseTargets", &inv_targets);
         set_u32_prop(&facts_obj, "inverseReferrers", &inv_referrers);
-        let refusal = if project_id.is_none() {
+        let mut unit_decoder = EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index));
+        let refusal = if misses.is_empty() && ProjectUnitMap::units_differ(closure_roots, &mut unit_decoder) {
+            Some(super::sparse_facts::MIXED_UNITS)
+        } else if project_id.is_none() {
             Some("missing IfcProject id requires whole-file unit resolution")
         } else if total_records != unique_records {
             Some("entity ids that are reused or not indexed")
         } else if misses.is_empty() && allow_placement_fallback && rtc_sample_count == 0 {
             Some("placement-bounds RTC fallback requires whole-file scan")
         } else { None };
-        if let Some(reason) = refusal {
-            crate::api::set_js_prop(&facts_obj, "unsupported", &reason.into());
-        }
-
+        if let Some(reason) = refusal { crate::api::set_js_prop(&facts_obj, "unsupported", &reason.into()); }
         let out = js_sys::Object::new();
         crate::api::set_js_prop(&out, "meta", &meta_obj);
         crate::api::set_js_prop(&out, "sparseFacts", &facts_obj);

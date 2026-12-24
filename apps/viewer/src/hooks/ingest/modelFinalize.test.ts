@@ -4,9 +4,11 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { it } from 'node:test';
+import { it, mock } from 'node:test';
 import type { CoordinateInfo, GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
 import { configureCrsLoaders } from '@ifc-lite/geo';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
 import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { deferred } from '@/test/race';
 import { fixtureModel } from '@/test/store-fixture';
@@ -14,7 +16,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { capturePreAlignment } from './federationRealign';
 import { createModelFinalizer, type ModelFinalizerContext } from './modelFinalize';
-import { realignLoadedFederation } from './realignLoadedFederation';
+import { realignLateModel, realignLoadedFederation } from './realignLoadedFederation';
 
 const info = (): CoordinateInfo => {
   const box = () => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } });
@@ -79,4 +81,39 @@ for (const [failures, how] of [[0, 'before it was complete'], [1, 'before it was
   await new Promise((done) => setTimeout(done, 20));
   assert.equal(xOf('terrain'), -70, 'beside the others, around the reference chosen meanwhile');
   assert.deepEqual(useViewerStore.getState().models.get('terrain')!.alignmentReference, useViewerStore.getState().models.get('a')!.alignmentReference);
+});
+
+it('reports two failing late-model retries instead of requeuing each other forever (#14950)', async (t) => {
+  const entry = (id: string, code: number, idOffset: number): FederatedModel => ({
+    ...fixtureModel(id, { idOffset }), geometryResult: geometryAt(0),
+    spatialReference: { ...at(0), horizontal: { id: `EPSG:${code}`, provenance: { source: 'test' } } },
+  });
+  useViewerStore.setState({ models: new Map([['a', entry('a', 2056, 0)], ['b', entry('b', 987_656, 1000)]]), georefMutations: new Map(), anchorModelIdOverride: null });
+
+  let calls = 0, aborted = false;
+  const first = deferred<void>(), stop = deferred<void>(), errors: string[] = [];
+  const toastSpy = mock.method(toast, 'error', (message: string) => { errors.push(message); return ''; });
+  const consoleSpy = mock.method(console, 'error', () => undefined);
+  const loaders = configureCrsLoaders({
+    gridFile: null,
+    epsgDefinition: async () => {
+      calls += 1;
+      if (calls === 1) await first.promise;
+      else if (calls >= 5) { await stop.promise; if (aborted) return '+proj=utm +zone=32 +ellps=GRS80 +units=m +no_defs'; }
+      else await new Promise((done) => setTimeout(done, 5));
+      throw new Error('offline');
+    },
+  });
+  t.after(() => { aborted = true; stop.resolve(); configureCrsLoaders(loaders); restartCrsNetwork(); toastSpy.mock.restore(); consoleSpy.mock.restore(); });
+  restartCrsNetwork();
+
+  realignLateModel('a');
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(calls, 1, 'fixture: first late-model retry is open');
+  realignLateModel('b'); // queues while A's retry is open
+  first.resolve();
+  await new Promise((done) => setTimeout(done, 40));
+
+  assert.equal(calls, 2, 'each failing late-model retry runs once without requeuing the other');
+  assert.equal(errors.filter((message) => message === translate('notices.federation.lateModelNotAligned')).length, 2, 'both failed retries report the unaligned notice');
 });

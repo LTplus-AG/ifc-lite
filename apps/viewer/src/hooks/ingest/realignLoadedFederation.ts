@@ -50,10 +50,19 @@ const lateModels = new Set<string>();
  * former reference is then chosen again, unless the user chose another one
  * meanwhile (#14950).
  */
-export async function realignLoadedFederation(requiredAnchorId?: string): Promise<boolean> {
-  try { return await realign(requiredAnchorId); } finally {
+export function realignLoadedFederation(requiredAnchorId?: string): Promise<boolean> {
+  return runRealignment(requiredAnchorId);
+}
+
+async function runRealignment(requiredAnchorId?: string, outcome = { aligned: false, superseded: false }): Promise<boolean> {
+  try {
+    outcome.aligned = await realign(requiredAnchorId);
+    return outcome.aligned;
+  } finally {
+    // Another request took over while this one was open; recorded before draining lateModels starts a retry of its own.
+    outcome.superseded = openRequest !== 0;
     // The request it relied on published nothing: it still stands beside the former reference.
-    if (openRequest === 0) {
+    if (!outcome.superseded) {
       const late = [...lateModels].find((id) => useViewerStore.getState().models.has(id));
       lateModels.clear();
       if (late !== undefined) realignLateModel(late);
@@ -152,13 +161,13 @@ async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
  */
 export function realignLateModel(modelId: string): void {
   if (openRequest !== 0) { lateModels.add(modelId); return; }
-  const before = published;
-  void realignLoadedFederation().catch((error: unknown) => {
+  const before = published, outcome = { aligned: false, superseded: false };
+  void runRealignment(undefined, outcome).catch((error: unknown) => {
     console.error('[federation] a model that loaded during a re-alignment was not aligned:', error);
     return false;
   }).then((aligned) => {
     if (aligned || published !== before) return; // a newer request may have brought the model along
-    if (openRequest !== 0) lateModels.add(modelId); // the newer one is still to bring it along, and may fail as well
+    if (outcome.superseded) lateModels.add(modelId); // the newer one is still to bring it along, and may fail as well
     else toast.error(translate('notices.federation.lateModelNotAligned'));
   });
 }

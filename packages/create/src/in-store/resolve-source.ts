@@ -14,7 +14,7 @@
  */
 
 import { EntityExtractor, effectiveStoreyId, propertyDefinitionsInModel, relatingValue, type IfcDataStore } from '@ifc-lite/parser';
-import { type IfcAttributeValue, type StoreEditor } from '@ifc-lite/mutations';
+import { type IfcAttributeValue, type NewEntity, type StoreEditor } from '@ifc-lite/mutations';
 import { resolvedTypeName } from '@ifc-lite/data';
 import { asRef, createStyleEntityReader, refList } from './style-entity-reader.js';
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
@@ -60,6 +60,8 @@ function asNumber(v: IfcAttributeValue | undefined): number | null {
  */
 export interface DuplicateSourceScope {
   readonly storeys: Map<number, number | null>;
+  /** The session's relationships that place an object, by that object: the sources of a batch share their storey's. */
+  readonly placing: Map<number, readonly NewEntity[]>;
 }
 
 /** The storey saving this session would give `sourceExpressId`, memoised in `scope`. */
@@ -68,7 +70,7 @@ export function duplicateSourceStoreyId(store: IfcDataStore, sourceExpressId: nu
   // The duplicate must inherit the storey that saving this session would
   // produce, including edited/deleted containment and aggregate ancestors.
   const view = editor?.getMutationView();
-  const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId) : null;
+  const spatialContext = view?.hasPendingChanges() ? sourceSpatialContext(store, view, sourceExpressId, scope?.placing) : null;
   const storeyId = effectiveStoreyId(store, sourceExpressId, spatialContext) ?? null;
   scope?.storeys.set(sourceExpressId, storeyId);
   return storeyId;

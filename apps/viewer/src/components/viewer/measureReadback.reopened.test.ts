@@ -25,9 +25,11 @@ import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { getDefaultEdgeLockState } from '@/store/slices/measurementSlice';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture';
 import { projectToCssScreen } from '@/utils/projectScreen';
-import { handlePointClick } from './measurePointMode.js';
+import { syncMeasureScreenCoords } from './measureHandlers.js';
+import { handlePointClick, hoverMeasurePointAt } from './measurePointMode.js';
 import { cancelMeasureReadbacks, setMeasureReadbackGateLoaderForTest } from './measureReadback.js';
 import { measureReadbacksIdle } from './measureReadbackGate.js';
+import { measureSnapToggle } from './measureSnapToggle.js';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { snapshotTypeIndex } from './snapshot-type-index.js';
 import { TypeHiddenIndex } from './type-hidden-index.js';
@@ -465,6 +467,63 @@ describe('Measuring and snapping on reopened models (#14770)', () => {
       assert.equal(rig.renderer.raycastScene(400, 300), null, 'must not install or retain stored flat meshes after leaving Measure');
     } finally {
       releaseRead();
+    }
+  });
+
+  it('refreshes live preview and snap marker across two Snap toggles with a frame between while readback is blocked', async () => {
+    await firstOpening(OCCURRENCES);
+    await reopen();
+    const store = useViewerStore.getState().models.get(MODEL)?.ifcDataStore;
+    assert.ok(store);
+    const backing = getOpfsAnalysisBacking(store);
+    assert.ok(backing);
+    let readStarted = false;
+    let releaseFirst = () => {};
+    let first = true;
+    setOpfsAnalysisBacking(store, {
+      ...backing,
+      async readMeshes() {
+        if (first) {
+          first = false;
+          readStarted = true;
+          await new Promise<void>((done) => { releaseFirst = done; });
+        }
+        return backing.readMeshes();
+      },
+    });
+
+    const rig = wireRaycastRenderer([20.5, 0.5, 5], [20.5, 0.5, 0.5]);
+    const corner = projectToCssScreen(rig.camera, rig.canvas, { x: 20, y: 1, z: 1 });
+    assert.ok(corner);
+    const harness = makeMeasureContext(rig.renderer, rig.camera, rig.canvas, true);
+    try {
+      hoverMeasurePointAt(harness.ctx, corner.x + 2, corner.y + 2);
+      for (let i = 0; i < 40 && !readStarted; i++) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+      assert.ok(readStarted, 'expected hover readback to start and block');
+
+      // Toggle Snap off while the read is still pending, render a frame under Snap off, then toggle Snap back on.
+      measureSnapToggle(harness.ctx, false);
+      harness.ctx.snapEnabledRef.current = false;
+      syncMeasureScreenCoords(harness.ctx);
+      measureSnapToggle(harness.ctx, true);
+      harness.ctx.snapEnabledRef.current = true;
+
+      releaseFirst();
+      for (let i = 0; i < 40 && useViewerStore.getState().measurePointLive === null; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      }
+      const live = useViewerStore.getState().measurePointLive;
+      assert.ok(live, 'second Snap toggle refreshes live Point reading once the blocked read settles');
+      assert.ok(
+        Math.hypot(live.x - 20, live.y - 1, live.z - 1) < 0.05,
+        `snaps back to corner (20, 1, 1), got ${JSON.stringify(live)}`,
+      );
+      assert.ok(harness.snapped.at(-1), 'snap marker is refreshed after the second Snap toggle');
+    } finally {
+      releaseFirst();
     }
   });
 });

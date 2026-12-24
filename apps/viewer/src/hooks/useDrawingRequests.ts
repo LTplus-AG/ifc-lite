@@ -9,6 +9,7 @@ import {
   markActiveDrawingGenerationStarted,
 } from '@/lib/drawing/active-canvas-snapshot';
 import { DrawingGeometryPendingError, instancedDrainSettled } from '@/lib/drawing/drawing-instanced-presence';
+import { MOVED_ATTEMPTS, ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 import { createDrawingRequestQueue } from './drawingRequestQueue.js';
 
 type DrawingStatus = 'idle' | 'generating' | 'ready' | 'error';
@@ -63,8 +64,10 @@ export function useDrawingRequests({
       try {
         // Instanced shards still queued: cut again once the queue moves, whether or not the panel
         // is open to re-request it; a queue that stops moving rejects (r4661532635).
-        for (;;) {
+        // Shapes moved while they were read back: cut again too, a few times, then say so.
+        for (let moved = 0; ;) {
           try { await computeDrawing(isRegenerate, isCurrent, signal); break; } catch (error) {
+            if (error instanceof ShapesMovedError && ++moved < MOVED_ATTEMPTS && isCurrent()) continue;
             if (!(error instanceof DrawingGeometryPendingError)) throw error;
             if (!isCurrent()) return;
             await instancedDrainSettled(isCurrent);

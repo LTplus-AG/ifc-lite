@@ -36,6 +36,7 @@ import {
   type CollabAttemptApis,
 } from '@/lib/collab/session-attempt';
 import type { PlacementSweepApi } from '@/lib/collab/placement-sweep';
+import { placementPoints } from '@/lib/collab/placement-point';
 import type { ViewerState } from '../index.js';
 import type {
   CollabRole,
@@ -214,6 +215,7 @@ export async function bootstrapCollabSession(params: {
     iterEntities: (doc) => collabMod.iterEntities(doc),
     getEntityPlacement: (doc, path) => collabMod.getEntityPlacement(doc, path),
     getPlacementBaseline: (doc, path) => collabMod.getPlacementBaseline(doc, path),
+    getPlacementPoint: (doc, path) => collabMod.getPlacementPoint(doc, path),
   };
   attempt.setBlobStoreFactory(() => rt.createSharedBlobStore(collabMod, collabServerUrl(), token));
   return { session, collabMod, apis, rt, sweepApi };
@@ -227,9 +229,10 @@ export async function runOwnerSeedPhase(params: {
   roomModels: Map<string, ModelSlotRef>;
   parseIfcx: RoomIfcxParser;
   isCurrent: () => boolean;
+  get: () => ViewerState;
   set: CollabSliceSet;
 }): Promise<void> {
-  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, set } = params;
+  const { bootstrapped, seed, roomId, token, roomModels, parseIfcx, isCurrent, get, set } = params;
   const { session, collabMod, apis, rt } = bootstrapped;
   const outcome = await rt.runOwnerSeed(
     rt.buildOwnerSeedDeps({
@@ -242,6 +245,7 @@ export async function runOwnerSeedPhase(params: {
       token,
       roomModels,
       parseIfcx,
+      placementPoints: (modelId) => placementPoints(get(), modelId),
       isCurrent,
       onPhase: (phase) => {
         if (isCurrent()) set({ collabSeedPhase: phase });

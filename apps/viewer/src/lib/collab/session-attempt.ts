@@ -33,6 +33,8 @@ export interface PlacementApi {
   setEntityPlacement: (doc: CollabDoc, path: string, p: LocalPlacement) => void;
   getPlacementBaseline: (doc: CollabDoc, path: string) => LocalPlacement | null;
   setPlacementBaseline: (doc: CollabDoc, path: string, p: LocalPlacement) => void;
+  getPlacementPoint: (doc: CollabDoc, path: string) => [number, number, number] | null;
+  setPlacementPoint: (doc: CollabDoc, path: string, point: readonly [number, number, number]) => void;
 }
 
 /** Doc helpers captured from the lazy-loaded collab runtime. */
@@ -72,6 +74,8 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       setEntityPlacement: collab.setEntityPlacement,
       getPlacementBaseline: collab.getPlacementBaseline,
       setPlacementBaseline: collab.setPlacementBaseline,
+      getPlacementPoint: collab.getPlacementPoint,
+      setPlacementPoint: collab.setPlacementPoint,
     },
     annotation: {
       annotationsMap: (doc) => collab.annotationsMap(doc),

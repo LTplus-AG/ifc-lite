@@ -20,6 +20,7 @@ import type { ViewerState } from '../index.js';
 import { loadOrCreateIdentity } from '@/lib/collab/identity';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
+import { placementPoints } from '@/lib/collab/placement-point';
 import {
   roomEntityTargetForPath,
   roomMutationViewFor,
@@ -112,7 +113,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
       if (!current()) return;
       await runOwnerSeedPhase({
-        bootstrapped, seed, roomId, token, roomModels, isCurrent: current, set,
+        bootstrapped, seed, roomId, token, roomModels, isCurrent: current, get, set,
         parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
       });
     } else {
@@ -320,7 +321,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     runMirrorEntityCreate({
       session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
-      entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,
+      entityId, ifcType, guid, mesh, point: placementPoints(get(), modelId)(entityId), initialAttributes, sourceExpressId,
     });
     if (pathForEntity(store, entityId)) took(get, modelId, store, entityId, { kind: 'record' });
   },
@@ -335,7 +336,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     runMirrorEntityGeometry({
       session, store, attempt, geom, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
-      models: get().models, modelId, entityId, meshes,
+      models: get().models, modelId, entityId, meshes, point: placementPoints(get(), modelId)(entityId),
     });
     // A mesh made from the file is without the moves the file could not take: draw them again.
     const path = hasOwnFile(store) && pathForEntity(store, entityId), placement = path && attempt.apis?.placement.getEntityPlacement(session.doc, path);

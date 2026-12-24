@@ -129,7 +129,7 @@ function snapshotView(
     }
 
     const placement = portable.placements.get(sourceId);
-    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId))) {
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true)) {
       const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
@@ -166,8 +166,10 @@ export function roomStepExportSource(
   roomView: MutablePropertyView | undefined,
   modelId: string,
 ): RoomStepExportSource | null {
-  const portable = roomSymbolicSource(roomStore);
-  if (!portable || !canExportRoomAsStep(roomStore, roomView)) return null;
+  const known = roomSymbolicSource(roomStore);
+  if (!known || !canExportRoomAsStep(roomStore, roomView)) return null;
+  const portable = known.current ? known.current() : known;
+  if (!portable) return null;
 
   const sourceIdByRoomId = new Map<number, number>();
   for (const [sourceId, roomId] of portable.ownerIds) sourceIdByRoomId.set(roomId, sourceId);

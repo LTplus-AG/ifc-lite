@@ -13,14 +13,16 @@ type Vec3 = readonly [number, number, number];
  * turn on top; a shape meshed from the edited file has them in it already.
  *
  * `move` and `yaw` are what was applied here, in the renderer's axes. A viewer
- * moves first and turns about the middle of the element's box, so the middle
- * of what is returned is where that turn needs it: a box turned back does not
- * keep its middle.
+ * moves first and turns about `point`, where the element's own placement
+ * stands. Without one it turns about the middle of the element's box, so the
+ * middle of what is returned is where that turn needs it: a box turned back
+ * does not keep its middle.
  */
-export function withoutPlacement(meshes: readonly MeshData[], move: Vec3, yaw: number): MeshData[] {
+export function withoutPlacement(meshes: readonly MeshData[], move: Vec3, yaw: number, point: Vec3 | null): MeshData[] {
   if (yaw === 0 && move.every((value) => value === 0)) return [...meshes];
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
-  const middle = (of: MeshData[]) => {
+  const middle = (of: MeshData[]): readonly [number, number] => {
+    if (point) return [point[0], point[2]];
     const { min, max } = calculateGeometryBounds(of);
     return [(min.x + max.x) / 2, (min.z + max.z) / 2] as const;
   };

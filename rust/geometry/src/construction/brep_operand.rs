@@ -3,29 +3,14 @@
 //! Source admission is eager here; production's conditional source reads and
 //! contextual walk budgets remain a separate contract.
 use super::ConstructionReports;
-use crate::processors::{advanced_plan, faceted_plan};
 use crate::processors::boolean::{BooleanClippingProcessor,
-    brep_void_plan::{ShellKind, VoidPreparation, VoidShellPlan}};
+    brep_void_plan::{ShellKind, ShellPlan, VoidPreparation, VoidShellPlan}};
 use crate::{BoolOp, Mesh, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 #[derive(Debug, Clone)]
-enum Outer {
-    Faceted(faceted_plan::FacetedBrepPlan),
-    Advanced(advanced_plan::AdvancedBrepPlan),
-}
-impl Outer {
-    fn evaluate(self) -> Result<Mesh> {
-        match self {
-            Self::Faceted(plan) => Ok(plan.evaluate()),
-            Self::Advanced(plan) => plan.evaluate(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
 pub(super) struct BrepOperandPlan {
-    outer: Outer,
+    outer: ShellPlan,
     voids: VoidShellPlan,
     operator: BoolOp,
     operand_type: IfcType,
@@ -34,16 +19,9 @@ pub(super) struct BrepOperandPlan {
 impl BrepOperandPlan {
     pub(super) fn lower(entity: &DecodedEntity, decoder: &mut EntityDecoder,
         quality: TessellationQuality, operator: BoolOp) -> Result<Self> {
-        let (outer, shell_kind) = match entity.ifc_type {
-            IfcType::IfcFacetedBrepWithVoids => (
-                Outer::Faceted(faceted_plan::lower(entity, decoder, None)?),
-                ShellKind::Faceted),
-            IfcType::IfcAdvancedBrepWithVoids => (
-                Outer::Advanced(advanced_plan::lower_brep(entity, decoder, quality, None)?),
-                ShellKind::Advanced),
-            _ => return Err(crate::Error::geometry(format!(
-                "{:?} is not a contextual WithVoids operand", entity.ifc_type))),
-        };
+        let shell_kind = ShellKind::of_hollow(&entity.ifc_type).ok_or_else(|| crate::Error::geometry(format!(
+            "{:?} is not a contextual WithVoids operand", entity.ifc_type)))?;
+        let outer = ShellPlan::outer(entity, shell_kind, decoder, quality, None)?;
         let voids = VoidShellPlan::lower(entity, shell_kind, decoder, quality);
         Ok(Self { outer, voids, operator, operand_type: entity.ifc_type.clone(),
             length_unit_scale: decoder.length_unit_scale() })
@@ -123,7 +101,7 @@ mod tests {
             };
             assert!(batch.nodes().iter().all(|node|node.requirement().is_none()));
             let result = batch.evaluate().unwrap();
-            for (mesh, expected) in result.definitions.iter().zip([8.,0.,1.,8.,7.]) {
+            for (mesh, expected) in result.definitions.iter().zip([7.,0.,1.,8.,7.]) {
                 assert_volume(mesh,expected);
             }
             assert_eq!(result.occurrences,[0,1,2,3,4,2]);

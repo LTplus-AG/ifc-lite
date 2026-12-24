@@ -50,7 +50,6 @@ processor_families! { schema;
     TaperedExtrusion => [IfcExtrudedAreaSolidTapered] => ExtrudedAreaSolidTaperedProcessor::new(schema.clone());
     TriangulatedFaceSet => [IfcTriangulatedFaceSet, IfcTriangulatedIrregularNetwork] => TriangulatedFaceSetProcessor::new();
     PolygonalFaceSet => [IfcPolygonalFaceSet] => PolygonalFaceSetProcessor::new();
-    // WithVoids adds only `Voids` after the shared Outer (#7688 PROC-S6).
     FacetedBrep => [IfcFacetedBrep, IfcFacetedBrepWithVoids] => FacetedBrepProcessor::new();
     Boolean => [IfcBooleanResult, IfcBooleanClippingResult] => BooleanClippingProcessor::new();
     SweptDisk => [IfcSweptDiskSolid] => SweptDiskSolidProcessor::new(schema.clone());

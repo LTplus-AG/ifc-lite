@@ -212,26 +212,23 @@ fn box_shell(first: u32, lo: [f64; 3], hi: [f64; 3]) -> String {
 
 /// PROC-S6: `IfcFacetedBrepWithVoids` had no processor, so a hollow IFC2x3
 /// faceted solid rendered nothing (the router refused the type). Its Outer
-/// shell is attribute 0, exactly as on `IfcFacetedBrep`, and it now meshes
-/// like one. The Voids are inner shells and stay unrendered, as
-/// `IfcAdvancedBrepWithVoids` already does; the mesh encloses the Outer
-/// volume.
+/// shell is attribute 0, exactly as on `IfcFacetedBrep`; the Voids are taken
+/// out of it (`brep_with_voids_items.rs`).
 #[test]
-fn issue_7688_proc_s6_a_faceted_brep_with_voids_meshes_its_outer_shell() {
+fn issue_7688_proc_s6_a_faceted_brep_with_voids_is_meshed_and_cuts() {
     let outer = box_shell(100, [-1.0, -1.0, 0.0], [1.0, 1.0, 2.0]);
     let inner = box_shell(200, [-0.5, -0.5, 0.5], [0.5, 0.5, 1.5]);
     let data = format!("{outer}{inner}#90=IFCFACETEDBREP(#100);\n#91=IFCFACETEDBREPWITHVOIDS(#100,(#200));\n");
     let plain = mesh_item(&data, 90);
     plain.assert_volume(8.0, "faceted brep control");
     let hollow = mesh_item(&data, 91);
-    hollow.assert_volume(8.0, "faceted brep with voids");
+    hollow.assert_volume(7.0, "faceted brep with voids");
 
     // And as a boolean operand: a hollow cutter is no longer `UnsupportedOperand`.
     // The cutter's Outer is the unit box x, y in [0, 2], z in [1, 3]: it
     // removes x, y in [0, 1], z in [1, 2] from the host, volume 1.
     let cutter = box_shell(300, [0.0, 0.0, 1.0], [2.0, 2.0, 3.0]);
-    // The void lies wholly outside the host, so 7 is the IFC answer even
-    // though the Voids are not rendered.
+    // The void lies wholly outside the host, so 7 is the answer.
     let void = box_shell(400, [0.5, 0.5, 2.2], [1.5, 1.5, 2.8]);
     let cut = format!("{HOST}{cutter}{void}#91=IFCFACETEDBREPWITHVOIDS(#300,(#400));\n\
         #20=IFCBOOLEANRESULT(.DIFFERENCE.,#6,#91);\n");

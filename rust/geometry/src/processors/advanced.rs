@@ -10,6 +10,7 @@
 use crate::{Mesh, Result, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 
+use super::boolean::hollow_brep::HollowBrepPlan;
 use crate::router::GeometryProcessor;
 
 /// AdvancedBrep processor
@@ -32,6 +33,9 @@ impl AdvancedBrepProcessor {
         quality: TessellationQuality,
         rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Mesh> {
+        if let Some(hollow) = HollowBrepPlan::lower(entity, decoder, quality, rtc_file_units) {
+            return hollow?.evaluate();
+        }
         super::advanced_plan::lower_brep(entity, decoder, quality, rtc_file_units)?.evaluate()
     }
 }
@@ -40,8 +44,11 @@ impl GeometryProcessor for AdvancedBrepProcessor {
     fn lower_owned(&self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
         quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
-        use crate::program::constructor::Constructor;
-        Some(super::advanced_plan::lower_brep(entity, decoder, quality, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::AdvancedBrep(plan))))
+        use crate::program::{constructor::Constructor, OwnedConstructor};
+        if let Some(hollow) = HollowBrepPlan::lower(entity, decoder, quality, rtc_file_units) {
+            return Some(hollow.map(|plan| OwnedConstructor::new(Constructor::HollowBrep(plan))));
+        }
+        Some(super::advanced_plan::lower_brep(entity, decoder, quality, rtc_file_units).map(|plan| OwnedConstructor::new(Constructor::AdvancedBrep(plan))))
     }
 
     fn process(

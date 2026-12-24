@@ -7,7 +7,7 @@
 //! Split out of `boolean/mod.rs` (module-size ratchet) when the unsupported-
 //! operand arm gained its diagnostic record (#3821).
 
-use super::brep_voids::brep_with_voids_shell_kind;
+use super::brep_void_plan::{ShellKind, ShellPlan};
 use super::half_space_plan::HalfSpacePlan;
 use super::BooleanClippingProcessor;
 use crate::diagnostics::{BoolFailureReason, BoolOp};
@@ -160,16 +160,15 @@ impl BooleanClippingProcessor {
             }
             other => match builtin_processor(other.clone(), &self.schema) {
                 Some(processor) => {
-                    let outer = processor.process(operand, decoder, &self.schema, quality)?;
-                    // A cutter is the solid IFC defines, not its Outer shell
-                    // alone (#7786). The BASE operand (`BoolOp::Unknown`) keeps
-                    // the shell: the same item meshes that way outside a boolean.
+                    // A cutter whose voids fail is refused, where an item or a
+                    // base (`BoolOp::Unknown`) keeps its Outer shell (#7786).
                     if op != BoolOp::Unknown {
-                        if let Some(kind) = brep_with_voids_shell_kind(other) {
+                        if let Some(kind) = ShellKind::of_hollow(other) {
+                            let outer = ShellPlan::outer(operand, kind, decoder, quality, None)?.evaluate()?;
                             return Ok(self.without_voids(kind, op, operand, outer, decoder, quality));
                         }
                     }
-                    Ok((outer, false))
+                    Ok((processor.process(operand, decoder, &self.schema, quality)?, false))
                 }
                 // No built-in meshes this operand type: the operand resolves to
                 // an EMPTY mesh. As a FIRST operand that empties the whole

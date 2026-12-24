@@ -39,6 +39,7 @@ mod adjacency;
 #[path = "mesh_orient_nesting.rs"]
 mod nesting;
 use adjacency::EdgeAdjacency;
+pub(crate) use nesting::winding_number;
 #[cfg(test)]
 use adjacency::EdgeInc;
 

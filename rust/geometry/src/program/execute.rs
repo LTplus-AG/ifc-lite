@@ -16,6 +16,7 @@ pub(super) fn construct(plan: OwnedConstructor) -> Result<Mesh> {
         Constructor::Triangles(plan) => Ok(plan.evaluate()),
         Constructor::Polygons(plan) => Ok(plan.evaluate()),
         Constructor::FacetedBrep(plan) => Ok(plan.evaluate()),
+        Constructor::HollowBrep(plan) => plan.evaluate(),
         Constructor::SectionedSolid(plan) => plan.evaluate(),
         Constructor::AdvancedBrep(plan) => plan.evaluate(),
         Constructor::BSplineSurface(plan) => plan.evaluate(),

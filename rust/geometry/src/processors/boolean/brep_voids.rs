@@ -5,26 +5,14 @@
 //! `IfcFacetedBrepWithVoids` / `IfcAdvancedBrepWithVoids` as a boolean
 //! operand (#7786): the solid is its Outer shell minus its Voids.
 //!
-//! The brep processors mesh attribute 0 (Outer) only, which is right for the
-//! item on its own but, as a CUTTER, removes the material the voids leave
-//! out: an over-cut, silently. The kernel subtracts the void shells (it
-//! orients each operand outward itself, so either authored winding works).
+//! The same subtraction as the item on its own (`hollow_brep`). Only a failure
+//! differs: a cutter without its voids would cut too much, so it is refused.
 
 use super::brep_void_plan::{refuse, void_refs, ReadyVoids, ShellKind, ShellPlan, VoidFault};
 use super::BooleanClippingProcessor;
 use crate::diagnostics::BoolOp;
 use crate::{Mesh, TessellationQuality};
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
-
-/// The plain-brep type whose processor meshes one shell given as attribute 0,
-/// for a `*BrepWithVoids` type; `None` for every other type.
-pub(super) fn brep_with_voids_shell_kind(ty: &IfcType) -> Option<IfcType> {
-    match ty {
-        IfcType::IfcFacetedBrepWithVoids => Some(IfcType::IfcFacetedBrep),
-        IfcType::IfcAdvancedBrepWithVoids => Some(IfcType::IfcAdvancedBrep),
-        _ => None,
-    }
-}
+use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
 impl BooleanClippingProcessor {
     /// `outer` minus the operand's Voids (attribute 1), as a cutter for `op`.
@@ -36,7 +24,7 @@ impl BooleanClippingProcessor {
     /// solid leave it as is: nothing to subtract, nothing refused.
     pub(super) fn without_voids(
         &self,
-        shell_kind: IfcType,
+        kind: ShellKind,
         op: BoolOp,
         operand: &DecodedEntity,
         outer: Mesh,
@@ -50,9 +38,6 @@ impl BooleanClippingProcessor {
             return (outer, false);
         }
         let refuse = |fault: VoidFault| refuse(self, op, &operand.ifc_type, fault.message());
-        let Some(kind) = ShellKind::from_type(&shell_kind) else {
-            return refuse(VoidFault::NoShellProcessor);
-        };
         let mut void_meshes = Vec::with_capacity(voids.len());
         for value in voids {
             let Some(shell_id) = value.as_entity_ref() else {
@@ -60,7 +45,7 @@ impl BooleanClippingProcessor {
             };
             // One shell at a time: an earlier shell that fails to mesh stops
             // before any later shell is read.
-            match ShellPlan::lower(shell_id, kind, decoder, quality).and_then(ShellPlan::evaluate) {
+            match ShellPlan::lower(shell_id, kind, decoder, quality, None).and_then(ShellPlan::evaluate) {
                 Ok(mesh) if !mesh.is_empty() => void_meshes.push(mesh),
                 _ => return refuse(VoidFault::ShellDidNotMesh),
             }

@@ -7,6 +7,7 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 
 use super::super::helpers::{push_rebased, FaceData, FaceResult};
 use super::faceted_plan;
+use crate::processors::boolean::hollow_brep::HollowBrepPlan;
 use crate::router::GeometryProcessor;
 
 // ---------- FacetedBrepProcessor ----------
@@ -116,6 +117,9 @@ impl FacetedBrepProcessor {
         decoder: &mut EntityDecoder,
         rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Mesh> {
+        if let Some(hollow) = HollowBrepPlan::lower(entity, decoder, TessellationQuality::default(), rtc_file_units) {
+            return hollow?.evaluate();
+        }
         Ok(faceted_plan::lower(entity, decoder, rtc_file_units)?.evaluate())
     }
 }
@@ -136,10 +140,13 @@ impl FacetedBrepProcessor {
 
 impl GeometryProcessor for FacetedBrepProcessor {
     fn lower_owned(&self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
-        _quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
+        quality: crate::TessellationQuality, rtc_file_units: Option<(f64, f64, f64)>)
         -> Option<crate::Result<crate::program::OwnedConstructor>> {
-        use crate::program::constructor::Constructor;
-        Some(faceted_plan::lower(entity, decoder, rtc_file_units).map(|plan| crate::program::OwnedConstructor::new(Constructor::FacetedBrep(plan))))
+        use crate::program::{constructor::Constructor, OwnedConstructor};
+        if let Some(hollow) = HollowBrepPlan::lower(entity, decoder, quality, rtc_file_units) {
+            return Some(hollow.map(|plan| OwnedConstructor::new(Constructor::HollowBrep(plan))));
+        }
+        Some(faceted_plan::lower(entity, decoder, rtc_file_units).map(|plan| OwnedConstructor::new(Constructor::FacetedBrep(plan))))
     }
 
     fn process(
@@ -163,8 +170,7 @@ impl GeometryProcessor for FacetedBrepProcessor {
         Some(self.process_with_rtc(entity, decoder, schema, rtc_file_units))
     }
 
-    /// `IfcFacetedBrepWithVoids` shares attribute 0 (Outer); its inner Voids
-    /// shells are not rendered, as for `IfcAdvancedBrepWithVoids` (#7688).
+    /// An `IfcFacetedBrepWithVoids` that lists voids is a [`HollowBrepPlan`].
     fn supported_types(&self) -> Vec<IfcType> {
         vec![IfcType::IfcFacetedBrep, IfcType::IfcFacetedBrepWithVoids]
     }

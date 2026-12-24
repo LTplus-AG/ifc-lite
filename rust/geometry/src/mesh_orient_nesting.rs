@@ -13,8 +13,9 @@
 //! many items merged, and window frames inside a window's envelope box are
 //! nested, same-wound, separate solids (FM_ARC_DigitalHub). So a cavity is a
 //! shell nested an odd number of levels deep whose authored winding is
-//! opposite to its innermost container's. `*BrepWithVoids` void shells are
-//! not rendered at all (#7688), so no producer emits an outward-wound cavity.
+//! opposite to its innermost container's. The voids of a
+//! `*BrepWithVoids` are wound inward where they are subtracted, whichever way
+//! the file winds them, so no producer emits an outward-wound cavity.
 //!
 //! Containment is the winding number of the container at a point of the
 //! candidate: the sum of the solid angles its triangles subtend, over 4π. It
@@ -159,6 +160,12 @@ fn cavities(spans: &[ClosedSpan], tris: &[usize], tri: &dyn Fn(usize) -> Tri) ->
             && innermost.is_some_and(|o| spans[o].authored == -span.authored);
     }
     Some(out)
+}
+
+/// Winding number of the closed shell of triangles `tris` about `p`.
+pub(crate) fn winding_number(tris: &[Tri], p: [f64; 3]) -> f64 {
+    let all: Vec<usize> = (0..tris.len()).collect();
+    winding(&all, &|t| tris[t], p)
 }
 
 /// Winding number of the closed shell `tris` about `p`.

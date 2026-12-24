@@ -4,25 +4,26 @@
 //! (an earlier empty shell stops before any later shell is read); the opt-in
 //! construction graph lowers every shell eagerly through the same plans.
 use super::super::{advanced_plan, brep::faceted_plan, diagnostic_capture};
+use super::enclosed_voids::subtract_enclosed;
 use super::BooleanClippingProcessor;
 use crate::{
-    construction::ConstructionReports, BoolFailureReason, BoolOp, ClippingProcessor, GroupCut,
+    construction::ConstructionReports, BoolFailure, BoolFailureReason, BoolOp, ClippingProcessor, GroupCut,
     GroupReject, Mesh, Result, TessellationQuality,
 };
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
-/// The plain-brep type whose shell is given as attribute 0, for a
-/// `*BrepWithVoids` type.
+/// Which brep planner meshes the shells of a `*BrepWithVoids`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ShellKind {
     Faceted,
     Advanced,
 }
 impl ShellKind {
-    pub(crate) fn from_type(ty: &IfcType) -> Option<Self> {
+    /// `None` for every type that has no Voids attribute.
+    pub(crate) fn of_hollow(ty: &IfcType) -> Option<Self> {
         match ty {
-            IfcType::IfcFacetedBrep => Some(Self::Faceted),
-            IfcType::IfcAdvancedBrep => Some(Self::Advanced),
+            IfcType::IfcFacetedBrepWithVoids => Some(Self::Faceted),
+            IfcType::IfcAdvancedBrepWithVoids => Some(Self::Advanced),
             _ => None,
         }
     }
@@ -40,19 +41,31 @@ pub(crate) enum ShellPlan {
     Advanced(advanced_plan::AdvancedBrepPlan),
 }
 impl ShellPlan {
-    /// The plain brep type over this shell: the processors read the shell
-    /// from attribute 0 and nothing else.
+    /// One shell by id, over the plain brep type: the brep planners read the
+    /// shell from attribute 0 and nothing else.
     pub(crate) fn lower(
         id: u32,
         kind: ShellKind,
         decoder: &mut EntityDecoder,
         quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
     ) -> Result<Self> {
         let entity = DecodedEntity::new(id, kind.ifc_type(), vec![AttributeValue::EntityRef(id)]);
+        Self::outer(&entity, kind, decoder, quality, rtc_file_units)
+    }
+
+    /// The Outer shell of `solid`.
+    pub(crate) fn outer(
+        solid: &DecodedEntity,
+        kind: ShellKind,
+        decoder: &mut EntityDecoder,
+        quality: TessellationQuality,
+        rtc_file_units: Option<(f64, f64, f64)>,
+    ) -> Result<Self> {
         match kind {
-            ShellKind::Faceted => faceted_plan::lower(&entity, decoder, None).map(Self::Faceted),
+            ShellKind::Faceted => faceted_plan::lower(solid, decoder, rtc_file_units).map(Self::Faceted),
             ShellKind::Advanced => {
-                advanced_plan::lower_brep(&entity, decoder, quality, None).map(Self::Advanced)
+                advanced_plan::lower_brep(solid, decoder, quality, rtc_file_units).map(Self::Advanced)
             }
         }
     }
@@ -66,14 +79,12 @@ impl ShellPlan {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VoidFault {
-    NoShellProcessor,
     NotReference,
     ShellDidNotMesh,
 }
 impl VoidFault {
     pub(crate) fn message(self) -> &'static str {
         match self {
-            Self::NoShellProcessor => "no shell processor",
             Self::NotReference => "void is not a shell reference",
             Self::ShellDidNotMesh => "void shell did not mesh",
         }
@@ -121,7 +132,7 @@ impl VoidShellPlan {
         for value in void_refs(operand).unwrap_or_default() {
             let (shell, reports) = diagnostic_capture::capture(|| {
                 let id = value.as_entity_ref().ok_or(VoidFault::NotReference)?;
-                ShellPlan::lower(id, shell_kind, decoder, quality)
+                ShellPlan::lower(id, shell_kind, decoder, quality, None)
                     .map_err(|_| VoidFault::ShellDidNotMesh)
             });
             let terminal = shell.is_err();
@@ -192,24 +203,39 @@ impl ReadyVoids {
         op: BoolOp,
         operand_type: &IfcType,
     ) -> (Mesh, bool) {
-        let clipper = ClippingProcessor::with_unit_scale(length_unit_scale);
-        let refs: Vec<&Mesh> = self.meshes.iter().collect();
-        match clipper.subtract_mesh_many(&outer, &refs) {
-            // No void reaches the Outer solid: the cutter IS its Outer shell.
-            GroupCut::Rejected(GroupReject::NoOverlap | GroupReject::Unchanged) => (outer, false),
-            GroupCut::Cut(hollow) | GroupCut::Retessellated(hollow) if !hollow.is_empty() => {
-                recorder.absorb_failures(clipper.take_failures());
-                (hollow, false)
+        match subtract_voids(outer, &self.meshes, length_unit_scale) {
+            Ok((solid, failures)) => {
+                recorder.absorb_failures(failures);
+                (solid, false)
             }
-            GroupCut::Rejected(reject) => {
-                let _ = clipper.take_failures();
-                refuse(recorder, op, operand_type, &format!("subtract rejected ({reject:?})"))
-            }
-            // The voids engulf the Outer: nothing is left to cut with.
-            GroupCut::Cut(_) | GroupCut::Retessellated(_) => {
-                let _ = clipper.take_failures();
-                refuse(recorder, op, operand_type, "voids engulf the outer shell")
-            }
+            Err((_, why)) => refuse(recorder, op, operand_type, &why),
+        }
+    }
+}
+
+/// `outer` minus `voids`, with what the kernel recorded on the way, or `outer`
+/// back and why it could not be done. Voids that lie free inside need no
+/// kernel (`enclosed_voids`), which orients each operand outward
+/// itself, so either authored winding works.
+pub(super) fn subtract_voids(
+    outer: Mesh,
+    voids: &[Mesh],
+    length_unit_scale: f64,
+) -> std::result::Result<(Mesh, Vec<BoolFailure>), (Mesh, String)> {
+    if let Some(hollow) = subtract_enclosed(&outer, voids) {
+        return Ok((hollow, Vec::new()));
+    }
+    let clipper = ClippingProcessor::with_unit_scale(length_unit_scale);
+    let refs: Vec<&Mesh> = voids.iter().collect();
+    match clipper.subtract_mesh_many(&outer, &refs) {
+        // No void reaches the Outer solid: the solid IS its Outer shell.
+        GroupCut::Rejected(GroupReject::NoOverlap | GroupReject::Unchanged) => Ok((outer, Vec::new())),
+        GroupCut::Cut(hollow) | GroupCut::Retessellated(hollow) if !hollow.is_empty() => {
+            Ok((hollow, clipper.take_failures()))
+        }
+        GroupCut::Rejected(reject) => Err((outer, format!("subtract rejected ({reject:?})"))),
+        GroupCut::Cut(_) | GroupCut::Retessellated(_) => {
+            Err((outer, "voids engulf the outer shell".to_string()))
         }
     }
 }

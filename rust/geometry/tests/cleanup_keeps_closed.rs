@@ -134,30 +134,65 @@ fn a_stored_mesh_returns_as_many_triangles_as_it_has() {
     assert_whole("slab", &process(&face_set(&points, &triangles)), 12, high);
 }
 
-/// The box of #14343, 3.8 m long: its top and one end carry an extra corner
-/// under a micrometre from a corner of the box, which the side face doesn't
-/// have. Their two ears at that corner are its only link to the side.
-#[test]
-fn issue_14343_a_corner_next_to_a_box_corner_keeps_its_ears() {
-    let (l, w, h, off) = (3.8, 0.045, 0.145, 0.000_000_75);
-    let (a, b, c, d) = ([0., 0., 0.], [l, 0., 0.], [l, w, 0.], [0., w, 0.]);
-    let (e, f, extra, g, i) = ([0., 0., h], [l, 0., h], [l, off, h], [l, w, h], [0., w, h]);
-    let faces = [
-        vec![a, d, c, b],
-        vec![e, f, extra, g, i],
-        vec![a, b, f, e],
-        vec![c, d, i, g],
-        vec![a, e, i, d],
-        vec![b, c, g, extra, f],
-    ];
-    // Upright, and turned about two axes, where no face is flat to the last bit.
+/// `faces` upright, and turned about two axes, where no face is flat to the
+/// last bit.
+fn assert_whole_turned(name: &str, faces: &[Vec<P>], triangles: usize, expected: f64) {
     for (about_z, about_x) in [(0.0_f64, 0.0_f64), (0.3, 0.0), (0.3, 0.2)] {
         let turn = |[x, y, z]: P| {
             let (x, y) = (x * about_z.cos() - y * about_z.sin(), x * about_z.sin() + y * about_z.cos());
             [x, y * about_x.cos() - z * about_x.sin(), y * about_x.sin() + z * about_x.cos()]
         };
         let turned: Vec<Vec<P>> = faces.iter().map(|face| face.iter().map(|&p| turn(p)).collect()).collect();
-        assert_whole(&format!("turned {about_z} {about_x}"), &process(&brep(&turned)), 14, l * w * h);
+        assert_whole(&format!("{name}, turned {about_z} {about_x}"), &process(&brep(&turned)), triangles, expected);
+    }
+}
+
+/// How far the extra corner is from the corner of the solid: under a
+/// micrometre as in #14343, and up to the 15.3 um grid.
+const NEAR: [f64; 4] = [0.000_000_75, 0.000_009, 0.000_012, 0.000_014];
+
+/// The box of #14343, 3.8 m long: its top and one end carry an extra corner
+/// next to a corner of the box, which the side face doesn't have. Their two
+/// ears at that corner are its only link to the side.
+#[test]
+fn issue_14343_a_corner_next_to_a_box_corner_keeps_its_ears() {
+    let (l, w, h) = (3.8, 0.045, 0.145);
+    for off in NEAR {
+        let (a, b, c, d) = ([0., 0., 0.], [l, 0., 0.], [l, w, 0.], [0., w, 0.]);
+        let (e, f, extra, g, i) = ([0., 0., h], [l, 0., h], [l, off, h], [l, w, h], [0., w, h]);
+        let faces = [
+            vec![a, d, c, b],
+            vec![e, f, extra, g, i],
+            vec![a, b, f, e],
+            vec![c, d, i, g],
+            vec![a, e, i, d],
+            vec![b, c, g, extra, f],
+        ];
+        assert_whole_turned(&format!("box, corner {off} m away"), &faces, 14, l * w * h);
+    }
+}
+
+/// The same beside the sharp corner of a wedge, where the ear of the top is
+/// thinner still.
+#[test]
+fn issue_14343_a_corner_next_to_a_sharp_corner_keeps_its_ears() {
+    let (l, h) = (2.0_f64, 0.145);
+    for degrees in [12.0_f64, 25.0] {
+        let angle = degrees.to_radians();
+        for off in NEAR {
+            let (a, b, c) = ([0., 0., 0.], [l, 0., 0.], [0., l * angle.tan(), 0.]);
+            let (e, f, g) = ([a[0], a[1], h], [b[0], b[1], h], [c[0], c[1], h]);
+            let extra = [l - off * angle.cos(), off * angle.sin(), h];
+            let faces = [
+                vec![a, c, b],
+                vec![e, f, extra, g],
+                vec![a, b, f, e],
+                vec![b, c, g, extra, f],
+                vec![c, a, e, g],
+            ];
+            let name = format!("wedge of {degrees} degrees, corner {off} m away");
+            assert_whole_turned(&name, &faces, 10, 0.5 * l * l * angle.tan() * h);
+        }
     }
 }
 

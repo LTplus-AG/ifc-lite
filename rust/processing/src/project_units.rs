@@ -6,7 +6,11 @@
 //! them (#14634). Native and browser scans note projects through here.
 
 use crate::types::mesh::MeshData;
-use ifc_lite_core::{EntityDecoder, ProjectUnitMap};
+use crate::MeshFrame;
+pub use ifc_lite_core::ProjectUnitMap;
+use ifc_lite_core::{EntityDecoder, EntityIndex};
+use ifc_lite_geometry::GeometryRouter;
+use std::sync::Arc;
 
 /// Note one `IFCPROJECT` of a scan in file order.
 pub fn note_project(id: u32, first: &mut Option<u32>, later: &mut Vec<u32>) {
@@ -40,6 +44,38 @@ pub fn units_of_file(content: &[u8], decoder: &mut EntityDecoder) -> Option<Proj
     ProjectUnitMap::resolve(content, &ifc_lite_core::find_project_ids(content), decoder)
 }
 
+/// [`units_of_file`] for a caller that holds an index of the file and no decoder.
+pub fn units_of_indexed_file(content: &[u8], index: &Arc<EntityIndex>) -> Option<ProjectUnitMap> {
+    units_of_file(content, &mut EntityDecoder::with_arc_index(content, Arc::clone(index)))
+}
+
+/// Metres per length unit of each object, for the data path: a unit geometry
+/// refuses keeps its value here (#7678).
+#[derive(Clone, Copy)]
+pub(crate) struct LengthScales<'u> {
+    /// The first project's.
+    pub(crate) first: f64,
+    /// Set where the file's projects differ in their units (#14634).
+    pub(crate) projects: Option<&'u ProjectUnitMap>,
+}
+
+impl LengthScales<'_> {
+    pub(crate) fn of(&self, id: u32) -> f64 {
+        self.projects.and_then(|projects| projects.scales_for(id)).map_or(self.first, |scales| scales.length_unit_scale)
+    }
+}
+
+/// [`MeshFrame::for_overlay`] for a reader that has the units of the file's
+/// projects: they vote in their own, as in the pre-pass (#14634).
+pub fn overlay_frame(
+    router: &GeometryRouter,
+    content: &[u8],
+    units: Option<&ProjectUnitMap>,
+    decoder: &mut EntityDecoder,
+) -> MeshFrame {
+    MeshFrame::select(None, router.detect_rtc_offset_for_projects(content, units, decoder))
+}
+
 /// Set in the identity of a direct solid, a hash of its finished mesh, which
 /// already tells two sizes apart.
 const DIRECT_SOLID: u128 = 1 << 127;
@@ -60,7 +96,8 @@ pub fn separate_shapes<'m>(meshes: impl Iterator<Item = &'m mut MeshData>, group
 
 /// What a log says about the units of `elements`, a line each: what the file
 /// leaves open, and later projects whose length unit geometry refuses
-/// (#14634). Empty when every element has one usable answer.
+/// (#14634). Empty when every element has one usable answer. A reader that draws
+/// nothing passes no elements.
 pub fn notes(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecoder) -> Vec<String> {
     let mut notes = Vec::new();
     let several = units.in_several_projects();
@@ -75,6 +112,9 @@ pub fn notes(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecod
     for (group, scales) in units.groups().iter().enumerate() {
         if let Some(factor) = scales.length_unit_refused {
             let refused = elements.iter().filter(|&&id| units.group_of(id) == Some(group)).count();
+            if refused == 0 {
+                continue;
+            }
             notes.push(format!(
                 "A later project of this file has an unusable length unit (factor #{factor}), so {refused} of its \
                  elements are not drawn."
@@ -82,6 +122,16 @@ pub fn notes(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecod
         }
     }
     notes
+}
+
+/// Log [`notes`]. In the browser the bindings do it, on the console.
+pub(crate) fn warn(units: &ProjectUnitMap, elements: &[u32], decoder: &mut EntityDecoder) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    for note in notes(units, elements, decoder) {
+        tracing::warn!(target: "ifc_lite_processing::project_units", "{note}");
+    }
 }
 
 #[cfg(test)]

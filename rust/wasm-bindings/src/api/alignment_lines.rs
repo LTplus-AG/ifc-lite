@@ -22,9 +22,11 @@
 //! whole source and can differ from an earlier streaming sample or federation
 //! override.
 
+use super::overlay_frame::{overlay_records, OverlayRecords};
 use super::IfcAPI;
-use ifc_lite_core::{build_entity_index, EntityDecoder, EntityScanner};
-use ifc_lite_geometry::{locate_axis_curve, AlignmentCurve, GeometryRouter};
+use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_geometry::{locate_axis_curve, AlignmentCurve, GeometryRouter, ProjectRouters};
+use ifc_lite_processing::project_units::overlay_frame;
 use ifc_lite_processing::MeshFrame;
 use wasm_bindgen::prelude::*;
 
@@ -87,31 +89,30 @@ pub(crate) fn extract_alignment_line_vertices(
     // length unit draws nothing (#7678), like the grid and symbolic overlays.
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
     let router = GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() {
-        return Vec::new();
-    }
-    let unit_scale = router.unit_scale();
-
-    // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
-    // otherwise the standalone whole-source choice (#4665, #4799).
-    let rtc = frame
-        .unwrap_or_else(|| MeshFrame::for_overlay(&router, content.as_bytes(), &mut decoder))
-        .rtc_offset();
 
     // Pass 1 keeps only the alignment spans to size each one's share; pass 2
     // parses, samples and drops one curve at a time, so peak memory stays one
     // parsed curve plus the output buffer (#14048).
-    let mut spans = Vec::new();
-    let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        if ifc_lite_core::keyword_eq(type_name, "IFCALIGNMENT") {
-            spans.push((id, start, end));
-        }
+    let OverlayRecords { spans, units } = overlay_records(content, "IFCALIGNMENT", &mut decoder);
+    if spans.is_empty() || (router.length_unit_refused() && units.is_none()) {
+        return Vec::new();
     }
+
+    // RTC offset (metres): exact when supplied by the browser mesh pre-pass;
+    // otherwise the standalone whole-source choice (#4665, #4799).
+    let rtc = frame
+        .unwrap_or_else(|| overlay_frame(&router, content.as_bytes(), units.as_ref(), &mut decoder))
+        .rtc_offset();
     let max_segments = segments_per_axis(spans.len());
 
+    // Each alignment is read in the units of its own project (#14634).
+    let mut routers = ProjectRouters::new(&router, units.as_ref(), &mut decoder);
     let mut out: Vec<f32> = Vec::new();
     for (id, start, end) in spans {
+        let router = routers.enter(id, &mut decoder);
+        if router.length_unit_refused() {
+            continue;
+        }
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
@@ -128,7 +129,7 @@ pub(crate) fn extract_alignment_line_vertices(
         let Ok(placement) = router.resolve_scaled_placement(&entity, &mut decoder) else {
             continue;
         };
-        append_alignment_segments(&alignment, unit_scale, &placement, rtc, max_segments, &mut out);
+        append_alignment_segments(&alignment, router.unit_scale(), &placement, rtc, max_segments, &mut out);
     }
     out
 }

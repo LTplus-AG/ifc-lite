@@ -82,12 +82,15 @@ pub fn plan_section_export(
     let mut decoder = EntityDecoder::new(content).with_strict_reals();
     safety.index_attachments(content, &mut decoder)?;
     let mut scanner = EntityScanner::new(content);
-    let mut unit = 1.0;
+    let (mut first_unit, mut projects) = (None, Vec::new());
     while let Some((id, name, _, _)) = scanner.next_entity() {
         let kind = IfcType::from_str(name);
         if kind == IfcType::IfcProject {
-            unit = ifc_lite_core::try_extract_length_unit_scale(&mut decoder, id)
+            let unit = ifc_lite_core::try_extract_length_unit_scale(&mut decoder, id)
                 .ok_or("section export cannot resolve project length units")?;
+            if !unit.is_finite() || unit <= 0.0 { return Err("invalid section export length unit".into()); }
+            first_unit.get_or_insert(unit);
+            projects.push(id);
         }
         let product_kind = kind.is_subtype_of(IfcType::IfcProduct);
         if product_kind && [IfcType::IfcOpeningElement, IfcType::IfcAnnotation, IfcType::IfcGrid]
@@ -102,8 +105,10 @@ pub fn plan_section_export(
             }
         }
     }
-    if !unit.is_finite() || unit <= 0.0 { return Err("invalid section export length unit".into()); }
-    let router = ifc_lite_geometry::GeometryRouter::with_scale(unit);
+    // A replacement body is written in the units of its product's project (#14634).
+    let units = ifc_lite_core::ProjectUnitMap::resolve(content, &projects, &mut decoder);
+    let first_router = ifc_lite_geometry::GeometryRouter::with_scale(first_unit.unwrap_or(1.0));
+    let mut routers = ifc_lite_geometry::ProjectRouters::new(&first_router, units.as_ref(), &mut decoder);
     let mut plan = SectionExportPlan::default();
     for (id, parts) in groups {
         // Axis-based products can mesh without an IfcProduct Representation.
@@ -125,6 +130,8 @@ pub fn plan_section_export(
             && ifc_lite_geometry::locate_axis_curve(&product, &mut decoder).is_some() {
             return Err(format!("section export cannot trim axis-based alignment #{id}: preserving clipped Axis geometry is unsupported; use whole-element mode"));
         }
+        let router = routers.enter(id, &mut decoder);
+        let unit = router.unit_scale();
         let placement = router.resolve_scaled_placement_strict(&product, &mut decoder)
             .map_err(|error| format!("section export cannot resolve placement #{id}: {error}"))?;
         let inverse = nalgebra::Matrix4::from_column_slice(&placement).try_inverse()

@@ -2,123 +2,62 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Per-owner length units for material layers in federated, multi-project IFC.
+//! The length unit of each owner of a material layer (#14634).
 
-use super::types::Relationship;
-use ifc_lite_core::{EntityDecoder, ProjectUnits};
-use std::collections::{HashMap, HashSet};
+use crate::project_units::LengthScales;
+use ifc_lite_core::{keyword_eq, slot, EntityDecoder, EntityScanner};
+use rustc_hash::FxHashSet;
 
-pub(super) struct MaterialUnitContext {
-    default_scale: f64,
-    project_scales: HashMap<u32, f64>,
-    containment: HashMap<u32, u32>,
-    aggregation: HashMap<u32, u32>,
-    type_objects: HashMap<u32, Vec<u32>>,
-    mixed_type_scales: HashSet<u32>,
+pub(super) struct MaterialUnits<'u> {
+    lengths: LengthScales<'u>,
+    mixed_types: FxHashSet<u32>,
 }
 
-impl MaterialUnitContext {
-    pub(super) fn new(
-        project_ids: &[u32],
-        relationships: &[Relationship],
-        decoder: &mut EntityDecoder,
-        default_scale: f64,
-    ) -> Self {
-        let mut context = Self::uniform(default_scale);
-        // The ordinary single-project file uses the caller's scale directly.
-        if project_ids.len() <= 1 {
-            return context;
+impl<'u> MaterialUnits<'u> {
+    /// Reads the file again only when its projects differ in their units.
+    pub(super) fn new(content: &[u8], lengths: LengthScales<'u>, decoder: &EntityDecoder) -> Self {
+        let mut mixed_types = FxHashSet::default();
+        if lengths.projects.is_some() {
+            mixed_types = types_in_several_units(content, lengths, decoder);
         }
-
-        for &project_id in project_ids {
-            let scale = if project_id == project_ids[0] {
-                default_scale
-            } else {
-                ProjectUnits::resolve(decoder, project_id)
-                    .resolved_for_unit_type("LENGTHUNIT")
-                    .map_or(default_scale, |unit| unit.si_scale)
-            };
-            context.project_scales.insert(project_id, scale);
+        if !mixed_types.is_empty() {
+            tracing::warn!(
+                types = mixed_types.len(),
+                "types used by projects in different length units: the thickness of their layers has no one \
+                 value, so their own material rows are left out"
+            );
         }
-        for rel in relationships {
-            let kind = rel.rel_type.as_str();
-            if kind.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-                context
-                    .containment
-                    .entry(rel.related_id)
-                    .or_insert(rel.relating_id);
-            } else if kind.eq_ignore_ascii_case("IFCRELAGGREGATES") {
-                context
-                    .aggregation
-                    .entry(rel.related_id)
-                    .or_insert(rel.relating_id);
-            } else if kind.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
-                context
-                    .type_objects
-                    .entry(rel.relating_id)
-                    .or_default()
-                    .push(rel.related_id);
-            }
-        }
-        // A type used by occurrences in different unit contexts has no
-        // single valid layer thickness. Keep its association unresolved until
-        // the wire can carry per-occurrence resolved material definitions.
-        context.mixed_type_scales = context
-            .type_objects
-            .iter()
-            .filter_map(|(&type_id, objects)| {
-                let mut scales = objects.iter().map(|&id| context.scale_for(id).to_bits());
-                let first = scales.next()?;
-                scales.any(|scale| scale != first).then_some(type_id)
-            })
-            .collect();
-        context
+        Self { lengths, mixed_types }
     }
 
-    /// Every element at `scale`, whatever project it belongs to.
-    pub(super) fn uniform(scale: f64) -> Self {
-        Self {
-            default_scale: scale,
-            project_scales: HashMap::new(),
-            containment: HashMap::new(),
-            aggregation: HashMap::new(),
-            type_objects: HashMap::new(),
-            mixed_type_scales: HashSet::new(),
-        }
-    }
-
-    pub(super) fn has_mixed_type_scales(&self, entity_id: u32) -> bool {
-        self.mixed_type_scales.contains(&entity_id)
+    /// A type used by occurrences in different length units has no single valid
+    /// layer thickness. Its association stays unresolved until the wire can
+    /// carry material definitions per occurrence.
+    pub(super) fn is_mixed_type(&self, entity_id: u32) -> bool {
+        self.mixed_types.contains(&entity_id)
     }
 
     pub(super) fn scale_for(&self, entity_id: u32) -> f64 {
-        if self.project_scales.is_empty() {
-            return self.default_scale;
+        self.lengths.of(entity_id)
+    }
+}
+
+fn types_in_several_units(content: &[u8], lengths: LengthScales, decoder: &EntityDecoder) -> FxHashSet<u32> {
+    let mut mixed = FxHashSet::default();
+    let mut scanner = EntityScanner::new(content);
+    while let Some((_, keyword, start, end)) = scanner.next_entity() {
+        if !keyword_eq(keyword, "IFCRELDEFINESBYTYPE") {
+            continue;
         }
-        let mut visited = HashSet::new();
-        let mut current = entity_id;
-        loop {
-            if let Some(&scale) = self.project_scales.get(&current) {
-                return scale;
-            }
-            if !visited.insert(current) {
-                return self.default_scale;
-            }
-            // Match the raw parser's ownership walk: containment first, then
-            // aggregation, then a type's first defined occurrence (#3554).
-            let next = self
-                .containment
-                .get(&current)
-                .or_else(|| self.aggregation.get(&current))
-                .or_else(|| {
-                    self.type_objects
-                        .get(&current)
-                        .and_then(|objects| objects.first())
-                });
-            let Some(&next_id) = next else {
-                return self.default_scale;
-            };
-            current = next_id;
+        let Ok(rel) = decoder.decode_at_uncached(start, end) else { continue };
+        let Some(type_id) = rel.ref_at(slot::IfcRelDefinesByType::RELATING_TYPE) else { continue };
+        // A type is read in the units of the first object it defines, so any
+        // object in another unit makes it a mixed one.
+        let own = lengths.of(type_id).to_bits();
+        let objects = rel.ref_list_at(slot::IfcRelDefinesByType::RELATED_OBJECTS).unwrap_or_default();
+        if objects.into_iter().any(|object| lengths.of(object).to_bits() != own) {
+            mixed.insert(type_id);
         }
     }
+    mixed
 }

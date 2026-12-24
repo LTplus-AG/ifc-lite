@@ -239,7 +239,8 @@ Source references use exact EXPRESS keys: `SweptArea`, `Position`, and
 `ExtrudedDirection` on the solid, and `Position` on the profile. `source.Depth`,
 profile loop coordinates and the optional `position_matrix` and
 `profile_position` retain IFC file length units. `length_unit_scale` converts
-file lengths to metres; nominal area and volume remain in squared and cubed
+file lengths to metres (in a file whose projects have different units it is the
+first project's, and `source.key` holds the scale of each source); nominal area and volume remain in squared and cubed
 file units. Each occurrence's column-major `world_from_source` maps solid-local
 coordinates to absolute IFC Z-up metres. For a profile point, apply
 `world_from_source × position_matrix × profile_position` in that order, using

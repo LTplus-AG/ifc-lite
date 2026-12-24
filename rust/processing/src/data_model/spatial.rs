@@ -34,6 +34,7 @@ pub(super) use self::spatial_canonical_parent::{
     resolve_aggregate_canonical_parents_with_budget,
 };
 use self::spatial_tree::build_spatial_nodes_recursive;
+use crate::project_units::LengthScales;
 use super::types::{EntityMetadata, Relationship, SpatialHierarchyData, SpatialNode};
 use ifc_lite_core::EntityDecoder;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,7 +46,7 @@ pub(super) fn build_spatial_hierarchy(
     entities: &[EntityMetadata],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
-    length_unit_scale: f64,
+    length_scales: LengthScales,
 ) -> SpatialHierarchyData {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
 
@@ -79,7 +80,7 @@ pub(super) fn build_spatial_hierarchy(
             &mut decoder,
             &mut nodes_map,
             &mut visited,
-            length_unit_scale,
+            length_scales,
         );
     }
 
@@ -94,7 +95,7 @@ pub(super) fn build_spatial_hierarchy(
         &visited,
         &mut decoder,
         &mut nodes_map,
-        length_unit_scale,
+        length_scales,
     );
     // Check recursive links and rescued roots together. Skip the full tree scan in release.
     debug_assert!(
@@ -304,7 +305,7 @@ impl SpatialMaps {
         visited: &FxHashSet<u32>,
         decoder: &mut EntityDecoder,
         nodes_map: &mut FxHashMap<u32, SpatialNode>,
-        length_unit_scale: f64,
+        length_scales: LengthScales,
     ) {
         let (canonical_parent, element_containment_map) = (
             &self.canonical_parent,
@@ -339,7 +340,7 @@ impl SpatialMaps {
                             &entity.type_name,
                             entity_id,
                             decoder,
-                            length_unit_scale,
+                            length_scales.of(entity_id),
                         ),
                         // Rescue adds roots only. No child was reached through this node.
                         children_ids: Vec::new(),

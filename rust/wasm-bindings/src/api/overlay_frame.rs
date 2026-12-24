@@ -2,8 +2,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Strict decoding of the browser mesh frame supplied to overlay extractors.
+//! What the 3D line overlays share: strict decoding of the browser mesh frame,
+//! and the records and units an overlay is drawn from.
 
+use ifc_lite_core::{keyword_eq, EntityDecoder, EntityScanner, ProjectUnitMap};
 use ifc_lite_processing::MeshFrame;
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
@@ -53,4 +55,31 @@ pub(crate) fn parse_overlay_frame(value: &JsValue) -> Result<MeshFrame, JsValue>
     } else {
         MeshFrame::RawIfc
     })
+}
+
+/// The records of an overlay, and the units of a file whose projects differ in
+/// them (#14634).
+pub(crate) struct OverlayRecords {
+    pub(crate) spans: Vec<(u32, usize, usize)>,
+    pub(crate) units: Option<ProjectUnitMap>,
+}
+
+/// Find every `keyword` record in one scan. What the file leaves open about
+/// their units is said in the console.
+pub(crate) fn overlay_records(content: &str, keyword: &str, decoder: &mut EntityDecoder) -> OverlayRecords {
+    let (mut spans, mut projects) = (Vec::new(), Vec::new());
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+        if keyword_eq(type_name, keyword) {
+            spans.push((id, start, end));
+        } else if keyword_eq(type_name, "IFCPROJECT") {
+            projects.push(id);
+        }
+    }
+    let units = if spans.is_empty() { None } else { ProjectUnitMap::resolve(content.as_bytes(), &projects, decoder) };
+    if let Some(units) = &units {
+        let ids: Vec<u32> = spans.iter().map(|span| span.0).collect();
+        super::gpu_meshes::project_units::warn_notes(units, &ids, decoder);
+    }
+    OverlayRecords { spans, units }
 }

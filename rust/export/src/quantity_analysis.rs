@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, EntityScanner, IfcType, ProjectUnits};
+use ifc_lite_core::{slot, AttributeValue, EntityDecoder, EntityIndex, EntityScanner, IfcType};
 use serde::Serialize;
+
+use crate::element_units::ElementUnits;
 
 use ifc_lite_processing::data_model::quantity::{decode_quantity_records, QuantityDecodeMode};
 
@@ -41,7 +43,8 @@ fn report_once(diagnostics: &mut Diagnostics, message: &'static str) {
 
 enum QuantityOrigin { Occurrence, Type(u32) }
 
-struct SourceSets<'a> { ids: &'a [u32], origin: QuantityOrigin }
+/// `owner` is the product or type the sets are attached to.
+struct SourceSets<'a> { ids: &'a [u32], owner: u32, origin: QuantityOrigin }
 impl QuantityOrigin {
     fn fields(&self) -> (&'static str, Option<u32>) {
         match self { Self::Occurrence => ("occurrence", None), Self::Type(id) => ("type", Some(*id)) }
@@ -108,7 +111,7 @@ pub struct AuthoredQuantityAnalysis {
 }
 
 fn add_sets(
-    decoder: &mut EntityDecoder, project_units: &ProjectUnits,
+    decoder: &mut EntityDecoder, units_of: &mut ElementUnits,
     index: &EntityIndex,
     product: &mut ProductQuantities, source_sets: SourceSets<'_>,
     budget: &mut ExpansionBudget, diagnostics: &mut Diagnostics,
@@ -172,6 +175,11 @@ fn add_sets(
                 decoded.rejected_members, decoded.first_rejected_id.expect("rejected member has an ID")));
             continue;
         }
+        // One record holds one number, whichever project reads it (#14634).
+        if units_of.shared_across(set_id, source_sets.owner) {
+            report_once(diagnostics, "a quantity set is attached to objects of projects in different units; each reads it in its own project's");
+        }
+        let project_units = units_of.of(source_sets.owner);
         for record in decoded.records {
             if budget.rows == 0 {
                 report_once(diagnostics, "authored quantity rows exceed work budget");
@@ -195,16 +203,16 @@ fn add_sets(
 }
 
 /// What one pass over the source contributes: the selected products, the
-/// first project and the property/type relationship records, each read as
+/// projects and the property/type relationship records, each read as
 /// the decoder reads its id (the last record of a repeated STEP id).
 struct ScannedSources {
     products: BTreeMap<u32, ProductQuantities>,
-    project_id: Option<u32>,
+    projects: Vec<u32>,
     relationships: Vec<(u32, usize, usize)>,
 }
 
 fn scan_sources(content: &[u8], index: &EntityIndex, ids: Option<&HashSet<u32>>) -> ScannedSources {
-    let mut scanned = ScannedSources { products: BTreeMap::new(), project_id: None, relationships: Vec::new() };
+    let mut scanned = ScannedSources { products: BTreeMap::new(), projects: Vec::new(), relationships: Vec::new() };
     let mut scan = EntityScanner::new(content);
     while let Some((id, name, start, end)) = scan.next_entity() {
         let kind = ifc_lite_core::ifc_type_from_keyword(name);
@@ -221,7 +229,7 @@ fn scan_sources(content: &[u8], index: &EntityIndex, ids: Option<&HashSet<u32>>)
                 ifc_type: kind.name().into(), authored: Vec::new(), conflicts: Vec::new(),
             });
         } else {
-            scanned.project_id.get_or_insert(id);
+            scanned.projects.push(id);
         }
     }
     scanned
@@ -301,7 +309,8 @@ fn analyze_with_limits(
         &mut diagnostics);
     let direct = relations.direct;
     let typed = relations.typed;
-    let project_units = scanned.project_id.map(|id| ProjectUnits::resolve(&mut decoder, id)).unwrap_or_default();
+    let mut units_of = ElementUnits::resolve(content, &scanned.projects, &mut decoder);
+    units_of.take_diagnostics().into_iter().for_each(|message| diagnostics.push(message));
     let mut type_defs = HashMap::<u32, Vec<u32>>::new();
     let mut budget = ExpansionBudget { rows: limits.rows, sets: limits.sets,
         leaves: limits.leaves, set_bytes: limits.set_bytes, leaf_bytes: limits.leaf_bytes,
@@ -309,8 +318,8 @@ fn analyze_with_limits(
     let mut remaining_comparisons = limits.comparisons;
     for (id, product) in &mut products {
         if let Some(defs) = direct.get(id) {
-            add_sets(&mut decoder, &project_units, &index, product,
-                SourceSets { ids: defs, origin: QuantityOrigin::Occurrence }, &mut budget,
+            add_sets(&mut decoder, &mut units_of, &index, product,
+                SourceSets { ids: defs, owner: *id, origin: QuantityOrigin::Occurrence }, &mut budget,
                 &mut diagnostics);
         }
         if let Some(&type_id) = typed.get(id) {
@@ -354,8 +363,8 @@ fn analyze_with_limits(
                 refs.retain(|&id| unique.insert(id) && set_kinds.may_be_quantity_set(id));
                 refs
             });
-            add_sets(&mut decoder, &project_units, &index, product,
-                SourceSets { ids: defs, origin: QuantityOrigin::Type(type_id) }, &mut budget,
+            add_sets(&mut decoder, &mut units_of, &index, product,
+                SourceSets { ids: defs, owner: type_id, origin: QuantityOrigin::Type(type_id) }, &mut budget,
                 &mut diagnostics);
         }
         product.conflicts = conflicts(&product.authored, &mut remaining_comparisons, &mut diagnostics);

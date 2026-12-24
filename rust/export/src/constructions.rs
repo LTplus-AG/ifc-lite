@@ -135,7 +135,8 @@ pub fn build_constructions(content: &[u8], profiles: &[ExtractedProfile]) -> Con
     // Parallel on native (byte-identical to `build_entity_index`), serial on wasm.
     let entity_index = ifc_lite_processing::build_entity_index_parallel(content);
     let mut decoder = EntityDecoder::with_index(content, entity_index);
-    let scale = decoder.length_unit_scale();
+    let first_scale = decoder.length_unit_scale();
+    let units = ifc_lite_processing::project_units::units_of_file(content, &mut decoder);
     let layers = MaterialLayerIndex::from_content(content, &mut decoder);
     if layers.sliceable_count() == 0 {
         return Constructions::none();
@@ -156,6 +157,8 @@ pub fn build_constructions(content: &[u8], profiles: &[ExtractedProfile]) -> Con
             if ls.is_empty() {
                 continue;
             }
+            // In the units of the element's own project (#14634).
+            let scale = crate::element_units::length_scale(units.as_ref(), p.express_id, first_scale);
             let sig: Vec<(u32, i64)> = ls.iter().map(|l| (l.material_id, (l.thickness * scale * 1000.0).round() as i64)).collect();
             let vals: Vec<(u32, f64)> = ls.iter().map(|l| (l.material_id, l.thickness * scale)).collect();
             let bucket = if is_wall { &mut wall } else { &mut slab };

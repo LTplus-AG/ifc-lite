@@ -966,12 +966,17 @@ types in which the models differ. So does an area or volume unit that `normalize
 leaves unconverted because the length units agree.
 
 A federated file is only read correctly by software that applies each project's
-own units. ifc-lite builds the 3D geometry of every element in the units of its
-own project. Some other values are still read in the first project's units, and
-geometry edits of the other projects' elements are refused. Read-only streaming
-still draws the whole file in the first project's units. Where that matters, load
-the source files side by side instead, or export them in the same units before
-merging.
+own units. ifc-lite reads the 3D geometry, 2D symbols, grid lines and alignments
+of every element in the units of its own project, as well as the lengths in the
+Rust data model and in the quantity, rebar, construction, section and Rhino
+exports. CityJSON holds only the first project's buildings. An element that
+belongs to several projects in different units is read in the units of the first
+link in the file, and the exports report it. CSV, JSON, IFCX and Parquet write
+the numbers as they stand in the file. The TypeScript reader and the viewer's
+panels still read some values in the first project's units, and geometry edits
+of the other projects' elements are refused. Read-only streaming still draws the
+whole file in the first project's units. Where that matters, load the source
+files side by side instead, or export them in the same units before merging.
 
 The viewer compares the length and angle units of all projects when it loads such
 a file. If any of them differs, a warning names the units, with the first

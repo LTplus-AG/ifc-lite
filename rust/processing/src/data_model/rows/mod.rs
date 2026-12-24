@@ -15,10 +15,10 @@ use std::sync::Arc;
 
 use ifc_lite_core::{
     keyword_eq, slot, AttributeValue, DecodedEntity, EntityDecoder, EntityIndex, EntityScanner, IfcType,
-    EXPORTER_STRATUM_ALIASES,
+    ProjectUnitMap, EXPORTER_STRATUM_ALIASES,
 };
 use crate::prepass::{resolve_unit_scales, UnitScales};
-use ifc_lite_geometry::GeometryRouter;
+use ifc_lite_geometry::{GeometryRouter, ProjectRouters};
 use rustc_hash::FxHashSet;
 
 
@@ -134,7 +134,7 @@ fn stream_rows(
     // rows needs it to interpret them — attribute values are in the file's own
     // units, unlike the geometry exporters' output — and returning it means
     // they cannot forget to ask.
-    let units = resolve_unit_scales(content, facts.project_id, &mut decoder);
+    let units = resolve_unit_scales(content, facts.projects.first().copied(), &mut decoder);
 
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
     // Built with the file's scale, NOT `GeometryRouter::new()`: `new` defaults
@@ -144,6 +144,11 @@ fn stream_rows(
     let router = opts
         .placements
         .then(|| GeometryRouter::with_scale(units.length_unit_scale));
+    // Projects in different units: a placement is read in its own (#14634).
+    let project_units =
+        router.as_ref().and_then(|_| ProjectUnitMap::resolve(content, &facts.projects, &mut decoder));
+    let mut routers =
+        router.as_ref().map(|router| ProjectRouters::new(router, project_units.as_ref(), &mut decoder));
 
     // Pass 2 — emit a row per IfcProduct occurrence, resolving its property/quantity sets.
     let mut scanner = EntityScanner::new(content);
@@ -178,9 +183,11 @@ fn stream_rows(
         // the resolver answers `Ok(identity)` for an absent placement as well as
         // for a broken one, so asking it would report every unplaced product as
         // sitting at the origin.
-        let placement = router.as_ref().and_then(|r| {
+        let placement = routers.as_mut().and_then(|routers| {
             entity.attr(slot::IfcProduct::OBJECT_PLACEMENT).filter(|a| !matches!(a, AttributeValue::Null | AttributeValue::Derived))?;
-            r.resolve_scaled_placement(&entity, &mut decoder)
+            routers
+                .enter(id, &mut decoder)
+                .resolve_scaled_placement(&entity, &mut decoder)
                 .ok()
                 .map(|matrix| Placement { matrix })
         });

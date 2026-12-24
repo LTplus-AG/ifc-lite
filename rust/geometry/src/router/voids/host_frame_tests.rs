@@ -315,9 +315,9 @@ fn abutting_openings_at_1500m_cut_without_a_sheet() {
     );
 }
 
-/// The same at 10 km, where absolute storage leaves the seam standing
-/// ([`the_seam_still_stands_10km_out_in_absolute_coordinates`]): in their own
-/// frames the corners are 0.93 um apart here too, well inside the one snap cell
+/// The same at 10 km, where absolute storage moves the corners 846 um apart
+/// ([`abutting_openings_10km_out_in_absolute_coordinates_cut_without_a_sheet`]): in
+/// their own frames the corners are 0.93 um apart here too, well inside the one snap cell
 /// the coaxial union reconciles.
 #[test]
 fn abutting_openings_at_10km_cut_without_a_sheet() {
@@ -328,36 +328,27 @@ fn abutting_openings_at_10km_cut_without_a_sheet() {
     );
 }
 
-/// The known seam: in absolute f32 the two cutters' seam corners land 846 um
-/// apart at 10 km, about 55 lattice cells, and the strip of host between them
-/// stands. The router no longer stores a wall this far out that way; this keeps
-/// the reason why, and shows that the fixture above can fail.
+/// The same with everything in absolute f32, where the two cutters' seam corners
+/// land 846 um apart at 10 km, about 55 lattice cells. The router stores no wall
+/// this far out that way any more. The sheet between the cutters stood here until
+/// `touching_pairs` put the faces that openings share back on one plane (#14697):
+/// f32 explains the distance at this place, and the cutters are cut as authored.
 ///
-/// This pins the storage, NOT the one-cell threshold. The prepass declines
-/// nothing here because it is never reached: `merge_abutting_components` is
-/// called zero times on this fixture. It could not weld this seam anyway, since
-/// the wall is rotated in plan and the plane census takes a face only when its
-/// three vertices share a coordinate. The threshold itself is measured on
+/// The coaxial prepass is not what closes it: `merge_abutting_components` is
+/// called zero times on this fixture, and it could not weld this seam, since the
+/// wall is rotated in plan and the plane census takes a face only when its three
+/// vertices share a coordinate. The one-cell threshold itself is measured on
 /// axis-aligned operands in
 /// `kernel::abutting::tests::the_one_cell_rule_declines_an_f32_step_in_the_far_field`.
-///
-/// The cut is still watertight and still removes the authored volume — the
-/// sliver is a closed shell inside the opening, which is exactly why #8156 was
-/// invisible to every topology check. If a later change closes this, the
-/// assertion below turns red: update the pin, do not widen it.
 #[test]
-fn the_seam_still_stands_10km_out_in_absolute_coordinates() {
+fn abutting_openings_10km_out_in_absolute_coordinates_cut_without_a_sheet() {
     let seam = cut_and_count_seam(
         &placement(WALL_ROTATION_DEG, WALL_AT_10KM),
         &abutting_pair(),
         Storage::Absolute,
         "10 km, absolute",
     );
-    assert!(
-        seam > 0,
-        "the absolute seam is now clean at 10 km; the one-cell rule was not \
-         supposed to reach here, so find out what closed it and re-pin this"
-    );
+    assert_eq!(seam, 0, "10 km, absolute: faces left on the seam plane");
 }
 
 /// A 0.3 m vent next to 2.4 m of glazing, abutting on the same plane: the

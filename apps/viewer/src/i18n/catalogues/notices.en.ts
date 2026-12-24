@@ -161,6 +161,7 @@ export const noticesEn = {
   'notices.placement.notStarted': 'Could not start repositioning.',
   'notices.placement.stillLoading': 'This model is still loading. Move, turn or lock it once it has loaded.',
   'notices.placement.notExported': 'Placements were not exported. "{model}" did not load completely, so its saved place is not certain. Load it again or remove it first.',
+  'notices.placement.frameUnknown': 'The saved rotation comes from an earlier version, so the model may be shown in the wrong place: {models}. Changes to its position are saved only once it is turned again or reset.',
   'notices.federation.unknownCrs': 'unknown CRS',
   'notices.federation.reprojected': 'Reprojected "{file}" from {source} to {target} for federation alignment.',
   'notices.federation.notAligned': 'Could not align "{file}" with the federation anchor — {reason}. The model is shown in its own local frame and may appear at the wrong real-world position.',

@@ -162,6 +162,7 @@ export const noticesDe = {
   'notices.placement.notStarted': 'Das Neupositionieren konnte nicht gestartet werden.',
   'notices.placement.stillLoading': 'Dieses Modell wird noch geladen. Es lässt sich verschieben, drehen oder sperren, sobald es geladen ist.',
   'notices.placement.notExported': 'Die Platzierungen wurden nicht exportiert. „{model}“ wurde nicht vollständig geladen, darum ist die gespeicherte Platzierung nicht sicher. Das Modell zuerst neu laden oder entfernen.',
+  'notices.placement.frameUnknown': 'Die gespeicherte Drehung stammt aus einer früheren Version, darum steht das Modell möglicherweise am falschen Ort: {models}. Änderungen an der Position werden erst gespeichert, wenn es neu gedreht oder zurückgesetzt wurde.',
   'notices.federation.unknownCrs': 'unbekanntes KBS',
   'notices.federation.reprojected': '„{file}“ wurde für die Föderationsausrichtung von {source} nach {target} umprojiziert.',
   'notices.federation.notAligned': '„{file}“ konnte nicht am Föderationsanker ausgerichtet werden – {reason}. Das Modell wird in seinem eigenen lokalen Bezugssystem angezeigt und liegt möglicherweise nicht am richtigen Ort.',

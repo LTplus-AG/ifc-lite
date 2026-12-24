@@ -5,7 +5,7 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { carriesGpuInstancedGeometry, rtcConvergeAction } from '@ifc-lite/geometry/rtc-rebase';
 import { realRtcAnchorOf } from '@ifc-lite/geometry/world-frame';
 import { isMeshlessLandXml, meshBearingFrame } from '@/lib/render-frame/meshlessLandXml';
-import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
+import { frameCandidateModels, sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import type { ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import type { FederatedModel, ViewerState } from '@/store';
@@ -283,11 +283,16 @@ function withPivotOffset(entry: PlacementManifestEntry, model: FederatedModel, {
 
 /**
  * Whether `entry` can be from either of two frames: an earlier viewer drew a model that cannot be moved in the workspace's
- * frame when it was opened after the model that gives that frame, and in its own when it was opened before.
+ * frame when it was opened after the model that gives that frame, and in its own when it was opened before. For the model
+ * that gives the frame the two are the same.
  */
-function frameUnknown(entry: PlacementManifestEntry, model: FederatedModel, { workspace }: RecordFrames): boolean {
-  if (entry.pivotOffset || !entry.rotation?.angle || !realRtcAnchorOf({ loadedAt: 0, geometryResult: { coordinateInfo: workspace } })) return false;
-  return hasInstancedShards(model.id) || (!!model.geometryResult && carriesGpuInstancedGeometry(model.geometryResult));
+function frameUnknown(entry: PlacementManifestEntry, model: FederatedModel, { workspace }: RecordFrames, models: ViewerState['models']): boolean {
+  const shared = realRtcAnchorOf({ loadedAt: 0, geometryResult: { coordinateInfo: workspace } }), own = realRtcAnchorOf(model);
+  if (entry.pivotOffset || !entry.rotation?.angle || !shared) return false;
+  if (!hasInstancedShards(model.id) && !(model.geometryResult && carriesGpuInstancedGeometry(model.geometryResult))) return false;
+  const gives = own && own.x === shared.x && own.y === shared.y && own.z === shared.z &&
+    frameCandidateModels(models.values()).every((other) => other.id === model.id || !realRtcAnchorOf(other) || other.loadedAt > model.loadedAt);
+  return !gives;
 }
 
 /** A heading that was restored while its model is loading: the frame the model stands in may not be known yet. */
@@ -323,7 +328,7 @@ export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: V
     if (!placement.unread) continue;
     const failed = isLoading(model) || model.loadState === 'error';
     read.set(id, failed ? 'failed' : undefined);
-    if (!failed && frameUnknown(kept.entry, model, kept.frames)) unknown.add(id);
+    if (!failed && frameUnknown(kept.entry, model, kept.frames, state.models)) unknown.add(id);
     save ||= !failed && kept.key !== placementFrameKey(state);
   }
   let modelPlacement = rebasePlacementPivots(state.modelPlacement, deltas);
@@ -375,7 +380,7 @@ export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, st
     if (loading && entry.rotation?.angle && isLoading(model)) {
       loading.set(id, { entry: record, frames, key: placementFrameKey(state), shift: pivotShift(record, model, frames, state) });
       if (!record.pivotOffset) unread.add(id);
-    } else if (frameUnknown(record, model, frames)) unknown.add(id);
+    } else if (frameUnknown(record, model, frames, state.models)) unknown.add(id);
     return [entry];
   });
   const restored = resolvePlacementManifest(manifest, new Map([...state.models].map(([id, model]) => [id, standing(model, state)])), saved.frame);

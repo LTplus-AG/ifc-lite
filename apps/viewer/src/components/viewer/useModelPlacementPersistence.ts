@@ -8,6 +8,7 @@ import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import type { ModelPlacement } from '@/lib/model-placement/state';
 import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
+import { useFrameUnknownNotice } from './useFrameUnknownNotice';
 
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
@@ -24,6 +25,7 @@ export function useModelPlacementPersistence(): void {
   const lastFrameKey = useRef<string | null>(null);
   const models = useViewerStore((state) => state.models);
   const anchor = useViewerStore((state) => state.anchorModelIdOverride);
+  useFrameUnknownNotice();
   useEffect(() => {
     try {
       const state = useViewerStore.getState();

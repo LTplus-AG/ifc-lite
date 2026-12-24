@@ -136,8 +136,11 @@ export function commitPlacement(state: PlacementState): PlacementState {
 export function commitPlacements(
   state: PlacementState, before: ReadonlyMap<string, ModelPlacement>, after: ReadonlyMap<string, ModelPlacement>,
 ): PlacementState {
-  const changed = [...after].some(([id, value]) => !samePlacement(value,
-    before.get(id) ?? { translation: ZERO_TRANSLATION, rotation: ZERO_ROTATION, locked: value.locked }));
+  const changed = [...after].some(([id, value]) => {
+    const old: ModelPlacement = before.get(id) ?? { translation: ZERO_TRANSLATION, rotation: ZERO_ROTATION, locked: value.locked };
+    // A place that was a guess is certain once it is set, also exactly as it was (#14889).
+    return !samePlacement(value, old) || value.frameUnknown !== old.frameUnknown || value.unread !== old.unread;
+  });
   if (!changed) return cancelPlacement(state);
   const placements = new Map(state.placements);
   for (const [id, value] of after) placements.set(id, value);

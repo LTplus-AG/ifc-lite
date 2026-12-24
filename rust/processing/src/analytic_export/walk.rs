@@ -61,13 +61,15 @@ struct WalkState<'a> {
     result: SweptDiskDescriptions,
     definitions: Option<SweptDiskDefinitions>,
     extrusions: Option<ExtrusionDefinitions>,
-    cache: HashMap<u32, AnalyticSweptDisk>,
+    /// By the unit group a solid was read in and its id, as in `extrusion_cache`.
+    /// The budgets count over all groups.
+    cache: HashMap<(Option<usize>, u32), AnalyticSweptDisk>,
     cached_segments: usize,
     /// Published sources, with the unit group each was read in.
     known_sources: BTreeMap<SweptDiskSourceKey, Option<usize>>,
     total_instances: usize,
     total_source_segments: usize,
-    extrusion_cache: HashMap<u32, AnalyticExtrusion>,
+    extrusion_cache: HashMap<(Option<usize>, u32), AnalyticExtrusion>,
     cached_profile_segments: usize,
     known_extrusions: BTreeMap<SweptDiskSourceKey, Option<usize>>,
     total_extrusion_instances: usize,
@@ -206,18 +208,10 @@ fn extract_with_source_cache(
 }
 
 impl<'a> WalkState<'a> {
-    /// Read product `id` in the units of its project (#14634). Sources and
-    /// mapped transforms read in other units are forgotten.
+    /// Read product `id` in the units of its project (#14634).
     fn enter_units_of(&mut self, id: u32) {
-        let before = self.routers.group();
         self.unit_scale = self.routers.enter(id, &mut self.decoder).unit_scale();
-        if self.routers.group() != before {
-            self.cache.clear();
-            self.cached_segments = 0;
-            self.extrusion_cache.clear();
-            self.cached_profile_segments = 0;
-            self.mapped_sources.clear();
-        }
+        self.mapped_sources.enter(self.routers.group());
     }
 
     fn walk_product(&mut self, id: u32, stack: Vec<WalkItem>) -> ProductWalk {

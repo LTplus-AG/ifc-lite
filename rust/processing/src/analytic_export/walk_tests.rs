@@ -267,3 +267,43 @@ fn issue_5786_target_parse_error_precedes_origin_parse_error() {
         "target parse must win over independently malformed origin: {:?}",
         result.descriptions.diagnostics);
 }
+
+/// #14634: products of a millimetre and a metre project take turns in the file
+/// and draw one map. It is read once per unit, not once per product.
+#[test]
+fn a_map_drawn_by_two_projects_in_turn_is_read_once_per_unit() {
+    let fixture = include_str!("../../../geometry/tests/fixtures/swept_disk_trimmed_line.ifc");
+    let bar = |id: u32| {
+        format!("#{id}=IFCREINFORCINGBAR('00000000000000000000{id}',$,'Bar',$,$,#30,#49,$,$,29.,0.,$,.NOTDEFINED.,$);\n")
+    };
+    let added = format!(
+        "{}{}{}#101=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#105=IFCUNITASSIGNMENT((#101,#2,#3,#4));\n\
+         #120=IFCPROJECT('0000000000000000000120',$,'Metres',$,$,$,$,(#15),#105);\n\
+         #130=IFCSITE('0000000000000000000130',$,'S',$,$,#30,$,$,.ELEMENT.,$,$,$,$,$);\n\
+         #131=IFCRELAGGREGATES('0000000000000000000131',$,$,$,#120,(#130));\n\
+         #132=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000132',$,$,$,(#51,#53),#130);\n\
+         ENDSEC;\nEND-ISO-10303-21;",
+        bar(51), bar(52), bar(53)
+    );
+    let model = fixture.replace("ENDSEC;\nEND-ISO-10303-21;", &added);
+    for definitions in [false, true] {
+        let mut cached = MappedSourceCache::new();
+        let actual = extract_with_source_cache(model.as_bytes(), None, definitions, true, false, &mut cached);
+        let mut uncached = MappedSourceCache::new();
+        uncached.enabled = false;
+        let expected = extract_with_source_cache(model.as_bytes(), None, definitions, true, false, &mut uncached);
+
+        assert_eq!((cached.loads, cached.hits, uncached.loads), (2, 2, 4));
+        for (id, radius) in [(50, 0.0145), (51, 14.5), (52, 0.0145), (53, 14.5)] {
+            let bar = &actual.descriptions.elements[&id][0];
+            assert!((bar.radius - radius).abs() < 1e-12, "bar #{id} has a radius of {} m", bar.radius);
+        }
+        assert_eq!(serde_json::to_value(&actual.descriptions).unwrap(),
+            serde_json::to_value(&expected.descriptions).unwrap());
+        assert_eq!(serde_json::to_value(&actual.definitions).unwrap(),
+            serde_json::to_value(&expected.definitions).unwrap());
+        if definitions {
+            assert_eq!(actual.definitions.unwrap().sources.len(), 2, "one source per unit");
+        }
+    }
+}

@@ -20,6 +20,7 @@ import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
 import { rehomeSpaceContents } from './edit/space-contents.js';
 import { moveSpaceBoundaries, type MergedArea } from './edit/space-boundaries.js';
 import { moveSpaceMemberships } from './edit/space-memberships.js';
+import { joinSplitMemberships } from './edit/split-memberships.js';
 import { deriveSplitGlobalId, globalIdTakenIn, keepAsText, keepsFirstPiece, type GlobalIdScope } from './edit/split-guid.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { polygonArea as polyArea, pointInPolygon as pointInPoly } from './polygon-2d.js';
@@ -226,6 +227,8 @@ export function syncRoomLayoutInStore(store: IfcDataStore, editor: StoreEditor, 
       const plan = keepers.get(face.face);
       if (!plan?.cut.length) continue;
       const added = splitRoomInStore(store, draft, plan, face, globalIdScopes, options);
+      // Before the merges: what the room takes over from a merged one is not for its pieces.
+      joinSplitMemberships(store, draft, plan.link.expressId, added, options);
       splits.push({ plan, added });
       out.created.push(...added); out.remesh.push(plan.link.expressId, ...added);
     }

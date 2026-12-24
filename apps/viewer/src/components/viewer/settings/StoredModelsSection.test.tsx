@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { act } from 'react';
 import { setLocale } from '@/i18n';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
 import { FolderOpfs } from '@/test/folder-opfs.js';
@@ -21,10 +22,17 @@ const button = (label: string, root: ParentNode = document) =>
 const dialog = () => document.querySelector('[role="alertdialog"]');
 const says = (text: string) => waitFor(() => document.body.textContent!.includes(text), text);
 
+/** Holds the folder's lock as another tab does that has the file open. */
+function openElsewhere(key: string): { close: () => void } {
+  const owner = {};
+  void opfs.env(owner).locks.request(`ifc-lite:unbounded:m_${key}`, { mode: 'shared' }, () => new Promise(() => {}));
+  return { close: () => opfs.release(owner) };
+}
+
 /** Opens the page with 3 MiB stored in two folders nobody uses, and 5 MiB in one that another tab has open. */
 async function openPage(): Promise<void> {
   opfs.seed(A, MIB, 1); opfs.seed(B, 2 * MIB, 2); opfs.seed(C, 5 * MIB, 3);
-  void opfs.env({}).locks.request(`ifc-lite:unbounded:m_${C}`, { mode: 'shared' }, () => new Promise(() => {}));
+  openElsewhere(C);
   render(<><StoredModelsSection /><ConfirmDialogHost /></>);
   await says('8 MB used, 3 MB of it can be cleared');
 }
@@ -74,5 +82,31 @@ describe('Settings > Privacy > Stored models (#14851)', () => {
     await says('1 entry could not be deleted');
     await says('2 MB freed.');
     assert.deepEqual(opfs.keys(), [A, C]);
+  });
+
+  for (const [how, back] of [
+    ['the window has the focus again', () => window.dispatchEvent(new Event('focus'))],
+    ['the tab is shown again', () => document.dispatchEvent(new Event('visibilitychange'))],
+  ] as const) it(`offers the space of a model that was closed in another tab, when ${how}`, async () => {
+    opfs.seed(A, 5 * MIB, 1);
+    const tab = openElsewhere(A);
+    render(<StoredModelsSection />);
+    await says('5 MB used, 0 MB of it can be cleared');
+    assert.equal(button('Clear stored models')!.disabled, true);
+    tab.close();
+    act(() => { back(); });
+    await says('5 MB used, 5 MB of it can be cleared');
+    assert.equal(button('Clear stored models')!.disabled, false);
+    assert.equal(document.body.textContent!.includes('stays because its model is open'), false);
+  });
+
+  for (const [bytes, size] of [[40 * 1024, '40 kB'], [700, '700 byte']] as const) it(`never shows ${bytes} bytes as nothing`, async () => {
+    opfs.seed(A, bytes, 1);
+    render(<><StoredModelsSection /><ConfirmDialogHost /></>);
+    await says(`${size} used, ${size} of it can be cleared`);
+    await pressClear();
+    assert.ok(dialog()!.textContent!.includes(`frees ${size}.`));
+    click(button('Clear stored models', dialog()!)!);
+    await says(`${size} freed.`);
   });
 });

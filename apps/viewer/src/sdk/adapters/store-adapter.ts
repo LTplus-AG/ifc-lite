@@ -48,6 +48,7 @@ import { encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/ent
 import { entityForPath, pathForGuid } from '@/lib/collab/entity-paths.js';
 import { ensureSourceRoomEntities, initialRoomAttributes } from './store-adapter-collab.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { mutationDenialMessage, mutationPermission } from '../../store/mutation-permission.js';
 import { recordResolvedModellingCommit, removeProductWithHistory } from '@/store/slices/mutation-modelling-records';
 import { mirrorNewRoofDefinition } from '@/store/slices/mutation-roof';
@@ -248,6 +249,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       return withWallAutojoinAppend(dataStore, editor.getMutationView(), def.type, () => {
         const ref = editor.addEntity(def.type, def.attributes as Parameters<StoreEditor['addEntity']>[1]);
         mirrorCreatedEntity(modelId, editor, ref.expressId, dataStore);
+        mirrorTreeMoves(store.getState(), normalizedId, dataStore, editor.getMutationView(), [ref.expressId]);
         return { modelId: normalizedId, expressId: ref.expressId };
       });
     },
@@ -329,6 +331,7 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
             type ? (referenceAttributeSlotsForStore(dataStore, type)[index] ?? false) : false,
           ) : value ?? null,
         );
+        if (dataStore) mirrorTreeMoves(store.getState(), normalizeMutationModelId(store.getState(), ref.modelId), dataStore, editor.getMutationView(), [ref.expressId]);
       }
     },
     addColumn(modelId: string, storeyExpressId: number, params: Parameters<StoreBackendMethods['addColumn']>[2]): EntityRef {

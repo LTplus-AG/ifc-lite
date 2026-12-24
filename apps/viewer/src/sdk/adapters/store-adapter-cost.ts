@@ -8,6 +8,7 @@ import type { createCostStoreBackend, EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import { encodeRoomAttributeValue, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import { ensureSourceRoomEntities } from './store-adapter-collab.js';
 import type { StoreApi } from './types.js';
@@ -88,15 +89,18 @@ export function mirrorStoreOverlayDelta(
     state.mirrorAttributeEdit(modelId, id, name, encodeRoomAttributeValue(dataStore, value, mayRefer));
   // One room transaction: what was sent before a refusal is taken back before anyone sees it (#14700). A removal
   // cannot be, so those go last.
-  let failure: unknown;
+  let failure: unknown, takeBackMoves = () => {};
   const published = ensureSourceRoomEntities(store, modelId, editor, created, dataStore, undefined, () => {
     let sent = 0;
     try {
       if (created.length > 0) afterCreate?.();
       for (; sent < edits.length; sent++) send(edits[sent], edits[sent].value);
+      // Before the removals: a storey takes the places of all it still holds with it.
+      takeBackMoves = mirrorTreeMoves(state, modelId, dataStore, view, [...created, ...edits.map(({ id }) => id)]);
       for (const id of removed) state.mirrorEntityRemove(modelId, id);
     } catch (error) {
       failure = error;
+      takeBackMoves();
       // The one that failed too: it can have reached the room before it did.
       for (const edit of edits.slice(0, sent + 1).reverse()) {
         try { send(edit, edit.prior); }

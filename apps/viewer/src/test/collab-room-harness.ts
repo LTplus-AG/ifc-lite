@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import * as collab from '@ifc-lite/collab';
 import type { CollabSession, ModelSlotRef } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { Ifc5Exporter } from '@ifc-lite/export';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { createModelSlice, type ModelSlice } from '../store/slices/modelSlice.js';
@@ -219,4 +220,20 @@ export function texturePixel(mesh: MeshData): number[] {
   const tex = mesh.texture;
   assert.ok(tex, 'hydrated mesh carries its texture');
   return Array.from(tex.rgba.slice(0, 3));
+}
+
+interface FileNode { path: string; children?: Record<string, string>; attributes?: Record<string, unknown> }
+/** The default IFCX download: every node by name, with the name of the node that holds it. */
+export function download(store: IfcDataStore): Map<string, string | undefined> {
+  const { data } = JSON.parse(new Ifc5Exporter(store, null).export().content) as { data: FileNode[] };
+  assert.equal(new Set(data.map((node) => node.path)).size, data.length, 'every node is written once');
+  const held = data.flatMap((node) => Object.values(node.children ?? {})), paths = new Set(data.map((node) => node.path));
+  assert.deepEqual(held.filter((child) => !paths.has(child)), [], 'no edge points at a node that is not there');
+  assert.equal(new Set(held).size, held.length, 'nothing is held twice');
+  const nameOf = new Map(data.map((node) => [node.path, node.attributes?.['bsi::ifc::prop::Name'] as string | undefined]));
+  const holder = new Map(data.flatMap((node) => Object.values(node.children ?? {}).map((child) => [child, nameOf.get(node.path)] as const)));
+  return new Map(data.flatMap((node) => {
+    const name = nameOf.get(node.path);
+    return name ? [[name, holder.get(node.path)] as const] : [];
+  }));
 }

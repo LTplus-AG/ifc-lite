@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { extractPredefinedPropertySetNames, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertySet, PropertyValue, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySetContext } from './step-property-set-readers.js';
@@ -30,6 +30,38 @@ export function asMetadataReadView(view: MutablePropertyView | null | undefined)
     : undefined;
 }
 
+/** Parser rows as `PropertySet[]`, record ids kept. */
+function asPropertySets(rows: ReturnType<typeof extractPropertiesOnDemand>): PropertySet[] {
+  return rows.map(set => copySetIdentity(set, {
+    name: set.name, globalId: set.globalId ?? '',
+    properties: set.properties.map(property => copySetIdentity(property, { ...property, value: property.value as PropertyValue } as Property)),
+    ...(set.predefined ? { predefined: true as const } : {}),
+  }));
+}
+
+/**
+ * The file's own property sets of `entityId`, for a view that has no reader for
+ * them; undefined when the view reads its own (or is too old to say). Without
+ * them an edited set would be written with the edited property alone. Passed to
+ * `getForEntity` and never installed on the view, so the caller's view reads the
+ * same after an export as before it, and each export reads its own store.
+ */
+export function storePropertyBase(store: IfcDataStore, view: MutablePropertyView, entityId: number): PropertySet[] | undefined {
+  if (typeof view.hasPropertyBase !== 'function' || view.hasPropertyBase()) return undefined;
+  const baseId = view.resolveBaseEntityId?.(entityId) ?? entityId;
+  // A model without STEP bytes (server, table) has its properties in the table alone.
+  if (!store.source?.length) return store.properties?.getForEntity(baseId) ?? [];
+  return asPropertySets(extractPropertiesOnDemand(store, baseId, asMetadataReadView(view), entityId));
+}
+
+/** Refuse the edits that a view without a reader accepted and that `base`, which it could not see, shows to be wrong. */
+export function refuseBlindSetEdits(store: IfcDataStore, view: MutablePropertyView, entityId: number, base: readonly PropertySet[]): void {
+  if (typeof view.refuseBlindEdits !== 'function') return;
+  const current = asMetadataReadView(view);
+  // Also names the predefined sets whose values the parser cannot read.
+  view.refuseBlindEdits(entityId, base, current && extractPredefinedPropertySetNames(store, view.resolveBaseEntityId(entityId), current, entityId));
+}
+
 /** A new occurrence's saved definitions are reached through its new
  * relationships, rather than its id in the immutable source's metadata map.
  * Read those definitions with the canonical parser before applying its overlay;
@@ -48,16 +80,7 @@ export function overlayPropertyBase(
   };
   const view = asMetadataReadView(ctx.mutationView);
   return {
-    properties: extractPropertiesOnDemand(source, entityId, view).map(set => copySetIdentity(set, {
-      name: set.name, globalId: set.globalId ?? '',
-      properties: set.properties.map(property => {
-        const copy: Property = { ...property, value: property.value as PropertyValue };
-        const expressId = (property as Property & { expressId?: number }).expressId;
-        if (expressId !== undefined) Object.defineProperty(copy, 'expressId', { value: expressId });
-        return copy;
-      }),
-      ...(set.predefined ? { predefined: true as const } : {}),
-    })),
+    properties: asPropertySets(extractPropertiesOnDemand(source, entityId, view)),
     quantities: extractQuantitiesOnDemand(source, entityId).map(set => copySetIdentity(set, {
       // Saved identities belong to the source, not a derived set of this new owner.
       name: set.name, globalId: '', quantities: set.quantities,

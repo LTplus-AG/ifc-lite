@@ -17,6 +17,7 @@
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { keepDeletion, markDeleted } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { historyBefore, historyForEntity, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
@@ -221,13 +222,27 @@ function markShownAgain(overlay: Overlay, edits: Iterable<Mutation>, concerned: 
 }
 
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
-export interface Replaying { id: string | null; readonly revision: () => number }
+export interface Replaying { id: string | null; readonly revision: () => number; readonly hasPropertyBase: () => boolean }
 
 /** Run the writes that undo or redo `record`, and mark it if they wrote anything. In the order of an undo stack the
  * journal then replays to the state of the session. Known limit: when a single value is undone or redone out of
  * order around a deletion of its whole set, the replay can differ in the unit, the type or the order of a member,
  * or show a member that the session does not. */
 export function replayRecorded<T>(
+  context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
+): T {
+  // A deletion that a view without a property reader redoes leaves its mark again, which the write alone cannot know (#14977).
+  const marked = direction === 'redo' && record.type === 'DELETE_PROPERTY' && !record.rows;
+  const result = settleReplay(context, record, direction, !marked ? write : () => {
+    const written = write();
+    markDeleted(context(), record);
+    return written;
+  }, replaying);
+  if (direction === 'undo' && replaying.id === null && !replaying.hasPropertyBase() && scopeOf(record)?.[0] === 'property') keepDeletion(context(), record, record);
+  return result;
+}
+
+function settleReplay<T>(
   context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
 ): T {
   if (replaying.id === record.id) return write();

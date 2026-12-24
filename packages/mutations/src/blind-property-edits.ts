@@ -1,0 +1,92 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Edits of a view without a property reader (`hasPropertyBase() === false`),
+ * which sees only what the session wrote (#14977). The file may hold more, so a
+ * deletion must leave a mark, and an export must refuse the edits that went
+ * wrong because the session did not see the file's own sets.
+ */
+
+import type { PropertySet } from '@ifc-lite/data';
+import { historyBefore, historyForEntity, historyRow } from './indexed-mutation-history.js';
+import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
+import { removedMemberIds } from './rename-member-visibility.js';
+import { setPropertyMutations } from './same-name-set-claims.js';
+import { propertyKey, type Mutation } from './types.js';
+
+type Overlay = PropertyOverlayContext & { mutationHistory: Mutation[] };
+type Member = Pick<Mutation, 'entityId' | 'psetName' | 'propName'>;
+
+/** Mark a property as deleted where the view cannot see whether the file has it. */
+export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, propName }: Member): boolean {
+  if (psetName === undefined || propName === undefined || ctx.hasPropertyBase()
+    || readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName)) return false;
+  ctx.setPropertyMutation(entityId, propertyKey(entityId, psetName, propName), { operation: 'DELETE' }, [psetName, propName]);
+  return true;
+}
+
+/** Mark it again when the newest edit in effect is its deletion: the undo of a creation removes the row with the mark.
+ * `undone` is the record that was undone, if the caller names one. */
+export function keepDeletion(ctx: Overlay, member: Member, undone?: Mutation): void {
+  const { entityId, psetName, propName } = member, { mutationHistory: history } = ctx;
+  if (psetName === undefined || propName === undefined || ctx.hasPropertyBase()
+    || readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, propName)) return;
+  const newestFirst = undone && historyRow(history, undone.id) ? historyBefore(history, undone) : historyForEntity(history, entityId).reverse();
+  for (const row of newestFirst) {
+    if (row.undone || row.psetName !== psetName || (row.propName !== propName && row.setOverlay?.after.kind !== 'property')) continue;
+    if (row.type === 'DELETE_PROPERTY') markDeleted(ctx, member);
+    return;
+  }
+}
+
+/** The state of one element that `refuseBlindEdits` reads. */
+type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets'>;
+
+/**
+ * Throw for an edit that a view without a reader accepted and an export cannot
+ * write correctly. `base` is what the session could not see: the file's own sets
+ * of the element. `predefined` names its predefined sets, also unreadable ones.
+ */
+export function refuseBlindEdits(ctx: Rows, entityId: number, base: readonly PropertySet[], predefined: Iterable<string>): void {
+  const rowsOf = (set: string) => setPropertyMutations(entityId, set, ctx.propertyKeysByEntity, ctx.propertyMutations, ctx.propertyTargets);
+  const masked = (set: string) => ctx.deletedPsets.has(`${entityId}:${set}`);
+  const created = ctx.newPsets.get(entityId);
+  const ordinary = base.filter(set => !set.predefined), ordinaryNames = new Set(ordinary.map(set => set.name));
+  for (const name of new Set([...base.filter(set => set.predefined).map(set => set.name), ...predefined])) {
+    if (ordinaryNames.has(name) || !(created?.has(name) || masked(name) || rowsOf(name).length)) continue;
+    throw new Error(`Cannot export the edit of "${name}" on #${entityId}: it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
+  }
+
+  const refuseRename = (subject: string, reason: string) => {
+    throw new Error(`Cannot export the rename of ${subject} on #${entityId}: the session had no property reader, ${reason}. Set one with setOnDemandExtractor before the first edit.`);
+  };
+  // Every place that a rename wrote. A view with a reader names the file's property there, a blind one cannot.
+  const targets = new Set([...ctx.propertyKeysByEntity.get(entityId) ?? []].map(key => ctx.propertyTargets.get(key)?.[0]));
+  const written = [...targets].flatMap(set => set === undefined ? [] : rowsOf(set).map(([, row]) => row))
+    .filter(row => row.operation === 'SET' && row.renameDestination);
+  for (const { renamedFrom, name } of created?.values() ?? []) {
+    if (renamedFrom === undefined) continue;
+    const seen = new Set(rowsOf(renamedFrom).map(([member]) => member));
+    // A deletion with a reader leaves a row for each property of the set.
+    if (masked(renamedFrom) && ordinary.some(set => set.name === renamedFrom && set.properties.some(property => !seen.has(property.name)))) {
+      refuseRename(`"${renamedFrom}"`, 'so the set\'s other properties were not renamed');
+    }
+    if (ordinaryNames.has(name) && !masked(name)) refuseRename(`"${renamedFrom}"`, `and the file has a set "${name}" too`);
+  }
+  const claimed = new Set(written.map(row => row.renamedFrom && JSON.stringify([row.renamedFrom.psetName, row.renamedFrom.property.name])));
+  const blind = written.some(row => !row.renamedFrom);
+  for (const set of ordinary) {
+    if (masked(set.name)) continue;
+    for (const [name, row] of rowsOf(set.name)) {
+      if (!set.properties.some(property => property.name === name)) continue;
+      if (blind && row.renameRemoval && !removedMemberIds(row) && !claimed.has(JSON.stringify([set.name, name]))) {
+        refuseRename(`"${set.name}.${name}"`, 'so the type and unit it has in the file are unknown');
+      }
+      if (row.operation === 'SET' && row.renameDestination && !row.renamedFrom && !row.deleteAll && !row.renameRemoval && !removedMemberIds(row)) {
+        refuseRename(`a property to "${set.name}.${name}"`, 'and the file has a property of that name too');
+      }
+    }
+  }
+}

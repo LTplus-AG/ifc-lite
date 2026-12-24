@@ -19,6 +19,7 @@ export function changesForEntity(state: EffectiveChangesSnapshot, id: number, at
     deletedQsets: new Set([...state.deletedQsets].filter(key => key.startsWith(`${id}:`))),
     propertyKeysByEntity: one(state.propertyKeysByEntity), quantityKeysByEntity: one(state.quantityKeysByEntity),
     propertyMutations: rows(state.propertyMutations, state.propertyKeysByEntity.get(id) ?? []),
+    propertyTargets: state.propertyTargets,
     quantityMutations: rows(state.quantityMutations, state.quantityKeysByEntity.get(id) ?? []),
     newEntities: one(state.newEntities), tombstones: member(state.tombstones), forgottenCreatedEntities: member(state.forgottenCreatedEntities),
   };

@@ -1,0 +1,475 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A view without a property reader sees only its own edits. The exporter used
+ * to write an edited set from those alone, so the set's other properties were
+ * gone from the file (#14977). It now reads them from its own store, and the
+ * file is the one a view with a reader gives.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
+import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor, replayPropertyMutation, restoreOverlay, snapshotOverlay, type Mutation } from '@ifc-lite/mutations';
+import { ATTR, type IfcxFile } from '@ifc-lite/ifcx';
+import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
+import { ParquetExporter } from './parquet-exporter.js';
+import { StepExporter } from './step-exporter.js';
+
+const guid = (n: number) => `0OSuGGYUFyIf0LtE2900${String(n).padStart(2, '0')}`;
+const SOURCE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition[DesignTransferView]'),'2;1');
+FILE_NAME('base.ifc','2026-08-08T10:00:00',(''),(''),'ifc-lite','ifc-lite','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'P',$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#4=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#5=IFCBUILDINGSTOREY('${guid(5)}',$,'S',$,$,$,$,$,.ELEMENT.,0.);
+#6=IFCRELAGGREGATES('${guid(6)}',$,$,$,#1,(#5));
+#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(7)}',$,$,$,(#8,#9,#40),#5);
+#8=IFCWALL('${guid(8)}',$,'W1',$,$,$,$,$,$);
+#9=IFCWALL('${guid(9)}',$,'W2',$,$,$,$,$,$);
+#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);
+#21=IFCPROPERTYSINGLEVALUE('B',$,IFCIDENTIFIER('b'),$);
+#22=IFCPROPERTYSINGLEVALUE('Depth',$,IFCLENGTHMEASURE(120.),#4);
+#23=IFCPROPERTYSET('${guid(23)}',$,'Pset_X','About X',(#20,#21,#22));
+#24=IFCRELDEFINESBYPROPERTIES('${guid(24)}',$,$,$,(#8,#9),#23);
+#25=IFCPROPERTYSINGLEVALUE('D1',$,IFCLABEL('d1'),$);
+#26=IFCPROPERTYSET('${guid(26)}',$,'Pset_Dup',$,(#25));
+#27=IFCRELDEFINESBYPROPERTIES('${guid(27)}',$,$,$,(#8),#26);
+#28=IFCPROPERTYSINGLEVALUE('D2',$,IFCLABEL('d2'),$);
+#29=IFCPROPERTYSET('${guid(29)}',$,'Pset_Dup',$,(#28));
+#19=IFCRELDEFINESBYPROPERTIES('${guid(19)}',$,$,$,(#8),#29);
+#30=IFCDOORTYPE('${guid(30)}',$,'T',$,$,(#31,#34),$,$,$,.DOOR.,.NOTDEFINED.,$,$);
+#31=IFCPROPERTYSET('${guid(31)}',$,'Pset_T',$,(#32,#33));
+#32=IFCPROPERTYSINGLEVALUE('TA',$,IFCLABEL('ta'),$);
+#33=IFCPROPERTYSINGLEVALUE('TB',$,IFCIDENTIFIER('tb'),$);
+#34=IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,50.,$,$,$,$,$,$,$,$,$,$,$,$);
+#40=IFCDOOR('${guid(40)}',$,'D',$,$,$,$,$,$,$,$,$,$);
+#41=IFCRELDEFINESBYTYPE('${guid(41)}',$,$,$,(#40),#30);
+ENDSEC;
+END-ISO-10303-21;`;
+
+const WALL = 8;
+const TYPE = 30;
+const DOOR = 40;
+
+type Edit = (view: MutablePropertyView, store: IfcDataStore) => void;
+type Reader = 'none' | 'empty table' | 'reader';
+
+const parse = (text = SOURCE): Promise<IfcDataStore> =>
+  new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+const decode = (content: Uint8Array) => new TextDecoder().decode(content);
+
+function makeView(store: IfcDataStore, reader: Reader): MutablePropertyView {
+  const view = new MutablePropertyView(reader === 'empty table' ? store.properties : null, 'm');
+  if (reader === 'reader') {
+    view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+    view.setPredefinedSetNames((id, owner, current = view) => extractPredefinedPropertySetNames(store, id, current, owner));
+  }
+  return view;
+}
+
+function step(store: IfcDataStore, view: MutablePropertyView, deltaOnly = false): string {
+  return decode(new StepExporter(store, view).export({ schema: 'IFC4', deltaOnly }).content);
+}
+
+/** The file without its header and without the GlobalIds that are new in every export. */
+function comparable(text: string): string[] {
+  return text.slice(text.indexOf('DATA;')).split('\n')
+    .map(line => line.replace(/\('([^']{22})'/, (all, id: string) => (SOURCE.includes(id) ? all : "('new'")));
+}
+
+async function exportWith(reader: Reader, edit: Edit, deltaOnly = false): Promise<string> {
+  const store = await parse();
+  const view = makeView(store, reader);
+  edit(view, store);
+  return step(store, view, deltaOnly);
+}
+
+/** `set.property` → value and type, as a new parse of the file reads them for `id`. */
+async function readBack(text: string, id: number): Promise<Record<string, unknown>> {
+  const sets = extractPropertiesOnDemand(await parse(text), id);
+  return Object.fromEntries(sets.flatMap(set => set.properties.map(p => [`${set.name}.${p.name}`, [p.value, p.dataType, p.unit]])));
+}
+
+/** One step of an undo stack, as a host runs it. */
+function replay(view: MutablePropertyView, record: Mutation, direction: 'undo' | 'redo'): void {
+  view.replayRecord(record, direction, () => {
+    if (record.setOverlay) view.restoreSetOverlay(direction === 'undo' ? record.setOverlay.before : record.setOverlay.after);
+    else replayPropertyMutation(view, record, direction, true);
+  });
+}
+
+const editB = (view: MutablePropertyView): void => { view.setProperty(WALL, 'Pset_X', 'B', 'new'); };
+
+describe('an edited property set of a view without a property reader (#14977)', () => {
+  for (const reader of ['none', 'empty table'] as const) {
+    it(`${reader}: keeps the other properties, their units and the type of the edited one`, async () => {
+      const text = await exportWith(reader, editB);
+      expect(await readBack(text, WALL)).toMatchObject({
+        'Pset_X.A': ['a', 'IFCLABEL', undefined],
+        'Pset_X.B': ['new', 'IFCIDENTIFIER', undefined],
+        'Pset_X.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
+      });
+      expect(await readBack(text, 9)).toMatchObject({ 'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined] });
+    });
+  }
+
+  it('keeps the type and unit the edit names itself', async () => {
+    const text = await exportWith('none', view => {
+      view.setProperty(WALL, 'Pset_X', 'B', 'text', PropertyValueType.String, undefined, false, 'IFCTEXT');
+    });
+    expect(await readBack(text, WALL)).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined], 'Pset_X.B': ['text', 'IFCTEXT', undefined] });
+  });
+
+  // The file must not depend on whether the session had a reader.
+  const cases: Record<string, Edit> = {
+    'one changed property': editB,
+    'one added property': view => { view.setProperty(WALL, 'Pset_X', 'C', 'c'); },
+    'a changed measure': view => { view.setProperty(WALL, 'Pset_X', 'Depth', 80, PropertyValueType.Real); },
+    'an edit through a session with a StoreEditor': (view, store) => {
+      const editor = new StoreEditor(store, view);
+      editor.setPositionalAttribute(WALL, 2, 'Renamed');
+      view.setProperty(WALL, 'Pset_X', 'B', 'new');
+    },
+    'an edited property deleted again': view => {
+      view.setProperty(WALL, 'Pset_X', 'B', 'new');
+      view.deleteProperty(WALL, 'Pset_X', 'B');
+    },
+    'a deleted set': view => { view.deletePropertySet(WALL, 'Pset_X'); },
+    'an edited set deleted': view => {
+      view.setProperty(WALL, 'Pset_X', 'B', 'new');
+      view.deletePropertySet(WALL, 'Pset_X');
+    },
+    'a deleted set made again': view => {
+      view.deletePropertySet(WALL, 'Pset_X');
+      view.setProperty(WALL, 'Pset_X', 'C', 'c');
+    },
+    'a set created over one of the file': view => { view.createPropertySet(WALL, 'Pset_X', [{ name: 'C', value: 'c' }]); },
+    'a new set': view => { view.setProperty(WALL, 'Pset_New', 'C', 'c'); },
+    'one of two sets of the same name': view => { view.setProperty(WALL, 'Pset_Dup', 'D2', 'new'); },
+    'a detached set beside its edited namesake': view => {
+      view.deletePropertySet(WALL, 'Pset_Dup', { globalId: guid(26) });
+      view.setProperty(WALL, 'Pset_Dup', 'D2', 'new');
+    },
+    'a set a type owns': view => { view.setProperty(TYPE, 'Pset_T', 'TB', 'new'); },
+    'an occurrence whose set comes from its type': view => { view.setProperty(DOOR, 'Pset_T', 'TB', 'new'); },
+    'a created element': (view, store) => {
+      const wall = new StoreEditor(store, view).addEntity('IfcWall', [guid(90), null, 'New', null, null, null, null, null, null]);
+      view.setProperty(wall.expressId, 'Pset_X', 'B', 'new');
+    },
+    'a copy that reads the sets of its original': (view, store) => {
+      const wall = new StoreEditor(store, view).addEntity('IfcWall', [guid(90), null, 'New', null, null, null, null, null, null]);
+      view.setEntityAlias(wall.expressId, WALL);
+      view.setProperty(wall.expressId, 'Pset_X', 'B', 'new');
+    },
+  };
+  for (const [name, edit] of Object.entries(cases)) {
+    it(`writes the same file with and without a reader: ${name}`, async () => {
+      const expected = comparable(await exportWith('reader', edit));
+      expect(comparable(await exportWith('none', edit))).toEqual(expected);
+      expect(comparable(await exportWith('empty table', edit))).toEqual(expected);
+    });
+  }
+
+  it('writes the same changes-only file with and without a reader', async () => {
+    const text = await exportWith('none', editB, true);
+    expect(comparable(text)).toEqual(comparable(await exportWith('reader', editB, true)));
+    expect(text).toContain("IFCIDENTIFIER('new')");
+  });
+
+  it('writes the same merged file, and the same file from exportAsync', async () => {
+    const run = async (reader: Reader) => {
+      const store = await parse();
+      const view = makeView(store, reader);
+      editB(view);
+      const merged = await new MergedExporter([{ id: 'a', name: 'A', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' });
+      const single = await new StepExporter(store, view).exportAsync({ schema: 'IFC4' });
+      return [comparable(decode(merged.content)), comparable(decode(single.content))];
+    };
+    const bare = await run('none');
+    expect(bare).toEqual(await run('reader'));
+    for (const lines of bare) expect(lines.filter(line => line.includes("'Pset_X'"))).toHaveLength(2);
+  });
+
+  it('IFCX: keeps the properties of every element, edited or not', async () => {
+    const run = async (reader: Reader) => {
+      const store = await parse();
+      const view = makeView(store, reader);
+      editB(view);
+      const { content } = new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false });
+      return (content.match(/"bsi::ifc::v5a::Pset_[^"]*"/g) ?? []).sort();
+    };
+    const expected = await run('reader');
+    expect(expected.filter(key => key.includes('Pset_X::A'))).toHaveLength(2);
+    expect(await run('none')).toEqual(expected);
+    expect(await run('empty table')).toEqual(expected);
+  });
+
+  it('an undone edit leaves the values of the file', async () => {
+    const text = await exportWith('none', view => {
+      editB(view);
+      view.deleteProperty(WALL, 'Pset_X', 'B', true); // what an undo of a created property runs
+    });
+    expect(await readBack(text, WALL)).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined], 'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined] });
+  });
+
+  it('never replaces a reader the caller set', async () => {
+    const store = await parse();
+    const view = makeView(store, 'none');
+    view.setOnDemandExtractor(() => [{ name: 'Pset_X', properties: [{ name: 'FromCaller', type: PropertyValueType.String, value: 'mine' }] }]);
+    editB(view);
+    const text = step(store, view);
+    expect(Object.keys(await readBack(text, WALL)).filter(key => key.startsWith('Pset_X'))).toEqual(['Pset_X.FromCaller', 'Pset_X.B']);
+    expect(view.getForEntity(WALL)[0].properties.map(p => p.name)).toEqual(['FromCaller', 'B']);
+  });
+
+  it('leaves the view as it was, and reads each store it exports against', async () => {
+    const store = await parse();
+    const view = makeView(store, 'none');
+    editB(view);
+    const before = JSON.stringify(view.getForEntity(WALL));
+    expect(await readBack(step(store, view), WALL)).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined] });
+    expect(view.hasPropertyBase()).toBe(false);
+    expect(JSON.stringify(view.getForEntity(WALL))).toBe(before);
+
+    const second = await parse(SOURCE.replace("IFCLABEL('a')", "IFCLABEL('second')"));
+    expect(await readBack(step(second, view), WALL)).toMatchObject({ 'Pset_X.A': ['second', 'IFCLABEL', undefined] });
+  });
+
+  describe('undo and redo', () => {
+    const sequences: Record<string, Edit[]> = {
+      'edit, delete': [editB, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }],
+      'edit, delete, edit again': [editB, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again'); }],
+      'edit, edit again, delete': [editB, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again'); }, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }],
+      'edit, delete the set, add a property': [editB, view => { view.deletePropertySet(WALL, 'Pset_X'); }, view => { view.setProperty(WALL, 'Pset_X', 'C', 'c'); }],
+    };
+    /** Every edit, every undo, every redo, and every undo again. After each step `read` gives what is compared. */
+    async function walk(reader: Reader, edits: Edit[], reopen: boolean, read: (store: IfcDataStore, view: MutablePropertyView) => string): Promise<string[]> {
+      const store = await parse(), seen: string[] = [];
+      let view = makeView(store, reader);
+      const at = (run: () => void) => {
+        if (reopen) {
+          const saved = snapshotOverlay(view, { sourceContentHash: 'a'.repeat(64) });
+          restoreOverlay(view = makeView(store, reader), saved, { sourceContentHash: 'a'.repeat(64) });
+        }
+        run();
+        seen.push(read(store, view));
+      };
+      const records: Mutation[] = [];
+      for (const edit of edits) at(() => { edit(view, store); records.push(view.getMutations().at(-1)!); });
+      const undone = [...records].reverse();
+      for (const record of undone) at(() => replay(view, record, 'undo'));
+      for (const record of records) at(() => replay(view, record, 'redo'));
+      for (const record of undone) at(() => replay(view, record, 'undo'));
+      return seen;
+    }
+    const file = (store: IfcDataStore, view: MutablePropertyView) => comparable(step(store, view)).join('\n');
+
+    for (const [name, edits] of Object.entries(sequences)) {
+      it(`writes the same file as with a reader after every step: ${name}`, async () => {
+        const expected = await walk('reader', edits, false, file);
+        expect(new Set(expected).size).toBeGreaterThan(2);
+        expect(await walk('none', edits, false, file)).toEqual(expected);
+        expect(await walk('empty table', edits, false, file)).toEqual(expected);
+      });
+
+      it(`also when the session is saved and opened again before every step: ${name}`, async () => {
+        expect(await walk('none', edits, true, file)).toEqual(await walk('reader', edits, true, file));
+      });
+
+      it(`also through the exported journal of every step: ${name}`, async () => {
+        const imported = (reader: Reader) => (store: IfcDataStore, view: MutablePropertyView) => {
+          const next = makeView(store, reader);
+          next.importMutations(view.exportMutations());
+          return file(store, next);
+        };
+        const expected = await walk('reader', edits, false, imported('reader'));
+        expect(await walk('none', edits, false, imported('none'))).toEqual(expected);
+        expect(await walk('reader', edits, false, imported('none'))).toEqual(expected);
+      });
+    }
+
+    it('keeps the property where a write that names no record can be an undo or a redo', async () => {
+      const store = await parse();
+      const written = async (edits: Edit[]) => {
+        const view = makeView(store, 'none');
+        for (const edit of edits) edit(view, store);
+        return (await readBack(step(store, view), WALL))['Pset_X.B'];
+      };
+      const drop: Edit = view => { view.deleteProperty(WALL, 'Pset_X', 'B'); };
+      const again: Edit = view => { view.setProperty(WALL, 'Pset_X', 'B', 'again'); };
+      const undoDrop: Edit = view => { view.setProperty(WALL, 'Pset_X', 'B', 'new', undefined, undefined, true); };
+      const unnamed: Edit = view => { view.deleteProperty(WALL, 'Pset_X', 'B', true); };
+      // The same call undoes the creation and redoes the deletion.
+      expect(await written([editB, unnamed])).toEqual(['b', 'IFCIDENTIFIER', undefined]);
+      expect(await written([editB, drop, undoDrop, unnamed])).toEqual(['b', 'IFCIDENTIFIER', undefined]);
+      // Here it can only be one of them.
+      expect(await written([editB, drop, again, unnamed])).toBeUndefined();
+      expect(await written([editB, again, drop, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again', undefined, undefined, true); }, unnamed])).toBeUndefined();
+    });
+
+    it('applies a deletion from the journal of a session with a reader', async () => {
+      const store = await parse();
+      const other = makeView(store, 'reader'), view = makeView(store, 'none');
+      other.deleteProperty(WALL, 'Pset_X', 'A');
+      view.importMutations(other.exportMutations());
+      expect(comparable(step(store, view))).toEqual(comparable(step(store, other)));
+      const [record] = view.getMutations();
+      replay(view, record, 'undo');
+      expect(await readBack(step(store, view), WALL)).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined] });
+      replay(view, record, 'redo');
+      expect(await readBack(step(store, view), WALL)).not.toHaveProperty(['Pset_X.A']);
+    });
+  });
+
+  describe('edits that went wrong unseen', () => {
+    /** All writers of the package that apply the session. */
+    const writers: Record<string, (store: IfcDataStore, view: MutablePropertyView) => unknown> = {
+      STEP: (store, view) => step(store, view),
+      'STEP, changes only': (store, view) => step(store, view, true),
+      'STEP, async': (store, view) => new StepExporter(store, view).exportAsync({ schema: 'IFC4' }),
+      'STEP, merged': (store, view) => new MergedExporter([{ id: 'a', name: 'A', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' }),
+      IFCX: (store, view) => new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false }),
+      Parquet: (store, view) => new ParquetExporter(store, undefined, view).exportTable('properties'),
+    };
+    const renames: Record<string, [Edit, string]> = {
+      'a set': [view => {
+        editB(view);
+        view.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+      }, 'Cannot export the rename of "Pset_X" on #8'],
+      'a set, twice': [view => {
+        editB(view);
+        view.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+        view.renameProperty([WALL], { psetName: 'Pset_Y' }, { psetName: 'Pset_Z' });
+      }, 'Cannot export the rename of "Pset_X" on #8'],
+      'a set, whose only seen property was then deleted': [view => {
+        editB(view);
+        view.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+        view.deleteProperty(WALL, 'Pset_Y', 'B');
+        expect(view.getForEntity(WALL)).toEqual([]);
+      }, 'Cannot export the rename of "Pset_X" on #8'],
+      'a new set to the name of one in the file': [view => {
+        view.setProperty(WALL, 'Pset_New', 'C', 'c');
+        view.renameProperty([WALL], { psetName: 'Pset_New' }, { psetName: 'Pset_X' });
+      }, 'the file has a set "Pset_X" too'],
+      'a property': [view => {
+        editB(view);
+        view.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_X', propName: 'B2' });
+      }, 'Cannot export the rename of "Pset_X.B" on #8'],
+      'a new property to the name of one in the file': [view => {
+        view.setProperty(WALL, 'Pset_X', 'C', 'c');
+        view.renameProperty([WALL], { psetName: 'Pset_X', propName: 'C' }, { psetName: 'Pset_X', propName: 'A' });
+      }, 'Cannot export the rename of a property to "Pset_X.A" on #8'],
+    };
+    for (const [name, [edit, message]] of Object.entries(renames)) {
+      for (const [writer, write] of Object.entries(writers)) {
+        it(`${writer}: refuses the rename of ${name}`, async () => {
+          const store = await parse();
+          const view = makeView(store, 'none');
+          edit(view, store);
+          await expect((async () => write(store, view))()).rejects.toThrow(message);
+        });
+      }
+    }
+
+    it('writes a rename that the session saw in full, one that was undone, and one whose result was deleted', async () => {
+      const cases: Edit[] = [
+        view => {
+          view.setProperty(WALL, 'Pset_New', 'C', 'c');
+          view.renameProperty([WALL], { psetName: 'Pset_New' }, { psetName: 'Pset_Y' });
+          view.renameProperty([WALL], { psetName: 'Pset_Y', propName: 'C' }, { psetName: 'Pset_Y', propName: 'D' });
+        },
+        view => {
+          view.deletePropertySet(WALL, 'Pset_X');
+          view.setProperty(WALL, 'Pset_X', 'C', 'c');
+          view.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+        },
+        view => {
+          editB(view);
+          view.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+          for (const record of view.getMutations().slice(1).reverse()) replay(view, record, 'undo');
+        },
+        view => {
+          editB(view);
+          view.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_X', propName: 'B2' });
+          for (const record of view.getMutations().slice(1).reverse()) replay(view, record, 'undo');
+        },
+        view => {
+          editB(view);
+          view.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+          view.deletePropertySet(WALL, 'Pset_Y');
+        },
+      ];
+      for (const edit of cases) expect(await readBack(await exportWith('none', edit), WALL)).toEqual(await readBack(await exportWith('reader', edit), WALL));
+    });
+
+    it('writes the renames of a saved session with a reader when it is opened without one', async () => {
+      const store = await parse(), hash = { sourceContentHash: 'a'.repeat(64) };
+      const other = makeView(store, 'reader'), view = makeView(store, 'none');
+      other.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+      other.renameProperty([9], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_X', propName: 'B2' });
+      restoreOverlay(view, snapshotOverlay(other, hash), hash);
+      expect(comparable(step(store, view))).toEqual(comparable(step(store, other)));
+    });
+
+    const setDepth: Edit = view => { view.setProperty(TYPE, 'Lining', 'LiningDepth', 60, PropertyValueType.Real); };
+    const deleteDepth: Edit = view => { view.deleteProperty(TYPE, 'Lining', 'LiningDepth'); };
+    it('refuses the edit of a predefined set, as a view with a reader does', async () => {
+      await expect(exportWith('reader', setDepth)).rejects.toThrow('predefined property set');
+      const refused: Edit[] = [
+        setDepth,
+        (view, store) => { setDepth(view, store); deleteDepth(view, store); },
+        view => { view.deletePropertySet(TYPE, 'Lining'); },
+        view => { view.createPropertySet(TYPE, 'Lining', [{ name: 'LiningDepth', value: 60 }]); },
+      ];
+      for (const edit of refused) {
+        await expect(exportWith('none', edit)).rejects.toThrow('Cannot export the edit of "Lining" on #30');
+        await expect(exportWith('none', edit, true)).rejects.toThrow('Cannot export the edit of "Lining" on #30');
+      }
+    });
+
+    it('writes the file unchanged when the edits of a predefined set are undone', async () => {
+      const text = await exportWith('none', (view, store) => {
+        setDepth(view, store);
+        deleteDepth(view, store);
+        for (const record of view.getMutations().reverse()) replay(view, record, 'undo');
+      });
+      // The type is written again, after the other records.
+      expect(comparable(text).sort()).toEqual(comparable(await exportWith('none', () => {})).sort());
+      expect(text).toContain(SOURCE.split('\n').find(line => line.startsWith('#34='))!);
+    });
+  });
+
+  it('an IFCX file restored from STEP loses a deleted property, and refuses a rename', async () => {
+    const doc: IfcxFile = {
+      header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'a', timestamp: '2026-01-01T00:00:00Z' }, imports: [], schemas: {},
+      data: [
+        { path: 'root', children: { wall: 'wall' }, attributes: { [ATTR.CLASS]: { code: 'IfcProject', uri: 'u' } } },
+        { path: 'wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::v5a::Pset_X::A': 'a', 'bsi::ifc::v5a::Pset_X::B': 'b' } },
+      ],
+    };
+    const store = await parse(decode(exportIfcxToStep(doc).content));
+    const wall = [...store.entityIndex.byType.get('IFCWALL')!][0];
+    const restored = (reader: Reader, edit: Edit) => {
+      const view = makeView(store, reader);
+      edit(view, store);
+      return (JSON.parse(new Ifc5Exporter(store, null, view).export({ preserveStep: true }).content) as IfcxFile).data;
+    };
+    const drop: Edit = view => { view.setProperty(wall, 'Pset_X', 'B', 'new'); view.deleteProperty(wall, 'Pset_X', 'B'); };
+    expect(restored('reader', drop).at(-1)).toEqual({ path: 'wall', attributes: { 'bsi::ifc::v5a::Pset_X::B': null } });
+    expect(restored('none', drop)).toEqual(restored('reader', drop));
+    expect(() => restored('none', view => {
+      view.setProperty(wall, 'Pset_X', 'B', 'new');
+      view.renameProperty([wall], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+    })).toThrow('Cannot export the rename of "Pset_X"');
+  });
+});

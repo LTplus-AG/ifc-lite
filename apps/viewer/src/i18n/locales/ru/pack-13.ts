@@ -182,6 +182,7 @@ export const pack13Ru = {
   "comparePanel.changeDetail.headlineGeometryChanged": "Геометрия изменилась",
   "comparePanel.changeDetail.movedLine": "{distance} м (Δx {dx}, Δy {dy}, Δz {dz})",
   "comparePanel.changeDetail.sizeLine": "размер (Δx {dx}, Δy {dy}, Δz {dz}) м",
+  "comparePanel.changeDetail.unmeasured": "Элемент изменился, но сейчас сравнить его положение и размер нельзя, поэтому перемещение или новая форма не показаны.",
   "comparePanel.changeDetail.unchangedShapeHash": "Хэш формы отличается, но положение и размер элемента не изменились.",
   "comparePanel.blacklist.ignoreLabel": "Игнорировать",
   "comparePanel.blacklist.pickerTitle": "Игнорировать класс IFC - изменения не учитываются",

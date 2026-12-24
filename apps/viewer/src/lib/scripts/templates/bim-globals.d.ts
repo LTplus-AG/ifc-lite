@@ -139,6 +139,12 @@ declare namespace BimExport {
     filename?: string;
     includeMutations?: boolean;
     visibleOnly?: boolean;
+    /**
+     * Called once with what the export left out, changed or could not write, if
+     * there is anything. Without it, the headless SDK and the viewer print each
+     * line with `console.warn`; the viewer also shows a notice.
+     */
+    onWarnings?: (warnings: readonly string[]) => void;
   }
 
   /** Common literal targets or a normalized identifier returned by validateStepTargetSchema. */

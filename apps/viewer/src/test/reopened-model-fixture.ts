@@ -73,7 +73,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>() };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), /** Stored copies a reopen asked to delete. */ deleted: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -81,6 +81,7 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+    if (request.kind === 'deleteEntry') disk.deleted++;
     if (request.kind === 'readFiles') {
       for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
       send({ kind: 'done', id, ok: true });
@@ -217,6 +218,11 @@ export function addStoredModel(id: string, meshes: MeshData[] | null, visible = 
     readMeshes: async () => { if (!meshes) throw new Error('no copy'); return meshes; } });
   const model = { ...fixtureModel(id, { idOffset }), ifcDataStore, maxExpressId: 7, visible, geometryResult };
   useViewerStore.setState(({ models }) => ({ models: new Map(models).set(id, model) }));
+}
+
+/** Upload instanced shapes of another model, in global ids, as the drain of a streamed load does. */
+export function addOccurrences(scene: Pick<Scene, 'addInstancedShard'>, occurrences: [number, number, number?][], modelIndex: number): void {
+  scene.addInstancedShard(device, decodeInstancedShard(shard(occurrences)), modelIndex);
 }
 
 /** Give the model a view of edits, as the panels and a shared session do before the first one. */

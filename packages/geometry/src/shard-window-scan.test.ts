@@ -213,5 +213,7 @@ describe('isWindowScanComplete', () => {
     expect([...rebased.malformedStarts!]).toEqual([102]);
     const merged = shardWindow.mergeSubWindowShards([part(1, 0, [1]), part(2, 4, []), part(3, 8, [9, 10])], 12);
     expect([...merged.malformedStarts!]).toEqual([1, 9, 10]);
+    const silent = { ...part(2, 4, []), malformedStarts: undefined }; // an older engine does not say
+    expect(shardWindow.mergeSubWindowShards([part(1, 0, []), silent], 8).malformedStarts).toBeUndefined();
   });
 });

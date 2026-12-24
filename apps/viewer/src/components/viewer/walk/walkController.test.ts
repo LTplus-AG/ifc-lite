@@ -18,10 +18,23 @@ import { createWalkController, type WalkController } from './walkController.js';
 
 interface Vec3 { x: number; y: number; z: number }
 
-function rig() {
-  const scene = new TestScene();
+function twoSlabs(scene: TestScene): void {
   scene.box([-20, -0.3, -20], [20, 0, 20], 'IfcSlab');
   scene.box([-20, 4, -20], [20, 4.3, 20], 'IfcSlab');
+}
+
+/** A roofed 6 x 6 m house open towards +z, without terrain. */
+function openHouse(scene: TestScene): void {
+  scene.box([-3, -0.3, -3], [3, 0, 3], 'IfcSlab');
+  scene.box([-3, 3, -3], [3, 3.3, 3], 'IfcRoof');
+  scene.box([-3, 0, -3], [3, 3, -2.8]);
+  scene.box([-3, 0, -3], [-2.8, 3, 3]);
+  scene.box([2.8, 0, -3], [3, 3, 3]);
+}
+
+function rig(build: (scene: TestScene) => void = twoSlabs) {
+  const scene = new TestScene();
+  build(scene);
   const pose = { position: { x: 0, y: 1.6, z: 0 } as Vec3, target: { x: 0, y: 1.6, z: 5 } as Vec3, up: { x: 0, y: 1, z: 0 } as Vec3 };
   const writes = { count: 0 };
   const camera = {
@@ -170,6 +183,39 @@ describe('createWalkController', () => {
     controller.setKey('c', false);
     await timedFrames(30);
     assert.ok(Math.abs(pose.position.y - standing) < 0.02, `stood up after release (${standing} -> ${pose.position.y})`);
+  });
+
+  it('walks out of a house and stays outside through a zoom, a preset view and landing from a float (#12224)', async () => {
+    const { pose, renderer } = rig(openHouse);
+    controller = createWalkController(renderer, () => true, () => 0);
+    await frames(5);
+    assert.ok(Math.abs(hook()!.feet!.z) < 0.05, 'starts indoors');
+    const indoors = hook()!.spawn;
+    controller.setKey('shift', true);
+    controller.setKey('w', true);
+    await timedFrames(60);
+    controller.setKey('w', false);
+    controller.setKey('shift', false);
+    await timedFrames(20);
+    const out = hook()!.feet!.z;
+    assert.ok(out > 4, `walked out (z ${out})`);
+    assert.equal(hook()!.spawn, indoors, 'walking out alone does not set the walker down again');
+
+    const lookAtHouse = (position: Vec3) => { pose.position = position; pose.target = { x: 0, y: position.y, z: 0 }; };
+    // A zoom out, then a front view of the whole house.
+    for (const position of [{ x: 0, y: pose.position.y, z: out + 3 }, { x: 0, y: 1.5, z: 20 }]) {
+      lookAtHouse(position);
+      await frames(5);
+      assert.ok(Math.abs(hook()!.feet!.z - position.z) < 0.05, `outside, where the camera went (${JSON.stringify(hook()!.feet)})`);
+    }
+    // Float up past the roof, then switch gravity back on.
+    controller.togglePhysics();
+    lookAtHouse({ x: 0, y: 8, z: 12 });
+    await frames(5);
+    controller.togglePhysics();
+    await frames(5);
+    const landed = hook()!.feet!;
+    assert.ok(Math.abs(landed.z - 12) < 0.05 && landed.y < 0.05, `lands below the float, outside (${JSON.stringify(landed)})`);
   });
 
   it('stops writing to the camera and removes its hook on dispose', async () => {

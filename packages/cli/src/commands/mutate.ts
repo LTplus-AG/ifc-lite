@@ -337,6 +337,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
       process.stderr.write(`Mutated ${mutatedCount} entities: ${desc} = ${mut.value}\n`);
     }
     process.stderr.write(`Written to ${outPath} (${result.stats.entityCount} entities, ${result.stats.newEntityCount} new)\n`);
+    for (const warning of result.stats.warnings) process.stderr.write(`Warning: ${warning}\n`);
   }
 }
 

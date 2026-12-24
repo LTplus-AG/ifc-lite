@@ -214,7 +214,7 @@ export class MutablePropertyView extends MutableOverlayState {
   setQuantity(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType = QuantityType.Count, unit?: string | null, skipHistory: boolean = false): Mutation {
     return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, unit, skipHistory));
   }
-  deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory)); }
+  deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false, markDeleted = false): Mutation | null { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory, markDeleted)); }
   deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): Mutation {
     return options === undefined ? deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName)
       : detachSet(this.overlayContext(), entityId, 'quantity', qsetName, options.globalId);
@@ -383,8 +383,7 @@ export class MutablePropertyView extends MutableOverlayState {
       originalPropertySets: id => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       originalQuantitySets: id => this.sourceQuantitySets(id, new MutablePropertyView(this.baseTable, this.modelId)),
       refusePredefinedSet: (id, p, a, prop, pref) => this.refusePredefinedSet(id, p, a, prop, pref),
-      setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t),
-      deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),
+      setPropertyMutation: (id, k, m, t?: readonly [string, string]) => this.setPropertyMutation(id, k, m, t), deletePropertyMutation: (id, k) => this.deletePropertyMutation(id, k),
       setQuantityMutation: (id, k, m, t?: readonly [string, string]) => this.setQuantityMutation(id, k, m, t),
       deleteQuantityMutation: (id, k) => this.deleteQuantityMutation(id, k),
       setAttributeMutation: (id, k, m) => this.setAttributeMutation(id, k, m),

@@ -70,8 +70,8 @@ export interface Mutation {
   oldDataType?: string;
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
-  /** Previous quantity class; absent only in older history entries. */
-  oldQuantityType?: number;
+  /** Previous quantity class; absent in older history entries. */ oldQuantityType?: number;
+  /** The quantity was deleted before this CREATE_QUANTITY: an undo deletes it again. */ oldDeleted?: true;
   /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
   /** Unit (for quantities) */

@@ -13,7 +13,7 @@ export function quantityHistoryBefore(
   authoredQuantity: Quantity | undefined,
   qsetName: string,
   quantName: string,
-): { oldValue: number | null; isUpdate: boolean; oldQuantityType?: number; oldUnit: string | null } {
+): { oldValue: number | null; isUpdate: boolean; deleted: boolean; oldQuantityType?: number; oldUnit: string | null } {
   // Get old value for undo and to determine CREATE vs UPDATE. An overlay
   // mutation (a prior edit this session) wins; otherwise fall back to the
   // base quantity's own value — `qsetExistsInBase` alone is not enough,
@@ -30,6 +30,7 @@ export function quantityHistoryBefore(
   return {
     oldValue: existingMutation ? existingMutation.value ?? null : quantity?.value ?? null,
     isUpdate: !deleted && (existingMutation !== undefined || quantity !== undefined),
+    deleted,
     oldQuantityType: existingMutation?.quantityType ?? quantity?.type,
     oldUnit,
   };

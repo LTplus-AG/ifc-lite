@@ -242,19 +242,27 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(await look(12), [2, 4]);
   });
 
-  describe('after a tile was refused because of a shape that it shares with a less important one', () => {
-    // Shape 2 of tile 1 lies on pages 2 and 3 and stays for tile 2. The gaps around it have two and four pages, and tile 2 needs six in a row.
+  it('shows a tile whose own shape lies in the middle of the memory, and moves that shape (#14890)', async () => {
+    // Shape 2 lies on pages 2 and 3. The gaps around it have two and four pages, and tile 2 needs six in a row.
+    const { look, reads } = run([{ at: 0, shapes: { 1: 2, 2: 2, 3: 4 } }, { at: 200, shapes: { 2: 2, 4: 6 } }], { shapes: 8 });
+    assert.deepEqual(await look(0), [1]);
+    assert.deepEqual(await look(200), [2]);
+    assert.deepEqual(reads, [2], 'it is read once');
+  });
+
+  describe('after a tile was refused because of a shape that it shares with a more important one', () => {
+    // Shape 2 lies on pages 2 and 3 and stays for tile 4. The gaps around it have two and four pages, and tile 2 needs six in a row.
     const refused = async () => {
-      const view = run([{ at: 0, shapes: { 1: 2, 2: 2, 3: 4 } }, { at: 200, shapes: { 2: 2, 4: 6 } }, { at: 400, shapes: { 5: 8 } }], { shapes: 8 });
-      assert.deepEqual(await view.look(0), [1]);
-      assert.deepEqual(await view.look(200), [1]);
+      const view = run([{ at: 0, shapes: { 1: 2, 2: 2, 3: 4 } }, { at: 180, shapes: { 2: 2, 4: 6 } }, { at: 400, shapes: { 5: 8 } }, { at: 90, shapes: { 2: 2 } }], { shapes: 8 });
+      assert.deepEqual(await view.look(0), [1, 4]);
+      assert.deepEqual(await view.look(120), [1, 4]);
       return view;
     };
 
-    it('tries it again when that one has left', async () => {
+    it('tries it again when the memory changed', async () => {
       const { look } = await refused();
       assert.deepEqual(await look(400), [3]);
-      assert.deepEqual(await look(200), [2]);
+      assert.deepEqual(await look(120), [2, 4]);
     });
 
     it('also when only the search asks for it', async () => {

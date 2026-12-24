@@ -29,6 +29,7 @@ const HASH_TOLERANCE: f64 = 1e-3;
 
 struct Element {
     tris: usize,
+    volume: f64,
     colours: BTreeSet<[u8; 4]>,
     min: [f64; 3],
     max: [f64; 3],
@@ -40,6 +41,7 @@ impl Default for Element {
     fn default() -> Self {
         Self {
             tris: 0,
+            volume: 0.0,
             colours: BTreeSet::new(),
             min: [f64::INFINITY; 3],
             max: [f64::NEG_INFINITY; 3],
@@ -128,6 +130,33 @@ fn colour(c: [f32; 4]) -> [u8; 4] {
     c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// AABB-centred signed volume so flat and instanced meshes compare identically
+/// regardless of world translation or vertex order.
+fn signed_volume(verts: &[[f64; 3]], indices: &[u32]) -> f64 {
+    if verts.is_empty() || indices.len() < 3 {
+        return 0.0;
+    }
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for &p in verts {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let c = std::array::from_fn(|k| 0.5 * (lo[k] + hi[k]));
+    let mut sum6 = 0.0f64;
+    for tri in indices.chunks_exact(3) {
+        let a = verts[tri[0] as usize];
+        let b = verts[tri[1] as usize];
+        let d = verts[tri[2] as usize];
+        let (ax, ay, az) = (a[0] - c[0], a[1] - c[1], a[2] - c[2]);
+        let (bx, by, bz) = (b[0] - c[0], b[1] - c[1], b[2] - c[2]);
+        let (dx, dy, dz) = (d[0] - c[0], d[1] - c[1], d[2] - c[2]);
+        sum6 += ax * (by * dz - bz * dy) - ay * (bx * dz - bz * dx) + az * (bx * dy - by * dx);
+    }
+    sum6 / 6.0
+}
+
 /// Fold one flat collection into the run (positions Y-up → native Z-up).
 fn fold_flat(run: &mut Run, collection: &crate::zero_copy::MeshCollection) {
     run.fingerprints.extend(collection.test_fingerprints());
@@ -136,48 +165,85 @@ fn fold_flat(run: &mut Run, collection: &crate::zero_copy::MeshCollection) {
         e.colours.insert(colour(c));
         e.tris += idx.len() / 3;
         e.flat.push((pos.iter().flat_map(|v| v.to_le_bytes()).collect(), idx.to_vec()));
-        for v in pos.chunks_exact(3) {
-            let y = [origin[0] + v[0] as f64, origin[1] + v[1] as f64, origin[2] + v[2] as f64];
-            e.add([y[0], -y[2], y[1]]);
-        }
+        let verts: Vec<[f64; 3]> = pos
+            .chunks_exact(3)
+            .map(|v| {
+                let y = [origin[0] + v[0] as f64, origin[1] + v[1] as f64, origin[2] + v[2] as f64];
+                let z = [y[0], -y[2], y[1]];
+                e.add(z);
+                z
+            })
+            .collect();
+        e.volume += signed_volume(&verts, idx);
     }
+}
+
+fn has_own_order(bytes: &[u8]) -> bool {
+    if bytes.len() < 8 {
+        return false;
+    }
+    let mark = bytes.len() - 8;
+    let w = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+    w(mark) == ifc_lite_geometry::OWN_ORDER_MAGIC
+        && w(mark + 4) == ifc_lite_geometry::OWN_ORDER_VERSION
 }
 
 fn key_trailer(bytes: &[u8], templates: usize) -> Vec<u64> {
-    let mark = bytes.len() - 8;
-    let at = mark - 8 - templates * 8;
+    let mark_len = if has_own_order(bytes) { 8 } else { 0 };
+    let at = bytes.len() - mark_len - 8 - templates * 8;
     let w = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
     assert_eq!(w(at), KEY_TRAILER_MAGIC, "every global shard carries the key trailer");
-    assert_eq!(w(mark), ifc_lite_geometry::OWN_ORDER_MAGIC, "and then the own-order mark");
     (0..templates).map(|i| ((w(at + 8 + i * 8) as u64) << 32) | w(at + 12 + i * 8) as u64).collect()
 }
 
-/// Join shards by key (first definition wins) and expand every instance.
-fn fold_shards(run: &mut Run, shards: &[Vec<u8>]) {
+/// Join shards (by key when `keyed`, or per-batch when not) and expand every
+/// instance, reversing triangles on mirrored copies when the shard carries the
+/// own-order mark (`IFNO`).
+fn fold_shards(run: &mut Run, shards: &[Vec<u8>], keyed: bool) {
     let mut defs: BTreeMap<u64, ifc_lite_geometry::DecodedTemplate> = BTreeMap::new();
     let decoded: Vec<_> = shards.iter().map(|b| (ifc_lite_geometry::decode_instanced(b).expect("IFNS"), b)).collect();
-    for (d, bytes) in &decoded {
-        for (t, key) in d.templates.iter().zip(key_trailer(bytes, d.templates.len())) {
-            assert!(!t.indices.is_empty(), "every keyed record carries its geometry");
-            defs.entry(key).or_insert_with(|| t.clone());
+    if keyed {
+        for (d, bytes) in &decoded {
+            for (t, key) in d.templates.iter().zip(key_trailer(bytes, d.templates.len())) {
+                assert!(!t.indices.is_empty(), "every keyed record carries its geometry");
+                defs.entry(key).or_insert_with(|| t.clone());
+            }
         }
     }
     for (d, bytes) in &decoded {
-        let keys = key_trailer(bytes, d.templates.len());
+        let own_order = has_own_order(bytes);
+        let keys = keyed.then(|| key_trailer(bytes, d.templates.len()));
         for inst in &d.instances {
-            let key = keys[inst.template_index as usize];
-            run.keys.insert(key);
+            let t = match &keys {
+                Some(ks) => {
+                    let key = ks[inst.template_index as usize];
+                    run.keys.insert(key);
+                    &defs[&key]
+                }
+                None => &d.templates[inst.template_index as usize],
+            };
             run.instances += 1;
-            let t = &defs[&key];
             let e = run.elements.entry(inst.entity_id).or_default();
             e.instanced = true;
             e.colours.insert(colour(inst.color));
             e.tris += t.indices.len() / 3;
             let m = inst.transform.map(|v| v as f64);
-            for v in t.positions.chunks_exact(3) {
-                let q: [f64; 3] = std::array::from_fn(|k| t.origin[k] + v[k] as f64);
-                e.add(std::array::from_fn(|r| m[4 * r] * q[0] + m[4 * r + 1] * q[1] + m[4 * r + 2] * q[2] + m[4 * r + 3]));
+            let verts: Vec<[f64; 3]> = t
+                .positions
+                .chunks_exact(3)
+                .map(|v| {
+                    let q: [f64; 3] = std::array::from_fn(|k| t.origin[k] + v[k] as f64);
+                    let w_pt = std::array::from_fn(|r| m[4 * r] * q[0] + m[4 * r + 1] * q[1] + m[4 * r + 2] * q[2] + m[4 * r + 3]);
+                    e.add(w_pt);
+                    w_pt
+                })
+                .collect();
+            let mut indices = t.indices.clone();
+            if own_order {
+                let mat = ifc_lite_geometry::Matrix4::from_row_slice(&m);
+                ifc_lite_geometry::rewind_if_mirrored(&mut indices, &mat);
             }
+            e.volume += signed_volume(&verts, &indices);
         }
     }
 }
@@ -220,7 +286,31 @@ fn global(content: &[u8], p: &Prepared, workers: usize, batch: usize) -> Run {
             }
         }
     }
-    fold_shards(&mut run, &shards);
+    fold_shards(&mut run, &shards, true);
+    run
+}
+
+/// Per-batch partitioned path (global key plan off), with or without the
+/// don't-bake pose-only plan (`set_global_instance_plan`).
+fn per_batch(content: &[u8], p: &Prepared, use_dont_bake: bool) -> Run {
+    let api = IfcAPI::new();
+    api.build_prepass_once_data(content);
+    api.set_compute_geometry_hashes(Some(HASH_TOLERANCE));
+    if use_dont_bake {
+        api.set_global_instance_plan(&p.sources, &p.counts);
+    }
+    let mut run = Run { fingerprints: BTreeMap::new(), elements: BTreeMap::new(), keys: BTreeSet::new(), instances: 0 };
+    let mut shards = Vec::new();
+    for slice in p.jobs.chunks(512) {
+        let flat: Vec<u32> = slice.iter().flatten().copied().collect();
+        let mut part = api.batch_partitioned(BatchSource::Borrowed(content), wire(&flat, &p.pre));
+        fold_flat(&mut run, &part.take_meshes().expect("meshes"));
+        let shard = part.take_shard();
+        if !shard.is_empty() {
+            shards.push(shard);
+        }
+    }
+    fold_shards(&mut run, &shards, false);
     run
 }
 
@@ -232,6 +322,13 @@ fn assert_matches_reference(name: &str, reference: &Run, got: &Run) {
         let g = &got.elements[id];
         assert_eq!(g.tris, r.tris, "{name}: #{id} triangle count");
         assert_eq!(g.colours, r.colours, "{name}: #{id} colours");
+        let vol_tol = 1e-3 * r.volume.abs().max(1.0);
+        assert!(
+            (g.volume - r.volume).abs() <= vol_tol,
+            "{name}: #{id} signed volume got {:.6}, reference {:.6}",
+            g.volume,
+            r.volume
+        );
         for k in 0..3 {
             let d = (g.min[k] - r.min[k]).abs().max((g.max[k] - r.max[k]).abs());
             assert!(d < 1e-3, "{name}: #{id} world box moved {d} m on axis {k}");
@@ -250,12 +347,16 @@ fn check(path: &str, min_instances: usize) {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     let content = std::fs::read(&file).unwrap_or_else(|err| panic!("read fixture {}: {err}", file.display()));
     let p = prepare(&content);
+    let reference = reference(&content, &p);
+    for use_dont_bake in [true, false] {
+        let pb = per_batch(&content, &p, use_dont_bake);
+        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb);
+    }
     if p.pre.meta.frame.needs_shift() {
-        // The plan never arms on a shifted model: the per-batch path keeps it.
-        eprintln!("{path}: RTC-shifted, global plan not armed");
+        // The global key plan never arms on a shifted model: per-batch above covers it.
+        eprintln!("{path}: RTC-shifted, global plan not armed (per-batch verified)");
         return;
     }
-    let reference = reference(&content, &p);
     let one = global(&content, &p, 1, 512);
     assert!(one.instances >= min_instances, "{path}: {} instances under the plan", one.instances);
     eprintln!("{path}: {} elements, {} instances, {} templates", reference.elements.len(), one.instances, one.keys.len());
@@ -276,6 +377,33 @@ fn global_plan_matches_the_flat_reference_on_fzk_haus() {
 #[test]
 fn global_plan_matches_the_flat_reference_on_mapped_instances() {
     check("../geometry/tests/fixtures/mapped_instances_synthetic.ifc", 8);
+}
+
+#[test]
+fn mirrored_mapped_instances_match_flat_signed_volume_in_both_paths() {
+    let path = "../geometry/tests/fixtures/mapped_instances_mirrored.ifc";
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let content = std::fs::read(&file).unwrap_or_else(|err| panic!("read fixture {}: {err}", file.display()));
+    let p = prepare(&content);
+    let reference = reference(&content, &p);
+    assert_eq!(reference.elements.len(), 12, "all 12 mirrored and plain proxies");
+    for (id, elem) in &reference.elements {
+        assert!(elem.volume > 0.5, "flat reference #{id} must face outward, got {:.6}", elem.volume);
+    }
+    for use_dont_bake in [true, false] {
+        let pb = per_batch(&content, &p, use_dont_bake);
+        assert!(pb.instances >= 8, "per-batch(dont_bake={use_dont_bake}) must instance: {}", pb.instances);
+        assert_matches_reference(&format!("{path} per-batch(dont_bake={use_dont_bake})"), &reference, &pb);
+    }
+    let one = global(&content, &p, 1, 512);
+    assert!(one.instances >= 8, "global plan must instance: {}", one.instances);
+    assert_eq!(one.keys.len(), 1, "plain and mirrored copies share one own-order template key");
+    assert_matches_reference(&format!("{path} global 1x512"), &reference, &one);
+    for (workers, batch) in [(3, 7), (4, 1)] {
+        let split = global(&content, &p, workers, batch);
+        assert_matches_reference(&format!("{path} global {workers}x{batch}"), &reference, &split);
+        assert_eq!(split.keys, one.keys);
+    }
 }
 
 /// Heavy real models, by hand: `IFC_LITE_GLOBAL_PLAN_MODELS=a.ifc:b.ifc cargo test -p ifc-lite-wasm

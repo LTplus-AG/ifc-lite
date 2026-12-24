@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
 import { HierarchyPanel } from '@/components/viewer/HierarchyPanel';
 import { CommandBar } from '@/components/viewer/tools/command/CommandHud';
+import { setHudRegionNode } from '@/components/viewport-ui/hud/hud-regions';
 import { setLocale } from '@/i18n';
 import { authoredGridMeshes } from '@/lib/grids/authored-grid-meshes';
 import type { SnapResult } from '@/lib/snap/types';
@@ -47,6 +48,7 @@ afterEach(() => {
 });
 
 describe('a grid placed this session in By Class (#14579)', () => {
+  /** Places a grid and opens By Class, where the selected new grid has its class row open already. */
   async function placeGrid() {
     await seedModelingSession();
     useViewerStore.getState().startCommand('grid.place');
@@ -71,7 +73,6 @@ describe('a grid placed this session in By Class (#14579)', () => {
 
   it('lists the grid with its axes under it, and drops it on Undo', async () => {
     const { button, press, name } = await placeGrid();
-    await press('Expand IfcGrid');
     await press(`Expand ${name}`);
     for (const tag of ['1', '2', '3', 'A', 'B']) assert.ok(button(`Hide ${tag}`), `axis ${tag} has a row`);
     act(() => useViewerStore.getState().undo(MODEL_ID));
@@ -82,10 +83,11 @@ describe('a grid placed this session in By Class (#14579)', () => {
   it('hides what its rows hide', async () => {
     const { press, name } = await placeGrid();
     assert.equal(drawnAxes(), 5);
-    await press('Expand IfcGrid');
     await press(`Expand ${name}`);
     await press('Hide 2');
     assert.equal(drawnAxes(), 4);
+    await press(`Show ${name}`); // A row with a hidden part offers Show first.
+    assert.equal(drawnAxes(), 5);
     await press(`Hide ${name}`);
     assert.equal(drawnAxes(), 0);
     await press('Show IfcGrid');
@@ -107,12 +109,23 @@ describe('curved axes and snapping (#14579)', () => {
 #309=IFCRELCONTAINEDINSPATIALSTRUCTURE('0GridCurved0000000002',$,$,$,(#308),#40);
 ENDSEC;
 END-ISO`);
+  /** The part of the viewport overlay that holds the command's hints. */
+  let hud: HTMLDivElement;
+  beforeEach(() => {
+    hud = document.body.appendChild(document.createElement('div'));
+    setHudRegionNode('bottom-center', hud);
+  });
+  afterEach(() => {
+    cleanup();
+    setHudRegionNode('bottom-center', null);
+    hud.remove();
+  });
   async function hint(step: string) {
     await seedModelingSession({ step });
     useViewerStore.getState().startCommand('wall.place');
-    const container = render(<CommandBar />);
+    render(<CommandBar />);
     await settle();
-    return () => (container.querySelector('[data-skipped-grid-axes]') ?? document.querySelector('[data-skipped-grid-axes]'))?.textContent;
+    return () => hud.querySelector('[data-skipped-grid-axes]')?.textContent;
   }
 
   it('says how many axes a tool does not snap to, while it snaps', async () => {
@@ -128,6 +141,8 @@ END-ISO`);
   });
 
   it('says nothing when every axis is a snap target', async () => {
-    assert.equal((await hint(withGrid('#302')))(), undefined);
+    const text = await hint(withGrid('#302'));
+    assert.ok(hud.textContent, 'the hints are on screen');
+    assert.equal(text(), undefined);
   });
 });

@@ -11,11 +11,13 @@ use crate::decoder::EntityDecoder;
 use crate::error::{Error, Result};
 use crate::schema_gen::DecodedEntity;
 use crate::slot;
-use crate::unit_labels::si_prefix_ignore_ascii_case;
 
 #[path = "units_length.rs"]
 mod length;
 pub use length::{resolve_length_unit, LengthUnit};
+#[path = "units_prefix.rs"]
+mod prefix;
+use prefix::si_prefix_scale;
 
 /// The unit-label tables live in [`crate::unit_labels`], shared with the
 /// georeferencing MapUnit reader; re-exported here so the `units::` paths
@@ -61,14 +63,6 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
 fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
     unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE)
         .is_some_and(|kind| kind.eq_ignore_ascii_case(unit_type))
-}
-
-/// The SI-prefix multiplier of an `IFCSIUNIT` (attr 2), in any case: absent,
-/// `$` or unreadable means the base unit.
-fn si_prefix_scale(unit: &DecodedEntity) -> f64 {
-    unit.enum_at(slot::IfcSIUnit::PREFIX)
-        .and_then(si_prefix_ignore_ascii_case)
-        .map_or(1.0, |row| row.factor)
 }
 
 /// Extract length unit scale factor from IFC file

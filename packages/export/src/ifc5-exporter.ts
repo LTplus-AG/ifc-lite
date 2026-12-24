@@ -22,7 +22,7 @@ import { IFCX_VERSION } from '@ifc-lite/data';
 import { convertEntityType, type IfcSchemaVersion } from './schema-converter.js';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import { Ifc5AppearanceWriter } from './ifc5-appearance.js';
-import { IFCX_APPEARANCE_SCHEMAS } from '@ifc-lite/ifcx';
+import { IFCX_APPEARANCE_SCHEMAS, stringifyIfcx } from '@ifc-lite/ifcx';
 import { buildMaterialAttribute } from './ifc5-material.js';
 import { collectRequiredImports, generateUuid, stepTypeToClassName } from './ifc5-export-helpers.js';
 import { readPsetsForIfc5, writePsetProperties, type PsetPropertySinks } from './ifc5-pset-properties.js';
@@ -152,7 +152,7 @@ export class Ifc5Exporter {
     let propertyCount = 0;
     let meshCount = 0;
     const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false);
-    const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [] };
+    const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] };
 
     // Find the project entity so we can create a root node pointing to it
     let projectExpressId: number | null = null;
@@ -281,7 +281,7 @@ export class Ifc5Exporter {
     }
 
     if (options.changesOnly && options.applyMutations !== false && this.mutationView) {
-      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options.stripPathPrefix, treeIds === null, sourceTree)) nodes.push(place);
+      for (const place of changedPlaces(this.dataStore, this.mutationView, maps, treeScope, (id) => elementIds.has(id) && emittedNodes.has(id), options, treeIds === null, sourceTree)) nodes.push(place);
     }
     nodes.push(...appearance.images);
     const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);
@@ -305,9 +305,7 @@ export class Ifc5Exporter {
       data: nodes,
     };
 
-    const content = options.prettyPrint !== false
-      ? JSON.stringify(file, null, 2)
-      : JSON.stringify(file);
+    const content = stringifyIfcx(file, options.prettyPrint !== false);
 
     return {
       content,
@@ -319,6 +317,7 @@ export class Ifc5Exporter {
         skippedCount: sinks.unrepresentedPropertySets.length,
         unrepresentedPropertySets: sinks.unrepresentedPropertySets,
         propertyCollisions: sinks.propertyCollisions,
+        roundedIntegers: sinks.roundedIntegers,
         leftOutElements,
         parametricDataLeftOut: parametricDataLeftOut(this.dataStore, emittedRows),
         groupMembersLeftOut,

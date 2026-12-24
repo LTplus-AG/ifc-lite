@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The IFC2X3, IFC4 and IFC4X3 registries each carried their own copy of the decoder, so the parser worker carried it three times; they must share one. (#14585)",
+  "key": "packages/parser/src/generated/ifc2x3/schema-registry-decoder.ts",
+  "mutation": "tests/evidence/shared-registry-decoder/behaviour.oracle.patch",
+  "test": "packages/parser/src/schema-registry-shared-decoder.test.ts"
+}

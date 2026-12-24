@@ -14,6 +14,7 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryDiagnostics, GeometryResult, ModelSpatialReference } from '@ifc-lite/geometry';
 import { type FederatedModel, type ViewerState, useViewerStore } from '@/store';
+import type { ModelDataWriters } from './modelDataWriters.js';
 import { completeInstancedShardSupply, enqueueInstancedShards, type instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { enqueueGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -50,6 +51,12 @@ export type FinalizePatch = {
   postAlignmentReframe?: boolean;
   federatedLandXmlStreamingPlan?: FederatedLandXmlStreamingFinalization;
   landXmlAssumptions?: LandXmlGeorefAssumptions;
+  /** Primary loads: asked right before the model takes its ids; false leaves it without ids and unpublished. */
+  publishIf?: () => boolean;
+  /** Primary loads: runs the registry publication, with whatever the caller publishes in the same store flush around it. */
+  publishWith?: (publish: () => void) => void;
+  /** Primary loads: the stored `getMaxExpressId` of a snapshot, so registering it need not build its per-occurrence maps. */
+  maxExpressId?: number;
 } & Pick<ModelLoadReportFields, 'loadPath' | 'tessellationTier' | 'skipSmallCuts'>;
 
 export type FinalizeModel = (
@@ -61,6 +68,9 @@ export type FinalizeModel = (
   instancedShards?: ArrayBuffer[],
   gpuParametricBlobs?: ArrayBuffer[],
 ) => Promise<void>;
+
+/** The finalizer before `finalizeInIdOrder`, which needs to know that `publishIf` said no: that model has no ids yet. */
+export type RefusableFinalizeModel = (...args: Parameters<FinalizeModel>) => Promise<void | 'refused'>;
 
 /**
  * What `loadFile` hands a format branch it has moved out of `useIfcLoader.ts`:
@@ -83,8 +93,8 @@ export interface LoadBranchContext {
   settleLoadUi(progress?: Parameters<typeof settleOwnedLoadUi>[1]): void;
   setProgress: ViewerState['setProgress'];
   updateModel: ViewerState['updateModel'];
-  setGeometryResult: ViewerState['setGeometryResult'];
-  setIfcDataStore: ViewerState['setIfcDataStore'];
+  setGeometryResult: ModelDataWriters['setGeometryResult'];
+  setIfcDataStore: ModelDataWriters['setIfcDataStore'];
   finalize: FinalizeModel;
 }
 
@@ -125,7 +135,7 @@ export interface ModelFinalizerContext {
   live: LiveLoadFacts;
 }
 
-export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel {
+export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinalizeModel {
   const { modelId, fileName, target, processedModel, options, trace, activity, isStale, isCurrent, refusedBesideStreamed, setProgress, registerModelOffset, updateModel, live } = ctx;
   return async (dataStore, geometryResult, schemaVersion, patch, instancedShards = [], gpuParametricBlobs = []) => {
     // A complete model carries its identity (#7022); the pass ran beside the load.
@@ -255,31 +265,36 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
       return;
     }
 
-    // PRIMARY. Registration needs only `geometryResult`, not `dataStore` (a primary GLB keeps `dataStore: null`).
+    // PRIMARY. From here to the publication nothing waits, so one answer covers both.
+    if (patch?.publishIf && !patch.publishIf()) return 'refused';
+    // Registration needs only `geometryResult`, not `dataStore` (a primary GLB keeps `dataStore: null`).
     let idOffset = 0;
     let maxExpressId = 0;
     if (geometryResult) {
-      maxExpressId = getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
+      maxExpressId = patch?.maxExpressId ?? getMaxExpressId(dataStore, geometryResult.meshes, geometryResult.pointClouds, geometryResult.instancedGeometryAabbs);
       idOffset = registerModelOffset(modelId, maxExpressId);
     }
 
-    trace.span('finalize.publish', () => updateModel(modelId, {
-      ifcDataStore: dataStore,
-      landXmlDocument: patch?.landXmlDocument,
-      sourceSchema: patch?.sourceSchema,
-      geometryResult,
-      schemaVersion,
-      idOffset,
-      maxExpressId,
-      loadState: patch?.loadState ?? 'complete', geometryLoadState: 'complete', // #14111: readiness gates (triangle counts) read this before loadState
-      cacheState: patch?.cacheState ?? 'none',
-      loadError: patch?.loadError ?? null,
-      pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
-      ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
-      ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
-    }));
-    activity.published = true;
-    reportMixedUnits();
-    live.modelCompletion?.settleModel();
+    const publish = () => {
+      trace.span('finalize.publish', () => updateModel(modelId, {
+        ifcDataStore: dataStore,
+        landXmlDocument: patch?.landXmlDocument,
+        sourceSchema: patch?.sourceSchema,
+        geometryResult,
+        schemaVersion,
+        idOffset,
+        maxExpressId,
+        loadState: patch?.loadState ?? 'complete', geometryLoadState: 'complete', // #14111: readiness gates (triangle counts) read this before loadState
+        cacheState: patch?.cacheState ?? 'none',
+        loadError: patch?.loadError ?? null,
+        pointCloudHandleId: patch?.pointCloudHandleId, gaussianSplat: patch?.gaussianSplat,
+        ...(patch?.spatialReference ? { spatialReference: patch.spatialReference } : {}),
+        ...buildModelLoadReportPatch(live.loadDiagnostics, live.format, patch, live.omittedTypeRecords, mixedUnits),
+      }));
+      activity.published = true;
+      reportMixedUnits();
+      live.modelCompletion?.settleModel();
+    };
+    if (patch?.publishWith) patch.publishWith(publish); else publish();
   };
 }

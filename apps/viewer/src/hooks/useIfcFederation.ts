@@ -25,6 +25,7 @@ import { realignFederationModels } from './ingest/federationRealign.js';
 import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
 import { liftStoreToScene } from '../components/viewer/lift-arrivals.js';
 import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
+import { streamedFailureShown } from './ingest/loadFailureReport.js';
 import { toast } from '../components/ui/toast.js';
 import { acquireFederationLoadSlot, releaseFederationLoadSlot } from './federationLoadGate.js';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
@@ -136,7 +137,7 @@ export function useIfcFederation(
       // upsertModel/finalizeModel, so a top-level-only "legacy" model can no
       // longer exist. See PR description for the audit.)
       setLoading(true);
-      setError(null);
+      if (!streamedFailureShown()) setError(null); // this add will be refused (#14726)
       setProgress({ phase: 'Loading file', percent: 0 });
 
       // THE canonical load path. loadFile acquires bytes, detects format

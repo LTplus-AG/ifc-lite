@@ -75,14 +75,14 @@ async function exportEdited(edit: (view: MutablePropertyView) => void, options: 
 }
 
 /** The edited model merged with an untouched one. */
-async function mergeEdited(schema: 'IFC4' | 'IFC4X3', edit: (view: MutablePropertyView) => void, hidden: number[] = []) {
+async function mergeEdited(schema: 'IFC2X3' | 'IFC4' | 'IFC4X3', edit: (view: MutablePropertyView) => void, hidden: number[] = []) {
   const [first, second] = [await open(), await open()];
   edit(first.view);
   const { content, stats } = await new MergedExporter([
     { id: 'a', name: 'First', dataStore: first.store, mutationView: first.view },
     { id: 'b', name: 'Second', dataStore: second.store },
   ]).exportAsync({ schema, visibleOnly: hidden.length > 0, hiddenEntityIdsByModel: new Map([['a', new Set(hidden)]]) });
-  return { file: new TextDecoder().decode(content), changed: stats.warnings.filter((w) => w.includes(' was written as ')) };
+  return { file: new TextDecoder().decode(content), changed: stats.warnings.filter((w) => w.includes(' was written as ')), stats };
 }
 
 describe('whole numbers in edited records of a STEP export (#14819)', () => {
@@ -196,6 +196,21 @@ describe('whole numbers in edited records of a STEP export (#14819)', () => {
     expect(changed).toEqual([expect.stringContaining('Attribute NominalValue of #')]);
   });
 
+  it('names a refused edit once when the property is renamed as well (#15053)', async () => {
+    const refused = (id: number) => `entity #${id}: attribute Colour not written - "red" has no place, because IfcPropertySingleValue has no such attribute in IFC4`;
+    for (const [id, walls, set, name] of [[LAYERS, [WALL], 'Pset_A', 'Layers'], [SHARED, [12, 13], 'Pset_S', 'Shared']] as const) {
+      const edit = (view: MutablePropertyView): void => {
+        view.setAttribute(id, 'Colour', 'red');
+        view.renameProperty([...walls], { psetName: set, propName: name }, { psetName: set, propName: 'New' });
+      };
+      const { file, stats } = await exportEdited(edit);
+      expect(file).toContain("IFCPROPERTYSINGLEVALUE('New',$,IFCINTEGER(4),$)");
+      expect(stats.warnings.filter((warning) => warning.includes('not written'))).toEqual([refused(id)]);
+      const { stats: merged } = await mergeEdited('IFC4', edit);
+      expect(merged.warnings.filter((warning) => warning.includes('not written'))).toEqual([expect.stringContaining(refused(id))]);
+    }
+  });
+
   it('lists the change in a file of another IFC version', async () => {
     for (const schema of ['IFC2X3', 'IFC4X3'] as const) {
       const { file, changed } = await exportEdited((view) => view.setPositionalAttribute(LAYERS, 2, integer(2.5)), { schema });
@@ -263,15 +278,14 @@ describe('whole numbers in edited records of a STEP export (#14819)', () => {
     expect(changed).toEqual([]);
   });
 
-  const COUNT = { typed: { type: 'IfcCountMeasure', value: 2.5 } };
 
   it('lists nothing for a value the conversion drops, alone and in a merge', async () => {
-    const edit = (view: MutablePropertyView) => view.createEntity('IfcTableRow', [[integer(2.5), COUNT], false]);
-    const alone = await exportEdited((view) => { edit(view); }, { schema: 'IFC4X3' });
+    const edit = (view: MutablePropertyView) => view.createEntity('IfcTableRow', [[integer(2.5), { typed: { type: 'IfcPositiveInteger', value: 4 } }], false]);
+    const alone = await exportEdited((view) => { edit(view); }, { schema: 'IFC2X3' });
     expect(alone.file).toContain('IFCTABLEROW($,.F.)');
     expect(alone.changed).toEqual([]);
 
-    const merged = await mergeEdited('IFC4X3', (view) => { edit(view); });
+    const merged = await mergeEdited('IFC2X3', (view) => { edit(view); });
     expect(merged.file).toContain('IFCTABLEROW($,.F.)');
     expect(merged.changed).toEqual([]);
   });

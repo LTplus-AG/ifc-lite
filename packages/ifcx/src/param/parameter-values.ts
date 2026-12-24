@@ -19,12 +19,14 @@ import { definitionKeyOf, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { embeddedDefinitionReader } from './embedded-definitions.js';
 
 export const PARAM_PREFIX = 'ifcxparam::';
+/** `user::<Set>::<Name>`: a property of a set that has no official key. */
+export const USER_PREFIX = 'user::';
 
 /**
  * Where an export without parametric data puts the values, so that its file
  * reopens with an ordinary set and does not claim the reserved name.
  */
-export const EXPORTED_VALUES_PREFIX = `user::${PARAMETER_VALUES_SET}::`;
+export const EXPORTED_VALUES_PREFIX = `${USER_PREFIX}${PARAMETER_VALUES_SET}::`;
 const STATED_VALUES = `${V5A_ATTR_PREFIX}${PARAMETER_VALUES_SET}::`;
 const INPUT_KEY = /^ifcxparam::(?:value|slot)::(.+)::([^:]+)$/;
 /** `<definition id>@<version>`, as the ifcx-param common schema spells a pin. */

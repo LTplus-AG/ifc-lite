@@ -18,7 +18,7 @@ import {
   entryBytes,
 } from './ifc-cache-quota.js';
 import type { SceneSnapshotWrite } from './cacheService.js';
-import { noteLockedUse } from './stored-model-lock.js';
+import { forgetLockedUse, noteLockedUse } from './stored-model-lock.js';
 
 export { openDatabase } from './ifc-cache-connection.js';
 export {
@@ -226,15 +226,19 @@ export async function hasCached(key: string): Promise<boolean> {
  */
 export async function deleteCached(key: string, write?: SceneSnapshotWrite): Promise<void> {
   try {
-    if (write) { await updateEntryOfWrite(key, write, () => 'delete'); return; }
+    if (write) {
+      if (await updateEntryOfWrite(key, write, () => 'delete')) forgetLockedUse(key);
+      return;
+    }
     const tx = await beginTransaction('readwrite');
-    return await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const store = tx.objectStore(STORE_NAME);
-      const request = store.delete(key);
+      store.delete(key);
 
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
     });
+    forgetLockedUse(key);
   } catch (err) {
     console.warn('[IFC Cache] Failed to delete cache entry:', err);
   }
@@ -252,10 +256,11 @@ export async function clearCache(): Promise<void> {
     const tx = await beginTransaction('readwrite');
     await new Promise<void>((resolve, reject) => {
       const store = tx.objectStore(STORE_NAME);
-      const request = store.clear();
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      store.clear();
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
     });
+    forgetLockedUse();
   } catch (err) {
     console.warn('[IFC Cache] Failed to clear cache:', err);
   }

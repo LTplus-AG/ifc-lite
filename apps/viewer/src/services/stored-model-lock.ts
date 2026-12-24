@@ -55,9 +55,12 @@ export function isLockKnown(key: string, createdAt: number): boolean {
   }
 }
 
-export function forgetLockedUse(key: string): void {
+/** After the entry is gone. Without a key: after all entries are gone. */
+export function forgetLockedUse(key?: string): void {
   try {
-    localStorage.removeItem(NOTE_PREFIX + key);
+    const all = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '').filter(name => name.startsWith(NOTE_PREFIX));
+    const notes = key === undefined ? all() : [NOTE_PREFIX + key];
+    for (const note of notes) localStorage.removeItem(note);
   } catch (error) {
     console.debug('[storage] note on a stored model not removed:', error);
   }

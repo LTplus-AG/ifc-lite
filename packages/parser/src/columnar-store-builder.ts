@@ -19,7 +19,7 @@ import { buildColumnarEntitiesAndHierarchy } from './columnar-entity-table.js';
 import { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
 import { resolveLengthUnit } from './unit-extractor.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
-import { scanColumnarEntities, type EntityScanOptions } from './entity-scanner.js';
+import { scanColumnarEntitiesCore, type EntityScanOptions, type WorkerScanFn } from './entity-scanner-core.js';
 import {
     StringTable,
     PropertyTableBuilder,
@@ -323,8 +323,9 @@ export async function buildColumnarStore(
 export async function scanAndBuildColumnarStore(
     buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     options: EntityScanOptions & ColumnarParseOptions = {},
+    workerScan?: WorkerScanFn,
 ): Promise<IfcDataStore> {
-    const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntities(buffer, options);
+    const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntitiesCore(buffer, options, workerScan);
     parserScanLog.debug(`Fast scan: ${processed} entities in ${elapsedMs.toFixed(0)}ms (path=${scanPath})`);
     return buildColumnarStore(buffer, entityColumns ?? entityRefs, options);
 }

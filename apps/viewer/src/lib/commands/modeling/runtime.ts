@@ -267,7 +267,7 @@ export function commitCommand(): boolean {
   if (!command || !ctx || !store || !hooks) return false;
   const verdict = command.validate?.(gesture, ctx);
   if (verdict && !verdict.ok) {
-    notifyCommandRefusal(translate(verdict.reasonKey));
+    notifyCommandRefusal(verdict.reason ?? translate(verdict.reasonKey));
     return true;
   }
   hooks.onPhase('committing');

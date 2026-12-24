@@ -146,7 +146,7 @@ export const modelAnonymize: Tool = {
   name: 'model_anonymize',
   title: 'Anonymized subset export',
   description:
-    'Anonymize, scrub or redact: export selected entities plus their relationship context (hosts, openings, projections, surface features, types, materials, aggregates, spatial chain) as an IFC with names, GlobalIds, owner history, property sets and currency neutralised, for a bug reproduction. Geometry-relevant placements and authored annotation text survive. Selectors are unioned and each must match.',
+    'Anonymize, scrub or redact: export selected entities plus their relationship context (hosts, openings, features, types, materials, aggregates, spatial chain) as an IFC with names, GlobalIds, owner history, property sets and currency neutralised, for a bug reproduction. Geometry-relevant placements and authored annotation text survive. Selectors are unioned and each must match.',
   scope: 'export',
   // Fresh random GlobalIds and a timestamp each run.
   annotations: { ...FILE_WRITE_ANNOTATIONS, idempotentHint: false },
@@ -159,7 +159,7 @@ export const modelAnonymize: Tool = {
       global_ids: { ...stringList, description: 'Seed entities by GlobalId.' },
       types: { ...stringList, description: 'Every entity of these IFC types.' },
       storey: { type: 'string', minLength: 1, description: 'Every entity directly contained in this storey (IfcRelContainedInSpatialStructure, as `ifc-lite anonymize --storey`): GlobalId, #id, exact Name (else LongName), or a name fragment that matches exactly one storey. Ambiguous names are refused.' },
-      exclude_relationships: { type: 'array', items: { type: 'string', enum: RELATIONSHIPS }, description: 'Relationships not to follow when expanding the seeds.' },
+      exclude_relationships: { type: 'array', items: { type: 'string', enum: RELATIONSHIPS }, description: 'Relationships not to follow.' },
       connect_depth: { type: 'integer', minimum: 0, description: 'Also follow IfcRelConnectsPathElements this many hops (default 0).' },
       keep_psets: { type: 'boolean', description: 'Keep property sets instead of clearing them.' },
       keep_names: { type: 'boolean', description: 'Keep IfcRoot Name, LongName, Description and Tag as authored.' },
@@ -174,7 +174,7 @@ export const modelAnonymize: Tool = {
     seedCount: { type: 'integer' },
     includedCount: { type: 'integer' },
     entityCount: { type: 'integer' },
-    truncated: { type: 'boolean', description: 'The relationship walk hit its work budget; the subset may be incomplete.' },
+    truncated: { type: 'boolean', description: 'Work budget hit; the subset may be incomplete.' },
     guidMapPath: { type: ['string', 'null'] },
     warnings: { type: 'array', items: { type: 'string' } },
   }),

@@ -148,6 +148,23 @@ describe('storey of a space nested in other spaces (#14643)', () => {
       .toEqual({ parsed: storeys, cached: storeys, edited: storeys });
   });
 
+  // #14636 splits such a room; a storey below the building is where people find it.
+  it('is the storey that contains a space of the building, for what is in it too', async () => {
+    const ids = [20, 21, 22], building = [space(20), space(21), furniture(22), aggregates(30, 2, 20), aggregates(31, 20, 21), contains(32, 21, 22)];
+    const expectStoreys = async (storeys: Array<number | undefined>, ...records: string[]) =>
+      expect(await storeysOnEveryPath(nestedModel(...building, ...records), ids)).toEqual({ parsed: storeys, cached: storeys, edited: storeys });
+    await expectStoreys([undefined, undefined, undefined]);
+    await expectStoreys([4, 4, 4], contains(33, 4, 20));
+    // Contained in two storeys: the first declared. One outside the project does not count.
+    await expectStoreys([4, 4, 4], contains(33, 4, 20), contains(34, 3, 20));
+    await expectStoreys([4, 4, 4], storey(40), contains(33, 40, 20), contains(34, 4, 20));
+  });
+
+  it('is the storey above a space that another storey only contains', async () => {
+    expect(await storeysOnEveryPath(nestedModel(contains(30, 4, 5), contains(31, 4, 6)), [5, 6, 7]))
+      .toEqual({ parsed: [3, 3, 3], cached: [3, 3, 3], edited: [3, 3, 3] });
+  });
+
   it('follows an unsaved IfcRelNests as it does the saved one', async () => {
     const room = [space(20), furniture(21), contains(31, 20, 21)];
     const store = await parse(nestedModel(...room));

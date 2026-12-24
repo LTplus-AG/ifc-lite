@@ -2,11 +2,28 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { RelationshipGraph, SpatialNode } from '@ifc-lite/data';
-import { RelationshipType, isSpaceLikeSpatialType } from '@ifc-lite/data';
+import type { EntityTable, RelationshipGraph, SpatialNode } from '@ifc-lite/data';
+import { RelationshipType, isSpaceLikeSpatialType, isStoreyLikeSpatialType } from '@ifc-lite/data';
 
 /** A storey with the spatial children it aggregates, recorded during the hierarchy walk. */
 export interface SpaceClaim { storeyId: number; childNodes: SpatialNode[] }
+
+/**
+ * The claims of storeys on spaces that are part of something above the storeys,
+ * such as the building, and only contained in a storey (#14643). `parent` is
+ * the node the tree shows the spaces under; the first storey that contains a
+ * space and that the project holds claims it.
+ */
+export function claimsByContainment(
+  parent: Pick<SpatialNode, 'type' | 'children'>, entities: EntityTable, relationships: RelationshipGraph, reachable: ReadonlySet<number>,
+): SpaceClaim[] {
+  if (isStoreyLikeSpatialType(parent.type) || isSpaceLikeSpatialType(parent.type)) return [];
+  return parent.children.filter((child) => isSpaceLikeSpatialType(child.type)).flatMap((child) => {
+    const storey = relationships.inverse.getEdges(child.expressId, RelationshipType.ContainsElements)
+      .find((edge) => reachable.has(edge.target) && isStoreyLikeSpatialType(entities.getTypeEnum(edge.target)));
+    return storey ? [{ storeyId: storey.target, childNodes: [child] }] : [];
+  });
+}
 
 /**
  * A space nested in a space a storey aggregates is on that storey (#14643),

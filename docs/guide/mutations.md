@@ -231,7 +231,8 @@ It returns `undefined` if the product is deleted or no longer contained. With
 no context, it reads the parsed `elementToStorey` snapshot. Both give a space
 nested in other spaces the storey above them. A space aggregated
 by several parents (a malformed file) follows the first one declared, as the
-spatial tree does. An element in spaces on several storeys goes to the lowest
+spatial tree does. A space that is part of the building is on the first storey
+that contains it. An element in spaces on several storeys goes to the lowest
 storey express id, unless a storey contains it directly.
 
 For per-class totals, `countEffectiveEntityTypes` applies the same membership

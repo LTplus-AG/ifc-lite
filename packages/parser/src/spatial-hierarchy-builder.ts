@@ -28,7 +28,7 @@ import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { computeCanonicalParent, computeReachableSpatialNodes } from './spatial-hierarchy-canonical-parent.js';
-import { claimThroughSpaces, type SpaceClaim } from './spatial-space-claims.js';
+import { claimThroughSpaces, claimsByContainment, type SpaceClaim } from './spatial-space-claims.js';
 import {
   type AttributeSource,
   extractLongName,
@@ -360,6 +360,8 @@ export class SpatialHierarchyBuilder {
         }
       }
     }
+
+    ctx.spaceClaims.push(...claimsByContainment({ type: typeEnum, children: childNodes }, entities, relationships, ctx.reachableSpatialNodes));
 
     return { expressId, type: typeEnum, name, longName, elevation, children: childNodes, elements: containedElements };
   }

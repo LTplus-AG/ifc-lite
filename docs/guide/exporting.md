@@ -1799,7 +1799,7 @@ const savedWithCreations = gp.exportStep(bytes, '', undefined, JSON.stringify(lo
 ```
 
 Units differ as well: the Rust writer resolves only the project's length units by
-IFC name (`METRE`) and writes a regenerated quantity without its unit (#14673).
+IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
 shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
@@ -1934,6 +1934,14 @@ compression, external resources, mirrored repeat and UV sets beyond
 `TEXCOORD_0` stop import with a diagnostic rather than produce an untextured
 success. Images use the existing inventory limits (32 MiB per encoded image,
 8192 px maximum edge, 16 megapixels per image).
+
+### Editing quantity sets of an element
+
+An edited `IfcElementQuantity` of an element is written again, and each one replaces exactly one set of the file. It keeps that set's GlobalId (unless another element still uses the set), Description and MethodOfMeasurement. Quantities nobody edited stay the records of the file, with their unit, Description and Formula, and so do complex quantities with everything they hold. An edited quantity gets a new record.
+
+When an element has two sets of one name, an edit goes into the first set that has the quantity, as the session shows it; the other set stays as it is. A quantity base of your own (`setQuantityExtractor`) should therefore return the `globalId` of each set. Without it the export cannot tell sets of one name apart: it writes all of them from the values alone, with new GlobalIds.
+
+A set renamed in the session is written once, under its new name, with the edits made before and after the rename. A set that was deleted stays deleted when it is renamed.
 
 ### Editing quantity sets owned by a type
 

@@ -325,35 +325,17 @@ function sourceQuantityUnits(ctx: PropertySetContext, setId: number): ReadonlyMa
  * the session did not give another unit or another kind. An edit that repeats
  * the symbol shown for the file's own unit means that unit, whatever its size. A quantity that
  * changed its kind loses the unit, and that is reported. The counterpart of `editedSourceMemberUnits` for properties (#12545).
- * Call it once per entity: what all of its sets share is read only once.
  */
 export function keptQuantityUnits(
-  ctx: PropertySetContext, pass: ExportPass, { entityId, qsets, replaces, definitions }: ExportPass['newQuantitySets'][number],
+  ctx: PropertySetContext, pass: ExportPass, { entityId, replaces, editOf }: ExportPass['newQuantitySets'][number],
 ): (qset: QuantitySet) => (quantity: Quantity, ifcType: string) => number | undefined {
-  const view = ctx.mutationView;
-  if (typeof view?.getQuantityMutation !== 'function') return () => () => undefined;
-  const editOf = editsInSets(view, entityId, qsets);
-  // Of several source sets of one name, the one that was read into a `qset` has its GlobalId; null is one that two sets have.
-  let byGlobalId: Map<unknown, number | null> | undefined;
-  const sameNamedSource = (globalId: string) => {
-    if (!byGlobalId) {
-      byGlobalId = new Map();
-      for (const id of new Set(definitions?.map(({ psetId }) => psetId))) {
-        if (pass.effective.typeOf(id) !== 'IFCELEMENTQUANTITY') continue;
-        const stated = readRecord(ctx, id)?.attributes[0];
-        byGlobalId.set(stated, byGlobalId.has(stated) ? null : id);
-      }
-    }
-    return byGlobalId.get(globalId) ?? undefined;
-  };
   return qset => {
-    const setName = qset.name, replaced = replaces.get(setName);
-    const setId = replaced === null && qset.globalId ? sameNamedSource(qset.globalId) : replaced?.setId;
+    const setName = qset.name, setId = replaces.get(setName)?.setId;
     // A set created anew under the name of a deleted one owes the old one nothing.
-    if (setId === undefined || view.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
+    if (setId === undefined || !editOf || ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName)) return () => undefined;
     let units: ReturnType<typeof sourceQuantityUnits> | undefined;
     return (quantity, ifcType) => {
-      const edit = editOf(qset, quantity.name);
+      const edit = editOf(quantity.name);
       if (edit?.unitRemoved || (edit?.unit !== undefined && edit.unit !== quantity.explicitUnit)) return undefined;
       units ??= sourceQuantityUnits(ctx, setId);
       const source = units.get(quantity.name);

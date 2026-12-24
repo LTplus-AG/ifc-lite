@@ -132,7 +132,7 @@ export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedSha
 }
 
 /** Stage every draw before the renderer validates the GPU-only pick plan.
- * A refusal rolls back both flat/compact batches and the staged shards. */
+ * A refusal, or an error after the commit, rolls back both flat/compact batches and the staged shards. */
 export function commitOpfsSceneSnapshot(
   renderer: Pick<Renderer, 'getScene' | 'clearCaches' | 'requestRender'>,
   device: GPUDevice,
@@ -150,7 +150,16 @@ export function commitOpfsSceneSnapshot(
   try {
     shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
     if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
-    if (committed) noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
+    if (committed) {
+      try {
+        noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
+      } catch (error) {
+        // Nobody owns the scene yet, so the file read instead would be drawn over it. The stored copy itself is good (#14790).
+        console.warn('[OPFS Cache] the shapes of the stored scene could not be listed; withdrawing it:', error);
+        committed = false;
+        scene.clearDirectSnapshot?.();
+      }
+    }
     return committed ? adoption : null;
   } finally {
     if (!committed) {

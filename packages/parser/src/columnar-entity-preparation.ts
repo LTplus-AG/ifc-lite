@@ -75,7 +75,7 @@ export async function prepareColumnarEntities(
   // need addressable in `byId`. These are not IfcProduct subtypes so the
   // schema-driven IFCPRODUCT subtype check below cannot capture them.
   // Without them, findPreferredGeometricRepresentationContextId() and
-  // findLengthUnitReference() fail because the entities are missing from
+  // unitChoices() fail because the entities are missing from
   // the compact entity index.
   const RELEVANT_NON_PRODUCT_HELPERS = new Set([
       'IFCGEOMETRICREPRESENTATIONCONTEXT', 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',

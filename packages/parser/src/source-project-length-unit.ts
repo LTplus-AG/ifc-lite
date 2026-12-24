@@ -137,11 +137,9 @@ export function normalizeMapUnitName(unitName: string): string {
 
 /** Whether the record is a length unit of that name, as {@link normalizeMapUnitName} spells it. */
 export function isLengthUnitNamed({ type, attributes }: { type: string; attributes: readonly unknown[] }, name: string): boolean {
-  // An empty label is not a unit name, and it is reachable: the caller guards
-  // `crs.mapUnit !== undefined`, not `!== ''`, and `normalizeMapUnitName('')`
-  // is `''`. The comparison below folds a non-string Name attribute to `''`
-  // too, so without this an empty MapUnit binds to whichever unit happens to
-  // have a malformed name rather than to nothing.
+  // An empty label is not a unit name, and `normalizeMapUnitName('')` is `''`.
+  // The comparison below folds an SI unit without a name to `''` too, so without
+  // this an empty label binds to whichever unit has no name rather than to nothing (#3274).
   if (name === '') return false;
   const token = (value: unknown) => typeof value === 'string' ? value.replace(/\./g, '').toUpperCase() : '';
   if (token(attributes[1]) !== 'LENGTHUNIT') return false;

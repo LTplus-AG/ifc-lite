@@ -189,8 +189,9 @@ it.each(Object.keys(HOW) as (keyof typeof HOW)[])('an element %s says that it lo
   model.view.deleteEntity(81);
   const copy = HOW[how](model);
   const { stats } = new StepExporter(model.store, model.view).export({ schema: 'IFC4', applyMutations: true });
-  for (const member of ['Pset_Own.Length', 'Qto_Own.Length']) {
-    const lost = (stats.warnings ?? []).filter(warning => warning.includes('ft (0.3048006 in SI units)') && warning.includes(member));
+  // This property reader follows the session, where the record is gone; the quantity reader shows the file.
+  for (const [member, unit] of [['Pset_Own.Length', '"#81"'], ['Qto_Own.Length', '"ft (0.3048006 in SI units)"']]) {
+    const lost = (stats.warnings ?? []).filter(warning => warning.includes(`The unit ${unit} `) && warning.includes(member));
     expect(lost, member).toEqual([expect.stringContaining(`(#${copy})`)]);
   }
 });

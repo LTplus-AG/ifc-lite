@@ -8,7 +8,9 @@
 
 import type { IfcxEncodedImage } from '@ifc-lite/ifcx';
 import type { UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { PropertyCollision } from './ifc5-pset-properties.js';
+import type { Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 import type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
 import type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
 
@@ -26,6 +28,8 @@ export interface Ifc5ExportOptions {
   includeProperties?: boolean;
   /** Apply mutations (default: true if mutation view provided) */
   applyMutations?: boolean;
+  /** Georeferencing edits, merged over the source unless `applyMutations` is false. What IFCX cannot hold is named in the result (#14805). */
+  georefMutations?: StepGeoreferencingOptions['georefMutations'];
   /** Pretty print JSON (default: true) */
   prettyPrint?: boolean;
   /** Only export visible entities */
@@ -85,6 +89,8 @@ export interface Ifc5ExportResult {
     groupMembersLeftOut: Ifc5ElementRef[];
     /** Quantities that are not in the file, each with its set and the reason (#14955). */
     quantitiesLeftOut: Ifc5LeftOutQuantity[];
+    /** What of the georeferencing is not in the file, and why (#14805). */
+    georeferencingLeftOut: Ifc5GeoreferenceLeftOut[];
   };
 }
 

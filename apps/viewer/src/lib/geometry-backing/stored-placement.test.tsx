@@ -211,7 +211,7 @@ it('#14895 an arriving part looks up its own elements only, not every lifted one
   for (const walk of ['entries', 'keys', 'values', 'forEach', Symbol.iterator] as const) Object.defineProperty(level, walk, { value: () => assert.fail('went through all lifts') });
   const instance = (entityId: number) => ({ entityId, transform: new Float32Array(16) });
   const placed = placeArrivingShard('A', { templates: [], instances: [instance(8), instance(9)] } as unknown as Parameters<typeof placeArrivingShard>[1], level);
-  assert.deepEqual(placed.instances.map(({ transform, offset }) => [transform[11], offset]), [[0, [0, -0, 5]], [7, undefined]]);
+  assert.deepEqual(placed.instances.map(({ transform, offset }) => [transform[11], offset]), [[0, [0, -0, 5]], [0, [0, 0, 7]]]);
 });
 
 it('#14895 a read that fails while it copies shapes to their height lets go of them', async (t) => {

@@ -79,8 +79,8 @@ export function liftInShard({ transform: t }: DecodedInstancedShard['instances']
   return frame ? sourceDisplacement(frame.map, [t[3], t[11], -t[7]], [0, dy, 0]) : [0, dy, 0];
 }
 
-/** Apply Exploded lifts to instances in a newly decoded shard. IFNS transforms
- * are row-major IFC Z-up matrices; adding to translation[11] raises renderer Y.
+/** Apply Exploded lifts to instances in a newly decoded shard. They go into `offset` (IFC Z-up), beside the f32
+ * transform: far from the origin that has no room for them, and the stored copy keeps the exact lift.
  * IDs must be globalized before this is called. Instances of `except` are left where they are.
  * `frame`: the alignment the shard is about to be drawn in, which is applied after the lift; the lift is
  * written so that it still shows as `dy` metres (#14862).
@@ -96,8 +96,7 @@ export function liftNewInstancedOccurrences(
     if (except?.has(instance.entityId)) continue;
     const dy = currentLevelY.get(instance.entityId);
     if (dy === undefined || dy === 0) continue;
-    const t = instance.transform;
-    const [x, y, z] = liftInShard(instance, dy, frame);
-    t[3] += x; t[7] -= z; t[11] += y;
+    const [x, y, z] = liftInShard(instance, dy, frame), [ox, oy, oz] = instance.offset ?? [0, 0, 0];
+    instance.offset = [ox + x, oy - z, oz + y];
   }
 }

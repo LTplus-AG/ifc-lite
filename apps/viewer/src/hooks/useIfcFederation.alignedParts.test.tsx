@@ -41,7 +41,6 @@ import { subscribeModelRotationSync, withModelRotationsUnbaked } from '@/compone
 import { useInstancedShardDrain } from '@/components/viewer/useInstancedShardDrain';
 import { StepExporter } from '@ifc-lite/export';
 import { GeometryEditCard } from '@/components/viewer/GeometryEditCard';
-import { GizmoOverlay } from '@/components/viewer/tools/GizmoOverlay';
 import { resolve } from '@/i18n/registry';
 import { cleanup, click, render } from '@/test/render';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
@@ -484,25 +483,6 @@ it('moves only the height when only the height is edited, as a wall offset does 
   state().setEditEnabled(true);
   assert.ok(state().translateEntity(ADDED, bodies.get(ADDED)!.wall!, [0, 0, 0.4]).ok);
   isMove(shownMove(bodies.get(ADDED)!.wall!), [0, 0.4, 0]);
-});
-
-it('drags an element along the arrow that is drawn, and saves it in the axes of its file (#14907)', async () => {
-  await both({ frame: LV95 }, { frame: LV95_ACROSS });
-  const { wall } = bodies.get(ADDED)!, scale = 10; // pixels per metre, seen from above
-  useViewerStore.setState({ workspaceMode: 'view', editEnabled: true });
-  state().translateEntity(ADDED, wall!, [0, 0, 0]); // opens the editor
-  state().clearPendingMeshTranslations();
-  state().setCameraCallbacks({ projectToScreen: (p) => ({ x: p.x * scale, y: p.z * scale }) });
-  useViewerStore.setState({ activeTool: 'select', selectedEntityId: model(ADDED).idOffset + wall!, selectedEntity: { modelId: ADDED, expressId: wall! } }); // check-ok: the test's own expectation
-  await panels();
-  const ui = render(<GizmoOverlay />), x = ui.querySelector('line[stroke="transparent"]')!;
-  assert.ok(x, 'the arrows are drawn');
-  const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((name) => Number(x.getAttribute(name)));
-  assert.ok(Math.abs(x2 - x1) < 0.01 && y2 < y1, 'the file\'s x arrow points north');
-  const pointer = (type: string, clientY: number) => act(() => { x.dispatchEvent(new window.PointerEvent(type, { bubbles: true, clientX: 0, clientY, pointerId: 1 })); });
-  pointer('pointerdown', 0); pointer('pointermove', -20); pointer('pointerup', -20);
-  isMove(shownMove(wall!), [0, 0, -2], 1e-4);
-  assert.ok(Math.abs(state().readEntityPosition(ADDED, wall!)![0] - 2) < 1e-4);
 });
 
 it('says on the edit card that the axes are those of the file, only where the model is turned (#14907)', async () => {

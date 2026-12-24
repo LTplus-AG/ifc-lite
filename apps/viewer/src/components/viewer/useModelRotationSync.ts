@@ -8,7 +8,7 @@ import { placementFor } from '@/lib/model-placement/state';
 import { equalRotation } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
 import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
-import { settleQueuedMoves } from '@/lib/model-placement/settle-moves';
+import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
@@ -66,6 +66,7 @@ export function syncModelRotationsToRenderer(
     settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
     const pivot = toRenderTranslation(rotation.pivot);
     renderer.setModelRotation(index, rotation.angle, pivot);
+    turnQueuedMoves(modelId);
   }
 }
 
@@ -150,6 +151,7 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // halves together once the operation has finished writing.
     const renderer = getGlobalRenderer();
     if (renderer) clearRendererRotations(renderer, modelIndices(state.models));
+    for (const modelId of state.models.keys()) turnQueuedMoves(modelId, false);
     // A stored copy that is being written would get these vertices under the old heading (#14908): it starts again.
     if (unbaked.length > 0) state.bumpGeometryContentVersion(true);
     return await run();

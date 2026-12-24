@@ -142,9 +142,9 @@ export async function* placedReleasedBatches(meshes: readonly MeshData[], lift: 
   for await (const batch of releasedBatches(meshes.filter(isReleasedMesh), lift)) yield placeNewMeshesAtCurrentLevel(batch, lift);
 }
 
-/** A private copy: the lift moves transforms, and the reader may hand the same decode out again. */
+/** A private copy: the lift is written into the instances, and the reader may hand the same decode out again. */
 export function liftedShardCopy(shard: DecodedInstancedShard, lift: ReadonlyMap<number, number>, frame?: InstanceFrame | null): DecodedInstancedShard {
-  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance, transform: instance.transform.slice() })) };
+  const copy = { ...shard, instances: shard.instances.map((instance) => ({ ...instance })) };
   liftNewInstancedOccurrences(copy, lift, frame);
   return copy;
 }

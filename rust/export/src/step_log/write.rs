@@ -3,7 +3,7 @@
 //! A deferred schema conversion can add records, so its header is written after the count is known.
 //!
 //! Output order is the TypeScript `StepExporter`'s: source records in
-//! express-id order (minus the ones withheld or moved), then the generated
+//! file order (minus the ones withheld or moved), then the generated
 //! property sets, the generated quantity sets, and last the type objects whose
 //! `HasPropertySets` was repointed.
 

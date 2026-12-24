@@ -37,9 +37,11 @@ impl Cascade<'_> {
     /// patch on anything the plan deletes is. Every relationship that lets go
     /// of a feature asks, so the last one decides, in any order. Nothing
     /// happens while the feature's referrers are not collected yet: the
-    /// relationship itself always names it.
+    /// relationship itself always names it. A record that is no feature (a
+    /// wall that a malformed file names as an opening) stands without a host
+    /// and stays (#15055).
     pub(super) fn unhost(&mut self, (idx, attr): (usize, &str), feature: u32) {
-        if !self.index.contains(feature) || self.feature_keepers.contains(&feature) {
+        if !self.index.contains(feature) || self.feature_keepers.contains(&feature) || !self.is_feature(feature) {
             return;
         }
         let rels = sharing_referrers(self.index, self.file_schema, feature, &[attr]);
@@ -58,4 +60,12 @@ impl Cascade<'_> {
             self.mark_removed(feature, RemovalReason::Unhosted);
         }
     }
+
+    fn is_feature(&self, id: u32) -> bool {
+        self.index.type_of(id).is_some_and(|class| ifc_lite_core::is_subtype_of_for_schema(self.file_schema, &class, "IFCFEATUREELEMENT"))
+    }
 }
+
+#[cfg(test)]
+#[path = "unhost_tests.rs"]
+mod tests;

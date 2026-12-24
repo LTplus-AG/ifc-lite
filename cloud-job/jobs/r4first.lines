@@ -1,5 +1,7 @@
 cargo test --locked -p ifc-lite-processing --no-fail-fast --test issue_14579_curved_grid_axes --test retained_geometry
 cargo test --locked -p ifc-lite-geometry --lib -- mapped_item
-git checkout -q 5d45684710195b99f8f5e30f5551152419c5bd12 -- rust/geometry/src/grid_axis.rs rust/processing/src/retained_geometry.rs rust/geometry/src/router/mapped_item.rs
+cargo test --locked -p ifc-lite-wasm --lib -- mirror global_
+git checkout -q 5d45684710195b99f8f5e30f5551152419c5bd12 -- rust/geometry/src/grid_axis.rs rust/processing/src/retained_geometry.rs rust/geometry/src/router/mapped_item.rs && sed -i "/u32::try_from(ifc_lite_geometry::mirrored_twin(rep))/d" rust/wasm-bindings/src/api/gpu_meshes/global_plan.rs && git status --short
 cargo test --locked -p ifc-lite-processing --no-fail-fast --test issue_14579_curved_grid_axes --test retained_geometry
 cargo test --locked -p ifc-lite-geometry --lib -- mapped_item
+cargo test --locked -p ifc-lite-wasm --lib -- mirror global_

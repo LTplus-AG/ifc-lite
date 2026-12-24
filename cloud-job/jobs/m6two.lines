@@ -1,0 +1,10 @@
+(cd packages/export && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/create && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/sdk && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd apps/viewer && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/export && pnpm exec vitest run src/renamed-quantity-set.test.ts src/ifc2x3-one-relation-per-set.test.ts)
+(cd packages/sdk && pnpm exec vitest run src/headless/product-removal.test.ts)
+TEST_PATTERN="mutationSlice.delete-hosted-features" pnpm --filter @ifc-lite/viewer test
+pnpm --filter @ifc-lite/export test
+pnpm --filter @ifc-lite/create test
+pnpm --filter @ifc-lite/sdk test

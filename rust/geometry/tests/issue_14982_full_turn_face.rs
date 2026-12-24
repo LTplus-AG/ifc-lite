@@ -232,7 +232,7 @@ fn a_partial_face_does_not_depend_on_the_first_edge_14982() {
         let corners = [edges(0.0, true), edges(1.0, false)].concat();
         for surface in [CYLINDER, REVOLVED] {
             for quality in QUALITIES {
-                let first = mesh(surface, &[corners.clone()], quality);
+                let first = mesh(surface, std::slice::from_ref(&corners), quality);
                 for k in 1..corners.len() {
                     let mut ring = corners.clone();
                     ring.rotate_left(k);
@@ -241,6 +241,68 @@ fn a_partial_face_does_not_depend_on_the_first_edge_14982() {
                     let same = bits(&first) == bits(&other) && first.indices == other.indices;
                     assert!(same, "edge {k} first, {quality:?}, turned {turned}: {} triangles, not {}, on {surface}",
                         other.triangle_count(), first.triangle_count());
+                }
+            }
+        }
+    }
+}
+
+/// Part of a circle from `from` over `span` degrees in arcs of 45 and the rest.
+fn arcs(z: f64, from: f64, span: f64) -> Vec<(Corner, Edge<'static>)> {
+    let steps = (span / 45.0).ceil() as usize;
+    let angles = (0..steps).map(|k| from + 45.0 * k as f64).chain([from + span]);
+    angles.map(|a| ((1.0, a, z), Edge::Arc(true))).collect()
+}
+
+/// The same arcs, closed by an edge known only by its ends.
+fn open_ring(z: f64, from: f64, span: f64) -> Vec<(Corner, Edge<'static>)> {
+    let mut ring = arcs(z, from, span);
+    ring[span.div_euclid(45.0) as usize + 1].1 = Edge::Unread;
+    ring
+}
+
+/// Between two heights: the arcs, up, back and down.
+fn slot((low, high): (f64, f64), from: f64, span: f64, top_from: f64) -> Vec<(Corner, Edge<'static>)> {
+    let (mut bottom, mut top) = (arcs(low, from, span), arcs(high, top_from, span));
+    top.reverse();
+    for side in [&mut bottom, &mut top] {
+        side.last_mut().unwrap().1 = Edge::Line;
+    }
+    for corner in &mut top {
+        if matches!(corner.1, Edge::Arc(_)) {
+            corner.1 = Edge::Arc(false);
+        }
+    }
+    [bottom, top].concat()
+}
+
+/// Several loops go round almost as far as each other, from other angles: the
+/// face is the same to the last bit in whatever order the file names them, and
+/// whichever edge each of them begins with.
+#[test]
+fn a_face_does_not_depend_on_the_order_of_its_bounds_14982() {
+    // 0.75 and 1.5 of the angle that counts as none, longer than the first.
+    let nearly = [open_ring(0.0, 0.0, 330.0), open_ring(1.0, 90.0, 330.000042972), slot((0.4, 0.6), 180.0, 330.000085944, 180.0)];
+    // As long as each other; one begins at 0, with points on both sides of it.
+    let equal = [slot((0.0, 0.3), 0.0, 330.0, 360.0), slot((0.4, 0.6), 90.0, 330.0, 90.0), open_ring(1.0, 180.0, 330.0)];
+    for bounds in [nearly, equal] {
+        for surface in [CYLINDER, REVOLVED] {
+            for quality in [TessellationQuality::Lowest, TessellationQuality::Medium] {
+                let bits = |order: [usize; 3], first: usize| {
+                    let loops = order.map(|i| {
+                        let mut ring = bounds[i].clone();
+                        let n = ring.len();
+                        ring.rotate_left(first % n);
+                        ring
+                    });
+                    let mesh = mesh(surface, &loops, quality);
+                    (mesh.positions.iter().map(|c| c.to_bits()).collect::<Vec<_>>(), mesh.indices)
+                };
+                let one = bits([0, 1, 2], 0);
+                for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+                    for first in 0..18 {
+                        assert!(bits(order, first) == one, "bounds {order:?} from edge {first}, {quality:?}, on {surface}");
+                    }
                 }
             }
         }

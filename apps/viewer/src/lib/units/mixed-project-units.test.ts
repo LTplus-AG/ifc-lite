@@ -14,14 +14,23 @@ import { getToasts, dismiss } from '@/components/ui/toast-store.js';
 import { LoadReportPanel } from '@/components/viewer/LoadReportPanel.js';
 import { decodeCachedMetadata } from '@/hooks/ifcCacheDecode.js';
 import { createModelFinalizer, type ModelFinalizerContext } from '@/hooks/ingest/modelFinalize.js';
+import { requiredModule } from '@/i18n/__tests__/required-module.js';
 import { resolve } from '@/i18n/registry.js';
-import { readMixedProjectUnits } from '@/lib/unbounded/unbounded-project-units.js';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
 import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js';
 import { useViewerStore } from '@/store/index.js';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue.js';
 import { cleanup, render } from '@/test/render.js';
-import { mixedProjectUnitMessages, mixedProjectUnitsOf, type MixedProjectUnits } from './mixed-project-units.js';
+import type { MixedProjectUnits } from './mixed-project-units.js';
+
+// Loaded inside the tests: both modules are new with #14566, so without them each test fails instead of the whole file.
+const comparison = () => requiredModule(() => import('./mixed-project-units.js'), 'the viewer compares the units of all projects');
+const streamedComparison = () => requiredModule(
+  () => import('@/lib/unbounded/unbounded-project-units.js'), 'read-only streaming compares the units of all projects');
+const mixedProjectUnitsOf = async (store: IfcDataStore | null) => (await comparison()).mixedProjectUnitsOf(store);
+const readMixedProjectUnits = async (store: UnboundedDataStore, projectIds: number[]) =>
+  (await streamedComparison()).readMixedProjectUnits(store, projectIds);
+const messages = async (mixed: MixedProjectUnits[]) => (await comparison()).mixedProjectUnitMessages(resolve, 'merged.ifc', mixed);
 
 afterEach(() => {
   cleanup();
@@ -59,7 +68,8 @@ function streamed(text: string): UnboundedDataStore {
   const file = new File([text], 'streamed.ifc');
   const blocks = new EntityBlockIndex(4);
   blocks.appendBatch(Uint32Array.of(1), Uint32Array.of(0xffffff), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(file.size));
-  return new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(blocks.finalize()), undefined, 'IFC4', 1);
+  const lookup = { lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }) };
+  return new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(blocks.finalize()), lookup, 'IFC4', 1);
 }
 
 const length = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'length', units });
@@ -72,6 +82,7 @@ const cases: [string, (readonly string[] | null)[], MixedProjectUnits[]][] = [
   ['only the third project differs', [[M, RAD], [M, RAD], [MM, RAD]], [length('m', 'mm')]],
   ['a unit is listed once', [[M], [MM], [MM], [M]], [length('m', 'mm')]],
   ['a later unit that cannot be read', [[M], [CONTEXT_UNIT]], [length('m', null)]],
+  ['a first unit that cannot be read', [[CONTEXT_UNIT], [M]], [length(null, 'm')]],
   ['equal units', [[MM, degree()], [MM, degree()]], []],
   ['a rounded degree', [[M, degree()], [M, degree('1.745E-2')]], []],
   ['one project', [[MM, degree()]], []],
@@ -82,7 +93,7 @@ const cases: [string, (readonly string[] | null)[], MixedProjectUnits[]][] = [
 describe('projects in different units (#14566)', () => {
   for (const [name, projects, expected] of cases) {
     it(`parsed: ${name}`, async () => {
-      assert.deepEqual(mixedProjectUnitsOf(await parse(step(projects))), expected);
+      assert.deepEqual(await mixedProjectUnitsOf(await parse(step(projects))), expected);
     });
     it(`streamed: ${name}`, async () => {
       const ids = projects.map((_, i) => i + 1);
@@ -92,19 +103,19 @@ describe('projects in different units (#14566)', () => {
 
   it('tells a foot from a US survey foot, by the factor where the reader gives both one symbol', async () => {
     const text = step([[foot('FOOT', '0.3048')], [foot('US SURVEY FOOT', '0.304800609601219')]]);
-    assert.deepEqual(mixedProjectUnitsOf(await parse(text)), [length('ft', 'US SURVEY FOOT')]);
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('ft', 'US SURVEY FOOT')]);
     assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2]), [length('ft (0.3048 m)', 'ft (0.3048006 m)')]);
   });
 
   it('reads an undeclared first unit as each reader draws it', async () => {
     const text = step([[M], [M, degree()], [M, RAD]]);
-    assert.deepEqual(mixedProjectUnitsOf(await parse(text)), [angle('rad', '°')]);
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [angle('rad', '°')]);
     assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2, 3]), [angle('°', 'rad')]);
   });
 
   it('takes the first project in the file, not the lowest id', async () => {
     const text = step([[MM], [M]], [7, 2]);
-    assert.deepEqual(mixedProjectUnitsOf(await parse(text)), [length('mm', 'm')]);
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('mm', 'm')]);
     assert.deepEqual(await readMixedProjectUnits(streamed(text), [2, 7]), [length('mm', 'm')]);
   });
 
@@ -113,19 +124,25 @@ describe('projects in different units (#14566)', () => {
     const sourceBuffer = bytesOf(text);
     const buffer = await new BinaryCacheWriter().write(toCacheDataStore(await parse(text)), undefined, sourceBuffer, { includeGeometry: false });
     const { dataStore } = await decodeCachedMetadata({ buffer, sourceBuffer }, undefined, NOOP_LOAD_TRACE);
-    assert.deepEqual(mixedProjectUnitsOf(dataStore), [length('mm', 'm')]);
+    assert.deepEqual(await mixedProjectUnitsOf(dataStore), [length('mm', 'm')]);
   });
 
   it('says nothing for a store without a source', async () => {
     const store = await parse(step([[MM], [M]]));
-    assert.deepEqual(mixedProjectUnitsOf({ ...store, source: { ...store.source, length: 0 } as IfcDataStore['source'] }), []);
-    assert.deepEqual(mixedProjectUnitsOf(null), []);
+    assert.deepEqual(await mixedProjectUnitsOf({ ...store, source: { ...store.source, length: 0 } as IfcDataStore['source'] }), []);
+    assert.deepEqual(await mixedProjectUnitsOf(null), []);
   });
 
-  it('names every unit and the one that is drawn', () => {
-    assert.deepEqual(mixedProjectUnitMessages(resolve, 'merged.ifc', [length('mm', 'm', null), angle('°', 'rad')]), [
-      '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in the first project’s unit (mm), so objects of the other projects can have the wrong size and position.',
-      '"merged.ifc" holds projects in different angle units (°, rad). The 3D view draws everything in the first project’s unit (°), so arcs and slopes of the other projects can be wrong.',
+  it('names every unit and the one that is drawn', async () => {
+    assert.deepEqual(await messages([length('mm', 'm', null), angle('°', 'rad')]), [
+      '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in the first project’s unit (mm), so objects of the other projects can have the wrong size and position. To see them correctly, open the source files instead.',
+      '"merged.ifc" holds projects in different angle units (°, rad). The 3D view draws everything in the first project’s unit (°), so arcs and slopes of the other projects can be wrong. To see them correctly, open the source files instead.',
+    ]);
+  });
+
+  it('names no drawn unit when the first one cannot be read', async () => {
+    assert.deepEqual(await messages([length(null, 'm')]), [
+      '"merged.ifc" holds projects in different units (unreadable unit, m), and the first project’s unit cannot be read. The 3D view uses one unit for the whole file, so objects can have the wrong size, position or shape.',
     ]);
   });
 });
@@ -151,7 +168,7 @@ function finalizer(kind: 'primary' | 'federated') {
   }
   const ctx = {
     modelId, fileName: 'merged.ifc', target: { kind, modelId }, file: undefined, processedModel: undefined, options: undefined,
-    trace: NOOP_LOAD_TRACE, activity: {}, isStale: () => false, isCurrent: () => true, setProgress: () => {},
+    trace: NOOP_LOAD_TRACE, activity: {}, isStale: () => false, isCurrent: () => true, refusedBesideStreamed: () => false, setProgress: () => {},
     registerModelOffset: state.registerModelOffset, updateModel: state.updateModel,
     live: { placementIdentity: Promise.resolve(undefined), modelSourceIdentity: 'merged.ifc:1', loadedBufferByteLength: 1, loadDiagnostics: null, format: 'ifc', shardGeneration: instancedShardSupplyToken(modelId) },
   } as unknown as ModelFinalizerContext;

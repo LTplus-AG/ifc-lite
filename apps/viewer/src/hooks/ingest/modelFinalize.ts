@@ -20,7 +20,6 @@ import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../../lib/loadReport';
 import { mixedProjectUnitMessages, mixedProjectUnitsOf } from '../../lib/units/mixed-project-units.js';
-import { resolve } from '../../i18n/registry.js';
 import { toast } from '../../components/ui/toast.js';
 import type { LoadTarget } from '../useIfcLoader.js';
 import type { ModelLoadOptions } from '../modelLoadOptions.js';
@@ -134,7 +133,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): FinalizeModel 
     if (isStale()) return;
     // #14566: here because every parsed load passes, a cached or reopened one too.
     const mixedUnits = mixedProjectUnitsOf(dataStore);
-    const reportMixedUnits = () => mixedProjectUnitMessages(resolve, fileName, mixedUnits).forEach((message) => toast.error(message));
+    const reportMixedUnits = () => mixedProjectUnitMessages(translate, fileName, mixedUnits).forEach((message) => toast.error(message));
     // Ordering notice (issue #1804): alignment is baked into a scan at
     // ITS load time (an f64 decode-time offset — it cannot be applied
     // retroactively to already-quantised f32 GPU positions). If this

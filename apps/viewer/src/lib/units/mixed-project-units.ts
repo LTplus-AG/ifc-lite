@@ -23,7 +23,7 @@ export type ProjectDrawnUnits = Record<DrawnUnitKind, ProjectUnit>;
 
 export interface MixedProjectUnits {
   kind: DrawnUnitKind;
-  /** Each different unit once, the drawn one (the first project's) first. `null` = unreadable. */
+  /** Each different unit once, the first project's first: the drawn one, unless it is unreadable (`null`). */
   units: (string | null)[];
 }
 
@@ -89,7 +89,7 @@ export function mixedProjectUnitsOf(store: Pick<IfcDataStore, 'source' | 'entity
   }));
 }
 
-/** One sentence pair per kind of unit, for the load notice and the load report alike. */
+/** One message per kind of unit, for the load notice and the load report alike. */
 export function mixedProjectUnitMessages(
   t: (key: TranslationKey, params?: TranslationParameters) => string,
   name: string,
@@ -97,7 +97,10 @@ export function mixedProjectUnitMessages(
 ): string[] {
   return (mixed ?? []).map(({ kind, units }) => {
     const labels = units.map((unit) => unit ?? t('loadReportPanel.unreadableUnit'));
+    const params = { name, units: labels.join(', ') };
+    // The engine falls back to a unit of its own then, so no unit is named as the drawn one.
+    if (units[0] === null) return t('loadReportPanel.mixedUnitsFirstUnreadable', params);
     return t(kind === 'length' ? 'loadReportPanel.mixedLengthUnits' : 'loadReportPanel.mixedAngleUnits',
-      { name, units: labels.join(', '), first: labels[0]! });
+      { ...params, first: labels[0]! });
   });
 }

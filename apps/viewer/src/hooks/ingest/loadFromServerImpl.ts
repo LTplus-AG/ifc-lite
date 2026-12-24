@@ -292,7 +292,13 @@ export async function loadFromServerImpl({
     return true;
   } catch (err) {
     if (cancelled()) return false;
-    if (processed || (beforePublish && published)) throw err;
+    if (processed || (beforePublish && published)) {
+      // What was drawn stays on screen: the model keeps the boxes that name its instances (#14549).
+      const drawn = published ? useViewerStore.getState().geometryResult : null;
+      const instancedGeometryAabbs = drawn && instancing.aabbs(new Set(drawn.meshes.map((m) => m.expressId)), drawn.coordinateInfo.originShift);
+      if (instancedGeometryAabbs) setGeometryResult({ ...drawn, instancedGeometryAabbs });
+      throw err;
+    }
     console.error('[useIfc] Server parse failed:', err);
     return false;
   }

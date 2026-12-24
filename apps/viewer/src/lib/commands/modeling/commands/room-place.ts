@@ -19,6 +19,7 @@
  * action is one transaction, so one undo step, Auto included.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { RoomPlaceBar } from '@/components/viewer/tools/command/RoomPlaceBar';
 import { RoomPlacePlan, RoomPlaceScene } from '@/components/viewer/tools/command/RoomPlaceLayers';
 import { resolve as translate } from '@/i18n/registry';
@@ -233,7 +234,7 @@ export const ROOM_PLACE: ModelingCommand<RoomPlaceGesture> = {
     let id: number;
     if (g.mode === 'draw') {
       const made = get().addSpace(modelId, storeyId, { ...spaceParams(g.draw, z, height), Name: name, PredefinedType: g.PredefinedType, ObjectType: g.ObjectType || undefined });
-      if ('error' in made) throw new Error(`Couldn't add the room: ${made.error}`);
+      if ('error' in made) throw quotedRefusalError('editRefusal.add.room', made);
       id = made.expressId;
     } else {
       const room = g.hover;

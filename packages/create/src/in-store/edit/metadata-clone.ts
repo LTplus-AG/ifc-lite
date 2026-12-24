@@ -12,7 +12,9 @@
  * Strategy: append the target id(s) to each relationship's
  * `RelatedObjects` list rather than cloning the relationship entity
  * itself. Cheaper, less overlay growth, and the IFC schema allows
- * many objects to share a single rel. Downstream tooling (IDS, Pset
+ * many objects to share a single rel. Only when the rel names several
+ * property sets and a target may take some of them does the target get a rel
+ * of its own, for those sets (#14583). Downstream tooling (IDS, Pset
  * dumps, exports) reads each rel's RelatedObjects list, so the
  * targets become first-class members.
  *
@@ -35,12 +37,14 @@
  * relationships — that's a valid case.
  */
 
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
 import { type IfcAttributeValue, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { readAttributes } from './placement-core.js';
 import { asRef, refList } from '../style-entity-reader.js';
 import { sourceAssociationCandidates } from '../source-relationships.js';
 import { cloneEffectiveMetadata } from './metadata-clone-effective.js';
+import { deletedDefinitions } from '../deleted-definitions.js';
 import { refToken } from '../copy-frame.js';
 
 /** Relationship entity types we touch (case follows STEP storage form). */
@@ -72,6 +76,7 @@ export function cloneElementMetadata(
   editor: StoreEditor,
   sourceExpressId: number,
   targetExpressIds: number[],
+  guidRandom?: RandomSource,
 ): CloneMetadataResult {
   if (targetExpressIds.length === 0) return { relationshipsTouched: 0 };
 
@@ -80,16 +85,15 @@ export function cloneElementMetadata(
   // guard below would catch it on the second pass, but on the
   // first pass both copies would land in the new list.
   const uniqueTargets = Array.from(new Set(targetExpressIds));
-  const notSharedProperties = new Set<string>(), notSharedQuantities = new Set<string>();
+  const editedProperties = new Set<string>(), editedQuantities = new Set<string>();
   if (view.hasChanges(sourceExpressId)) for (const change of view.getEffectiveChanges(sourceExpressId)) {
     if (change.entityId !== sourceExpressId || change.setName === undefined) continue;
-    if (change.kind === 'pset-deleted') notSharedProperties.add(change.setName);
-    if (change.kind === 'qset-deleted') notSharedQuantities.add(change.setName);
     // Edited source values are copied through the effective mutation view
     // below, not by sharing their stale source definition.
-    if (change.kind === 'property') notSharedProperties.add(change.setName);
-    if (change.kind === 'quantity') notSharedQuantities.add(change.setName);
+    if (change.kind === 'property') editedProperties.add(change.setName);
+    if (change.kind === 'quantity') editedQuantities.add(change.setName);
   }
+  const isDeleted = deletedDefinitions(view, sourceExpressId);
   const propertyNames = new Map<number, Set<string>>(), quantityNames = new Map<number, Set<string>>();
   const namesFor = (id: number, quantity: boolean): Set<string> => {
     const cache = quantity ? quantityNames : propertyNames;
@@ -104,6 +108,27 @@ export function cloneElementMetadata(
     return names;
   };
 
+  const definitionNamed = (id: number) => {
+    const definitionType = editor.getEntityType(id)?.toUpperCase();
+    const quantity = definitionType === 'IFCELEMENTQUANTITY';
+    const attributes = quantity || definitionType === 'IFCPROPERTYSET' ? readAttributes(dataStore, view, editor, id) : null;
+    const name = attributes?.[2];
+    // Logical set deletion is applied during STEP export rather than by
+    // editing the source relationship. Sharing that raw membership would
+    // restore the deleted set on the new piece.
+    const deleted = attributes !== null && attributes !== undefined && isDeleted(id, definitionType, attributes);
+    return { id, quantity, deleted, name: typeof name === 'string' ? name : null };
+  };
+  const mayShare = ({ name, quantity, deleted }: ReturnType<typeof definitionNamed>, target: number, alone: boolean): boolean =>
+    !deleted && (name === null
+      // An edited set named beside others stays shared: `cloneEffectiveMetadata`
+      // carries the edits onto it, and its other members keep their IFC class.
+      || (!(quantity ? editedQuantities.has(name) : alone && editedProperties.has(name))
+        // A builder may already have authored canonical metadata for this piece.
+        // Retain that same-name set (especially its newly measured quantities),
+        // and share only distinct imported sets. The source itself is untouched.
+        && !namesFor(target, quantity).has(name)));
+
   let touched = 0;
   for (const [type, index] of RELATIONSHIPS_TO_CLONE) {
     for (const { expressId: relId } of sourceAssociationCandidates(dataStore, view, sourceExpressId, [type])) {
@@ -111,34 +136,37 @@ export function cloneElementMetadata(
       if (!attrs) continue;
       const currentRelated = refList(attrs[index]);
       if (!currentRelated.includes(sourceExpressId)) continue;
-      // Skip targets that are already in the list — avoids duplicates
-      // when this is called twice for the same operation (idempotent).
-      // A set of definitions (#7681) has no one name to compare, so it is shared whole.
-      const definitions = type === 'IFCRELDEFINESBYPROPERTIES' ? propertyDefinitionRefsOfValue(attrs[5], asRef) : [];
-      const definitionId = definitions.length === 1 ? definitions[0] : null;
-      const definitionType = definitionId === null ? null : editor.getEntityType(definitionId)?.toUpperCase();
-      const namedSet = definitionType === 'IFCPROPERTYSET' || definitionType === 'IFCELEMENTQUANTITY';
-      const readName = namedSet && definitionId !== null ? readAttributes(dataStore, view, editor, definitionId)?.[2] : null;
-      const definitionName = typeof readName === 'string' ? readName : null;
-      // Logical set deletion is applied during STEP export rather than by
-      // editing the source relationship. Sharing that raw membership would
-      // restore the deleted set on the new piece.
-      if (definitionName !== null && (definitionType === 'IFCELEMENTQUANTITY'
-        ? notSharedQuantities : notSharedProperties).has(definitionName)) continue;
-      // A builder may already have authored canonical metadata for this piece.
-      // Retain that same-name set (especially its newly measured quantities),
-      // and share only distinct imported sets. The source itself is untouched.
-      const names = definitionName !== null
-        ? (id: number) => namesFor(id, definitionType === 'IFCELEMENTQUANTITY') : null;
-      const additions = uniqueTargets.filter(id => {
-        if (currentRelated.includes(id)) return false;
-        return names === null || definitionName === null || !names(id).has(definitionName);
-      });
-      if (additions.length === 0) continue;
-      const newList = appendTargetsToList(attrs[index], additions);
-      editor.setPositionalAttribute(relId, index, newList);
-      if (names && definitionName !== null) for (const id of additions) names(id).add(definitionName);
-      touched++;
+      const definitions = type === 'IFCRELDEFINESBYPROPERTIES'
+        ? propertyDefinitionRefsOfValue(attrs[5], asRef).map(definitionNamed) : [];
+      const joining: number[] = [];
+      // Targets that take only some of the relation's sets, by those sets (#14583).
+      const partial = new Map<string, { targets: number[]; setIds: number[] }>();
+      for (const target of uniqueTargets) {
+        // Skip targets that are already in the list — avoids duplicates
+        // when this is called twice for the same operation (idempotent).
+        if (currentRelated.includes(target)) continue;
+        const shared = definitions.filter(definition => mayShare(definition, target, definitions.length === 1));
+        if (shared.length === definitions.length) joining.push(target);
+        else if (shared.length > 0) {
+          const setIds = shared.map(({ id }) => id), key = setIds.join();
+          const group = partial.get(key);
+          if (group) group.targets.push(target);
+          else partial.set(key, { targets: [target], setIds });
+        }
+        for (const { name, quantity } of shared) if (name !== null) namesFor(target, quantity).add(name);
+      }
+      if (joining.length > 0) editor.setPositionalAttribute(relId, index, appendTargetsToList(attrs[index], joining));
+      // Joining the relation would hand these targets the sets they must not get.
+      for (const { targets, setIds } of partial.values()) {
+        // Several sets stay a plain list in the session; STEP export spells the type (#14588).
+        const owner = asRef(attrs[1]), sets = setIds.map(refToken);
+        editor.addEntity('IfcRelDefinesByProperties', [
+          generateIfcGuid(guidRandom), owner === null ? null : refToken(owner),
+          typeof attrs[2] === 'string' ? attrs[2] : null, typeof attrs[3] === 'string' ? attrs[3] : null,
+          targets.map(refToken), sets.length === 1 ? sets[0] : sets,
+        ]);
+      }
+      if (joining.length > 0 || partial.size > 0) touched++;
     }
   }
   cloneEffectiveMetadata(view, editor, sourceExpressId, uniqueTargets, dataStore);

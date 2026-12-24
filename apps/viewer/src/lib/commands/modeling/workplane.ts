@@ -24,6 +24,8 @@
  * through this same map.
  */
 
+import { modelUnavailable } from '@/store/mutation-permission';
+import { refusal, type Refusal } from '@/lib/refusal';
 import { fromStoreyLocal, toStoreyLocal, type StoreyPlanFrame } from '@ifc-lite/create';
 import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
@@ -111,24 +113,24 @@ export function buildStoreyWorkplane(
   modelId: string,
   storeyId: number,
   offset: number,
-): Workplane | { refused: string } {
+): Workplane | { refused: Refusal } {
   const model = s.models.get(modelId);
   const store = model?.ifcDataStore;
-  if (!model || !store) return { refused: 'The model has no editable IFC data.' };
+  if (!model || !store) return { refused: modelUnavailable(modelId) };
   if (model.federationAlignmentStatus === 'reprojected') {
-    return { refused: 'This model was reprojected into another CRS; draw in the anchor model instead.' };
+    return { refused: refusal('notices.edit.planeReprojected') };
   }
   // The storey's plan frame, with #6287's identity fallback: a storey authored
   // this session has no source chain to read, and refusing would block
   // authoring on it outright (`storey-authoring-frame.ts`).
   const frame = storeyAuthoringFrame(store, storeyId, undefined, s.mutationViews.get(modelId));
-  if (frame.unavailable) return { refused: 'The current storey placement is unreadable, non-planar or cyclic.' };
+  if (frame.unavailable) return { refused: refusal('notices.edit.planeUnreadable') };
   const { plan } = frame;
   let alignment: Affine | null = null;
   let coordinateInfo = model.geometryResult?.coordinateInfo;
   if (model.federationAlignmentStatus === 'same-crs') {
     const aligned = sameCrsAlignment(s, modelId);
-    if (!aligned) return { refused: 'This model was realigned to the federation and its alignment cannot be recovered.' };
+    if (!aligned) return { refused: refusal('notices.edit.planeRealigned') };
     alignment = aligned.transform;
     coordinateInfo = aligned.sourceFrame;
   }
@@ -154,6 +156,6 @@ export function elementStoreyId(s: ViewerState, modelId: string, expressId: numb
   return store ? effectiveStoreyId(store, s.mutationViews.get(modelId), expressId) ?? null : null;
 }
 
-export function isWorkplane(value: Workplane | { refused: string }): value is Workplane {
+export function isWorkplane(value: Workplane | { refused: Refusal }): value is Workplane {
   return !('refused' in value);
 }

@@ -44,7 +44,8 @@ async function computeFileSha256(filePath: string): Promise<string> {
  */
 async function fetchExpectedSha256(
   assetUrl: string,
-  archiveName: string
+  archiveName: string,
+  signal?: AbortSignal
 ): Promise<string | null> {
   const sumsUrl = assetUrl.replace(/[^/]+$/, 'SHA256SUMS');
   const candidates = [`${assetUrl}.sha256`, sumsUrl];
@@ -54,12 +55,14 @@ async function fetchExpectedSha256(
       const response = await fetch(url, {
         headers: { 'User-Agent': 'ifc-lite-server-bin' },
         redirect: 'follow',
+        signal,
       });
       if (!response.ok) continue;
       const body = await response.text();
       const expected = parseExpectedSha256(body, archiveName);
       if (expected) return expected;
     } catch (error) {
+      if (signal?.aborted) throw error;
       // Network/checksum-fetch failure for one candidate; log and try the next.
       console.warn(
         `Warning: failed to fetch checksum from ${url}: ` +
@@ -83,9 +86,10 @@ async function fetchExpectedSha256(
 export async function verifyArchiveChecksum(
   archivePath: string,
   assetUrl: string,
-  archiveName: string
+  archiveName: string,
+  signal?: AbortSignal
 ): Promise<void> {
-  const expected = await fetchExpectedSha256(assetUrl, archiveName);
+  const expected = await fetchExpectedSha256(assetUrl, archiveName, signal);
 
   if (!expected) {
     if (existsSync(archivePath)) {

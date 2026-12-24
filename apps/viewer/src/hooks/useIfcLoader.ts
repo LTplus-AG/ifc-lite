@@ -40,6 +40,7 @@ import { useIfcServer } from './useIfcServer.js';
 import { handleServerLoadAttempt } from './ingest/serverLoadAttempt.js';
 import { normalizedProcessedModel, type ModelLoadSource } from './ingest/processedModel.js';
 import { runProcessedModelLoad } from './ingest/processedModelLoad.js';
+import { claimDrawnIds } from './ingest/drawnIdClaim.js';
 
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
@@ -65,7 +66,7 @@ function hydrateMutations(): void {
 
 /**
  * A primary replaces the scene after admission. A federated addition uses its
- * allocated model ID and shared RTC. Ordinary loads share finalizeModel for
+ * allocated model ID and the scene's RTC offset (`sharedRtcOffsetForAdd`). Ordinary loads share finalizeModel for
  * georeferencing and saved edits. Local streaming requires an exclusive scene.
  */
 export type LoadTarget =
@@ -77,8 +78,6 @@ export type LoadTarget =
       visible?: boolean;
       collapsed?: boolean;
       loadedAt?: number;
-      /** Shared RTC offset from the earliest existing model (IFC Z-up). */
-      sharedRtcOffset?: { x: number; y: number; z: number };
     };
 
 /**
@@ -153,7 +152,7 @@ export function useIfcLoader() {
     const { resetViewerState, clearAllModels } = useViewerStore.getState();
     // An unadmitted primary supersedes pending admissions, not the displayed model's hydration.
     const admissionSession = target.kind === 'primary' ? ++admissionSessionRef.current : admissionSessionRef.current;
-    const primarySession = target.kind === 'primary' ? pendingPrimarySession(loadSessionRef.current) : null;
+    const primarySession = target.kind === 'primary' ? pendingPrimarySession(loadSessionRef.current, () => { if (isCurrent()) claimDrawnIds(modelId); }) : null;
     const joiningPrimary = primarySession ? null : pendingPrimarySessionRef.current;
     const sessionOwner = primarySession ?? joiningPrimary ?? { value: loadSessionRef.current };
     if (primarySession) pendingPrimarySessionRef.current = primarySession;
@@ -191,7 +190,13 @@ export function useIfcLoader() {
         settleLoadUi();
       },
       finish: () => { primarySession?.settle(false); metadataAbort.abort(); releaseCanceller(); } });
-    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
+    /** Nothing joins a streamed model, whose elements keep their own ids. An add refused late ends as a cancelled one does: its format takes back what it drew (#14656). */
+    const refusedBesideStreamed = (): boolean => {
+      if (target.kind !== 'federated' || !hasUnboundedStreamingModel(useViewerStore.getState().models)) return false;
+      showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); cancelled = true;
+      return true;
+    };
+    if (refusedBesideStreamed()) return;
     setLoading(true);
     useViewerStore.getState().setLoadingFileName(fileName);
     setError(null);
@@ -201,7 +206,7 @@ export function useIfcLoader() {
     const federatedHead = target.kind === 'federated' ? await localAdmission?.preflight() : undefined;
     if (federatedHead === null || isStale()) return;
     if (joiningPrimary && (!await waitForPrimaryInitialization(joiningPrimary.ready, metadataAbort.signal) || isStale())) { activity.cancelled = true; settleLoadUi(); return; }
-    if (target.kind === 'federated' && hasUnboundedStreamingModel(useViewerStore.getState().models)) { showLoadError(UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, 'unbounded_federation_unsupported', null); settleLoadUi(); return; }
+    if (refusedBesideStreamed()) return;
 
     {
       const scene = target.kind === 'federated' ? getGlobalRenderer()?.getScene() : undefined;
@@ -294,7 +299,7 @@ export function useIfcLoader() {
         get gpuParamModelGen() { return gpuParamModelGen; }, get modelCompletion() { return modelCompletion; },
       };
       // One finalizer owns publication and georeference alignment for every load (ingest/modelFinalize.ts).
-      const finalizeModel = finalizeInIdOrder(createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, setProgress, registerModelOffset, updateModel, live }), primarySession, metadataAbort.signal);
+      const finalizeModel = finalizeInIdOrder(createModelFinalizer({ modelId, fileName, target, get file() { return finalizedSourceFile; }, processedModel, options, trace, activity, isStale, isCurrent, refusedBesideStreamed, setProgress, registerModelOffset, updateModel, live }), primarySession, metadataAbort.signal);
       const isResourceRetryLoad = options?.isResourceRetry === true;
       const sourceIdentity: LoadSourceIdentity = {
         get modelSourceIdentity() { return modelSourceIdentity; }, set modelSourceIdentity(id) { modelSourceIdentity = id; },
@@ -355,10 +360,10 @@ export function useIfcLoader() {
         get omittedTypeRecords() { return omittedTypeRecords; }, set omittedTypeRecords(n) { omittedTypeRecords = n; },
       };
       await loadLocalSource({
-        file, modelId, target, options, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent, isResourceRetryLoad, metadataAbort, activity, b,
+        file, modelId, target, options, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent, refusedBesideStreamed, isResourceRetryLoad, metadataAbort, activity, b,
         describeSession: () => `mine=${currentSession}, current=${loadSessionRef.current}`, identity: sourceIdentity, session, firstPaint, facts, live, streamingMode,
         federatedHead, earlyScout, geometryKernel, localAdmission, loadFileRef,
-        adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, showLoadError,
+        adoptPreparedSource: (prepared) => { finalizedSourceFile = prepared; placeholderSourceFile = prepared; }, initializeModel, beginLoad, tryServer, tryResourceRetry, finalizeModel, announceFrame: primarySession?.announceFrame, showLoadError,
         settleLoadUi, revalidateServedCacheHit, loadFromCache, loadFederatedFromCache, saveToCache, setProgress, setError, setGeometryResult, setIfcDataStore,
         updateModel, setGeometryStreamingActive, appendGeometryBatch, updateMeshColors, updateCoordinateInfo,
       });
@@ -367,9 +372,10 @@ export function useIfcLoader() {
       await settleLoadFailure({ file, fileName, target, modelId, options, initialized, loadStage, isStale, activity, tryResourceRetry, updateModel, showLoadError,
         settleLoadUi: () => settleLoadUi() }, err);
     } finally {
+      primarySession?.settle(false); // before the scout clears the slot: it claims the ids of what is drawn there or still queued (#14549)
       if (!activity.published && isCurrent()) earlyScout?.clearProvisionalIfActive(setGeometryResult);
       earlyScout?.cancel();
-      settleResumable?.(); primarySession?.settle(false);
+      settleResumable?.();
       if (target.kind === 'primary' && pendingPrimarySessionRef.current === sessionOwner) pendingPrimarySessionRef.current = null;
       metadataAbort.abort();
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)

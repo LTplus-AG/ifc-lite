@@ -31,7 +31,7 @@ import type { FederatedModel, PreAlignmentSnapshot } from '../types.js';
  * for authored meshes), and offset ranges are disjoint, so this prunes EVERY
  * geometry that holds a queued id: the active mirror and each model's own.
  *
- * Renderer parity: `Scene.removeMeshesForEntity` (packages/renderer/src/scene.ts)
+ * Renderer parity: `Scene.removeMeshesForEntity` (packages/renderer/src/scene-entity-layer.ts)
  * keeps a mesh only when `hostsOtherEntities` says its `entityIds` name OTHER
  * entities, and tombstones an instanced entity. This uses the same predicate, so
  * an authored element's mesh (`entityIds` holding only its own id) is pruned,

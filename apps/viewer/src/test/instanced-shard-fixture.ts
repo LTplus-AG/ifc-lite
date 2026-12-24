@@ -2,6 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
+
+/** Lose one part of `modelId` the way a failed upload does: the drain settles it as dropped. */
+export function loseInstancedPart(modelId: string): void {
+  enqueueInstancedShards(modelId, [new ArrayBuffer(8)], instancedShardSupplyToken(modelId));
+  drainInstancedShards((shards, settle) => { for (const shard of shards) if (shard.modelId === modelId) settle(shard, 'dropped'); });
+}
+
 /** One template (a single triangle), one instance — hand-built IFNS bytes
  *  (see packed-instanced-decoder.ts's documented layout) so the test needs
  *  no WASM / Rust fixture. */

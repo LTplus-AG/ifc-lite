@@ -126,7 +126,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
   failRemoveOnName: Error | null = null;
   failGetKeyDirError: Error | null = null;
   gateGetKeyDir: Promise<void> | null = null;
-  afterManifestWrite?: () => Promise<void>;
+  beforeManifestOpen?: () => Promise<void>;
   syncSupported = true;
 
   async getKeyDir(key: string, create: boolean): Promise<OpfsDirLike> {
@@ -142,6 +142,7 @@ class MemoryOpfsHost implements OpfsStorageHost {
     return {
       openSync: async (name: string): Promise<SyncAccessHandleLike> => {
         if (this.failOpenOnName === name) throw new Error(`injected open failure: ${name}`);
+        if (name === 'manifest.json') await this.beforeManifestOpen?.();
         const h = new MemorySyncHandle();
         const existing = dirFiles.get(name);
         if (existing) h.buf = existing.slice();
@@ -165,10 +166,10 @@ class MemoryOpfsHost implements OpfsStorageHost {
       },
       writeSmallFile: async (name: string, data: ArrayBuffer | Uint8Array): Promise<void> => {
         if (this.failWriteSmallOnName === name) throw new Error(`injected write failure: ${name}`);
+        if (name === 'manifest.json') await this.beforeManifestOpen?.();
         this.opLog.push(`writeSmall:${name}`);
         const bytes = data instanceof Uint8Array ? data.slice() : new Uint8Array(data).slice();
         dirFiles.set(name, bytes);
-        if (name === 'manifest.json') await this.afterManifestWrite?.();
       },
       removeEntry: async (name: string): Promise<void> => {
         if (this.failRemoveOnName) throw this.failRemoveOnName;
@@ -559,7 +560,7 @@ describe('OpfsStorageClient (#13165)', () => {
     const controller = new AbortController();
     const storage = storageTransport(host);
     const opfs = new OpfsStorageClient(controller.signal, storage);
-    host.afterManifestWrite = () => {
+    host.beforeManifestOpen = () => {
       controller.abort();
       return new Promise<void>(() => { /* Stall the real dispatcher's finalize before its ACK. */ });
     };
@@ -604,7 +605,7 @@ describe('OpfsStorageClient (#13165)', () => {
       deliver(event);
     };
     await assert.rejects(publishEmptyScan(host, controller, opfs, key), { name: 'AbortError' });
-    assert.ok(host.opLog.includes('writeSmall:manifest.json'));
+    assert.ok(host.opLog.includes('flush:manifest.json'));
     assert.equal(host.dirs.get(key)?.has('manifest.json'), false);
     assert.ok(host.openHandles.every(handle => handle.closed));
     assert.equal(host.opLog.filter(event => event === 'terminate').length, 1);
@@ -752,7 +753,7 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
     });
     // Regression (#13194): tile ring segments must flush BEFORE manifest.json is committed.
     const ringFlushIdx = host.opLog.indexOf('flush:tiles_cache_0.bin');
-    const manifestWriteIdx = host.opLog.indexOf('writeSmall:manifest.json');
+    const manifestWriteIdx = host.opLog.indexOf('flush:manifest.json');
     assert.ok(ringFlushIdx >= 0 && manifestWriteIdx > ringFlushIdx, 'tile ring must flush before manifest.json write');
 
     ctrl.close();

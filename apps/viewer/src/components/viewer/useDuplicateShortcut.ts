@@ -14,6 +14,7 @@
  * and a live mutation view (#6233).
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { useEffect } from 'react';
 import { useViewerStore, resolveEntityRef } from '@/store';
 import { canMutate, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
@@ -46,11 +47,11 @@ export function useDuplicateShortcut() {
       if (refreshed.selectedEntityId !== selectedId || !refreshed.mutationViews.has(normalizeMutationModelId(refreshed, ref.modelId))) return;
       const result = refreshed.duplicateEntity(ref.modelId, ref.expressId, direction);
       if ('error' in result) {
-        toast.error(`Couldn't duplicate: ${result.error}`);
+        toast.error(t('notices.edit.duplicateFailed', { reason: shownRefusal(result, t) }));
         return;
       }
       if (useViewerStore.getState().selectedEntityId === selectedId) refreshed.setSelectedEntityId(result.globalId);
-      toast.success(`Duplicated as #${result.expressId} (${direction}) — undo to remove`);
+      toast.success(t('notices.edit.duplicated', { id: result.expressId, direction }));
       return result.globalId;
     };
 

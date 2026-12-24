@@ -236,7 +236,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       const postGroups = buildReviewGroups(postState.mutationViews, collectChangedModels(postState));
       if (!reviewGroupsEqual(reviewedGroups, postGroups)) {
         flashStatus('error', 3000);
-        toast.error('Changes were made while exporting — check the updated list and confirm again.');
+        toast.error(t('notices.export.changedMeanwhile'));
         setGroups(postGroups);
         setReviewOpen(true);
         return;
@@ -245,9 +245,9 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       if (files.length === 0) {
         if (skipped.length > 0) {
           flashStatus('error', 3000);
-          toast.error(`Export failed: ${skipped[0].reason}`);
+          toast.error(t('lists.resultsTable.exportFailed', { message: skipped[0].reason }));
         } else {
-          toast.info('No changes to export');
+          toast.info(t('notices.export.noChanges'));
         }
         return;
       }
@@ -276,23 +276,26 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
         change_count: exportedChanges,
       });
       const unrepresented = files.reduce((n, f) => n + f.skippedCount, 0);
+      const exported = files.length === 1
+        ? t('notices.export.file', { file: `${files[0].base}.${files[0].ext}`, count: exportedChanges })
+        : t('notices.export.models', { models: files.length, count: exportedChanges });
       if (skipped.length > 0) {
         // The empty-pset note rides along: a skipped model must not hide it (#5201).
         toast.info(
-          `Exported ${files.length} of ${files.length + skipped.length} models — ${skipped.length} skipped (${skipped[0].reason})${unrepresentedPsetsNote(unrepresented)}`,
+          t('notices.export.someSkipped', {
+            exported: files.length, total: files.length + skipped.length, skipped: skipped.length, reason: skipped[0].reason,
+          }) + unrepresentedPsetsNote(unrepresented),
         );
       } else if (unrepresented > 0) {
         // Not a plain success: part of the edits could not be written (#5201).
-        toast.info(`Exported ${files.length === 1 ? `${files[0].base}.${files[0].ext}` : `${files.length} models`} (${exportedChanges} changes)${unrepresentedPsetsNote(unrepresented)}`);
-      } else if (files.length === 1) {
-        toast.success(`Exported ${files[0].base}.${files[0].ext} (${exportedChanges} changes)`);
+        toast.info(exported + unrepresentedPsetsNote(unrepresented));
       } else {
-        toast.success(`Exported ${files.length} models (${exportedChanges} changes)`);
+        toast.success(exported);
       }
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);
-      toast.error(`Export failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      toast.error(t('lists.resultsTable.exportFailed', { message: error instanceof Error ? error.message : t('bulkPropertyEditor.unknownError') }));
     } finally {
       setIsExporting(false);
     }
@@ -316,13 +319,13 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       // subsequent confirm click re-compared against the SAME stale value and
       // refused again (maintainer finding on #1967).
       setGroups(freshGroups);
-      toast.error('Changes were made since you opened this review — check the updated list and confirm again.');
+      toast.error(t('notices.export.changedSinceReview'));
       return;
     }
 
     setReviewOpen(false);
     void handleExport(freshGroups);
-  }, [groups, handleExport, setGroups]);
+  }, [groups, handleExport, setGroups, t]);
 
   const review = (
     <ExportChangesReviewDialog

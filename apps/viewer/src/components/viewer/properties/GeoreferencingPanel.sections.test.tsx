@@ -5,11 +5,14 @@
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { act } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { GeoreferenceInfo } from '@ifc-lite/parser';
-import { cleanup, click, press, render, settle, type } from '@/test/render.js';
+import { cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import proj4 from 'proj4';
 import { useViewerStore } from '@/store';
+import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
 import { en } from '@/i18n/en';
 import { GeoreferencingPanel } from './GeoreferencingPanel';
 
@@ -17,6 +20,7 @@ const initialState = useViewerStore.getState();
 
 afterEach(async () => {
   cleanup();
+  clearWorldwideContextPlanCache();
   useViewerStore.setState(initialState, true);
   await settle();
 });
@@ -155,4 +159,40 @@ it('renders DoubleGeorefNotice, IfcRigidOperation type, and scale mismatch banne
   assert.ok(host.querySelector('[title="IfcRigidOperation"]'), 'expanded Type row renders IfcRigidOperation');
   assert.equal(host.querySelector('[title="IfcMapConversion"]'), null);
   assert.match(host.textContent ?? '', /Scale inconsistent with project\/map units\./);
+});
+
+it('declares the height reference for surroundings without starting to model (#14151)', async () => {
+  proj4.defs('EPSG:2154', '+proj=lcc +lat_0=46.5 +lon_0=3 +lat_1=49 +lat_2=44 +x_0=700000 +y_0=6600000 +ellps=GRS80 +units=m');
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
+  const coordinateInfo: CoordinateInfo = {
+    shiftedBounds: bounds, originalBounds: bounds, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+  };
+  const model = {
+    ...fixtureModel('paris'), schemaVersion: 'IFC4' as const,
+    geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+  };
+  useViewerStore.setState({ ...fixtureModels(model), siteContextModels: new Map(), georefMutations: new Map(), editEnabled: true });
+  useViewerStore.getState().setGeorefFields('paris', 'projectedCRS', [{ field: 'name', value: 'EPSG:2154' }, { field: 'mapUnit', value: 'METRE' }]);
+  useViewerStore.getState().setGeorefFields('paris', 'mapConversion', [
+    { field: 'eastings', value: 653210 }, { field: 'northings', value: 6862010 }, { field: 'orthogonalHeight', value: 35 },
+  ]);
+  act(() => useViewerStore.getState().exitModelWorkspace());
+  const georef: GeoreferenceInfo = {
+    hasGeoreference: true,
+    projectedCRS: { id: 71, name: 'EPSG:2154', mapUnit: 'METRE' },
+    mapConversion: {
+      id: 73, sourceCRS: 20, targetCRS: 71, eastings: 653210, northings: 6862010, orthogonalHeight: 35,
+      xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1,
+    },
+  };
+  const host = render(
+    <GeoreferencingPanel georef={georef} schemaVersion="IFC4" modelId="paris" enableEditing={true} coordinateInfo={coordinateInfo} />,
+  );
+  const declare = () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Declare EPSG:5720');
+  await waitFor(() => declare() !== undefined, 'the matching height reference is offered');
+  click(declare()!);
+  await settle();
+  const { editEnabled, workspaceMode, georefMutations } = useViewerStore.getState();
+  assert.equal(georefMutations.get('paris')?.projectedCRS?.verticalDatum, 'EPSG:5720');
+  assert.deepEqual({ editEnabled, workspaceMode }, { editEnabled: false, workspaceMode: 'view' }, 'the declaration leaves the workspace as it was');
 });

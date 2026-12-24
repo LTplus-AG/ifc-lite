@@ -122,7 +122,7 @@ export function AnimationSettingsPopover({
           <Film className="h-4 w-4" />
         </IconButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-90 p-3 max-h-[min(80vh,700px)] overflow-y-auto">
+      <DropdownMenuContent align="end" className="w-90 max-w-(--radix-dropdown-menu-content-available-width) p-3 max-h-[min(80vh,700px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto">
         {/* ── Master toggle ────────────────────────────────────────── */}
         <div className="flex items-center justify-between gap-3 pb-2">
           <div className="grid gap-0.5">

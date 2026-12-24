@@ -12,6 +12,7 @@
  * format is written once. Dialog formats keep their `trigger` prop.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useMemo } from 'react';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
@@ -71,9 +72,7 @@ const CSV_ACTIVITY_TITLE = {
 
 function activeModelExportNote(modelCount: number): string {
   const otherModelCount = Math.max(0, modelCount - 1);
-  return otherModelCount > 0
-    ? ` — active model only, ${otherModelCount} other loaded model${otherModelCount === 1 ? '' : 's'} not included`
-    : '';
+  return otherModelCount > 0 ? ` — ${translate('notices.export.activeModelOnly', { count: otherModelCount })}` : '';
 }
 
 export function useExportCommands(surface: ExportSurface) {
@@ -129,10 +128,10 @@ export function useExportCommands(surface: ExportSurface) {
         downloadFile(csv, filename, 'text/csv');
       });
       trackExportCompleted({ format: 'csv', surface });
-      toast.success(`Exported ${type} CSV${activeModelOnlyNote}`);
+      toast.success(t(`notices.export.csv.${type}`) + activeModelOnlyNote);
     } catch (err) {
       console.error('CSV export failed:', err);
-      toast.error(`CSV export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(t('notices.export.csvFailed', { reason: err instanceof Error ? err.message : t('bulkPropertyEditor.unknownError') }));
     }
   }, [surface, t]);
 
@@ -152,10 +151,10 @@ export function useExportCommands(surface: ExportSurface) {
       const json = JSON.stringify({ entities }, null, 2);
       downloadFile(json, filename, 'application/json');
       trackExportCompleted({ format: 'json', surface, row_count: entities.length });
-      toast.success(`Exported ${entities.length} entities as JSON${note}`);
+      toast.success(t('notices.export.json', { count: entities.length }) + note);
     } catch (err) {
       console.error('JSON export failed:', err);
-      toast.error(`JSON export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(t('notices.export.jsonFailed', { reason: err instanceof Error ? err.message : t('bulkPropertyEditor.unknownError') }));
     }
   }, [surface, t]);
 

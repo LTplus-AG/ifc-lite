@@ -45,6 +45,8 @@ export async function prepareReleasedExport(
   state: ViewerState,
   scene: (Pick<SceneContents, 'placeAppearanceSource'> & GeometryOwnerScene) | undefined,
   modelIds?: Iterable<string>, budgetBytes = DEFAULT_EXPORT_READBACK_BYTES,
+  /** Called in the tick a model's occurrences were placed; throws when that is not where the export needs them (#14770). */
+  assertInPlace: (modelId: string) => void = () => {},
 ): Promise<ReleasedExportGeometry> {
   const tap = activeGeometryBackingTap();
   // A federation can publish its next model before that model has geometry.
@@ -93,6 +95,7 @@ export async function prepareReleasedExport(
     for (const mesh of await readInstancedOccurrences(backing, ids, modelIndex, { budgetBytes: Math.max(0, budgetBytes - bytes) })) {
       instanced.push(scene.placeAppearanceSource(mesh));
     }
+    assertInPlace(modelId);
   }
   return { flat, instanced, instancedModelIndices, scopeModelIndices };
 }

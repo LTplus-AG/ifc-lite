@@ -6,15 +6,17 @@
  * Quantity-set read, write, and undo-removal overlay operations for `MutablePropertyView`.
  */
 
+import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import { quantityHistoryBefore } from './quantity-history-before.js';
 import { computeSetClaims, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { keptExplicitUnit } from './quantity-explicit-unit.js';
 import { deleteQuantityMember, deleteQuantitySetOverlay as runDeleteQuantitySetOverlay } from './quantity-member-delete.js';
+import { historyRows, type QuantityRow } from './set-history-rows.js';
 import {
   generateMutationId, quantityKey,
-  type Mutation, type PropertyValue, type QuantityMutation, type SetOverlaySnapshot,
+  type Mutation, type QuantityMutation, type SetOverlaySnapshot,
 } from './types.js';
 
 export interface QuantityOverlayContext {
@@ -30,7 +32,7 @@ export interface QuantityOverlayContext {
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
   setQuantityMutation: (entityId: number, key: string, mutation: QuantityMutation, target: readonly [string, string]) => void;
   deleteQuantityMutation: (entityId: number, key: string) => void;
-  markOverlayChanged: (entityId?: number) => void;
+  markOverlayChanged: (entityId?: number, shapeless?: ShapelessEdit) => void;
   captureSetOverlay: (kind: 'quantity', entityId: number, setName: string) => SetOverlaySnapshot;
   stampSetOverlay: (mutation: Mutation, before: SetOverlaySnapshot) => void;
   pushHistory: (mutation: Mutation) => void;
@@ -100,7 +102,7 @@ export function createQuantitySetOverlay(
   ctx: QuantityOverlayContext,
   entityId: number,
   qsetName: string,
-  quantities: Array<{ name: string; value: number; quantityType: QuantityType; unit?: string }>,
+  quantities: QuantityRow[],
 ): Mutation {
   ctx.refuseParameterValues(entityId, qsetName, 'replace');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
@@ -137,7 +139,7 @@ export function createQuantitySetOverlay(
     modelId: ctx.modelId,
     entityId,
     psetName: qsetName,
-    newValue: quantities as unknown as PropertyValue,
+    newValue: historyRows(quantities),
   };
   ctx.stampSetOverlay(mutation, before);
   ctx.pushHistory(mutation);
@@ -226,7 +228,7 @@ export function removeQuantityMutationOverlay(
   qsetName: string,
   quantName?: string,
 ): void {
-  ctx.markOverlayChanged(entityId);
+  ctx.markOverlayChanged(entityId, 'quantity');
   if (quantName) {
     ctx.deleteQuantityMutation(entityId, quantityKey(entityId, qsetName, quantName));
     const entityQsets = ctx.newQsets.get(entityId);

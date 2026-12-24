@@ -8,10 +8,8 @@ import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/da
 import { editableMember } from './base-property-sets.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance, targetedMutation, targetsSet } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
-import {
-  generateMutationId, propertyKey,
-  type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot,
-} from './types.js';
+import { historyRows, type PropertyRow } from './set-history-rows.js';
+import { generateMutationId, propertyKey, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
 
 export type OverlayPropertySet = PropertySet & { renamedFrom?: string };
 
@@ -34,7 +32,7 @@ export interface PropertyOverlayContext {
   pushHistory: (mutation: Mutation) => void;
 }
 
-function overlayProperty(name: string, mutation: PropertyMutation, base?: Property): Property {
+export function overlayProperty(name: string, mutation: PropertyMutation, base?: Property): Property {
   if (mutation.renamedFrom) return { ...mutation.renamedFrom.property, name };
   const sameUnit = mutation.unit === undefined || mutation.unit === base?.unit;
   return {
@@ -303,7 +301,7 @@ export function createPropertySetOverlay(
   ctx: PropertyOverlayContext,
   entityId: number,
   psetName: string,
-  properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>,
+  properties: PropertyRow[],
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> }, besidePredefined = false,
 ): Mutation {
   if (!besidePredefined) ctx.refusePredefinedSet(entityId, psetName, 'replace');
@@ -353,7 +351,7 @@ export function createPropertySetOverlay(
     modelId: ctx.modelId,
     entityId,
     psetName,
-    newValue: properties as unknown as PropertyValue,
+    newValue: historyRows(properties),
   };
   ctx.stampSetOverlay(mutation, before);
   ctx.pushHistory(mutation);

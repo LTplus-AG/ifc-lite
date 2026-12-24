@@ -8,7 +8,8 @@
  *
  * `declared` when the project's IFCUNITASSIGNMENT declares a LENGTHUNIT
  * that resolves; `default` when the scale is the unconfirmed 1.0 (metres)
- * every other path falls back to (#2104).
+ * every other path falls back to (#2104), or rests on such a default because
+ * the unit a conversion factor is stated in has an unknown SI prefix (#14565).
  */
 export type LengthUnitSource = 'declared' | 'default';
 
@@ -16,18 +17,23 @@ export type LengthUnitSource = 'declared' | 'default';
 export interface ResolvedLengthUnit {
   scale: number;
   source: LengthUnitSource;
-  /** Why the scale defaulted to metres; set only when `source` is `default`. */
+  /** Why the scale is unconfirmed; set only when `source` is `default`. */
   reason?: string;
+  /** How the unit was read instead; absent when it defaulted to metres. */
+  assumption?: string;
 }
 
 export const declared = (scale: number): ResolvedLengthUnit => ({ scale, source: 'declared' });
 export const defaulted = (reason: string): ResolvedLengthUnit => ({ scale: 1.0, source: 'default', reason });
+/** A conversion factor stated in a unit whose SI prefix is unknown: the factor holds, the unit is read without it. */
+export const withoutPrefix = (reason: string, scale: number): ResolvedLengthUnit =>
+  ({ scale, source: 'default', reason, assumption: 'reading the unit without a prefix' });
 
 /**
- * The sentence both channels carry for a unit that defaulted to metres: the
+ * The sentence both channels carry for a unit whose scale is unconfirmed: the
  * console prefixes it with `[UnitExtractor] ` (unchanged since #2104), and
  * `onDiagnostic` with `units: `, so the two cannot drift apart.
  */
-export function unknownUnitMessage(reason: string): string {
-  return `${reason}, defaulting to meters (unconfirmed — see issue #2104)`;
+export function unknownUnitMessage(reason: string, assumption = 'defaulting to meters'): string {
+  return `${reason}, ${assumption} (unconfirmed — see issue #2104)`;
 }

@@ -4,7 +4,8 @@
 
 //! The one host-installed destination every scan diagnostic in this crate
 //! writes to (issue #3395's oversized-id refusals, and the malformed-record
-//! stop this module now shares the channel with).
+//! stop this module now shares the channel with). The unit readers report an
+//! unknown SI prefix here too (#14565).
 //!
 //! One sink, not one per diagnostic kind: [`super::oversized_ids`] and
 //! [`super::malformed_records`] both report a scan that came back short of
@@ -25,15 +26,16 @@ pub(super) static REPORT_SINK: OnceLock<fn(&str)> = OnceLock::new();
 /// Every diagnostic emitted so far in this process, from any thread.
 static EMITTED: AtomicU64 = AtomicU64::new(0);
 
-/// The number of scan diagnostics emitted so far in this process. A result
-/// cache must not store a pass that emitted one: a replay never scans, so the
-/// host would silently lose the "this file may be incomplete" warning.
+/// The number of diagnostics emitted so far in this process: scan reports and
+/// unknown SI prefixes (#14565). A result cache must not store a pass that
+/// emitted one: a replay never scans or reads units, so the host would silently
+/// lose the "this file may be incomplete" or "this unit is a guess" warning.
 pub fn scan_report_events() -> u64 {
     EMITTED.load(Ordering::SeqCst)
 }
 
 /// Route a diagnostic `message` to the installed sink, or stderr by default.
-pub(super) fn emit(message: &str) {
+pub(crate) fn emit(message: &str) {
     EMITTED.fetch_add(1, Ordering::SeqCst);
     match REPORT_SINK.get() {
         Some(sink) => sink(&format!("[ifc-lite] {message}")),

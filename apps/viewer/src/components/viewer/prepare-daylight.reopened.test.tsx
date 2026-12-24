@@ -326,6 +326,25 @@ it('#14932 Trace reads the stored copy again only when what it shows may have ch
   session.sync.dispose();
 });
 
+it('#14932 after a material edit, Trace does not read the stored copy again for a property edit', async () => {
+  await firstOpening();
+  const scene = await reopen(), read = reads(), view = editable(), session = trace(scene);
+  await session.start();
+  view.setExpressIdWatermark(1000); // new records get ids of their own
+  const material = view.createEntity('IFCMATERIAL', ['Oak', null, null]).expressId;
+  await session.settle();
+  assert.equal(read.count, 2, 'a new material may change what is shown');
+  for (const rating of ['EI60', 'EI90']) {
+    view.setProperty(1, 'Pset_WallCommon', 'FireRating', rating);
+    await session.settle();
+  }
+  assert.deepEqual([session.stats.completedScans, read.count], [3, 2], 'each property was looked into, and nothing was read');
+  view.setAttribute(material, 'Name', 'Glass');
+  await session.settle();
+  assert.deepEqual([read.count, session.sent.length, session.failed.length], [3, 0, 0], 'the next material edit is read for');
+  session.sync.dispose();
+});
+
 it('#14932 Trace follows a move of a reopened model that has only ordinary shapes', async () => {
   await firstOpening([]);
   const scene = await reopen(), session = trace(scene);

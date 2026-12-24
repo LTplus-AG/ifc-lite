@@ -80,7 +80,7 @@ function* placedStoredMeshes(scene: Scene, stored: StoredMeshes): Iterable<MeshD
   const state = getViewerState();
   for (const id of stored.flat.keys()) {
     const model = state.models.get(id);
-    if (!model?.geometryResult) throw new ModelShapesChangedError(model ?? { name: '' });
+    if (!model?.geometryResult) throw new ModelShapesChangedError(model ?? { id, name: '' });
     if (model.visible === false) continue;
     const { meshes } = withStoredFlatMeshes(model.geometryResult, stored, id);
     // An element with an appearance preview has its shape in the scene alone.

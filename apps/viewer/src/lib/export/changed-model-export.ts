@@ -16,6 +16,8 @@
  * single global schedule into every exported file.
  */
 
+import type { Ifc5ElementRef, Ifc5ExportResult } from '@ifc-lite/export';
+import { getLocale, localeCount } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
@@ -93,7 +95,7 @@ export async function exportChangedModelToIfcx(
   // An empty pset has no IFCX wire representation (#5201); the exporter
   // counts it instead of dropping it silently, and the count travels with
   // the artifact so the success toast can say so.
-  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount };
+  return { content: result.content, ext: 'ifcx', mime: 'application/json', skippedCount: result.stats.skippedCount, elementNotes: ifcxElementNotes(result.stats, false) };
 }
 
 /**
@@ -118,6 +120,30 @@ export function lostPropertyCollisionsNote(collisions: readonly { valueLost: boo
   return ` — ${translate('notices.export.sharedNames', { count: lost })}`;
 }
 
+/** How many elements a note names; it always gives the full number. */
+const NAMED_ELEMENTS = 5;
+
+function namesOf(elements: readonly Ifc5ElementRef[]): string {
+  const named = elements.slice(0, NAMED_ELEMENTS).map(({ entityId, name }) => name || `#${entityId}`).join(', ');
+  const more = elements.length - NAMED_ELEMENTS;
+  return more > 0 ? `${named} ${translate('exportDialog.warningsMore', localeCount(getLocale(), more))}` : named;
+}
+
+/**
+ * What an IFCX file lacks of the model's elements, one sentence each; empty when nothing is missing (#14869). A
+ * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
+ */
+export function ifcxElementNotes(
+  { leftOutElements, parametricDataLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut'>, changesOnly: boolean,
+): string[] {
+  const notes = [
+    ['notices.export.openingsLeftOut', leftOutElements.filter(element => element.reason === 'opening')],
+    ['notices.export.typesLeftOut', leftOutElements.filter(element => element.reason === 'type')],
+    ['notices.export.parametricLeftOut', changesOnly ? [] : parametricDataLeftOut],
+  ] as const;
+  return notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []);
+}
+
 /** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */
 export function skipReason(skipped: readonly SkippedModel[]): string {
   return (skipped.find(model => !model.deliberate) ?? skipped[0])?.reason ?? '';
@@ -128,12 +154,13 @@ export function skipReason(skipped: readonly SkippedModel[]): string {
  * deliberate omission that `skipReason` does not name because another model failed.
  */
 export function leftOutNote(
-  files: readonly Pick<ArtifactFile, 'skippedCount' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
+  files: readonly Pick<ArtifactFile, 'base' | 'skippedCount' | 'elementNotes' | 'georefLeftOut'>[], skipped: readonly SkippedModel[],
 ): string {
   const reasons = [...files.flatMap(file => file.georefLeftOut ? [translate(file.georefLeftOut)] : []),
     ...skipped.flatMap(model => model.deliberate ? [model.reason] : [])];
   return unrepresentedPsetsNote(files.reduce((n, file) => n + file.skippedCount, 0))
-    + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('');
+    + [...new Set(reasons)].filter(reason => !skipped.length || reason !== skipReason(skipped)).map(reason => ` — ${reason}`).join('')
+    + files.flatMap(file => file.elementNotes.map(note => ` — ${files.length > 1 ? `${file.base}: ` : ''}${note}`)).join('');
 }
 
 /** Production dependency set for `buildChangedArtifacts`. */

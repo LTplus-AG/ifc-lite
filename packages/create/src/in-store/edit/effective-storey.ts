@@ -24,6 +24,7 @@ export function effectiveSpatialContext(store: IfcDataStore, view: MutableProper
     relationships: effectiveMutationRelationships(store, view),
     isDeleted: (id) => view.isDeleted(id),
     typeName: (id) => effectiveContextType(store, view, id),
+    isCreated: (id) => view.getNewEntity(id) !== null,
   };
 }
 

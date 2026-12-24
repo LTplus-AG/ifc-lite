@@ -187,6 +187,30 @@ describe('storey of a space nested in other spaces (#14643)', () => {
     expect(effectiveStoreyId(store, 21, queued(store, attach))).toBe(20);
   });
 
+  // 20: the wall's storey, 21: the building above it; #2 is the file's attached building, #40 a loose one.
+  const held = (parent: number, child: number): EffectiveRelationship =>
+    ({ relationshipId: 90 + child, relationshipType: 'IfcRelAggregates', relating: [parent], related: [child] });
+  const BUILDING = `#40=IFCBUILDING(${guid(40)},$,'Loose',$,$,$,$,$,.ELEMENT.,$,$,$);`;
+  it.each([
+    ['a new storey without a parent counts', [20], [], [], 20],
+    ['a loose storey of the file does not', [], [], [], undefined],
+    ['a new storey in a new building that is not attached yet counts', [20, 21], [held(21, 20)], [], 20],
+    ['a new storey in a loose building of the file does not', [20], [held(40, 20)], [], undefined],
+    ['a loose storey of the file in a new building counts', [21], [held(21, 20)], [], 20],
+    ['new storeys in a loop do not', [20, 21], [held(21, 20), held(20, 21)], [], undefined],
+    ['a new storey whose building was deleted counts', [20], [held(2, 20)], [2], 20],
+    ['a storey of the file whose building was deleted does not', [], [held(2, 20)], [2], undefined],
+  ] as Array<[string, number[], EffectiveRelationship[], number[], number | undefined]>)('%s', async (_name, created, relationships, deleted, expected) => {
+    const store = await parse(nestedModel(storey(20), BUILDING, furniture(22), contains(30, 20, 22)));
+    const context: EffectiveSpatialContext = {
+      ...queued(store, ...relationships),
+      isDeleted: (id) => deleted.includes(id),
+      typeName: (id) => id === 21 ? 'IfcBuilding' : store.entities.getTypeName(id),
+      isCreated: (id) => created.includes(id),
+    };
+    expect(effectiveStoreyId(store, 22, context)).toBe(expected);
+  });
+
   // Each space of the chain also has a second, unrelated parent, so every step has to rule out a cycle.
   it('reads a long chain of doubly held spaces in linear work', async () => {
     const readsFor = async (length: number) => {

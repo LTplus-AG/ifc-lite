@@ -94,9 +94,17 @@ export function effectiveStoreyResolver(
   // A partly loaded model has a stand-in root; any IfcProject of the file is its project then.
   const isProjectType = (id: number) => normalizeIfcTypeName(context.typeName(id)) === 'IfcProject';
   const rootId = spatial.project.expressId;
-  const projectOf = climber(isProjectType(rootId) ? (id) => id === rootId : isProjectType);
-  /** Only a storey the project holds counts, as in the parsed model (#4310). */
-  const inProject = (storeyId: number) => projectOf(storeyId) !== undefined;
+  const isProject = isProjectType(rootId) ? (id: number) => id === rootId : isProjectType;
+  /**
+   * Only a storey the project holds counts, as in the parsed model (#4310), or
+   * one whose live parents end at a record the session created: that one is
+   * still being built, or its link has not arrived (a shared room). So when the
+   * building of a storey is deleted, a storey the session created counts and one
+   * of the file does not. That is intended: the file's would be loose after
+   * saving and reopening. A chain that ends in a loop never counts.
+   */
+  const anchorOf = climber((id) => isProject(id) || (context.isCreated?.(id) === true && treeParent(id) === undefined));
+  const inProject = (storeyId: number) => anchorOf(storeyId) !== undefined;
   /** A space that is part of the building, say, is on the first storey that contains it, as in `storeyContaining`. */
   const nearestStorey = climber(isStorey, (id) => {
     const parent = treeParent(id);

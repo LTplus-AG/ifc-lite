@@ -39,8 +39,8 @@ export function* sessionAssociationCandidates(store: IfcDataStore, view: Mutable
 /** Build only the overlay ancestor subgraph needed by effectiveStoreyId.
  * The immutable source graph already indexes its inverse edges. Created
  * relationships use the overlay's maintained reference buckets. The walk goes
- * on above a storey: only one the project holds counts (#14643), and a storey
- * added this session may hang on a relationship that is new as well.
+ * on above a storey: whether it counts depends on where its parents end
+ * (#14643), and a storey added this session may hang on a new relationship.
  * Only relationships that place an object count, not those that list what is
  * below it: a storey can hold thousands of new rooms. `placing` keeps them for
  * a whole copy batch, so the storey its sources share is looked up once. */
@@ -90,5 +90,5 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
     for (const parent of parents) if (!visited.has(parent) && !view.isDeleted(parent)) { visited.add(parent); queue.push(parent); }
   }
   return { relationships, isDeleted: reader.isDeleted,
-    typeName };
+    typeName, isCreated: (id: number) => view.getNewEntity(id) !== null };
 }

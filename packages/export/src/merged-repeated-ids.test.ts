@@ -39,7 +39,8 @@ const parse = (lines: string[], deferPropertyAtomIndex = false): Promise<IfcData
   new IfcParser().parseColumnar(new TextEncoder().encode(`${HEAD}${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`).buffer as ArrayBuffer, { disableWorkerScan: true, deferPropertyAtomIndex });
 
 /** The first model, all of whose rooted records the second one does not share. */
-const first = () => parse(LINES.map((line) => line.replace(/'00000000000000000000/, "'1111111111111111111100".slice(0, 21))));
+const ofFirst = (line: string) => line.replace(/'00000000000000000000/, "'1111111111111111111100".slice(0, 21));
+const first = () => parse(LINES.map(ofFirst));
 /** `LINES` with `earlier` in front, so each of its ids is repeated by a later record. */
 const second = (earlier: string[], defer?: boolean) => parse([...earlier, ...LINES], defer);
 
@@ -87,6 +88,32 @@ describe('a merge of a model that repeats an express id (#15029)', () => {
       expect(repeated.warnings.filter((warning) => warning !== WARNING(id))).toEqual(clean.warnings);
       expect(repeats(repeated.warnings)).toEqual([WARNING(id)]);
     });
+  }
+
+  // The merge takes the first project, context or unit assignment of a model. With the records in the order
+  // #20, #1, #20 that is #1, as in the Rust merge: #20 counts at the place of its last record.
+  const project = (name: string) => `#20=IFCPROJECT('2222222222222222222220',$,'${name}',$,$,$,$,(#4),#2);`;
+  const context = "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);";
+  const units = '#20=IFCUNITASSIGNMENT((#3));';
+  const OF_PROJECT = "#30=IFCRELDEFINESBYPROPERTIES('0000000000000000000030',$,$,$,(#1),#15);";
+  const places: Array<[string, 'first' | 'second', string[], string]> = [
+    ['project', 'first', [project('Earlier')], project('Last')],
+    ['project, with a wall between its records', 'first', [project('Earlier'), "#20=IFCWALL('2222222222222222222220',$,'Between',$,$,$,$,$,$);"], project('Last')],
+    ['context', 'second', [context], context],
+    ['unit assignment', 'second', [units], units],
+  ];
+  for (const [name, model, earlier, last] of places) {
+    for (const entry of ['export', 'exportAsync', 'exportBlobAsync'] as const) {
+      it(`takes the first ${name} of the ${model} model without the earlier record, with ${entry}`, async () => {
+        const merged = async (lines: string[]) => {
+          const stores = [await parse([...lines, ...LINES, OF_PROJECT, last]), await parse([...LINES, OF_PROJECT].map(ofFirst))];
+          if (model === 'second') stores.reverse();
+          const { content } = await new MergedExporter(stores.map((dataStore, i) => ({ id: `m${i}`, name: `m${i}`, dataStore })))[entry]({ schema: 'IFC4' });
+          return dataOf(content);
+        };
+        expect(await merged(earlier)).toBe(await merged([]));
+      });
+    }
   }
 
   it('reads the last record when it is a property and the earlier one is not', async () => {

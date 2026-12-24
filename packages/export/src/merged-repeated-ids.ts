@@ -34,8 +34,10 @@ function lastRecordsOnly(store: IfcDataStore, replaced: ReadonlySet<number>, rep
   const typeOf = (id: number) => (primary.get(id) ?? deferred?.get(id))?.type;
   const types = new Map<string, number[]>();
   for (const [type, ids] of byType) {
-    const listed = new Set<number>();
-    const kept = ids.filter(id => !repeated.has(id) || (typeOf(id) === type && !listed.has(id) && listed.add(id)));
+    // A repeated id counts at its last record's place: the first project of a list, say, decides for the merge.
+    const lastPlace = new Map<number, number>();
+    ids.forEach((id, place) => { if (repeated.has(id)) lastPlace.set(id, place); });
+    const kept = ids.filter((id, place) => !repeated.has(id) || (typeOf(id) === type && lastPlace.get(id) === place));
     if (kept.length > 0) types.set(type, kept);
   }
   return Object.create(store, {

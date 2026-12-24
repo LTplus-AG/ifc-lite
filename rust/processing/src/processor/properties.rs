@@ -236,7 +236,7 @@ fn assign_space_zone_properties(
         .filter(|job| is_space_or_zone_type(&job.ifc_type))
     {
         if let Some(properties) = properties_by_entity.get(&job.id) {
-            job.space_zone_properties = Some(properties.clone());
+            job.metadata.space_zone_properties = Some(properties.clone());
         }
     }
 }

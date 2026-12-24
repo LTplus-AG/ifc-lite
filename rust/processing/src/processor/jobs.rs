@@ -236,12 +236,6 @@ fn mesh_job<'c>(
     };
 
     let local_router = job_router(ctx);
-    let metadata = crate::element::ElementMeshMetadata {
-        global_id: job.global_id.clone(),
-        name: job.name.clone(),
-        presentation_layer: job.presentation_layer.clone(),
-        space_zone_properties: job.space_zone_properties.clone(),
-    };
     // #957: the scan loop plans type geometry with `SuppressInstanced` (see
     // `plan_type_geometry`), so a synthetic job's map always renders as an
     // orphan: geometry_class 1.
@@ -264,7 +258,7 @@ fn mesh_job<'c>(
             entity: &entity,
             kind,
             element_color: Some(job.element_color),
-            metadata: Some(&metadata),
+            metadata: Some(&job.metadata),
         },
         // Decided with `element_color` by the appearance step (#10698).
         job.element_style,

@@ -16,7 +16,6 @@
 use crate::style::GeometryStyleInfo;
 use ifc_lite_core::{slot, DecodedEntity, IfcType};
 use rustc_hash::FxHashMap;
-use std::collections::BTreeMap;
 
 use super::color_layer::{
     resolve_element_style_for_product_definition_shape,
@@ -33,10 +32,8 @@ pub(super) struct EntityJob {
     pub(super) element_color: [f32; 4],
     /// Where `element_color` came from, decided with it (#10698).
     pub(super) element_style: crate::element::StyleSource,
-    pub(super) global_id: Option<String>,
-    pub(super) name: Option<String>,
-    pub(super) presentation_layer: Option<String>,
-    pub(super) space_zone_properties: Option<BTreeMap<String, String>>,
+    /// What the element step stamps on every mesh, lent to it as it is.
+    pub(super) metadata: crate::element::ElementMeshMetadata,
     /// Set for synthetic type-only-geometry jobs (#957): the `IfcRepresentationMap`
     /// id to render directly (baking its MappingOrigin) instead of walking the
     /// element's `IfcProductDefinitionShape`. `None` for ordinary product jobs.
@@ -46,16 +43,16 @@ pub(super) struct EntityJob {
 impl EntityJob {
     /// Whether the identity step still has to run for this job.
     pub(super) fn needs_identity(&self) -> bool {
-        self.global_id.is_none()
-            && self.name.is_none()
+        self.metadata.global_id.is_none()
+            && self.metadata.name.is_none()
             && self.product_definition_shape_id.is_none()
     }
 
     /// Identity step: GlobalId, Name and the `IfcProductDefinitionShape` reference
     /// of the decoded product record.
     pub(super) fn set_identity(&mut self, entity: &DecodedEntity) {
-        self.global_id = normalize_optional_string(entity.get_string(slot::IfcProduct::GLOBAL_ID.index()));
-        self.name = normalize_optional_string(entity.get_string(slot::IfcProduct::NAME.index()));
+        self.metadata.global_id = normalize_optional_string(entity.get_string(slot::IfcProduct::GLOBAL_ID.index()));
+        self.metadata.name = normalize_optional_string(entity.get_string(slot::IfcProduct::NAME.index()));
         self.product_definition_shape_id = entity.get_ref(slot::IfcProduct::REPRESENTATION.index());
     }
 }
@@ -144,7 +141,7 @@ impl AppearanceResolver {
                     decoder,
                 )
             });
-            job.presentation_layer = resolved_layer.clone();
+            job.metadata.presentation_layer = resolved_layer.clone();
         }
     }
 }

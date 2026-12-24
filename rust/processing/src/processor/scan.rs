@@ -26,10 +26,7 @@ impl EntityJob {
             product_definition_shape_id: None,
             element_color,
             element_style: crate::element::StyleSource::Unstyled,
-            global_id: None,
-            name: None,
-            presentation_layer: None,
-            space_zone_properties: None,
+            metadata: Default::default(),
             representation_map_id: None,
         }
     }

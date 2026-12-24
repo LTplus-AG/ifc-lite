@@ -77,7 +77,7 @@ fn appearances(content: &str, ahead: bool, layers: bool, chunk: usize) -> (Vec<S
             StyleSource::Unstyled => "unstyled".into(),
             StyleSource::Unavailable => "none".into(),
         };
-        format!("#{} {:?} {source} {:?}", job.id, job.element_color, job.presentation_layer)
+        format!("#{} {:?} {source} {:?}", job.id, job.element_color, job.metadata.presentation_layer)
     });
     (seen.collect(), refused)
 }

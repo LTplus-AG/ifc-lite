@@ -109,6 +109,7 @@ fn lazy_resolution_applies_every_grouped_property_set() {
     resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
 
     let properties = jobs[0]
+        .metadata
         .space_zone_properties
         .as_ref()
         .expect("lazy resolution should retain both grouped property sets");
@@ -184,7 +185,7 @@ fn space_zone_bounded_range_reads_lower_first_and_reference_reads_its_label() {
     })
     .collect();
     assert_eq!(
-        jobs[0].space_zone_properties.as_ref(),
+        jobs[0].metadata.space_zone_properties.as_ref(),
         Some(&expected),
         "lower-first ranges, reference labels, and the $ reference dropped"
     );
@@ -223,7 +224,7 @@ fn ignore_misplaced_property_fields_13374() {
         ("Side".to_owned(), "East".to_owned()),
         ("Pset_A.Side".to_owned(), "East".to_owned()),
     ]);
-    assert_eq!(jobs[0].space_zone_properties.as_ref(), Some(&expected));
+    assert_eq!(jobs[0].metadata.space_zone_properties.as_ref(), Some(&expected));
 }
 
 /// #14048: one link relating a space and a wall gives the space its
@@ -252,7 +253,7 @@ fn only_space_zone_jobs_take_properties_from_a_mixed_link_14048() {
         ("Side".to_owned(), "East".to_owned()),
         ("Pset_A.Side".to_owned(), "East".to_owned()),
     ]);
-    assert_eq!(jobs[0].space_zone_properties.as_ref(), Some(&expected));
-    assert_eq!(jobs[1].space_zone_properties, None, "a wall on a mixed link");
-    assert_eq!(jobs[2].space_zone_properties, None, "a wall reusing the space's id");
+    assert_eq!(jobs[0].metadata.space_zone_properties.as_ref(), Some(&expected));
+    assert_eq!(jobs[1].metadata.space_zone_properties, None, "a wall on a mixed link");
+    assert_eq!(jobs[2].metadata.space_zone_properties, None, "a wall reusing the space's id");
 }

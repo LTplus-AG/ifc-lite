@@ -34,6 +34,17 @@ export function noteInstancedShardModel(modelId: string): void {
 export function noteInstancedShardsWithdrawn(modelId: string, revision = instancedShardRevision(modelId)): void {
   if (revision === instancedShardRevision(modelId)) models.delete(modelId); // flat meshes from the file can be moved onto a second model's frame
   withdrawn.set(modelId, Math.max(withdrawn.get(modelId) ?? 0, revision));
+  for (const listener of withdrawalListeners) {
+    try { listener(modelId, revision); } catch (error) { console.error('[instancedShardModels] withdrawal listener failed:', error); }
+  }
+}
+
+type WithdrawalListener = (modelId: string, revision: number) => void;
+const withdrawalListeners = new Set<WithdrawalListener>();
+/** Hear of every {@link noteInstancedShardsWithdrawn}, with the revision up to which the model's shards are gone. */
+export function subscribeInstancedShardWithdrawals(listener: WithdrawalListener): () => void {
+  withdrawalListeners.add(listener);
+  return () => { withdrawalListeners.delete(listener); };
 }
 
 /** Whether the model handed over shards after `revision`, other than those of a stored scene that was withdrawn. */

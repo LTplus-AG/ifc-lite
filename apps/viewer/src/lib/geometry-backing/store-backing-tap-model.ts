@@ -78,6 +78,9 @@ export function backingStatusRow(modelId: string, tracked: Tracked, missedShards
   };
 }
 
+/** This generation backs, awaits or has lost instanced occurrences of the model. */
+export function holdsInstancing(tracked: Tracked): boolean { return tracked.occurrences > 0 || tracked.instancedLost || !!tracked.carrying; }
+
 /** Instancing lost but every flat record durable: flat-only readback may answer (`flatComplete`). */
 export function flatRecordsComplete(tracked: Tracked | undefined): boolean {
   const b = tracked?.backing;

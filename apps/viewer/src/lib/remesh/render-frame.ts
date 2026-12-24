@@ -23,14 +23,11 @@
  *     to that pick. The pre-alignment copies are returned so the model's
  *     snapshot stays restorable.
  *
- * The picture of an image texture is not in the model file: a re-meshed mesh
- * takes it from the model's loaded meshes, which the load attached it to.
- *
  * A model-placement rotation is NOT applied here: the rotation baker bakes
  * appended meshes on its next reconcile, exactly as for a streamed batch.
  */
 
-import { CoordinateHandler, type CoordinateInfo, type MeshData, type MeshTextureRef, type RtcFrame } from '@ifc-lite/geometry';
+import { CoordinateHandler, type CoordinateInfo, type MeshData, type RtcFrame } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store/types';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
@@ -66,30 +63,6 @@ export function applyLoadFrame(meshes: MeshData[], model: FederatedModel): void 
   }
 }
 
-/** Per model, the decoded pictures its meshes have shown, by texture record and file name. */
-const shownPictures = new WeakMap<IfcDataStore, Map<string, ImageBitmap>>();
-const pictureKey = (ref: MeshTextureRef) => `${ref.textureId} ${ref.url}`;
-
-/** Give `meshes` the pictures the model's own meshes show for the same texture.
- *  Remembered on every re-mesh, also of an element that shows none now: the
- *  meshes it replaces may be the last to hold one, and an undo asks for it. The
- *  one pass over the model's meshes is the pass the replacement itself makes. */
-function attachLoadedPictures(meshes: MeshData[], model: FederatedModel, store: IfcDataStore): void {
-  let shown = shownPictures.get(store);
-  for (const { textureRef, textureBitmap } of model.geometryResult?.meshes ?? []) {
-    // A picture that was closed since has no size and cannot be drawn.
-    if (!textureRef || !textureBitmap?.width) continue;
-    if (!shown) shownPictures.set(store, shown = new Map());
-    shown.set(pictureKey(textureRef), textureBitmap);
-  }
-  if (!shown) return;
-  for (const mesh of meshes) {
-    if (!mesh.textureRef || mesh.textureBitmap) continue;
-    const picture = shown.get(pictureKey(mesh.textureRef));
-    if (picture?.width) mesh.textureBitmap = picture;
-  }
-}
-
 export function baselineOf(mesh: MeshData): PreAlignmentMeshBaseline {
   return {
     positions: new Float32Array(mesh.positions),
@@ -99,7 +72,7 @@ export function baselineOf(mesh: MeshData): PreAlignmentMeshBaseline {
   };
 }
 
-/** All three steps, and the pictures. Mutates `meshes`. */
+/** All three steps. Mutates `meshes`. */
 export async function toRenderFrame(
   meshes: MeshData[],
   model: FederatedModel,
@@ -107,7 +80,6 @@ export async function toRenderFrame(
   georefMutations: GeorefMutationDataLike | undefined,
 ): Promise<RenderFrameResult> {
   applyLoadFrame(meshes, model);
-  attachLoadedPictures(meshes, model, store);
   const status = model.federationAlignmentStatus;
   if (status !== 'same-crs' && status !== 'reprojected') return { ok: true, meshes };
 

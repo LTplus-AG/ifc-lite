@@ -27,7 +27,7 @@ import {
 } from '@/lib/geo/custom-basemap';
 import { DEFAULT_GROUND_OPACITY, MIN_GROUND_OPACITY, MAX_GROUND_OPACITY } from '@/lib/geo/ground-xray';
 
-import type { PlacementTransform } from '@/lib/geo/placement-draft';
+import { placementTransformOf, type PlacementTransform } from '@/lib/geo/placement-draft';
 import type { PlacementRotationPivot } from '@/lib/geo/placement-rotation';
 
 export type CesiumDataSource = 'google-photorealistic' | 'osm-buildings' | 'osm-map' | 'custom' | 'custom-3dtiles';
@@ -373,15 +373,7 @@ export const createCesiumSlice: StateCreator<CesiumSlice & CesiumCrossSliceState
   toggleCesiumPlacementEditMode: () => get().setCesiumPlacementEditMode(!get().cesiumPlacementEditMode),
   beginCesiumPlacementDraft: (modelId, conversion) => set({
     cesiumPlacementDraftModelId: modelId,
-    cesiumPlacementDraft: {
-      eastings: conversion.eastings,
-      northings: conversion.northings,
-      orthogonalHeight: conversion.orthogonalHeight,
-      // IFC MapConversion's x-axis cos/sin pair is optional in the schema.
-      // When absent, the convention is "no rotation": cos=1, sin=0.
-      xAxisAbscissa: conversion.xAxisAbscissa ?? 1,
-      xAxisOrdinate: conversion.xAxisOrdinate ?? 0,
-    },
+    cesiumPlacementDraft: placementTransformOf(conversion),
   }),
   updateCesiumPlacementDraft: (values) => set((state) => ({
     cesiumPlacementDraft: state.cesiumPlacementDraft

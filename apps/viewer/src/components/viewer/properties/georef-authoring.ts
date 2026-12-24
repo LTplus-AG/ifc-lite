@@ -18,15 +18,15 @@ import { isGeographicCrsRecord } from './georef-notices';
 
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
-/** `crsFields`: CRS values the edit will write, refused here before anything is, when they cannot be saved. */
-export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t'], crsFields?: ReadonlyArray<{ field: string; value: string | number }>) {
+/** `fields`: what the edit will write, refused here before anything is, when they cannot be saved. */
+export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t'], fields?: ReadonlyArray<{ field: string; value: string | number }>) {
   const state = useViewerStore.getState();
   const permission = dataMutationPermission(state, modelId);
   if (!permission.allowed) {
     toast.error(t(mutationDenialKey(permission.reason)));
     return false;
   }
-  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore, crsFields);
+  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore, fields, state.georefMutations.get(modelId)?.mapConversion);
   if (refused) {
     toast.error(shownRefusal(refused, t));
     return false;

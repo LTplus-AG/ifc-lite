@@ -10287,6 +10287,7 @@
     "isQueryableObjectType: function",
     "isSourceBytes: function",
     "isUnrepresentableNumericValue: function",
+    "mapAxisPair: function",
     "materialAssignmentsAvailable: function",
     "measureUnit: function",
     "measureUnitTypes: function",

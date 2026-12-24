@@ -74,7 +74,7 @@ it('the completion keeps a value the user already set, and does nothing when the
   await withModel(async () => {
     const s = useViewerStore.getState();
     s.setGeorefFields('m', 'mapConversion', [{ field: 'eastings', value: 5 }, { field: 'northings', value: 6 }, { field: 'orthogonalHeight', value: 7 }]);
-    s.setGeorefFields('m', 'mapConversion', [{ field: 'xAxisAbscissa', value: 1 }]);
+    s.setGeorefFields('m', 'mapConversion', [{ field: 'xAxisAbscissa', value: 1 }, { field: 'xAxisOrdinate', value: 0 }]);
     const stored = useViewerStore.getState().georefMutations.get('m')?.mapConversion;
     assert.deepEqual([stored?.eastings, stored?.northings, stored?.orthogonalHeight], [5, 6, 7]);
   });
@@ -268,4 +268,20 @@ it('a map unit the export cannot write is refused, and an empty one clears the a
     assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
     for (const unit of ['METRE', 'MILLIMETRE', 'US SURVEY FOOT', "CLARKE'S LINK", '']) assert.equal(set(unit), null, unit);
   });
+});
+
+it('#14849 one axis component alone is refused, and either one can be edited once both are stated', async () => {
+  const PAIR = 'properties.georef.axisNeedsPair';
+  const set = (field: string, value: number) => useViewerStore.getState().setGeorefField('m', 'mapConversion', field, value)?.message?.labelKey;
+  await withModel(async () => {
+    assert.equal(set('xAxisOrdinate', 0.5), PAIR);
+    assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
+    assert.equal(useViewerStore.getState().setGeorefFields('m', 'mapConversion', [{ field: 'xAxisAbscissa', value: 0 }, { field: 'xAxisOrdinate', value: 1 }]), null);
+    assert.equal(set('xAxisOrdinate', 0.5), undefined, 'the pending edit states the other one');
+  });
+  await withModel(async () => { assert.equal(set('xAxisAbscissa', 0.5), undefined, 'the file states the other one'); }, PLACED);
+  await withModel(async () => {
+    assert.equal(set('xAxisAbscissa', 0.5), PAIR);
+    assert.equal(set('eastings', 2600100), undefined, 'the lone component does not block another field');
+  }, PLACED.replace('430.,0.,1.,$', '430.,$,$,$'));
 });

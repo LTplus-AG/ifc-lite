@@ -51,10 +51,9 @@ export function isGivenValue(value: unknown, digits: string): boolean {
   if (typeof value === 'number') return Number(digits) === value;
   if (typeof value !== 'string' || value.trim() === '') return false;
   const given = decimalKey(value);
-  // Text such as `0x10` is a number to JavaScript only; up to 2^53 a double holds it exactly.
-  return given === null
-    ? Number.isSafeInteger(Number(value)) && Number(value) === Number(digits)
-    : given === decimalKey(digits);
+  if (given !== null) return given === decimalKey(digits);
+  // Text such as `0x10` is a number to JavaScript only.
+  return /^\s*0(?:x[\da-f]+|o[0-7]+|b[01]+)\s*$/i.test(value) && BigInt(value) === BigInt(digits);
 }
 
 /** The line for a value written as another whole number, or (`digits` null) left out. */

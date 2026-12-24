@@ -85,7 +85,7 @@ describe('whole-number properties changed by a STEP export (#14819)', () => {
 
   // The number decides, not its spelling: these all state the number that is written.
   it.each([3, -3, 0, -0, 2 ** 53, 1e20, '5', '5.0', '+5', '5e0', '005', '50e-1', ' 5 ', '-0', '1e20',
-    '9007199254740992.0', '1234567890123456789', null])(
+    '9007199254740992.0', '1234567890123456789', '0x10', '0x20000000000000', null])(
     'lists nothing for %s, which the file holds as given',
     async (value) => {
       expect((await exportInteger(value)).warnings).toEqual([]);
@@ -107,6 +107,7 @@ describe('whole-number properties changed by a STEP export (#14819)', () => {
     ['1.00000000000000001', '1'],
     ['1e-400', '0'],
     ['9007199254740993.0', '9007199254740992'],
+    ['0x20000000000001', '9007199254740992'],
     ['', '0'],
     ['  ', '0'],
   ])('lists the text %j, written as %s', async (value, digits) => {

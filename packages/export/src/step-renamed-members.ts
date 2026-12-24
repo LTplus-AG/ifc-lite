@@ -113,7 +113,7 @@ export function collectRenameSources(
 }
 
 /** A copied member record, with the values that were rounded in it. */
-export interface MemberCopy { id: number; line: string; type: string; rounded: RoundedSlots }
+export interface MemberCopy { id: number; line: string; type: string; rounded?: RoundedSlots }
 
 /** Preserve the effective IFC subtype, Specification, typed value, references and units verbatim. */
 export function renamedMemberLine(ctx: PropertySetContext, source: number, id: number, name: string): MemberCopy {

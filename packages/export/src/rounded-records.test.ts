@@ -14,6 +14,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
+import { applySourceLineMutations } from './step-attribute-mutations.js';
 
 const [WALL, LAYERS, SHARED, LIST, HISTORY] = [10, 21, 41, 50, 60];
 
@@ -294,6 +295,67 @@ describe('whole numbers in edited records of a STEP export (#14819)', () => {
 
     expect(line(70)).toContain(',.F.,3);');
     expect(changed).toEqual([expect.stringContaining('Priority of #70 (IfcTask): "2.5" was written as 3')]);
+  });
+
+  it('reads a type given with the value in the schema of the file', async () => {
+    const count = { typed: { type: 'IfcCountMeasure', value: 2.5 } };
+    // INTEGER from IFC4X3 on, a NUMBER before.
+    for (const [version, digits] of [['IFC2X3', '2.5'], ['IFC4', '2.5'], ['IFC4X3', '3']] as const) {
+      const { file, line, changed } = await exportEdited((view) => {
+        view.setPositionalAttribute(LAYERS, 2, count);
+        view.setPositionalAttribute(LIST, 2, [count]);
+        view.createEntity('IfcPropertySingleValue', ['Created', null, count, null]);
+      }, { schema: version }, SOURCE.replace("(('IFC4'))", `(('${version}'))`));
+
+      expect(line(LAYERS), version).toContain(`IFCCOUNTMEASURE(${digits})`);
+      expect(line(LIST), version).toContain(`(IFCCOUNTMEASURE(${digits}))`);
+      expect(file, version).toContain(`'Created',$,IFCCOUNTMEASURE(${digits})`);
+      expect(changed, version).toHaveLength(version === 'IFC4X3' ? 3 : 0);
+    }
+  });
+
+  it('rounds and lists a fraction in a list of whole numbers, nested or not', async () => {
+    const records = "#70=IFCSITE('0000000000000000000070',$,'Site',$,$,$,$,$,.ELEMENT.,(47,22,8),$,$,$,$);\n"
+      + '#71=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));\n#72=IFCTRIANGULATEDFACESET(#71,$,$,((1,2,3)),$);\n';
+    for (const schema of ['IFC4', 'IFC4X3'] as const) {
+      const { file, line, changed } = await exportEdited((view) => {
+        view.setPositionalAttribute(70, 9, [47, 22, 2.5]);
+        // A list without a value in the source.
+        view.setPositionalAttribute(70, 10, [8, 30.25, 0]);
+        view.setPositionalAttribute(71, 0, [[0.5, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+        view.setPositionalAttribute(72, 3, [[1, 2, 3.5], [2, 3, 4]]);
+        view.createEntity('IfcSite', ['1000000000000000000001', null, 'New', null, null, null, null, null, '.ELEMENT.', [-47, -22, -2.5]]);
+      }, { schema }, SOURCE.replace("(('IFC4'))", `(('${schema}'))`).replace('#60=', `${records}#60=`));
+
+      expect(line(70)).toContain('.ELEMENT.,(47,22,3),(8,30,0),$');
+      expect(line(71)).toContain('((0.5,0.,0.),');
+      expect(line(72)).toContain(',((1,2,4),(2,3,4)),');
+      expect(file).toContain('.ELEMENT.,(-47,-22,-2)');
+      expect(changed).toEqual([
+        expect.stringContaining('RefLatitude of #70 (IfcSite): 2.5 was written as 3'),
+        expect.stringContaining('RefLongitude of #70 (IfcSite): 30.25 was written as 30'),
+        expect.stringContaining('CoordIndex of #72 (IfcTriangulatedFaceSet): 3.5 was written as 4'),
+        expect.stringMatching(/RefLatitude of #\d+ \(IfcSite\): -2\.5 was written as -2/),
+      ]);
+    }
+  });
+
+  it('rounds nothing in the attribute next to the one that was set', async () => {
+    // IFC2X3 has the attributes of IfcPixelTexture in another order: a created record takes `Width` in the slot of `Height`.
+    const { file, changed } = await exportEdited((view) => {
+      const { expressId } = view.createEntity('IfcPixelTexture', [true, true, '.TEXTURE.', null, 4, 4, 3, null]);
+      view.setAttribute(expressId, 'Width', '2.5');
+    }, { schema: 'IFC2X3' }, SOURCE.replace("(('IFC4'))", "(('IFC2X3'))"));
+
+    expect(file).toContain('IFCPIXELTEXTURE(');
+    expect(file).not.toMatch(/IFCPIXELTEXTURE\([^)]*4,3,3/);
+    expect(changed).toEqual([]);
+  });
+
+  it('keeps no list of rounded values for a record without edits', () => {
+    const untouched = applySourceLineMutations(null, WALL, `#${WALL}=IFCWALL('0000000000000000000010',$,'Wall',$,$,$,$,$,$);`, 'IFCWALL', undefined, 'IFC4', false);
+
+    expect(untouched.rounded).toBeUndefined();
   });
 
   it('lists two equal values of a list twice, also in a merge', async () => {

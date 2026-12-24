@@ -78,10 +78,34 @@ pub(super) const MAX_BSPLINE_CURVE_CONTROL_POINTS: usize = 8192;
 /// or a surface profile) may take at `Medium`, scaled by the quality's
 /// density factor. The sampler halves a span while its chord misses the
 /// quality's chord tolerance (`TessellationQuality::chord_tolerance`) and it
-/// turns more than `tol::EDGE_SEGMENT_ANGLE`, each grid span at most
-/// `log2(cap / grid)` times. 128 segments of 12 degrees is about four full
-/// turns; the basin rim in the buildingSMART Annex E sample takes 44.
+/// turns more than `tol::EDGE_SEGMENT_ANGLE`, each span only as deep as its
+/// share of this cap allows (`curve_breaks::span_depths`). 128 segments of
+/// 12 degrees is about four full turns; the basin rim in the buildingSMART
+/// Annex E sample takes 44.
 pub(super) const MAX_BSPLINE_EDGE_SEGMENTS: usize = 128;
+
+/// An upper bound on the curve evaluations one sampled curve takes at
+/// `Medium`: its segments, their refinement tests and the probes round its
+/// knots, all of them capped by the segment count.
+const CURVE_EVALUATIONS: u64 = 20 * MAX_BSPLINE_EDGE_SEGMENTS as u64;
+
+/// Evaluation terms that count as one curve visit of a profile's traversal
+/// budget. An arc written as a NURBS costs 4 visits, a cubic with 100 control
+/// points 82.
+const CURVE_TERMS_PER_VISIT: u64 = 16384;
+
+/// What sampling a curve of `degree` over `points` control points charges to
+/// a profile's traversal budget, in curve visits, at least 1: an upper bound
+/// on its basis tables and weighted sums, and on the Bezier points of its
+/// pieces (one per knot span and one per segment). Each halving of a piece is
+/// charged as one more visit when it happens. A count, never a timer, so every
+/// target refuses the same file.
+pub(super) fn curve_visits(degree: usize, points: usize) -> u32 {
+    let (p, n) = (degree.min(MAX_BSPLINE_DEGREE) as u64, points.min(MAX_BSPLINE_CURVE_CONTROL_POINTS) as u64);
+    let samples = CURVE_EVALUATIONS * ((p + 1) * (n + p) + n);
+    let pieces = (n + MAX_BSPLINE_EDGE_SEGMENTS as u64) * 2 * p * (p + 1) * (p + 1);
+    (samples + pieces).div_ceil(CURVE_TERMS_PER_VISIT).max(1) as u32
+}
 
 // ───────────────────────── curve-cap diagnostic relay ─────────────────────
 //

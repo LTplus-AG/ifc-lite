@@ -105,7 +105,7 @@
 #
 # Fixed with MAX_CURVE_NODES, a per-entry-call visit budget on a Cell, matching
 # the existing active_quality pattern so no signature changes. The lines are
-# the constant's rationale, the field, and one `spend_curve_node` helper.
+# the constant's rationale, the field, and one `spend_curve_nodes` helper.
 # Splitting was tried first per the rule: the two inline checks collapsed into
 # the helper and saved 2 lines, because the helper's doc costs what the inline
 # comments saved. There is no honest seam here -- the budget is a field on this

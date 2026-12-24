@@ -705,3 +705,24 @@ describe('undoing an element of many parts (#14700)', () => {
     assert.ok(searches.reduce((sum, { mock }) => sum + mock.callCount(), 0) <= 2);
   });
 });
+
+describe('spaces generated from walls (#14829)', () => {
+  it('reach the room with shape, placement and relationships, and an undo takes them all back', async () => {
+    const room = await sharedRoom(), state = () => useViewerStore.getState();
+    const corners: [number, number, number][] = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]];
+    corners.forEach((Start, i) => added(add(state(), { kind: 'wall', params: { Start, End: corners[(i + 1) % 4], Thickness: 0.2, Height: 3 } })));
+    const walls = records(room, 'added');
+    const result = state().generateSpacesFromWalls(MODEL, STOREY);
+    assert.ok('emitted' in result && result.emitted.length === 1, JSON.stringify(result));
+    const space = pathForEntity(room.store, result.emitted[0].result.spaceId)!;
+    for (const name of ['ObjectPlacement', 'Representation']) assert.ok(collab.hasEntity(room.doc, refersTo(room.doc, space, name)!), name);
+    const all = state().mutationViews.get(MODEL)!.getNewEntities().map(({ expressId }) => pathForEntity(room.store, expressId));
+    assert.ok(all.every((path) => path !== null && collab.hasEntity(room.doc, path)), 'the room has every record');
+    assert.deepEqual(await joins(room), []);
+    const published = records(room, 'added');
+    state().undo(MODEL);
+    assert.deepEqual(records(room, 'added'), walls);
+    state().redo(MODEL);
+    assert.deepEqual(records(room, 'added'), published);
+  });
+});

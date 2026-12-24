@@ -259,11 +259,9 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
     // A dry run is inspection: it reads through an unregistered view (#8947).
     const target = options?.dryRun ? readModelEditTarget(state, modelId) : modelEditTarget(state, modelId);
     if (!target) return failedEdit(modelUnavailable(modelId));
-    const { view, editor } = target;
-
-    let result: GenerateSpacesResult;
-    try {
-      result = generateSpacesFromWalls(
+    const generate = (editor: StoreEditor): GenerateSpacesResult => {
+      const view = editor.getMutationView();
+      return generateSpacesFromWalls(
         editor,
         dataStore,
         storeyExpressId,
@@ -278,24 +276,13 @@ export const createAuthoringActions = (set: MutationSet, get: MutationGet, api: 
           getPositionalMutationsForEntity: (id) => view.getPositionalMutationsForEntity(id),
         },
       );
+    };
+    try {
+      if (options?.dryRun) return generate(target.editor);
+      // All the spaces with every record written for them are one undo step, sent to a shared room, or none is written (#14829).
+      return recordResolvedModellingCommit(api, target, (editor) => editor.runAtomic(generate), undefined, true);
     } catch (err) {
       return failedEdit(refusalFrom(err));
     }
-
-    // dryRun → nothing emitted; skip undo / dirty bookkeeping.
-    if (!result.emitted.length) return result;
-
-    const ts = Date.now();
-    const spaces: Mutation[] = result.emitted.map((e) => ({
-      id: `mut_ifcspace_${e.result.spaceId}_${ts}_${Math.random().toString(36).substring(2, 9)}`,
-      type: 'CREATE_ENTITY',
-      timestamp: ts,
-      modelId,
-      entityId: e.result.spaceId,
-      attributeName: 'IFCSPACE',
-    }));
-    set((s) => recordHistory(s, modelId, spaces));
-
-    return result;
   },
 });

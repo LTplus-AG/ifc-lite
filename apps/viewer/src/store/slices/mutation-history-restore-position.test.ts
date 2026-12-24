@@ -206,4 +206,38 @@ describe('undo of an added element (#14743)', () => {
     store().redo(MODEL_ID);
     assert.deepEqual(session(), added);
   });
+
+  const addRoomWalls = () => {
+    const corners: [number, number, number][] = [[0, 0, 0], [4, 0, 0], [4, 3, 0], [0, 3, 0]];
+    corners.forEach((Start, i) => add(() => store().addWall(MODEL_ID, STOREY, { Start, End: corners[(i + 1) % 4], Thickness: 0.2, Height: 3 })));
+  };
+
+  it('takes back generated spaces with everything written for them, in one step (#14829)', () => {
+    addRoomWalls();
+    const before = session();
+    const result = store().generateSpacesFromWalls(MODEL_ID, STOREY);
+    assert.ok('emitted' in result && result.emitted.length === 1, JSON.stringify(result));
+    const after = session();
+    const sets = () => [...view.getForEntity(result.emitted[0].result.spaceId), ...view.getQuantitiesForEntity(result.emitted[0].result.spaceId)].map(({ name }) => name).sort();
+    const named = sets();
+    assert.ok(count('IFCRELSPACEBOUNDARY') > 0 && count('IFCEXTRUDEDAREASOLID') === 5);
+    assert.ok(named.includes('Pset_SpaceCommon') && named.includes('Qto_SpaceBaseQuantities'));
+    store().undo(MODEL_ID);
+    assert.deepEqual(session(), before);
+    store().redo(MODEL_ID);
+    assert.deepEqual(session(), after);
+    assert.deepEqual(sets(), named);
+  });
+
+  it('writes nothing when generating spaces fails halfway (#14829)', () => {
+    addRoomWalls();
+    const before = session(), steps = store().undoStacks.get(MODEL_ID)!.length;
+    let calls = 0;
+    // One GlobalId takes 16 numbers: the space is written, its first relationship is not.
+    const guidRandom = () => { if (++calls > 16) throw new Error('no more numbers'); return 0.5; };
+    assert.ok('error' in store().generateSpacesFromWalls(MODEL_ID, STOREY, { guidRandom }));
+    assert.equal(calls, 17, 'a space had been written');
+    assert.deepEqual(session(), before);
+    assert.equal(store().undoStacks.get(MODEL_ID)!.length, steps);
+  });
 });

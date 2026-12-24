@@ -85,31 +85,34 @@ type DeletedEntities = { isDeleted(id: number): boolean } | null | undefined;
 const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'];
 const FACTORS = ['factorX', 'factorY', 'factorZ'] as const;
 
-/** The file's first record of `types`. */
-function firstRecord(dataStore: IfcDataStore | null | undefined, view: DeletedEntities, types: readonly string[]) {
+/** The file's record `preferred` when it is one of `types`, else its first of them. */
+function editedRecord(dataStore: IfcDataStore | null | undefined, view: DeletedEntities, types: readonly string[], preferred?: unknown) {
   // @raw-entity-enumeration-ok the record of the file that the STEP export edits in place; a deleted one is replaced by a new record
-  const id = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).find(candidate => !view?.isDeleted(candidate));
+  const ids = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).filter(candidate => !view?.isDeleted(candidate));
+  const id = ids.find(candidate => candidate === preferred) ?? ids[0];
   // @raw-entity-enumeration-ok point read of the record found above
   const ref = id === undefined ? undefined : dataStore?.entityIndex?.byId.get(id);
   return ref && dataStore?.source?.length ? new EntityExtractor(dataStore.source).extractEntity(ref) : null;
 }
 
-/** The STEP export writes the three factors together or not at all. */
-const allFactors = (edited: Partial<MapConversion> | undefined): boolean => FACTORS.every(field => Number.isFinite(edited?.[field]));
+type EditedRecord = ReturnType<typeof editedRecord>;
 
-/** Whether writing `edited` over the file's first record of `types` changes it. Without a record a new one is written. */
-function changesRecord(
-  dataStore: IfcDataStore | null | undefined, view: DeletedEntities, types: readonly string[], edited: object | undefined,
-): boolean {
+const isScaled = (record: EditedRecord): boolean => record?.type.toUpperCase() === 'IFCMAPCONVERSIONSCALED';
+
+/** Whether the STEP export takes the edited factors: a scaled record keeps the ones left out, a new one needs all three (#14852). */
+const takesFactors = (record: EditedRecord, edited: Partial<MapConversion> | undefined): boolean =>
+  FACTORS.every(field => edited?.[field] === undefined ? isScaled(record) : Number.isFinite(edited[field]));
+
+/** Whether writing `edited` over the file's `record` changes it. Without a record a new one is written. */
+function changesRecord(record: EditedRecord, edited: object | undefined): boolean {
   const entries = Object.entries(edited ?? {}).filter(([, value]) => value !== undefined);
   if (entries.length === 0) return false;
-  const record = firstRecord(dataStore, view, types);
   if (!record) return true;
   const names = getAttributeNamesAcrossSchemas(record.type);
   return entries.some(([field, value]) => {
     const slot = names.indexOf(field.charAt(0).toUpperCase() + field.slice(1));
     if (slot < 0) return false; // no attribute of this record, so the export does not write it
-    if (FACTORS.some(factor => factor === field) && !allFactors(edited)) return false;
+    if (FACTORS.some(factor => factor === field) && !takesFactors(record, edited)) return false;
     if (field === 'mapUnit' && value !== '') return true; // the export always writes a unit as a new record
     return (value === '' ? null : value) !== (record.attributes[slot] ?? null);
   });
@@ -123,8 +126,10 @@ function changesRecord(
 export function writesGeoreferencing(
   dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: DeletedEntities,
 ): boolean {
-  return changesRecord(dataStore, view, CONVERSIONS, edits?.mapConversion)
-    || changesRecord(dataStore, view, ['IFCPROJECTEDCRS'], edits?.projectedCRS);
+  const conversion = editedRecord(dataStore, view, CONVERSIONS);
+  // The export edits the CRS the conversion targets, not the first in the file (#14602).
+  return changesRecord(conversion, edits?.mapConversion)
+    || changesRecord(editedRecord(dataStore, view, ['IFCPROJECTEDCRS'], conversion?.attributes[1]), edits?.projectedCRS);
 }
 
 /**
@@ -142,9 +147,9 @@ function losesValues(
   if (FACTORS.every(field => edited?.[field] === undefined)) return false;
   const shown = scales(dataStore ? extractGeoreferencingOnDemand(dataStore)?.mapConversion : undefined);
   if (FACTORS.every(field => (edited?.[field] ?? shown[field]) === shown[field])) return false;
-  if (!allFactors(edited)) return true;
-  const record = firstRecord(dataStore, view, CONVERSIONS);
-  if (record) return record.type.toUpperCase() !== 'IFCMAPCONVERSIONSCALED';
+  const record = editedRecord(dataStore, view, CONVERSIONS);
+  if (!takesFactors(record, edited)) return true;
+  if (record) return !isScaled(record);
   // The export keeps the file's own FILE_SCHEMA (IFC4X3_RC4, say) unless it converts to another schema.
   const target = mapStepSchema(schemaVersion);
   const header = dataStore?.schemaVersion !== target ? undefined

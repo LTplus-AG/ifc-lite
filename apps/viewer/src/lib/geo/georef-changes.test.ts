@@ -49,3 +49,13 @@ it('a typed-back value of a record the session deleted counts for a STEP export,
   assert.equal(writesGeoreferencing(file, edits, { isDeleted: () => false }), false);
   assert.equal(writesGeoreferencing(file, edits, { isDeleted: id => id === 35 }), true);
 });
+
+it('a CRS edit is compared with the CRS the conversion targets, as the STEP export writes it (#14602)', async () => {
+  const file = await parseStep(new TextEncoder().encode(OTHER.replace('#40=', `#34=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);
+#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);
+#36=IFCMAPCONVERSION(#20,#35,2600000.,1200000.,400.,1.,0.,0.001);
+#40=`)));
+  const live = { isDeleted: () => false };
+  assert.equal(writesGeoreferencing(file, { projectedCRS: { name: 'EPSG:2056' } }, live), false, 'the name it has');
+  assert.equal(writesGeoreferencing(file, { projectedCRS: { name: 'EPSG:21781' } }, live), true, 'the name of the other one');
+});

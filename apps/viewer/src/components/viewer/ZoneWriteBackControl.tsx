@@ -200,7 +200,7 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
                   || after.geometryContentVersion !== before.geometryContentVersion
                   || after.mutationVersion !== before.mutationVersion
                 ) {
-                  throw new ModelShapesChangedError({ name: zoneSet.name });
+                  throw new ModelShapesChangedError({ id: zoneSet.id, name: zoneSet.name });
                 }
                 result = write(liveSet, basis);
               } catch (error) {

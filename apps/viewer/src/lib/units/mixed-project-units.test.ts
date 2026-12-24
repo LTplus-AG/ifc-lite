@@ -17,6 +17,7 @@ import { createModelFinalizer, type ModelFinalizerContext } from '@/hooks/ingest
 import { requiredModule } from '@/i18n/__tests__/required-module.js';
 import { resolve } from '@/i18n/registry.js';
 import { EntityBlockIndex } from '@/lib/unbounded/entity-block-index.js';
+import { detectUnitsFromHeadTail } from '@/lib/unbounded/step-unit-decode.js';
 import { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js';
 import { useViewerStore } from '@/store/index.js';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue.js';
@@ -28,8 +29,12 @@ const comparison = () => requiredModule(() => import('./mixed-project-units.js')
 const streamedComparison = () => requiredModule(
   () => import('@/lib/unbounded/unbounded-project-units.js'), 'read-only streaming compares the units of all projects');
 const mixedProjectUnitsOf = async (store: IfcDataStore | null) => (await comparison()).mixedProjectUnitsOf(store);
-const readMixedProjectUnits = async (store: UnboundedDataStore, projectIds: number[]) =>
-  (await streamedComparison()).readMixedProjectUnits(store, projectIds);
+/** As the load does: the drawn units come from the scout, which reads the `head` and the `tail` of the file. */
+const readMixedProjectUnits = async (text: string, projectIds: number[], head = text, tail = '') => {
+  const enc = new TextEncoder();
+  const drawn = detectUnitsFromHeadTail(enc.encode(head), enc.encode(tail));
+  return (await streamedComparison()).readMixedProjectUnits(streamed(text), projectIds, drawn);
+};
 const messages = async (mixed: MixedProjectUnits[]) => (await comparison()).mixedProjectUnitMessages(resolve, 'merged.ifc', mixed);
 
 afterEach(() => {
@@ -72,8 +77,9 @@ function streamed(text: string): UnboundedDataStore {
   return new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(blocks.finalize()), lookup, 'IFC4', 1);
 }
 
-const length = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'length', units });
-const angle = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'angle', units });
+/** The units of the projects, everything drawn in the first one. */
+const length = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'length', units, drawn: units[0]! });
+const angle = (...units: (string | null)[]): MixedProjectUnits => ({ kind: 'angle', units, drawn: units[0]! });
 
 const cases: [string, (readonly string[] | null)[], MixedProjectUnits[]][] = [
   ['metres and millimetres', [[M, RAD], [MM, RAD]], [length('m', 'mm')]],
@@ -82,7 +88,6 @@ const cases: [string, (readonly string[] | null)[], MixedProjectUnits[]][] = [
   ['only the third project differs', [[M, RAD], [M, RAD], [MM, RAD]], [length('m', 'mm')]],
   ['a unit is listed once', [[M], [MM], [MM], [M]], [length('m', 'mm')]],
   ['a later unit that cannot be read', [[M], [CONTEXT_UNIT]], [length('m', null)]],
-  ['a first unit that cannot be read', [[CONTEXT_UNIT], [M]], [length(null, 'm')]],
   ['equal units', [[MM, degree()], [MM, degree()]], []],
   ['a rounded degree', [[M, degree()], [M, degree('1.745E-2')]], []],
   ['one project', [[MM, degree()]], []],
@@ -97,26 +102,47 @@ describe('projects in different units (#14566)', () => {
     });
     it(`streamed: ${name}`, async () => {
       const ids = projects.map((_, i) => i + 1);
-      assert.deepEqual(await readMixedProjectUnits(streamed(step(projects)), ids), expected);
+      assert.deepEqual(await readMixedProjectUnits(step(projects), ids), expected);
     });
   }
 
   it('tells a foot from a US survey foot, by the factor where the reader gives both one symbol', async () => {
     const text = step([[foot('FOOT', '0.3048')], [foot('US SURVEY FOOT', '0.304800609601219')]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('ft', 'US SURVEY FOOT')]);
-    assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2]), [length('ft (0.3048 m)', 'ft (0.3048006 m)')]);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2]), [length('ft (0.3048 m)', 'ft (0.3048006 m)')]);
   });
 
   it('reads an undeclared first unit as each reader draws it', async () => {
     const text = step([[M], [M, degree()], [M, RAD]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [angle('rad', '°')]);
-    assert.deepEqual(await readMixedProjectUnits(streamed(text), [1, 2, 3]), [angle('°', 'rad')]);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2, 3]), [angle('°', 'rad')]);
+  });
+
+  it('names the unit each reader draws in when the first one cannot be read', async () => {
+    const text = step([[CONTEXT_UNIT], [M]]);
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length(null, 'm')]);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2]), [{ ...length(null, 'm'), drawn: 'm' }]);
+  });
+
+  it('names the unit of a later project when the scout does not reach the first one', async () => {
+    const text = step([[MM, degree()], [M, RAD]]);
+    const [first, second] = [text.indexOf('#1=IFCPROJECT'), text.indexOf('#2=IFCPROJECT')];
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2], text.slice(0, first), text.slice(second)),
+      [{ kind: 'length', units: ['mm', 'm'], drawn: 'm' }, { kind: 'angle', units: ['°', 'rad'], drawn: 'rad' }]);
+  });
+
+  it('names metres and degrees when the scout finds the first project but not its units', async () => {
+    const text = step([[MM, RAD], [foot('FOOT', '0.3048'), degree()]]);
+    const head = text.slice(0, text.indexOf('#100=IFCUNITASSIGNMENT'));
+    assert.match(head, /#1=IFCPROJECT/);
+    assert.deepEqual(await readMixedProjectUnits(text, [1, 2], head, 'ENDSEC;END-ISO-10303-21;'),
+      [{ kind: 'length', units: ['mm', 'ft'], drawn: 'm' }, { kind: 'angle', units: ['rad', '°'], drawn: '°' }]);
   });
 
   it('takes the first project in the file, not the lowest id', async () => {
     const text = step([[MM], [M]], [7, 2]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [length('mm', 'm')]);
-    assert.deepEqual(await readMixedProjectUnits(streamed(text), [2, 7]), [length('mm', 'm')]);
+    assert.deepEqual(await readMixedProjectUnits(text, [2, 7]), [length('mm', 'm')]);
   });
 
   it('finds them in a store restored from the cache', async () => {
@@ -135,9 +161,14 @@ describe('projects in different units (#14566)', () => {
 
   it('names every unit and the one that is drawn', async () => {
     assert.deepEqual(await messages([length('mm', 'm', null), angle('°', 'rad')]), [
-      '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in the first project’s unit (mm), so objects of the other projects can have the wrong size and position. To see them correctly, open the source files instead.',
-      '"merged.ifc" holds projects in different angle units (°, rad). The 3D view draws everything in the first project’s unit (°), so arcs and slopes of the other projects can be wrong. To see them correctly, open the source files instead.',
+      '"merged.ifc" holds projects in different length units (mm, m, unreadable unit). The 3D view draws everything in one unit (mm), so objects of projects in another unit can have the wrong size and position. To see them correctly, open the source files instead.',
+      '"merged.ifc" holds projects in different angle units (°, rad). The 3D view draws everything in one unit (°), so arcs and slopes of projects in another unit can be wrong. To see them correctly, open the source files instead.',
     ]);
+  });
+
+  it('names a drawn unit that no project has', async () => {
+    const [message] = await messages([{ kind: 'length', units: ['mm', 'ft'], drawn: 'm' }]);
+    assert.match(message!, /\(mm, ft\)\. The 3D view draws everything in one unit \(m\)/);
   });
 
   it('names no drawn unit when the first one cannot be read', async () => {
@@ -183,7 +214,7 @@ describe('the load warns about them (#14566)', () => {
         await finalize(await parse(step([[M], [MM]])), { ...EMPTY_GEOMETRY }, 'IFC4', { loadPath });
         const notices = getToasts();
         assert.equal(notices.length, 1);
-        assert.match(notices[0]!.message, /"merged\.ifc".*\(m, mm\).*first project’s unit \(m\)/);
+        assert.match(notices[0]!.message, /"merged\.ifc".*\(m, mm\).*in one unit \(m\)/);
         assert.equal(notices[0]!.type, 'error', 'only an error stays until it is dismissed');
         assert.deepEqual(useViewerStore.getState().models.get(modelId)?.mixedProjectUnits, [length('m', 'mm')]);
         const panel = render(createElement(LoadReportPanel, {}));

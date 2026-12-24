@@ -374,7 +374,7 @@ export class UnboundedSessionCoordinator {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
     cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount,
-      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree) });
+      boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree), frame });
   }
 
   private detach(): void {

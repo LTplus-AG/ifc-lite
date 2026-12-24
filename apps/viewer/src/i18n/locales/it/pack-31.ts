@@ -165,9 +165,9 @@ export const pack31It = {
     other: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto nell’unità del primo progetto ({first}), quindi gli oggetti degli altri progetti possono avere dimensioni e posizione errate. Per vederli correttamente, apri invece i file di origine.',
+    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi gli oggetti dei progetti con un’altra unità possono avere dimensioni e posizione errate. Per vederli correttamente, apri invece i file di origine.',
   'loadReportPanel.mixedAngleUnits':
-    '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D disegna tutto nell’unità del primo progetto ({first}), quindi archi e pendenze degli altri progetti possono essere errati. Per vederli correttamente, apri invece i file di origine.',
+    '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi archi e pendenze dei progetti con un’altra unità possono essere errati. Per vederli correttamente, apri invece i file di origine.',
   'loadReportPanel.mixedUnitsFirstUnreadable':
     '«{name}» contiene progetti con unità diverse ({units}) e l’unità del primo progetto non è leggibile. La vista 3D usa una sola unità per tutto il file, quindi gli oggetti possono avere dimensioni, posizione o forma errate.',
   'loadReportPanel.unreadableUnit': 'unità illeggibile',

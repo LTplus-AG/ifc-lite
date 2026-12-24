@@ -94,8 +94,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let streamedStore: UnboundedDataStore | undefined;
   const mixedUnitsNotice = `mixed-project-units:${modelId}:`;
   /** #14566: the index knows the projects, their units are read from the file. */
-  const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[]) => {
-    const mixedProjectUnits = await readMixedProjectUnits(store, projectIds);
+  const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[], drawn: Parameters<typeof readMixedProjectUnits>[2]) => {
+    const mixedProjectUnits = await readMixedProjectUnits(store, projectIds, drawn);
     if (!owns() || streamedStore !== store) return;
     useViewerStore.getState().updateModel(modelId, { mixedProjectUnits });
     mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)
@@ -176,7 +176,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, projectIds }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, projectIds, frame }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -199,7 +199,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         }
         activeRenderer.requestRender();
         if (streamedStore) {
-          reportMixedUnits(streamedStore, projectIds).catch((error: unknown) => {
+          reportMixedUnits(streamedStore, projectIds, frame).catch((error: unknown) => {
             console.warn(`[useIfc] ${file.name}: could not compare the units of its projects`, error);
           });
         }

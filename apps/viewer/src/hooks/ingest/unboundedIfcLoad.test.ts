@@ -1530,7 +1530,7 @@ const twoProjects = (second: '.MILLI.' | '$') => ["ISO-10303-21;HEADER;FILE_SCHE
 
 /** Stream a file of two projects as model `mixed`, from a cold scan or a saved index. */
 async function withTwoProjects(
-  open: 'cold' | 'warm', second: '.MILLI.' | '$', gates: { scout?: Promise<void>; release?: Promise<void> },
+  open: 'cold' | 'warm', second: '.MILLI.' | '$', gates: { scout?: Promise<void>; release?: Promise<void>; lengthScale?: number },
   check: (streamed: { file: File; units: () => unknown; warnings: () => string[] }) => Promise<void>,
 ) {
   withWebGPU();
@@ -1539,7 +1539,7 @@ async function withTwoProjects(
     const fixture = await makeWarmFixture(`mixed-${open}.ifc`, 21, twoProjects(second));
     const nodes = [1, 2].map((expressId) => (
       { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
-    serveStreamingIndex({ ...fixture, ...gates, open, lengthScale: 1, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
     const { renderer } = makeStubRenderer(device);
     markGlobalRendererConfigured(renderer);
     setGlobalRendererRef({ current: renderer });
@@ -1565,14 +1565,21 @@ async function withTwoProjects(
   });
 }
 
-const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'] }];
+const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'], drawn: 'm' }];
 
 for (const open of ['cold', 'warm'] as const) {
   it(`warns when a ${open} streaming open holds projects in metres and millimetres (#14566)`, () =>
     withTwoProjects(open, '.MILLI.', {}, async ({ units, warnings }) => {
       await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
-      assert.match(warnings()[0]!, /\(m, mm\).*first project’s unit \(m\)/);
+      assert.match(warnings()[0]!, /\(m, mm\).*in one unit \(m\)/);
       assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    }));
+
+  it(`names the unit a ${open} streaming open is drawn in, not the first project's (#14566)`, () =>
+    withTwoProjects(open, '.MILLI.', { lengthScale: 0.001 }, async ({ units, warnings }) => {
+      await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
+      assert.match(warnings()[0]!, /\(m, mm\).*in one unit \(mm\)/);
+      assert.deepEqual(units(), [{ kind: 'length', units: ['m', 'mm'], drawn: 'mm' }]);
     }));
 
   it(`stays quiet when a ${open} streaming open holds two metre projects (#14566)`, () =>

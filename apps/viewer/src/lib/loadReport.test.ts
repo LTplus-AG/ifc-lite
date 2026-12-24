@@ -201,7 +201,7 @@ describe('omitted type records (#8341)', () => {
 });
 
 describe('mixed project units (#14566)', () => {
-  const mixedProjectUnits = [{ kind: 'length' as const, units: ['m', 'mm'] }];
+  const mixedProjectUnits = [{ kind: 'length' as const, units: ['m', 'mm'], drawn: 'm' }];
 
   it('stops a clean CSG report from reading as clean, and goes into the JSON report', () => {
     const r = buildLoadReport(model({ diagnostics: diag(), mixedProjectUnits }));

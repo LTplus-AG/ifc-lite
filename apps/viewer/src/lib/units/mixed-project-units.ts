@@ -6,9 +6,10 @@
  * Tells the user when one file holds projects in different units (#14566).
  *
  * The geometry engine has one length and one angle scale per file and takes
- * both from the first `IfcProject`. IFC allows only one project, but a merge
- * keeps models in different units apart as several, so everything outside the
- * first project is then drawn at the wrong size or with the wrong arcs.
+ * both from the first `IfcProject`; read-only streaming takes them from the
+ * first one it finds near the start or the end of the file. IFC allows only one
+ * project, but a merge keeps models in different units apart as several, so the
+ * projects in another unit are drawn at the wrong size or with the wrong arcs.
  */
 
 import { extractProjectUnits, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
@@ -23,8 +24,10 @@ export type ProjectDrawnUnits = Record<DrawnUnitKind, ProjectUnit>;
 
 export interface MixedProjectUnits {
   kind: DrawnUnitKind;
-  /** Each different unit once, the first project's first: the drawn one, unless it is unreadable (`null`). */
+  /** Each different unit once, in file order; `null` for one that cannot be read. */
   units: (string | null)[];
+  /** The unit the whole file is drawn in; `null` when it cannot be named. */
+  drawn: string | null;
 }
 
 const KINDS = {
@@ -38,24 +41,25 @@ const sameUnit = (a: ProjectUnit, b: ProjectUnit, tolerance: number): boolean =>
   a && b ? Math.abs(a.siScale - b.siScale) <= tolerance * Math.max(a.siScale, b.siScale) : a === b;
 
 /**
- * The kinds of unit in which any project differs from the first one, whose
- * units the whole file is drawn in. `undeclared` is what the reader draws in
- * when the first project declares no unit. A later project that declares none
- * says nothing about its values, so it does not count.
+ * The kinds of unit in which the projects, given in file order, differ from
+ * each other. `drawnIn` is what the whole file is drawn in: by default the
+ * first project's units, or metres and radians where it declares none. A
+ * project that declares none says nothing about its values, so a later one
+ * does not count and the first one counts as drawn.
  */
 export function findMixedProjectUnits(
-  projects: readonly ProjectDrawnUnits[],
-  undeclared: Record<DrawnUnitKind, NonNullable<ProjectUnit>> = {
-    length: { symbol: 'm', siScale: 1 }, angle: { symbol: 'rad', siScale: 1 },
-  },
+  projects: readonly ProjectDrawnUnits[], drawnIn: ProjectDrawnUnits | undefined = projects[0],
 ): MixedProjectUnits[] {
   if (projects.length < 2) return [];
   return (['length', 'angle'] as const).flatMap((kind) => {
-    const first = projects[0]![kind];
     const { tolerance, si } = KINDS[kind];
-    const distinct: ProjectUnit[] = [first === undefined ? undeclared[kind] : first];
-    for (const project of projects.slice(1)) {
-      const unit = project[kind];
+    const declared = projects.map((project) => project[kind]);
+    const given = drawnIn?.[kind];
+    const scale = given === undefined ? { symbol: si, siScale: 1 } : given;
+    // Named as a project names it, if one of them has it.
+    const drawn = declared.find((unit) => sameUnit(unit, scale, tolerance)) ?? scale;
+    const distinct: ProjectUnit[] = [];
+    for (const unit of [declared[0] === undefined ? drawn : declared[0], ...declared.slice(1)]) {
       if (unit !== undefined && !distinct.some((seen) => sameUnit(seen, unit, tolerance))) distinct.push(unit);
     }
     if (distinct.length < 2) return [];
@@ -63,7 +67,7 @@ export function findMixedProjectUnits(
     const label = (unit: ProjectUnit) => !unit ? null
       : distinct.filter((other) => other?.symbol === unit.symbol).length > 1
         ? `${unit.symbol} (${Number(unit.siScale.toPrecision(7))} ${si})` : unit.symbol;
-    return [{ kind, units: distinct.map(label) }];
+    return [{ kind, units: distinct.map(label), drawn: label(drawn) }];
   });
 }
 
@@ -95,12 +99,12 @@ export function mixedProjectUnitMessages(
   name: string,
   mixed: readonly MixedProjectUnits[] | undefined,
 ): string[] {
-  return (mixed ?? []).map(({ kind, units }) => {
+  return (mixed ?? []).map(({ kind, units, drawn }) => {
     const labels = units.map((unit) => unit ?? t('loadReportPanel.unreadableUnit'));
     const params = { name, units: labels.join(', ') };
     // The engine falls back to a unit of its own then, so no unit is named as the drawn one.
-    if (units[0] === null) return t('loadReportPanel.mixedUnitsFirstUnreadable', params);
+    if (drawn === null) return t('loadReportPanel.mixedUnitsFirstUnreadable', params);
     return t(kind === 'length' ? 'loadReportPanel.mixedLengthUnits' : 'loadReportPanel.mixedAngleUnits',
-      { ...params, first: labels[0]! });
+      { ...params, drawn });
   });
 }

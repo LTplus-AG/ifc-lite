@@ -21,17 +21,17 @@ import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { ExportPass } from './step-export-types.js';
 
-/** A given value and the whole number written for it. */
-export interface RoundedValue { given: unknown; digits: string }
+/** A given value and the whole number written for it, or `null` if the slot was written without a value. */
+export interface RoundedValue { given: unknown; digits: string | null }
 /** The rounded values of one record, by the slot they were written to. */
 export type RoundedSlots = Map<number, RoundedValue[]>;
-/** Told of each whole number the serializers write, with the value given for it. */
-export type NoteWhole = (given: unknown, digits: string) => void;
+/** Told of each whole number the serializers write, with the value given for it, and (`null`) of a number that is not finite. */
+export type NoteWhole = (given: unknown, digits: string | null) => void;
 
 /** Writes one slot with `serialize` and keeps what it rounded, instead of what the slot held before. */
 export function noteSlot<T extends string | null>(rounded: RoundedSlots | undefined, index: number, serialize: (note: NoteWhole) => T): T {
   const values: RoundedValue[] = [];
-  const token = serialize((given, digits) => { if (!isGivenValue(given, digits)) values.push({ given, digits }); });
+  const token = serialize((given, digits) => { if (digits === null || !isGivenValue(given, digits)) values.push({ given, digits }); });
   // `null`: the edit was refused and the slot stays as it is.
   if (token !== null && rounded) {
     if (values.length > 0) rounded.set(index, values);

@@ -107,7 +107,12 @@ fn is_guid_then_quote(tail: &str) -> bool {
 /// The warnings for values rounded, or left out, where only whole numbers can
 /// stand (#14870), sorted: the two writers walk the edits in another order.
 fn whole(warnings: &[String]) -> Vec<String> {
-    let endings = ["holds whole numbers only.", "cannot be written as a whole number, so the property was written without a value."];
+    let endings = [
+        "holds whole numbers only.",
+        "cannot be written as a whole number, so the property was written without a value.",
+        "is not a finite number, so the property was written without a value.",
+        "is not a finite number, so the attribute was written without a value.",
+    ];
     let mut found: Vec<String> = warnings.iter().filter(|w| endings.iter().any(|end| w.ends_with(end))).cloned().collect();
     found.sort();
     found

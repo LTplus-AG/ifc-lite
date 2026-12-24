@@ -353,10 +353,9 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       if (inList) {
-        throw new Error(
-          `Cannot write ${value} as a STEP list member: '$' omits a whole attribute and is not a legal list element`,
-        );
+        throw new Error(`Cannot write ${value} as a STEP list member: '$' omits a whole attribute and is not a legal list element`);
       }
+      form.note?.(value, null);
       return '$';
     }
     if (form.real) return toStepReal(value);

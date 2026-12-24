@@ -170,6 +170,7 @@ fn step_value_at(value: &Value, form: Form, schema: &str, notes: &mut Notes, in_
                     js_number_to_string(n)
                 )));
             }
+            notes.push((js_number_to_string(n), None));
             return Ok("$".to_string());
         }
         match form {

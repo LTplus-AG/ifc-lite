@@ -56,9 +56,12 @@ export function isGivenValue(value: unknown, digits: string): boolean {
   return /^\s*0(?:x[\da-f]+|o[0-7]+|b[01]+)\s*$/i.test(value) && BigInt(value) === BigInt(digits);
 }
 
-/** The line for a value written as another whole number, or (`digits` null) left out. */
+/** The line for a value written as another whole number, or (`digits` null) left out: too large, no number, or not finite. */
 export function changedValueMessage(where: string, value: unknown, digits: string | null, holder: 'property' | 'attribute' | 'quantity'): string {
   const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
+  if (digits === null && typeof value === 'number' && !Number.isFinite(value)) {
+    return `${where}: ${given} is not a finite number, so the ${holder} was written without a value.`;
+  }
   return digits === null
     ? `${where}: ${given} cannot be written as a whole number, so the ${holder} was written without a value.`
     : `${where}: ${given} was written as ${digits}, because this ${holder} holds whole numbers only.`;
@@ -78,8 +81,9 @@ export function changedIntegerProperty(
   token: string,
 ): ChangedValue | null {
   const value: unknown = property.value;
-  // An IfcCountMeasure in IFC4X3 is whole too, whatever kind of number the property is (#14817).
-  const count = token.startsWith('IFCCOUNTMEASURE(') || (token === '$' && property.type === PropertyValueType.Real && Number.isFinite(value));
+  // An IfcCountMeasure in IFC4X3 is whole too, whatever kind of number the property is (#14817). A number that is
+  // not finite has no value in any property (#15029).
+  const count = token.startsWith('IFCCOUNTMEASURE(') || (token === '$' && property.type === PropertyValueType.Real && typeof value === 'number');
   if ((property.type !== PropertyValueType.Integer && !count) || value === null || value === undefined) return null;
   const digits = /^\w+\(([+-]?\d+)\)$/.exec(token)?.[1];
   if (token !== '$' && (digits === undefined || isGivenValue(value, digits))) return null;

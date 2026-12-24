@@ -258,6 +258,26 @@ describe('IFC5 export writes or names every element (#14869)', () => {
     expect(new Ifc5Exporter(again).export().content.match(/bsi::ifc::spaceBoundary/g)).toHaveLength(1);
   });
 
+  it.each([
+    ['nothing moved', null, null, { wall: 'storey', part: 'assembly', chair: 'space', other: 'storey' }, ['wall']],
+    ['the wall moved into the space', 'wall', 'space', { wall: 'space' }, []],
+    ['the wall moved into an assembly in the space', 'wall', 'assembly', { wall: 'assembly' }, []],
+    ['the wall moved to another storey still bounds the space', 'wall', 'upper', { wall: 'upper' }, ['wall']],
+    ['the chair moved out of the space does not bound it', 'chair', 'storey', { chair: 'storey' }, ['wall']],
+    ['the assembly moved out of the space, its part neither', 'assembly', 'storey', { assembly: 'storey', part: 'assembly' }, ['wall']],
+  ] as [string, string | null, string | null, Record<string, string>, string[]][])('IFCX: space boundaries when %s', async (_name, moved, target, places, bounding) => {
+    const store = await ifcx([node('Project', 'IfcProject', 'storey', 'upper'), node('storey', 'IfcBuildingStorey', 'space', 'wall', 'other'), node('upper', 'IfcBuildingStorey'),
+      node('space', 'IfcSpace', 'boundary', 'chair', 'assembly'), node('assembly', 'IfcElementAssembly', 'part'),
+      node('wall', 'IfcWall'), node('other', 'IfcWall'), node('part', 'IfcMember'), node('chair', 'IfcFurniture'),
+      { path: 'boundary', attributes: { 'bsi::ifc::spaceBoundary': { relatedelement: { ref: 'wall' }, relatingspace: { ref: 'space' } } } }]);
+    const view = viewOf(store);
+    if (moved) view.createEntity('IFCRELCONTAINEDINSPATIALSTRUCTURE', [guid(9), null, null, null, [`#${idOf(store, moved)}`], `#${idOf(store, target!)}`]);
+    const { content } = new Ifc5Exporter(store, null, view).export();
+    expect(parentsOf(await readIfcx(content))).toMatchObject(places);
+    const stated = (JSON.parse(content) as { data: Node[] }).data.map((entry) => entry.attributes?.['bsi::ifc::spaceBoundary'] as { relatedelement: { ref: string } } | undefined);
+    expect(stated.flatMap((boundary) => boundary?.relatedelement.ref ?? [])).toEqual(bounding);
+  });
+
   it('param-slice.ifcx: both elements are written, and their parametric data is reported', async () => {
     const store = await readIfcx(readFileSync(new URL('../../../apps/viewer/public/samples/param-slice.ifcx', import.meta.url), 'utf8'));
     const { content, stats } = new Ifc5Exporter(store).export();

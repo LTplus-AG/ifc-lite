@@ -18,8 +18,8 @@ import { compactDecodedArrays, materializeCompactMesh } from '@ifc-lite/geometry
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 
 const held = new WeakMap<Float32Array, number>();
-/** When an array was last lifted or lowered, counted in such changes, for {@link atOneHeight}. */
-const changedAt = new WeakMap<Float32Array, number>();
+/** When an array, or one that a mesh has given up since, was last lifted or lowered, counted in such changes. */
+const changedAt = new WeakMap<Float32Array | MeshData, number>();
 let changes = 0;
 /** Below a micrometre: rounding between two sums, not a lift. */
 const NO_LIFT_M = 1e-6;
@@ -53,6 +53,19 @@ export function copyLiftedPositions(positions: Float32Array): Float32Array<Array
   const copy = new Float32Array(positions);
   carryHeldLift(positions, copy);
   return copy;
+}
+
+/** Give `mesh` another array. What happened to the old one stays known: a reader may have read it ({@link atOneHeight}). */
+export function replacePositions(mesh: MeshData, positions: Float32Array): void {
+  const at = held.has(positions) ? ++changes : lastChange(mesh);
+  if (at > 0) changedAt.set(mesh, at);
+  mesh.positions = positions;
+}
+
+/** When a lift was last written to the array of `mesh`, or to one it had before. */
+function lastChange(mesh: MeshData): number {
+  const positions = vertexArray(mesh);
+  return Math.max(changedAt.get(mesh) ?? 0, (positions && changedAt.get(positions)) ?? 0);
 }
 
 /** What `mesh` lacks of the lift it should have. A mesh that carries other elements too is never lifted. */
@@ -98,11 +111,8 @@ export function atLoadedHeight(mesh: MeshData): MeshData {
  */
 export async function atOneHeight<T>(meshes: readonly MeshData[], read: (atLoaded: MeshData[]) => Promise<T>): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const atLoaded = meshes.map(atLoadedHeight), arrays = atLoaded.map(vertexArray), before = changes;
-    const result = await read(atLoaded);
-    const still = (array: Float32Array | undefined) => !array || (!held.has(array) && (changedAt.get(array) ?? 0) <= before);
-    // A mesh that was not lifted is read itself, and may have been given another array meanwhile.
-    if (atLoaded.every((mesh, i) => still(arrays[i]) && still(vertexArray(mesh)))) return result;
+    const atLoaded = meshes.map(atLoadedHeight), before = changes, result = await read(atLoaded);
+    if (atLoaded.every((mesh) => lastChange(mesh) <= before)) return result;
   }
   throw new Error('Exploded was switched during every attempt to read the shapes');
 }

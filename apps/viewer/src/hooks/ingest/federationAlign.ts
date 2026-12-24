@@ -10,7 +10,7 @@
  * map-absolute guard); that is the only deliberate change to the maths.
  */
 
-import { atLoadedHeight, copyLiftedPositions } from '@/lib/held-lift';
+import { atLoadedHeight, copyLiftedPositions, replacePositions } from '@/lib/held-lift';
 import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
@@ -109,7 +109,7 @@ function applyAlignmentTransformAndUpdateBounds(
     restoreInlineClouds(geometry.pointClouds, originalClouds);
     for (let index = 0; index < geometry.meshes.length; index++) {
       const mesh = geometry.meshes[index];
-      mesh.positions = originalPositions[index];
+      replacePositions(mesh, originalPositions[index]);
       mesh.origin = originalOrigins[index];
       mesh.normals = originalNormals[index]!;
       if (originalAabbs[index]) mesh.geometryAabb = structuredClone(originalAabbs[index]);
@@ -221,7 +221,7 @@ function applyAlignmentTransformAndUpdateBounds(
   try {
     for (const [index, mesh] of geometry.meshes.entries()) {
       const staged = stagedMeshes[index];
-      mesh.positions = staged.positions;
+      replacePositions(mesh, staged.positions);
       mesh.origin = staged.origin;
       mesh.normals = staged.normals;
     }

@@ -25,15 +25,17 @@ export function knownDeclaredUnits(store: IfcDataStore): ProjectUnits | undefine
 }
 
 /**
- * Metres per native unit, for writing lengths. A shared model whose length unit is not known is refused, with the
- * reason; for any other model a failed lookup keeps the metre, which `safeLengthUnitScale` warns about.
+ * Metres per native unit, for writing lengths. A model whose length unit is declared but cannot be read is refused, and
+ * so is a shared one of which no unit is known. A file that declares no length unit is in metres, as it is read.
  */
 export function writableLengthUnitScale(store: IfcDataStore, context: string): number {
   const stated = knownDeclaredUnits(store);
-  if (stated?.isUnreadable('LENGTHUNIT')) {
-    throw new Error("The length unit of this shared model's file cannot be read, so nothing that needs it can be written to it.");
-  }
   if (!stated && store.source.byteLength === 0) return 1;
+  // The length reader also knows some units by their name alone, such as a foot without a factor.
+  const units = stated ?? (store.lengthUnitSource === 'declared' ? null : extractProjectUnits(store.source, store.entityIndex));
+  if (units?.isUnreadable('LENGTHUNIT')) {
+    throw new Error("This file's length unit cannot be read, so nothing that needs it can be written to it.");
+  }
   return safeLengthUnitScale(store.source, store.entityIndex, context) ?? 1;
 }
 

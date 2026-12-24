@@ -17,6 +17,7 @@ import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
 import { stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
+import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { forgetReverted } from './mutation-inverse-registry.js';
 import { toast } from '@/components/ui/toast';
 import { mirrorHistoryStep } from './mutation-room-history.js';
@@ -151,11 +152,11 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
       get().setPendingMeshTranslations(
-        new Map([[meshMove.globalId, [
+        new Map([[meshMove.globalId, displayedMove(get(), modelId, [
           -meshMove.rendererDelta[0],
           -meshMove.rendererDelta[1],
           -meshMove.rendererDelta[2],
-        ]]]),
+        ])]]),
       );
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
@@ -256,7 +257,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
       get().setPendingMeshTranslations(
-        new Map([[meshMove.globalId, meshMove.rendererDelta]]),
+        new Map([[meshMove.globalId, displayedMove(get(), modelId, meshMove.rendererDelta)]]),
       );
     }
   } else if (mutation.type === 'CREATE_ENTITY') {

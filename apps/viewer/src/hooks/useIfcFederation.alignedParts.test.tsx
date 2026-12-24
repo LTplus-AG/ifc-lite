@@ -123,7 +123,7 @@ function Viewer(): null {
 }
 
 beforeEach(async () => {
-  state().resetViewerState(); state().clearAllModels();
+  state().resetViewerState(); state().clearAllModels(); state().clearPendingMeshTranslations();
   test += 1; FIRST = `first-${test}`; ADDED = `added-${test}`;
   bodies.clear(); handedOver = new Map(); remeshed.length = 0;
   for (const level of ['log', 'info', 'warn', 'error'] as const) mock.method(console, level, () => undefined);
@@ -159,7 +159,7 @@ afterEach(async () => {
   for (const stop of stops) stop();
   state().setIfcSharedVerticalDatum(false);
   setGlobalRendererRef(null); setRemeshClientFactory(null); discardInstancedShards();
-  state().resetViewerState(); state().clearAllModels();
+  state().resetViewerState(); state().clearAllModels(); state().clearPendingMeshTranslations();
   mock.restoreAll();
 });
 
@@ -348,4 +348,40 @@ it('reprojects a large part of a model that was placed on an assumed height syst
   await act(async () => { for (let i = 0; i < 40 && !state().pendingMeshEdits; i++) await settle(); });
   const replacement = model(ADDED).geometryResult!.meshes.filter((mesh) => mesh.expressId === globalId(ADDED));
   assert.ok(furthest(vertices(replacement), flat(ADDED)) < 1e-4);
+});
+
+/** Where the model's file puts `move` (IFC axes) in the scene: x is east of the first model, z is south. */
+const shownMove = (local: number) => [...state().pendingMeshTranslations!.get(model(ADDED).idOffset + local)!]; // check-ok: the test's own expectation
+const isMove = (actual: number[], expected: number[], tolerance = 1e-6) => assert.ok(Math.hypot(...actual.map((v, i) => v - expected[i])) < tolerance, `${actual}`);
+
+for (const [what, frame, turned] of [['aligned by its map position', LV95_ACROSS, 0], ['turned by hand', LV95, Math.PI / 2]] as const) {
+  it(`shows a moved element where the saved file will place it, in a model ${what} (#14907)`, async () => {
+    await both({ frame: LV95 }, { frame }); // either way the file's +x is the scene's north, -z
+    state().setEditEnabled(true);
+    if (turned) await act(async () => { state().setModelRotation([ADDED], { angle: turned, pivot: [0, 0, 0] }); await settle(); });
+    const { id, wall } = bodies.get(ADDED)!;
+    for (const local of [wall!, id!]) {
+      assert.ok(state().translateEntity(ADDED, local, [1, 0, 0]).ok);
+      isMove(shownMove(local), [0, 0, -1]);
+      state().undo(ADDED);
+      isMove(shownMove(local), [0, 0, 0]);
+      state().redo(ADDED);
+      isMove(shownMove(local), [0, 0, -1]);
+      const [x, y, z] = state().readEntityPosition(ADDED, local)!;
+      assert.ok(state().setEntityPosition(ADDED, local, [x, y + 2, z + 3]).ok);
+      isMove(shownMove(local), [-2, 3, -1]);
+    }
+  });
+}
+
+it('undoes a move the way the model stands by then (#14907)', async () => {
+  await both({ frame: LV95 }, { frame: LV95_ACROSS });
+  state().setEditEnabled(true);
+  const { id } = bodies.get(ADDED)!, before = parts(ADDED);
+  const draw = () => { native.scene.translateMeshesForEntities(state().pendingMeshTranslations!); state().clearPendingMeshTranslations(); };
+  assert.ok(state().translateEntity(ADDED, id!, [1, 0, 0]).ok); draw();
+  await alignTo(ADDED); // the added model now stands in its own axes
+  state().undo(ADDED); isMove(shownMove(id!), [-1, 0, 0]); draw();
+  await alignTo(FIRST);
+  assert.ok(furthest(parts(ADDED), before) < 1e-4, `${furthest(parts(ADDED), before)}`);
 });

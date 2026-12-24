@@ -1,0 +1,2 @@
+pnpm --filter @ifc-lite/create typecheck
+pnpm --filter @ifc-lite/create test

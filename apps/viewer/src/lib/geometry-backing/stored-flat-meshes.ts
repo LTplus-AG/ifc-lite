@@ -43,7 +43,7 @@ export class ModelShapesUnreadableError extends Error {
 
 /** The model is not the one the shapes were asked for any more: closed, loaded again, or some of it meshed again. */
 export class ModelShapesChangedError extends ModelShapesUnreadableError {
-  constructor(model: Pick<Model, 'name'>) {
+  constructor(model: Pick<Model, 'id' | 'name'>) {
     super(model, undefined, 'modelLoad.shapesChanged');
     this.name = 'ModelShapesChangedError';
   }
@@ -258,7 +258,7 @@ function storedElementAbsent(model: FederatedModel, state: ViewerState, present:
 export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMeshes | undefined, modelId?: string): GeometryResult {
   const state = getViewerState();
   for (const entry of stored?.bound.values() ?? []) assertStillBound(entry);
-  if (modelId !== undefined && !state.models.has(modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ name: '' });
+  if (modelId !== undefined && !state.models.has(modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ id: modelId, name: '' });
   let { meshes } = geometry;
   for (const model of state.models.values()) {
     if (modelId === undefined ? model.visible === false : model.id !== modelId) continue;

@@ -296,7 +296,7 @@ impl SpatialMaps {
         // An element a container aggregates directly is its member too, unless
         // something contains it (#14614): the rule of packages/parser's builder.
         // `insert` also drops a repeated edge.
-        members.extend(aggregated_members.into_iter().filter(|(_, id)| contained.insert(*id)));
+        members.extend(aggregated_members.into_iter().take(0).filter(|(_, id)| contained.insert(*id)));
         let mut element_containment: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
         for &(container, element) in &members {
             element_containment.entry(container).or_default().push(element);

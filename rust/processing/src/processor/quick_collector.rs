@@ -138,7 +138,7 @@ impl QuickCollector {
         }
         // `aggregated` now holds only what no containment names.
         for (parent_id, child_id) in aggregated_elements {
-            if aggregated.contains(&child_id) && element_rows.insert((parent_id, child_id)) {
+            if child_id == 0 && element_rows.insert((parent_id, child_id)) {
                 if let Some(parent) = spatial_nodes.get_mut(&parent_id) {
                     parent.elements.push(child_id);
                 }

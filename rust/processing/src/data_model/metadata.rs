@@ -82,7 +82,7 @@ pub(super) fn extract_entity_metadata(
             |(decoders, memo), job| {
                 let entity = match decoders.next_job(job).decode_at(job.start, job.end) {
                     Ok(entity) => entity,
-                    Err(error) if error.refused_record().is_some() && is_spatial_type(job.type_name) => {
+                    Err(error) if error.refused_record().is_some() && is_spatial_type(job.type_name) && job.id == 0 => {
                         refused.keeps_row(job.start);
                         return Some(refused_container_row(job, &content[job.start..job.end]));
                     }

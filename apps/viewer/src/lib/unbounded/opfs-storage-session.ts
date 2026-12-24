@@ -13,7 +13,8 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
-import { isLostStorageError } from './opfs-storage-error.js';
+import { folderInUse, OWNER_FILE, removeOwnManifest } from './opfs-folder-owner.js';
+import { isInUseStorageError, isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
@@ -77,6 +78,8 @@ export class OpfsStorageController {
     return this.host.probeSyncAccessHandle();
   }
 
+  isInUse(key: string): Promise<boolean> { return folderInUse(this.host, key); }
+
   close(): void { this.abandon(this.session?.handles ?? []); }
 
   /** Chrome never returns from closing files it has dropped (#14704). Those stay open, or no reply would go out. */
@@ -93,7 +96,10 @@ export class OpfsStorageController {
     const makePair = async (name: string, bufMb: number) =>
       new SortedU32PairTable(withRunFiles ? await open(`${name}.run`) : null, await open(`${name}.sst`), bufMb * 1024 * 1024);
     try {
-      const props = await makePair('props', 8);
+      const owner = await open(OWNER_FILE);
+      // Owned now, so no other tab loses its manifest. It goes before a table is overwritten: after a crash it would name wrong data.
+      if (withRunFiles) await dir.removeEntry('manifest.json');
+      const props = new SortedU32PairTable(withRunFiles ? await open('props.run') : null, owner, 8 * 1024 * 1024);
       const types = await makePair('types', 2);
       const voids = await makePair('voids', 1);
       const styles = await makePair('styles', 4);
@@ -138,12 +144,8 @@ export class OpfsStorageController {
     const manifestBuf = await dir.readSmallFile('manifest.json');
     if (!manifestBuf) return { hit: false };
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(manifestBuf));
-    } catch {
-      // swallow-ok: corrupt manifest JSON treated as cold miss
-      return { hit: false };
-    }
+    try { parsed = JSON.parse(new TextDecoder().decode(manifestBuf)); }
+    catch { return { hit: false }; /* swallow-ok: corrupt manifest JSON treated as cold miss */ }
     if (!isValidUnboundedManifest(parsed, msg.fileSize, msg.lastModified)) return { hit: false };
 
     const [blocksBuf, tilesMetaBuf, hlodBuf, protosBuf, spatialTreeBuf] = await Promise.all([
@@ -161,7 +163,7 @@ export class OpfsStorageController {
     } catch (err) {
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm table open failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
     try {
       const tf = parsed.tableFences;
@@ -180,13 +182,11 @@ export class OpfsStorageController {
       this.abandon(s.handles, err);
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm restore failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
 
     const transfers: Transferable[] = [blocksBuf, tilesMetaBuf];
-    if (hlodBuf) transfers.push(hlodBuf);
-    if (protosBuf) transfers.push(protosBuf);
-    if (spatialTreeBuf) transfers.push(spatialTreeBuf);
+    for (const buf of [hlodBuf, protosBuf, spatialTreeBuf]) if (buf) transfers.push(buf);
     return {
       hit: true,
       manifest: parsed,
@@ -203,8 +203,8 @@ export class OpfsStorageController {
     this.close();
     const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
-    // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
-    await dir.removeEntry('manifest.json');
+    // First: it fails while another tab has this file open, before anything that tab has saved is gone (#14916).
+    this.session = await this.openTables(msg.key, dir, true);
     await Promise.all([
       dir.removeEntry('blocks.bin'),
       dir.removeEntry('tiles_meta.bin'),
@@ -212,7 +212,6 @@ export class OpfsStorageController {
       dir.removeEntry('protos.bin'),
       dir.removeEntry('spatial_tree.bin'),
     ]);
-    this.session = await this.openTables(msg.key, dir, true);
     return est;
   }
 
@@ -312,7 +311,7 @@ export class OpfsStorageController {
       if (isOpfsNotFoundError(err)) return;
       throw err;
     }
-    await dir.removeEntry('manifest.json');
+    await removeOwnManifest(dir);
   }
 
   private requireReadySession(): ActiveSession {

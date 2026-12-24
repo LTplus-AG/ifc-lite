@@ -72,8 +72,7 @@ export async function buildClashCatalog(
   const begun = useViewerStore.getState();
   const reopened = [...begun.models.values()].filter((model) => (!modelIds || modelIds.has(model.id)) && keepsFlatMeshesStored(model));
   const stored: StoredModels = reopened.length > 0 ? await readStoredModels(reopened) : new Map(); // no wait for models in memory: a release meanwhile would change what is read
-  // Fixed before anything is read back: a model released while the others are read is not among them.
-  const readBack = modelsToReadBack(modelIds);
+  const readBack = modelsToReadBack(modelIds); // fixed before the read: a model released while the others are read is not among them
   if (readBack.size > 0) {
     return withReleasedExportGeometry((ctx) => buildClashCatalogInner(signal, modelIds, ctx, stored, begun, readBack), modelIds, undefined, { stored: 'skip' });
   }

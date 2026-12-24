@@ -6,7 +6,7 @@
  * A docked panel can be closed with its own Close button at a common window
  * size and at its narrowest. In German the longer labels pushed the button
  * out of these four headers, where it was clipped. Found in the panel audit for #14517.
- * At the narrowest width, no other control of a sidebar panel may be out of reach either (#15044).
+ * At the narrowest width, no other control of a sidebar panel may be cut off either (#15044, #15093).
  */
 import { expect, test } from '@playwright/test';
 import { WORKSPACE_PANELS, type WorkspacePanelId } from '../../apps/viewer/src/lib/panels/registry';
@@ -71,12 +71,14 @@ const NO_CLOSE: readonly WorkspacePanelId[] = [
 ];
 
 /**
- * Counts a panel's controls and names those the mouse can't reach: less than 12 px shows and nothing
- * around them scrolls sideways (#15044).
+ * Counts a panel's controls and names those that are cut off where nothing around them scrolls
+ * sideways, and the buttons whose own text runs out of them (#15044, #15093). Sections that can be folded
+ * are opened first.
  */
 function readControls(): { count: number; hidden: string[] } {
   const root = [...document.querySelectorAll('[data-detach-root]')].filter((el) => el.getBoundingClientRect().width > 0).at(-1);
   if (!root) return { count: 0, hidden: [] };
+  for (const section of root.querySelectorAll('details')) section.open = true;
   const hidden: string[] = [];
   let count = 0;
   for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [role=switch], [role=tab], [role=combobox]')) {
@@ -96,7 +98,10 @@ function readControls(): { count: number; hidden: string[] } {
       right = Math.min(right, clip.right);
     }
     const shown = Math.min(box.right, right) - Math.max(box.left, left);
-    if (!scrolls && shown < Math.min(12, box.width - 2)) hidden.push(el.getAttribute('aria-label') || el.innerText.trim() || el.tagName);
+    const name = el.getAttribute('aria-label') || el.innerText.trim() || el.tagName;
+    if (!scrolls && shown < box.width - 2) hidden.push(`${name} (${Math.round(Math.max(0, shown))} of ${Math.round(box.width)} px)`);
+    // `truncate` shortens a label on purpose, with an ellipsis.
+    else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).textOverflow !== 'ellipsis') hidden.push(`${name} (text)`);
   }
   return { count, hidden };
 }
@@ -104,7 +109,7 @@ function readControls(): { count: number; hidden: string[] } {
 test.describe('narrowest sidebar', () => {
   test.use({ viewport: { width: 900, height: 800 } });
   for (const locale of ['en', 'de', 'fr', 'it', 'ru']) {
-    test(`every sidebar panel keeps Close and its other controls in reach, ${locale} (#14795, #15044)`, async ({ page }) => {
+    test(`every sidebar panel keeps Close and its other controls whole, ${locale} (#14795, #15044, #15093)`, async ({ page }) => {
       await page.addInitScript((language) => {
         localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
         localStorage.setItem('ifc-lite:locale', language);
@@ -147,7 +152,7 @@ test.describe('narrowest sidebar', () => {
           controls = await page.evaluate(readControls);
           if (controls.count > 0 && JSON.stringify(controls) === before) break;
         }
-        if (controls.hidden.length > 0) problems.push(`${id}: out of reach: ${controls.hidden.join(', ')}`);
+        if (controls.hidden.length > 0) problems.push(`${id}: cut off: ${controls.hidden.join(', ')}`);
       }
       expect(problems).toEqual([]);
     });

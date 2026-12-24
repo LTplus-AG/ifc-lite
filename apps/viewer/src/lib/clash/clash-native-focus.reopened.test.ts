@@ -545,3 +545,45 @@ it('#14770 two live GPU occurrences in a turned reopened model still draw contac
   );
   assert.equal(useViewerStore.getState().clashSolidMesh, null);
 });
+
+it('#14770 unrelated model updates during deferred read and solid do not interrupt an unchanged clash pair', async () => {
+  await firstOpening();
+  await reopen();
+  const baseStore = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const backing = getOpfsAnalysisBacking(baseStore)!;
+  const pendingRead = deferred<MeshData[]>();
+  setOpfsAnalysisBacking(baseStore, { ...backing, readMeshes: () => pendingRead.promise });
+
+  // Add an unrelated model C whose updates bump shared store counters while MODEL is focused.
+  addStoredModel('unrelated-c', [wall(1, 50, [1, 1, 0, 1])]);
+
+  const pendingSolid = deferred<ClashIntersectionSolidResult>();
+  const focus = makeFocus({ computeSolid: () => pendingSolid.promise });
+  assert.equal(focus.focusClash(mixedClash), true);
+
+  // Unrelated model C bumps geometryContentVersion and updates its own level offsets while read is pending.
+  useViewerStore.setState((s) => ({
+    geometryContentVersion: s.geometryContentVersion + 1,
+    appliedEntityLevelOffsets: new Map(s.appliedEntityLevelOffsets).set('unrelated-c', new Map([[1, 3]])),
+  }));
+
+  pendingRead.resolve([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+  await waitFor(
+    () => (useViewerStore.getState().clashContactLines?.vertices.length ?? 0) >= 6,
+    'unrelated model update during OPFS read must not block contact lines',
+  );
+
+  // Another unrelated model C update while solid computation is pending.
+  useViewerStore.setState((s) => ({
+    geometryContentVersion: s.geometryContentVersion + 1,
+    appliedEntityLevelOffsets: new Map(s.appliedEntityLevelOffsets).set('unrelated-c', new Map([[1, 6]])),
+  }));
+
+  pendingSolid.resolve(FAKE_SOLID);
+  await waitFor(
+    () => useViewerStore.getState().clashSolidStatus === 'solid',
+    'unrelated model update during deferred solid must not drop solid publication',
+  );
+  assert.equal(useViewerStore.getState().clashError, null);
+  assert.ok(useViewerStore.getState().clashSolidMesh);
+});

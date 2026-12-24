@@ -23,6 +23,7 @@ import { clashRefModelIsCurrent } from '@/lib/clash/federation-identity';
 import {
   assertClashPairCurrent,
   captureClashPairGuard,
+  focusGeometryMatches,
   needsStoredOperand,
   resolveClashElementOnDemand,
   resolveClashPairWithStoredShapes,
@@ -30,13 +31,6 @@ import {
 } from '@/lib/clash/clash-focus-resolve';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
-
-function geometryMatches(live: ResolvedFocusGeometry, cached: ResolvedFocusGeometry | null): boolean {
-  if (!cached || live.positions.length !== cached.positions.length || live.indices.length !== cached.indices.length) return false;
-  for (let i = 0; i < live.indices.length; i++) if (live.indices[i] !== cached.indices[i]) return false;
-  for (let i = 0; i < live.positions.length; i++) if (Math.abs(live.positions[i] - cached.positions[i]) > 1e-5) return false;
-  return true;
-}
 interface SelectionRef {
   modelId: string;
   expressId: number;
@@ -143,8 +137,8 @@ export function createClashFocus(options: {
       const modelA = needsStoredA ? state.models.get(clash.a.model) : undefined;
       const modelB = needsStoredB ? state.models.get(clash.b.model) : undefined;
       if ((modelA && storedShapesDisplaced(state, modelA)) || (modelB && storedShapesDisplaced(state, modelB))) return false;
-      if (hasLiveA && !geometryMatches(syncA, keptCopy(clash.a))) return false;
-      if (hasLiveB && !geometryMatches(syncB, keptCopy(clash.b))) return false;
+      if (hasLiveA && !focusGeometryMatches(syncA, keptCopy(clash.a))) return false;
+      if (hasLiveB && !focusGeometryMatches(syncB, keptCopy(clash.b))) return false;
       if (storedMissing && (hasLiveA || hasLiveB)) {
         // Live operand matches the cached copy: keep the historical cache pair only
         // when the stored partner was deleted (OPFS readback would filter it out).
@@ -201,7 +195,10 @@ export function createClashFocus(options: {
       if (needsStoredA) storedCoordModels.add(clash.a.model);
       if (needsStoredB) storedCoordModels.add(clash.b.model);
     }
-    const guard = captureClashPairGuard(clash.a, clash.b, storedCoordModels);
+    const liveOperands: Array<{ ref: ClashElementRef; geometry: ResolvedFocusGeometry }> = [];
+    if (hasLiveA) liveOperands.push({ ref: clash.a, geometry: syncA });
+    if (hasLiveB) liveOperands.push({ ref: clash.b, geometry: syncB });
+    const guard = captureClashPairGuard(clash.a, clash.b, storedCoordModels, liveOperands);
     const mySolidRequestSeq = useViewerStore.getState().clashSolidRequestSeq;
     const isStillCurrent = () => {
       const s = useViewerStore.getState();

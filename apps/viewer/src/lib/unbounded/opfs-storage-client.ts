@@ -17,7 +17,6 @@ type Result<K extends Exclude<Kind, 'makeRoom'>> = Awaited<ReturnType<OpfsStorag
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
-  beginCold: Result<'beginCold'>;
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };
@@ -122,6 +121,11 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       this.fail(new MissingWorkerScriptError(translate('viewerShell.missingFile.message')));
     };
     worker.onmessageerror = () => this.crashed('Could not deserialize OPFS worker reply');
+  }
+
+  /** Set once the script of the worker, or one that it imports, turned out to be missing (#14928). */
+  get missingScript(): MissingWorkerScriptError | undefined {
+    return this.failure instanceof MissingWorkerScriptError ? this.failure : undefined;
   }
 
   private crashed(message: string): void { this.fail(this.inUse ? workerLost(message) : new Error(message)); }

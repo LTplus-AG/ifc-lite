@@ -180,8 +180,6 @@ export function bindTileLayerIndex(args: {
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });
   bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
-  // Whichever request finds the storage gone first ends the model.
-  store.onStorageLost = onStorageLost;
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

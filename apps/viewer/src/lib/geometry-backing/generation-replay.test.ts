@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createStore } from 'zustand/vanilla';
 import type { MeshData } from '@ifc-lite/geometry';
+import { bringToLevel } from '@/lib/held-lift';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
 import { StoreGeometryBackingTap, type TapState } from './store-backing-tap';
@@ -54,6 +55,28 @@ async function readAll(tap: StoreGeometryBackingTap, id: string): Promise<MeshDa
   for await (const batch of tap.backing(id)!.reader.meshes()) out.push(...batch);
   return out;
 }
+
+describe('a mesh that Exploded has lifted (#14935)', () => {
+  it('is stored at its loaded height, on its own and in a list with released ones', async () => {
+    const list = [mesh(1, 4), mesh(2, 4)], store = setup('lifted', list);
+    bringToLevel([list[0]], new Map([[1, 7]]));
+    const tap = await StoreGeometryBackingTap.start(store, { database: database() });
+    const stored = async () => (await readAll(tap, 'lifted')).map((m) => [m.expressId, m.positions[1]]);
+    try {
+      await tap.seal();
+      assert.deepEqual(await stored(), [[1, 0], [2, 0]]);
+      releaseCpuMeshBuffers(list);
+      const late = mesh(3, 4);
+      bringToLevel([late], new Map([[3, 7]]));
+      store.setState({ models: new Map([['lifted', { geometryResult: { meshes: [...list, late] }, idOffset: 0 }]]) });
+      await tap.seal();
+      assert.deepEqual(await stored(), [[1, 0], [2, 0], [3, 0]]);
+      assert.equal(late.positions[1], 7, 'the shown mesh stays lifted');
+    } finally {
+      await tap.stop();
+    }
+  });
+});
 
 describe('generation replacement after a CPU release', () => {
   for (const clear of ['undefined', 'delete'] as const) {

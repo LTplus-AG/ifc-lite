@@ -8,6 +8,7 @@
 
 import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../../store/index.js';
+import { atLoadedHeight, copyLiftedPositions } from '../../lib/held-lift.js';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
 import { buildCrossCrsPointMap, type UnknownVerticalPolicy } from './federationSpatialTransform.js';
 import {
@@ -84,11 +85,14 @@ export function updateBounds(bounds: ReturnType<typeof emptyBounds>, x: number, 
  */
 export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, source: ModelSpatialPlacement,
   reference: ModelSpatialPlacement, allowEmptyGeometry: boolean, unknownVertical: UnknownVerticalPolicy): Promise<boolean> {
+  // Before anything is read: during this wait a switch to Exploded can move the vertices (#14935).
+  const pointMap = await buildCrossCrsPointMap(source, reference, unknownVertical);
+  if (!pointMap) return false;
   // Reprojection is all-or-nothing.  Publishing a mesh with even one source
   // vertex left in its old CRS creates geometry that no later re-alignment can
   // repair: its pre-alignment snapshot contains one object in two frames.
   // Keep the originals until every vertex has a target coordinate.
-  const originalPositions = geometry.meshes.map((mesh) => new Float32Array(mesh.positions));
+  const originalPositions = geometry.meshes.map((mesh) => copyLiftedPositions(mesh.positions));
   const originalOrigins = geometry.meshes.map((mesh) => mesh.origin ? [...mesh.origin] as [number, number, number] : undefined);
   const originalAabbs = geometry.meshes.map((mesh) => mesh.geometryAabb ? structuredClone(mesh.geometryAabb) : undefined);
   const originalCoordinateInfo = structuredClone(geometry.coordinateInfo);
@@ -110,8 +114,6 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
       ? new Map(originalInstancedAabbs)
       : undefined;
   };
-  const pointMap = await buildCrossCrsPointMap(source, reference, unknownVertical);
-  if (!pointMap) return false;
   const sourceCrs = source.spatialReference.horizontal?.id;
   const referenceCrs = reference.spatialReference.horizontal?.id;
   const sourceOffset = totalYupOffset(source.coordinateInfo);
@@ -128,7 +130,7 @@ export async function alignGeometryAcrossCrs(geometry: FederatedGeometryResult, 
 
   const stagedMeshes: Array<{ positions: Float32Array; origin: [number, number, number] } | undefined> = new Array(geometry.meshes.length);
   for (const [meshIndex, mesh] of geometry.meshes.entries()) {
-    const positions = mesh.positions;
+    const { positions } = atLoadedHeight(mesh); // the next upload adds the current Exploded lift
     // Fold the per-element local-frame origin into the world coord before the
     // reprojection (proj4 is nonlinear, so it must run on the absolute world
     // vertex). Output is absolute reference-frame coords; the stale origin is

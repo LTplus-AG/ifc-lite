@@ -75,7 +75,7 @@ export function useLevelDisplayEffect(): void {
   const appliedEntityLevelOffsets = useViewerStore((s) => s.appliedEntityLevelOffsets);
   const setAppliedStoreyOffsets = useViewerStore((s) => s.setAppliedStoreyOffsets);
   const setAppliedEntityLevelOffsets = useViewerStore((s) => s.setAppliedEntityLevelOffsets);
-  const setPendingMeshTranslations = useViewerStore((s) => s.setPendingMeshTranslations);
+  const queueLevelMoves = useViewerStore((s) => s.queueLevelMoves);
   const selectedStoreys = useViewerStore((s) => s.selectedStoreys);
   const setLevelDisplayMode = useViewerStore((s) => s.setLevelDisplayMode);
   const gpuParametricRev = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
@@ -137,7 +137,7 @@ export function useLevelDisplayEffect(): void {
       }
     }
     if (aggregated.size > 0) {
-      setPendingMeshTranslations(aggregated);
+      queueLevelMoves(aggregated, appliedEntityLevelOffsets);
     }
     // Write only a changed snapshot: `models` also changes on every geometry
     // update, and a fresh empty Map each time is a store notification (#6232).
@@ -148,7 +148,7 @@ export function useLevelDisplayEffect(): void {
     // are mutable and can retain their identity across edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion, gpuParametricRev,
-    setPendingMeshTranslations, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets]);
+    queueLevelMoves, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets]);
 
   // Guard: Solo is "a storey isolated via selectedStoreys". If that isolation
   // is dropped from anywhere else, Solo is no longer active — fall back to

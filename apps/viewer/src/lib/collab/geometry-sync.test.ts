@@ -19,6 +19,7 @@ import {
 } from '@ifc-lite/collab';
 import type { BlobMeta, BlobStore } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
+import { bringToLevel } from '../held-lift.js';
 import { encodeMesh, decodeMesh } from './mesh-codec.js';
 import { MAX_RETRY_DELAY_MS, boundedRetryDelayMs } from './blob-upload.js';
 import {
@@ -104,6 +105,18 @@ describe('geometry-sync seed → hydrate', () => {
     for (const m of hydrated) {
       assert.deepEqual(Array.from(m.positions), Array.from(sampleMesh(m.expressId).positions));
     }
+  });
+
+  it('shares a model that is lifted in Exploded at its loaded height (#14935)', async () => {
+    const doc = createCollabDoc(), guid = '0aBcDeFgHiJkLmNoPqRsT5';
+    seedFromStep(doc, { entities: [{ guid, ifcClass: 'IfcWallStandardCase' }] });
+    const blobStore = new MemoryBlobStore(), session = { doc, transact: (fn: () => void) => doc.transact(fn) } as never;
+    const mesh = sampleMesh(5);
+    bringToLevel([mesh], new Map([[5, 2]]));
+    await seedGeometryToRoom(api, session, blobStore, [mesh], () => guidToPath(guid));
+    const [hydrated] = await hydrateGeometryFromRoom(api, session, blobStore);
+    assert.deepEqual(hydrated.positions, sampleMesh(5).positions);
+    assert.equal(mesh.positions[1], 2, 'the view of the one who shares stays lifted');
   });
 
   it('hydrates every mesh when one entity owns several (multi-material)', async () => {

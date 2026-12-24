@@ -15,6 +15,7 @@ import type { OpfsStorageController } from './opfs-storage-session.js';
 export type OpfsWorkerRequest =
   | { id: number; kind: 'probeSyncAccessHandle' }
   | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number }
+  | { id: number; kind: 'isInUse'; key: string }
   | { id: number; kind: 'beginCold'; key: string }
   | ({ id: number; kind: 'appendScan' } & AppendScanPayload)
   | ({ id: number; kind: 'finalizeCold' } & FinalizeColdPayload)
@@ -48,7 +49,8 @@ export function createSerializedOpfsDispatcher(
       else if (msg.kind === 'checkWarm') {
         const { transfers, ...rest } = await controller.checkWarm(msg);
         post({ id, ok: true, ...rest }, transfers);
-      } else if (msg.kind === 'beginCold') post({ id, ok: true, ...(await controller.beginCold(msg)) });
+      } else if (msg.kind === 'isInUse') post({ id, ok: true, inUse: await controller.isInUse(msg.key) });
+      else if (msg.kind === 'beginCold') post({ id, ok: true, ...(await controller.beginCold(msg)) });
       else if (msg.kind === 'appendScan') { controller.appendScan(msg); post({ id, ok: true }); }
       else if (msg.kind === 'finalizeCold') post({ id, ...(await controller.finalizeCold(msg)) });
       else if (msg.kind === 'invalidate') { await controller.invalidate(msg.key); post({ id, ok: true }); }

@@ -14,6 +14,7 @@ type Result<K extends Kind> = Awaited<ReturnType<OpfsStorageController[K]>>;
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
+  isInUse: { inUse: boolean };
   beginCold: Result<'beginCold'>;
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
@@ -136,6 +137,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   checkWarm(key: string, fileSize: number, lastModified: number) {
     return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
   }
+  /** Whether this tab or another one has the stored files of `key` open. */
+  async isInUse(key: string): Promise<boolean> { return (await this.request({ kind: 'isInUse', key })).inUse; }
   beginCold(key: string) { return this.request({ kind: 'beginCold', key }); }
 
   /** Only explicitly transferred buffers are relinquished by the caller. */

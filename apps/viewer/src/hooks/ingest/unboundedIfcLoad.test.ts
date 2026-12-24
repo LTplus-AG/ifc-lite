@@ -15,6 +15,8 @@ import { cleanup, render, waitFor } from '@/test/render.js';
 import type { UnboundedManifest } from '../../lib/unbounded/opfs-storage-host.js';
 import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
+import { MemoryOpfs, MemoryStorageWorker } from '../../test/memory-opfs.js';
+import { OpfsStorageClient } from '../../lib/unbounded/opfs-storage-client.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
 
 const previousRenderer = getGlobalRenderer();
@@ -1380,6 +1382,7 @@ for (const [when, failing, failure, code, says] of [
   ['the browser drops the files while the model is indexed', 'finalizeCold', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the browser drops the files of an open model', 'tiles', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the disk is full while the model is indexed', 'finalizeCold', FULL, 'unbounded_storage_full', /storage is full/],
+  ['another tab has the file open', 'beginCold', { name: 'NoModificationAllowedError', error: 'An attempt was made to modify an object where modifications are not allowed.' }, 'unbounded_already_open', /already open in this browser.*Close it there first/],
 ] as const) {
   it(`ends the model with a plain message and a Retry when ${when} (#14704)`, async () => {
     withWebGPU();
@@ -1447,20 +1450,85 @@ for (const [why, storageApi, handles, code, retry, says] of [
   });
 }
 
+for (const [who, room, code, says] of [
+  ['another tab indexes', 0.9 * GIB, 'unbounded_already_open', /already open in this browser/],
+  ['another tab indexes', 80 * GIB, 'unbounded_already_open', /already open in this browser/],
+  ['nobody has', 0.9 * GIB, 'unbounded_storage_too_small', /needs 512 MiB/],
+] as const) {
+  it(`refuses a file that ${who} open, with ${room / GIB} GiB of room, before the open model goes (#14916)`, async () => {
+    withWebGPU();
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: async () => ({ quota: room, usage: 0.7 * GIB }) } });
+    const opfs = new MemoryOpfs(), other = new OpfsStorageClient(undefined, new MemoryStorageWorker(opfs));
+    if (who !== 'nobody has') await other.beginCold('any key: the storage in memory has one folder');
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends MemoryStorageWorker { constructor() { super(opfs); } } });
+    setGlobalRendererRef({ current: readyRenderer });
+    const run = harness();
+    await run.load;
+    other.dispose();
+    assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [[code, undefined]]);
+    assert.match(run.errors[0]!.message, says);
+    assert.deepEqual([run.settled(), run.begun()], [1, 0], 'the open model stays');
+  });
+}
+
+it('loads a file again that this tab has open, and refuses one that another tab took meanwhile without showing it (#14916)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('again.ifc', 33);
+    const { renderer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    let shown = 0;
+    const load = async (id: string) => {
+      const errors: string[] = [];
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: id, signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => { useViewerStore.getState().clearAllModels(); addStreamingModel(id); },
+        publish: () => { shown++; }, settle: () => {}, onError: (_message, code) => { errors.push(code); },
+      });
+      return errors;
+    };
+    const serve = (kindInUse: string | undefined) => {
+      serveStreamingIndex({ ...fixture, open: 'warm', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+      const Served = globalThis.Worker as unknown as new () => { onmessage?: (event: MessageEvent) => void; postMessage(msg: { id?: number; kind?: string }): void };
+      Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+        override postMessage(msg: { id?: number; kind?: string }) {
+          if (msg.kind !== kindInUse) return super.postMessage(msg);
+          queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false, inUse: true } })));
+        }
+      } });
+    };
+    try {
+      serve('checkWarm');
+      assert.deepEqual([await load('taken'), shown], [['unbounded_already_open'], 0], 'nothing of it was drawn');
+      serve('isInUse');
+      assert.deepEqual([await load('retry'), useViewerStore.getState().models.has('taken'), shown], [['unbounded_already_open'], true, 0], 'refused before the reset');
+      serve(undefined);
+      assert.deepEqual([await load('first'), shown], [[], 1]);
+      serve('isInUse');
+      assert.deepEqual([await load('second'), shown], [[], 2], 'it replaces the one this tab has open');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
 for (const [what, code, says, ask] of [
   ['never ends', 'unbounded_storage_check_failed', /could not be checked/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { alive: 30_000 } }))],
   ['fails', 'unbounded_storage_check_failed', /could not be checked/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, error: 'busy', name: 'NoModificationAllowedError' } }))],
-  ['finds no room', 'unbounded_storage_full', /storage is full/, ({ onmessage }) => onmessage?.(new MessageEvent('message', { data: { id: 1, ok: false, ...FULL } }))],
+  ['finds no room', 'unbounded_storage_full', /storage is full/, ({ onmessage }, id) => onmessage?.(new MessageEvent('message', { data: { id, ok: false, ...FULL } }))],
   ['has no worker', 'unbounded_storage_check_failed', /could not be checked/, ({ onerror }) => onerror?.(new ErrorEvent('error', { message: 'not loaded' }))],
   ['cannot be sent', 'unbounded_storage_check_failed', /could not be checked/, () => { throw new DOMException('not cloned', 'DataCloneError'); }],
-] satisfies Array<[string, string, RegExp, (worker: { onmessage?: (event: MessageEvent) => void; onerror?: (event: ErrorEvent) => void }) => void]>) it(`offers a Retry when the first test of the storage ${what} (#14704)`, async () => {
+] satisfies Array<[string, string, RegExp, (worker: { onmessage?: (event: MessageEvent) => void; onerror?: (event: ErrorEvent) => void }, id: number) => void]>) it(`offers a Retry when the first test of the storage ${what} (#14704)`, async () => {
   withWebGPU();
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 80 * GIB, usage: 0 }) } });
   let asked = 0, stopped = 0;
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
     onmessage?: (event: MessageEvent) => void;
     onerror?: (event: ErrorEvent) => void;
-    postMessage() { asked++; ask(this); }
+    postMessage({ id }: { id: number }) { asked++; ask(this, id); }
     terminate() { stopped++; }
   } });
   setGlobalRendererRef({ current: readyRenderer });
@@ -1472,7 +1540,8 @@ for (const [what, code, says, ask] of [
     for (let seconds = 0; !ended && seconds < 60; await setImmediate()) if (asked) { mock.timers.tick(5000); seconds += 5; }
     assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [[code, undefined]]);
     assert.match(run.errors[0]!.message, says);
-    assert.deepEqual([asked, stopped, run.settled(), run.begun()], [1, 1, 1, 0]);
+    // Only for want of space is the file looked up as well: it may be open already (#14916).
+    assert.deepEqual([asked, stopped, run.settled(), run.begun()], [what === 'finds no room' ? 2 : 1, 1, 1, 0]);
   } finally {
     mock.timers.reset();
   }

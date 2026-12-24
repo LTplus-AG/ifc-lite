@@ -4,7 +4,7 @@
 
 /** Mutable overlay over immutable or on-demand properties; changes apply on reads. */
 
-import { attached, detachSet, liveJournal, selectsReadOnly, type DetachContext } from './detached-sets.js';
+import { attached, deletesByName, detachSet, liveJournal, selectsReadOnly, type DetachContext, type PropertySetDeletion } from './detached-sets.js';
 import { batchOverlayChanges, registerOverlayOrigin, trackEntityChanges, type EntityChangeTracker } from './overlay-change-tracker.js';
 import { historyForEntity } from './indexed-mutation-history.js';
 import { recordIfRenamed } from './compound-recording.js';
@@ -178,9 +178,9 @@ export class MutablePropertyView extends MutableOverlayState {
     entityId: number, psetName: string,
     properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>, besidePredefined = false,
   ): Mutation { return createPropertySetOverlay(this.overlayContext(), entityId, psetName, properties, undefined, besidePredefined); }
-  deletePropertySet(entityId: number, psetName: string, options?: { globalId?: string }): Mutation {
-    return options === undefined ? deletePropertySetOverlay(this.overlayContext(), entityId, psetName)
-      : detachSet(this.overlayContext(), entityId, 'property', psetName, options.globalId);
+  deletePropertySet(entityId: number, psetName: string, options?: PropertySetDeletion): Mutation {
+    return deletesByName(options) ? deletePropertySetOverlay(this.overlayContext(), entityId, psetName, options?.besidePredefined)
+      : detachSet(this.overlayContext(), entityId, 'property', psetName, options?.globalId);
   }
   private getBaseQuantitiesForEntity(entityId: number): QuantitySet[] {
     return attached(this.detachedSets, entityId, 'quantity', this.sourceQuantitySets(entityId), () => this.sourceQuantitySets(entityId, new MutablePropertyView(this.baseTable, this.modelId)));

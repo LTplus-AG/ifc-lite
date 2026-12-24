@@ -26,6 +26,8 @@ describe('the IfcxParam_Values set', () => {
     'deleting a value': v => v.deleteProperty(1, PARAMETER_VALUES_SET, 'length'),
     'replacing the set': v => v.createPropertySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3 }]),
     'deleting the set': v => v.deletePropertySet(1, PARAMETER_VALUES_SET),
+    'replacing the set as a copy does': v => v.createPropertySet(1, PARAMETER_VALUES_SET, [{ name: 'length', value: 3 }], true),
+    'deleting the set beside a predefined one': v => v.deletePropertySet(1, PARAMETER_VALUES_SET, { besidePredefined: true }),
     'detaching the set by GlobalId': v => v.deletePropertySet(1, PARAMETER_VALUES_SET, { globalId: PARAMETER_VALUES_SET }),
     'renaming a value': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET, propName: 'length' }, { psetName: PARAMETER_VALUES_SET, propName: 'size' }),
     'renaming the set': v => v.renameProperty([1], { psetName: PARAMETER_VALUES_SET }, { psetName: 'Pset_Other' }),
@@ -44,6 +46,18 @@ describe('the IfcxParam_Values set', () => {
       expect(v.getPropertyValue(1, PARAMETER_VALUES_SET, 'length')).toBe(2);
     });
   }
+
+  it('#14924 refuses to replay a deletion that was recorded beside a predefined set, and changes nothing', () => {
+    const recorded = new MutablePropertyView(null, 'm'); // Without a reader, nothing tells that the set is read-only.
+    recorded.deletePropertySet(1, PARAMETER_VALUES_SET, { besidePredefined: true });
+    expect(recorded.getMutations().map(row => row.besidePredefined)).toEqual([true]);
+    for (const replay of [(v: MutablePropertyView) => v.importMutations(recorded.exportMutations()), (v: MutablePropertyView) => v.applyMutations(recorded.getMutations())]) {
+      const v = view();
+      expect(() => replay(v)).toThrow(REFUSED);
+      expect([v.getMutationCount(), v.hasPendingChanges()]).toEqual([0, false]);
+      expect(v.getPropertyValue(1, PARAMETER_VALUES_SET, 'length')).toBe(2);
+    }
+  });
 
   it('#14287 allows an ordinary same-named set on a different object', () => {
     const v = view();

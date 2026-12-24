@@ -4,6 +4,7 @@
 
 import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
+import { noteOpenedHere } from './opfs-folder-owner.js';
 import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
 import { MissingWorkerScriptError, OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
 import { SHORT_LIMIT_MS, STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
@@ -17,6 +18,7 @@ type Result<K extends Exclude<Kind, 'makeRoom'>> = Awaited<ReturnType<OpfsStorag
 type Replies = {
   probeSyncAccessHandle: Result<'probeSyncAccessHandle'>;
   checkWarm: Omit<WarmCheckResult, 'transfers'>;
+  isInUse: { inUse: boolean };
   lookupGuid: { ids: number[] };
   lookupEntityRels: Result<'lookupEntityRels'>;
   readTileProducts: { productIds: Uint32Array };
@@ -71,6 +73,8 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   private requiredBytes = 0;
   private failure?: Error;
   private closing?: Promise<void>;
+  /** Set while the worker has a stored folder open (#14916). */
+  private release?: () => void;
   private readonly abort = () => this.dispose();
   /** Runs while a request waits for its answer. */
   private watch?: ReturnType<typeof setInterval>;
@@ -272,17 +276,25 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
   }
 
   probeSyncAccessHandle() { return this.request({ kind: 'probeSyncAccessHandle' }); }
-  checkWarm(key: string, fileSize: number, lastModified: number) {
+  async checkWarm(key: string, fileSize: number, lastModified: number) {
     this.requiredBytes = estimateRequiredOpfsBytes(fileSize);
-    return this.request({ kind: 'checkWarm', key, fileSize, lastModified });
+    const warm = await this.request({ kind: 'checkWarm', key, fileSize, lastModified });
+    if (warm.hit) this.noteOpened(key);
+    return warm;
   }
+  /** Whether this tab or another one has the stored files of `key` open. Holds the folder, so ask after `makeRoom`. */
+  async isInUse(key: string): Promise<boolean> { return (await this.request({ kind: 'isInUse', key })).inUse; }
   /** Never fails: a file opens also when no old folder could be removed. */
   async makeRoom(key: string, requiredBytes: number): Promise<void> {
     await this.request({ kind: 'makeRoom', key, requiredBytes }).catch((error: unknown) => {
       if (!this.failure) console.warn('[opfs-storage] old folders not removed:', error);
     });
   }
-  beginCold(key: string) { return this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes }); }
+  async beginCold(key: string): Promise<void> {
+    await this.request({ kind: 'beginCold', key, requiredBytes: this.requiredBytes });
+    this.noteOpened(key);
+  }
+  private noteOpened(key: string): void { if (!this.failure) this.release ??= noteOpenedHere(key); }
 
   /** Only explicitly transferred buffers are relinquished by the caller. */
   async appendScan(batch: AppendScanPayload, transfers: Transferable[] = []): Promise<void> {
@@ -361,6 +373,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     this.failure = error;
     this.signal?.removeEventListener('abort', this.abort);
     this.endWorker();
+    this.release?.();
     for (const request of [...this.pending.values(), ...this.held ?? []]) request.reject(error);
     this.pending.clear();
     this.held = undefined;

@@ -6,9 +6,9 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { attachStreamingProbe } from './unbounded-probe.js';
 import { EntityBlockIndex } from './entity-block-index.js';
-import { checkStorageAndMakeRoom } from './opfs-admission.js';
 import { requestPersistentStorage, storageWorkerRefusal } from './opfs-quota-guard.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { admitStorage } from './storage-admission.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { driveFullBackgroundScan, runHeadTailScout } from './unbounded-scan-driver.js';
@@ -21,12 +21,11 @@ import {
   UnboundedPreAdmissionError, uploadPreviewTile,
   type AttachedSession, type BoundIndexState, type CameraPoseSnapshot, type SessionCallbacks,
 } from './unbounded-layer-binding.js';
-import { decodeWarmIndex, revalidateWarmIndex, streamingFileKey } from './unbounded-warm-index.js';
+import { decodeWarmIndex, revalidateWarmIndex } from './unbounded-warm-index.js';
 
 export { UnboundedPreAdmissionError };
 
-/** One local IFC file. The loader owns the session, including while the
- * background pass is still producing the searchable spatial index. */
+/** One local IFC file. The loader owns the session, also while the background pass still builds the spatial index. */
 export class UnboundedSessionCoordinator {
   private readonly abort = new AbortController();
   private readonly signal = this.abort.signal;
@@ -103,18 +102,13 @@ export class UnboundedSessionCoordinator {
     }
     window.addEventListener('pagehide', this.onPageHide, { once: true });
     try {
-      const fingerprint = await streamingFileKey(file);
-      signal.throwIfAborted();
-      const support = await checkStorageAndMakeRoom(opfs, fingerprint, file.size);
-      signal.throwIfAborted();
-      if (!support.supported) throw new UnboundedPreAdmissionError(support.message ?? 'Insufficient local storage for streaming IFC', support);
+      const { fingerprint, open } = await admitStorage(opfs, file, signal);
       await this.ensureLiveRenderer(true);
       signal.throwIfAborted();
       callbacks.onAdmitted();
       signal.throwIfAborted();
       requestPersistentStorage(file.size);
-      const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
-      signal.throwIfAborted();
+      const warm = await open();
       const index = decodeWarmIndex(warm, fingerprint);
       if (index) await addPlacementElevations(file, index.result, signal);
       await this.ensureLiveRenderer();

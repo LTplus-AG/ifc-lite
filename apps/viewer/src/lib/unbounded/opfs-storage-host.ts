@@ -112,6 +112,8 @@ export interface FinalizeColdPayload {
 
 export interface WarmCheckResult {
   hit: boolean;
+  /** The files are there, but this tab or another one has them open. */
+  inUse?: boolean;
   manifest?: UnboundedManifest;
   blocksBuf?: ArrayBuffer;
   tilesMetaBuf?: ArrayBuffer;

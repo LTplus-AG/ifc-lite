@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { RelationshipType } from '@ifc-lite/data';
 import { encodeIfcxImage, parseIfcx, type IfcxParseResult } from '@ifc-lite/ifcx';
+import { getAttribute } from '../src/doc/entity.js';
 import { createCollabDoc } from '../src/doc/schema.js';
 import { createModelSlot, getModelSlot, type ModelSlotRef } from '../src/doc/model-slot.js';
 import { seedFromIfcx } from '../src/snapshot/from-ifcx.js';
@@ -98,5 +99,28 @@ describe('references of an IFCX model in a room (#14951)', () => {
     const slot = createModelSlot(doc, 'm0', { name: 'before', order: 0 });
     seedFromIfcx(doc, fileOf((path) => `/${path}`), { slot });
     expect(await content(rebuilt(doc, slot), (path) => path.slice('/m0'.length))).toEqual(await content(fileOf((path) => `/${path}`)));
+  });
+
+  it('only the places the readers follow are changed, and the rest may be nested as deep as it likes', () => {
+    const doc = createCollabDoc();
+    const slot = createModelSlot(doc, 'm0', { name: 'deep', order: 0, paths: 'verbatim' });
+    const deep = `${'['.repeat(50_000)}{"ref":"image"}${']'.repeat(50_000)}`;
+    const data = `[{"path":"wall","attributes":{"ifclite::appearance::v1":{"image":{"ref":"image"},"vendor":{"ref":"image"},"extension":${deep}}}}]`;
+    seedFromIfcx(doc, `{"header":{"id":"x","ifcxVersion":"ifcx_alpha","dataVersion":"1","author":"a","timestamp":"t"},"imports":[],"schemas":{},"data":${data}}`, { slot });
+    const appearance = getAttribute(doc, '/m0/wall', 'ifclite::appearance::v1') as Record<string, unknown>;
+    expect(appearance.image).toEqual({ ref: '/m0/image' });
+    expect(appearance.vendor).toEqual({ ref: 'image' });
+    expect(Array.isArray(appearance.extension)).toBe(true);
+  });
+
+  it('a child and a template that are called `__proto__` stay', () => {
+    const doc = createCollabDoc();
+    const slot = createModelSlot(doc, 'm0', { name: 'names', order: 0, paths: 'verbatim' });
+    const node = (rest: object) => ({ path: 'wall', attributes: ofClass('IfcWall'), ...rest });
+    const file = (data: object[]) => JSON.stringify({ header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {}, data });
+    seedFromIfcx(doc, file([node({ children: { ['__proto__']: 'win' }, inherits: { ['__proto__']: 'type' } }), node({ children: { Door: 'door' } }), { path: 'win' }, { path: 'type' }, { path: 'door' }]), { slot });
+    const [wall] = JSON.parse(rebuilt(doc, slot)).data;
+    expect(Object.entries(wall.children)).toEqual([['__proto__', '/m0/win'], ['Door', '/m0/door']]);
+    expect(Object.entries(wall.inherits)).toEqual([['__proto__', '/m0/type']]);
   });
 });

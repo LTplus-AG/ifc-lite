@@ -14,6 +14,7 @@ import * as collab from '@ifc-lite/collab';
 import { parseIfcxViewerModel } from '@/hooks/ingest/viewerModelIngest.js';
 import { roomYjs as Y } from '../../test/collab-room-harness.js';
 import { roomSlotRef } from './model-slot-ref.js';
+import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths.js';
 import { attachRemoteApply, mirrorAttribute } from './mutation-bridge.js';
 import { runOwnerSeed } from './owner-seed.js';
 
@@ -26,9 +27,11 @@ const fileOf = (wall: string): string => JSON.stringify({
   ],
 });
 
-/** The owner shares the file, read anew. */
-async function share(session: collab.CollabSession, blobStore: collab.MemoryBlobStore, text: string) {
-  const { dataStore: store, schemaVersion } = await parseIfcxViewerModel(new TextEncoder().encode(text).buffer as ArrayBuffer, undefined);
+const read = (text: string) => parseIfcxViewerModel(new TextEncoder().encode(text).buffer as ArrayBuffer, undefined);
+
+/** The owner shares the file: read anew, or as it was loaded before. */
+async function share(session: collab.CollabSession, blobStore: collab.MemoryBlobStore, text: string, loaded?: Awaited<ReturnType<typeof read>>) {
+  const { dataStore: store, schemaVersion } = loaded ?? await read(text);
   const phases: string[] = [];
   const result = await runOwnerSeed({
     session, seed: { models: [{ modelId: 'm', name: 'model.ifcx', store, isIfcx: true, meshes: null, idOffset: 0, schemaVersion, fileName: 'model.ifcx' }] },
@@ -88,4 +91,38 @@ describe('the owner shares an IFCX model again into the same room (#14948)', () 
       }
     });
   }
+
+  it('a wall made in the room keeps syncing when the loaded model is shared again, and only there', async () => {
+    const text = fileOf('wall');
+    const loaded = await read(text);
+    const [added, gone] = [900_001, 900_002];
+    const open = () => collab.createCollabSession({ roomId: `added-${Math.random()}`, user: { id: 'o', name: 'O', color: '#123456' }, provider: 'memory' });
+    const [session, other] = [await open(), await open()];
+    try {
+      const blobStore = new collab.MemoryBlobStore();
+      const { store, wall } = await share(session, blobStore, text, loaded);
+      for (const [id, path] of [[added, '/m0/added'], [gone, '/m0/gone']] as const) {
+        registerEntityPath(store, id, path);
+        collab.createEntity(session.doc, path, { ifcClass: 'IfcWall', attributes: {} });
+      }
+      collab.deleteEntity(session.doc, '/m0/gone');
+
+      await share(session, blobStore, text, loaded);
+      mirrorAttribute(collab, session, store, added, 'Name', 'by the owner');
+      const entity = collab.getEntity(session.doc, '/m0/added');
+      assert.ok(entity);
+      assert.match(JSON.stringify(collab.entityToJSON(entity).attributes), /by the owner/);
+      assert.equal(entityForPath(store, '/m0/added'), added, 'an edit of someone else finds it');
+      assert.equal(entityForPath(store, '/m0/wall'), wall);
+      assert.equal(entityForPath(store, '/m0/gone'), null, 'the room does not hold it any more');
+
+      // Another room has a slot of the same name, but not this wall.
+      await share(other, new collab.MemoryBlobStore(), text, loaded);
+      assert.equal(entityForPath(store, '/m0/added'), null);
+      assert.equal(pathForEntity(store, wall), '/m0/wall');
+    } finally {
+      session.dispose();
+      other.dispose();
+    }
+  });
 });

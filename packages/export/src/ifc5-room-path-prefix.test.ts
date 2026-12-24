@@ -67,7 +67,7 @@ function exportNodes(store: IfcDataStore, stripPathPrefix?: string): IfcxNodeLik
 function entityNodes(nodes: IfcxNodeLike[]): Map<string, { children: string[]; name: unknown }> {
   const out = new Map<string, { children: string[]; name: unknown }>();
   for (const node of nodes) {
-    if (!node.path.startsWith('/')) continue; // the synthetic document root (a generated UUID)
+    if (!node.attributes?.['bsi::ifc::class']) continue; // the synthetic document root
     out.set(node.path, {
       children: Object.values(node.children ?? {}).filter((c): c is string => typeof c === 'string').sort(),
       name: node.attributes?.['bsi::ifc::prop::Name'],
@@ -89,6 +89,13 @@ describe('stripNodePathPrefix (#4444)', () => {
     expect(stripNodePathPrefix('/m1/x', undefined)).toBe('/m1/x');
     expect(stripNodePathPrefix('/m1/x', '')).toBe('/m1/x');
   });
+
+  it('takes the slash after the slot as well when the prefix ends in one (#14966)', () => {
+    expect(['/m1/wall', '/m1//wall', '/m1///wall', '/m1/a/wall'].map((path) => stripNodePathPrefix(path, '/m1/')))
+      .toEqual(['wall', '/wall', '//wall', 'a/wall']);
+    // Another slot, a bare GlobalId, and a path with nothing after the slot.
+    expect(['/m10/x', 'x', '/m1/'].map((path) => stripNodePathPrefix(path, '/m1/'))).toEqual(['/m10/x', 'x', '/m1/']);
+  });
 });
 
 describe('Ifc5Exporter stripPathPrefix (#4444)', () => {
@@ -102,6 +109,12 @@ describe('Ifc5Exporter stripPathPrefix (#4444)', () => {
     expect(stripped).toEqual(reference);
     // Containment survives the re-homing: the storey lists both members by their stripped paths.
     expect(stripped.get(`/${GUIDS.storey}`)?.children).toEqual([`/${GUIDS.wall}`, `/${GUIDS.slab}`].sort());
+  });
+
+  it('a prefix that ends in a slash gives the paths and children of the original model (#14966)', () => {
+    const stripped = entityNodes(exportNodes(slotM1, '/m1/'));
+    expect(stripped).toEqual(entityNodes(exportNodes(storeKeyedBy((guid) => guid))));
+    expect(stripped.get(GUIDS.storey)?.children).toEqual([GUIDS.wall, GUIDS.slab].sort());
   });
 
   it('without the option the slot leaks into every path (the pre-#4444 recipient export)', () => {

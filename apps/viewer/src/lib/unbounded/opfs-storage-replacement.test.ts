@@ -30,7 +30,13 @@ afterEach(() => {
 const settled = async () => { for (let i = 0; i < 60; i++) await setImmediate(); };
 const tile = (byte: number) => new Uint8Array(8).fill(byte).buffer;
 const sign = (data: object) => new MessageEvent('message', { data });
-const show = (visibilityState: string) => Object.defineProperty(globalThis, 'document', { configurable: true, value: { visibilityState } });
+/** The page is shown or hidden, and the browser says so. */
+function show(visibilityState: 'visible' | 'hidden'): void {
+  const page: EventTarget = globalThis.document ?? new EventTarget();
+  Object.defineProperty(page, 'visibilityState', { configurable: true, value: visibilityState });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: page });
+  page.dispatchEvent(new Event('visibilitychange'));
+}
 
 interface Setup {
   tiles?: number;
@@ -290,6 +296,7 @@ describe('a storage worker that stops answering while a model streams (#14653)',
   });
 
   it('is only suspected while the page is awake and visible', async t => {
+    show('visible');
     const { workers, client, awake } = await streamed(t);
     workers[0]!.stuck = true;
     outcome(client.readTileProducts(1));
@@ -304,6 +311,41 @@ describe('a storage worker that stops answering while a model streams (#14653)',
     await awake(4);
     assert.equal(workers.length, 1, 'time asleep or hidden was counted');
     await awake(1);
+    assert.equal(workers.length, 2);
+  });
+
+  it('is not suspected for hidden time, however long, and neither is the new one', async t => {
+    show('visible');
+    const { workers, client, failures, awake } = await streamed(t, { prepare: (worker, nth) => { worker.stuck = nth > 1; } });
+    workers[0]!.stuck = true;
+    const products = outcome(client.readTileProducts(3));
+    show('hidden');
+    await awake(700); // Longer than the limit of any step.
+    assert.deepEqual([workers.length, failures.length], [1, 0]);
+    show('visible');
+    await awake(LIMIT);
+    assert.equal(workers.length, 2);
+    show('hidden');
+    await awake(700);
+    assert.deepEqual([workers.length, failures.length, products], [2, 0, {}]);
+    show('visible');
+    await awake(LIMIT);
+    assert.ok(isStorageLost(products.error), String(products.error));
+    assert.deepEqual([workers.length, failures.length], [2, 1]);
+  });
+
+  it('is not suspected at the first look after the page comes back', async t => {
+    show('visible');
+    const { workers, client, awake } = await streamed(t);
+    workers[0]!.stuck = true;
+    outcome(client.readTileProducts(1));
+    await awake(5);
+    show('hidden');
+    await awake(4);
+    show('visible');
+    await awake(1);
+    assert.equal(workers.length, 1, 'hidden time was counted');
+    await awake(5);
     assert.equal(workers.length, 2);
   });
 

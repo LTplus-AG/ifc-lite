@@ -21,6 +21,7 @@ export const pack12En = {
   'viewerShell.staleDeployment.offline': 'You’re offline. Reconnect to continue.',
   'viewerShell.staleDeployment.reconnected': 'Connection restored. Reload to continue.',
   'viewerShell.staleDeployment.unsaved': 'Your unsaved changes will be lost.',
+  'viewerShell.staleDeployment.unsavedEntries': 'Entries you have not saved yet will be lost.',
   'viewerShell.missingFile.message': 'This function is unavailable right now: a file it needs could not be loaded. Everything you have open stays open. Try again later.',
   'viewerShell.staleDeployment.reopenPrompt': 'The viewer updated to a new version and reloaded. Open {files} again to continue.',
   'viewerShell.staleDeployment.reopenAction': 'Open file…',

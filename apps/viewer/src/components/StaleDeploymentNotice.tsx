@@ -22,7 +22,7 @@ import { RefreshCw, X } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useTranslation } from '@/i18n';
 import { setOpenWorkSource } from '@/lib/missing-file';
-import { hasOpenWork, hasUnsavedDrafts } from '@/lib/open-work';
+import { hasOpenWork, hasUnsavedDrafts, pageWasUsed } from '@/lib/open-work';
 import { reloadKeepingOpenModels } from '@/lib/reload-resume';
 import { dismissMissingFile, getDeploymentNotice, subscribeStaleDeployment } from '@/lib/stale-deployment';
 import { totalChangeCount } from '@/lib/export/model-changes';
@@ -54,10 +54,17 @@ function MissingFileNotice(): ReactNode {
   );
 }
 
+function subscribeToEntries(changed: () => void): () => void {
+  window.addEventListener('input', changed);
+  return () => window.removeEventListener('input', changed);
+}
+
 function ReloadNotice({ notice }: { notice: 'offline' | 'stale' | 'reconnected' }): ReactNode {
   const { t } = useTranslation();
   const drafts = useViewerStore(hasUnsavedDrafts);
   const unsaved = totalChangeCount(useChangedModels()) > 0 || drafts;
+  // Nobody can say what is half entered in a form, only that the page was used (../lib/open-work.ts).
+  const used = useSyncExternalStore(subscribeToEntries, pageWasUsed, pageWasUsed);
   return (
     <div
       role="alert"
@@ -66,7 +73,7 @@ function ReloadNotice({ notice }: { notice: 'offline' | 'stale' | 'reconnected' 
       <span>{t(notice === 'offline' ? 'viewerShell.staleDeployment.offline'
         : notice === 'reconnected' ? 'viewerShell.staleDeployment.reconnected'
           : 'viewerShell.staleDeployment.notice')}
-        {unsaved && notice !== 'offline' && <> {t('viewerShell.staleDeployment.unsaved')}</>}</span>
+        {(unsaved || used) && notice !== 'offline' && <> {t(unsaved ? 'viewerShell.staleDeployment.unsaved' : 'viewerShell.staleDeployment.unsavedEntries')}</>}</span>
       {notice !== 'offline' && <PlainButton
         onClick={() => reloadKeepingOpenModels('user')}
         className={BUTTON}

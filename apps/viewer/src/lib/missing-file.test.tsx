@@ -18,7 +18,7 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
-import { cleanup, click, render, settle } from '@/test/render.js';
+import { cleanup, click, render, settle, type } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { installWasmVersionSkewRecovery } from './wasm-version-skew.js';
 import { __setChunkReloadPendingForTests, installChunkVersionSkewRecovery } from './chunk-version-skew.js';
@@ -219,9 +219,24 @@ describe('#14702 what counts as open', () => {
       await fail('an engine binary, unhandled');
       assert.equal(reload.mock.callCount(), 0);
       assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.notice')));
-      assert.equal(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsaved')), false, 'nothing is known to be lost');
+      assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsavedEntries')), 'nobody can tell what is half entered, so the notice says it in general');
+      assert.equal(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsaved')), false, 'no change is known to be lost');
     });
   }
+
+  it('an entry begun while the notice is up is named too', async () => {
+    newer();
+    openModel();
+    const ui = render(<><StaleDeploymentNotice /><input /></>);
+    await fail('an engine binary, unhandled');
+    const warned = () => notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsavedEntries'));
+    assert.equal(warned(), false, 'the page was not used yet');
+    used = true;
+    const field = ui.querySelector('input');
+    assert.ok(field);
+    type(field, 'Walls');
+    assert.equal(warned(), true);
+  });
 
   it('a stored BCF project does not', async () => {
     newer();
@@ -250,6 +265,7 @@ describe('#14702 what counts as open', () => {
     await fail('an engine binary, unhandled');
     assert.equal(reload.mock.callCount(), 0);
     assert.ok(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsaved')));
+    assert.equal(notice(ui)?.textContent?.includes(text('viewerShell.staleDeployment.unsavedEntries')), false, 'one sentence is enough');
   });
 });
 

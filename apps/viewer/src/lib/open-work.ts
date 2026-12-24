@@ -39,7 +39,7 @@ export function hasUnsavedDrafts(state: DraftState): boolean {
  * saved, and nobody can ask them all. So a page the user clicked or typed on counts as open, and so does one whose
  * browser does not say.
  */
-function pageWasUsed(): boolean {
+export function pageWasUsed(): boolean {
   return typeof navigator === 'undefined' || navigator.userActivation?.hasBeenActive !== false;
 }
 

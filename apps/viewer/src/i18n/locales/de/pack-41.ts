@@ -309,6 +309,7 @@ export const pack41De = {
   "viewerShell.staleDeployment.offline": "Offline. Verbindung wiederherstellen, um fortzufahren.",
   "viewerShell.staleDeployment.reconnected": "Die Verbindung ist wiederhergestellt. Seite neu laden, um fortzufahren.",
   "viewerShell.staleDeployment.unsaved": "Nicht gespeicherte Änderungen gehen dabei verloren.",
+  "viewerShell.staleDeployment.unsavedEntries": "Noch nicht gespeicherte Eingaben gehen dabei verloren.",
   "viewerShell.missingFile.message": "Diese Funktion ist im Moment nicht verfügbar: Eine benötigte Datei konnte nicht geladen werden. Alles Geöffnete bleibt offen. Bitte später erneut versuchen.",
   "viewerShell.staleDeployment.reopenPrompt": "Der Viewer wurde aktualisiert und neu geladen. {files} erneut öffnen, um fortzufahren.",
   "viewerShell.staleDeployment.reopenAction": "Datei öffnen…",

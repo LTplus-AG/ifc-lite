@@ -174,6 +174,7 @@ export const pack46Ru = {
   "viewerShell.staleDeployment.offline": "Нет подключения к интернету. Восстановите подключение, чтобы продолжить.",
   "viewerShell.staleDeployment.reconnected": "Подключение восстановлено. Перезагрузите страницу, чтобы продолжить.",
   "viewerShell.staleDeployment.unsaved": "Несохранённые изменения будут потеряны.",
+  "viewerShell.staleDeployment.unsavedEntries": "Введённые, но ещё не сохранённые данные будут потеряны.",
   "viewerShell.missingFile.message": "Эта функция сейчас недоступна: не удалось загрузить нужный файл. Всё, что открыто, останется открытым. Повторите попытку позже.",
   "viewerShell.staleDeployment.reopenPrompt": "Программа просмотра обновилась до новой версии и перезагрузилась. Откройте {files} снова, чтобы продолжить.",
   "viewerShell.staleDeployment.reopenAction": "Открыть файл…",

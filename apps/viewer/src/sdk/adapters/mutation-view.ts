@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createModelMutationView } from '@/utils/model-mutation-view';
+import { recordSchemaOf } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, normalizeIfcTypeName } from '@ifc-lite/parser';
 import type { EntityAttributeData, EntityData } from '@ifc-lite/sdk';
@@ -72,7 +73,7 @@ export function applyAttributeMutationsToEntityData(
     // Positional slots are named by the EFFECTIVE class (a queued retype wins
     // over the stored type), exactly as export lays them out.
     const exactType = retype ?? (dataStore.entities.getTypeName(expressId) || data.type);
-    const names = getAttributeNamesForSchema(exactType, dataStore.schemaVersion);
+    const names = getAttributeNamesForSchema(exactType, recordSchemaOf(dataStore));
     // A retype re-lays the record out by name: a header slot the effective
     // class does not declare is gone from the saved file, so it is gone here.
     if (retype && names.length > 0 && !names.includes('ObjectType')) next.objectType = '';

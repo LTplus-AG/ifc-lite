@@ -45,6 +45,7 @@ export const noticesIt = {
   'notices.edit.planeSection': 'I piani di lavoro su una sezione non sono ancora supportati.',
   'notices.edit.reopenForGeometry': 'Riaprire questo file IFC con la modalità di modifica attiva per caricare una geometria modificabile.',
   'notices.edit.hostedSchema': 'Aperture, porte e finestre sono possibili solo nei modelli IFC2X3, IFC4 e IFC4X3',
+  'notices.edit.sharedWithoutRecords': 'Questo modello condiviso è arrivato senza i dati del suo file necessari a un nuovo elemento su questo piano. Il proprietario deve condividerlo di nuovo.',
   'notices.edit.placementChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
   'notices.edit.rotationChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Impossibile ruotare attorno a Z: la RefDirection del posizionamento è verticale, quindi la rotazione non cambierebbe nulla',

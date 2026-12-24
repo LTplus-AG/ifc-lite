@@ -14,6 +14,7 @@
 import { IfcParser, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import type { BlobStore, LocalPlacement, ModelSlotRef, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
 import { roomSlotPath } from './model-slot-ref';
+import { fileRecordId, isFileRecordUnchanged } from './file-records';
 import type { RoomSymbolicSource } from './room-symbolic-source';
 
 const CONTENT_HASH = /^[0-9a-f]{32}$/;
@@ -49,7 +50,7 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
   });
 }
 
-export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'placements' | 'baselines' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
+export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'sharedRecords' | 'placements' | 'baselines' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
 
 interface StructuredEntityState {
   attributes: Record<string, unknown>;
@@ -129,7 +130,14 @@ export function bindRoomStepSource(
       structuredAttributes.set(expressId, structured.attributes);
     }
   }
-  return { ...parsed, ownerIds, placements, baselines, structuredPsets, structuredQuantities, structuredAttributes };
+  const sharedRecords = new Map<number, number>();
+  for (const [path, targetId] of roomPathToId) {
+    const expressId = fileRecordId(slot, path);
+    if (expressId !== null && isFileRecordUnchanged(parsed.dataStore, slot, expressId, structuredForPath?.(path)?.attributes)) {
+      sharedRecords.set(expressId, targetId);
+    }
+  }
+  return { ...parsed, ownerIds, sharedRecords, placements, baselines, structuredPsets, structuredQuantities, structuredAttributes };
 }
 
 /** Parse one portable source and key its GUID-bearing roots to this room slot. */

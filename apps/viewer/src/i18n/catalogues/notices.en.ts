@@ -44,6 +44,7 @@ export const noticesEn = {
   'notices.edit.planeSection': 'Section workplanes are not supported yet.',
   'notices.edit.reopenForGeometry': 'Reopen this IFC with Edit mode on to load editable geometry.',
   'notices.edit.hostedSchema': 'Openings, doors and windows are authored in IFC2X3, IFC4 and IFC4X3 models only',
+  'notices.edit.sharedWithoutRecords': 'This shared model came without the records of its file that a new element on this storey needs. Its owner has to share it again.',
   'notices.edit.placementChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
   'notices.edit.rotationChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
   'notices.edit.rotationVertical': "Cannot rotate about Z: the placement's RefDirection is vertical, so the turn would not change the placement",

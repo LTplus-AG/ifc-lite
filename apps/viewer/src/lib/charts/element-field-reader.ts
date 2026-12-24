@@ -15,7 +15,7 @@ import type { CellValue, ElementFieldBinding, NormalizedElementFieldValue } from
 import { normalizeElementFieldValue } from '@ifc-lite/charts';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getRawNamedAttributes, normalizeIfcTypeName, resolveEffectiveEntityRecord } from '@ifc-lite/parser';
-import { PropertyValueType, RelationshipType, type Property, type PropertySet } from '@ifc-lite/data';
+import { PropertyValueType, RelationshipType, recordSchemaOf, type Property, type PropertySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { findPropertyInSets } from '@ifc-lite/query';
 import { createListDataProvider } from '@/lib/lists/adapter';
@@ -69,7 +69,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();
   const typeIds = new Map<number, number>();
-  const registeredVersion = store.schemaVersion === 'IFC5' ? undefined : store.schemaVersion;
+  const recordSchema = recordSchemaOf(store), registeredVersion = recordSchema === 'IFC5' ? undefined : recordSchema;
 
   const isScalar = (typeName: string, attributeName: string): boolean =>
     (TABLE_ATTRIBUTES as readonly string[]).includes(attributeName) || schema.isScalarAttribute(typeName, attributeName);
@@ -97,7 +97,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
         retype: mutationView?.getEntityTypeMutation(id)?.newType,
         named: (mutationView?.getAttributeMutationsForEntity(id) ?? []).map(({ name, value }) => [name, value] as const),
         positional: mutationView?.getPositionalMutationsForEntity(id) ?? [],
-      }, store.schemaVersion);
+      }, recordSchema);
       for (let index = 0; index < record.names.length; index++) cached.set(record.names[index], record.attributes[index]);
     } else {
       const entity = store.getEntity(id);
@@ -107,7 +107,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
         if (value !== undefined && value !== '') cached.set(name, value);
       }
       for (const { name, value } of mutationView?.getAttributeMutationsForEntity(id) ?? []) cached.set(name, value);
-      const names = getAttributeNamesForSchema(typeFor(id), store.schemaVersion);
+      const names = getAttributeNamesForSchema(typeFor(id), recordSchema);
       for (const [index, value] of mutationView?.getPositionalMutationsForEntity(id) ?? []) {
         const name = names[index];
         if (name) cached.set(name, value);

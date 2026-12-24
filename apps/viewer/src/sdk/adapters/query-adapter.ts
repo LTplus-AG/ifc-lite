@@ -17,6 +17,7 @@ import type {
   QueryBackendMethods,
 } from '@ifc-lite/sdk';
 import type { StoreApi } from './types.js';
+import { recordSchemaOf } from '@ifc-lite/data';
 import { EntityNode, findAllPropertiesInSets, compareFilterValue } from '@ifc-lite/query';
 import { getModelForRef, getAllModelEntries } from './model-compat.js';
 import {
@@ -58,7 +59,7 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
         retype: view.getEntityTypeMutation(ref.expressId)?.newType,
         named: view.getAttributeMutationsForEntity(ref.expressId).map(({ name, value }) => [name, value] as const),
         positional: view.getPositionalMutationsForEntity(ref.expressId) ?? [],
-      }, model.ifcDataStore.schemaVersion);
+      }, recordSchemaOf(model.ifcDataStore));
       const text = (name: string): string => {
         const value = attributes[names.indexOf(name)];
         if (typeof value !== 'string' || value === '$' || value === '*') return '';

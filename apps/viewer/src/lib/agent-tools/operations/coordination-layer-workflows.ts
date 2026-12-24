@@ -61,10 +61,10 @@ export const coordinationLayerWorkflowOperations = [
   coordination<{ ref_name: string; expected_ref_json: string }>('layers.loadLocalRef', 'Load one exact native local ref through the canonical federated IFCX loader, retaining native composition diagnostics.', ['configuration', 'view'], {
     type: 'object', properties: { ref_name: short, expected_ref_json: { type: 'string', maxLength: 1000000 } }, required: ['ref_name', 'expected_ref_json'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ refStackFiles }, store, { collectChangedModels, totalChangeCount }] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore(), import('@/lib/export/model-changes')]); const host = coordinationComposition();
+    const [{ refStackFiles }, store, { unexportedEdits }] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore(), import('@/lib/export/unexported-edits')]); const host = coordinationComposition();
     const checkAdmission = () => {
       if (JSON.stringify(store.getRef(i.ref_name) ?? null) !== i.expected_ref_json) throw stale('Native local ref changed.');
-      if (totalChangeCount(collectChangedModels(useViewerStore.getState())) > 0) throw unavailable('Loading a ref replaces the federation; export or discard the unexported edits first.');
+      if (unexportedEdits().count > 0) throw unavailable('Loading a ref replaces the federation; export or discard the unexported edits first.');
     };
     // The loader awaits file reads before its reset, so the check runs again right before the reset.
     return c.commitAsync(async () => {

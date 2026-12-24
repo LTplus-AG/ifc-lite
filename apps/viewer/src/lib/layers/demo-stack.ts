@@ -16,6 +16,7 @@
  */
 
 import { isFeatureEnabled } from '@/lib/features';
+import { requestReplacingLoad } from '@/lib/load-request';
 import type { IfcxFile, IfcxNode, ProvenanceBase } from '@ifc-lite/ifcx';
 import {
   computeLayerId,
@@ -112,5 +113,5 @@ export async function buildDemoLayerFiles(signal?: AbortSignal): Promise<File[]>
 export async function loadDemoLayerStack(): Promise<void> {
   if (!isFeatureEnabled('files.samples')) throw new Error('Sample models are switched off in this viewer');
   const files = await buildDemoLayerFiles();
-  window.dispatchEvent(new CustomEvent(EVENT_LOAD_LAYER_STACK, { detail: files }));
+  await requestReplacingLoad(EVENT_LOAD_LAYER_STACK, files);
 }

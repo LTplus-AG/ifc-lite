@@ -138,7 +138,8 @@ export function ifcxElementNotes(
 ): string[] {
   const notes = [
     ['notices.export.openingsLeftOut', leftOutElements.filter(element => element.reason === 'opening')],
-    ['notices.export.typesLeftOut', leftOutElements.filter(element => element.reason === 'type')],
+    ['notices.export.typesLeftOut', leftOutElements.filter(element => element.reason === 'changed-type')],
+    ['notices.export.typesNotWritten', leftOutElements.filter(element => element.reason === 'type')],
     ['notices.export.parametricLeftOut', changesOnly ? [] : parametricDataLeftOut],
   ] as const;
   return notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []);

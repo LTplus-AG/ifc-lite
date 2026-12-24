@@ -972,52 +972,23 @@ fn from_meshes_assembles_valid_glb() {
     // 2 element nodes + 1 root.
     assert_eq!(nodes.len(), 3);
 
-    // Exactly ONE node carries a translation — the single root. Per-element
-    // node.translation (the "all centre aligned" failure mode) is gone.
-    let translated: Vec<&Value> =
-        nodes.iter().filter(|n| n.get("translation").is_some()).collect();
-    assert_eq!(translated.len(), 1, "only the root node is translated");
+    // One root; each element stands where its origin says, through its node.
+    // The quads are 1000 / 2000 / 3000 m apart, which no vertex carries.
     let scene_nodes = json["scenes"][0]["nodes"].as_array().unwrap();
     assert_eq!(scene_nodes.len(), 1);
-    let root = &nodes[scene_nodes[0].as_u64().unwrap() as usize];
-    let root_t = root["translation"].as_array().unwrap();
-    let center = [
-        root_t[0].as_f64().unwrap(),
-        root_t[1].as_f64().unwrap(),
-        root_t[2].as_f64().unwrap(),
-    ];
-
-    // SELF-CONTAINED placement: the two quads are ~3000 apart in mesh 1's farthest
-    // axis. Their baked (translation-dropped) accessor bounds must preserve that
-    // separation — i.e. dropping the root translation does NOT collapse them onto
-    // each other (which is exactly what per-element node.translation did wrong).
+    let root = node_local(&nodes[scene_nodes[0].as_u64().unwrap() as usize]);
     let accs = json["accessors"].as_array().unwrap();
-    let mut bmin = [f64::INFINITY; 3];
-    let mut bmax = [f64::NEG_INFINITY; 3];
-    for mesh in json["meshes"].as_array().unwrap() {
-        let pa = mesh["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize;
-        for k in 0..3 {
-            let lo = accs[pa]["min"][k].as_f64().unwrap();
-            let hi = accs[pa]["max"][k].as_f64().unwrap();
-            if lo < bmin[k] { bmin[k] = lo; }
-            if hi > bmax[k] { bmax[k] = hi; }
+    for (node, want) in nodes[..2].iter().zip([[0.0, 0.0, 0.0], [1000.0, 2000.0, 3000.0]]) {
+        let mesh = node["mesh"].as_u64().unwrap() as usize;
+        let pa = json["meshes"][mesh]["primitives"][0]["attributes"]["POSITION"].as_u64().unwrap() as usize;
+        let world = mat_mul(&root, &node_local(node));
+        for (bound, size) in [("min", [0.0; 3]), ("max", [1.0, 1.0, 0.0])] {
+            let local = std::array::from_fn(|k| accs[pa][bound][k].as_f64().unwrap());
+            assert!(local.iter().all(|c: &f64| c.abs() <= 1.0), "vertices stay local: {local:?}");
+            assert_eq!(transform_point(&world, local), std::array::from_fn(|k| want[k] + size[k]));
         }
     }
-    assert!(
-        (bmax[2] - bmin[2]) > 2999.0,
-        "baked geometry retains the ~3000 element separation (no centre-collapse): got {}",
-        bmax[2] - bmin[2]
-    );
-
-    // World reconstruction: root.translation + baked bounds recover the true AABB
-    // (~[0,0,0]..[1001,2001,3000]).
-    for k in 0..3 {
-        let wmax = center[k] + bmax[k];
-        let wmin = center[k] + bmin[k];
-        assert!(wmin.abs() < 1.0, "world min ~0 on axis {k}: {wmin}");
-        let expect = [1001.0, 2001.0, 3000.0][k];
-        assert!((wmax - expect).abs() < 1.0, "world max ~{expect} on axis {k}: {wmax}");
-    }
+    assert_eq!(accs.len(), 3, "equal quads share their geometry across colours");
 
     // Translucent material → BLEND.
     assert!(json["materials"].as_array().unwrap().iter().any(|m| m["alphaMode"] == "BLEND"));

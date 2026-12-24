@@ -66,6 +66,7 @@ pub(super) fn geometry_ok(positions: &[f32], normals: &[f32], indices: &[u32]) -
 /// One template, its exact occurrence indices, and its inverse world placement.
 pub(super) type InstancedGltfGroup<'a> = (&'a InstanceTemplate, Vec<usize>, [f64; 16]);
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_gltf<'a>(
     views: &[MeshView<'a>],

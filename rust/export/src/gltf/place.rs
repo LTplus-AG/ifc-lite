@@ -36,7 +36,12 @@ impl BakedFrame {
         if !meta.instanceable || meta.canonical_transform.is_some() {
             return None;
         }
-        let m = mat4::mul(&mat4::mul(&self.0, &compose_world_meta(meta)), &frame::YUP_TO_ZUP);
+        self.placement_of(&compose_world_meta(meta))
+    }
+
+    /// [`Self::placement`] from a composed world placement (native, row-major).
+    pub(super) fn placement_of(&self, world: &[f64; 16]) -> Option<[f64; 16]> {
+        let m = mat4::mul(&mat4::mul(&self.0, world), &frame::YUP_TO_ZUP);
         evenly_scaled(&m).then_some(m)
     }
 }

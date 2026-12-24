@@ -235,12 +235,10 @@ impl TextureTable {
 
     /// The encoded PNGs, each with the image it belongs to; the caller stores
     /// them and names each one's bufferView with [`Self::set_image_view`].
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) fn take_pngs(&mut self) -> Vec<(usize, Vec<u8>)> {
         std::mem::take(&mut self.pngs)
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) fn set_image_view(&mut self, image: usize, view: u32) {
         self.images[image].buffer_view = Some(view);
     }

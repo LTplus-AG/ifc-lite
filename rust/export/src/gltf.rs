@@ -1,15 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! glTF 2.0 / **GLB** exporter — triangulated render geometry as a binary glTF container.
 //!
-//! Source = `ifc_lite_processing::process_geometry` (the unified Rust mesh pipeline).
-//! Mirrors the structure of the prior `packages/export/src/gltf-exporter.ts`:
-//! KHR_materials_unlit, RGBA-deduped materials, one mesh+node per element, three
-//! bufferViews (positions / normals / indices) packed into a single binary buffer.
-//!
-//! Improvement over the TS exporter: the per-mesh `origin` (RTC offset) is emitted as a
-//! glTF **node translation** and positions stay LOCAL, so building/georef-scale placements
-//! keep f32 vertex precision (node translation carries the large offset). When `origin` is
-//! zero (local-frame feature off) the output is byte-equivalent to the old TS path.
+//! Source: the unified Rust mesh pipeline of `ifc_lite_processing`. One material per
+//! colour and finish, one node per placed item. A shape is stored once, relative to
+//! its own origin, and nodes place it, so georef-scale models keep their f32 precision.
 
 use std::sync::Arc;
 
@@ -44,13 +38,10 @@ use serde_json::Value;
 
 // Child modules, so they reach this module's private assembler internals via `super`.
 // The one writer (see `scene`); the routes move to it one by one.
-#[cfg_attr(not(test), expect(dead_code))]
 mod container;
-#[cfg_attr(not(test), expect(dead_code))]
 mod pack;
 #[cfg_attr(not(test), expect(dead_code))]
 mod place;
-#[cfg_attr(not(test), expect(dead_code))]
 mod scene;
 mod bounded_emit;
 mod bounded_plan;
@@ -58,7 +49,9 @@ mod bounded_write;
 mod build;
 mod build_emit;
 mod chunker;
-use build::{build_gltf, build_gltf_with};
+#[cfg(test)]
+use build::build_gltf;
+use build::build_gltf_with;
 pub use build::MeshView;
 mod element_nodes;
 mod emit_mesh;

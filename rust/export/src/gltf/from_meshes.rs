@@ -5,8 +5,11 @@
 //! Split out of `gltf.rs` to keep that module under its size ratchet; the logic is
 //! unchanged, so the emitted bytes are identical.
 
-use super::{build_gltf, frame_parts, pack_glb, Chunker, GltfStats, MeshView};
+use super::pack::{Packed, Source};
+use super::scene::{Placed, Scene};
+use super::{container, frame_parts, GltfOptions, GltfStats};
 use crate::error::ExportError;
+use crate::material_key::MaterialKey;
 use ifc_lite_processing::MeshFrame;
 
 /// Fail-closed from-meshes GLB export: validates the per-mesh
@@ -226,11 +229,10 @@ pub(crate) fn export_glb_from_meshes_in_frame(
     );
     let n = vertex_counts.len();
     // The viewer's `MeshData` arrives pre-welded from the mesh source
-    // (`ifc_lite_geometry::mesh_weld`, run in the object frame for shared
-    // geometry and at `element::build_mesh_data` for the rest), so this path no
-    // longer re-welds — it slices each mesh's block straight into a borrowing
-    // `MeshView`. Views borrow the caller's buffers, which outlive the call.
-    let mut views: Vec<MeshView> = Vec::with_capacity(n);
+    // (`ifc_lite_geometry::mesh_weld`), so each block is packed as it is. It
+    // drops the instancing side-channel across the worker boundary, so only
+    // meshes with equal bytes share a shape here.
+    let mut scene = Scene::default();
     let mut vbase = 0usize; // running vertex offset
     let mut ibase = 0usize; // running index offset
     for i in 0..n {
@@ -253,52 +255,40 @@ pub(crate) fn export_glb_from_meshes_in_frame(
             origins.get(i * 3 + 1).copied().unwrap_or(0.0),
             origins.get(i * 3 + 2).copied().unwrap_or(0.0),
         ];
-        views.push(MeshView {
-            express_id: express_ids.get(i).copied().unwrap_or(0),
-            ifc_type: "",
-            global_id: None,
-            positions: pslice,
-            normals: nslice,
-            indices: islice,
-            color,
-            origin,
-            // The viewer's MeshData drops the instancing side-channel across the
-            // worker boundary (it is `#[serde(skip)]`), so this path is always flat.
-            instance: None,
-            appearance: None,
-            finish: finishes.and_then(|values| {
-                ifc_lite_processing::prepass::finish_from_wire([values[i * 2], values[i * 2 + 1]])
-            }),
+        let finish = finishes.and_then(|values| {
+            ifc_lite_processing::prepass::finish_from_wire([values[i * 2], values[i * 2 + 1]])
         });
+        let source = Source {
+            positions: pslice, normals: nslice, indices: islice, uvs: None, origin, zup: false,
+        };
+        if let Some(packed) = Packed::new(source, false) {
+            let (shape, at) = scene.add_own(packed.content_key(), packed);
+            scene.place(Placed {
+                shape,
+                at,
+                color,
+                key: MaterialKey::new(color, finish),
+                express_id: express_ids.get(i).copied().unwrap_or(0),
+                ifc_type: String::new(),
+                global_id: None,
+                texture: None,
+            });
+        }
         vbase = vend;
         ibase = iend;
     }
-    // From-meshes geometry is Y-up and never instances (no side-channel), so
-    // the only frame work is putting the baked frame back on the root.
-    // Quantization is a from-bytes feature; the viewer path stays f32.
-    let mut ch = Chunker::new(12, usize::MAX, None);
+    // The meshes are Y-up already, so the only frame work is putting the baked
+    // frame back on the root. Quantization is a from-bytes feature.
     let (space, rtc_zup, site_zup) = frame_parts(frame);
-    let (gltf, stats) = build_gltf(
-        &views,
-        include_metadata,
-        None,
-        lit,
-        emissive,
-        space,
-        rtc_zup,
-        site_zup.as_deref(),
-        false,
-        &mut ch,
-    );
-    ch.refuse_oversize()?;
-    // The scrub above makes every INPUT finite; their SUM need not be. Two meshes
-    // whose origins sit ~1e39 apart bake (f64 -> f32) to an infinite position,
-    // and the accessor bound for it would serialize as `null`.
-    if let Some(part) = super::schema::non_finite_part(&gltf) {
-        return Err(ExportError::MalformedMeshInput {
-            detail: format!("`origins` put the {part} outside the f32 range of glTF"),
-        });
-    }
-    let json = super::json_text::document(&gltf);
-    Ok((pack_glb(&json, &ch.runs())?, stats))
+    let opts = GltfOptions { include_metadata, lit, emissive, ..GltfOptions::default() };
+    let document = scene.finish(&opts, (space, rtc_zup, site_zup.as_deref())).map_err(|e| match e {
+        // The scrub above makes every INPUT finite; their SUM need not be: two
+        // meshes whose origins sit ~1e39 apart leave the f32 range.
+        ExportError::Serialization { detail, .. } => {
+            ExportError::MalformedMeshInput { detail: format!("`origins`: {detail}") }
+        }
+        e => e,
+    })?;
+    let stats = document.stats;
+    Ok((container::to_vec(document)?, stats))
 }

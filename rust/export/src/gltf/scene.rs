@@ -35,6 +35,7 @@ pub(super) enum At {
     /// The shape's axes, moved to this origin.
     Origin([f64; 3]),
     /// Row-major, from the coordinates the shape was modelled in.
+    #[cfg_attr(not(test), expect(dead_code))] // until the from-bytes routes use it
     Matrix(Box<[f64; 16]>),
 }
 
@@ -142,6 +143,11 @@ impl Scene {
                 item.global_id.as_deref(), opts.model_id.as_deref());
             let node = push_node(&mut nodes, mesh, item, shape, center, extras);
             top.push(node, item.express_id, item.global_id.as_deref());
+        }
+        // Readers keep node transforms in f32: past its range the part is lost.
+        let reachable = |n: &Node<'_>| n.translation.iter().flatten().all(|c| (*c as f32).is_finite());
+        if !nodes.iter().all(reachable) {
+            return Err(super::non_finite_error("node transforms"));
         }
         let mut stats = out.stats;
         stats.materials = out.materials.len();

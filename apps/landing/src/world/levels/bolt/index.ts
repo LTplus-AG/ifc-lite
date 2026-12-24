@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Stop 6: one M20 bolt through a macro lens. Centimetres, the bolt a little left of the origin: the right belongs to the text. */
-import { Box3, Color, Group, Matrix4, Mesh, Object3D, PCFShadowMap, Vector3 } from 'three';
+import { BackSide, Box3, Color, Group, Matrix4, Mesh, MeshDepthMaterial, Object3D, PCFShadowMap, Vector3 } from 'three';
 import type { IfcFact, LoadLevel } from '../../contract.js';
 import { type Facts, headGeometry, loadFacts, loadHead } from './head.js';
 import { BOLT_FRAME, type Early, glint, type Kind, loadSteel, type Making } from './metal.js';
@@ -53,6 +53,14 @@ export const load: LoadLevel = async (context) => {
   hero.add(head);
   root.add(head);
 
+  // What the shadow is drawn with. three would build it at the first shadow, while the page waits. As the material of a
+  // mesh that is never seen, it is built in the background with the rest of the level. Its faces are those three asks for.
+  const caster = new MeshDepthMaterial({ side: BackSide });
+  const unseen = new Mesh(head.geometry, caster);
+  unseen.visible = false;
+  root.add(unseen);
+  head.customDepthMaterial = caster;
+
   const found: Mesh[] = [];
   gltf.scene.traverse((object) => { if (object instanceof Mesh) found.push(object); });
   await Promise.all(found.map(async (mesh) => {
@@ -61,6 +69,7 @@ export const load: LoadLevel = async (context) => {
     mesh.material = steel.make(part.kind, { ...part, light: map && part.light ? { map, scale: scales[part.light] } : undefined });
     mesh.receiveShadow = true;
     mesh.castShadow = CASTS.has(mesh.name);
+    mesh.customDepthMaterial = caster;
     if (mesh.name === 'marks') hero.add(mesh);
     if (mesh.name === 'washer') washers.add(mesh);
   }));

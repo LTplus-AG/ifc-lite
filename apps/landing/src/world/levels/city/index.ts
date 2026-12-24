@@ -89,6 +89,7 @@ export const load: LoadLevel = async (context) => {
   shadow.scene.add(...trees.casters);
   const house = risingHouse(solid, UNIT);
   shadow.scene.add(house.root);
+  await shadow.prepare(renderer);
 
   const inKm = (unit: number): Group => {
     const group = new Group();
@@ -98,11 +99,11 @@ export const load: LoadLevel = async (context) => {
   // The two height pictures want kilometres: the country's own, and the quarter with its roofs for the shore.
   const [far, near] = [inKm(UNIT / 1000), inKm(UNIT / 1000)];
   far.add(country.root);
-  const farMap = drawHeights(renderer, far, country.land, 24, low ? 512 : 1024);
+  const farMap = await drawHeights(renderer, far, country.land, 24, low ? 512 : 1024);
   far.remove(country.root);
   farHeights.value = farMap.texture;
   near.add(metres);
-  const nearMap = drawHeights(renderer, near, [...ground, houses.casters[1]], QUARTER / 1000, low ? 512 : 1024);
+  const nearMap = await drawHeights(renderer, near, [...ground, houses.casters[1]], QUARTER / 1000, low ? 512 : 1024);
   near.remove(metres);
 
   const water = createWater(uniforms, nearMap.texture, farHeights, { mirror, scale: scales.reflection }, quality, UNIT);

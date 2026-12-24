@@ -45,6 +45,8 @@ export class Steady {
   private targets: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
   /** The two extra buffers could not be made, so this stays out of the way. */
   private broken = false;
+  /** The shader is built in the background. Until then the picture stays as it is, instead of standing still for it. */
+  private shader: 'none' | 'building' | 'built' = 'none';
   private readonly quad: Quad<ReturnType<typeof uniforms>>;
 
   /** `again` asks for one more frame while the last of the older pictures goes. */
@@ -55,13 +57,16 @@ export class Steady {
   /** Has the buffers and the shader made while nothing moves, so the first movement does not wait for them. */
   prepare(renderer: WebGLRenderer, size: Vector2): void {
     const targets = this.fit(renderer, size);
-    if (targets) void this.quad.prepare(renderer, targets[0]);
+    if (!targets || this.shader !== 'none') return;
+    this.shader = 'building';
+    void this.quad.prepare(renderer, targets[0]).finally(() => { this.shader = 'built'; });
   }
 
   /** Returns `source` itself, or a calmer copy of it. */
   draw(renderer: WebGLRenderer, shot: Shot, source: WebGLRenderTarget, depth: Texture, exposure: number, size: Vector2): WebGLRenderTarget {
     const targets = lasting(shot) ? this.fit(renderer, size) : null;
-    if (!targets) {
+    if (targets) this.prepare(renderer, size);
+    if (!targets || this.shader !== 'built') {
       this.forget();
       return source;
     }

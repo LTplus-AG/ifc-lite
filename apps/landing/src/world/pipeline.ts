@@ -108,6 +108,7 @@ export class Pipeline {
     if (quality === 'low') this.effects = { ...this.effects, occlusion: false, lens: false };
     renderer.autoClear = false;
     renderer.info.autoReset = false;
+    void this.finishQuad.prepare(renderer, this.finished); // the longest of all shaders: it is done before the first level is
   }
 
   /** Where levels are compiled for and warmed up in. */

@@ -4,15 +4,25 @@
 
 /** Draws the relief from straight above into a texture of heights, so water can mirror the hills round it. */
 import { DoubleSide, HalfFloatType, Mesh, NearestFilter, LinearFilter, type Object3D, OrthographicCamera, RedFormat, Scene, ShaderMaterial, type Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
+import { build } from '../../building.js';
 
 export interface Heights {
   texture: Texture;
   dispose(): void;
 }
 
-/** `root` must hold `land` in metres or any unit whose scale leads to kilometres; the texture is in kilometres. */
-export function drawHeights(renderer: WebGLRenderer, root: Object3D, land: readonly Mesh[], reach: number, size: number): Heights {
-  const material = new ShaderMaterial({
+/** One shader for all height pictures. It is kept: built anew for each level it would hold the page up every time. */
+let painter: ShaderMaterial | null = null;
+
+const breathe = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve); });
+
+/**
+ * `root` must hold `land` in metres or any unit whose scale leads to kilometres; the texture is in kilometres.
+ * One piece of land is drawn at a time and the page goes on in between: its first draw also takes a mesh to the graphics card.
+ */
+export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land: readonly Mesh[], reach: number, size: number): Promise<Heights> {
+  const material = painter ??= new ShaderMaterial({
+    name: 'heights',
     side: DoubleSide, // the camera below is mirrored, which turns every face round
     vertexShader: `varying float vUp; void main() { vec4 at = modelMatrix * vec4(position, 1.0); vUp = at.y; gl_Position = projectionMatrix * viewMatrix * at; }`,
     fragmentShader: `varying float vUp; void main() { gl_FragColor = vec4(vUp, 0.0, 0.0, 1.0); }`,
@@ -34,12 +44,19 @@ export function drawHeights(renderer: WebGLRenderer, root: Object3D, land: reado
     copy.frustumCulled = false;
     scene.add(copy);
   }
-  const before = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  renderer.setClearColor(0x000000, 1);
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(before);
-  material.dispose();
+  await build(renderer, scene, camera, target);
+  const pieces = [...scene.children];
+  for (const [i, piece] of pieces.entries()) {
+    for (const other of pieces) other.visible = other === piece;
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    if (i === 0) {
+      renderer.setClearColor(0x000000, 1);
+      renderer.clear();
+    }
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(before);
+    await breathe();
+  }
   return { texture: target.texture, dispose: () => target.dispose() };
 }

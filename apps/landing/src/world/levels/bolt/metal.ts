@@ -21,8 +21,9 @@ import {
   Vector3,
   Vector4,
   type WebGLRenderer,
-  type WebGLRenderTarget,
+  WebGLRenderTarget,
 } from 'three';
+import { buildBy } from '../../building.js';
 import type { LevelContext } from '../../contract.js';
 import type { Mood } from './mood.js';
 import { studioPixel } from './studio.js';
@@ -61,12 +62,63 @@ function equirect(width: number, fill: (into: Uint16Array) => void): DataTexture
   return texture;
 }
 
-function prefilter(renderer: WebGLRenderer, source: DataTexture): WebGLRenderTarget {
-  const generator = new PMREMGenerator(renderer);
+function prefilter(generator: PMREMGenerator, source: DataTexture): WebGLRenderTarget {
   const target = generator.fromEquirectangular(source);
-  generator.dispose();
   source.dispose();
   return target;
+}
+
+interface Surroundings { room: WebGLRenderTarget; studio: WebGLRenderTarget }
+
+/** What the steel mirrors, once per renderer: `bolt` and `mesh` see the same two pictures, and filtering them holds the page up. */
+const surroundings = new WeakMap<WebGLRenderer, Promise<Surroundings>>();
+
+async function filter(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surroundings> {
+  const one = DataUtils.toHalfFloat(1);
+  // One generator for both, so its shaders are built once.
+  const generator = new PMREMGenerator(renderer);
+  try {
+    // three builds another variant for the screen than for a target.
+    const target = new WebGLRenderTarget(1, 1);
+    await buildBy(renderer, generator, target, () => generator.compileEquirectangularShader());
+    target.dispose();
+    const room = prefilter(generator, equirect(ROOM_WIDTH, (into) => {
+      for (let i = 0, j = 0; i < into.length; i += 4, j += 3) {
+        into[i] = raw[j];
+        into[i + 1] = raw[j + 1];
+        into[i + 2] = raw[j + 2];
+        into[i + 3] = one;
+      }
+    }));
+    // The page goes on between the two.
+    await new Promise((resolve) => { setTimeout(resolve); });
+    const studio = prefilter(generator, equirect(STUDIO_WIDTH, (into) => {
+      for (let y = 0; y < STUDIO_WIDTH / 2; y += 1) {
+        for (let x = 0; x < STUDIO_WIDTH; x += 1) {
+          const at = (y * STUDIO_WIDTH + x) * 4;
+          studioPixel((x + 0.5) / STUDIO_WIDTH, (y + 0.5) / (STUDIO_WIDTH / 2)).forEach((v, c) => { into[at + c] = DataUtils.toHalfFloat(v); });
+          into[at + 3] = one;
+        }
+      }
+    }));
+    return { room, studio };
+  } finally {
+    generator.dispose();
+  }
+}
+
+/** They stay as long as the renderer does. A lost context takes their contents along, so the next visit makes them anew. */
+function surroundingsFor(renderer: WebGLRenderer, raw: Uint16Array): Promise<Surroundings> {
+  const kept = surroundings.get(renderer);
+  if (kept) return kept;
+  const made = filter(renderer, raw);
+  surroundings.set(renderer, made);
+  const forget = (): void => {
+    if (surroundings.get(renderer) === made) surroundings.delete(renderer);
+  };
+  renderer.domElement.addEventListener('webglcontextlost', forget, { once: true });
+  made.catch(forget);
+  return made;
 }
 
 type Rgb = readonly [number, number, number];
@@ -105,30 +157,7 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
   if (!response.ok) throw new Error(`bolt/env.bin: ${response.status}`);
   const raw = new Uint16Array(await response.arrayBuffer());
   context.signal.throwIfAborted();
-  const one = DataUtils.toHalfFloat(1);
-  const roomTarget = prefilter(context.renderer, equirect(ROOM_WIDTH, (into) => {
-    for (let i = 0, j = 0; i < into.length; i += 4, j += 3) {
-      into[i] = raw[j];
-      into[i + 1] = raw[j + 1];
-      into[i + 2] = raw[j + 2];
-      into[i + 3] = one;
-    }
-  }));
-  const studioTarget = prefilter(context.renderer, equirect(STUDIO_WIDTH, (into) => {
-    for (let y = 0; y < STUDIO_WIDTH / 2; y += 1) {
-      for (let x = 0; x < STUDIO_WIDTH; x += 1) {
-        const at = (y * STUDIO_WIDTH + x) * 4;
-        studioPixel((x + 0.5) / STUDIO_WIDTH, (y + 0.5) / (STUDIO_WIDTH / 2)).forEach((v, c) => { into[at + c] = DataUtils.toHalfFloat(v); });
-        into[at + 3] = one;
-      }
-    }
-  }));
-  const free = (): void => {
-    roomTarget.dispose();
-    studioTarget.dispose();
-  };
-  // The visitor may leave while the level still waits for another file. Then nobody else knows of these two.
-  context.signal.addEventListener('abort', free, { once: true });
+  const { room, studio } = await surroundingsFor(context.renderer, raw);
   const shared = {
     toBolt: { value: new Vector4(-shift[0] * unit, -shift[1] * unit, -shift[2] * unit, unit) },
     microMap: { value: micro },
@@ -138,7 +167,7 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
     finishMap: { value: finish },
     paintMap: { value: paint },
     reliefMap: { value: relief },
-    studioMap: { value: studioTarget.texture },
+    studioMap: { value: studio.texture },
     studio: { value: 0 },
     room: { value: 1 },
     closeness: { value: 0 },
@@ -156,7 +185,7 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
     const onHead = kind === 'head' || kind === 'marks';
     const material = new MeshStandardMaterial();
     material.name = `bolt ${kind}`;
-    material.envMap = roomTarget.texture;
+    material.envMap = room.texture;
     material.metalness = 1;
     const defines: Record<string, unknown> = { ...material.defines };
     if (kind === 'paint' || kind === 'chalk') defines[kind.toUpperCase()] = '';
@@ -214,7 +243,6 @@ export async function loadSteel(context: LevelContext, unit: number, shift: [num
     },
     dispose() {
       for (const material of made) material.dispose();
-      free();
     },
   };
 }

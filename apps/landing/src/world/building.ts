@@ -9,18 +9,36 @@
  */
 import type { Camera, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
 
-const running = new Map<Object3D, Promise<unknown>>();
+type Card = Pick<WebGLRenderer, 'compileAsync' | 'getRenderTarget' | 'setRenderTarget'> & { info?: { programs: readonly object[] | null } };
 
-/** Builds the shaders `scene` needs to be drawn into a target like this one. */
-export function build(renderer: Pick<WebGLRenderer, 'compileAsync' | 'getRenderTarget' | 'setRenderTarget'>, scene: Object3D, camera: Camera, target: WebGLRenderTarget): Promise<unknown> {
+const running = new Map<object, Promise<unknown>>();
+
+const isReady = (program: object): boolean => !('isReady' in program) || typeof program.isReady !== 'function' || program.isReady() !== false;
+
+/**
+ * three waits for one variant of each material, but glass drawn from both sides has two, and one that is not done would
+ * hold the page up when it is first used. So every shader on the card has to be done, or three seconds to have passed.
+ */
+async function settled({ info }: Card): Promise<void> {
+  for (let i = 0; i < 300 && !(info?.programs ?? []).every(isReady); i += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+}
+
+/** For shaders that somebody else hands to three: `start` does so, `key` stands for them until they are done. */
+export function buildBy(renderer: Card, key: object, target: WebGLRenderTarget, start: () => unknown): Promise<unknown> {
   const before = renderer.getRenderTarget();
   renderer.setRenderTarget(target);
-  const built = renderer.compileAsync(scene, camera).finally(() => {
-    if (running.get(scene) === built) running.delete(scene);
-  });
-  running.set(scene, built);
+  const started = start();
   renderer.setRenderTarget(before);
+  const built = Promise.resolve(started).then(() => settled(renderer)).finally(() => {
+    if (running.get(key) === built) running.delete(key);
+  });
+  running.set(key, built);
   return built;
+}
+
+/** Builds the shaders `scene` needs to be drawn into a target like this one. */
+export function build(renderer: Card, scene: Object3D, camera: Camera, target: WebGLRenderTarget): Promise<unknown> {
+  return buildBy(renderer, scene, target, () => renderer.compileAsync(scene, camera));
 }
 
 export function isBuilding(scene: Object3D | undefined): boolean {

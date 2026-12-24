@@ -30,9 +30,9 @@ export const load: LoadLevel = async (context) => {
     createLamps(context, 'site/lamps-wide.bin', 250, 0.9, uniforms, maps),
     createLamps(context, 'site/lamps-near.bin', 27, 1, uniforms, maps),
   ]);
-  // The last wait. What follows goes onto the graphics card, and a visitor who has left by now gets none of it.
+  // What follows goes onto the graphics card, and a visitor who has left by now gets none of it.
   const life = await siteLife(context, maps);
-  const heights = drawHeights(context.renderer, country.root, country.land, 24, context.quality === 'low' ? 512 : 1024);
+  const heights = await drawHeights(context.renderer, country.root, country.land, 24, context.quality === 'low' ? 512 : 1024);
   heightMap.value = heights.texture;
   const sky = createSky(uniforms);
   const root = new Group();

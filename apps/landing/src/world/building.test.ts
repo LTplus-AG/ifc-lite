@@ -39,6 +39,20 @@ test('a scene counts as building until its shaders are done, and is built for it
   assert.equal(isBuilding(scene), false);
 });
 
+test('a scene is not done while a shader three does not wait for is still being built', async () => {
+  let done = false;
+  const back = { isReady: () => done };
+  const renderer = { ...card(), info: { programs: [{ isReady: () => true }, back] } };
+  const scene = new Scene();
+  const built = build(renderer, scene, new Camera(), renderer.screen);
+  renderer.waiting[0].done();
+  await new Promise((resolve) => { setTimeout(resolve, 40); });
+  assert.equal(isBuilding(scene), true, 'the glass seen from behind is not there yet');
+  done = true;
+  await built;
+  assert.equal(isBuilding(scene), false);
+});
+
 test('shaders that fail are told to who asked, and hold nothing back', async () => {
   const renderer = card();
   const scene = new Scene();

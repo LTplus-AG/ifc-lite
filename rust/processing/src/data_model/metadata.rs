@@ -10,7 +10,7 @@ use super::jobs::SplitDecoder;
 use super::spatial::is_spatial_type;
 use super::types::{EntityJob, EntityMetadata};
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
-use ifc_lite_core::{DecodedEntity, StepListItems};
+use ifc_lite_core::{slot, DecodedEntity, StepListItems};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -63,7 +63,8 @@ fn refused_container_row(job: &EntityJob, record: &[u8]) -> EntityMetadata {
         object_type: None,
         tag: None,
         predefined_type: None,
-        has_geometry: ifc_lite_core::has_geometry_by_name(job.type_name),
+        // Not read, and a refused record is never meshed.
+        has_geometry: false,
     }
 }
 
@@ -78,7 +79,7 @@ pub(super) fn extract_entity_metadata(
     // lookup runs once per type per rayon split.
     jobs.par_iter()
         .map_init(
-            || (SplitDecoder::new(content, entity_index).reporting_to(refused), FxHashMap::<&str, RootSlots>::default()),
+            || (SplitDecoder::new(content, entity_index).reporting_to(refused), FxHashMap::<&str, (RootSlots, bool, bool)>::default()),
             |(decoders, memo), job| {
                 let entity = match decoders.next_job(job).decode_at(job.start, job.end) {
                     Ok(entity) => entity,
@@ -88,7 +89,6 @@ pub(super) fn extract_entity_metadata(
                     }
                     Err(_) => return None,
                 };
-                let has_geometry = ifc_lite_core::has_geometry_by_name(job.type_name);
 
                 // Root attributes at the SAME schema-registry positions the WASM
                 // path resolves them (issue #1765) — see slots.rs (IFC4 positions
@@ -97,9 +97,18 @@ pub(super) fn extract_entity_metadata(
                 // holds for `IfcRoot` subtypes. `IfcClassification`, for example,
                 // has no GlobalId at all and its Name sits at index 3, not 2
                 // (issue #3949).
-                let idx = *memo.entry(job.type_name).or_insert_with(|| {
-                    RootSlots::for_type(job.type_name).unwrap_or(RootSlots::UNKNOWN_TYPE_FALLBACK)
+                let (idx, container, class_has_geometry) = *memo.entry(job.type_name).or_insert_with(|| {
+                    let slots = RootSlots::for_type(job.type_name).unwrap_or(RootSlots::UNKNOWN_TYPE_FALLBACK);
+                    // The project is a context, not a product: it has no Representation.
+                    let container = is_spatial_type(job.type_name) && !job.type_name.eq_ignore_ascii_case("IFCPROJECT");
+                    (slots, container, ifc_lite_core::has_geometry_by_name(job.type_name))
                 });
+                // A container has geometry only with a Representation of its own,
+                // as in packages/parser: its class alone says nothing (#14614).
+                let has_geometry = match entity.attr(slot::IfcProduct::REPRESENTATION) {
+                    representation if container => representation.is_some_and(|value| !value.is_null()),
+                    _ => class_has_geometry,
+                };
                 let global_id = string_at(&entity, idx.global_id);
                 let name = string_at(&entity, idx.name);
                 let description = string_at(&entity, idx.description);

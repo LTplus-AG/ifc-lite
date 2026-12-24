@@ -2,20 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { edgeSurvives, isSpaceLikeSpatialTypeName, isStoreyLikeSpatialTypeName, RelationshipType } from '@ifc-lite/data';
+import { isSpaceLikeSpatialTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { effectiveSpatialEdges } from './effective-spatial-edges.js';
 import type { EffectiveSpatialContext } from './effective-spatial-members.js';
 import { normalizeIfcTypeName } from './ifc-schema.js';
-
-/** The relationships a product reaches its storey through, in the order they are tried. */
-const PARENT_RELATIONS = [RelationshipType.ContainsElements, RelationshipType.Aggregates] as const;
-type ParentRelation = (typeof PARENT_RELATIONS)[number];
-/** Nesting counts as aggregation: the parser files `IfcRelNests` under `Aggregates` too (`REL_TYPE_MAP`). */
-const RELATION_TYPES: ReadonlyMap<string, ParentRelation> = new Map<string, ParentRelation>([
-  ['IFCRELCONTAINEDINSPATIALSTRUCTURE', RelationshipType.ContainsElements],
-  ['IFCRELAGGREGATES', RelationshipType.Aggregates],
-  ['IFCRELNESTS', RelationshipType.Aggregates],
-]);
 
 /** Resolve a product's containing storey after queued containment and aggregate edits. */
 export function effectiveStoreyId(
@@ -41,41 +32,16 @@ export function effectiveStoreyResolver(
   if (!spatial) return () => undefined;
   if (!context) return (expressId) => spatial.elementToStorey.get(expressId);
 
-  const superseded = (id: number) => context.isDeleted(id)
-    || context.relationships.supersededSourceIds.has(id);
   const isStorey = (id: number) => isStoreyLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
   const isSpace = (id: number) => isSpaceLikeSpatialTypeName(normalizeIfcTypeName(context.typeName(id)));
 
-  const queuedParents = new Map<ParentRelation, Map<number, number[]>>(
-    PARENT_RELATIONS.map((type) => [type, new Map<number, number[]>()]),
-  );
-  for (const relation of context.relationships.relationships) {
-    const type = RELATION_TYPES.get(relation.relationshipType.toUpperCase());
-    const parents = type === undefined ? undefined : queuedParents.get(type);
-    if (!parents) continue;
-    for (const id of relation.related) parents.set(id, [...(parents.get(id) ?? []), ...relation.relating]);
-  }
-  /** Live parents of `id` through one relationship type: source edges in file order, then queued ones. */
-  const parentsOf = (id: number, type: ParentRelation): number[] => {
-    const edges = store.relationships.inverse.getEdges(id, type);
-    // A graph that files a nesting only as `Nests` counts as well (#9352).
-    const nested = type === RelationshipType.Aggregates ? store.relationships.inverse.getEdges(id, RelationshipType.Nests) : [];
-    const parents = [...edges, ...nested].filter((edge) => edgeSurvives(edge, superseded)).map((edge) => edge.target);
-    return [...new Set([...parents, ...(queuedParents.get(type)?.get(id) ?? [])])].filter((parent) => !context.isDeleted(parent));
-  };
-
-  const loopOf = aggregationLoops((id) => parentsOf(id, RelationshipType.Aggregates));
+  const edges = effectiveSpatialEdges(store, context);
   /**
    * The ONE parent `id` has in the tree, as in the parsed one
-   * (`computeCanonicalParent`): the first-declared aggregation that closes no
-   * cycle, else the first containment.
+   * (`computeCanonicalParent`): the aggregation it belongs to, else the first
+   * containment.
    */
-  const treeParent = (id: number): number | undefined => {
-    const aggregators = parentsOf(id, RelationshipType.Aggregates);
-    return aggregators.length > 1
-      ? aggregators.find((parent) => loopOf(parent) !== loopOf(id)) ?? aggregators[0]
-      : aggregators[0] ?? parentsOf(id, RelationshipType.ContainsElements)[0];
-  };
+  const treeParent = (id: number): number | undefined => edges.wholeOf(id) ?? edges.containers(id)[0];
   /** The first node from `id` up the tree that `found` accepts, remembered for every node passed. */
   const climber = (found: (id: number) => boolean, up: (id: number) => number | undefined = treeParent) => {
     const known = new Map<number, number | undefined>();
@@ -101,7 +67,7 @@ export function effectiveStoreyResolver(
   const nearestStorey = climber(isStorey, (id) => {
     const parent = treeParent(id);
     if (parent === undefined || !isSpace(id) || isSpace(parent) || isStorey(parent)) return parent;
-    return parentsOf(id, RelationshipType.ContainsElements).find((container) => isStorey(container) && inProject(container)) ?? parent;
+    return edges.containers(id).find((container) => isStorey(container) && inProject(container)) ?? parent;
   });
   const storeyOfSpace = (spaceId: number): number | undefined => {
     const storeyId = nearestStorey(spaceId);
@@ -111,68 +77,42 @@ export function effectiveStoreyResolver(
   return (expressId) => {
     if (context.isDeleted(expressId)) return undefined;
     if (isSpace(expressId)) return storeyOfSpace(expressId);
+    const reached = [expressId];
+    const known = new Set(reached);
+    const reach = (id: number) => { if (!known.has(id)) { known.add(id); reached.push(id); } };
+    /** Other wholes that name a part: they count only when its own one leads to no storey. */
+    let otherWholes: number[] = [];
+    let at = 0;
     // A storey reached without passing a space wins. Through spaces on several
-    // storeys (a malformed file) the lowest express id does, the rule
-    // `claimThroughSpaces` applies to the parsed model.
+    // storeys (a malformed file) the lowest express id does. Both are the rules
+    // `StoreyClaims` applies to the parsed model.
     let throughSpaces: number | undefined;
-    const reached = new Set([expressId]);
-    for (const id of reached) {
-      for (const type of PARENT_RELATIONS) {
-        for (const parent of parentsOf(id, type)) {
-          if (isStorey(parent) && (type === RelationshipType.ContainsElements || !isStorey(id))) {
-            if (inProject(parent)) return parent;
-            continue;
-          }
-          if (!isSpace(parent)) {
-            reached.add(parent);
-            continue;
-          }
-          const storeyId = storeyOfSpace(parent);
-          if (storeyId !== undefined) throughSpaces = Math.min(storeyId, throughSpaces ?? storeyId);
+    const reachSpace = (spaceId: number) => {
+      const storeyId = storeyOfSpace(spaceId);
+      if (storeyId !== undefined) throughSpaces = Math.min(storeyId, throughSpaces ?? storeyId);
+    };
+    while (at < reached.length) {
+      for (; at < reached.length; at++) {
+        const id = reached[at];
+        const containers = edges.containers(id);
+        for (const container of containers) {
+          if (isSpace(container)) reachSpace(container);
+          else if (!isStorey(container)) reach(container);
+          else if (inProject(container)) return container;
         }
+        const whole = edges.wholeOf(id);
+        if (whole === undefined) continue;
+        otherWholes.push(...edges.wholes(id).filter((other) => other !== whole));
+        if (!isStorey(whole) && !isSpace(whole)) reach(whole);
+        // A storey or space holds what it aggregates only if nothing contains it.
+        else if (containers.length > 0) continue;
+        else if (isSpace(whole)) reachSpace(whole);
+        else if (!isStorey(id) && inProject(whole)) return whole;
       }
+      if (throughSpaces !== undefined) return throughSpaces;
+      for (const whole of otherWholes) if (!isStorey(whole) && !isSpace(whole)) reach(whole);
+      otherWholes = [];
     }
-    return throughSpaces;
-  };
-}
-
-/**
- * Names the aggregation loop a node is on: two nodes get the same answer only
- * when each is above the other, so a parent on its child's loop is one that
- * closes a cycle. Tarjan's strongly connected components without recursion; a
- * node is walked once however many are asked about.
- */
-function aggregationLoops(parentsOf: (id: number) => readonly number[]): (id: number) => number {
-  const loop = new Map<number, number>();
-  const order = new Map<number, number>();
-  /** The earliest-visited node known to be on the same loop, as its visit number. */
-  const low = new Map<number, number>();
-  const open: number[] = [];
-  const visit = (id: number) => {
-    order.set(id, order.size);
-    low.set(id, order.get(id)!);
-    open.push(id);
-    return { id, parents: parentsOf(id), next: 0 };
-  };
-  const reachesBackTo = (id: number, position: number) => low.set(id, Math.min(low.get(id)!, position));
-  return (start) => {
-    const path = order.has(start) ? [] : [visit(start)];
-    while (path.length > 0) {
-      const step = path[path.length - 1];
-      if (step.next < step.parents.length) {
-        const parent = step.parents[step.next++];
-        if (!order.has(parent)) path.push(visit(parent));
-        else if (!loop.has(parent)) reachesBackTo(step.id, order.get(parent)!);
-        continue;
-      }
-      path.pop();
-      if (path.length > 0) reachesBackTo(path[path.length - 1].id, low.get(step.id)!);
-      if (low.get(step.id) !== order.get(step.id)) continue;
-      for (let id = -1; id !== step.id;) {
-        id = open.pop()!;
-        loop.set(id, step.id);
-      }
-    }
-    return loop.get(start)!;
+    return undefined;
   };
 }

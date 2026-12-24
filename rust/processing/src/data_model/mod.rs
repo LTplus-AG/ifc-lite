@@ -34,6 +34,7 @@ pub(crate) use material_rows::extract_materials_from_spans;
 pub(crate) use property_value::property_reference_label;
 pub use rooted::DataModelEntities;
 pub use spatial::extract_elevation_if_storey;
+pub(crate) use spatial::owning_wholes;
 pub use types::*;
 
 use classifications::extract_classifications;

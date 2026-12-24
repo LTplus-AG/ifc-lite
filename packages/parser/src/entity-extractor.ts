@@ -142,6 +142,18 @@ export class EntityExtractor {
    * Uses the full reader's lexical and value rules, including STEP comments,
    * escaped strings, typed values and nested aggregates. */
   extractAttribute(ref: EntityRef, index: number): unknown {
+    const token = this.attributeToken(ref, index);
+    return token === undefined ? undefined : this.parseAttributeValue(token);
+  }
+
+  /** Whether attribute `index` is an entity reference (`#12`), also inside a typed value. The other methods of this
+   * class give a reference as its number, which cannot be told from the number `12` (#14664). */
+  isReference(ref: EntityRef, index: number): boolean {
+    return /^(\w+\s*\(\s*)*#/.test(this.attributeToken(ref, index) ?? '');
+  }
+
+  /** The source text of one positional attribute, without the comments in it. */
+  private attributeToken(ref: EntityRef, index: number): string | undefined {
     if (!Number.isInteger(index) || index < 0) return undefined;
     const text = this.source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
     const match = text.match(ENTITY_RECORD_RE);
@@ -151,8 +163,7 @@ export class EntityExtractor {
     if (params === undefined) return undefined;
     const tokens = splitTopLevelItems(params, index + 1);
     const token = tokens[index];
-    if (token === undefined || (!token && index === tokens.length - 1)) return undefined;
-    return this.parseAttributeValue(token);
+    return !token && index === tokens.length - 1 ? undefined : token;
   }
 
   /** Whether a record holds too many values to build (#13610). Reported like

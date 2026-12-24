@@ -23,4 +23,14 @@ describe('selective STEP attribute decoding (#9928)', () => {
       expect(extractor.extractAttribute(ref, -1)).toBeUndefined();
     });
   }
+
+  it('tells a reference from the number that both decode to (#14664)', () => {
+    const bytes = new TextEncoder().encode("#1=IFCWALL(#12,12,/* #1 */ 12,/* 1 */ #12,IFCREAL(#12),IFCREAL ( IFCREAL(#12)),IFCREAL(12.),(#12),'#12',$);");
+    const ref = { expressId: 1, type: 'IFCWALL', byteOffset: 0, byteLength: bytes.length, lineNumber: 1 };
+    const extractor = new EntityExtractor(bytes);
+    expect(extractor.extractEntity(ref)!.attributes.slice(0, 4)).toEqual([12, 12, 12, 12]);
+    expect(Array.from({ length: 11 }, (_, index) => extractor.isReference(ref, index)))
+      .toEqual([true, false, false, true, true, true, false, false, false, false, false]);
+    expect(extractor.isReference(ref, -1)).toBe(false);
+  });
 });

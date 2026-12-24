@@ -20,7 +20,8 @@ function structuralIds(state: OverlaySnapshot): number[] {
   ];
 }
 
-function editedIds(state: OverlaySnapshot): Set<number> {
+/** Entities the records of a session name, collected in one pass. An edit back to the old value counts, unlike in `getEffectiveChanges`. */
+export function editedIds(state: OverlaySnapshot): Set<number> {
   return new Set([
     ...structuralIds(state), ...state.attributeKeysByEntity.keys(),
     ...state.propertyKeysByEntity.keys(), ...state.quantityKeysByEntity.keys(),

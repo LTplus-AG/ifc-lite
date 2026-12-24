@@ -447,12 +447,14 @@ describe('exportParametricIfcx: strings and reports', () => {
     expect(content).toMatch(/=IFCSHAPEASPECT\([^;]*'Body\.',[^;]*;[^]*=IFCSHAPEASPECT\([^;]*'Body@',/);
   });
 
-  it('names what a layer says of a node by a path of child names, which composing layers skips', async () => {
+  it('names the layer of what it leaves out: a path of child names, and a node that is not below the project', async () => {
     const base = storeyModel({ Wall: node('w', 'IfcWall', { children: { V: 'v' } }) }, [node('v', 'IfcValve')]);
     const over = (id: string, ...paths: string[]): IfcxFile => model(paths.map(path => node(path, undefined, { transform: moved(5, 0, 0) })), id);
-    const { issues } = await exportParametricIfcx([base, over('second', 'w/V', 'nowhere/V'), over('third', 'w/V')], { schema: 'IFC4' });
-    expect(issues.map(({ path, effect, message }) => [path, effect, /layer \d \(\w+\)/.exec(message)?.[0]])).toEqual([
-      ['w/V', 'dropped', 'layer 2 (second)'], ['nowhere/V', 'dropped', 'layer 2 (second)'], ['w/V', 'dropped', 'layer 3 (third)'],
+    const { issues } = await exportParametricIfcx([base, over('second', 'w/V', 'nowhere/V', 'loose'), over('third', 'w/V', 'loose')], { schema: 'IFC4' });
+    // No node is called `nowhere`, so `nowhere/V` is the path of a node of its own, as `loose` is.
+    expect(issues.map(({ path, code, effect, message }) => [path, code, effect, message.match(/layer \d \(\w+\)/g)])).toEqual([
+      ['nowhere/V', 'notInProject', 'dropped', ['layer 2 (second)']], ['loose', 'notInProject', 'dropped', ['layer 2 (second)', 'layer 3 (third)']],
+      ['w/V', 'notMapped', 'dropped', ['layer 2 (second)']], ['w/V', 'notMapped', 'dropped', ['layer 3 (third)']],
     ]);
   });
 

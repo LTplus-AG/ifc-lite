@@ -12,7 +12,7 @@ import type { FederatedModel, ViewerState } from '@/store';
 import { hasInstancedShards } from '@/store/instancedShardModels';
 import { selectAnchorGeoref } from '@/lib/geo/select-anchor-georef';
 import { makePlacementManifest, parsePlacementManifest, pivotFrameOffset, pivotFrom, resolvePlacementManifest, type PlacementManifestEntry, type PlacementSource } from './manifest.js';
-import { rebasePlacementPivots, type ModelPlacement, type PlacementState } from './state.js';
+import { placementFor, rebasePlacementPivots, type ModelPlacement, type PlacementState } from './state.js';
 import { equalTranslation, subtractTranslation, ZERO_TRANSLATION, type Translation } from './translation.js';
 
 /** Only coordinate-defining values belong in a frame identity. Descriptions,

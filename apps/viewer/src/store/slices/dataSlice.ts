@@ -7,6 +7,7 @@ import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
+import { dropElementMovesPatch, queueTranslationsPatch } from './data-pending-translations.js';
 import type { PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
@@ -126,7 +127,17 @@ export interface DataSlice {
    * lives in the action that produces the entry.
    */
   pendingMeshTranslations: Map<number, [number, number, number]> | null;
-  setPendingMeshTranslations: (updates: Map<number, [number, number, number]>) => void;
+  /** `editedIn`: the model whose element an edit moved, so that its share of the queue is known (`pendingElementMoves`). */
+  setPendingMeshTranslations: (updates: Map<number, [number, number, number]>, editedIn?: string) => void;
+  /**
+   * The part of `pendingMeshTranslations` that comes from edits, not from
+   * Exploded lifts. The stored copies a heading or alignment starts from hold
+   * these moves already, so they must reach the drawn meshes before it rebuilds
+   * them (`settle-moves.ts`, #14907).
+   */
+  pendingElementMoves: Map<number, { modelId: string; delta: [number, number, number] }> | null;
+  /** Take the edits' share of these elements out of both queues: the caller has drawn it. */
+  dropPendingElementMoves: (ids: Iterable<number>) => void;
   clearPendingMeshTranslations: () => void;
   /**
    * Pending per-entity yaw rotations for the renderer. `globalId → {angle
@@ -193,6 +204,7 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
   pendingMeshRemovals: null,
   pendingMeshEdits: null,
   pendingMeshTranslations: null,
+  pendingElementMoves: null,
   pendingMeshRotations: null,
 
   // Actions
@@ -337,28 +349,9 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     set((state) => replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned)),
   clearPendingMeshEdits: () => set({ pendingMeshEdits: null }),
 
-  setPendingMeshTranslations: (updates) => set((state) => {
-    // Accumulate deltas across calls — a single drag-frame may
-    // bump translateEntity many times before the streaming hook
-    // drains. Existing entries get their delta summed; the
-    // renderer sees one combined translation per entity.
-    const merged = new Map<number, [number, number, number]>(state.pendingMeshTranslations ?? []);
-    for (const [id, delta] of updates) {
-      const existing = merged.get(id);
-      if (existing) {
-        merged.set(id, [
-          existing[0] + delta[0],
-          existing[1] + delta[1],
-          existing[2] + delta[2],
-        ]);
-      } else {
-        merged.set(id, [delta[0], delta[1], delta[2]]);
-      }
-    }
-    return { pendingMeshTranslations: merged };
-  }),
-
-  clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null }),
+  setPendingMeshTranslations: (updates, editedIn) => set((state) => queueTranslationsPatch(state, updates, editedIn)),
+  dropPendingElementMoves: (ids) => set((state) => dropElementMovesPatch(state, ids)),
+  clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null, pendingElementMoves: null }),
 
   setPendingMeshRotations: (updates) => set((state) => {
     // Accumulate angles across calls (a drag may bump rotateEntity many times

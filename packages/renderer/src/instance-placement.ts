@@ -69,18 +69,28 @@ export class InstancePlacements {
   private foldEdits(entry: PlacedBuffer, data: ArrayBuffer, stride: number, canonicalAnchors: Float64Array | undefined): void {
     const view = new DataView(data), { base, written, unframed, frame } = entry;
     const cos = entry.yaw ? Math.cos(entry.yaw.angle) : 1, sin = entry.yaw ? Math.sin(entry.yaw.angle) : 0;
-    const unturned = (x: number, y: number, z: number): [number, number, number] => [x * cos - z * sin, y, x * sin + z * cos];
-    const fold = (now: (axis: number) => number, last: Float32Array | Float64Array, at: number, into: Float64Array, to: number, source: Float64Array | undefined) => {
-      const moved = [0, 1, 2].map((axis) => now(axis) - last[at + axis]);
-      if (moved.every((value) => value === 0)) return;
-      const edit = unturned(moved[0], moved[1], moved[2]);
-      if (source && frame) sourceDisplacement(frame.map, [source[to], source[to + 1], source[to + 2]], edit).forEach((v, axis) => { source[to + axis] += v; });
-      for (let axis = 0; axis < 3; axis++) { into[to + axis] += edit[axis]; last[at + axis] = now(axis); }
+    const fold = (dx: number, dy: number, dz: number, into: Float64Array, source: Float64Array | undefined, at: number) => {
+      const x = dx * cos - dz * sin, z = dx * sin + dz * cos;
+      if (source && frame) {
+        const moved = sourceDisplacement(frame.map, [source[at], source[at + 1], source[at + 2]], [x, dy, z]);
+        for (let axis = 0; axis < 3; axis++) source[at + axis] += moved[axis];
+      }
+      into[at] += x; into[at + 1] += dy; into[at + 2] += z;
     };
+    const { anchorBase, writtenAnchors } = entry;
+    // Runs over every occurrence at each heading step, and nearly always none was edited.
     for (let i = 0; i < written.length / 12; i++) {
-      fold((axis) => view.getFloat32(i * stride + 48 + axis * 4, true), written, i * 12 + 9, base, i * 12 + 9, unframed?.base);
-      if (entry.anchorBase && entry.writtenAnchors && canonicalAnchors) {
-        fold((axis) => canonicalAnchors[i * 3 + axis], entry.writtenAnchors, i * 3, entry.anchorBase, i * 3, unframed?.anchors);
+      const t = i * 12 + 9, byte = i * stride + 48;
+      const x = view.getFloat32(byte, true), y = view.getFloat32(byte + 4, true), z = view.getFloat32(byte + 8, true);
+      if (x !== written[t] || y !== written[t + 1] || z !== written[t + 2]) {
+        fold(x - written[t], y - written[t + 1], z - written[t + 2], base, unframed?.base, t);
+        written[t] = x; written[t + 1] = y; written[t + 2] = z;
+      }
+      if (!anchorBase || !writtenAnchors || !canonicalAnchors) continue;
+      const a = i * 3, ax = canonicalAnchors[a], ay = canonicalAnchors[a + 1], az = canonicalAnchors[a + 2];
+      if (ax !== writtenAnchors[a] || ay !== writtenAnchors[a + 1] || az !== writtenAnchors[a + 2]) {
+        fold(ax - writtenAnchors[a], ay - writtenAnchors[a + 1], az - writtenAnchors[a + 2], anchorBase, unframed?.anchors, a);
+        writtenAnchors[a] = ax; writtenAnchors[a + 1] = ay; writtenAnchors[a + 2] = az;
       }
     }
   }

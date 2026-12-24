@@ -1,1 +1,0 @@
-env PAIR=first bash $HERE/meshes/run.sh 0 1 1 base=bddadb93f62fa7d618b2f1e068f53af290e5cfc9 now=7ee3f79201e96862f69fc85d7894ce416adeabb3 early=1f5e9ddd370e6e4286c8c94240bc2e6f5b642a1e late=31750b3c19cd70a6e9808d79362acdfc52d5ffb4

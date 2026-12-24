@@ -10,6 +10,11 @@ import type { ReviewProblem } from '@/lib/flow/review-session';
 import { mutationRefusal } from './mutation-refusal';
 import { internal, invalidInput, parseJsonInput, stale, unavailable } from './refusals';
 
+/** The card's own sentence stays with the card: scripts read the English `message`. */
+function spoken(problem: ReviewProblem | null) {
+  return problem?.kind === 'not-saved' ? { kind: problem.kind, message: problem.message } : problem;
+}
+
 function checkpointRefusal(problem: ReviewProblem | null, fallback: string) {
   const message = problem?.message ?? fallback;
   if (problem?.kind === 'not-saved' || (problem?.kind === 'refused' && problem.code === 'invalid')) return internal(message);
@@ -54,7 +59,7 @@ export const coordinationFlowRunOperations = [
     });
   }),
   coordination('flow.review', 'Read the native paused checkpoint, exact proposal digest, review state and storage problem.', ['read'], emptySchema, async () => {
-    const { useFlowReview } = await import('@/lib/flow/review-session'); const state = useFlowReview.getState(); return { checkpoint: state.checkpoint, busy: state.busy, problem: state.problem };
+    const { useFlowReview } = await import('@/lib/flow/review-session'); const state = useFlowReview.getState(); return { checkpoint: state.checkpoint, busy: state.busy, problem: spoken(state.problem) };
   }),
   coordination<{ checkpoint_id: string; proposal_digest: string }>('flow.approveReview', 'Approve only the exact native proposal digest against unchanged graph, Player values and source digests. Does not run the resumed graph.', ['configuration'], {
     type: 'object', properties: { checkpoint_id: { type: 'string', minLength: 1, maxLength: 200 }, proposal_digest: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['checkpoint_id', 'proposal_digest'], additionalProperties: false,

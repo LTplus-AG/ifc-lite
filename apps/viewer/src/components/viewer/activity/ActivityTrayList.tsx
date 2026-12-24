@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { shownRefusal } from '@/lib/refusal';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
@@ -56,7 +57,7 @@ function JobRow({ row, onOpen }: { row: ActivityRow; onOpen: (row: ActivityRow) 
       </div>
       {(row.detailKey || row.detail) && (
         <p className={cn('text-2xs', row.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
-          {row.detailKey ? t(row.detailKey, { count: row.detailCount ?? 0 }) : row.detail}
+          {row.detailKey ? t(row.detailKey, { count: row.detailCount ?? 0 }) : shownRefusal({ reason: row.detail ?? '', message: row.detailMessage }, t)}
         </p>
       )}
     </li>

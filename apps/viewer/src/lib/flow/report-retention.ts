@@ -6,6 +6,7 @@ import { savedReportWithProvenance, validateSavedReport, type SavedValidationRep
 import type { ValidationReportsSlice } from '@/store/slices/validationReportsSlice';
 import type { SavedComparisonsSlice } from '@/store/slices/savedComparisonsSlice';
 import { sameReportEvidence } from './report-provenance';
+import { flowError } from './flow-refusals';
 
 export interface ReportRetentionResult {
   id: string;
@@ -22,19 +23,19 @@ const outcome = (id: string, persisted: boolean, duplicate: boolean): ReportRete
 
 /** Supplied result IDs make saving within one run idempotent; a new run supplies new IDs. */
 export async function retainValidationReport(entry: SavedValidationReport, host: ReportRetentionHost): Promise<ReportRetentionResult> {
-  if (!validateSavedReport(entry)) throw new Error('Invalid validation evidence');
+  if (!validateSavedReport(entry)) throw flowError('evidence.validation');
   entry = savedReportWithProvenance(entry);
   const state = host.getState();
   const existing = state.savedValidationReports.find((saved) => saved.id === entry.id);
-  if (existing && !sameReportEvidence(savedReportWithProvenance(existing), entry)) throw new Error(`Validation evidence ID collision: ${entry.id}`);
-  if (await state.saveValidationReportEntry(entry) === null) throw new Error('Validation evidence was refused');
+  if (existing && !sameReportEvidence(savedReportWithProvenance(existing), entry)) throw flowError('evidence.validationId', { id: entry.id });
+  if (await state.saveValidationReportEntry(entry) === null) throw flowError('evidence.refused');
   return outcome(entry.id, host.getState().validationReportsStorage.items[entry.id] === 'saved', !!existing);
 }
 
 export async function retainComparisonReport(entry: SavedComparison, host: ReportRetentionHost): Promise<ReportRetentionResult> {
-  if (!isSavedComparison(entry)) throw new Error('Invalid comparison evidence');
+  if (!isSavedComparison(entry)) throw flowError('evidence.comparison');
   const state = host.getState();
   const existing = state.savedComparisons.find((saved) => saved.id === entry.id);
-  if (existing && !sameReportEvidence(existing, entry)) throw new Error(`Comparison evidence ID collision: ${entry.id}`);
+  if (existing && !sameReportEvidence(existing, entry)) throw flowError('evidence.comparisonId', { id: entry.id });
   return outcome(entry.id, await state.saveComparison(entry), !!existing);
 }

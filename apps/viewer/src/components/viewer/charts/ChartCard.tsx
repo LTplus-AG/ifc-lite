@@ -14,10 +14,11 @@ import type { Aggregation, ChartDataset, ChartSource, ChartSpec, PaletteAssignme
 import { buildEChartsOption } from '@ifc-lite/charts/render';
 import { Button } from '@/components/ui/button';
 import { PlainButton } from '@/components/ui/plain-button';
-import { useTranslation } from '@/i18n/useTranslation';
+import { formatLocaleNumber, localeCount, useTranslation, type UseTranslationResult } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { chartCardAggregation, chartCardDataset, chartCardSlice, chartClashRule, chartFilterSelector } from '@/lib/charts/card-aggregation';
-import { countRows } from '@/lib/charts/row-noun';
+import '@/lib/panel-hints';
+import { panelTitleKey, type WorkspacePanelId } from '@/lib/panels/registry';
 import { isRecordedChart, resolveChartSource } from '@/lib/charts/chart-source';
 import { chartSourceMessage, chartSourceUnavailable } from '@/lib/charts/chart-source-message';
 import { withoutBuckets } from '@/lib/charts/unavailable-aggregation';
@@ -44,17 +45,21 @@ export interface ChartCardProps {
   onAggregation?: (spec: ChartSpec, aggregation: Aggregation | null) => void;
 }
 
-const plural = (n: number, word: string): string => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+type Translate = UseTranslationResult['t'];
 
-/** "6 buckets · 15 elements · 2 without a value" — the card's subtitle; the
- *  row noun follows the source ("4 clashes"), see `countRows` (#5218). */
-export function describeAggregation(aggregation: Aggregation): string {
-  if (aggregation.categories.length === 0 && aggregation.unbucketed === 0) return 'No data';
-  const total = aggregation.spec.measure.agg === 'count' ? countRows(aggregation.total, aggregation.spec.source) : `${aggregation.total.toLocaleString()} ${aggregation.unit ?? ''}`.trim();
-  const rest = aggregation.unbucketed > 0 ? ` · ${aggregation.unbucketed} without a value` : '';
-  const unmeasured = (aggregation.unmeasured ?? 0) > 0 ? ` · ${aggregation.unmeasured} without a measure` : '';
-  const unsupported = (aggregation.unsupported ?? 0) > 0 ? ` · ${aggregation.unsupported} unsupported` : '';
-  return `${plural(aggregation.categories.length, 'bucket')} · ${total}${rest}${unmeasured}${unsupported}`;
+/** "6 buckets · 15 elements · 2 without a value": the card's subtitle. The row
+ *  noun follows the source ("4 clashes"); a printed report has its own English
+ *  words for it (`lib/charts/row-noun.ts`, #5218). */
+export function describeAggregation(aggregation: Aggregation, t: Translate, locale: string): string {
+  const { categories, spec, total, unbucketed, unit, unmeasured = 0, unsupported = 0 } = aggregation;
+  if (categories.length === 0 && unbucketed === 0) return t('panelHint.chart.noData');
+  return [
+    t('panelHint.chart.buckets', localeCount(locale, categories.length)),
+    spec.measure.agg === 'count' ? t(`panelHint.chart.rows.${spec.source}`, localeCount(locale, total)) : `${formatLocaleNumber(locale, total)} ${unit ?? ''}`.trim(),
+    ...(unbucketed > 0 ? [t('panelHint.chart.withoutValue', { count: unbucketed })] : []),
+    ...(unmeasured > 0 ? [t('panelHint.chart.withoutMeasure', { count: unmeasured })] : []),
+    ...(unsupported > 0 ? [t('panelHint.chart.unsupported', { count: unsupported })] : []),
+  ].join(' · ');
 }
 
 /**
@@ -67,29 +72,27 @@ export function describeAggregation(aggregation: Aggregation): string {
  * appends the same way, by the rule's name when it is still known (the
  * clash result that named it may since have been cleared or re-run).
  */
-function subtitleFor(spec: ChartSpec, aggregation: Aggregation | null, filterSelector: string | undefined, filterState: ChartSourceFilterState | undefined, clashRuleLabel: string | undefined): string {
+function subtitleFor(spec: ChartSpec, aggregation: Aggregation | null, filterSelector: string | undefined, filterState: ChartSourceFilterState | undefined, clashRuleLabel: string | undefined, t: Translate, locale: string): string {
   if (filterSelector) {
-    if (filterState?.status === 'error') return shownRefusal(filterState.refusal);
-    if (filterState === undefined || filterState.status === 'resolving') return shownRefusal(featureRefusal('chart.resolving'));
+    if (filterState?.status === 'error') return shownRefusal(filterState.refusal, t);
+    if (filterState === undefined || filterState.status === 'resolving') return shownRefusal(featureRefusal('chart.resolving'), t);
   }
-  if (!aggregation) return 'Cannot aggregate — edit the chart';
-  const summary = describeAggregation(aggregation);
-  const parts = [filterSelector ? `filter: ${filterSelector}` : null, clashRuleLabel ? `rule: ${clashRuleLabel}` : null].filter((p): p is string => p !== null);
+  if (!aggregation) return t('panelHint.chart.cannotAggregate');
+  const summary = describeAggregation(aggregation, t, locale);
+  const parts = [filterSelector ? t('panelHint.chart.filter', { selector: filterSelector }) : null, clashRuleLabel ? t('panelHint.chart.rule', { rule: clashRuleLabel }) : null].filter((p): p is string => p !== null);
   return parts.length > 0 ? `${summary} · ${parts.join(' · ')}` : summary;
 }
 
-/** What fills an empty chart, per source — where the data comes from, in the app's own words. */
-export const EMPTY_HINTS: Record<ChartSource, string> = {
-  elements: 'No elements in scope.',
-  clash: 'No clash results yet — run a clash check (Analyze › Clash).',
-  bcf: 'No BCF topics — open or create topics (Analyze › BCF topics).',
-  schedule: 'No schedule — load one on the Schedule panel.',
-  ids: 'No IDS results yet — run an IDS check (Analyze › IDS check).',
-  compare: 'No comparison yet — compare two models (Analyze › Compare).',
-};
+/** The panel an empty chart gets its data from; the hint names it as the Analyze tab does. */
+const SOURCE_PANEL = { clash: 'clash', bcf: 'bcf', schedule: 'gantt', ids: 'validation', compare: 'compare' } as const satisfies Record<Exclude<ChartSource, 'elements'>, WorkspacePanelId>;
+
+export function emptyHint(source: ChartSource, t: Translate): string {
+  if (source === 'elements') return t('panelHint.chart.empty.elements');
+  return t(`panelHint.chart.empty.${source}`, { menu: t('ribbon.tab.analyze'), command: t(panelTitleKey(SOURCE_PANEL[source])) });
+}
 
 export function ChartCard({ spec, dataset, filterState, link, renderer, onEdit, onDuplicate, onRemove, onAggregation }: ChartCardProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const chartSlice = useViewerStore((s) => s.chartSlice);
   const chartSliceSource = useViewerStore((s) => s.chartSliceSource);
   const chartSliceBuckets = useViewerStore((s) => s.chartSliceBuckets);
@@ -168,7 +171,7 @@ export function ChartCard({ spec, dataset, filterState, link, renderer, onEdit, 
 
   const sourceMessage = chartSourceMessage(source, t);
   const savedReport = source.saved === 'clashReport' && source.status === 'saved';
-  const summary = subtitleFor(spec, aggregation, filterSelector, filterState, clashRuleLabel || clashRule);
+  const summary = subtitleFor(spec, aggregation, filterSelector, filterState, clashRuleLabel || clashRule, t, locale);
   // A saved clash report leads with its own statement (what limits it, then which report it
   // is), so a narrow card cannot truncate the warning away behind the bucket count.
   const subtitle = source.status === 'missing' ? chartSourceUnavailable(source, t)
@@ -204,7 +207,7 @@ export function ChartCard({ spec, dataset, filterState, link, renderer, onEdit, 
               : filteredDataset.rows.length === 0
                 ? filterSelector || clashRule
                   ? t('chartCard.noSourceFilterMatches')
-                  : EMPTY_HINTS[spec.source]
+                  : emptyHint(spec.source, t)
                 : t('chartCard.nothingToBucket'))}
             {source.saved === 'clashReport' && source.status === 'missing' && (
               <Button variant="outline" size="sm" className="ml-2 h-6 shrink-0 px-2 text-xs" onClick={onEdit}>{t('clashChart.chooseSource')}</Button>

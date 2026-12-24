@@ -21,7 +21,9 @@ import { flowReviewEn } from '@/i18n/catalogues/flow-review.en';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
 import { Button } from '@/components/ui/button';
-import { approveReview, loadGraphReview, rejectReview, useFlowReview, viewerSourceDigest, type ReviewProblem } from '@/lib/flow/review-session';
+import { approveReview, loadGraphReview, problemOf, rejectReview, useFlowReview, viewerSourceDigest, type ReviewProblem } from '@/lib/flow/review-session';
+import { flowRefusal } from '@/lib/flow/flow-refusals';
+import { shownRefusal } from '@/lib/refusal';
 import { FlowValuePreview } from './FlowValuePreview';
 import { FLOW_BUTTON, FLOW_PRIMARY_BUTTON } from './flow-button';
 
@@ -37,10 +39,10 @@ const COVERAGE_KEY: Record<string, TranslationKey> = {
   'ai.classify': 'flowReview.coverage.classify', 'ai.summarize': 'flowReview.coverage.summarize', 'ai.extract': 'flowReview.coverage.extract',
 };
 
-function problemText(t: (key: TranslationKey, params?: Record<string, string | number>) => string, problem: ReviewProblem): string {
-  if (problem.kind === 'not-saved') return t('flowReview.notSaved', { reason: problem.message });
+function problemText(t: ReturnType<typeof useTranslation>['t'], problem: ReviewProblem): string {
+  if (problem.kind === 'not-saved') return t('flowReview.notSaved', { reason: shownRefusal({ reason: problem.message, message: problem.shown }, t) });
   if (problem.code === 'graph-changed' || problem.code === 'sources-changed') return t(`flowReview.refused.${problem.code}`);
-  return t('flowReview.refused.other', { reason: problem.message });
+  return t('flowReview.refused.other', { reason: shownRefusal(flowRefusal(`review.${problem.code}`), t) });
 }
 
 export function FlowReviewCheckpoint({ doc, onResume }: {
@@ -55,7 +57,7 @@ export function FlowReviewCheckpoint({ doc, onResume }: {
 
   useEffect(() => {
     loadGraphReview(doc.id).catch((error: unknown) => {
-      useFlowReview.setState({ problem: { kind: 'not-saved', message: error instanceof Error ? error.message : String(error) } });
+      useFlowReview.setState({ problem: problemOf(error) });
     });
   }, [doc.id]);
 

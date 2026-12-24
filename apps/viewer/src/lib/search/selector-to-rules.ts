@@ -9,8 +9,8 @@
  * turns the part of it the path-B evaluator can answer into rules, and names
  * every part it cannot in `unsupported`. Nothing is dropped quietly — a
  * selector that silently matched zero elements is the defect #4091 reported,
- * so a construct this adapter has no rule for has to come back as text the
- * user can read, with the original spelling they typed.
+ * so a construct this adapter has no rule for has to come back as a reason
+ * the user can read, with the original spelling they typed.
  *
  * `+` unions (`IfcSlab + IfcDoor`) adapt into real `FilterGroup[]` — one
  * group per `+`-separated clause, OR'd together, AND within each group —
@@ -46,7 +46,8 @@ import {
   looksLikeQuantitySet,
   quantityNeedsNumber,
   unsupportedOp,
-  quote,
+  unreadable,
+  type SelectorProblem,
 } from './selector-adapt-helpers.js';
 import { adaptMaterial, adaptClassification, adaptLocation, adaptTypeName, adaptParent } from './selector-adapt-keywords.js';
 
@@ -82,7 +83,7 @@ export interface SelectorAdaptResult {
    * omitted AND term would, and a union has no single-group warning banner
    * precedent to fall back on.
    */
-  unsupported: string[];
+  unsupported: SelectorProblem[];
   /** No rule came out and every term is an unknown class or a non-filterable
    *  attribute — what a plain search term (`IFC-Export`, `Level=1`) parses
    *  into. A caller holding a free-text fallback keeps it here. */
@@ -129,7 +130,7 @@ export function selectorToFilterRules(
   // the rest.
   if (isUnion && perGroup.some((g) => g.unsupported.length > 0)) {
     const unsupported = perGroup.flatMap((g, i) =>
-      g.unsupported.map((u) => `group ${i + 1} of ${perGroup.length}: ${u}`),
+      g.unsupported.map((u) => ({ ...u, group: { index: i + 1, total: perGroup.length } })),
     );
     return { groups: [], rules: [], combinator: 'AND', unsupported, readsAsPlainText: false };
   }
@@ -159,8 +160,8 @@ export function selectorToFilterRules(
 function adaptOneGroup(
   filters: readonly SelectorFilter[],
   options: SelectorAdaptOptions,
-): { rules: FilterRule[]; unsupported: string[] } {
-  const unsupported: string[] = [];
+): { rules: FilterRule[]; unsupported: SelectorProblem[] } {
+  const unsupported: SelectorProblem[] = [];
   const classAdds: string[] = [];
   const classAddTexts: string[] = [];
   const classSubtracts: string[] = [];
@@ -177,7 +178,7 @@ function adaptOneGroup(
   for (const filter of filters) {
     if (filter.kind === 'class') {
       if (!isKnownType(filter.name)) {
-        unsupported.push(`${quote(filter.text)}: not an entity name in IFC2X3, IFC4 or IFC4X3`);
+        unsupported.push(unreadable('class', filter.text));
         continue;
       }
       if (filter.negate) classSubtracts.push(filter.name);
@@ -196,7 +197,7 @@ function adaptOneGroup(
       continue;
     }
     const adapted = adaptFilter(filter);
-    if (typeof adapted === 'string') unsupported.push(adapted);
+    if ('problem' in adapted) unsupported.push(adapted);
     else rules.push(adapted);
   }
 
@@ -212,9 +213,7 @@ function adaptOneGroup(
   // it subtracts from whatever the class ADD already produced, which is the
   // same set an AND + `notIn` rule narrows to.
   if (classAdds.length > 0 && globalIdAdds.length > 0) {
-    unsupported.push(
-      `${quote([...classAddTexts, ...globalIdAddTexts].join(', '))}: a class and a GlobalId here both add elements rather than narrow (IfcOpenShell unions additive facets), so this cannot be expressed as one AND filter — run the class and the GlobalId as two separate filters`,
-    );
+    unsupported.push(unreadable('classAndId', [...classAddTexts, ...globalIdAddTexts].join(', ')));
   } else {
     if (classAdds.length > 0) head.push(Rule.ifcType(expandClasses(classAdds, options), 'in'));
     if (globalIdAdds.length > 0) head.push(Rule.globalId(globalIdAdds, 'in'));
@@ -251,12 +250,12 @@ function expandClasses(names: string[], options: SelectorAdaptOptions): string[]
   return expandTypes(names, options.schemaVersion).map(normalizeIfcTypeName);
 }
 
-/** One non-class filter: a rule, or the sentence explaining why there isn't one. */
-function adaptFilter(filter: SelectorFilter): FilterRule | string {
+/** One non-class filter: a rule, or the reason there isn't one. */
+function adaptFilter(filter: SelectorFilter): FilterRule | SelectorProblem {
   switch (filter.kind) {
     case 'globalId':
       // Folded into the globalId rules by the caller; unreachable here.
-      return `${quote(filter.text)}: unexpected GlobalId filter`;
+      return unreadable('unexpected', filter.text);
     case 'attribute':
       return adaptAttribute(filter.name, filter.op, filter.value, filter.text);
     case 'property':
@@ -274,10 +273,10 @@ function adaptFilter(filter: SelectorFilter): FilterRule | string {
     case 'query':
       // Deliberately refused permanently (#4094 maintainer decision): an
       // open key-path grammar, not one bounded rule to interpret.
-      return `${quote(filter.text)}: "query:" value queries are deliberately out of scope — see docs/guide/selector-syntax.md`;
+      return unreadable('query', filter.text);
     case 'class':
       // Folded into the ifcType rules by the caller; unreachable here.
-      return `${quote(filter.text)}: unexpected class filter`;
+      return unreadable('unexpected', filter.text);
   }
 }
 
@@ -286,7 +285,7 @@ function adaptAttribute(
   op: SelectorOp,
   value: SelectorValue,
   text: string,
-): FilterRule | string {
+): FilterRule | SelectorProblem {
   const attribute = name.toLowerCase();
 
   if (attribute === 'globalid') {
@@ -306,23 +305,23 @@ function adaptAttribute(
     if (value.kind === 'string' && (op === '=' || op === '!=')) {
       return Rule.globalId([value.text], op === '=' ? 'in' : 'notIn');
     }
-    return `${quote(text)}: "GlobalId" takes only "=" or "!=" against a literal id, use a bare GlobalId term instead (#4094)`;
+    return unreadable('globalId', text);
   }
 
   if (FILTERABLE_ATTRIBUTES.has(attribute)) {
-    if (value.kind === 'null') return `${quote(text)}: an attribute cannot be compared to NULL`;
+    if (value.kind === 'null') return unreadable('attributeNull', text);
 
     if (attribute === 'predefinedtype') {
       const setOp = setOpFor(op);
-      if (!setOp) return `${quote(text)}: PredefinedType takes only "=" and "!="`;
-      if (value.kind === 'regex') return `${quote(text)}: PredefinedType cannot be matched by a regular expression`;
+      if (!setOp) return unreadable('predefinedTypeOp', text);
+      if (value.kind === 'regex') return unreadable('predefinedTypeRegex', text);
       return Rule.predefinedType([value.text], setOp);
     }
 
     const stringOp = stringOpFor(op, value);
     if (!stringOp) return unsupportedOp(text, op, value);
-    const invalid = regexProblem(value);
-    if (invalid) return `${quote(text)}: ${invalid}`;
+    const invalid = regexProblem(text, value);
+    if (invalid) return invalid;
     return Rule.name(stringOp, literalOf(value), regexValueKind(value));
   }
 
@@ -334,13 +333,13 @@ function adaptAttribute(
   if (value.kind === 'null') {
     if (op === '=') return Rule.attribute(name, 'isNotSet', '');
     if (op === '!=') return Rule.attribute(name, 'isSet', '');
-    return `${quote(text)}: NULL can only be compared with "=" or "!="`;
+    return unreadable('nullOp', text);
   }
   if (value.kind === 'regex') {
     const regexOp = REGEX_OPS[op];
     if (!regexOp) return unsupportedOp(text, op, value);
-    const invalid = regexProblem(value);
-    if (invalid) return `${quote(text)}: ${invalid}`;
+    const invalid = regexProblem(text, value);
+    if (invalid) return invalid;
     return Rule.attribute(name, regexOp, value.source, 'regex');
   }
   const valueOp = VALUE_OPS[op];
@@ -354,10 +353,10 @@ function adaptProperty(
   op: SelectorOp,
   value: SelectorValue,
   text: string,
-): FilterRule | string {
+): FilterRule | SelectorProblem {
   for (const part of [pset, prop]) {
-    const invalid = regexProblem(part);
-    if (invalid) return `${quote(text)}: ${invalid}`;
+    const invalid = regexProblem(text, part);
+    if (invalid) return invalid;
   }
   const setName = literalOf(pset);
   const propName = literalOf(prop);
@@ -373,15 +372,15 @@ function adaptProperty(
     if (quantitySet) return quantityNeedsNumber(text);
     if (op === '=') return Rule.property(setName, propName, 'isNotSet', '', names);
     if (op === '!=') return Rule.property(setName, propName, 'isSet', '', names);
-    return `${quote(text)}: NULL can only be compared with "=" or "!="`;
+    return unreadable('nullOp', text);
   }
 
   if (value.kind === 'regex') {
     if (quantitySet) return quantityNeedsNumber(text);
     const regexOp = REGEX_OPS[op];
     if (!regexOp) return unsupportedOp(text, op, value);
-    const invalid = regexProblem(value);
-    if (invalid) return `${quote(text)}: ${invalid}`;
+    const invalid = regexProblem(text, value);
+    if (invalid) return invalid;
     return Rule.property(setName, propName, regexOp, value.source, { ...names, valueKind: 'regex' });
   }
 

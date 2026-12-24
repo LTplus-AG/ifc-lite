@@ -37,7 +37,7 @@ describe('flow editor ops', () => {
     assert.equal(ok.doc.edges.length, 1);
 
     const wrongKind = connect(ok.doc, registry, { from: ['number-1', 'value'], to: ['property-1', 'entity'] });
-    assert.match(wrongKind.error ?? '', /scalar cannot feed entity/);
+    assert.match(wrongKind.error?.reason ?? '', /scalar cannot feed entity/);
     assert.equal(wrongKind.doc, ok.doc);
 
     // A second source into the same input replaces the first: one source per input.
@@ -47,10 +47,10 @@ describe('flow editor ops', () => {
     assert.equal(replaced.doc.edges[0].from[0], 'select-1');
 
     const missing = connect(ok.doc, registry, { from: ['byType-1', 'nope'], to: ['property-1', 'entity'] });
-    assert.match(missing.error ?? '', /no output "nope"/);
+    assert.match(missing.error?.reason ?? '', /no output "nope"/);
 
     const self = connect(ok.doc, registry, { from: ['property-1', 'value'], to: ['property-1', 'entity'] });
-    assert.match(self.error ?? '', /cannot feed itself/);
+    assert.match(self.error?.reason ?? '', /cannot feed itself/);
   });
 
   it('a cycle through two compare nodes is refused', () => {
@@ -60,7 +60,7 @@ describe('flow editor ops', () => {
     const first = connect(doc, registry, { from: ['compare-1', 'result'], to: ['compare-2', 'a'] });
     assert.equal(first.error, undefined);
     const back = connect(first.doc, registry, { from: ['compare-2', 'result'], to: ['compare-1', 'a'] });
-    assert.match(back.error ?? '', /cycle/);
+    assert.match(back.error?.reason ?? '', /cycle/);
   });
 
   it('removeNode drops its edges and its Player markers; disconnect drops one edge', () => {

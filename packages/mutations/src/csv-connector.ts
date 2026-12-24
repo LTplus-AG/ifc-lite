@@ -51,7 +51,15 @@ export interface ImportStats {
    */
   mutations: Mutation[];
   errors: string[];
+  /** What was thrown behind each of `errors`, in the same order, for a host that words it itself. */
+  failures?: CsvImportFailure[];
   warnings: string[];
+}
+
+/** `import`: the import stopped. `onApplied`: the values were written, but the host's callback threw. */
+export interface CsvImportFailure {
+  readonly during: 'import' | 'onApplied';
+  readonly error: unknown;
 }
 
 /**
@@ -222,7 +230,7 @@ export class CsvConnector {
       // Generate and apply mutations; a throw keeps what was applied (#5958).
       this.applyMatches(matches, mapping, stats.warnings, stats.mutations);
     } catch (error) {
-      stats.errors.push(error instanceof Error ? error.message : 'Unknown error');
+      reportFailure(stats, 'import', error);
     }
     stats.mutationsCreated = stats.mutations.length;
 
@@ -313,7 +321,7 @@ export class CsvConnector {
         } finally {
           // Also on a throw: these writes are in the view already (#5958).
           for (const mutation of applied) stats.mutations.push(mutation);
-          if (applied.length > 0) reportApplied(options.onApplied, applied, stats.errors);
+          if (applied.length > 0) reportApplied(options.onApplied, applied, stats);
         }
 
         const applyProgress = Math.min(i + batchSize, allMatches.length) / allMatches.length;
@@ -330,7 +338,7 @@ export class CsvConnector {
       }
 
     } catch (error) {
-      stats.errors.push(error instanceof Error ? error.message : 'Unknown error');
+      reportFailure(stats, 'import', error);
     }
     stats.mutationsCreated = stats.mutations.length;
 
@@ -371,11 +379,17 @@ export class CsvConnector {
 function reportApplied(
   onApplied: ((mutations: readonly Mutation[]) => void) | undefined,
   applied: readonly Mutation[],
-  errors: string[],
+  stats: ImportStats,
 ): void {
   try {
     onApplied?.(applied);
   } catch (error) {
-    errors.push(`onApplied: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    reportFailure(stats, 'onApplied', error);
   }
+}
+
+function reportFailure(stats: ImportStats, during: CsvImportFailure['during'], error: unknown): void {
+  const message = error instanceof Error ? error.message : 'Unknown error';
+  stats.errors.push(during === 'onApplied' ? `onApplied: ${message}` : message);
+  (stats.failures ??= []).push({ during, error });
 }

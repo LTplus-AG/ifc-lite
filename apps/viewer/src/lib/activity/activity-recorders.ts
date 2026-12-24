@@ -23,6 +23,7 @@
 
 import { en } from '@/i18n/en';
 import type { TranslationKey } from '@/i18n';
+import type { RefusalMessage } from '@/lib/refusal';
 import type { ViewerState } from '@/store';
 import { activeClashRunSession } from '@/hooks/analysisRunCancellation';
 import { activeWorkflowSignal, cancelFlowRun } from '@/lib/flow/run-session';
@@ -45,7 +46,7 @@ interface Watch<B> {
   start: (state: ViewerState) => { job: Parameters<typeof beginActivity>[0]; baseline: B };
   tick?: (state: ViewerState) => Pick<ActivityJob, 'phase' | 'progress' | 'subject'> & { cancel?: (() => void) | null };
   end: (state: ViewerState, baseline: B) =>
-    { outcome: 'completed' | 'partial' | 'failed' | 'cancelled'; detail?: string };
+    { outcome: 'completed' | 'partial' | 'failed' | 'cancelled'; detail?: string; detailMessage?: RefusalMessage };
 }
 
 function watch<B>(store: ViewerStoreLike, spec: Watch<B>): () => void {
@@ -58,8 +59,8 @@ function watch<B>(store: ViewerStoreLike, spec: Watch<B>): () => void {
     }
     if (running && current && spec.tick) updateActivity(current.id, spec.tick(state));
     if (!running && current) {
-      const { outcome, detail } = spec.end(state, current.baseline);
-      finishActivity(current.id, outcome, detail ? { detail } : {});
+      const { outcome, detail, detailMessage } = spec.end(state, current.baseline);
+      finishActivity(current.id, outcome, detail ? { detail, ...(detailMessage && { detailMessage }) } : {});
       current = null;
     }
   };
@@ -100,7 +101,7 @@ function watchFlow(store: ViewerStoreLike): () => void {
     end: (s, { lastRun, signal }) => {
       // Aborted by the Flow panel's Stop, the tray's Cancel, or a superseding change.
       if (signal?.aborted) return { outcome: 'cancelled' };
-      if (s.flowLastError) return { outcome: 'failed', detail: s.flowLastError };
+      if (s.flowLastError) return { outcome: 'failed', detail: s.flowLastError.reason, detailMessage: s.flowLastError.message };
       if (s.flowLastRun && s.flowLastRun !== lastRun) return { outcome: s.flowLastRun.ok ? 'completed' : 'failed' };
       return { outcome: 'cancelled' };
     },

@@ -10,6 +10,9 @@
  * swallowed rather than crashing the panel, same as `BrowserTrackingStore`.
  */
 
+import { refusalFrom, type Refusal } from '../refusal';
+import { flowStorageProblems } from './storage-problems';
+
 const PREFIX = 'ifc-lite-flow-player:';
 const MAX_BYTES = 50_000;
 
@@ -50,16 +53,16 @@ export function loadPlayerValues(graphId: string): Record<string, unknown> {
 }
 
 /** Persists the raw form values for this graph. A failed write is not fatal. */
-export function savePlayerValues(graphId: string, values: Readonly<Record<string, unknown>>): string | null {
+export function savePlayerValues(graphId: string, values: Readonly<Record<string, unknown>>): Refusal | null {
   try {
     const persistable = Object.fromEntries(Object.entries(values).filter(([, value]) => !hasRuntimeResource(value)));
     const text = JSON.stringify(persistable);
-    if (text.length > MAX_BYTES) return 'Player values exceed the storage limit.';
+    if (text.length > MAX_BYTES) return flowStorageProblems.valuesSize;
     localStorage.setItem(PREFIX + graphId, text);
     return null;
   } catch (error) {
     console.warn('[flow] could not save Player values', error);
-    return error instanceof Error ? error.message : String(error);
+    return refusalFrom(error);
   }
 }
 

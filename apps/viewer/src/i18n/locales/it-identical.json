@@ -1858,5 +1858,9 @@
   "editRefusal.element": {
     "value": "{id}: {reason}",
     "reason": "Only punctuation between two parameters; Italian uses the same colon."
+  },
+  "readingRefusal.list": {
+    "value": "{first}; {rest}",
+    "reason": "Joins two reasons with a semicolon; there are no words to translate."
   }
 }

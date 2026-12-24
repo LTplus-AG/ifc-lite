@@ -31,6 +31,7 @@ import { publishBlocker, publishClosesModels } from '@/lib/layers/publish-scope'
 import { asLayerNotLoaded, LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 import { flowPublishEligibility, flowPublishIntent, writingNodes, FLOW_PUBLISH_AUTHOR_KIND, mutationsInRun, countPendingOutsideRun } from '@/lib/flow/publish-provenance';
 import { FLOW_BUTTON } from './flow-button';
+import type { Refusal } from '@/lib/refusal';
 
 const AUTHOR_STORAGE_KEY = 'ifc-lite:layer-author';
 
@@ -48,7 +49,7 @@ function storedAuthor(): string {
 export interface FlowPublishButtonProps {
   readonly registry: NodeRegistry<unknown>;
   readonly lastRun: RunResult | null;
-  readonly lastError: string | null;
+  readonly lastError: Refusal | null;
 }
 
 export function FlowPublishButton({ registry, lastRun, lastError }: FlowPublishButtonProps) {

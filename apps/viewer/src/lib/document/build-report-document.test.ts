@@ -51,7 +51,7 @@ describe('report document preparation (#6612)', () => {
       const document = template();
       document.blocks.push({ ...chart, id: 'live-chart', chart: { ...chart.chart, source } });
       const mappings = [{ blockId: 'mapped', jobId: 'ids' }];
-      assert.match(validateReportDocumentTemplate(document, mappings, [{ jobId: 'ids', kind: 'validation' }]).join('; '), /Live .* chart live-chart/);
+      assert.match(validateReportDocumentTemplate(document, mappings, [{ jobId: 'ids', kind: 'validation' }]).map((e) => e.reason).join('; '), /Live .* chart live-chart/);
       assert.throws(() => buildReportDocument({ template: document, results: results(), mappings }), /Live .* chart live-chart/);
     }
   });
@@ -145,13 +145,13 @@ describe('report document preparation (#6612)', () => {
   it('preflights required mappings, enabled job identity, compatible types and known historical results', () => {
     const source = template();
     assert.deepEqual(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'ids' }], [{ jobId: 'ids', kind: 'validation' }]), []);
-    assert.match(validateReportDocumentTemplate(source, [], [{ jobId: 'ids', kind: 'validation' }]).join('; '), /requires a result mapping/);
-    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'disabled' }], [{ jobId: 'ids', kind: 'validation' }]).join('; '), /Unknown or disabled/);
-    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'compare' }], [{ jobId: 'compare', kind: 'comparison' }]).join('; '), /comparison table block/);
-    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'ids', resultId: 'missing' }], [{ jobId: 'ids', kind: 'validation', resultIds: ['saved'] }]).join('; '), /Unknown result/);
-    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'missing', jobId: 'ids' }], [{ jobId: 'ids', kind: 'validation' }]).join('; '), /Unknown template block/);
+    assert.match(validateReportDocumentTemplate(source, [], [{ jobId: 'ids', kind: 'validation' }]).map((e) => e.reason).join('; '), /requires a result mapping/);
+    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'disabled' }], [{ jobId: 'ids', kind: 'validation' }]).map((e) => e.reason).join('; '), /Unknown or disabled/);
+    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'compare' }], [{ jobId: 'compare', kind: 'comparison' }]).map((e) => e.reason).join('; '), /comparison table block/);
+    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'ids', resultId: 'missing' }], [{ jobId: 'ids', kind: 'validation', resultIds: ['saved'] }]).map((e) => e.reason).join('; '), /Unknown result/);
+    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'missing', jobId: 'ids' }], [{ jobId: 'ids', kind: 'validation' }]).map((e) => e.reason).join('; '), /Unknown template block/);
     source.blocks.push({ kind: 'table', id: 'live', source: { kind: 'validation', rows: 'all', columns: ['rule'] } });
-    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'ids' }], [{ jobId: 'ids', kind: 'validation' }]).join('; '), /Live validation table/);
+    assert.match(validateReportDocumentTemplate(source, [{ blockId: 'mapped', jobId: 'ids' }], [{ jobId: 'ids', kind: 'validation' }]).map((e) => e.reason).join('; '), /Live validation table/);
   });
   it('preserves validated immutable workflow evidence in custom templates and native v10 JSON (#6612)', () => {
     const automation: AutomationReportProvenance = { origin: 'flow', workflowId: 'workflow', runId: 'run', jobId: 'ids', resultId: 'result',

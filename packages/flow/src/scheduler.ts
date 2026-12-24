@@ -115,6 +115,8 @@ export interface RunOptions<H> {
   /** Where tracked nodes read and persist their element sets; absent = every lane is a fresh create. */
   readonly tracking?: TrackingStore;
   readonly signal?: AbortSignal;
+  /** Called with each error entry of the log that a throw or an abort caused, and with what was thrown. */
+  readonly onError?: (entry: RunLogEntry, error: unknown) => void;
   /**
    * Resume after a review: outputs of the nodes that completed before the
    * pause, obtained only from `resumeOutputs` for an approved, claimed
@@ -143,13 +145,18 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
     const node = nodesById.get(nodeId)!;
     const started = Date.now();
     const report = (partial: Omit<NodeReport, 'nodeId' | 'durationMs'>) => reports.push({ nodeId, durationMs: Date.now() - started, ...partial });
-    const fail = (error: string, lanes = 0) => {
+    const logError = (laneKey: string | null, message: string, cause?: { error: unknown }) => {
+      const entry: RunLogEntry = { nodeId, laneKey, level: 'error', message };
+      log.push(entry);
+      if (cause) opts.onError?.(entry, cause.error);
+    };
+    const fail = (error: string, lanes = 0, cause?: { error: unknown }) => {
       failed.add(nodeId);
-      log.push({ nodeId, laneKey: null, level: 'error', message: error });
+      logError(null, error, cause);
       report({ status: 'error', lanes, laneErrors: 0, missing: {}, warnings: [], error });
     };
 
-    if (opts.signal?.aborted) { fail('aborted'); continue; }
+    if (opts.signal?.aborted) { fail('aborted', 0, { error: opts.signal.reason }); continue; }
     const quiet = { lanes: 0, laneErrors: 0, missing: {}, warnings: [] };
     const restored = resume?.get(nodeId);
     if (restored) {
@@ -215,7 +222,7 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
     try {
       plan = planLift(inputs, { lacing, maxCross, laneKeyPort: def.laneKeyPort });
     } catch (err) {
-      fail((err as Error).message);
+      fail((err as Error).message, 0, { error: err });
       continue;
     }
     for (const w of plan.warnings) log.push({ nodeId, laneKey: null, level: 'warn', message: w });
@@ -277,7 +284,7 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
     const markWrote = onceSuccessfulWrite(!!def.writes, () => { writesThisRun += 1; if (opts.cache) opts.cache.writeGeneration += 1; });
     const results: (NodeOutputs | null)[] = [];
     let laneErrors = 0;
-    let nodeError: string | undefined;
+    let nodeError: string | undefined, nodeCause: { error: unknown } | undefined;
     const seenLanes = new Set<string>();
     // Lanes skipped as duplicates yield null like a failed lane but must not
     // count as one: counting them dropped the FIRST lane's fresh entry, and
@@ -306,19 +313,19 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (!plan.lifted) {
-          nodeError = message;
+          nodeError = message; nodeCause = { error: err };
           break;
         }
         laneErrors += 1;
-        log.push({ nodeId, laneKey: lane.laneKey, level: 'error', message });
+        logError(lane.laneKey, message, { error: err });
         results.push(null);
       }
     }
-    if (opts.signal?.aborted) nodeError = 'aborted';
+    if (opts.signal?.aborted) { nodeError = 'aborted'; nodeCause = { error: opts.signal.reason }; }
     if (nodeError !== undefined) {
       if (trackingPlan) opts.tracking?.save(reconcileTrackingProgress(trackingPlan, opts.tracking.load(trackingKey),
         node.type, plan.lanes, results, skippedDuplicates, [], true));
-      fail(nodeError, plan.lanes.length);
+      fail(nodeError, plan.lanes.length, nodeCause);
       continue;
     }
     let removeErrors = 0;
@@ -341,19 +348,19 @@ export async function runFlow<H>(doc: FlowDocument, opts: RunOptions<H>): Promis
           } catch (err) {
             removeErrors += 1;
             failedRemovals.push(gone.laneKey);
-            log.push({ nodeId, laneKey: gone.laneKey, level: 'error', message: `remove ${gone.globalId}: ${err instanceof Error ? err.message : String(err)}` });
+            logError(gone.laneKey, `remove ${gone.globalId}: ${err instanceof Error ? err.message : String(err)}`, { error: err });
           }
         }
       }
       opts.tracking?.save(reconcileTrackingProgress(trackingPlan, opts.tracking.load(trackingKey),
         node.type, plan.lanes, results, skippedDuplicates, failedRemovals));
     }
-    if (opts.signal?.aborted) { fail('aborted', plan.lanes.length); continue; }
+    if (opts.signal?.aborted) { fail('aborted', plan.lanes.length, { error: opts.signal.reason }); continue; }
     let assembled: Map<string, FlowData>;
     try {
       assembled = assemble(plan, def.outputs, results);
     } catch (err) {
-      fail((err as Error).message, plan.lanes.length);
+      fail((err as Error).message, plan.lanes.length, { error: err });
       continue;
     }
     outputs.set(nodeId, assembled);

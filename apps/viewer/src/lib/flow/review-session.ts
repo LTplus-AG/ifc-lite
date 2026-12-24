@@ -34,6 +34,8 @@ import {
 import { useViewerStore } from '@/store';
 import { flowRegistry } from './runner';
 import { browserCheckpointStore, checkpointsOfGraph } from './checkpoint-store';
+import { flowError } from './flow-refusals';
+import { refusalFrom, type RefusalMessage } from '@/lib/refusal';
 
 /** How long one tab may hold a claimed checkpoint before recovery treats it as abandoned. */
 export const REVIEW_LEASE_MS = 10 * 60_000;
@@ -41,7 +43,8 @@ const TAB_OWNER = `tab:${crypto.randomUUID()}`;
 
 export type ReviewProblem =
   | { readonly kind: 'refused'; readonly code: CheckpointError['code'] | 'budget-missing'; readonly message: string }
-  | { readonly kind: 'not-saved'; readonly message: string };
+  /** `message` is English, for operations; `shown` is what the card says instead, when there is a sentence for it. */
+  | { readonly kind: 'not-saved'; readonly message: string; readonly shown?: RefusalMessage };
 
 export interface FlowReviewState {
   /** The open graph's latest checkpoint, or null. */
@@ -63,10 +66,11 @@ export const useFlowReview = create<FlowReviewState>(() => ({ checkpoint: null, 
 
 class BudgetReceiptError extends Error {}
 
-function problemOf(error: unknown): ReviewProblem {
+export function problemOf(error: unknown): ReviewProblem {
   if (error instanceof BudgetReceiptError) return { kind: 'refused', code: 'budget-missing', message: error.message };
   if (error instanceof CheckpointError) return { kind: 'refused', code: error.code, message: error.message };
-  return { kind: 'not-saved', message: error instanceof Error ? error.message : String(error) };
+  const { reason, message: shown } = refusalFrom(error);
+  return { kind: 'not-saved', message: reason, ...(shown && { shown }) };
 }
 
 /** Digest of the model state a run read and left behind: content hashes plus pending mutations. */
@@ -92,7 +96,7 @@ export async function pauseForReview(input: {
   const { values, canPublish = () => true, ...rest } = input;
   try {
     const checkpoint = createCheckpoint({ ...rest, registry: flowRegistry(), sourceDigest: viewerSourceDigest() });
-    if (!(await browserCheckpointStore.write(checkpoint, null))) throw new Error('a checkpoint with this id already exists');
+    if (!(await browserCheckpointStore.write(checkpoint, null))) throw flowError('review.exists');
     if (canPublish()) useFlowReview.setState({ checkpoint, values, executionInputs: structuredClone(input.inputs), problem: null, busy: false });
     return checkpoint;
   } catch (error) {

@@ -20,9 +20,11 @@ import { claimReview, finishReview, pauseForReview, releaseReviewClaim, startRev
 
 import type { BimContext } from '@ifc-lite/sdk';
 import type { NativeModelAdder } from '@/services/coordination-loader';
+import { flowError, flowRefusal, flowRefusalFrom } from './flow-refusals';
+import type { Refusal } from '@/lib/refusal';
 export interface FlowRunOptions { readonly resume?: FlowCheckpoint; readonly expectedDefaultModelId?: string | null }
+/** `error` is English: operations and scripts read it. The Flow panel shows the refusal in the store. */
 export interface NativeFlowOutcome { state: 'completed' | 'paused' | 'failed' | 'cancelled'; result: RunResult | null; error: string | null; checkpoint: FlowCheckpoint | null }
-const FINALIZATION_FAILED = 'Workflow effects may already exist, but the review checkpoint could not be finalized.';
 
 function pendingMutationIds(): Set<string> {
   return new Set([...useViewerStore.getState().undoStacks.values()].flat().map(mutation => mutation.id));
@@ -37,11 +39,12 @@ export class NativeFlowRunner {
     const { bim, addModel } = this;
     const state = useViewerStore.getState(), { flowDoc, activeModelId, models, setFlowLastRun, setFlowRunning } = state;
     const automationGraph = flowDoc ? isAutomationGraph(flowDoc) : false;
-    if (!flowDoc) return { state: 'failed', result: null, error: 'No open workflow.', checkpoint: null };
-    if ((!activeModelId && !automationGraph) || this.running || useViewerStore.getState().flowRunning) return { state: 'failed', result: null, error: 'A workflow requires its native loaded model and an idle runner.', checkpoint: null };
+    if (!flowDoc) return { state: 'failed', result: null, error: flowRefusal('noWorkflow').reason, checkpoint: null };
+    if ((!activeModelId && !automationGraph) || this.running || useViewerStore.getState().flowRunning) return { state: 'failed', result: null, error: flowRefusal('notIdle').reason, checkpoint: null };
     let session;
     try { session = startWorkflowRun(); } catch (error) {
-      setFlowLastRun(null, error instanceof Error ? error.message : String(error)); return { state: 'failed', result: null, error: error instanceof Error ? error.message : String(error), checkpoint: null };
+      const refused = flowRefusalFrom(error);
+      setFlowLastRun(null, refused); return { state: 'failed', result: null, error: refused.reason, checkpoint: null };
     }
     const cancel = () => session.cancel(); signal?.addEventListener('abort', cancel, { once: true }); if (signal?.aborted) cancel();
     const doc = structuredClone(flowDoc);
@@ -104,7 +107,7 @@ export class NativeFlowRunner {
     const { resume, expectedDefaultModelId = activeModelId } = options;
     const defaultModelChanged = () => useViewerStore.getState().activeModelId !== expectedDefaultModelId;
     let finalized: FlowCheckpoint | null = null, paused: FlowCheckpoint | null = null, finalizeFailed = false;
-    let claimed: FlowCheckpoint | null = null, terminal: RunResult | null = null, failure: string | null = null;
+    let claimed: FlowCheckpoint | null = null, terminal: RunResult | null = null, failure: Refusal | null = null;
     try {
       // AI nodes get the Assistant's model, spending one root budget per run; a
       // resume continues the paused run's budget, and its restored nodes need no model.
@@ -115,19 +118,19 @@ export class NativeFlowRunner {
       const preparedInputs = await preflightWorkflow(session, doc, inputs ?? {}, viewerFlowFeatures(true, !!ai), restored);
       session.check();
       if (defaultModelChanged()) {
-        throw new Error('The default model changed during workflow preflight. Inspect Flow state before running again.');
+        throw flowError('defaultModel.preflight');
       }
       const networkGrants = await approveFlowHosts(doc, session.controller.signal, this.confirmHost);
       session.check();
-      if (defaultModelChanged()) throw new Error('The default model changed during network approval.');
+      if (defaultModelChanged()) throw flowError('defaultModel.network');
       if (resume) {
         const reserved = await claimReview(doc, preparedInputs, resume.id);
-        if (!reserved) throw new Error('the reviewed proposal could not be resumed');
+        if (!reserved) throw flowError('resume');
         try {
-          if (defaultModelChanged()) throw new Error('The default model changed while claiming the reviewed checkpoint.');
+          if (defaultModelChanged()) throw flowError('defaultModel.claim');
           session.check();
           claimed = await startReviewClaim(reserved);
-          if (!claimed) throw new Error('The reviewed checkpoint could not be started.');
+          if (!claimed) throw flowError('resumeStart');
         } finally {
           if (!claimed) {
             // A failed release leaves an unused reservation, which recovery can safely reopen.
@@ -136,7 +139,7 @@ export class NativeFlowRunner {
           }
         }
         session.check();
-        if (defaultModelChanged()) throw new Error('The default model changed while starting the reviewed checkpoint.');
+        if (defaultModelChanged()) throw flowError('defaultModel.start');
       }
       const ownedAddModel: typeof addModel = (file, options) => addModel(file, { ...options, workflowOwner: session.id });
       const automation = createAutomationHost(session, doc, ownedAddModel, (artifact) => {
@@ -155,7 +158,7 @@ export class NativeFlowRunner {
         finalized = await finishReview(result, undefined, claimed);
         claimed = null;
         finalizeFailed = !finalized;
-        if (finalizeFailed) throw new Error(FINALIZATION_FAILED);
+        if (finalizeFailed) throw flowError('notFinalized');
       }
       // A proposal awaits review: nothing downstream ran. Save it before showing the run.
       if (result.ok && result.review.length > 0) paused = await pauseForReview({
@@ -166,8 +169,8 @@ export class NativeFlowRunner {
       if (owned()) setFlowLastRun(result, undefined, record(result));
       else setFlowRunning(false);
     } catch (err) {
-      failure = err instanceof Error ? err.message : String(err);
-      if (claimed && !await finishReview(null, failure, claimed)) failure = `${failure} ${FINALIZATION_FAILED}`;
+      failure = flowRefusalFrom(err);
+      if (claimed && !await finishReview(null, failure.reason, claimed)) failure = flowRefusal('alsoNotFinalized', { reason: failure });
       if (owned()) {
         const result = finalizeFailed ? terminal : null;
         setFlowLastRun(result, failure, record(result ?? undefined));
@@ -184,10 +187,10 @@ export class NativeFlowRunner {
     }
     const heldCheckpoint = useFlowReview.getState().checkpoint;
     const checkpoint = paused ?? (heldCheckpoint?.graphId === doc.id ? heldCheckpoint : null);
-    if (session.controller.signal.aborted) return { state: 'cancelled', result: terminal, error: failure, checkpoint: null };
-    if (failure || !terminal?.ok) return { state: 'failed', result: terminal, error: failure ?? 'One or more native workflow nodes failed.', checkpoint: null };
+    if (session.controller.signal.aborted) return { state: 'cancelled', result: terminal, error: failure?.reason ?? null, checkpoint: null };
+    if (failure || !terminal?.ok) return { state: 'failed', result: terminal, error: failure?.reason ?? flowRefusal('nodesFailed').reason, checkpoint: null };
     if (terminal.review.length) return { state: checkpoint?.state === 'prepared' ? 'paused' : 'failed', result: terminal,
-      error: checkpoint?.state === 'prepared' ? null : useFlowReview.getState().problem?.message ?? 'Native review checkpoint was not saved.', checkpoint };
+      error: checkpoint?.state === 'prepared' ? null : useFlowReview.getState().problem?.message ?? flowRefusal('notSaved').reason, checkpoint };
     return { state: 'completed', result: terminal, error: null, checkpoint: finalized ?? checkpoint };
   }
 }

@@ -23,6 +23,8 @@ import { addNode } from '@/lib/flow/editor-ops';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download';
 import { flowToJson } from '@/lib/flow/persistence';
 import { ensureFlowAiNodes, flowRegistry } from '@/lib/flow/runner';
+import { logRefusal } from '@/lib/flow/run-refusals';
+import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useContributedFlows } from '@/hooks/useContributedFlows';
 import { isContributedFlowId } from '@/services/extensions/host-flows.js';
 import { FlowCanvas, useCanvasDropPosition } from './FlowCanvas';
@@ -76,7 +78,7 @@ export function FlowPanel() {
   const setSelected = useViewerStore((s) => s.setFlowSelectedNodeId);
   const { run, canRun } = useFlowRunner();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Refusal | null>(null);
   const view = useViewerStore((s) => s.flowView);
   const setView = useViewerStore((s) => s.setFlowView);
   const registry = flowRegistry();
@@ -127,16 +129,16 @@ export function FlowPanel() {
   const onNew = async () => {
     const name = await promptDialog({ description: t('flowPanel.newPrompt'), defaultValue: t('flowPanel.newDefaultName') });
     if (name === null) return;
-    if (createFlow(name) === null) setNotice(useViewerStore.getState().flowStorageError ? null : t('flowPanel.limitReached'));
+    if (createFlow(name) === null) setNotice(useViewerStore.getState().flowStorageError ? null : refusal('flowPanel.limitReached'));
   };
 
   const onImportFile = async (file: File) => {
     try {
       const doc = parseFlowDocument(await file.text());
-      if (importFlow(doc) === null) setNotice(useViewerStore.getState().flowStorageError ? null : t('flowPanel.limitReached'));
+      if (importFlow(doc) === null) setNotice(useViewerStore.getState().flowStorageError ? null : refusal('flowPanel.limitReached'));
       else setNotice(null);
     } catch (err) {
-      setNotice(t('flowPanel.importFailed', { reason: err instanceof Error ? err.message : String(err) }));
+      setNotice(refusal('flowPanel.importFailed', { reason: refusalFrom(err) }));
     }
   };
 
@@ -147,7 +149,7 @@ export function FlowPanel() {
    * created.
    */
   const onOpenExample = (doc: FlowDocument) => {
-    if (importFlow({ ...doc, id: crypto.randomUUID() }) === null) setNotice(useViewerStore.getState().flowStorageError ? null : t('flowPanel.limitReached'));
+    if (importFlow({ ...doc, id: crypto.randomUUID() }) === null) setNotice(useViewerStore.getState().flowStorageError ? null : refusal('flowPanel.limitReached'));
     else setNotice(null);
   };
 
@@ -171,7 +173,7 @@ export function FlowPanel() {
   const onDuplicateContributed = () => {
     if (!openedContributed) return;
     const copy: FlowDocument = { ...openedContributed.doc, id: crypto.randomUUID() };
-    if (importFlow(copy) === null) setNotice(useViewerStore.getState().flowStorageError ? null : t('flowPanel.limitReached'));
+    if (importFlow(copy) === null) setNotice(useViewerStore.getState().flowStorageError ? null : refusal('flowPanel.limitReached'));
     else setNotice(null);
   };
 
@@ -247,8 +249,8 @@ export function FlowPanel() {
         {contributed.diagnostics.length > 0 && (
           <span className="text-warn">{t('flowPanel.contributed.diagnostics', { count: contributed.diagnostics.length })}</span>
         )}
-        {storageError && <output className="text-warn">{t('automationEditor.graphStorageError', { reason: storageError })}</output>}
-        {notice && <span className="text-warn">{notice}</span>}
+        {storageError && <output className="text-warn">{t('automationEditor.graphStorageError', { reason: shownRefusal(storageError, t) })}</output>}
+        {notice && <span className="text-warn">{shownRefusal(notice, t)}</span>}
       </div>
 
       {flowDoc ? (
@@ -257,7 +259,7 @@ export function FlowPanel() {
             <div className="flex min-h-0 flex-1">
               {!isContributedOpen && <PaletteWithDrop onAdd={onAddNode} />}
               <div className="relative min-w-0 flex-1">
-                <FlowCanvas doc={flowDoc} registry={registry} reports={reports} selectedNodeId={selectedNodeId} onDocChange={onDocChange} onSelect={setSelected} onConnectError={setNotice} />
+                <FlowCanvas doc={flowDoc} registry={registry} reports={reports} lastRun={lastRun} selectedNodeId={selectedNodeId} onDocChange={onDocChange} onSelect={setSelected} onConnectError={setNotice} />
                 {flowDoc.nodes.length === 0 && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground">{t('flowPanel.emptyCanvas')}</div>}
               </div>
               <FlowInspector doc={flowDoc} registry={registry} nodeId={selectedNodeId} lastRun={lastRun} onDocChange={onDocChange} onSelect={setSelected} />
@@ -274,14 +276,14 @@ export function FlowPanel() {
 
       {(lastRun || lastError) && (
         <div className="flex flex-wrap items-center gap-x-3 border-t border-border px-3 py-1 text-2xs" data-flow-run-bar>
-          {lastError && <span className="text-danger">{t('flowPanel.run.failed')}: {lastError}</span>}
-          {lastError?.includes('backend feature "ai"') && <span className="text-warn">{t('flowReview.needsModel')}</span>}
+          {lastError && <span className="text-danger">{t('flowPanel.run.failed')}: {shownRefusal(lastError, t)}</span>}
+          {lastError?.message?.labelKey === 'workflowRefusal.needsAi' && <span className="text-warn">{t('flowReview.needsModel')}</span>}
           {lastRun && (
             <>
               <span className={lastRun.ok ? 'text-ok' : 'text-danger'}>{!lastRun.ok ? t('flowPanel.run.failed') : lastRun.review.length ? t('flowPanel.run.awaitingReview') : t('flowPanel.run.ok')}</span>
               <span className="text-muted-foreground">{t('flowPanel.run.summary', statusCounts)}</span>
               {lastRun.writes > 0 && <span className="text-muted-foreground">{t('flowPanel.run.writes', { count: lastRun.writes })}</span>}
-              {lastRun.log.filter((l) => l.level === 'error').slice(0, 3).map((l, i) => <span key={i} className="text-danger">{l.nodeId}{l.laneKey ? `[${l.laneKey}]` : ''}: {l.message}</span>)}
+              {lastRun.log.filter((l) => l.level === 'error').slice(0, 3).map((l, i) => <span key={i} className="text-danger">{l.nodeId}{l.laneKey ? `[${l.laneKey}]` : ''}: {shownRefusal(logRefusal(l), t)}</span>)}
             </>
           )}
           {!flowRunning && <span className="ml-auto"><AssistantAction source="flowRun" labelKey="assistantSources.flowRun.discussRun" /></span>}

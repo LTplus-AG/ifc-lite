@@ -228,6 +228,16 @@ it('startup metadata matches every lazy definition-editor key and placeholder (L
   }
 });
 
+it('startup metadata matches the lazy workflow, reading and panel texts and their placeholders (#14911)', async () => {
+  const [{ workflowRefusalsEn }, { readingRefusalsEn }, { panelHintsEn }] = await requiredModule(() => Promise.all([
+    import('./catalogues/workflow-refusals.en'), import('./catalogues/reading-refusals.en'), import('./catalogues/panel-hints.en'),
+  ]), 'the texts have catalogues');
+  for (const [key, value] of Object.entries({ ...workflowRefusalsEn, ...readingRefusalsEn, ...panelHintsEn })) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  for (const prefix of ['workflowRefusal', 'readingRefusal', 'panelHint']) assert.equal(lazyMessageParameters(`${prefix}.unknown`), null);
+});
+
 it('startup metadata matches every lazy editing refusal and its placeholders (#14777)', async () => {
   const { editRefusalsEn } = await requiredModule(() => import('./catalogues/edit-refusals.en'), 'the editing refusals have a catalogue');
   for (const [key, value] of Object.entries(editRefusalsEn)) {

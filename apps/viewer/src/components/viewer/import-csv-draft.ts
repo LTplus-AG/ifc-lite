@@ -7,6 +7,7 @@ import { useViewerStore } from '@/store';
 import { featureRefusal } from '@/lib/feature-refusals';
 import { refusalFrom, type Refusal } from '@/lib/refusal';
 import { recordRun } from '@/lib/model-placement/history';
+import { csvImportRefusal } from './csv-import-refusal';
 
 interface CsvImportDraft {
   connector: CsvConnector | null;
@@ -37,7 +38,8 @@ export async function importCsvDraft(p: CsvImportDraft): Promise<void> {
     });
     if (!p.isCurrent()) return;
     p.stats(result); p.progress(null); p.dirty(result.errors.length > 0);
-    if (result.errors.length > 0) p.error({ reason: result.errors.join('\n') });
+    const refused = csvImportRefusal(result);
+    if (refused) p.error(refused);
   } catch (error) {
     console.error('Import failed:', error);
     if (p.isCurrent()) p.error(featureRefusal('csv.importFailed', { reason: refusalFrom(error) }));

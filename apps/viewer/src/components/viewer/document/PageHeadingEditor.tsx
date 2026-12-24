@@ -12,7 +12,8 @@ import { toast } from '@/components/ui/toast';
 import { TEXT_SIZE_MIN, TEXT_SIZE_MAX, type DocumentSpec, type TextFont } from '@/lib/document/types';
 import { PAGE_HEADING_DEFAULTS } from '@/lib/document/page-heading';
 import { PAGE_LOGO_HEIGHT_DEFAULT, PAGE_LOGO_HEIGHT_MIN, PAGE_LOGO_HEIGHT_MAX, type PageBand } from '@/lib/document/page-band';
-import { readImageFile } from '@/lib/document/persistence';
+import { readImageFile } from '@/lib/document/document-file';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { ClampedNumberInput, field } from './BlockEditor.parts';
 import { OptionalColorPicker } from './OptionalColorPicker';
 
@@ -42,7 +43,7 @@ function PageBandEditor({ document, band, onChange }: { document: DocumentSpec; 
         logo: { dataUrl, height: current.document[band]?.logo?.height ?? PAGE_LOGO_HEIGHT_DEFAULT } } });
     }
     catch (error) {
-      if (uploadVersion.current === version) toast.error(error instanceof Error ? error.message : t('document.block.imageReadError'));
+      if (uploadVersion.current === version) toast.error(shownRefusal(refusalFrom(error), t));
     }
     finally { if (uploadVersion.current === version) setBusy(false); }
   };

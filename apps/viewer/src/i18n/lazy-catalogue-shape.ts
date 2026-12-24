@@ -9,6 +9,7 @@ import { paramDefinitionMessageParameters } from './param-definition-catalogue-s
 import { editRefusalMessageParameters } from './edit-refusals-catalogue-shape';
 import { featureRefusalMessageParameters } from './feature-refusals-catalogue-shape';
 import { storageRefusalMessageParameters } from './storage-refusals-catalogue-shape';
+import { reasonMessageParameters } from './reason-catalogues-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
@@ -394,5 +395,6 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
     const tail = key.slice('reviewWorkspace.'.length);
     return Object.hasOwn(reviewMessageShape, tail) ? reviewMessageShape[tail as WorkspaceReviewKey] : null;
   }
-  return a2uiMessageParameters(key) ?? renderPanelMessageParameters(key);
+  const reason = reasonMessageParameters(key);
+  return reason !== undefined ? reason : a2uiMessageParameters(key) ?? renderPanelMessageParameters(key);
 }

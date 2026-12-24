@@ -54,9 +54,10 @@ test('a micro-chunk storm fails', async (t) => {
 test('#14777 the refusal catalogues may load on demand, not at startup', async (t) => {
   const edit = 'const e={a:`The element or its boundary is no longer there`};';
   const feature = 'const f={a:`Add at least one object filter before running a filtered IDS check.`};';
-  const chunks = { 'main.js': 'import"./boot.js";import("./refusals.js");', 'boot.js': 'export {};', 'refusals.js': edit + feature };
+  const others = 'const o=[`Existing saved scripts are unreadable. Export your session scripts before repairing browser storage.`,`A workflow requires its native loaded model and an idle runner.`,`: a class and a GlobalId here both add elements rather than narrow (IfcOpenShell unions additive facets), so this cannot be expressed as one AND filter `,` open or create topics (`];';
+  const chunks = { 'main.js': 'import"./boot.js";import("./refusals.js");', 'boot.js': 'export {};', 'refusals.js': edit + feature + others };
   assert.deepEqual((await checkRefusalsLazy(dist(t, chunks, ['boot.js']))).lazy, ['assets/refusals.js']);
   await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'boot.js': feature }, ['boot.js'])),
     /Startup chunk assets\/boot\.js contains Add at least one object filter/);
-  await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'refusals.js': edit }, ['boot.js'])), /carries feature-refusals code, so this check proves nothing/);
+  await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'refusals.js': edit + others }, ['boot.js'])), /carries feature-refusals code, so this check proves nothing/);
 });

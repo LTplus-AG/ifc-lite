@@ -75,7 +75,7 @@ function applyOperations(before: FlowDocument, patch: FlowPatch): FlowDocument {
       doc = setParam(doc, id, operation.param, operation.op === 'setParam' ? operation.value : undefined);
     } else if (operation.op === 'connect') {
       const result = connect(doc, registry, { from: [resolve(operation.from[0]), operation.from[1]], to: [resolve(operation.to[0]), operation.to[1]] });
-      if (result.error) throw new Error(result.error);
+      if (result.error) throw new Error(result.error.reason);
       doc = result.doc;
     } else if (operation.op === 'disconnect') {
       const id = resolve(operation.to[0]);

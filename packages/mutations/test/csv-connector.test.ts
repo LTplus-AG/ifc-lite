@@ -1506,6 +1506,7 @@ describe('CsvConnector: a mid-import throw keeps the applied writes (#5958)', ()
       onApplied: () => { throw new Error('recorder failed'); },
     });
     expect(stats.errors).toEqual(['onApplied: recorder failed', 'transform failed']);
+    expect(stats.failures?.map(({ during, error }) => [during, (error as Error).message])).toEqual([['onApplied', 'recorder failed'], ['import', 'transform failed']]);
     expect(stats.mutations.map((m) => m.entityId)).toEqual([1]);
   });
 

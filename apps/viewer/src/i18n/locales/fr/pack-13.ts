@@ -139,7 +139,6 @@ export const pack13Fr = {
   "document.block.topicNotLoaded": "{guid} (non chargé)",
   "document.block.pickTopicOption": "Choisir un sujet…",
   "document.block.topicSnapshotLabel": "Capture du point de vue",
-  "document.block.imageReadError": "Impossible de lire l'image",
   "document.addBlock.text": "Texte avec champs",
   "document.addBlock.image": "Image / logo",
   "document.addBlock.chart": "Graphique",

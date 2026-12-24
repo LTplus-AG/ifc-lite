@@ -18,6 +18,7 @@ import { parseSelector } from '@ifc-lite/query';
 import { StringTable, EntityTableBuilder } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { selectorToFilterRules } from './selector-to-rules.js';
+import { selectorProblem } from './selector-problems.js';
 import { Rule, type FilterRule } from '@ifc-lite/rules';
 import { matchPropertyRule } from '@ifc-lite/rules';
 import { stringOpMatches } from '@ifc-lite/rules';
@@ -80,7 +81,8 @@ const qty = (
 function adapt(text: string, schemaVersion = 'IFC4') {
   const result = parseSelector(text);
   if (!result.ok) throw new Error(`${text} did not parse: ${result.error.message}`);
-  return selectorToFilterRules(result.query, { schemaVersion });
+  const read = selectorToFilterRules(result.query, { schemaVersion });
+  return { ...read, unsupported: read.unsupported.map((problem) => selectorProblem(problem).reason) };
 }
 
 /** Rules only, for the cases whose `unsupported` list must be empty. */

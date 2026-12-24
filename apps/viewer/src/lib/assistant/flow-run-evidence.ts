@@ -22,12 +22,13 @@ import { countItems, type FlowDocument, type NodeReport, type NodeStatus, type R
 import type { WorkflowArtifact } from '../flow/artifact';
 import type { FlowRunWindow } from '@/store/slices/flowSlice';
 import { withUpstream } from '../flow/upstream';
+import type { Refusal } from '../refusal';
 import { flowParamDefs } from '../flow/param-kinds';
 
 type FlowRunState = {
   flowDoc: FlowDocument | null;
   flowLastRun: RunResult | null;
-  flowLastError: string | null;
+  flowLastError: Refusal | null;
   flowLastRunWindow: FlowRunWindow | null;
   flowRunWarnings: readonly string[];
   flowArtifacts: readonly WorkflowArtifact[];
@@ -36,7 +37,7 @@ type FlowRunState = {
 /** The native run a `flowRun` snapshot describes (its adapter identity). */
 export interface FlowRunPin {
   readonly run: RunResult | null;
-  readonly error: string | null;
+  readonly error: Refusal | null;
   readonly window: FlowRunWindow | null;
 }
 
@@ -107,7 +108,7 @@ function redactValue(value: unknown, depth = 0): unknown {
 }
 
 /** `window`: `useFlowRunner` records it once a run started, including one that then threw. */
-export function flowRunVerdict(run: RunResult | null, error: string | null, window: FlowRunWindow | null): FlowRunVerdict {
+export function flowRunVerdict(run: RunResult | null, error: Refusal | null, window: FlowRunWindow | null): FlowRunVerdict {
   // An error with an empty message is still an error.
   if (!run) return error !== null ? (window ? 'failed' : 'refused') : 'not-run';
   if (!run.ok) return 'failed';
@@ -159,7 +160,7 @@ export function flowRunDiagnostics(state: FlowRunState): FlowRunDiagnostics | nu
   return {
     graphId: doc.id,
     verdict: flowRunVerdict(run, state.flowLastError, state.flowLastRunWindow),
-    refusal: state.flowLastError !== null ? text(state.flowLastError) : null,
+    refusal: state.flowLastError !== null ? text(state.flowLastError.reason) : null,
     durationMs: window ? window.end - window.start : null,
     writes: run?.writes ?? null,
     nodes: run ? run.reports.slice(0, MAX_NODES).map(report => nodeDiagnostic(report, run, doc, branch)) : [],

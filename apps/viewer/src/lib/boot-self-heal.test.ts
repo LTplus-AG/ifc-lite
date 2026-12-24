@@ -28,7 +28,7 @@ function bootScript(): string {
 /** What the browser does with the retry count. Both stores work unless a test says otherwise. */
 interface Stores {
   session?: 'throws' | 'drops' | { stuckAt: string };
-  cookie?: 'dropped';
+  cookie?: 'dropped' | 'unwritable';
 }
 
 function harness(initialChildren: number, stores: Stores = {}): BootHarness {
@@ -42,7 +42,10 @@ function harness(initialChildren: number, stores: Stores = {}): BootHarness {
   const document = {
     readyState: 'complete',
     get cookie() { return cookie; },
-    set cookie(value: string) { if (stores.cookie !== 'dropped') cookie = value; },
+    set cookie(value: string) {
+      if (stores.cookie === 'unwritable') throw new Error('SecurityError');
+      if (stores.cookie !== 'dropped') cookie = value;
+    },
     getElementById: (id: string) => id === 'root' ? root : null,
     querySelector: () => null,
     addEventListener: (type: string, listener: Listener) => {
@@ -116,5 +119,10 @@ describe('inline boot self-heal', () => {
     assert.equal(neverMounted({ cookie: 'dropped' }), 1);
     assert.equal(neverMounted({ session: 'throws' }), 1);
     assert.equal(neverMounted({ session: 'drops' }), 1);
+  });
+
+  it('a cookie that throws does not hide a count that sessionStorage kept (#14900)', () => {
+    assert.equal(neverMounted({ cookie: 'unwritable' }), 1);
+    assert.equal(neverMounted({ session: 'drops', cookie: 'unwritable' }), 0);
   });
 });

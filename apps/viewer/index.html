@@ -130,8 +130,11 @@
           // 120s: long enough to survive a reload, short enough that a later
           // genuine deploy in the same tab can self-heal again.
           document.cookie = COUNT_COOKIE + '=' + n + '; path=/; Max-Age=120; SameSite=Lax';
+        } catch (e) { warn('cookie unwritable: ' + e); }
+        // Apart from the writes: one store that throws must not hide that the other kept it.
+        try {
           return attempts() === n;
-        } catch (e) { warn('could not persist reload count: ' + e); }
+        } catch (e) { warn('could not read the reload count back: ' + e); }
         return false;
       }
       function mounted() {

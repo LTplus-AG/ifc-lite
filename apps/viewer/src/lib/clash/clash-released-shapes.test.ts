@@ -28,6 +28,7 @@ import { seedCoincidentWalls } from '@/test/clash-run-fixture';
 import { clashWorkerWasmBuilt, installClashWorker } from '@/test/clash-worker-fixture';
 import { buildShardBytes } from '@/test/instanced-shard-fixture';
 import { buildClashCatalog } from './clash-catalog';
+import { createClashDetection } from './clash-native-detection';
 import { runDuplicatesWithWorkers } from './clash-duplicates-worker';
 import { ClashRunInterruptedError } from './one-storey-height';
 import { runClashWithWorkers } from './clash-worker-runner';
@@ -322,3 +323,32 @@ it('#14887 a clash run says that the models changed when one loses its shapes an
   });
   await assert.rejects(RUNS[0].detect(), (err) => err instanceof ClashRunInterruptedError && err.why === 'modelsChanged');
 });
+
+/** The panel's engine without workers: what it finds, or what it says instead. */
+async function withoutWorkers(what: 'run' | 'duplicates') {
+  useViewerStore.setState({ clashResult: null, clashError: null, clashErrorKind: null });
+  const detection = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation: () => {} });
+  await (what === 'run' ? detection.run([RULE]) : detection.runDuplicates());
+  const { clashResult, clashError, clashErrorKind } = useViewerStore.getState();
+  return clashError ?? clashErrorKind ?? found(clashResult!.clashes);
+}
+for (const what of ['run', 'duplicates'] as const) {
+  it(`#14902 without workers, a clash ${what} finds the same when B is released while A is read back`, async (t) => {
+    await seedCoincidentWalls(2, 4);
+    await back(t);
+    const undisturbed = await withoutWorkers(what);
+    assert.equal(undisturbed.length, 6, 'setup: four walls in one place');
+    release('A');
+    const releases = releaseWhileReading(t, () => release('B'));
+    assert.deepEqual(await withoutWorkers(what), undisturbed);
+    assert.ok(releases() > 0, 'setup: B was released while A was read');
+  });
+
+  it(`#14902 without workers, a clash ${what} names the released model when it has no stored copy`, async () => {
+    await seedCoincidentWalls(2, 4);
+    release('B');
+    assert.match(String(await withoutWorkers(what)), /“B\.ifc”/);
+    assert.equal(useViewerStore.getState().clashErrorKind, 'unavailable');
+    assert.equal(useViewerStore.getState().clashResult, null);
+  });
+}

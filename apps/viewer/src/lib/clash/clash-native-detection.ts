@@ -19,7 +19,7 @@ import {
   type ClashResult,
   type ClashRule,
 } from '@ifc-lite/clash';
-import { gatherClashElements } from '@/lib/clash/gather-elements';
+import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
 import { ClashSetFilterRefusal, withResolvedClashSetFilters } from '@/lib/clash/set-filter-resolve';
 import { rememberFederationIdentity, type ClashFederationIdentity } from '@/lib/clash/federation-identity';
 import { federationIsCurrent } from '@/lib/federation/federation-identity';
@@ -194,7 +194,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
 
       const out = await atOneStoreyHeight(abortController.signal, async (signal) => {
-        const gathered = await gatherClashElements();
+        const gathered = await gatherReleasedElements();
         if (!owns()) return null;
         const { elements, exclusions } = gathered;
         if (elements.length === 0) return 'empty';
@@ -351,7 +351,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         }
       }
       // The scan itself does not wait, so gathering is all that can be disturbed.
-      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, () => gatherClashElements());
+      const { elements, exclusions, federationIdentity } = await atOneStoreyHeight(abortController.signal, () => gatherReleasedElements());
       if (!owns()) return;
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');

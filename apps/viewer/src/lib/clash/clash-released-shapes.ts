@@ -19,7 +19,9 @@ import { modelIndices } from '@/lib/model-placement/model-indices';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore, type ViewerState } from '@/store';
+import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import type { FlatPartRef } from './clash-catalog-geom';
+import { gatherClashElements } from './gather-elements';
 import { ClashRunInterruptedError } from './one-storey-height';
 
 /**
@@ -100,4 +102,15 @@ export function refuseReleasedShapes(cause: unknown): never {
   const id = failed !== undefined && state.models.has(failed) ? failed : [...state.models.keys()].find((model) => needsReadback(state, model));
   if (id === undefined) throw cause;
   throw new ModelShapesUnreadableError(state.models.get(id)!, cause);
+}
+
+/** The elements of all models for a run without workers (#14902). Released shapes are read back first; if that fails, the message names the model. */
+export async function gatherReleasedElements(): ReturnType<typeof gatherClashElements> {
+  try {
+    if (modelsToReadBack().size === 0) return await gatherClashElements();
+    return await withReleasedExportGeometry((context) => gatherClashElements(undefined, context), undefined, undefined, { stored: 'skip' });
+  } catch (err) {
+    if (err instanceof GeometryUnavailableError) return refuseReleasedShapes(err);
+    throw err;
+  }
 }

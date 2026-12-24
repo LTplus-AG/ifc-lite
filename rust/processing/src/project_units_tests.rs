@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 #[path = "../tests/common/mixed_units_14634.rs"]
-mod mixed_units;
+pub(crate) mod mixed_units;
 
 use super::*;
 use ifc_lite_core::build_entity_index;

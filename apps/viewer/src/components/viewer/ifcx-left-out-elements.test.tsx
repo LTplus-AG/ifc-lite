@@ -150,8 +150,23 @@ describe('IFCX export names the elements it leaves out (#14869)', () => {
 
   it('a type that was not edited is not called changed', () => {
     const type = { entityId: 51, type: 'IFCWALLTYPE', name: 'Type W', reason: 'type' as const };
-    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [] }, false),
+    assert.deepEqual(ifcxElementNotes({ leftOutElements: [type], parametricDataLeftOut: [], globalIdsLeftOut: [] }, false),
       ['1 type is not in the file, which holds only the elements themselves: Type W']);
+  });
+
+  it('changes only: an edited GlobalId is named, as the file keeps the old one; a full export has it', async () => {
+    const rename = (): void => act(() => { useViewerStore.getState().setAttribute('A', 50, 'GlobalId', guid(99)); });
+    await open(0);
+    rename();
+    await run(true);
+    assert.match(said[0], /^info: /);
+    await waitFor(() => shell().includes('The new GlobalId of 1 element is not in the file, which keeps the old one to match its source: Loose wall'), 'the GlobalId is not mentioned');
+    assert.equal((await written[0].text()).includes(guid(99)), false);
+    cleanup();
+    written = []; said = [];
+    await run();
+    assert.match(said[0], /^success: /);
+    assert.equal((await written[0].text()).includes(guid(99)), true);
   });
 
   it('changes only: an edited wall gets no entry in the tree of the source', async () => {

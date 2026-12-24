@@ -16,7 +16,7 @@ import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
 import { cacheFileBlobs, recordRecentFiles } from '@/lib/recent-files';
-import { offerRefreshRetry, REFRESH_OUTCOME } from '@/lib/refresh-retry';
+import { modelsAwaitingRefreshRetry, offerRefreshRetry, reportRefreshRetried } from '@/lib/refresh-retry';
 import { readFreshFile } from '@/services/file-system-access';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { modelHasMutationFootprint } from '@/store/slices/modelSlice.lifecycle';
@@ -36,6 +36,13 @@ function unsavedChanges(): Map<string, number> {
     if (!counts.has(id) && (state.mutationViews.get(id)?.hasPendingChanges() || hasPendingScheduleEdits(state, id))) counts.set(id, 1);
   }
   return counts;
+}
+
+/** Whether unsaved work of a model that did not load again can still come back with Retry. */
+function workAwaitsRetry(): boolean {
+  const state = useViewerStore.getState();
+  return modelsAwaitingRefreshRetry().some((id) => state.mutationViews.get(id)?.hasPendingChanges() || state.georefMutations.has(id)
+    || (state.scheduleData !== null && hasPendingScheduleEdits(state, id)));
 }
 
 /** Whether a file can be read, up to `end`. The browser refuses one that changed or went away after it was handed out. */
@@ -101,6 +108,8 @@ export function useModelRefresh(
       .sort((a, b) => (a.loadedAt ?? 0) - (b.loadedAt ?? 0));
     if (targets.length === 0) return;
     if (refuseWhileWorkflowBusy(t)) return;
+    // Another refresh would leave these models out, and one of a single model would end the session their edits belong to.
+    if (workAwaitsRetry()) { toast.transientError(t('notices.reload.retryFirst'), 8000); return; }
 
     // Re-read every handle BEFORE clearing anything, so a failed read never leaves the viewer empty.
     const reads = await Promise.all(targets.map(async (model) => ({ model, fresh: await readFreshFile(model.sourceHandle) })));
@@ -168,8 +177,8 @@ export function useModelRefresh(
         losing.length > 0 && t('notices.reload.discarded', { edited: quoted(losing) }),
         waiting.length > 0 && t('notices.reload.onlyRetry', { edited: quoted(waiting) }),
       ].filter(Boolean).join(' ');
-      if (retry) offerRefreshRetry(message, t('common.retry'), failed.map(({ model }) => model.id), retry);
-      else toast.error(message, REFRESH_OUTCOME);
+      if (retry) offerRefreshRetry(message, t('common.retry'), waiting.map(({ model }) => model.id), retry);
+      else toast.error(message);
     };
     if (targets.length === 1) {
       const [read] = ok, reloadedId = crypto.randomUUID();
@@ -186,7 +195,7 @@ export function useModelRefresh(
       });
       if (isLoaded(reloadedId)) {
         restoreModelTags(useViewerStore.getState(), carry, read.model.id, reloadedId);
-        toast.success(t('notices.reload.file', { file: read.fresh.name }), undefined, REFRESH_OUTCOME);
+        toast.success(t('notices.reload.file', { file: read.fresh.name }));
         return;
       }
       // Another model is there: the old one, because the file was refused before anything was replaced and the load's own
@@ -217,7 +226,10 @@ export function useModelRefresh(
       } finally { lease.release(); }
       reportFailed(failed, retry);
       const count = list.filter(({ model }) => isLoaded(model.id)).length;
-      if (count > 0) toast.success(t('notices.reload.models', { count }), undefined, failed.length > 0 ? undefined : REFRESH_OUTCOME);
+      if (count === 0) return;
+      const message = t('notices.reload.models', { count });
+      if (close || failed.length > 0) toast.success(message);
+      else reportRefreshRetried(message);
     };
     // Without the edits of every changed file, also of one without unsaved edits: a redo would apply by record number too.
     await load(ok, () => closeModels(changed));

@@ -280,6 +280,46 @@ describe('Refresh in a shared room (#14860)', () => {
 });
 
 describe('When a model does not load again (#14860)', () => {
+  /** Refresh, where the file of b with unsaved edits does not load. */
+  async function refreshWithoutB(names: string[]): Promise<File> {
+    for (const name of names) save(name);
+    await open(names);
+    editProperty('b.ifcx');
+    const file = disk.get('b.ifcx')!;
+    const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
+    await refresh();
+    return file;
+  }
+
+  for (const names of [['a.ifcx', 'b.ifcx'], ['a.ifcx', 'b.ifcx', 'c.ifcx']]) {
+    it(`Refresh instead of Retry does not take its edits away, with ${names.length - 1} other model(s) open`, async () => {
+      const file = await refreshWithoutB(names);
+      const others = [...state().models.values()].map(({ ifcDataStore }) => ifcDataStore);
+      await refresh();
+      assert.deepEqual([...state().models.values()].map(({ ifcDataStore }) => ifcDataStore), others, 'nothing was loaded again');
+      assert.match(messages().join(' '), /Use "Retry" in the message, or close that message/);
+      assert.deepEqual(edited(), ['b.ifcx']);
+      reads(file, SAMPLE);
+      assert.ok(button('Retry'), 'Retry is still offered');
+      act(() => button('Retry')!.click());
+      await waitFor(() => isOpen('b.ifcx') && !state().loading, 'the file is loaded');
+      assert.deepEqual(edited(), ['b.ifcx']);
+      await refresh();
+      assert.match(messages().join(' '), new RegExp(`Refreshed ${names.length} models`), 'and Refresh works again');
+    });
+  }
+
+  it('Refresh works again when the message was closed, and nothing waits for a Retry that is not offered', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    const { modelsAwaitingRefreshRetry } = await import('@/lib/refresh-retry');
+    assert.deepEqual(modelsAwaitingRefreshRetry(), ['b.ifcx']);
+    act(() => { for (const { id } of getToasts()) dismiss(id); });
+    save('a.ifcx', SAMPLE.slice(0, SAMPLE.length / 2));
+    await refresh();
+    assert.match(messages().join(' '), /Could not load again: "a\.ifcx"/, 'a message without Retry');
+    assert.deepEqual(modelsAwaitingRefreshRetry(), []);
+  });
+
   it('Retry on the error card does not discard an edit made in the model that was opened again instead', async () => {
     save('a.ifcx');
     await open(['a.ifcx']);
@@ -297,12 +337,7 @@ describe('When a model does not load again (#14860)', () => {
   });
 
   it('Retry in the message loads an unchanged file under its id, so its edits are back', async () => {
-    save('a.ifcx'); save('b.ifcx');
-    await open(['a.ifcx', 'b.ifcx']);
-    editProperty('b.ifcx');
-    const file = disk.get('b.ifcx')!;
-    const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
-    await refresh();
+    const file = await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     assert.equal(isOpen('b.ifcx'), false);
     assert.match(messages().join(' '), /Refreshed 1 model(?!s)/);
     assert.match(messages().join(' '), /Could not load again: "b\.ifcx".*Opening the files again does not/);
@@ -319,12 +354,7 @@ describe('When a model does not load again (#14860)', () => {
   });
 
   it('so does Retry on the error card, and the message goes', async () => {
-    save('a.ifcx'); save('b.ifcx');
-    await open(['a.ifcx', 'b.ifcx']);
-    editProperty('b.ifcx');
-    const file = disk.get('b.ifcx')!;
-    const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
-    await refresh();
+    const file = await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     const retry = state().lastLoadRetry;
     assert.ok(retry, 'the error card offers Retry');
     reads(file, SAMPLE);

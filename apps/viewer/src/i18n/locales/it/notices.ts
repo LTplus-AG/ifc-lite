@@ -99,6 +99,7 @@ export const noticesIt = {
   'notices.reload.failed': 'Impossibile ricaricare {files}. Riprova oppure apri di nuovo i file.',
   'notices.reload.discarded': 'Le modifiche non esportate di {edited} sono state scartate.',
   'notices.reload.onlyRetry': 'Solo "Riprova" può ripristinare le modifiche non esportate di {edited}. Aprire di nuovo i file non le ripristina.',
+  'notices.reload.retryFirst': 'Un modello che non è stato ricaricato contiene ancora modifiche non esportate. Usa "Riprova" nel messaggio, oppure chiudi quel messaggio per rinunciare alle modifiche. Poi aggiorna.',
   'notices.reload.discardConfirm': 'Scarta e aggiorna',
   'notices.reload.discardDescription': {
     one: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifica non esportata, perché potrebbe finire su un altro elemento. L’operazione non si può annullare. Per conservarla in un file, annulla ed esportala prima.',

@@ -98,6 +98,7 @@ export const noticesEn = {
   'notices.reload.failed': 'Could not load again: {files}. Retry, or open the files again.',
   'notices.reload.discarded': 'The unexported changes of {edited} are discarded.',
   'notices.reload.onlyRetry': 'Only "Retry" can bring back the unexported changes of {edited}. Opening the files again does not.',
+  'notices.reload.retryFirst': 'A model that did not load again still has unexported changes. Use "Retry" in the message, or close that message to give the changes up. Then refresh.',
   'notices.reload.discardConfirm': 'Discard and refresh',
   'notices.reload.discardDescription': {
     one: 'Changed on disk, or not comparable: {files}. Refreshing discards {count} unexported change there, because it could end up on another element. This cannot be undone. To keep it in a file, cancel and export it first.',

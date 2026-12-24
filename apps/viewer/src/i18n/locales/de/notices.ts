@@ -99,6 +99,7 @@ export const noticesDe = {
   'notices.reload.failed': 'Konnte nicht erneut geladen werden: {files}. Bitte erneut versuchen oder die Dateien neu öffnen.',
   'notices.reload.discarded': 'Die nicht exportierten Änderungen an {edited} sind verworfen.',
   'notices.reload.onlyRetry': 'Nur „Erneut versuchen“ kann die nicht exportierten Änderungen an {edited} zurückbringen, das neue Öffnen der Dateien nicht.',
+  'notices.reload.retryFirst': 'Ein Modell, das nicht erneut geladen wurde, enthält weiterhin nicht exportierte Änderungen. Zuerst in der Meldung „Erneut versuchen“ wählen oder die Meldung schließen, um die Änderungen aufzugeben. Danach aktualisieren.',
   'notices.reload.discardConfirm': 'Verwerfen und aktualisieren',
   'notices.reload.discardDescription': {
     one: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren wird dort {count} nicht exportierte Änderung verworfen, weil sie an einem anderen Bauteil landen könnte. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',

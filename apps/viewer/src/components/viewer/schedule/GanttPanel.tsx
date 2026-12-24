@@ -21,7 +21,7 @@ import { resolveScheduleSourceModelId } from '@/store/slices/schedule-edit-helpe
 import { isUnboundedStreamingStore, UNBOUNDED_SCHEDULE_REASON } from '@/store/unboundedStreaming';
 import { useIfc } from '@/hooks/useIfc';
 import { isFederationRebuilding } from '@/lib/flow/run-session';
-import { awaitsRefreshRetry } from '@/lib/refresh-retry';
+import { modelsAwaitingRefreshRetry } from '@/lib/refresh-retry';
 import { Button } from '@/components/ui/button';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useTranslation } from '@/i18n';
@@ -112,7 +112,7 @@ export function GanttPanel() {
     const hasPendingSchedule = !!state.scheduleData
       && (state.scheduleIsEdited || state.scheduleData.tasks.some(task => !task.expressId || task.expressId <= 0));
     // Unsaved work waits for its model, which is loaded again or waits for Retry: until then no model, or another one, is active (#14860).
-    if (hasPendingSchedule && (isFederationRebuilding() || awaitsRefreshRetry(state.scheduleSourceModelId))) return;
+    if (hasPendingSchedule && (isFederationRebuilding() || modelsAwaitingRefreshRetry().some(id => id === state.scheduleSourceModelId))) return;
     if (!extracted) {
       if (state.scheduleData) setScheduleData(null);
       return;

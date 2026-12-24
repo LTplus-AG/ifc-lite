@@ -218,7 +218,7 @@ export const pack14Fr = {
   'exportDialog.ifcxGeoref.geographic': 'Le fichier IFCX ne reçoit pas de géoréférencement : le format n’accepte pas de coordonnées géographiques en degrés.',
   'exportDialog.ifcxGeoref.mapUnit': 'Le fichier IFCX ne reçoit pas de géoréférencement : l’unité de la carte ne peut pas être convertie en mètres.',
   'exportDialog.ifcxGeoref.incomplete': 'Le fichier IFCX ne reçoit pas de géoréférencement : il faut un système de coordonnées, Eastings, Northings et OrthogonalHeight.',
-  'exportDialog.ifcxGeoref.invalid': 'Le fichier IFCX ne reçoit pas de géoréférencement : Scale doit être supérieur à 0, l’axe X doit avoir une direction et chaque valeur doit être un nombre.',
+  'exportDialog.ifcxGeoref.invalid': 'Le fichier IFCX ne reçoit pas de géoréférencement : Scale doit être supérieur à 0, aucun facteur ne doit être 0, l’axe X doit avoir une direction et chaque valeur doit être un nombre.',
   'exportDialog.ifcxGeoref.factors': 'Le fichier IFCX ne reçoit pas de géoréférencement : le format n’a qu’une échelle, mais les facteurs diffèrent selon l’axe.',
   'exportDialog.ifcxGeoref.recordEdits': 'Le fichier IFCX ne reçoit pas de géoréférencement : ses entités IFC ont été modifiées directement. Modifiez plutôt le géoréférencement dans le panneau des propriétés.',
   'exportDialog.georefNotWrittenNote': 'Certaines modifications du géoréférencement ne peuvent pas être écrites dans le fichier.',

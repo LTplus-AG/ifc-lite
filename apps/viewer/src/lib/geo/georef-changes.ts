@@ -20,14 +20,15 @@ import {
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
-import { pendingGeorefFields } from './pending-georef-fields';
+import { asInFile, MAP_CONVERSION_FIELDS, pendingGeorefFields, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
 
 /** A cleared text field is an absent one. */
 const stated = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
 
-function differs(edited: object | undefined, shown: object | undefined): boolean {
+/** Whether one of `fields` differs. A room hands over whole records, whose ids and markers are no edits. */
+function differs(fields: readonly string[], edited: object | undefined, shown: object | undefined): boolean {
   const values = shown as Record<string, unknown> | undefined;
-  return Object.entries(edited ?? {}).some(([field, value]) => stated(value) !== stated(values?.[field]));
+  return Object.entries(edited ?? {}).some(([field, value]) => fields.includes(field) && stated(value) !== stated(values?.[field]));
 }
 
 /** The scale and the factors of a conversion, 1 where it states none. */
@@ -76,12 +77,12 @@ export function changesGeoreferencing(
   dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined,
 ): boolean {
   if (!edits) return false;
-  const file = dataStore ? extractGeoreferencingOnDemand(dataStore) : null;
+  const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
   const conversion = mergeMapConversion(file?.mapConversion, undefined);
   const { xAxisAbscissa, xAxisOrdinate, ...others } = edits.mapConversion ?? {};
   return changesAxis(conversion, { xAxisAbscissa, xAxisOrdinate })
-    || differs(others, conversion && { ...conversion, ...scales(conversion) })
-    || differs(edits.projectedCRS, mergeProjectedCRS(file?.projectedCRS, undefined, getIfcLengthUnitScale(dataStore)));
+    || differs(MAP_CONVERSION_FIELDS, others, conversion && { ...conversion, ...scales(conversion) })
+    || differs(PROJECTED_CRS_FIELDS, edits.projectedCRS, mergeProjectedCRS(file?.projectedCRS, undefined, getIfcLengthUnitScale(dataStore)));
 }
 
 type DeletedEntities = { isDeleted(id: number): boolean } | null | undefined;
@@ -169,7 +170,11 @@ export const ifcxGeorefNotes = (leftOut: readonly Ifc5GeoreferenceLeftOut[]): Tr
 export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
   if (!changesGeoreferencing(dataStore, edits)) return undefined;
   const inEffect: { mapConversion: Record<string, unknown>; projectedCRS: Record<string, unknown> } = { mapConversion: {}, projectedCRS: {} };
-  for (const { entity, field, value } of pendingGeorefFields(dataStore, edits)) inEffect[entity][field] = value;
+  const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
+  for (const { entity, field, value } of pendingGeorefFields(dataStore, edits)) {
+    // A factor of 0 is shown as 1, which an undone edit leaves behind.
+    if (value !== 1 || !file?.mapConversion?.zeroFactors?.some((name) => name === field)) inEffect[entity][field] = value;
+  }
   return inEffect;
 }
 

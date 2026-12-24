@@ -195,22 +195,35 @@ describe('edits are merged over the source (#14805)', () => {
   });
 });
 
+const GEOGRAPHIC: Spec = { schema: 'IFC4X3', crs: "IFCGEOGRAPHICCRS('EPSG:4326',$,$,$,$,$)", operation: 'IFCRIGIDOPERATION(#20,#40,IFCPLANEANGLEMEASURE(8.5),IFCPLANEANGLEMEASURE(47.3),400.)' };
+
 describe('what the format cannot hold is left out and named (#14805)', () => {
   const swissCrs = CRS('#30');
   const CASES: Array<[name: string, spec: Spec, edits: Ifc5ExportOptions['georefMutations'], leftOut: object]> = [
     ['no EPSG code', { crs: CRS('#30', "'LV95'") }, undefined, { reason: 'epsgCode', attributes: ['Name'], value: 'LV95' }],
     ['two EPSG codes', { crs: CRS('#30', "'EPSG:2056+EPSG:5728'") }, undefined, { reason: 'epsgCode', attributes: ['Name'], value: 'EPSG:2056+EPSG:5728' }],
+    ['a compound code', { crs: CRS('#30', "'EPSG:2056+5728'") }, undefined, { reason: 'epsgCode', attributes: ['Name'], value: 'EPSG:2056+5728' }],
+    ['a compound code with spaces', {}, { projectedCRS: { name: 'EPSG:2056 + 5728' } }, { reason: 'epsgCode', attributes: ['Name'], value: 'EPSG:2056 + 5728' }],
+    ['a second code after a slash', {}, { projectedCRS: { name: 'EPSG:2056/5728' } }, { reason: 'epsgCode', attributes: ['Name'], value: 'EPSG:2056/5728' }],
+    ['a height system behind the code', {}, { projectedCRS: { name: 'EPSG:2056+LN02' } }, { reason: 'epsgCode', attributes: ['Name'], value: 'EPSG:2056+LN02' }],
+    ['a version before the code', {}, { projectedCRS: { name: 'urn:ogc:def:crs:EPSG:9.8.15:2056' } }, { reason: 'epsgCode', attributes: ['Name'], value: 'urn:ogc:def:crs:EPSG:9.8.15:2056' }],
     ['a cleared name', {}, { projectedCRS: { name: '' } }, { reason: 'epsgCode', attributes: ['Name'], value: '' }],
     ['no conversion', { operation: '' }, undefined, { reason: 'incomplete', attributes: ['IfcMapConversion'] }],
     ['unset coordinates', { operation: 'IFCMAPCONVERSION(#20,#40,$,1200000.,$,$,$,$)' }, undefined, { reason: 'incomplete', attributes: ['Eastings', 'OrthogonalHeight'] }],
     ['a map unit no one knows', {}, { projectedCRS: { mapUnit: 'CUBIT' } }, { reason: 'mapUnit', attributes: ['MapUnit'], value: 'CUBIT' }],
     ['a map unit the parser cannot read', { crs: CRS('#60'), more: "#60=IFCCONTEXTDEPENDENTUNIT(#34,.LENGTHUNIT.,'CUBIT');" }, undefined, { reason: 'mapUnit', attributes: ['MapUnit'] }],
     ['different factors', { schema: 'IFC4X3', operation: 'IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,1.,1.,2.)' }, undefined, { reason: 'factors', attributes: ['FactorX', 'FactorY', 'FactorZ'] }],
+    ['a factor of zero', { schema: 'IFC4X3', operation: 'IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,0.,1.,1.)' }, undefined, { reason: 'invalid', attributes: ['FactorX'] }],
+    ['a factor of zero in the property sets', { ...PROPERTY_SETS, more: PROPERTY_SETS.more!.replace('(#50,#51,#52)', '(#50,#51,#52,#58)').concat("\n#58=IFCPROPERTYSINGLEVALUE('FactorZ',$,IFCREAL(0.),$);") }, undefined, { reason: 'invalid', attributes: ['FactorZ'] }],
+    ['an edited factor of zero', { schema: 'IFC4X3', operation: 'IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,1.,1.,1.)' }, { mapConversion: { factorY: 0 } }, { reason: 'invalid', attributes: ['FactorY'] }],
     ['a Scale of zero', {}, { mapConversion: { scale: 0 } }, { reason: 'invalid', attributes: ['Scale'] }],
     ['a negative Scale', {}, { mapConversion: { scale: -1 } }, { reason: 'invalid', attributes: ['Scale'] }],
     ['a zero axis', {}, { mapConversion: { xAxisAbscissa: 0, xAxisOrdinate: 0 } }, { reason: 'invalid', attributes: ['XAxisAbscissa', 'XAxisOrdinate'] }],
     ['a value that is no number', {}, { mapConversion: { eastings: Number.NaN } }, { reason: 'invalid', attributes: ['Eastings'] }],
-    ['a geographic system', { schema: 'IFC4X3', crs: "IFCGEOGRAPHICCRS('EPSG:4326',$,$,$,$,$)", operation: 'IFCRIGIDOPERATION(#20,#40,IFCPLANEANGLEMEASURE(8.5),IFCPLANEANGLEMEASURE(47.3),400.)' }, undefined, { reason: 'geographic', attributes: ['Name'], value: 'EPSG:4326' }],
+    ['a geographic system', GEOGRAPHIC, undefined, { reason: 'geographic', attributes: ['Name'], value: 'EPSG:4326' }],
+    ['a geographic system under another name', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' } }, { reason: 'geographic', attributes: ['Eastings', 'Northings'] }],
+    ['a geographic system with one projected coordinate', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000 } }, { reason: 'geographic', attributes: ['Northings'] }],
+    ['a geographic system with projected coordinates', GEOGRAPHIC, { mapConversion: { eastings: 2600000, northings: 1200000 } }, { reason: 'geographic', attributes: ['Name'], value: 'EPSG:4326' }],
   ];
   it.each(CASES)('%s', async (_name, spec, georefMutations, leftOut) => {
     const written = write(await load({ crs: swissCrs, ...spec }), { georefMutations });
@@ -249,6 +262,25 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
   it('finds the code in a name that says more', async () => {
     const store = await load({ crs: CRS('#30', "'CH1903+ / LV95 (epsg:2056)'") });
     expect((await read(write(store).content))?.projectedCRS?.name).toBe('EPSG:2056');
+  });
+
+  it.each(["'EPSG:2056 (CH1903+)'", "'CH1903+ / LV95+LN02 (EPSG:2056)'", "'urn:ogc:def:crs:EPSG::2056'"])('finds the code in %s', async (name) => {
+    expect((await read(write(await load({ crs: CRS('#30', name) })).content))?.projectedCRS?.name).toBe('EPSG:2056');
+  });
+
+  it('writes a geographic source once its name and both coordinates were edited', async () => {
+    const georefMutations = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } };
+    const { content, leftOut } = write(await load(GEOGRAPHIC), { georefMutations });
+    expect(leftOut).toEqual([]);
+    expect((await read(content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 400 });
+  });
+
+  it('writes a factor of zero that was edited to 1', async () => {
+    const store = await load({ schema: 'IFC4X3', operation: 'IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,0.,1.,1.)' });
+    expect(extractGeoreferencingOnDemand(store)?.mapConversion?.factorX).toBeUndefined(); // the viewer places it as before
+    const { content, leftOut } = write(store, { georefMutations: { mapConversion: { factorX: 1 } } });
+    expect(leftOut).toEqual([]);
+    expect((await read(content))?.mapConversion?.scale).toBe(1);
   });
 
   it('writes nothing about the position of the site, which is no map conversion', async () => {

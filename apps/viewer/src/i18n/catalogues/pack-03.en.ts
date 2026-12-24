@@ -179,7 +179,7 @@ export const pack03En = {
   'exportDialog.ifcxGeoref.geographic': 'The IFCX file gets no georeferencing: the format holds no geographic coordinates in degrees.',
   'exportDialog.ifcxGeoref.mapUnit': 'The IFCX file gets no georeferencing: the map unit cannot be converted to metres.',
   'exportDialog.ifcxGeoref.incomplete': 'The IFCX file gets no georeferencing: it needs a coordinate reference system, Eastings, Northings and OrthogonalHeight.',
-  'exportDialog.ifcxGeoref.invalid': 'The IFCX file gets no georeferencing: Scale must be above 0, the X axis needs a direction and every value must be a number.',
+  'exportDialog.ifcxGeoref.invalid': 'The IFCX file gets no georeferencing: Scale must be above 0, no factor may be 0, the X axis needs a direction and every value must be a number.',
   'exportDialog.ifcxGeoref.factors': 'The IFCX file gets no georeferencing: the format has one scale, but the factors differ by axis.',
   'exportDialog.ifcxGeoref.recordEdits': 'The IFCX file gets no georeferencing: its IFC records were edited directly. Edit the georeferencing in the properties panel instead.',
   'exportDialog.georefNotWrittenNote': 'Not all georeferencing edits can be written to the file.',

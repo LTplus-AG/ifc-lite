@@ -1203,12 +1203,14 @@ The format holds an EPSG code and one map conversion. `result.stats.georeferenci
 says what is missing, with a `reason` and the IFC attributes:
 
 - Nothing is written when the name of the reference system has no EPSG code or
-  several, when it is a geographic system, when a part of it or `Eastings`,
+  several (`EPSG:2056+5728` is two), when it is a geographic system, when a part of it or `Eastings`,
   `Northings` or `OrthogonalHeight` is not stated, when the map unit cannot be converted,
-  when `Scale` is not above 0, when the X axis has no direction, or when the factors of an
+  when `Scale` is not above 0 or a factor is 0, when the X axis has no direction, or when the factors of an
   `IfcMapConversionScaled` differ by axis. An unset axis or `Scale` takes the default of IFC.
-- Nothing is written when the session edited the IFC records themselves, for
-  example with `setAttribute` on the `IfcMapConversion`. Use `georefMutations`.
+  A geographic source is written once its name, `Eastings` and `Northings` were all edited.
+- Nothing is written when the session edited the IFC records the values were read
+  from, for example with `setAttribute` on the `IfcMapConversion` or on the length
+  unit of the project. Use `georefMutations`.
 - The description, geodetic and vertical datum, projection and zone of the
   reference system have no place in IFCX. They are listed only when they were
   edited, and a well-known text whenever the source has one.

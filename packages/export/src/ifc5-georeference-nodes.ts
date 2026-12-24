@@ -11,9 +11,9 @@
 import { ATTR, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { sourceGlobalIds } from './ifc5-changes-only.js';
-import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
-import type { Ifc5EntityMaps } from './ifc5-entity-maps.js';
+import { ifcxSourceTree, sourceGlobalIds, sourcePaths } from './ifc5-changes-only.js';
+import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { buildIfc5EntityMaps, type Ifc5EntityMaps } from './ifc5-entity-maps.js';
 import { generateUuid, stripNodePathPrefix } from './ifc5-export-helpers.js';
 import { resolveIfc5Georeference, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
@@ -34,6 +34,23 @@ function statedPaths(dataStore: IfcDataStore, maps: Pick<Ifc5EntityMaps, 'pathOf
   });
 }
 
+const isProject = ({ type }: Ifc5EntityRow): boolean => type.toUpperCase() === 'IFCPROJECT';
+
+/**
+ * The path of the project. A changes-only file is laid over its source, which has the value on the project it had before
+ * the session: that one counts, also when it was deleted or another one was added.
+ */
+function projectPath(dataStore: IfcDataStore, options: Ifc5ExportOptions, rows: readonly Ifc5EntityRow[], maps: Pick<Ifc5EntityMaps, 'pathOf' | 'rootPath'>): string {
+  const before = options.changesOnly ? ifc5EntityRows(dataStore, null, false) : rows;
+  const project = before.find(isProject);
+  if (!project) return maps.rootPath;
+  const path = maps.pathOf.get(project.expressId);
+  if (path !== undefined || !options.changesOnly) return path ?? maps.rootPath;
+  const scope = { parentOf: new Map<number, number>(), spatialNodeNames: new Map<number, string>(), treeIds: new Set<number>(), placed: new Set<number>() };
+  const source = buildIfc5EntityMaps(before, () => true, scope, options.stripPathPrefix, () => false, sourcePaths(dataStore, ifcxSourceTree(dataStore)));
+  return source.pathOf.get(project.expressId) ?? maps.rootPath;
+}
+
 /** Put the georeferencing on its nodes. `rows` and `maps` are those of the export. */
 export function writeIfc5Georeference(
   dataStore: IfcDataStore, view: MutablePropertyView | null, options: Ifc5ExportOptions,
@@ -42,13 +59,12 @@ export function writeIfc5Georeference(
   const edits = options.applyMutations !== false ? { mutationView: view, georefMutations: options.georefMutations } : {};
   const { value, leftOut } = resolveIfc5Georeference({ dataStore, ...edits, changesOnly: options.changesOnly });
   if (!value) return { schemas: {}, leftOut };
-  let paths = statedPaths(dataStore, maps, options);
-  if (!paths.length) {
-    const project = rows.find(({ type }) => type.toUpperCase() === 'IFCPROJECT');
-    paths = [(project && maps.pathOf.get(project.expressId)) ?? maps.rootPath];
-  }
-  for (const path of new Set(paths)) {
-    let node = nodes.find((candidate) => candidate.path === path);
+  const stated = statedPaths(dataStore, maps, options);
+  const paths = new Set(stated.length ? stated : [projectPath(dataStore, options, rows, maps)]);
+  const nodeAt = new Map<string, IfcxNodeOutput>(); // the first node of each path
+  for (const node of nodes) if (paths.has(node.path) && !nodeAt.has(node.path)) nodeAt.set(node.path, node);
+  for (const path of paths) {
+    let node = nodeAt.get(path);
     if (!node) nodes.push(node = { path });
     (node.attributes ??= {})[IFCX_GEOREFERENCE] = value;
   }
@@ -68,8 +84,8 @@ export function restoreIfc5Georeference(dataStore: IfcDataStore, view: MutablePr
   if (!value && !lost) return { schemas: {}, leftOut };
   const paths = new Set(data.filter(({ attributes }) => attributes?.[IFCX_GEOREFERENCE] != null).map(({ path }) => path));
   if (value && !paths.size) {
-    const isProject = ({ attributes }: IfcxNode): boolean => (attributes?.[ATTR.CLASS] as { code?: unknown } | null | undefined)?.code === 'IfcProject';
-    paths.add(data.find(isProject)?.path ?? generateUuid(0));
+    const isProjectNode = ({ attributes }: IfcxNode): boolean => (attributes?.[ATTR.CLASS] as { code?: unknown } | null | undefined)?.code === 'IfcProject';
+    paths.add(data.find(isProjectNode)?.path ?? generateUuid(0));
   }
   for (const path of paths) data.push({ path, attributes: { [IFCX_GEOREFERENCE]: value ?? null } });
   return { schemas: value ? IFCX_GEOREFERENCE_SCHEMAS : {}, leftOut };

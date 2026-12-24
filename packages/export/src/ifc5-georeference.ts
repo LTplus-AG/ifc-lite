@@ -12,9 +12,10 @@
 import { checkIfcxGeoreference, type IfcxGeoreference } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  extractGeoreferencingOnDemand, extractLengthUnitScale, georefPsetKey, inferMapUnitScaleFromLabel,
+  extractGeoreferencingOnDemand, extractLengthUnitScale, inferMapUnitScaleFromLabel,
   type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS,
 } from '@ifc-lite/parser';
+import { editsGeoreferenceRecords } from './ifc5-georeference-records.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import { viewerAxisScales, viewerMapUnitScale } from './viewer-georef-scale.js';
 
@@ -24,10 +25,10 @@ export interface Ifc5GeoreferenceLeftOut {
    * `notCarried`: the format has no place for these attributes, and the rest is in the file. For any other reason the
    * file has no georeferencing at all.
    * `epsgCode`: the name of the reference system does not hold exactly one EPSG code.
-   * `geographic`: its coordinates are degrees.
+   * `geographic`: its coordinates are degrees, until the name, Eastings and Northings were all edited.
    * `mapUnit`: the map unit cannot be converted to metres.
    * `incomplete`: these attributes, or the whole record, are missing.
-   * `invalid`: IFCX does not allow these values, such as a Scale of 0 or an axis without a direction.
+   * `invalid`: IFCX does not allow these values, such as a Scale or a factor of 0, or an axis without a direction.
    * `factors`: the factors differ by axis, and the format has one Scale.
    * `recordEdits`: the session edited, deleted or added the IFC records themselves instead of the georeferencing.
    */
@@ -54,9 +55,10 @@ type Edits = NonNullable<StepGeoreferencingOptions['georefMutations']>;
 type Reason = Ifc5GeoreferenceLeftOut['reason'];
 
 const COORDINATES = ['eastings', 'northings', 'orthogonalHeight'] as const;
+const FACTORS = ['factorX', 'factorY', 'factorZ'] as const;
 const NOT_CARRIED = ['description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone'] as const;
 const CRS_FIELDS = ['name', 'mapUnit', ...NOT_CARRIED] as const;
-const CONVERSION_FIELDS = [...COORDINATES, 'xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ'] as const;
+const CONVERSION_FIELDS = [...COORDINATES, 'xAxisAbscissa', 'xAxisOrdinate', 'scale', ...FACTORS] as const;
 const inIfc = (field: string): string => field.charAt(0).toUpperCase() + field.slice(1);
 
 /** The edited values that differ from the source. A host can hand over whole records, or values typed back. */
@@ -69,34 +71,17 @@ function differing<T extends object>(fields: readonly (keyof T)[], edits: Partia
   return found;
 }
 
-const RECORDS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED', 'IFCRIGIDOPERATION', 'IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS', 'IFCWELLKNOWNTEXT'];
-const UNITS = ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCMEASUREWITHUNIT'];
-const READ = new Set([...RECORDS, ...UNITS]);
-
-/** Whether the session changed the records the georeferencing was read from, which the values read do not show. */
-function editsRecords(dataStore: IfcDataStore, view: MutablePropertyView | null | undefined, source: GeoreferenceInfo | null): boolean {
-  if (typeof view?.getEditedEntityIds !== 'function') return false;
-  if (RECORDS.some((type) => !view.getNewEntitiesOfType(type).next().done)) return true;
-  // The property sets that hold it in IFC2X3, with the values in them.
-  const sets = source?.source === 'ePSetMapConversion' ? [source.mapConversion?.id, source.projectedCRS?.id] : [];
-  const read = new Set(sets.flatMap((id) => (id ? [id, ...[dataStore.getEntity(id)?.attributes[4]].flat()] : [])));
-  for (const id of view.getEditedEntityIds()) {
-    // @raw-entity-enumeration-ok the class a record has in the source, whatever the session did to it
-    const type = dataStore.entityIndex?.byId?.get(id)?.type.toUpperCase() ?? '';
-    if ((read.has(id) || READ.has(type)) && view.getEffectiveChanges(id).length) return true;
-  }
-  return sets.length > 0 && view.getEffectiveChanges().some(({ setName }) => georefPsetKey(setName) !== undefined);
-}
-
 function lengthUnitScale(dataStore: IfcDataStore): number {
   if (dataStore.lengthUnitScale !== undefined) return dataStore.lengthUnitScale;
   return dataStore.source?.byteLength && dataStore.entityIndex ? extractLengthUnitScale(dataStore.source, dataStore.entityIndex) : 1;
 }
 
-/** The one EPSG code a name holds: `EPSG:2056`, or `LV95 (epsg:2056)`. */
+/** The one EPSG code a name holds: `EPSG:2056`, or `LV95 (epsg:2056)`. Not `EPSG:2056+5728`, nor the version in a URN. */
 function epsgCode(name: string): string | undefined {
   const codes = [...name.matchAll(/EPSG[:\s]*(\d+)/gi)];
-  return codes.length === 1 ? `EPSG:${Number(codes[0][1])}` : undefined;
+  if (codes.length !== 1) return undefined;
+  const rest = name.slice(codes[0].index + codes[0][0].length);
+  return /^(?:[.:]\d|\s*\+|[\s,;/&-]+\d{4})/.test(rest) ? undefined : `EPSG:${Number(codes[0][1])}`;
 }
 
 /** The map unit in metres. A missing one is a metre, as the viewer reads it, but the project unit in the property sets of IFC2X3. */
@@ -121,15 +106,23 @@ function convert(dataStore: IfcDataStore, source: GeoreferenceInfo | null, edits
   if (missing.length) refuse('incomplete', missing);
   const name = crs?.name ?? '';
   const code = epsgCode(name);
-  if (crs?.kind === 'geographic' && crsEdits.name === undefined) refuse('geographic', ['Name'], name);
+  const isGeographic = crs?.kind === 'geographic';
+  if (isGeographic && crsEdits.name === undefined) refuse('geographic', ['Name'], name);
   else if (crs && !code) refuse('epsgCode', ['Name'], name);
+  else if (isGeographic && map) {
+    // A new name does not move the point: the degrees of the source would be read as metres.
+    const degrees = (['eastings', 'northings'] as const).filter((field) => mapEdits[field] === undefined);
+    if (degrees.length) refuse('geographic', degrees.map(inIfc));
+  }
   const projectScale = lengthUnitScale(dataStore);
   const unit = mapUnitScale(source, crsEdits.mapUnit, projectScale);
   if (unit === undefined) refuse('mapUnit', ['MapUnit'], crsEdits.mapUnit);
   if (leftOut.length || !crs || !map || !code || unit === undefined) return { leftOut };
 
-  const factors = (['scale', 'factorX', 'factorY', 'factorZ'] as const).filter((field) => map[field] !== undefined && !Number.isFinite(map[field]));
-  if (factors.length) return { leftOut: [{ reason: 'invalid', attributes: factors.map(inIfc) }] };
+  const isZero = (field: typeof FACTORS[number]): boolean => map[field] === 0
+    || (mapEdits[field] === undefined && source?.mapConversion?.zeroFactors?.includes(field) === true);
+  const unusable = [...(['scale', ...FACTORS] as const).filter((field) => map[field] !== undefined && !Number.isFinite(map[field])), ...FACTORS.filter(isZero)];
+  if (unusable.length) return { leftOut: [{ reason: 'invalid', attributes: unusable.map(inIfc) }] };
   const [scale, ...others] = viewerAxisScales(map, unit, projectScale);
   if (others.some((other) => Math.abs(other - scale) > Math.abs(scale) * 1e-12)) return { leftOut: [{ reason: 'factors', attributes: ['FactorX', 'FactorY', 'FactorZ'] }] };
   const [Eastings, Northings, OrthogonalHeight] = COORDINATES.map((field) => map[field]! * unit);
@@ -145,15 +138,17 @@ const same = (a: IfcxGeoreference | undefined, b: IfcxGeoreference | undefined):
 
 /** What an IFCX export of the model writes as its georeferencing, and what it leaves out. */
 export function resolveIfc5Georeference({ dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput): Ifc5Georeference {
-  const stated = extractGeoreferencingOnDemand(dataStore);
-  // The latitude and longitude of the site are no map conversion, and edits do not complete them to one.
-  const source = stated?.source === 'siteLocation' ? null : stated;
+  const stated = dataStore.sourceGeoreferencing !== undefined ? dataStore.sourceGeoreferencing : extractGeoreferencingOnDemand(dataStore);
+  // The latitude and longitude of the site are no map conversion, and edits do not complete them to one. Under another
+  // name than the one the reader gives them, they are what the members of a shared room made of them.
+  const source = stated?.source === 'siteLocation' && stated.projectedCRS?.name === 'EPSG:4326' ? null : stated;
+  const conversion = source?.mapConversion;
   const edits = {
     projectedCRS: differing<ProjectedCRS>(CRS_FIELDS, georefMutations?.projectedCRS, source?.projectedCRS),
-    mapConversion: differing<MapConversion>(CONVERSION_FIELDS, georefMutations?.mapConversion, source?.mapConversion, source?.mapConversion?.unstated),
+    mapConversion: differing<MapConversion>(CONVERSION_FIELDS, georefMutations?.mapConversion, conversion, [...(conversion?.unstated ?? []), ...(conversion?.zeroFactors ?? [])]),
   };
-  if (editsRecords(dataStore, mutationView, source)) return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
   const edited = Object.keys({ ...edits.projectedCRS, ...edits.mapConversion }).length > 0;
+  if (editsGeoreferenceRecords(dataStore, mutationView, source, edited || Boolean(conversion || source?.projectedCRS))) return { leftOut: [{ reason: 'recordEdits', attributes: [] }] };
   if (changesOnly && !edited) return { leftOut: [] };
   const result = convert(dataStore, source, edits);
   if (result.value) {

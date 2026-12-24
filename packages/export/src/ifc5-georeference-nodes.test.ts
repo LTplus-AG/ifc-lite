@@ -9,7 +9,8 @@ import { IFCX_GEOREFERENCE, parseFederatedIfcx, type IfcxFile, type IfcxNode } f
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { buildIfcxDataStore, extractGeoreferencingOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
 import { exportIfcxToStep, Ifc5Exporter } from './ifc5-exporter.js';
-import type { Ifc5ExportOptions } from './ifc5-types.js';
+import { writeIfc5Georeference } from './ifc5-georeference-nodes.js';
+import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
 
 const PROJECT = '0Project00000000000001', SITE = '0Site00000000000000002', WALL = '0Wall00000000000000004';
 const STEP = `ISO-10303-21;
@@ -166,6 +167,16 @@ describe('a changes-only file (#14805)', () => {
     const edits = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } };
     expect(await eastings(write(store).content, write(store, changes({ georefMutations: edits })).content)).toBe(1);
   });
+  it.each([['', STEP], ['without a GlobalId', STEP.replace(`'${PROJECT}'`, '$')]])('replaces the value on a project %s that the session deleted', async (_name, text) => {
+    const store = await fromStep(text);
+    const view = new MutablePropertyView(store.properties, 'm');
+    view.setExpressIdWatermark(100);
+    view.deleteEntity(1);
+    view.createEntity('IFCPROJECT', ['0Other000000000000000X', null, 'Other', null, null, null, null, null, null]);
+    const source = write(store).content, layer = write(store, changes({ georefMutations }), view).content;
+    expect(carriers(layer)).toEqual(carriers(source));
+    expect(await eastings(source, layer)).toBe(2600500);
+  });
   it('holds and names nothing when no edit changes the georeferencing', async () => {
     const store = await fromStep();
     for (const mapConversion of [undefined, { eastings: 2600000, northings: 1200000 }]) {
@@ -180,6 +191,16 @@ describe('a changes-only file (#14805)', () => {
     expect(nodesOf(content)).toEqual([]);
     expect(stats.georeferencingLeftOut).toEqual([{ reason: 'epsgCode', attributes: ['Name'], value: 'LV95' }]);
   });
+});
+
+it('looks for the nodes that carry it once, however many inherit it (#14805)', async () => {
+  const store = await fromStep(), paths = Array.from({ length: 300 }, (_, i) => `node-${i}`);
+  store.georeferencing = { ...extractGeoreferencingOnDemand(store)!, ifcxPaths: paths };
+  let reads = 0;
+  const nodes = paths.map((path): IfcxNodeOutput => ({ get path() { reads++; return path; } }));
+  writeIfc5Georeference(store, null, {}, [], { pathOf: new Map(), rootPath: 'root' }, nodes);
+  expect(nodes.every(({ attributes }) => attributes?.[IFCX_GEOREFERENCE])).toBe(true);
+  expect(reads).toBeLessThanOrEqual(4 * paths.length);
 });
 
 describe('STEP provenance (#14805)', () => {

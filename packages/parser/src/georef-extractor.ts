@@ -67,6 +67,8 @@ export interface MapConversion {
   factorZ?: number;          // IfcMapConversionScaled Z factor
   /** Mandatory coordinates the file leaves unset. They read as 0 above, which is not a position the file states. */
   unstated?: Array<'eastings' | 'northings' | 'orthogonalHeight'>;
+  /** Factors the file states as 0. They read as unset above, but no model has an axis of that length. */
+  zeroFactors?: Array<'factorX' | 'factorY' | 'factorZ'>;
 }
 
 /**

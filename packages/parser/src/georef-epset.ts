@@ -28,7 +28,7 @@ import {
   projectPlaneAngleUnitToDegrees,
   readRigidTranslation,
 } from './georef-coordinate-operation.js';
-import { TRANSFORM_NUMERIC_SLOTS, unstatedCoordinates } from './georef-map-conversion.js';
+import { axisFactors, TRANSFORM_NUMERIC_SLOTS, unstatedCoordinates } from './georef-map-conversion.js';
 import {
   getString,
   getNumber,
@@ -322,9 +322,7 @@ function readEPSetGeoreference(
         xAxisAbscissa: getNumber(values['XAxisAbscissa']),
         xAxisOrdinate: getNumber(values['XAxisOrdinate']),
         scale: getNumber(values['Scale']),
-        factorX: getNumber(values['FactorX']) || undefined,
-        factorY: getNumber(values['FactorY']) || undefined,
-        factorZ: getNumber(values['FactorZ']) || undefined,
+        ...axisFactors(values['FactorX'], values['FactorY'], values['FactorZ']),
         ...unstatedCoordinates(values['Eastings'], values['Northings'], values['OrthogonalHeight']),
       };
 

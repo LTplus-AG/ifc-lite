@@ -92,10 +92,18 @@ export function extractMapConversion(entity: IfcEntity): MapConversion | null {
     xAxisAbscissa: getNumber(entity.attributes[5]),
     xAxisOrdinate: getNumber(entity.attributes[6]),
     scale: getNumber(entity.attributes[7]),
-    factorX: getNumber(entity.attributes[8]) || undefined,
-    factorY: getNumber(entity.attributes[9]) || undefined,
-    factorZ: getNumber(entity.attributes[10]) || undefined,
+    ...axisFactors(entity.attributes[8], entity.attributes[9], entity.attributes[10]),
     ...unstatedCoordinates(entity.attributes[2], entity.attributes[3], entity.attributes[4]),
+  };
+}
+
+/** The factors of the axes. A factor of 0 is read as none, and `zeroFactors` keeps that the file states it. */
+export function axisFactors(factorX: unknown, factorY: unknown, factorZ: unknown): Pick<MapConversion, 'factorX' | 'factorY' | 'factorZ' | 'zeroFactors'> {
+  const read = { factorX: getNumber(factorX), factorY: getNumber(factorY), factorZ: getNumber(factorZ) };
+  const zeroFactors = (['factorX', 'factorY', 'factorZ'] as const).filter(name => read[name] === 0);
+  return {
+    factorX: read.factorX || undefined, factorY: read.factorY || undefined, factorZ: read.factorZ || undefined,
+    ...(zeroFactors.length ? { zeroFactors } : {}),
   };
 }
 

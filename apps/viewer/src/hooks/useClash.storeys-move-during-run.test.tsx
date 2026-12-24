@@ -9,11 +9,13 @@
  */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 import { afterEach, describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import type { StoreApi } from 'zustand';
 import { IfcParser } from '@ifc-lite/parser';
 import { clashMemberKey, type ClashResult, type ClashRule } from '@ifc-lite/clash';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
@@ -27,6 +29,8 @@ import type { LevelDisplayMode } from '@/store/slices/levelDisplaySlice';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { clashWorkerWasmBuilt, installClashWorker } from '@/test/clash-worker-fixture';
+import { releaseVerifiedGeometry, startGeometryBacking, stopGeometryBacking, type ReleaseState } from '@/lib/geometry-backing/active-backing';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { StoreyLift } from '@/test/storey-lift-fixture';
 import { useClash } from './useClash.js';
@@ -752,6 +756,39 @@ describe('storeys that move while a clash run is going (#14707)', () => {
             assert.match(state.clashError, /could not be read|geometry was unavailable/);
             assert.equal(state.clashRunSeq, seq, 'nothing is published');
           }
+        });
+      }
+    }
+  }
+
+  for (const { what, worker, cachedModel, detect } of RUNS) {
+    if (!worker) continue;
+    for (const [from, to] of [['stacked', 'exploded'], ['exploded', 'stacked']] as const) {
+      for (const when of ['before', 'during'] as const) {
+        it(`#14895 ${what} finds what is shown when the storeys move after the shapes were stored and are then released, ${when} it: ${from}, then ${to}`, async (t) => {
+          if (!clashWorkerWasmBuilt()) return t.skip('wasm bundle not built');
+          await mount(true, cachedModel);
+          await act(async () => { show(from); });
+          const store = useViewerStore as unknown as StoreApi<ReleaseState>;
+          const tap = await startGeometryBacking(store, { database: { name: `${t.name}-${process.pid}`, locks: null } } as never);
+          t.after(() => stopGeometryBacking(tap));
+          assert.ok((await tap.seal()).every(({ complete }) => complete), 'setup: stored');
+          let released: Promise<unknown> | undefined;
+          const moveAndRelease = () => {
+            if (released) return;
+            show(to);
+            released = releaseVerifiedGeometry(tap, store, getGlobalRenderer()!);
+          };
+          restoreWorker = atMidRun(worker, cachedModel);
+          if (when === 'before') { moveAndRelease(); await released; } else midRun = moveAndRelease;
+          await act(async () => { await detect(); });
+          await released;
+          assert.equal(useViewerStore.getState().models.get('A')!.geometryResult!.meshes[1].positions.length, 0, 'setup: released');
+          const { clashError, clashResult } = useViewerStore.getState();
+          assert.equal(clashError, null);
+          assert.equal(clashResult!.clashes.length, to === 'stacked' ? 1 : 0);
+          await act(async () => { await detect(); });
+          assert.equal(useViewerStore.getState().clashResult!.clashes.length, to === 'stacked' ? 1 : 0, 'and again from the stored copy');
         });
       }
     }

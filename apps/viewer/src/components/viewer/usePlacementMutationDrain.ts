@@ -6,6 +6,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
+import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
 import { bringToLevel, heldLift, noteHeldLift } from '@/lib/held-lift';
 import { currentLevelYForModels, sceneLevelY } from '@/lib/level-arrival';
 import { runGpuUpload } from './gpu-upload-guard.js';
@@ -28,13 +29,13 @@ type Params = PlacementMutation & {
  * hand. Meshes the scene does not draw, such as those of a hidden model, get the lift here, so that whoever
  * reads the store finds one height.
  */
-function translateMeshes(scene: Scene, pending: Map<number, [number, number, number]>, preserve: (mesh: MeshData) => void): number {
+function translateMeshes(scene: Scene, pending: Map<number, [number, number, number]>, beforeWrite: (mesh: MeshData) => void): number {
   const state = getViewerStoreApi().getState();
-  if (state.levelOffsetsBeforePending === null) return scene.translateMeshesForEntities(pending, preserve); // moves by hand alone
+  if (state.levelOffsetsBeforePending === null) return scene.translateMeshesForEntities(pending, beforeWrite); // moves by hand alone
   const before = sceneLevelY(state), now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
   const liftOf = (id: number) => (now.get(id) ?? 0) - (before.get(id) ?? 0);
   const note = (mesh: MeshData) => {
-    preserve(mesh);
+    beforeWrite(mesh);
     const lifted = liftOf(mesh.expressId);
     if (lifted !== 0) noteHeldLift(mesh.positions, heldLift(mesh) + lifted);
   };
@@ -42,10 +43,10 @@ function translateMeshes(scene: Scene, pending: Map<number, [number, number, num
   const cancelled = [...pending].filter(([id, [x, y, z]]) => x === 0 && y === 0 && z === 0 && liftOf(id) !== 0).map(([id]) => id);
   if (cancelled.length > 0) {
     scene.translateMeshesForEntities(new Map(cancelled.map((id) => [id, [0, liftOf(id), 0]])), note);
-    scene.translateMeshesForEntities(new Map(cancelled.map((id) => [id, [0, -liftOf(id), 0]])), preserve);
+    scene.translateMeshesForEntities(new Map(cancelled.map((id) => [id, [0, -liftOf(id), 0]])), beforeWrite);
   }
   const moved = cancelled.length + scene.translateMeshesForEntities(pending, note);
-  for (const { geometryResult } of state.models.values()) if (geometryResult) bringToLevel(geometryResult.meshes, now, preserve);
+  for (const { geometryResult } of state.models.values()) if (geometryResult) bringToLevel(geometryResult.meshes, now, beforeWrite);
   return moved;
 }
 
@@ -68,8 +69,8 @@ export function usePlacementMutationDrain(params: Params): void {
         const settled = settledStoreOf(getViewerStoreApi());
         const preserve = (mesh: MeshData) => settled.preserveMeshBuffers(mesh, kind === 'rotations');
         const moved = kind === 'translations'
-          ? translateMeshes(scene, pending, preserve)
-          : scene.rotateMeshesForEntities(pending, preserve);
+          ? moveShapes(scene, pending, preserve, (write) => translateMeshes(scene, pending, write))
+          : moveShapes(scene, null, preserve, (write) => scene.rotateMeshesForEntities(pending, write));
         // Positions moved in place, keeping piece identity: the raycast BVH and
         // snap caches cannot tell, so drop them (see SnapDetector's cache note).
         if (moved > 0) renderer.clearCaches();

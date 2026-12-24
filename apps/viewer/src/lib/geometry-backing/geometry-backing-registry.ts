@@ -22,6 +22,7 @@ import { BackingDatabase, type BackingDatabaseOptions, type StorageCapacity } fr
 import { BackingDirectory } from './backing-directory';
 import { BackingReader } from './backing-reader';
 import { BackingWriter, GeometryBackingFailedError, type BackingWriterOptions } from './backing-writer';
+import type { InstanceMoves } from './moved-shapes';
 import { SourcePool, TextureBitmapTable } from './mesh-record';
 
 export interface ModelBackingOptions extends BackingWriterOptions {
@@ -45,6 +46,8 @@ export class ModelGeometryBacking {
   readonly reader: BackingReader;
   /** The tap's own read of a generation it is replacing (its shards are carried forward); never a consumer's. */
   readonly carryReader: BackingReader;
+  /** Where the scene moved the instances of the shards since (#14895). `reader` applies it; `carryReader` gives the shards as stored. */
+  instanceMoves: InstanceMoves = new Map();
   private live = true;
   /** Replaced or removed in the store: no longer current for any consumer, though still readable for the carry. */
   private superseded = false;
@@ -60,7 +63,7 @@ export class ModelGeometryBacking {
     const bitmaps = new TextureBitmapTable();
     this.writer = new BackingWriter(db, backingId, this.directory, new SourcePool(), bitmaps, options);
     this.reader = new BackingReader(db, backingId, this.directory, this.writer, bitmaps,
-      () => this.live && !this.superseded, options.decodedCacheBytes);
+      () => this.live && !this.superseded, options.decodedCacheBytes, () => this.instanceMoves);
     this.carryReader = new BackingReader(db, backingId, this.directory, this.writer, bitmaps, () => this.live, 0);
   }
 

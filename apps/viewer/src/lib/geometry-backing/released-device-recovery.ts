@@ -33,6 +33,7 @@ import { activeGeometryBackingTap } from './backing-debug-hook';
 import { releasedReplayEpoch, supersedeReleasedReplays } from './released-scene-replay';
 import { currentSceneGeometry } from '@/lib/released-mesh-provenance';
 import { liftedShardCopy, placedReleasedBatches } from './released-scene-replay-run';
+import { noteInstancesLifted } from './moved-shapes';
 import { StaleGeometryGenerationError } from './backing-reader';
 
 /** What the rebuild was taken from: any change while it awaits the backing makes it stale. */
@@ -114,11 +115,17 @@ export const rebuildReleasedScene: ReleasedSceneRebuild = async ({ device, pipel
     // withheld since, or one still queued means the acknowledged copy is not that set.
     if (!source?.backing?.isCurrent || !source.backing.isComplete || !tap.holdsDrawnShards(modelId)) return false;
     attested.set(modelId, tap.drawnShardRevision(modelId));
+    // The reader puts moved instances where the scene had them, lift included; only the others still need it.
+    const { instanceMoves } = source.backing, unmoved = new Map([...lift].filter(([id]) => !instanceMoves.has(id)));
+    const uploaded = new Set<number>();
     try {
       for await (const shard of source.backing.reader.instancedShards()) {
         if (!isCurrent()) return false;
-        scene.addInstancedShard(device, liftedShardCopy(shard, lift), modelIndex);
+        scene.addInstancedShard(device, liftedShardCopy(shard, unmoved), modelIndex);
+        for (const { entityId } of shard.instances) uploaded.add(entityId);
       }
+      // Told once all are read: from then on the reader puts them there itself.
+      noteInstancesLifted(modelId, uploaded, unmoved);
     } catch (error) {
       // The store or the queue replaced this generation while it was read (a shard drawn meanwhile supersedes
       // it at once): the drawn set moved, so this rebuild is stale, not a failure to report.

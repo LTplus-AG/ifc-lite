@@ -4,9 +4,10 @@
 
 /**
  * #14575: the lift a worker run records through its catalog. Geometry in memory
- * carries the Exploded lift; geometry read back from storage does not, so the
- * same run in Exploded finds it at its native height. Either way, the height
- * the catalog found plus the recorded shift must be the height shown now.
+ * carries the Exploded lift; geometry read back from storage carries the one it
+ * was released at (#14895), so a model released in Stacked is found at its native
+ * height, also by a run in Exploded. Either way, the height the catalog found plus the recorded
+ * shift must be the height shown now.
  */
 
 import 'fake-indexeddb/auto';
@@ -22,6 +23,11 @@ import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { seedCoincidentWalls } from '@/test/clash-run-fixture';
 import { geometryBackingCommand } from '@/lib/geometry-backing/backing-debug-hook';
 import type { TapState } from '@/lib/geometry-backing/store-backing-tap';
+import { releaseVerifiedGeometry, startGeometryBacking } from '@/lib/geometry-backing/active-backing';
+import { noteHeldLift } from '@/lib/held-lift';
+import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { buildClashCatalog } from './clash-catalog';
 import { carryDetectedLift, levelShiftSince, rememberDetectedLift } from './level-shift';
@@ -46,14 +52,24 @@ function applyLift(y: number): void {
   });
 }
 
-for (const source of ['memory', 'storage'] as const) {
+for (const source of ['memory', 'storage', 'storage, released in Exploded'] as const) {
+  const storedAt = source === 'storage' ? 0 : LIFT;
   it(`a run in Exploded over geometry read from ${source} is placed where it is shown`, async () => {
     await seedCoincidentWalls(1);
     const meshes = useViewerStore.getState().models.get('A')!.geometryResult!.meshes;
-    const scene = { isGeometryDataReleased: () => source === 'storage', placeAppearanceSource: (m: MeshData) => m,
+    const scene = { releaseGeometryData() {}, isGeometryDataReleased: () => source !== 'memory', placeAppearanceSource: (m: MeshData) => m,
       getAllInstancedMeshData: () => [] as MeshData[], getInstancedModelIndices: () => [] as number[] };
     setGlobalRendererRef({ current: { getScene: () => scene } as unknown as Renderer });
-    if (source === 'storage') {
+    if (source !== 'memory' && source !== 'storage') {
+      backed = true;
+      const tap = await startGeometryBacking(backing, { database: { name: `level-shift-exploded-${process.pid}`, locks: null } } as never);
+      const pending = new Map<number, [number, number, number]>([[1, [0, LIFT, 0]]]), real = new Scene();
+      real.addMeshData(meshes[0]);
+      moveShapes(real, pending, () => {}, (write) => real.translateMeshesForEntities(pending, write));
+      noteHeldLift(meshes[0].positions, LIFT); // as the viewport does
+      applyLift(LIFT);
+      await releaseVerifiedGeometry(tap, backing, getGlobalRenderer()!);
+    } else if (source === 'storage') {
       backed = true;
       await geometryBackingCommand(backing, undefined, { action: 'start', options: { database: { name: `level-shift-${process.pid}`, locks: null } } as never });
       const rows = await geometryBackingCommand(backing, undefined, { action: 'seal' });
@@ -66,7 +82,7 @@ for (const source of ['memory', 'storage'] as const) {
     const catalog = await buildClashCatalog();
     const row = catalog.refs.indexOf(1);
     const found = catalog.aabbs[row * 6 + 1];
-    assert.ok(Math.abs(found - (source === 'memory' ? LIFT : 0)) < 1e-3, `setup: the catalog found wall 1 at ${found}`);
+    assert.ok(Math.abs(found - storedAt) < 1e-3, `setup: the catalog found wall 1 at ${found}`);
 
     const result = {};
     carryDetectedLift(catalog.federationIdentity, result);

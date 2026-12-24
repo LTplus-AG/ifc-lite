@@ -4,15 +4,15 @@
 
 /**
  * Moves that are recorded in the store but have not reached the shapes yet (#14803). The viewport applies them to
- * everything in its scene, ordinary meshes and GPU instances alike, so a clash run adds them to both. Shapes read
- * back from storage are left out: they hold no storey lift, and the run records them without one.
+ * everything in its scene, ordinary meshes and GPU instances alike, so a clash run adds them to both. Instances read
+ * back from storage are where the scene has them now and move with it (#14895). Released ordinary meshes are left out:
+ * the scene cannot move them any more.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import type { ViewerState } from '@/store';
-import type { ReleasedExportContext } from '@/utils/instancedExport';
 
 type Pending = ViewerState['pendingMeshTranslations'];
 
@@ -27,8 +27,7 @@ export function withPendingMoves(meshes: MeshData[], pending: Pending): MeshData
 }
 
 /** The same for the instances `withInstancedMeshes` appended after the first `flatCount` meshes. */
-export function withPendingInstanceMoves(meshes: MeshData[], flatCount: number, pending: Pending, context?: ReleasedExportContext): MeshData[] {
+export function withPendingInstanceMoves(meshes: MeshData[], flatCount: number, pending: Pending): MeshData[] {
   if (!pending?.size) return meshes;
-  const readBack = new Set(context?.prepared?.instanced);
-  return meshes.map((mesh, i) => (i < flatCount || readBack.has(mesh) ? mesh : moved(mesh, pending)));
+  return meshes.map((mesh, i) => (i < flatCount ? mesh : moved(mesh, pending)));
 }

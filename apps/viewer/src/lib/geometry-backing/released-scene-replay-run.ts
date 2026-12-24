@@ -32,6 +32,7 @@ import { GeometryUnavailableError } from './geometry-readback';
 import { getViewerState } from '@/store/viewerStoreHandle';
 import { captureLevelLift } from '@/lib/level-lift-fence';
 import { liftNewInstancedOccurrences, placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
+import { withoutReleasedLift } from './moved-shapes';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 
 const SLICE = 256;
@@ -104,7 +105,8 @@ export async function replay(renderer: Renderer, released: readonly MeshData[], 
  * `meshes` (released or resident, in any order) as bounded batches: resident ones as they are,
  * released ones (or copies of them) from their model's ACKNOWLEDGED backing generation, one chunk
  * lease at a time. A reload follows a content bump, so the CURRENT generation may still be
- * rebuilding; the acknowledged one stays durable until that rebuild is acknowledged.
+ * rebuilding; the acknowledged one stays durable until that rebuild is acknowledged. A storey lift that was
+ * stored with a released mesh is taken off, as `placedReleasedBatches` adds the current one (#14895).
  */
 export function releasedBatches(meshes: readonly MeshData[]): AsyncGenerator<MeshData[]> {
   const tap = activeGeometryBackingTap();
@@ -125,7 +127,8 @@ export function releasedBatches(meshes: readonly MeshData[]): AsyncGenerator<Mes
     for (const [modelId, list] of byModel) {
       const source = tap?.replaySource(modelId);
       if (!source) throw new GeometryUnavailableError(`Model ${modelId} has no acknowledged backing to replay from`);
-      yield* replayStoreList(list, source, SLICE);
+      let at = 0;
+      for await (const batch of replayStoreList(list, source, SLICE)) yield batch.map((mesh) => withoutReleasedLift(list[at++], mesh));
     }
   })();
 }

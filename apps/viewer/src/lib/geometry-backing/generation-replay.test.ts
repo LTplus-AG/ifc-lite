@@ -17,6 +17,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { bringToLevel } from '@/lib/held-lift';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
+import { releasedLiftOf, rememberReleasedLift, writeShapes } from './moved-shapes';
 import { StoreGeometryBackingTap, type TapState } from './store-backing-tap';
 import { drainInstancedShards, enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
@@ -57,21 +58,39 @@ async function readAll(tap: StoreGeometryBackingTap, id: string): Promise<MeshDa
 }
 
 describe('a mesh that Exploded has lifted (#14935)', () => {
-  it('is stored at its loaded height, on its own and in a list with released ones', async () => {
+  it('is stored where it is shown, on its own and in a list with released ones; its lift is known at the release (#14895)', async () => {
     const list = [mesh(1, 4), mesh(2, 4)], store = setup('lifted', list);
     bringToLevel([list[0]], new Map([[1, 7]]));
     const tap = await StoreGeometryBackingTap.start(store, { database: database() });
     const stored = async () => (await readAll(tap, 'lifted')).map((m) => [m.expressId, m.positions[1]]);
     try {
       await tap.seal();
-      assert.deepEqual(await stored(), [[1, 0], [2, 0]]);
+      assert.deepEqual(await stored(), [[1, 7], [2, 0]]);
+      rememberReleasedLift(list);
       releaseCpuMeshBuffers(list);
       const late = mesh(3, 4);
       bringToLevel([late], new Map([[3, 7]]));
       store.setState({ models: new Map([['lifted', { geometryResult: { meshes: [...list, late] }, idOffset: 0 }]]) });
       await tap.seal();
-      assert.deepEqual(await stored(), [[1, 0], [2, 0], [3, 0]]);
-      assert.equal(late.positions[1], 7, 'the shown mesh stays lifted');
+      assert.deepEqual(await stored(), [[1, 7], [2, 0], [3, 7]]);
+      assert.deepEqual(list.map(releasedLiftOf), [7, 0]);
+    } finally {
+      await tap.stop();
+    }
+  });
+});
+
+describe('meshes that Exploded lifts while they are being stored (#14895)', () => {
+  it('are stored again at the seal, all at one height', async () => {
+    const list = [mesh(1, 4), mesh(2, 4)], store = setup('meanwhile', list), { normals } = list[0], levels = new Map([[1, 7], [2, 7]]);
+    // The switch comes when the writer has got to the first mesh.
+    Object.defineProperty(list[0], 'normals', { get: () => { writeShapes(() => {}, (write) => bringToLevel(list, levels, write)); return normals; } });
+    const tap = await StoreGeometryBackingTap.start(store, { database: database() });
+    try {
+      await tap.seal();
+      assert.deepEqual((await readAll(tap, 'meanwhile')).map((m) => m.positions[1]), [7, 7]);
+      rememberReleasedLift(list);
+      assert.deepEqual(list.map(releasedLiftOf), [7, 7]);
     } finally {
       await tap.stop();
     }

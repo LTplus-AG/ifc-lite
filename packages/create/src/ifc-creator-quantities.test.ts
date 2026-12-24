@@ -122,3 +122,32 @@ describe('element quantity values (#14788)', () => {
     expect(() => quantityLine('IfcQuantityCount', 1e21)).toThrow(/STEP INTEGER/);
   });
 });
+
+describe('negative element quantities (#14820)', () => {
+  const KINDS = [...REAL_KINDS, 'IfcQuantityCount'];
+  const SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
+
+  it.each(KINDS)('refuses a negative %s, names it and writes nothing of its set', kind => {
+    for (const schema of SCHEMAS) {
+      const { creator, wall } = wallCreator(schema);
+      const Quantities = [quantity('IfcQuantityArea', 2.5), quantity(kind, -2, 'B')];
+      expect(() => creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities }))
+        .toThrow(new RegExp(`Quantity 'B': -2 is negative.*${kind}`));
+      expect(creator.toIfc().content).not.toMatch(/=IFCQUANTITY|=IFCELEMENTQUANTITY/);
+    }
+  });
+
+  it.each(KINDS)('still writes a %s of zero', kind => {
+    for (const schema of SCHEMAS) {
+      const { creator, wall } = wallCreator(schema);
+      creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities: [quantity(kind, 0, 'B')] });
+      expect(creator.toIfc().content).toMatch(new RegExp(`=${kind.toUpperCase()}\\('B',\\$,\\$,0\\.?[,)]`));
+    }
+  });
+
+  it('writes a negative IfcQuantityNumber, which has no such rule', () => {
+    const { creator, wall } = wallCreator('IFC4X3');
+    creator.addIfcElementQuantity(wall, { Name: 'Qto_T', Quantities: [quantity('IfcQuantityNumber', -2, 'B')] });
+    expect(creator.toIfc().content).toContain("=IFCQUANTITYNUMBER('B',$,$,-2.,$)");
+  });
+});

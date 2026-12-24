@@ -221,8 +221,15 @@ describe('reportRefusedLengthUnit (#7678)', () => {
     assert.match(notices[0], /properties and hierarchy are still available/);
   });
 
+  it('says that only the objects of a later project are missing (#14634)', () => {
+    const notices: string[] = [];
+    reportRefusedLengthUnit('tower.ifc', (message) => notices.push(message), true);
+    assert.deepEqual(notices, ['"tower.ifc" holds a project with an unusable length unit (zero, negative or non-numeric), '
+      + 'so the objects of that project were not drawn. Their properties are still available.']);
+  });
+
   it('is wired to the geometry stream\'s unitRefused event in the loader', () => {
-    assert.match(loader.code, /case 'unitRefused':\s*reportRefusedLengthUnit\(file\.name, toast\.error\)/);
+    assert.match(loader.code, /case 'unitRefused':\s*reportRefusedLengthUnit\(file\.name, toast\.error, event\.laterProjects\)/);
   });
 });
 

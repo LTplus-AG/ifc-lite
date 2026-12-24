@@ -29,6 +29,7 @@
 import { effectiveReferencers } from '@ifc-lite/export';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { walkPlacementChain } from '@ifc-lite/data';
+import { otherUnitsRefusal } from '../edit/other-units-refusal.js';
 import { refId, type Vec3 } from '../host-geometry-frame.js';
 import {
   crossStoreyRefusal, siblingStoreys, walkStoreyContents, storeyNeighbour, storeyRecord, storeyTooLarge,
@@ -180,6 +181,9 @@ export interface StoreyLevelPlanOptions {
 
 export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLevelEdit, options: StoreyLevelPlanOptions = {}): StoreyLevelPlan {
   const deltas = storeyDeltas(inventory, edit);
+  // First, because in other units every elevation read below is wrong. A floor height also shifts the storeys above.
+  const units = otherUnitsRefusal(inventory.store, inventory.view, [edit.storeyId, ...(Array.isArray(deltas) ? [] : deltas.keys())]);
+  if (units) return emptyPlan(edit, [{ code: 'dependent', message: units }]);
   if (Array.isArray(deltas)) return emptyPlan(edit, deltas);
   if ([...deltas.values()].every((delta) => Math.abs(delta) < EPS)) return emptyPlan(edit, []);
 

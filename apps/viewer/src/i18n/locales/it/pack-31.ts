@@ -165,12 +165,18 @@ export const pack31It = {
     other: '«{name}»: non è stato possibile leggere {count} definizioni di tipo, quindi la loro geometria di tipo è stata esclusa.',
   },
   'loadReportPanel.mixedLengthUnits':
-    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi gli oggetti dei progetti con un’altra unità possono avere dimensioni e posizione errate. Per vederli correttamente, apri invece i file di origine.',
+    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D mostra ogni oggetto nell’unità del proprio progetto. Alcuni valori del file, come le quantità, sono ancora letti nell’unità del primo progetto ({first}) e la geometria degli oggetti degli altri progetti non può essere modificata.',
   'loadReportPanel.mixedAngleUnits':
-    '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi archi e pendenze dei progetti con un’altra unità possono essere errati. Per vederli correttamente, apri invece i file di origine.',
+    '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D mostra ogni oggetto nell’unità del proprio progetto. Alcuni angoli del file sono ancora letti nell’unità del primo progetto ({first}) e la geometria degli oggetti degli altri progetti non può essere modificata.',
   'loadReportPanel.mixedUnitsFirstUnreadable':
-    '«{name}» contiene progetti con unità diverse ({units}) e l’unità del primo progetto non è leggibile. La vista 3D usa una sola unità per tutto il file, quindi gli oggetti possono avere dimensioni, posizione o forma errate.',
+    '«{name}» contiene progetti con unità diverse ({units}) e l’unità del primo progetto non è leggibile. La vista 3D mostra gli oggetti di quel progetto in un’unità presunta, quindi possono avere dimensioni, posizione o forma errate. Anche alcuni valori del file possono essere errati e la geometria degli oggetti degli altri progetti non può essere modificata.',
+  'loadReportPanel.streamedMixedLengthUnits':
+    '«{name}» contiene progetti con unità di lunghezza diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi gli oggetti dei progetti con un’altra unità possono avere dimensioni e posizione errate. Per vederli correttamente, apri invece i file di origine.',
+  'loadReportPanel.streamedMixedAngleUnits':
+    '«{name}» contiene progetti con unità angolari diverse ({units}). La vista 3D disegna tutto in un’unica unità ({drawn}), quindi archi e pendenze dei progetti con un’altra unità possono essere errati. Per vederli correttamente, apri invece i file di origine.',
   'loadReportPanel.unreadableUnit': 'unità illeggibile',
+  'loadReportPanel.laterLengthUnitRefused':
+    '«{name}» contiene un progetto con un’unità di lunghezza inutilizzabile (zero, negativa o non numerica). Gli oggetti di quel progetto non sono quindi stati disegnati. Le loro proprietà restano disponibili.',
   'geometryModeBanner.detailPinRemoved': 'Blocco del dettaglio rimosso',
   'geometryModeBanner.fastEnabled': 'Geometria rapida attivata',
   'geometryModeBanner.exactEnabled': 'Geometria esatta attivata',

@@ -21,6 +21,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { HostAnchor, HostBounds, HostKind } from './anchor.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 const HOST_KINDS: ReadonlyMap<string, HostKind> = new Map([
   ['IFCWALL', 'wall'],
@@ -36,6 +37,7 @@ export function resolveHostAnchor(
   hostExpressId: number,
   view?: MutablePropertyView | null,
 ): HostAnchor {
+  assertFirstProjectUnits(store, view, [hostExpressId]);
   const reader = new AnchorEntityReader(store, view);
   const host = reader.entity(hostExpressId);
   if (!host) throw new Error(`resolveHostAnchor: host #${hostExpressId} does not exist`);

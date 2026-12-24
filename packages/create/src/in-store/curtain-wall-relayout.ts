@@ -27,6 +27,7 @@ import { AnchorEntityReader } from './resolve-anchor.js';
 import { axis3d, pointOf, refId } from './host-geometry-frame.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import type { EditTarget } from './edit/target.js';
+import { otherUnitsRefusal } from './edit/other-units-refusal.js';
 
 const EPS = 1e-6;
 const snap = (x: number) => Math.round(x * 1e9) / 1e9;
@@ -156,6 +157,8 @@ function relaidRows(wall: CurtainWallParts, height: number, spec: CurtainWallGri
  * transaction; a refusal writes nothing.
  */
 export function relayoutCurtainWallHeight(target: EditTarget, curtainWallId: number, height: number): CurtainWallRelayoutOutcome {
+  const units = otherUnitsRefusal(target.dataStore, target.view, [curtainWallId]);
+  if (units) return { ok: false, reason: units };
   if (!(Number.isFinite(height) && height > 0)) return { ok: false, reason: 'A curtain wall height must be greater than zero' };
   const wall = readCurtainWallParts(target, curtainWallId);
   if (!wall) return { ok: false, reason: 'This curtain wall is not a mullion, transom and panel layout this editor can rebuild' };

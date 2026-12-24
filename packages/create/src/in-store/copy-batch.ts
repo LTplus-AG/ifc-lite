@@ -12,6 +12,7 @@ import type { AuthoringGuidOptions } from './anchor.js';
 import { copiedProductWork, COPY_PRODUCT_WORK_LIMIT } from './copy-dependent-walk.js';
 import { readCopyAttachments, rebindCopiedAttachments, withUnattachedTops, type CopyUnattachedTop } from './copy-attachment.js';
 import { duplicateSourceStoreyId, type DuplicateSourceScope } from './resolve-source.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 /** Bound pruned root fan-out before allocating products/transforms. */
 export const COPY_BATCH_LIMIT = 10_000;
@@ -93,6 +94,7 @@ export function copyBatchInStore(
     if (transform.targetStoreyId !== undefined && (!Number.isSafeInteger(transform.targetStoreyId) || transform.targetStoreyId <= 0)) throw new Error('Copy targetStoreyId must be a positive integer');
   }
   return editor.runAtomic((draft) => {
+    assertFirstProjectUnits(store, draft.getMutationView(), [...ids, ...transforms.flatMap((transform) => transform.targetStoreyId ?? [])]);
     const sourceScope: DuplicateSourceScope = { storeys: new Map() };
     const ctx: CopyContext = { ...createCopyContext(store, draft, { guidRandom: options.guidRandom ?? options.duplicate?.guidRandom }), sourceScope };
     for (const transform of transforms) {

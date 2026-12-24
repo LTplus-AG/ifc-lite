@@ -239,6 +239,15 @@ processGeometryBatchFromSource(jobsFlat, unitScale, /* same trailing args */): M
 processGeometryBatchPartitionedFromSource(jobsFlat, unitScale, /* ... */): PartitionedBatch;
 ```
 
+A merged file can hold several `IfcProject`s in different length or angle units. Its elements are meshed in the units of their own project: the batch calls take the first project's `unitScale` and plane angle, and `setProjectUnits` names the elements of the others. The streaming pre-pass sends these columns as a `project-units` event before the first jobs, and `buildPrePassOnce` returns them as `projectUnits` (and installs them on its own instance). Both leave them out when all projects have the same units.
+
+```typescript
+// ids[i] is meshed at unitScales[groups[i]] and planeAngles[groups[i]].
+setProjectUnits(ids: Uint32Array, groups: Uint32Array, unitScales: Float64Array, planeAngles: Float64Array): void;
+```
+
+Call it on every worker after `setEntityIndex`, which clears it.
+
 The sharded pre-pass can reuse the same installed source before geometry batches:
 
 ```typescript
@@ -391,7 +400,7 @@ try {
 
 `buildPrePassOnce`, accepted streaming/sharded prepasses, and `setEntityIndex`
 start a new content lifetime. They drop the previous entity index, derived textures, indexed colours,
-material layers, parts-to-skip, referenced maps, instantiated types, type-geometry
+material layers, project units, parts-to-skip, referenced maps, instantiated types, type-geometry
 and mapped-instance plans, style colours/finishes, item/mapped meshes and BRep
 signatures. They also expire previous owned production snapshots and restart
 pipeline diagnostics. A rejected or empty `setEntityIndex` discards the old

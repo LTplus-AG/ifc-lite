@@ -44,14 +44,28 @@ pub(super) enum KeyPlanning {
     /// Requested past the cap: emitted as [`KeyPlanning::Off`], and the
     /// `prepass-columns` event names why (`globalPlanSkipped: "job-cap"`).
     Capped,
+    /// Requested for a file whose projects differ in their units (#14634):
+    /// equal records are not equal shapes there. Emitted as `Off`, with
+    /// `globalPlanSkipped: "mixed-units"`.
+    MixedUnits,
 }
 
 impl KeyPlanning {
-    pub(super) fn decide(requested: bool, jobs: usize) -> Self {
-        match (requested, jobs <= GLOBAL_KEY_PLAN_MAX_JOBS) {
-            (false, _) => Self::Off,
-            (true, true) => Self::Planned,
-            (true, false) => Self::Capped,
+    pub(super) fn decide(requested: bool, jobs: usize, mixed_units: bool) -> Self {
+        match (requested, mixed_units, jobs <= GLOBAL_KEY_PLAN_MAX_JOBS) {
+            (false, ..) => Self::Off,
+            (true, true, _) => Self::MixedUnits,
+            (true, false, true) => Self::Planned,
+            (true, false, false) => Self::Capped,
+        }
+    }
+
+    /// `globalPlanSkipped` of the `prepass-columns` event.
+    pub(super) fn skipped(self) -> Option<&'static str> {
+        match self {
+            Self::Off | Self::Planned => None,
+            Self::Capped => Some("job-cap"),
+            Self::MixedUnits => Some("mixed-units"),
         }
     }
 }

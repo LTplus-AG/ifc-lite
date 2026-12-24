@@ -29,6 +29,7 @@ pub(super) fn emit_scanned(
         oversized_id_count,
         malformed_record_found,
         external_styles,
+        units,
     } = scan;
     let buffered_jobs = &discovery.buffered_jobs;
     let mut total_jobs = discovery.total_jobs;
@@ -65,7 +66,10 @@ pub(super) fn emit_scanned(
         crate::js_catch::call1(on_event, &JsValue::NULL, &index_event.into())?;
     }
 
-    if let Some(facts) = discovery.sparse.take() {
+    if let Some(mut facts) = discovery.sparse.take() {
+        if units.is_some() {
+            facts.unsupported = Some(super::sparse_facts::MIXED_UNITS);
+        }
         super::sparse_emit::emit_sparse_facts(on_event, content, &entity_index_arc, &facts)?;
     }
 
@@ -94,14 +98,22 @@ pub(super) fn emit_scanned(
     let want_types = !skip_type_geometry
         && !discovery.type_candidate_spans.is_empty()
         && ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
-    let planning = KeyPlanning::decide(api.global_key_planning(), buffered_jobs.len());
+    if let Some(units) = &units {
+        let elements: Vec<u32> = buffered_jobs.iter().map(|job| job.0).collect();
+        super::project_units::warn_notes(units, &elements, &mut decoder);
+        // After `entity-index`, which clears it on the workers; before any `jobs`.
+        let event = super::project_units::ProjectUnitColumns::new(units).to_js();
+        crate::api::set_js_prop(&event, "type", &"project-units".into());
+        crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
+    }
+    let planning = KeyPlanning::decide(api.global_key_planning(), buffered_jobs.len(), units.is_some());
     let mut type_plan = super::prepass_columns::emit_columns(
         api,
         on_event,
         content,
         &discovery,
         &mut decoder,
-        planning == KeyPlanning::Capped,
+        planning.skipped(),
     )?;
     super::prepass_key_plan::emit_prepass_jobs(
         on_event,

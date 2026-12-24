@@ -10,6 +10,7 @@ import { heightRefusal, hostBodyExtent, openingsOf, planCutRefit, type Positiona
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { readWallMetres } from './wall-size-edit.js';
 import type { EditTarget } from './edit/target.js';
+import { otherUnitsRefusal } from './edit/other-units-refusal.js';
 
 export interface WallSection {
   /** Metres across the wall. */
@@ -27,6 +28,8 @@ const PROFILE_YDIM = 4;
 const EXTRUSION_DEPTH = 3;
 
 export function setWallSectionInStore(target: EditTarget, expressId: number, section: WallSection): WallSectionOutcome {
+  const units = otherUnitsRefusal(target.dataStore, target.view, [expressId]);
+  if (units) return { ok: false, reason: units };
   for (const value of [section.thickness, section.height]) {
     if (value !== undefined && !(Number.isFinite(value) && value > 0)) return { ok: false, reason: 'Wall thickness and height must be greater than zero' };
   }

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { ProjectUnitColumns } from './project-units.js';
+
 export interface ByteStreamingPrePassResult {
   jobs: Uint32Array;
   totalJobs: number;
@@ -29,11 +31,16 @@ export interface ByteStreamingPrePassResult {
   materialElementIds?: Uint32Array;
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
+  /** The elements written in other units than the first project's (#14634); absent in any other file. The instance that
+   *  ran the pre-pass holds them; another one needs `setProjectUnits` after its `setEntityIndex`. */
+  projectUnits?: ProjectUnitColumns;
 }
 
 /**
  * Streamed once, right after `rtcOffset`, when the model's length-unit factor
  * is unusable (#7678): every element is refused, so the stream carries no
- * geometry. The data model is unaffected.
+ * geometry. The data model is unaffected. With `laterProjects` the unit is
+ * that of a project after the file's first (#14634): only the objects of such
+ * projects are refused.
  */
-export interface UnitRefusedEvent { type: 'unitRefused' }
+export interface UnitRefusedEvent { type: 'unitRefused'; laterProjects?: true }

@@ -17,7 +17,7 @@ interface StepRecordReader {
 }
 
 /** The units a streamed file is drawn in, named by their scale: no project may declare them. */
-function drawnUnits({ lengthScale, planeAngleToRadians }: DrawnScales): ProjectDrawnUnits {
+function drawnUnits({ lengthScale, planeAngleToRadians }: DrawnScales) {
   return {
     length: { symbol: lengthScale === 1 ? 'm' : `${Number(lengthScale.toPrecision(7))} m`, siScale: lengthScale },
     angle: {

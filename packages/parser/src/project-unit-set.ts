@@ -21,10 +21,13 @@ export class ProjectUnits {
    *  shows no unit rather than the SI default, which would mislabel it. */
   private readonly byType: Map<string, ResolvedUnit | null>;
   private readonly monetaryUnit: ResolvedUnit | null;
+  /** Kinds declared in a way that cannot be read. `'rest'`: every kind without a unit, as part of the assignment is broken. */
+  private readonly unreadable: ReadonlySet<string> | 'rest';
 
-  constructor(byType: Map<string, ResolvedUnit | null>, monetary: ResolvedUnit | null) {
+  constructor(byType: Map<string, ResolvedUnit | null>, monetary: ResolvedUnit | null, unreadable: ReadonlySet<string> | 'rest' = new Set()) {
     this.byType = byType;
     this.monetaryUnit = monetary;
+    this.unreadable = unreadable;
   }
 
   static empty(): ProjectUnits {
@@ -54,6 +57,12 @@ export class ProjectUnits {
     return this.byType.get(unitType) ?? undefined;
   }
 
+  /** Whether the file says something about this kind that cannot be read, so that not even SI may be assumed for it. */
+  isUnreadable(unitType: string): boolean {
+    if (this.byType.get(unitType)) return false;
+    return this.unreadable === 'rest' || this.unreadable.has(unitType);
+  }
+
   monetary(): ResolvedUnit | null {
     return this.monetaryUnit;
   }
@@ -68,10 +77,11 @@ const stated = new WeakMap<object, ProjectUnits>();
 /**
  * State the units of a model whose own records cannot say them, such as one rebuilt from a shared room (#14923).
  * `extractProjectUnits` answers with these for that `entityIndex` from then on. A unit type missing in `known` counts
- * as not known, and never as SI.
+ * as not known, and never as SI; one that is `null` was declared, but cannot be read.
  */
-export function declareProjectUnits(entityIndex: object, known: ReadonlyMap<string, ResolvedUnit>): void {
-  stated.set(entityIndex, new ProjectUnits(new Map(measureUnitTypes().map((type) => [type, known.get(type) ?? null])), null));
+export function declareProjectUnits(entityIndex: object, known: ReadonlyMap<string, ResolvedUnit | null>): void {
+  const types = measureUnitTypes(), unreadable = new Set(types.filter((type) => known.get(type) === null));
+  stated.set(entityIndex, new ProjectUnits(new Map(types.map((type) => [type, known.get(type) ?? null])), null, unreadable));
 }
 
 /** The units stated for this model, if any. */

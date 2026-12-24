@@ -285,39 +285,43 @@ export function extractProjectUnits(
   const project = readEntity ? readEntity(resolvedId) : extractor.extractEntity(projectRef!);
   if (!project || project.type.toUpperCase() !== 'IFCPROJECT') {
     if (readEntity) throw new ProjectUnitReadError('Native project unit context is unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
 
   // IFCPROJECT[8] = UnitsInContext (IFCUNITASSIGNMENT)
   const unitsRef = (project.attributes ?? [])[8];
   // A saved $ declares no project units. Both load paths use SI defaults (#11591).
-  if (unitsRef === null) return new ProjectUnits(byType, monetary);
+  if (unitsRef === null || unitsRef === undefined && !readEntity) return new ProjectUnits(byType, monetary);
   if (typeof unitsRef !== 'number') {
     if (readEntity) throw new ProjectUnitReadError('Native project unit assignment reference is unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
   // @raw-entity-enumeration-ok dereference the parsed IfcUnitAssignment from IfcProject
   const assignmentRef = entityIndex.byId.get(unitsRef);
-  if (!assignmentRef && !readEntity) return new ProjectUnits(byType, monetary);
+  if (!assignmentRef && !readEntity) return new ProjectUnits(byType, monetary, 'rest');
   const assignment = readEntity ? readEntity(unitsRef) : extractor.extractEntity(assignmentRef!);
   if (!assignment || assignment.type.toUpperCase() !== 'IFCUNITASSIGNMENT') {
     if (readEntity) throw new ProjectUnitReadError('Native project unit assignment is unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
   const unitList = (assignment.attributes ?? [])[0];
   if (!Array.isArray(unitList)) {
     if (readEntity) throw new ProjectUnitReadError('Native project unit assignment members are unreadable');
-    return new ProjectUnits(byType, monetary);
+    return new ProjectUnits(byType, monetary, 'rest');
   }
   if (readEntity && (unitList.length === 0 || unitList.length > 512)) {
     throw new ProjectUnitReadError(unitList.length === 0
       ? 'Native project unit assignment is empty' : 'Native project unit assignment exceeds the read limit');
   }
 
+  // What is declared, but cannot be read. A member that does not even say its kind may be of any (#14923).
+  const unread = new Set<string>();
+  let broken = unitList.length === 0;
   for (const ref of unitList) {
     const unitRef = readEntity ? getReference(ref) : typeof ref === 'number' ? ref : undefined;
     if (unitRef === undefined) {
       if (readEntity) throw new ProjectUnitReadError('Native project unit assignment member is unreadable');
+      broken = true;
       continue;
     }
     let reader = readEntity;
@@ -336,15 +340,23 @@ export function extractProjectUnits(
     if (readEntity && (!entry?.resolved || !Number.isFinite(entry.resolved.siScale) || entry.resolved.siScale <= 0)) {
       throw new ProjectUnitReadError('Native project unit is unresolved or unsupported');
     }
-    if (!entry) continue;
+    if (!entry) {
+      // @raw-entity-enumeration-ok the kind of a parsed unit that has no usable scale
+      const record = entityIndex.byId.get(unitRef), lost = record ? extractor.extractEntity(record) : null;
+      const kind = lost && TYPED_UNITS.has(lost.type.toUpperCase()) ? cleanEnum(lost.attributes?.[1]) : null;
+      if (kind) unread.add(kind);
+      else broken = true;
+      continue;
+    }
     if (entry.monetary) {
       monetary ??= entry.resolved;
     } else if (entry.unitType && !byType.has(entry.unitType)) {
       byType.set(entry.unitType, entry.resolved);
+      if (!entry.resolved) unread.add(entry.unitType);
     } else if (readEntity && entry.unitType) {
       throw new ProjectUnitReadError('Native project unit assignment repeats a unit type');
-    }
+    } else if (!entry.unitType) broken = true;
   }
 
-  return new ProjectUnits(byType, monetary);
+  return new ProjectUnits(byType, monetary, broken ? 'rest' : unread);
 }

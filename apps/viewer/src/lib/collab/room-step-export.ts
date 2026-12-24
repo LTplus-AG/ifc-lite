@@ -9,6 +9,7 @@ import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/par
 import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
+import { quantityInRoom, roomUnitsOf } from './room-units';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveRotationState } from '@/lib/placement-rotate';
@@ -33,16 +34,12 @@ function propertyEqual(left: Property, right: Property): boolean {
   return valuesEqual(left.value, right.value) && (left.dataType ?? PROPERTY_TYPE_NAMES[left.type])?.toUpperCase() === (right.dataType ?? PROPERTY_TYPE_NAMES[right.type])?.toUpperCase();
 }
 
-function quantityEqual(left: Quantity, right: Quantity): boolean {
-  return left.value === right.value;
-}
-
 function snapshotView(
   roomStore: IfcDataStore,
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
 ): MutablePropertyView {
-  const view = createModelMutationView(portable.dataStore, modelId);
+  const view = createModelMutationView(portable.dataStore, modelId), units = roomUnitsOf(portable.dataStore);
   const editor = new StoreEditor(portable.dataStore, view);
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
@@ -106,8 +103,11 @@ function snapshotView(
     const originalQsetsByName = new Map(originalQsets.map(qset => [qset.name, qset]));
     const roomQsetNames = new Set(Object.keys(roomQsets));
     for (const qset of originalQsets) {
-      if (!roomQsetNames.has(qset.name)) view.deleteQuantitySet(sourceId, qset.name);
-      else for (const quantity of qset.quantities) {
+      // What the room was never given is not gone from it.
+      const given = qset.quantities.filter(quantity => quantityInRoom(roomStore, quantity, units) !== null);
+      if (!roomQsetNames.has(qset.name)) {
+        if (given.length > 0 || qset.quantities.length === 0) view.deleteQuantitySet(sourceId, qset.name);
+      } else for (const quantity of given) {
         if (!(quantity.name in roomQsets[qset.name]!)) view.deleteQuantity(sourceId, qset.name, quantity.name);
       }
     }
@@ -115,14 +115,15 @@ function snapshotView(
       const original = originalQsetsByName.get(qsetName)?.quantities.find(item => item.name === quantityName);
       const displayed = roomQsetDisplay.get(qsetName)?.quantities.find(item => item.name === quantityName);
       const current: Quantity = { name: quantityName, type: original?.type ?? displayed?.type ?? 0, value };
-      if (original && quantityEqual(current, original)) continue;
+      if (original && quantityInRoom(roomStore, original, units) === value) continue;
       view.setQuantity(
         sourceId,
         qsetName,
         quantityName,
         value,
         original?.type ?? current.type,
-        original?.unit ?? displayed?.unit,
+        // The room's number is in the unit of the file, also where the file has the quantity in another.
+        original?.explicitUnit || original?.explicitUnitUnresolved ? null : original?.unit ?? displayed?.unit,
       );
     }
 

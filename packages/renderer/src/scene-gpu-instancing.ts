@@ -98,12 +98,14 @@ export class SceneInstancePool {
   /**
    * Count `incoming` occurrences about to upload; true when they take a
    * requested, not yet engaged pool to its threshold (the caller then engages
-   * it before uploading them, so they go straight to the pool).
+   * it before uploading them, so they go straight to the pool). `upcoming`
+   * occurrences are known to follow (a stored scene's later shards) and count
+   * toward the threshold only.
    */
-  wantsEngage(incoming: number): boolean {
+  wantsEngage(incoming: number, upcoming = 0): boolean {
     this.seen += incoming;
     this.allocated += incoming;
-    return this.requested && !this.on && !this.blocked && this.pendingUploads === 0 && this.seen >= this.minOccurrences;
+    return this.requested && !this.on && !this.blocked && this.pendingUploads === 0 && this.seen + upcoming >= this.minOccurrences;
   }
 
   /** GPU rejection recovery must finish before a template can share its buffers. */
@@ -355,11 +357,12 @@ export function recoverGpuInstancePoolRejection(host: PoolEngageHost, device: GP
   runConfirmedPoolFallback(host, device, () => restoreInstancedAppearance(host, device));
 }
 
-/** Engage a requested pool once a load crosses `minOccurrences`: seal open keyed slots, move templates into the pool, and re-apply appearance/visibility. */
-export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice): void {
+/** Engage a requested pool once a load crosses `minOccurrences`: seal open keyed slots, move templates into the pool, and re-apply appearance/visibility.
+ *  `upcoming` occurrences still to upload must fit too; the pool's tables are sized for them at once. */
+export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice, upcoming = 0): void {
   // Every live occurrence must fit the pool's tables: one left out would stop drawing once passes take the pool path.
   const limits = device.limits, fits = limits ? Math.floor(Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize) / INSTANCE_STRIDE_BYTES) : Infinity;
-  if (GpuInstancePool.isDeviceRejected(device) || host.instancePool.allocatedOccurrences > fits) { host.instancePool.decline(); return; }
+  if (GpuInstancePool.isDeviceRejected(device) || host.instancePool.allocatedOccurrences + upcoming > fits) { host.instancePool.decline(); return; }
   host.instancePool.setOnPipelineRejected((rejectedDevice) => recoverGpuInstancePoolRejection(host, rejectedDevice));
   host.keyedInstancing.seal(host);
   const views = new Map<number, DataView>();
@@ -370,6 +373,7 @@ export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice): 
     if (!view) views.set(loc.templateIndex, view = new DataView(c.instanceData));
     return host.unionInstancedWorldAabb(eid, view, loc.byteOffset, c.canonicalAnchors, ...c.localMin, ...c.localMax); // already in the id's box: the union is a no-op
   });
+  if (upcoming > 0) host.instancePool.pool?.ensureCapacity(host.instancePool.allocatedOccurrences + upcoming);
   host.instancedHidden = new Set();
   restoreInstancedAppearance(host, device);
   host.instancedVisibilityDirty = true;

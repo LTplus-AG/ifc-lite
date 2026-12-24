@@ -12,11 +12,13 @@
  * a model's flat meshes without its instances (the federation RTC convergence,
  * #4897) asks here. The revision also lets spatial indexing detect shard
  * delivery that occurred while its React effect was remounting (#5275).
- * Model ids are never reused, so entries are never removed.
+ * Model ids are never reused, so entries are never removed, except when a
+ * stored scene is withdrawn: what it drew is off the scene again.
  */
 
 const models = new Set<string>();
 const revisions = new Map<string, number>();
+const withdrawn = new Map<string, number>();
 let sinceReset = false;
 
 export function noteInstancedShardModel(modelId: string): void {
@@ -25,8 +27,22 @@ export function noteInstancedShardModel(modelId: string): void {
   revisions.set(modelId, (revisions.get(modelId) ?? 0) + 1);
 }
 
-/** Every model that has handed shards to the renderer so far. */
-export function instancedShardModelIds(): string[] { return [...models]; }
+/**
+ * Everything noted for the model up to `revision` is off the scene again: the stored scene that drew it was withdrawn.
+ * Shards noted since belong to a load that took over the model id, and stay.
+ */
+export function noteInstancedShardsWithdrawn(modelId: string, revision = instancedShardRevision(modelId)): void {
+  if (revision === instancedShardRevision(modelId)) models.delete(modelId); // flat meshes from the file can be moved onto a second model's frame
+  withdrawn.set(modelId, Math.max(withdrawn.get(modelId) ?? 0, revision));
+}
+
+/** Whether the model handed over shards after `revision`, other than those of a stored scene that was withdrawn. */
+export function instancedShardsSince(modelId: string, revision: number): boolean {
+  return instancedShardRevision(modelId) > Math.max(revision, withdrawn.get(modelId) ?? 0);
+}
+
+/** Every model that has handed shards to the renderer so far, a withdrawn scene's included. */
+export function instancedShardModelIds(): string[] { return [...revisions.keys()]; }
 
 export function hasInstancedShards(modelId: string): boolean {
   return models.has(modelId);
@@ -40,6 +56,7 @@ export function anyInstancedShards(): boolean {
 /** A full queue reset (session reset, clear all): shards of an earlier load must not block a later one. */
 export function forgetInstancedShardsBeforeReset(): void {
   sinceReset = false;
+  withdrawn.clear();
 }
 
 /** Monotonic across placement-hook remounts; a drained queue keeps no bytes. */

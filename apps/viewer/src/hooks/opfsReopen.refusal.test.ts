@@ -36,7 +36,7 @@ import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
 
 before(installBrowser);
 after(restoreBrowser);
-beforeEach(() => { discardInstancedShards(); disk.deleted = 0; modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
+beforeEach(() => { discardInstancedShards(); disk.deleted.length = 0; modelRotationBaker.clear(); useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() }); });
 
 const state = () => useViewerStore.getState();
 const model = () => { const found = state().models.get(MODEL); assert.ok(found?.ifcDataStore && found.geometryResult); return { ...found, ifcDataStore: found.ifcDataStore, geometryResult: found.geometryResult }; };
@@ -248,7 +248,7 @@ it('#14790 leaves nothing of the stored scene behind when its shapes cannot be l
   assert.ok(scene);
   assert.equal(scene.hasDirectSnapshot?.(), false);
   assert.deepEqual([scene.getBatchedMeshes().length, scene.getInstancedEntityCount()], [0, 0]);
-  assert.equal(disk.deleted, 0, 'the stored copy is good and stays');
+  assert.deepEqual(disk.deleted, [], 'the stored copy is good and stays');
 
   const again = await reopen();
   assert.equal(again.hasDirectSnapshot(), true, 'and serves the next opening');

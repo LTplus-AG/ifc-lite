@@ -258,6 +258,13 @@ impl<K> AnySlot for Slot<K> {
     }
 }
 
+impl AnySlot for SlotIx<Select> {
+    #[inline(always)]
+    fn into_any(self) -> SlotIx<Select> {
+        self
+    }
+}
+
 impl<K> Clone for Slot<K> {
     fn clone(&self) -> Self {
         *self

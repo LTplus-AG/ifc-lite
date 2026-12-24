@@ -226,11 +226,8 @@ impl MeshFrame {
     /// requires handing the emitted frame to the overlay APIs (#4611).
     pub fn for_overlay(router: &GeometryRouter, content: &[u8], decoder: &mut EntityDecoder) -> Self {
         // Projects in different units vote in their own, as in the pre-pass (#14634).
-        let projects = ifc_lite_core::find_project_ids(content);
-        let detected = match ifc_lite_core::ProjectUnitMap::resolve(content, &projects, decoder) {
-            Some(units) => router.detect_rtc_offset_for_projects(content, &units, decoder),
-            None => router.detect_rtc_offset_for_file(content, decoder),
-        };
+        let units = crate::project_units::units_of_file(content, decoder);
+        let detected = router.detect_rtc_offset_for_projects(content, units.as_ref(), decoder);
         Self::select(None, detected)
     }
 

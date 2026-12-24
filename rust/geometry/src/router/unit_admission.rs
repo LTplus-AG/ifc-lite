@@ -34,6 +34,15 @@ impl GeometryRouter {
         }
     }
 
+    /// A router that reads lengths in `units` and refuses with their length unit.
+    pub fn for_units(units: &ifc_lite_core::UnitScales) -> Self {
+        let mut router = Self::with_scale(units.geometry_length_scale());
+        if units.length_unit_refused.is_some() {
+            router.refuse_length_unit();
+        }
+        router
+    }
+
     /// Refuse to mesh: the model's length unit is unusable (#7678). Callers
     /// that resolve units themselves (`UnitScales::length_unit_refused`,
     /// `StreamMeta::length_unit_refused`) call this on every router they build.

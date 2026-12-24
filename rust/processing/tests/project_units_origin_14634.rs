@@ -117,7 +117,8 @@ fn the_browser_origin_reads_every_project_in_its_own_units() {
             let map = units_of(content);
             assert!(map.is_some(), "premise: {units:?} differ");
             let mut decoder = decoder(content);
-            let (meta, site) = resolve_full_meta(content, Some(1), Some(first_site(content)), map.as_ref(), &mut decoder);
+            let (meta, site) =
+                resolve_full_meta(MetaMode::SmallFileSingle, content, Some(1), Some(first_site(content)), map.as_ref(), &mut decoder);
             let what = format!("{units:?}, site of project {}", site_of + 1);
             assert_near(meta.frame.rtc_offset().into(), WALL_X, &what);
             assert_near(site.expect("the site has a placement"), SITE_X, &what);
@@ -173,7 +174,8 @@ fn projects_in_equal_units_take_the_ordinary_path() {
         let content = file.as_bytes();
         assert_eq!(units_of(content), None);
         let site = Some(first_site(content));
-        let (meta, origin) = resolve_full_meta(content, Some(1), site, None, &mut decoder(content));
+        let (meta, origin) =
+            resolve_full_meta(MetaMode::SmallFileSingle, content, Some(1), site, None, &mut decoder(content));
         let mut plain = decoder(content);
         let expected = resolve_stream_meta(MetaMode::SmallFileSingle, content, Some(1), site, &mut plain);
         assert_eq!(meta, expected);

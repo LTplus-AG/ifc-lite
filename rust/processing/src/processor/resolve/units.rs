@@ -20,10 +20,7 @@ pub(super) fn unit_phase(content: &[u8], s: &mut Scanned<'_>) -> UnitScales {
         plane_angle_to_radians = unit_scales.plane_angle_to_radians,
         "Resolved unit scales"
     );
-    s.decoder.seed_unit_scales(
-        unit_scales.geometry_length_scale(),
-        unit_scales.plane_angle_to_radians,
-    );
+    unit_scales.seed(&mut s.decoder);
     s.project_units =
         crate::project_units::units_per_project(content, s.project_id, &s.later_project_ids, &mut s.decoder);
     unit_scales

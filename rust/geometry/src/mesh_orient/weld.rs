@@ -36,7 +36,7 @@ pub(super) fn triangle_vertices<'a>(
     vid_of: &mut FxHashMap<(i64, i64, i64), u32>,
     vpos: &mut Vec<[f64; 3]>,
     corner: &'a mut Vec<u32>,
-) -> (impl Fn(usize) -> [u32; 3] + Copy + 'a, bool) {
+) -> (impl Fn(usize) -> [u32; 3] + Copy + 'a, bool, &'a [u32]) {
     // #3988: indexed corners repeatedly use the SAME source vertex. Reuse its
     // welded id, keeping the original first-corner insertion order. Sparse meshes
     // use corner slots instead, so scratch never exceeds the old corner budget.
@@ -94,5 +94,5 @@ pub(super) fn triangle_vertices<'a>(
         let ids = triangles[t];
         if indexed { ids.map(|i| corner[i as usize]) } else { ids }
     };
-    (lookup, exact)
+    (lookup, exact, corner)
 }

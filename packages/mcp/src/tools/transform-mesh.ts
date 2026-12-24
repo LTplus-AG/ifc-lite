@@ -11,10 +11,10 @@
 import { countGlbMeshes, DemeshSession, generateLod0, generateLod1 } from '@ifc-lite/export';
 import type { Tool } from './types.js';
 import { fmtInt, okResult } from './util.js';
-import { refusingEmpty, withIfcBytes } from './export-source.js';
+import { exportWarnings, refusingEmpty, withIfcBytes } from './export-source.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
-import { FILE_WRITE_ANNOTATIONS, fileOutputSchema, invalid, optionalOutputPath, refuseSourceIdsWhilePending, requireDistinctPaths, resolveStepModel, unsupported, writeTransformOutput } from './transform-schema.js';
+import { EDIT_WARNINGS, FILE_WRITE_ANNOTATIONS, fileOutputSchema, invalid, optionalOutputPath, refuseSourceIdsWhilePending, requireDistinctPaths, resolveStepModel, unsupported, writeTransformOutput } from './transform-schema.js';
 
 const modelSimplify: Tool = {
   name: 'model_simplify',
@@ -44,13 +44,14 @@ const modelSimplify: Tool = {
     trianglesAfter: { type: 'integer' },
     bytesBefore: { type: 'integer' },
     upconverted: { type: 'boolean' },
+    warnings: EDIT_WARNINGS,
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_simplify');
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
     const level = (input.level as number | undefined) ?? 1;
     if (input.express_ids != null) refuseSourceIdsWhilePending(m, 'express_ids', 'omit express_ids to simplify all elements, or write the edits with export_ifc and model_load the result first');
-    return withIfcBytes(m, async (bytes) => {
+    return withIfcBytes(m, async (bytes, warnings) => {
       const session = new DemeshSession(bytes);
       try {
         const ids = (input.express_ids as number[] | undefined)
@@ -72,10 +73,11 @@ const modelSimplify: Tool = {
         }
         await writeTransformOutput(ctx, [m], filePath, exported.bytes);
         const trianglesBefore = simplified.elements.reduce((s, e) => s + e.trisBefore, 0);
+        const reported = exportWarnings(warnings);
         const trianglesAfter = simplified.elements.reduce((s, e) => s + e.trisAfter, 0);
         return okResult(
           `Simplified ${simplified.elements.length} meshes at level ${level}, replaced ${replaced} representations. ` +
-            `Triangles ${fmtInt(trianglesBefore)} -> ${fmtInt(trianglesAfter)}, bytes ${fmtInt(exported.bytesBefore)} -> ${fmtInt(exported.bytesAfter)}. Wrote ${filePath}.`,
+            `Triangles ${fmtInt(trianglesBefore)} -> ${fmtInt(trianglesAfter)}, bytes ${fmtInt(exported.bytesBefore)} -> ${fmtInt(exported.bytesAfter)}. Wrote ${filePath}.${reported.text}`,
           {
             filePath,
             bytes: exported.bytesAfter,
@@ -88,6 +90,7 @@ const modelSimplify: Tool = {
             trianglesAfter,
             bytesBefore: exported.bytesBefore,
             upconverted: exported.upconverted,
+            ...reported.fields,
           },
         );
       } finally {
@@ -121,6 +124,7 @@ const modelLod: Tool = {
     status: { type: 'string', enum: ['ok', 'degraded'], description: 'Level 1: degraded when meshing failed for some elements. Some may be omitted.' },
     failedElements: { type: 'integer', description: 'Level 1: elements that failed to mesh.' },
     metaPath: { type: ['string', 'null'] },
+    warnings: EDIT_WARNINGS,
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_lod');
@@ -129,14 +133,15 @@ const modelLod: Tool = {
     if (level === 0 && input.meta_path != null) throw invalid('meta_path applies to level 1 only.');
     const metaPath = await optionalOutputPath(input, 'meta_path', ctx);
     requireDistinctPaths(filePath, metaPath, 'meta_path');
-    return withIfcBytes(m, async (bytes) => {
+    return withIfcBytes(m, async (bytes, warnings) => {
+      const reported = exportWarnings(warnings);
       if (level === 0) {
         const lod0 = await refusingEmpty(() => generateLod0(bytes), (r) => r.elements.length, 'LOD0 produced no elements: the model has no exportable geometry.');
         const json = Buffer.from(JSON.stringify(lod0, null, 2));
         await writeTransformOutput(ctx, [m], filePath, json);
         return okResult(
-          `Wrote LOD0 for ${fmtInt(lod0.elements.length)} elements to ${filePath}.`,
-          { filePath, bytes: json.length, level, elementCount: lod0.elements.length, metaPath: null },
+          `Wrote LOD0 for ${fmtInt(lod0.elements.length)} elements to ${filePath}.${reported.text}`,
+          { filePath, bytes: json.length, level, elementCount: lod0.elements.length, metaPath: null, ...reported.fields },
         );
       }
       const { glb, meta } = await refusingEmpty(() => generateLod1(bytes), (r) => countGlbMeshes(r.glb), 'LOD1 produced no meshes: the model has no exportable geometry.');
@@ -144,8 +149,8 @@ const modelLod: Tool = {
         ? { path: metaPath, argument: 'meta_path', data: JSON.stringify(meta, null, 2) }
         : undefined);
       return okResult(
-        `Wrote LOD1 GLB (${meta.status}, ${meta.failedElements.length} failed elements) to ${filePath}.`,
-        { filePath, bytes: glb.length, level, status: meta.status, failedElements: meta.failedElements.length, metaPath },
+        `Wrote LOD1 GLB (${meta.status}, ${meta.failedElements.length} failed elements) to ${filePath}.${reported.text}`,
+        { filePath, bytes: glb.length, level, status: meta.status, failedElements: meta.failedElements.length, metaPath, ...reported.fields },
       );
     });
   },

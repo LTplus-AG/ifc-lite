@@ -233,7 +233,7 @@ export interface ChangesExportArtifact {
   ext: 'ifc' | 'ifczip' | 'ifcx';
   mime: string;
   /** Edits the format could not represent and left out, e.g. an empty pset in IFCX (#5201). */
-  skippedCount?: number; elementNotes?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869)
+  skippedCount?: number; elementNotes?: readonly string[]; warnings?: readonly string[]; // elementNotes: see `ifcxElementNotes` (#14869); warnings: what the exporter could not write, e.g. a value's unit (#14672)
 }
 
 /** STEP export request handed to the injected `exportStep` dep. */
@@ -287,8 +287,8 @@ export interface ArtifactFile {
   content: string | Uint8Array;
   modelId: string;
   changeCount: number;
-  /** See {@link ChangesExportArtifact.skippedCount}. */
-  skippedCount: number; elementNotes: readonly string[];
+  /** See {@link ChangesExportArtifact}. */
+  skippedCount: number; elementNotes: readonly string[]; warnings: readonly string[];
   georefLeftOut: TranslationKey | null;
 }
 
@@ -388,7 +388,7 @@ export async function buildChangedArtifacts(
         content: artifact.content,
         modelId: entry.id,
         changeCount: exportableChangeCount(entry),
-        skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [],
+        skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {

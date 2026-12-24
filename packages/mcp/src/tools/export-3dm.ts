@@ -6,7 +6,7 @@ import { exportRhinoScene, RHINO_UNITS, RHINO_COORDINATES, RHINO_LAYER_SCHEMES, 
 import { RHINO_3DM_VERSIONS, writeRhino3dm, type Rhino3dmVersion } from '@ifc-lite/rhino3dm';
 import { validateInput } from '../validate.js';
 import type { Tool } from './types.js';
-import { withIfcBytes, refusingEmpty } from './export-source.js';
+import { exportWarnings, withIfcBytes, refusingEmpty } from './export-source.js';
 import { okResult, resolveModel, fmtInt } from './util.js';
 import { resolveSafePath } from '../safe-path.js';
 import { writeOutputFile } from '../safe-write.js';
@@ -48,13 +48,17 @@ export const export3dmTool: Tool = {
     // Build the scene inside the source scope, then release the source before
     // rhino3dm.js allocates its own heap for the archive. The Rhino scene wasm
     // stays loaded (its heap at peak size) for later exports in this process.
+    let reported = exportWarnings([]);
     const { bytes: data, objectCount, warnings } = await refusingEmpty(async () => {
-      const scene = await withIfcBytes(m, bytes => exportRhinoScene(bytes, options as RhinoSceneExportOptions));
+      const scene = await withIfcBytes(m, (bytes, lost) => {
+        reported = exportWarnings(lost);
+        return exportRhinoScene(bytes, options as RhinoSceneExportOptions);
+      });
       return writeRhino3dm(scene, { version: version as Rhino3dmVersion | undefined });
     }, r => r.objectCount, EMPTY_3DM);
     await writeOutputFile(filePath, data, ctx);
-    return okResult(`Wrote ${fmtInt(data.length)} bytes to ${filePath}.`, {
-      filePath, bytes: data.length, objects: objectCount, warnings,
+    return okResult(`Wrote ${fmtInt(data.length)} bytes to ${filePath}.${reported.text}`, {
+      filePath, bytes: data.length, objects: objectCount, warnings: [...reported.fields.warnings ?? [], ...warnings],
     });
   },
 };

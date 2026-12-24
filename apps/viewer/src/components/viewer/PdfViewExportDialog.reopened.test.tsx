@@ -26,6 +26,12 @@ const place = (x: number, angle = 0) => {
   const geometry = state().models.get(MODEL)?.geometryResult;
   if (geometry) modelRotationBaker.reconcile(new Map([[MODEL, { geometry, rotation: { angle, pivot: [0, 0, 0] } }]]));
 };
+/** What Exploded records for the storeys of the model. */
+const lift = (y: number) => {
+  const { ifcDataStore: store } = state().models.get(MODEL)!;
+  assert.ok(store);
+  useViewerStore.setState({ appliedEntityLevelOffsets: new Map([[MODEL, { store, offsets: new Map([[1, y]]), geometryRefs: new Map() }]]) });
+};
 const camera = {
   getPosition: () => ({ x: 5, y: 5, z: 50 }), getTarget: () => ({ x: 5, y: 0, z: 0 }), getUp: () => ({ x: 0, y: 1, z: 0 }),
   getProjectionMode: () => 'orthographic', getOrthoSize: () => 20, getDistance: () => 50, getFOV: () => 1, getSceneBounds: () => null,
@@ -49,7 +55,8 @@ beforeEach(() => {
   discardInstancedShards();
   modelRotationBaker.clear();
   for (const { id } of getToasts()) dismiss(id);
-  useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState() });
+  useViewerStore.setState({ mutationViews: new Map(), modelPlacement: emptyPlacementState(),
+    appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null, pendingMeshRotations: null });
   saved = 0;
   during = () => {};
   mock.method(URL, 'createObjectURL', () => { saved++; return 'blob:pdf'; });
@@ -78,6 +85,7 @@ async function dialog(): Promise<void> {
 const CHANGES: Record<string, () => void> = {
   turned: () => place(0, Math.PI / 2),
   moved: () => place(50),
+  'exploded into its storeys': () => lift(3),
   removed: () => useViewerStore.setState({ models: new Map() }),
   'meshed again': () => { state().replaceEntityMeshes(MODEL, new Map([[1, [wall(1, 3, [1, 0, 0, 1])]]])); },
   ...Object.fromEntries(Object.entries(SHAPE_EDITS).map(([what, edit]) => [what, () => edit(editable())])),
@@ -178,3 +186,19 @@ it('#14770 the dialog reads a reopened model again when it is turned while the d
   await act(async () => { exportButton()!.click(); });
   await until('saved', () => saved > before);
 });
+
+for (const [what, before, whileOpen] of [
+  ['the storeys are exploded', () => {}, () => lift(3)],
+  ['a waiting move reaches the shapes', () => state().setPendingMeshTranslations(new Map([[1, [0, 2, 0]]])), () => state().clearPendingMeshTranslations()],
+  ['a waiting turn reaches the shapes', () => state().setPendingMeshRotations(new Map([[1, { angle: 1, pivot: [0, 0, 0] }]])), () => state().clearPendingMeshRotations()],
+] satisfies [string, () => void, () => void][]) {
+  it(`#14845 the view PDF can still be saved in an open dialog after ${what}`, async () => {
+    await firstOpening();
+    before();
+    await dialog();
+    await act(async () => whileOpen());
+    await act(async () => { exportButton()!.click(); });
+    await until('an outcome', () => getToasts().length > 0);
+    assert.equal(saved, 1, getToasts()[0].message);
+  });
+}

@@ -25,6 +25,7 @@ import { useIfcFederation } from '@/hooks/useIfcFederation';
 import { useIfcLoader } from '@/hooks/useIfcLoader';
 import { revalidateServedCache } from '@/hooks/ingest/cacheRevalidation.js';
 import { installModelLoadCanceller, watchLoadSupersession } from '@/hooks/modelLoadCanceller.js';
+import { isFederationRebuilding } from '@/lib/flow/run-session';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref.js';
 import { attachRoomSpatialContextMirror } from '@/lib/collab/room-spatial-context-mirror.js';
 import { defaultBuildArtifactsDeps } from '@/lib/export/changed-model-export.js';
@@ -247,6 +248,18 @@ END-ISO-10303-21;`;
     assert.deepEqual([...state().selectedEntityIds], []);
   });
 
+  it('highlights the elements of the selected task again when Retry brings its model back', async () => {
+    const file = await refreshWithoutTheSecond();
+    act(() => state().setSelectedTaskGlobalIds(['task']));
+    await settle();
+    reads(file, SAMPLE);
+    act(() => button('Retry')!.click());
+    await waitFor(() => isOpen('b.ifcx') && !state().loading && !isFederationRebuilding(), 'the file is loaded');
+    await settle();
+    assert.deepEqual([...state().selectedTaskGlobalIds], ['task']);
+    assert.deepEqual([...state().selectedEntityIds], [state().models.get('b.ifcx')!.idOffset + 1]);
+  });
+
   it('counts on its own, next to the other edits of its model', async () => {
     await openWithSchedule();
     editProperty('b.ifcx');
@@ -355,6 +368,60 @@ describe('When a model does not load again (#14860)', () => {
     });
   }
 
+  /** Click Retry, and wait until it is done or asks. */
+  async function clickRetry(): Promise<void> {
+    const retry = button('Retry');
+    assert.ok(retry, 'the message offers Retry');
+    act(() => retry.click());
+    await waitFor(() => !isFederationRebuilding() || button(DISCARD) !== undefined, 'Retry is done or asks');
+  }
+
+  it('Retry reads the file again, because the browser refuses one that was saved meanwhile', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    await clickRetry();
+    assert.equal(isOpen('b.ifcx'), false, 'it still cannot be read');
+    assert.deepEqual(edited(), ['b.ifcx']);
+
+    save('b.ifcx');
+    await clickRetry();
+    assert.equal(button(DISCARD), undefined, 'the contents are the same, so there is no question');
+    assert.ok(isOpen('b.ifcx'));
+    assert.equal(messages().at(-1), 'Refreshed 1 model');
+    assert.doesNotMatch(messages().join(' '), /Could not load again/);
+    const { files } = await buildChangedArtifacts(state(), defaultBuildArtifactsDeps);
+    assert.deepEqual(files.map(({ modelId }) => modelId), ['b.ifcx'], 'the edits can be exported');
+  });
+
+  it('Retry does not apply the edits to a file that has other contents now, and drops them only if the person agrees', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    save('b.ifcx', `${SAMPLE} `);
+    await clickRetry();
+    assert.match(document.body.textContent ?? '', /Changed on disk, or not comparable: "b\.ifcx"\. The 1 unexported change there cannot be brought back/);
+    act(() => button('Cancel')!.click());
+    await waitFor(() => !isFederationRebuilding(), 'Retry is done');
+    assert.equal(isOpen('b.ifcx'), false);
+    assert.deepEqual(edited(), ['b.ifcx'], 'the edits still wait');
+
+    save('b.ifcx');
+    await clickRetry();
+    assert.ok(isOpen('b.ifcx'), 'with the earlier version back, the file is loaded');
+    assert.deepEqual(edited(), ['b.ifcx']);
+  });
+
+  it('Retry loads a file with other contents without the edits when the person agrees', async () => {
+    await refreshWithoutB(['a.ifcx', 'b.ifcx']);
+    save('b.ifcx', `${SAMPLE} `);
+    await clickRetry();
+    assert.ok(button(DISCARD), 'the person is asked');
+    act(() => button(DISCARD)!.click());
+    await waitFor(() => !isFederationRebuilding(), 'Retry is done');
+    assert.ok(isOpen('b.ifcx'));
+    assert.deepEqual(edited(), []);
+    assert.equal(state().undoStacks.get('b.ifcx')?.length ?? 0, 0, 'and no undo step names its elements');
+    assert.equal(messages().at(-1), 'Refreshed 1 model');
+    assert.doesNotMatch(messages().join(' '), /Could not load again/);
+  });
+
   it('closing the message gives the edits up, and Retry on the error card with them', async () => {
     await refreshWithoutB(['a.ifcx', 'b.ifcx']);
     act(() => useViewerStore.setState({ georefMutations: new Map([['b.ifcx', { mapConversion: { eastings: 5 } }]]) }));
@@ -410,9 +477,10 @@ describe('When a model does not load again (#14860)', () => {
     await open(['a.ifcx']);
     save('a.ifcx', SAMPLE.slice(0, SAMPLE.length / 2));
     await refresh();
+    // Opening the old model again clears the error card for a moment.
+    await waitFor(() => isOpen('a.ifcx') && !state().loading && state().lastLoadRetry !== null, 'the model that was open is back, and the error card');
     const retry = state().lastLoadRetry;
     assert.ok(retry, 'the error card offers Retry');
-    await waitFor(() => isOpen('a.ifcx') && !state().loading, 'the model that was open is back');
     editProperty('a.ifcx');
     reads(disk.get('a.ifcx')!, SAMPLE);
     act(() => retry());

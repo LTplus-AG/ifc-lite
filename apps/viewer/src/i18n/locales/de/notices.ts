@@ -101,6 +101,10 @@ export const noticesDe = {
   'notices.reload.onlyRetry': 'Nur „Erneut versuchen“ kann die nicht exportierten Änderungen an {edited} zurückbringen, das neue Öffnen der Dateien nicht. Wird diese Meldung geschlossen, gehen die Änderungen verloren.',
   'notices.reload.retryFirst': 'Ein Modell, das nicht erneut geladen wurde, enthält weiterhin nicht exportierte Änderungen. Zuerst in der Meldung „Erneut versuchen“ wählen oder die Meldung schließen, um die Änderungen aufzugeben. Danach aktualisieren.',
   'notices.reload.discardConfirm': 'Verwerfen und aktualisieren',
+  'notices.reload.retryDiscardDescription': {
+    one: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Die {count} nicht exportierte Änderung lässt sich dort nicht übernehmen, weil sie an einem anderen Bauteil landen könnte. Wird die Datei in ihrem jetzigen Stand geladen, geht sie endgültig verloren. Um sie zu behalten, abbrechen, die frühere Fassung der Datei wiederherstellen und erneut versuchen.',
+    other: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Die {count} nicht exportierten Änderungen lassen sich dort nicht übernehmen, weil sie an anderen Bauteilen landen könnten. Wird die Datei in ihrem jetzigen Stand geladen, gehen sie endgültig verloren. Um sie zu behalten, abbrechen, die frühere Fassung der Datei wiederherstellen und erneut versuchen.',
+  },
   'notices.reload.discardDescription': {
     one: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren wird dort {count} nicht exportierte Änderung verworfen, weil sie an einem anderen Bauteil landen könnte. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',
     other: 'Auf der Festplatte geändert oder nicht vergleichbar: {files}. Beim Aktualisieren werden dort {count} nicht exportierte Änderungen verworfen, weil sie an anderen Bauteilen landen könnten. Das lässt sich nicht rückgängig machen. Um sie in einer Datei zu behalten, abbrechen und zuerst exportieren.',

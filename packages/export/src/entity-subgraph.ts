@@ -19,7 +19,9 @@
  * Express ids are preserved, overlay-allocated ones included, so the mesher's
  * output keys straight back onto the model. Geometry styles use the caller's
  * load-time wire; material appearances travel with the effective subgraph so
- * its pre-pass can refresh their colours after edits.
+ * its pre-pass can refresh their colours after edits. So do colours per
+ * triangle and textures: the wire holds one colour per item, and the mesher
+ * reads these maps from the buffer it meshes.
  */
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
@@ -35,6 +37,7 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { effectiveCreatedRecord } from './effective-source-record.js';
 import { contextRootsFor } from './remesh-context-roots.js';
+import { presentationMapsOf } from './presentation-map-closure.js';
 import { gridReferenceContext, stepReferenceReader } from './grid-reference-context.js';
 import { collectGridPlacementDependents } from './grid-placement-dependents.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -144,6 +147,10 @@ export function serializeEntitySubgraph(
     const slot = line === null ? undefined : readStepSlots(line)?.slots[3];
     const material = slot === undefined ? undefined : refGroupFromArg(slot);
     if (typeof material !== 'number' || !walked.has(material)) continue;
+    for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
+  }
+  // A colour or texture map names its shape; the shape does not name the map.
+  for (const id of presentationMapsOf(store, index, walked)) {
     for (const child of collectReferencedEntityIds(new Set([id]), store.source, index)) walked.add(child);
   }
   const owningGrid = gridReferenceContext(index, (id) => writer.line(id, false), schema);

@@ -7,8 +7,8 @@
  * (`serializeEntitySubgraph`) through `remeshOnApi` — the exact body of
  * `remesh.worker.ts` — must produce the same triangles as meshing the whole
  * file on load, with the load's frame, style wire, material colours and
- * config. Compared per element by an FNV-1a hash of positions + indices, and
- * by colour and local-frame origin (world = origin + position, so the RTC
+ * config. Compared per element by an FNV-1a hash of positions + indices, by
+ * texture, and by colour and local-frame origin (world = origin + position, so the RTC
  * frame lands in the origin rather than in the positions).
  *
  * Runs against the built packages (`dist/`) and the real wasm runtime.
@@ -55,6 +55,14 @@ function placementAndColour(meshes) {
   return meshes.map((mesh) => `${Array.from(mesh.color)}@${Array.from(mesh.origin ?? [0, 0, 0])}`).join('|');
 }
 
+/** The texture each mesh shows and where: `-` when it has none. */
+function textures(meshes) {
+  return meshes.map((mesh) => {
+    const image = mesh.textureRef?.url || mesh.textureUrl || ((mesh.texture?.rgba ?? mesh.textureRgba)?.length ? 'embedded' : '');
+    return image ? `${image}@${Array.from(mesh.uvs ?? [])}` : '-';
+  }).join('|');
+}
+
 /** Mesh the whole file once, grouped by express id, in `frame`. */
 function loadMeshes(api, bytes, frame) {
   // The viewer captures the wire the same way, through a separate whole-file
@@ -77,7 +85,8 @@ function loadMeshes(api, bytes, frame) {
         if (!mesh) continue;
         try {
           const list = byId.get(mesh.expressId) ?? [];
-          list.push({ positions: mesh.positions, indices: mesh.indices, color: mesh.color, origin: mesh.origin, geometryItemId: mesh.geometryItemId });
+          list.push({ positions: mesh.positions, indices: mesh.indices, color: mesh.color, origin: mesh.origin, geometryItemId: mesh.geometryItemId,
+            uvs: mesh.uvs, textureUrl: mesh.textureUrl, textureRgba: mesh.textureRgba });
           byId.set(mesh.expressId, list);
         } finally {
           mesh.free();
@@ -127,6 +136,7 @@ function remeshDiffs(api, store, load, targets) {
       assert.equal(mesh.appearanceSource?.sourceIndices, mesh.indices, `#${id}: a re-meshed item carries no canonical corner provenance`);
     }
     if (fnv(result.meshes) !== fnv(expected) || placementAndColour(result.meshes) !== placementAndColour(expected)
+      || textures(result.meshes) !== textures(expected)
       || itemProvenance(result.meshes) !== itemProvenance(expected)) diffs.push(id);
     meshed++;
   }
@@ -150,6 +160,9 @@ const FIXTURES = [
     forcedFrame: { x: 2_600_000.25, y: 1_200_000.5, z: 410.75, needsShift: true },
   },
 ];
+
+/** Colours per triangle, a texture, and each of them on a cut shape. */
+const PRESENTATION = new URL('../../tests/fixtures/synthetic-retained/f-t-face-set-presentation.ifc', import.meta.url);
 
 /** Register the re-mesh contracts. Async: parsing the fixtures is. */
 export async function runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, test, skip }) {
@@ -176,6 +189,19 @@ export async function runRemeshContracts({ IfcAPI, FIXTURES_DIR, FIXTURES_HINT, 
           assert.deepEqual(diffs, [], `${diffs.length}/${meshed} elements differ from the load`);
         });
       }
+    }
+
+    {
+      const bytes = new Uint8Array(readFileSync(PRESENTATION));
+      const store = await new IfcParser().parseColumnar(bytes.slice().buffer);
+      test('a re-meshed element keeps its colours per triangle and its texture', () => {
+        const load = loadMeshes(api, bytes);
+        const targets = targetsOf(store, load.byId);
+        const all = targets.map((id) => load.byId.get(id));
+        assert.ok(all.some((meshes) => new Set(meshes.map((mesh) => String(Array.from(mesh.color)))).size > 1), 'no element with several colours');
+        assert.ok(all.some((meshes) => textures(meshes).includes('checker.png')), 'no element with a texture');
+        assert.deepEqual(remeshDiffs(api, store, load, targets).diffs, []);
+      });
     }
 
     const first = join(FIXTURES_DIR, FIXTURES[0].path);

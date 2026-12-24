@@ -295,3 +295,59 @@ ENDSEC;\nEND-ISO`);
   for (const id of [700, 701, 702, 703, 704, 705]) expect(sub.ids.has(id), `#${id}`).toBe(true);
   expect(sub.ids.has(707)).toBe(false);
 });
+
+/** Two proxies with a face set each, one with colours per triangle and one with a texture. */
+const PRESENTATION = `#800=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));
+#801=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3),(1,2,4)),$);
+#802=IFCSHAPEREPRESENTATION(#23,'Body','Tessellation',(#801));
+#803=IFCPRODUCTDEFINITIONSHAPE($,$,(#802));
+#804=IFCBUILDINGELEMENTPROXY(${guid(804)},$,'Colours',$,$,#101,#803,$,$);
+#805=IFCCOLOURRGBLIST(((1.,0.,0.),(0.,0.,1.)));
+#806=IFCINDEXEDCOLOURMAP(#801,$,#805,(1,2));
+#811=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3),(1,2,4)),$);
+#812=IFCSHAPEREPRESENTATION(#23,'Body','Tessellation',(#811));
+#813=IFCPRODUCTDEFINITIONSHAPE($,$,(#812));
+#814=IFCBUILDINGELEMENTPROXY(${guid(814)},$,'Texture',$,$,#101,#813,$,$);
+#815=IFCIMAGETEXTURE(.T.,.T.,$,$,$,'brick.png');
+#816=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));
+#817=IFCINDEXEDTRIANGLETEXTUREMAP((#815),#811,#816,((1,2,3),(1,2,3)));`;
+
+describe('colours per triangle and textures', () => {
+  const COLOURS = [805, 806];
+  const TEXTURE = [815, 816, 817];
+  const held = (ids: ReadonlySet<number>) => [...COLOURS, ...TEXTURE].filter((id) => ids.has(id));
+
+  it('travel with the shape they name, and only with it', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    for (const [target, expected] of [[804, COLOURS], [814, TEXTURE], [WALL, []]] as const) {
+      const sub = serializeEntitySubgraph(store, null, { targets: new Set([target]) });
+      expect(held(sub.ids), `#${target}`).toEqual(expected);
+      expect(closure(await parse(sub.bytes)).dangling).toEqual([]);
+    }
+  });
+
+  it('travel with a copy that shares the shape', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    const copy = editor.addEntity('IfcBuildingElementProxy', [guid(9).slice(1, -1), null, 'Copy', null, null, '#101', '#803', null, null]).expressId;
+    expect(held(serializeEntitySubgraph(store, view, { targets: new Set([copy]) }).ids)).toEqual(COLOURS);
+  });
+
+  it('follow the edits of the session', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    // Read once before the edits: the file's maps are remembered, the session's are not.
+    expect(held(serializeEntitySubgraph(store, null, { targets: new Set([804]) }).ids)).toEqual(COLOURS);
+    const { view, editor } = withEditor(store);
+    const idsOf = (target: number) => serializeEntitySubgraph(store, view, { targets: new Set([target]) }).ids;
+
+    editor.setPositionalAttribute(806, 0, '#811');
+    expect(held(idsOf(804)), 'the map names another shape').toEqual([]);
+    expect(held(idsOf(814))).toEqual([...COLOURS, ...TEXTURE]);
+
+    editor.removeEntity(817);
+    expect(held(idsOf(814)), 'the texture is deleted').toEqual(COLOURS);
+
+    const created = editor.addEntity('IfcIndexedColourMap', ['#801', null, '#805', [2, 1]]).expressId;
+    expect(idsOf(804).has(created), 'a map of this session').toBe(true);
+  });
+});

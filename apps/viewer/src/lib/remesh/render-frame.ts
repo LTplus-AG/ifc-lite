@@ -23,6 +23,9 @@
  *     to that pick. The pre-alignment copies are returned so the model's
  *     snapshot stays restorable.
  *
+ * The picture of an image texture is not in the model file: a re-meshed mesh
+ * takes it from the model's loaded meshes, which the load attached it to.
+ *
  * A model-placement rotation is NOT applied here: the rotation baker bakes
  * appended meshes on its next reconcile, exactly as for a streamed batch.
  */
@@ -31,6 +34,7 @@ import { CoordinateHandler, type CoordinateInfo, type MeshData, type RtcFrame } 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store/types';
 import { applyFederationOffsetToMesh } from '@/hooks/ingest/federationOffset';
+import { attachTextureBitmaps, textureUrlBasename, type TextureBitmapStore } from '@/utils/textureResources';
 import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 
@@ -63,6 +67,16 @@ export function applyLoadFrame(meshes: MeshData[], model: FederatedModel): void 
   }
 }
 
+/** Give `meshes` the decoded pictures the model's own meshes already show. */
+function attachLoadedPictures(meshes: MeshData[], model: FederatedModel): void {
+  if (!meshes.some((mesh) => mesh.textureRef && !mesh.textureBitmap)) return;
+  const pictures: TextureBitmapStore = new Map();
+  for (const { textureRef, textureBitmap } of model.geometryResult?.meshes ?? []) {
+    if (textureRef && textureBitmap) pictures.set(textureUrlBasename(textureRef.url), textureBitmap);
+  }
+  attachTextureBitmaps(meshes, pictures);
+}
+
 export function baselineOf(mesh: MeshData): PreAlignmentMeshBaseline {
   return {
     positions: new Float32Array(mesh.positions),
@@ -72,7 +86,7 @@ export function baselineOf(mesh: MeshData): PreAlignmentMeshBaseline {
   };
 }
 
-/** All three steps. Mutates `meshes`. */
+/** All three steps, and the pictures. Mutates `meshes`. */
 export async function toRenderFrame(
   meshes: MeshData[],
   model: FederatedModel,
@@ -80,6 +94,7 @@ export async function toRenderFrame(
   georefMutations: GeorefMutationDataLike | undefined,
 ): Promise<RenderFrameResult> {
   applyLoadFrame(meshes, model);
+  attachLoadedPictures(meshes, model);
   const status = model.federationAlignmentStatus;
   if (status !== 'same-crs' && status !== 'reprojected') return { ok: true, meshes };
 

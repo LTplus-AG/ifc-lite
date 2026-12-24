@@ -43,6 +43,7 @@ export const editRefusalsDe = {
   'editRefusal.scan.provenance': '{id}: Die Herkunft konnte nicht gespeichert werden',
   'editRefusal.scan.noGlobalId': '{id}: Das erstellte Bauteil hat keine GlobalId',
   'editRefusal.element': '{id}: {reason}',
+  'editRefusal.otherUnits': '#{id} gehört zu einem Projekt mit anderen Einheiten als das erste Projekt der Datei, daher lässt sich die Geometrie nicht bearbeiten',
   'editRefusal.nothingWritten': 'Es wurde nichts geschrieben',
   'editRefusal.noValuesChanged': 'Es wurden keine Werte geändert',
 } as const;

@@ -43,6 +43,7 @@ export const editRefusalsEn = {
   'editRefusal.scan.provenance': '{id}: cannot record its provenance',
   'editRefusal.scan.noGlobalId': '{id}: the created element has no GlobalId',
   'editRefusal.element': '{id}: {reason}',
+  'editRefusal.otherUnits': "#{id} belongs to a project in other units than the file's first project, so its geometry cannot be edited",
   'editRefusal.nothingWritten': 'Nothing was written',
   'editRefusal.noValuesChanged': 'No values changed',
 } as const;

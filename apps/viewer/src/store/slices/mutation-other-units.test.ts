@@ -59,6 +59,14 @@ describe('geometry edits in a file with projects in different units (#14634)', (
     });
   }
 
+  it('says so in the chosen language where the viewer itself refuses', () => {
+    const expected = { labelKey: 'editRefusal.otherUnits', params: { id: idIn(1, WALL) } };
+    for (const [name, edit] of EDITS.slice(0, 4)) {
+      const outcome = edit(1);
+      assert.deepEqual('message' in outcome ? outcome.message : undefined, expected, name);
+    }
+  });
+
   it('reverts a command that touched an element of the second project', () => {
     const command = (project: number): ModelingCommand => ({
       id: 'test.units', labelKey: 'modelingCommand.closeAria', hud: {}, snap: 'modeling',
@@ -72,6 +80,7 @@ describe('geometry edits in a file with projects in different units (#14634)', (
     const refused = run(1);
     assert.ok(!refused.ok);
     assert.match(refused.reason, REFUSED);
+    assert.equal(refused.message?.labelKey, 'editRefusal.otherUnits');
     assert.equal(store().undoStacks.get(MODEL)?.length ?? 0, 0);
     assert.equal(run(0).ok, true);
   });

@@ -43,6 +43,7 @@ export const editRefusalsIt = {
   'editRefusal.scan.provenance': '{id}: impossibile registrarne la provenienza',
   'editRefusal.scan.noGlobalId': '{id}: l’elemento creato non ha un GlobalId',
   'editRefusal.element': '{id}: {reason}',
+  'editRefusal.otherUnits': '#{id} appartiene a un progetto con unità diverse dal primo progetto del file, quindi la sua geometria non può essere modificata',
   'editRefusal.nothingWritten': 'Non è stato scritto nulla',
   'editRefusal.noValuesChanged': 'Nessun valore è stato modificato',
 } as const;

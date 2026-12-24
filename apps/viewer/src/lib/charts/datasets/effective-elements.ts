@@ -6,8 +6,11 @@ import { EntityFlags } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { getAttributeNamesForSchema, normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import type { ElementsEntityTable } from '@ifc-lite/charts';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 function textValue(value: unknown): string {
+  const marked = authoredText(value);
+  if (marked !== value) return String(marked);
   if (typeof value !== 'string' || value === '$' || value === '*') return '';
   const text = value.trim();
   return text.length >= 2 && text.startsWith("'") && text.endsWith("'")

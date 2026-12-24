@@ -5,6 +5,7 @@
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 /** A canonical IFC class name for one effective STEP type. */
 export function canonicalEffectiveType(type: string): string {
@@ -49,7 +50,7 @@ export function effectiveStoreyOption(
   const entity = created ?? source;
   if (!entity) {
     // Server-hydrated stores can have columns but no resident STEP record.
-    const editedName = positional?.get(2) ?? named.find(({ name }) => name === 'Name')?.value;
+    const editedName = authoredText(positional?.get(2)) ?? named.find(({ name }) => name === 'Name')?.value;
     const name = typeof editedName === 'string' ? editedName : store.entities.getName(expressId);
     if (!name?.trim()) return null;
     const editedElevation = positional?.get(9) ?? named.find(({ name }) => name === 'Elevation')?.value;

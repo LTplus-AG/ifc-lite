@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { stepText } from './_emit-helpers.js';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -108,7 +109,7 @@ export function addGroupToStore(context: GroupStoreContext, params: GroupInStore
     const GlobalId = params.GlobalId ?? newGuid(graph, undefined, guidSourceOf(context)); graph.availableGuid(GlobalId);
     const history = owner(graph, context.ownerHistoryId);
     const relationGuid = ids.length ? newGuid(graph, new Set([GlobalId]), guidSourceOf(context)) : undefined;
-    const expressId = editor.addEntity('IfcGroup', [GlobalId, history, params.Name, params.Description ?? null, params.ObjectType ?? null]).expressId;
+    const expressId = editor.addEntity('IfcGroup', [GlobalId, history, stepText(params.Name), stepText(params.Description), stepText(params.ObjectType)]).expressId;
     if (relationGuid) editor.addEntity('IfcRelAssignsToGroup', [relationGuid, history, null, null, ids.map(id => `#${id}`), null, `#${expressId}`]);
     return { expressId, GlobalId };
   });

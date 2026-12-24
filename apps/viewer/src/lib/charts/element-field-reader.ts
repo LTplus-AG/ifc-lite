@@ -25,6 +25,7 @@ import {
   catalogFromObservations, emptyObservation, emptyObservations, observeAttribute, observeProperty, propertyObservationKey,
   type ElementFieldCatalog, type ElementFieldObservations,
 } from './element-field-discovery';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 export type { ElementFieldCatalog, ElementFieldOption } from './element-field-discovery';
 
@@ -110,7 +111,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
       const names = getAttributeNamesForSchema(typeFor(id), store.schemaVersion);
       for (const [index, value] of mutationView?.getPositionalMutationsForEntity(id) ?? []) {
         const name = names[index];
-        if (name) cached.set(name, value);
+        if (name) cached.set(name, authoredText(value));
       }
     }
     attributes.set(id, cached);

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { StoreEditor } from '@ifc-lite/mutations';
+import { stepText } from './_emit-helpers.js';
 export interface StructuralMemberConnectionOptions {
   AdditionalConditions?: { Type: 'IfcFailureConnectionCondition'; Name?: string; TensionFailureX?: number; TensionFailureY?: number; TensionFailureZ?: number; CompressionFailureX?: number; CompressionFailureY?: number; CompressionFailureZ?: number }
     | { Type: 'IfcSlippageConnectionCondition'; Name?: string; SlippageX?: number; SlippageY?: number; SlippageZ?: number };
@@ -23,7 +24,7 @@ export function prepareMemberConnection(options: StructuralMemberConnectionOptio
   if (e !== undefined && (e === null || typeof e !== 'object' || Array.isArray(e))) throw new Error('connectStructuralMemberToConnectionInStore: ConnectionConstraint must be a constraint object');
   if (e && ([e.PointOnRelatingElement, ...(e.PointOnRelatedElement !== undefined ? [e.PointOnRelatedElement] : [])].some(p => !Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) || ![e.EccentricityInX, e.EccentricityInY, e.EccentricityInZ].every(Number.isFinite))) throw new Error('connectStructuralMemberToConnectionInStore: eccentricity needs finite points and offsets');
   return (editor: StoreEditor) => {
-    const attrs: Parameters<StoreEditor['addEntity']>[1] = [c?.Name ?? null, ...values.map(v => v === undefined ? null : { real: v })];
+    const attrs: Parameters<StoreEditor['addEntity']>[1] = [stepText(c?.Name), ...values.map(v => v === undefined ? null : { real: v })];
     const additional = !c ? undefined : c.Type === 'IfcFailureConnectionCondition'
       ? editor.addEntity('IfcFailureConnectionCondition', attrs).expressId
       : editor.addEntity('IfcSlippageConnectionCondition', attrs).expressId;

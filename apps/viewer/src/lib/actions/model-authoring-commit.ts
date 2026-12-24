@@ -58,6 +58,7 @@ import { profileInMetres } from './model-authoring-shape-params';
 import { addClassificationInDraft } from '@/lib/authoring/associations';
 import { classificationInput, classificationLabel } from './model-authoring-classification';
 import { resolveEnglish } from '@/i18n/registry';
+import { authoredElementName } from '@/utils/spatialHierarchy';
 
 /** Rows that will be written: approved, ready, and every creation they use is written too. */
 export function writableRows(preview: ModelAuthoringPreview, approved: ReadonlySet<number>): AuthoringRow[] {
@@ -221,7 +222,7 @@ function writeRow(tx: AuthoringTransaction, batch: ModelAuthoringBatch, row: Aut
         if (!entity || typeof globalId !== 'string') throw new Error('A native copy has no GlobalId');
         const ref = copyRefs(op)[i];
         ids.set(ref, id); refs.set(ref, globalId);
-        return { ...base, globalId, field: entity.type, before: null, after: typeof entity.attributes[2] === 'string' ? entity.attributes[2] : null };
+        return { ...base, globalId, field: entity.type, before: null, after: authoredElementName(entity) || null };
       });
     }
     case 'material.layers': {

@@ -13,6 +13,7 @@ import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveRotationState } from '@/lib/placement-rotate';
 import '@/lib/placement-edit.boot';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -53,7 +54,7 @@ function snapshotView(
   for (const [sourceId, roomId] of portable.ownerIds) {
     const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
     for (const [name, original] of attrs) {
-      const value = roomAttributes[`bsi::ifc::prop::${name}`];
+      const value = authoredText(roomAttributes[`bsi::ifc::prop::${name}`]);
       const originalValue = original(sourceId);
       if (value === undefined) {
         if (!originalValue) continue;

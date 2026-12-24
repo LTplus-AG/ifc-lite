@@ -36,7 +36,7 @@ import { generateIfcGuid } from '@ifc-lite/encoding';
 import { IfcSpatialZoneTypeEnum } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength, toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { emitPolygonProfile, ownerHistoryRef } from './_emit-helpers.js';
+import { emitPolygonProfile, ownerHistoryRef, stepText } from './_emit-helpers.js';
 import { completePlacementAxes } from '../ifc-creator-math.js';
 
 /**
@@ -280,12 +280,12 @@ export function addSpatialZonesToStore(
     const zoneId = editor.addEntity('IfcSpatialZone', [
       generateIfcGuid(anchor.guidRandom),
       ownerHistoryRef(anchor.ownerHistoryId),
-      zone.Name,
-      params.Description ?? null,
-      params.ObjectType ?? null,
+      stepText(zone.Name),
+      stepText(params.Description),
+      stepText(params.ObjectType),
       `#${placementId}`,
       `#${productShapeId}`,
-      params.LongName,
+      stepText(params.LongName),
       `.${predefinedType}.`,
     ] as Parameters<StoreEditor['addEntity']>[1]).expressId;
     zoneIds.push(zoneId);

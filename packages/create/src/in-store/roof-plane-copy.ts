@@ -9,6 +9,7 @@ import { AnchorEntityReader } from './resolve-anchor.js';
 import { refId } from './host-geometry-frame.js';
 import { ROOF_FOOTPRINT_PSET } from './roof-footprint.js';
 import { readFileRecord, type FileRecord } from './step-record-attrs.js';
+import { recordAttributes } from './schema-attributes.js';
 
 const writesByEditor = new WeakMap<StoreEditor, number>();
 const MAX_MEASUREMENT_COPY_WRITES = 10_000;
@@ -34,7 +35,10 @@ export function copyRoofPlaneParts(store: IfcDataStore, editor: StoreEditor, sou
     .map(set => ({ ...set, globalId: set.globalId ?? '' }));
   const measurementRecord = (id: number): FileRecord | null => {
     const created = view.getNewEntity(id);
-    if (!created) return readFileRecord(store, view, id);
+    if (!created) {
+      const saved = readFileRecord(store, view, id);
+      return saved && { type: saved.type, attributes: recordAttributes(saved.type, saved.attributes, store.schemaVersion) };
+    }
     if (view.isDeleted(id)) return null;
     const attributes = [...created.attributes];
     for (const [index, value] of view.getPositionalMutationsForEntity(id) ?? []) attributes[index] = value as IfcAttributeValue;

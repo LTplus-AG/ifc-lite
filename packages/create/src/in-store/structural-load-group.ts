@@ -35,7 +35,7 @@
 
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { SpatialAnchor } from './anchor.js';
-import { ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 export type StructuralLoadGroupType = 'LOAD_GROUP' | 'LOAD_CASE' | 'LOAD_COMBINATION' | 'USERDEFINED' | 'NOTDEFINED';
 export type StructuralActionType = 'PERMANENT_G' | 'VARIABLE_Q' | 'EXTRAORDINARY_A' | 'USERDEFINED' | 'NOTDEFINED';
@@ -101,9 +101,9 @@ export function addStructuralLoadGroupToStore(
   const baseAttrs: unknown[] = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? (isLoadCase ? 'Load Case' : 'Load Group'),
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? (isLoadCase ? 'Load Case' : 'Load Group')),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `.${predefinedType}.`,
     `.${params.ActionType}.`,
     `.${params.ActionSource}.`,

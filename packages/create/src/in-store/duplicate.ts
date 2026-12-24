@@ -27,6 +27,8 @@ import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
 import { validateTypeMembers } from './duplicate-type-members.js';
+import { recordAttributes } from './schema-attributes.js';
+import { stepText } from './_emit-helpers.js';
 
 /** A 3D vector — STEP-local metres. */
 export type Vec3 = [number, number, number];
@@ -252,7 +254,7 @@ export function duplicateInStore(
   // cloned[6] (Representation) intentionally untouched — share geometry.
   // cloned[7] (Tag) — leave the source tag; STEP allows duplicate tags.
 
-  const duplicate = editor.addEntity(source.type, cloned);
+  const duplicate = editor.addEntity(source.type, recordAttributes(source.type, cloned, source.schema));
 
   // 5. Optional: new IfcRelContainedInSpatialStructure anchoring the
   //    new entity to the same storey. Skipped when the source had no
@@ -288,8 +290,8 @@ export function duplicateInStore(
       const rel = editor.addEntity(assoc.relType, [
         generateIfcGuid(options.guidRandom),                                // GlobalId
         assoc.ownerHistoryId !== null ? `#${assoc.ownerHistoryId}` : null,  // OwnerHistory
-        assoc.name,                                                         // Name (parsed; may be null)
-        assoc.description,                                                  // Description
+        stepText(assoc.name),                                               // Name (parsed; may be null)
+        stepText(assoc.description),                                        // Description
         [`#${duplicate.expressId}`],                                        // RelatedObjects
         relatingReference(assoc),                                           // Relating*
       ]);

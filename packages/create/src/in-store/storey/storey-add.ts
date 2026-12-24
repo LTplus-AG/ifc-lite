@@ -17,7 +17,7 @@ import { generateIfcGuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AuthoringGuidOptions } from '../anchor.js';
-import { ownerHistoryRef } from '../_emit-helpers.js';
+import { ownerHistoryRef, stepText } from '../_emit-helpers.js';
 import { placementInAncestor, refId } from '../host-geometry-frame.js';
 import { assertHostedGlobalIdAvailable } from '../hosted-global-id.js';
 import { readStoreyInventory, ref, type StoreyInventory, type StoreyRecord } from './storey-model.js';
@@ -175,12 +175,12 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     const storeyId = draft.addEntity('IfcBuildingStorey', [
       params.GlobalId ?? generateIfcGuid(options.guidRandom),
       ownerHistoryRef(ownerHistoryId),
-      params.Name.trim(),
-      params.Description ?? null,
+      stepText(params.Name.trim()),
+      stepText(params.Description),
       null,
       ref(placementId),
       null,
-      params.LongName ?? null,
+      stepText(params.LongName),
       '.ELEMENT.',
       { real: roundNative(elevationAttribute) },
     ]).expressId;

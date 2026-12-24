@@ -19,7 +19,7 @@ import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import type { ViewerState } from '@/store';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from '@/store/slices/mutation-modelling-records';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { registerAuthoredElement, authoredElementName } from '@/utils/spatialHierarchy';
 
 export type { CopyTransform };
 
@@ -78,8 +78,7 @@ export function copyElements(
     for (const id of [result.copyId, ...result.partIds, ...result.fillingIds]) {
       const record = target.view.getNewEntity(id);
       if (!record) continue;
-      const name = record.attributes[2];
-      registerAuthoredElement(hierarchy, result.storeyId, id, record.type.toUpperCase(), typeof name === 'string' ? name : '');
+      registerAuthoredElement(hierarchy, result.storeyId, id, record.type.toUpperCase(), authoredElementName(record));
     }
   }
   const cameFree = results.reduce((count, r) => count + r.cameFree.length, 0);

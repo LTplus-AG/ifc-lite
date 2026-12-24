@@ -28,7 +28,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { attributeNamesForStore } from './schema-attribute-names';
+import { attributeNamesForStore, roomTextForSlot } from './schema-attribute-names';
 import { decodeRoomAttributeValue, encodeRoomAttributeEdit } from './entity-reference-wire';
 import { guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
@@ -208,7 +208,8 @@ export function applyRemoteAttribute(
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);
     if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+      const held = roomTextForSlot(store, entityType, plainName, decoded.value);
+      view.setPositionalAttribute(entityId, index, held as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
       return null;
     }
     return decoded.reason;

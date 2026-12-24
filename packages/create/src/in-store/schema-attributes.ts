@@ -14,13 +14,16 @@
  * Values: a string on an ENUMERATION attribute is validated against that
  * enumeration and written as `.VALUE.`; a number on a REAL-based attribute is
  * written as a STEP REAL; a boolean on a BOOLEAN/LOGICAL attribute becomes
- * `.T.`/`.F.`; `undefined`/`null` become `$`, which is refused for a mandatory
+ * `.T.`/`.F.`; a text on a STRING-based attribute stays text when it looks like a
+ * STEP token (#14669); `undefined`/`null` become `$`, which is refused for a mandatory
  * attribute unless it is an enumeration, which defaults to `NOTDEFINED` when
  * the enumeration has that value.
  */
 
 import { getSchemaRegistryForVersion, getCanonicalEntityName, type SchemaRegistry, type SchemaEntityNameSnapshot } from '@ifc-lite/parser';
+import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchorSchema } from './anchor.js';
+import { stepText } from './_emit-helpers.js';
 
 type Schema = Exclude<SpatialAnchorSchema, 'IFC5'>;
 
@@ -107,6 +110,31 @@ export function schemaAttributes(
       if (!Number.isFinite(value)) throw new Error(`${op}: ${type}.${attribute.name} must be finite`);
       return primitive === 'REAL' || primitive === 'NUMBER' ? { real: value } : value;
     }
-    return value;
+    return typeof value === 'string' && primitive.startsWith('STRING') ? stepText(value) : value;
   });
+}
+
+/**
+ * The attributes of a record read from the model, for a new record of `type`: a
+ * reader gives text as it is, and text that looks like a STEP token is marked, so
+ * the copy is saved with it (#14669). Only slots the schema declares as text change.
+ */
+export function recordAttributes(type: string, attributes: readonly unknown[], schema: string | undefined): IfcAttributeValue[] {
+  const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4');
+  const slots = registry.entities[canonicalEntity(registry, type) ?? '']?.allAttributes ?? [];
+  const text = (value: unknown): IfcAttributeValue => Array.isArray(value) ? value.map(text)
+    : typeof value === 'string' ? stepText(value) : value as IfcAttributeValue;
+  return attributes.map((value, i) => slots[i] && expressPrimitive(registry, slots[i].type).startsWith('STRING')
+    ? text(value) : value as IfcAttributeValue);
+}
+
+/**
+ * `attributes` as a reader gave them for `id`, with a slot the session left empty as
+ * a bare `$` token given as null: read back it looks like the text `$`, which is
+ * marked in the session (#14669). A retyped record has other slots and stays as read.
+ */
+export function withUnsetSlots(view: MutablePropertyView, id: number, attributes: readonly unknown[]): unknown[] {
+  if (view.getEntityTypeMutation(id)) return [...attributes];
+  const created = view.getNewEntity(id)?.attributes, edited = view.getPositionalMutationsForEntity(id);
+  return attributes.map((value, i) => value === '$' && (edited?.has(i) ? edited.get(i) : created?.[i]) === '$' ? null : value);
 }

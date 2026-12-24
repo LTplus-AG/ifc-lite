@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepString } from '@ifc-lite/data';
+import { serializeStepValue } from '@ifc-lite/export';
 import {
   getAttributeNamesAcrossSchemas,
   getSchemaRegistryForVersion,
@@ -58,4 +60,21 @@ export function referenceAttributeSlotsForStore(store: IfcDataStore, type: strin
     .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names))
     .filter((slots): slots is boolean[] => slots !== null);
   return names.map((_, index) => perRegistry.some(slots => slots[index]));
+}
+
+function declaresText(registry: SchemaRegistry, type: string, name: string): boolean {
+  const candidates = new Set([type.toUpperCase(), resolveEntityNameAlias(type).toUpperCase()]);
+  const entity = Object.values(registry.entities).find(candidate => candidates.has(candidate.name.toUpperCase()));
+  let declared = entity?.allAttributes?.find(attribute => attribute.name === name)?.type;
+  for (let hops = 0; hops < 8 && declared && registry.types[declared]; hops += 1) declared = registry.types[declared];
+  return Boolean(declared?.toUpperCase().startsWith('STRING'));
+}
+
+/** Text from a room for a positional slot. On an attribute the schema declares as text, a
+ * value the STEP writer would take for a token (`#12`, `.A.`, `*`, `$`) is marked as text
+ * (#14669): a room filled from an IFCX file, or a renamed element, holds it as a plain string. */
+export function roomTextForSlot(store: IfcDataStore, type: string, name: string, value: unknown): unknown {
+  if (typeof value !== 'string' || serializeStepValue(value).startsWith("'")) return value;
+  const versions = store.schemaVersion === 'IFC5' ? REGISTRY_VERSIONS : [store.schemaVersion as SchemaVersionWithRegistry];
+  return versions.some(version => declaresText(getSchemaRegistryForVersion(version), type, name)) ? stepString(value) : value;
 }

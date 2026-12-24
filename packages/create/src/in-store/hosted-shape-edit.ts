@@ -12,6 +12,7 @@ import type { AnchorEntityReader } from './resolve-anchor.js';
 import { applyFrame, contextDimension, inverseFrame, refId, type Frame3, type Vec3 } from './host-geometry-frame.js';
 import { retainedHostedScale } from './hosted-scale-chain.js';
 import { retireProductShape } from './product-shape-retire.js';
+import { stepText } from './_emit-helpers.js';
 
 const ref = (id: number) => `#${id}`;
 
@@ -74,12 +75,12 @@ export function scaleHostedShape(
     const item = editor.addEntity('IfcMappedItem', [ref(map), ref(target)]).expressId;
     const identifier = rep.attributes[1] ?? null;
     if (identifier !== null && typeof identifier !== 'string') throw new Error('An unreadable representation identifier is refused');
-    representations.push(ref(editor.addEntity('IfcShapeRepresentation', [ref(contextId), identifier, 'MappedRepresentation', [ref(item)]]).expressId));
+    representations.push(ref(editor.addEntity('IfcShapeRepresentation', [ref(contextId), stepText(identifier), 'MappedRepresentation', [ref(item)]]).expressId));
   }
-  const label = (value: unknown): string | null => {
+  const label = (value: unknown) => {
     if (value === null || value === undefined) return null;
     if (typeof value !== 'string') throw new Error('An unreadable product shape label is refused');
-    return value;
+    return stepText(value);
   };
   const nextShape = editor.addEntity('IfcProductDefinitionShape', [label(shape.attributes[0]), label(shape.attributes[1]), representations]).expressId;
   editor.setPositionalAttribute(productId, 6, ref(nextShape));

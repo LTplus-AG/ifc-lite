@@ -4,6 +4,7 @@
 
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import { getAttributeNames, getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 type DisplayAttribute = { name: string; value: string | number | boolean };
 
@@ -59,7 +60,9 @@ export function attributesFromOverlayEntity(
     } else if (typeof value === 'boolean') {
       display = value ? 'true' : 'false';
     } else {
-      continue;
+      const text = authoredText(value);
+      if (typeof text !== 'string') continue;
+      display = text;
     }
     out.push({ name: names[i], value: display });
   }

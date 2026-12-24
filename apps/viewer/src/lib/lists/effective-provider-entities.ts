@@ -13,6 +13,7 @@ import {
   resolveEffectiveEntityRecord,
   type IfcDataStore,
 } from '@ifc-lite/parser';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 /** Snapshot one provider's live membership. The viewer rebuilds providers on mutationVersion. */
 export function effectiveListEntitySets(store: IfcDataStore, view: MutablePropertyView) {
@@ -42,7 +43,8 @@ function textValue(value: unknown): string {
     const typed = value.typed;
     if (typed && typeof typed === 'object' && 'value' in typed) return textValue(typed.value);
   }
-  return '';
+  const text = authoredText(value);
+  return typeof text === 'string' ? text : '';
 }
 
 /** Read an IFC string attribute as the pending STEP export would write it. */

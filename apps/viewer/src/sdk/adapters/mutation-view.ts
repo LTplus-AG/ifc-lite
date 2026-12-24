@@ -8,6 +8,7 @@ import { getAttributeNamesForSchema, normalizeIfcTypeName } from '@ifc-lite/pars
 import type { EntityAttributeData, EntityData } from '@ifc-lite/sdk';
 import { getModelForRef, normalizeMutationModelId, LEGACY_MUTATION_MODEL_ID } from './model-compat.js';
 import type { StoreApi } from './types.js';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 export { LEGACY_MUTATION_MODEL_ID };
 
@@ -83,8 +84,8 @@ export function applyAttributeMutationsToEntityData(
         ? trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")
           ? trimmed.slice(1, -1).replace(/''/g, "'")
           : trimmed
-        : null;
-      if (text === null) continue;
+        : authoredText(value);
+      if (typeof text !== 'string') continue;
       if (names[index] === 'GlobalId') next.globalId = text;
       else if (names[index] === 'Name') next.name = text;
       else if (names[index] === 'Description') next.description = text;

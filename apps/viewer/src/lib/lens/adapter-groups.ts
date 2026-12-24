@@ -6,6 +6,7 @@ import { edgeSurvives, RelationshipType, type IfcAttributeValue } from '@ifc-lit
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import { authoredText } from '@/utils/spatialHierarchy';
 
 export interface EffectiveGroups {
   supersededSourceIds: ReadonlySet<number>;
@@ -63,7 +64,8 @@ function scalar(value: IfcAttributeValue | undefined): string | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value) && 'typed' in value) {
     return scalar(value.typed.value);
   }
-  return undefined;
+  const text = authoredText(value);
+  return typeof text === 'string' && text ? text : undefined;
 }
 
 function groupAttribute(

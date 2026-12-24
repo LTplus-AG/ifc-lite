@@ -21,6 +21,7 @@ import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
+import { withUnsetSlots } from './schema-attributes.js';
 
 /**
  * Rel types whose `RelatedObjects` list is replayed against a
@@ -105,7 +106,7 @@ export function resolveDuplicateSource(
     throw new Error(`resolveDuplicateSource: entity #${sourceExpressId} not found`);
   }
 
-  const attrs = [...sourceEntity.attributes] as IfcAttributeValue[];
+  const attrs = (editor ? withUnsetSlots(editor.getMutationView(), sourceExpressId, sourceEntity.attributes) : [...sourceEntity.attributes]) as IfcAttributeValue[];
   // OwnerHistory is optional in IFC4, so null is a valid round-trip
   // value here. The duplicate flow re-emits null on the new entity.
   const ownerHistoryId = asRef(attrs[1]);

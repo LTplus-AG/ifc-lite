@@ -16,12 +16,14 @@ import { PropertyValueType, QuantityType, type Property, type Quantity } from '@
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { resolveEntityMeasureScales, toRaw } from '@ifc-lite/ids/bridge';
 import { parseValue, PARSE_INVALID } from '@ifc-lite/mutations';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, type Refusal, type RefusalMessage } from '@/lib/refusal';
 import type { ModelReader } from './model-change-values';
 import { TABLE_UNITS, type ColumnValueType, type MeasureKind, type TableUnit } from './table-mapping';
 
 export type CellOutcome =
   | { ok: true; value: string | number | boolean; dataType?: string }
-  | { ok: false; kind: 'invalid-value' | 'unit-mismatch'; detail: string };
+  | { ok: false; kind: 'invalid-value' | 'unit-mismatch'; detail: string; message?: RefusalMessage };
 
 const PARSE_TYPE: Record<ColumnValueType, PropertyValueType> = {
   text: PropertyValueType.String, real: PropertyValueType.Real, integer: PropertyValueType.Integer, boolean: PropertyValueType.Boolean,
@@ -53,6 +55,12 @@ export function existingQuantity(reader: ModelReader, expressId: number, qset: s
   return reader.view.getQuantitiesForEntity(expressId).find((set) => set.name === qset)?.quantities.find((q) => q.name === name);
 }
 
+const NOT_TYPE = { text: 'table.notText', boolean: 'table.notBoolean', integer: 'table.notInteger', real: 'table.notReal' } as const satisfies Record<ColumnValueType, string>;
+
+/** A cell the change set leaves out, with the reason in both forms. */
+export const refusedCell = (kind: 'invalid-value' | 'unit-mismatch', { reason, message }: Refusal): Extract<CellOutcome, { ok: false }> =>
+  ({ ok: false, kind, detail: reason, ...(message && { message }) });
+
 function parseCell(cell: string, valueType: ColumnValueType): string | number | boolean | null {
   const value = parseValue(cell, PARSE_TYPE[valueType]);
   if (value === PARSE_INVALID || value === null || Array.isArray(value)) return null;
@@ -71,33 +79,33 @@ function toStored(reader: ModelReader, expressId: number, value: number, unit: T
 export function propertyCell(reader: ModelReader, expressId: number, pset: string, name: string, cell: string,
   valueType: ColumnValueType, unit?: TableUnit): CellOutcome {
   let value = parseCell(cell, valueType);
-  if (value === null) return { ok: false, kind: 'invalid-value', detail: `"${cell}" is not ${valueType}` };
+  if (value === null) return refusedCell('invalid-value', featureRefusal(NOT_TYPE[valueType], { value: cell }));
   const existing = existingProperty(reader, expressId, pset, name);
   let dataType = existing?.dataType ?? (valueType === 'text' && existing ? TEXT_TYPES.get(existing.type) : undefined) ?? BASE_TYPE[valueType];
   if (unit) {
     const kind = TABLE_UNITS[unit].kind;
     const existingKind = measureKindOf(existing?.dataType);
     if (existing?.dataType && existingKind !== kind) {
-      return { ok: false, kind: 'unit-mismatch', detail: `${unit} does not fit ${existing.dataType}` };
+      return refusedCell('unit-mismatch', featureRefusal('table.unit', { unit, type: existing.dataType }));
     }
-    if (existing?.unit && !existing.unitSiScale) return { ok: false, kind: 'unit-mismatch', detail: `the property's own unit ${existing.unit} could not be read` };
+    if (existing?.unit && !existing.unitSiScale) return refusedCell('unit-mismatch', featureRefusal('table.unitUnreadable', { unit: existing.unit }));
     dataType = existing?.dataType ?? MEASURE_TYPE[kind];
     value = toStored(reader, expressId, value as number, unit, dataType, existing?.unit ? existing.unitSiScale : undefined, existing?.unit ? existing.unitSiOffset : undefined);
   }
   try {
     return { ok: true, value, dataType: validatePropertyDataType(value, dataType).dataType };
   } catch (error) {
-    return { ok: false, kind: 'invalid-value', detail: error instanceof Error ? error.message : String(error) };
+    return refusedCell('invalid-value', refusalFrom(error));
   }
 }
 
 /** Quantities are only updated where they already exist (their type and unit come from the model). */
 export function quantityCell(reader: ModelReader, expressId: number, quantity: Quantity, cell: string, unit?: TableUnit): CellOutcome {
   const parsed = parseCell(cell, 'real');
-  if (typeof parsed !== 'number') return { ok: false, kind: 'invalid-value', detail: `"${cell}" is not a number` };
+  if (typeof parsed !== 'number') return refusedCell('invalid-value', featureRefusal('table.notNumber', { value: cell }));
   if (!unit) return { ok: true, value: parsed };
   const kind = QUANTITY_KIND.get(quantity.type);
-  if (kind !== TABLE_UNITS[unit].kind) return { ok: false, kind: 'unit-mismatch', detail: `${unit} does not fit ${QuantityType[quantity.type]}` };
-  if (quantity.unit) return { ok: false, kind: 'unit-mismatch', detail: `the quantity declares its own unit ${quantity.unit}` };
+  if (kind !== TABLE_UNITS[unit].kind) return refusedCell('unit-mismatch', featureRefusal('table.unit', { unit, type: QuantityType[quantity.type] }));
+  if (quantity.unit) return refusedCell('unit-mismatch', featureRefusal('table.ownUnit', { unit: quantity.unit }));
   return { ok: true, value: toStored(reader, expressId, parsed, unit, MEASURE_TYPE[kind]) };
 }

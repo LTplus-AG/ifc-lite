@@ -62,6 +62,8 @@ import {
 import { scaleCorrectionForWrite } from '@/hooks/ids/idsCorrectionScale';
 import type { IDSEntityResult, IDSSpecificationResult } from '@ifc-lite/ids';
 import { getCorrectableRequirements } from '@/hooks/ids/idsCorrectableRequirements';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { failedEdit, shownRefusal } from '@/lib/refusal';
 import type { ChangeConversion } from '@/lib/actions/change-conversion';
 import { idsCorrectionToModelChanges } from '@/lib/actions/ids-changes';
 import { ChangeReviewDialog } from './actions/ChangeReviewDialog';
@@ -86,6 +88,7 @@ export function IDSCorrectionDialog({
   onRevalidate,
 }: IDSCorrectionDialogProps) {
   const { t } = useTranslation();
+  const reasonOf = ({ error = '', message }: CorrectionApplyResult) => shownRefusal({ error, message }, t);
   const models = useIfc().models;
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const getMutationView = useViewerStore((s) => s.getMutationView);
@@ -175,7 +178,7 @@ export function IDSCorrectionDialog({
           applied.push({
             expressId,
             applied: false,
-            error: err instanceof CorrectionValueError ? err.message : 'Invalid value',
+            ...failedEdit(err instanceof CorrectionValueError ? err.refusal : featureRefusal('correction.invalid')),
           });
           continue;
         }
@@ -325,7 +328,7 @@ export function IDSCorrectionDialog({
                         {result && (
                           result.applied
                             ? <Check className="h-3.5 w-3.5 text-ok shrink-0" aria-label={t('idsPanel.correction.applied')} />
-                            : <AlertCircle className="h-3.5 w-3.5 text-danger shrink-0" aria-label={result.error} />
+                            : <AlertCircle className="h-3.5 w-3.5 text-danger shrink-0" aria-label={reasonOf(result)} />
                         )}
                       </label>
                     );
@@ -350,7 +353,7 @@ export function IDSCorrectionDialog({
                   {failedCount > 0 && (
                     <ul className="mt-1 list-disc list-inside">
                       {results.filter((r) => !r.applied).map((r) => (
-                        <li key={r.expressId}>#{r.expressId}: {r.error}</li>
+                        <li key={r.expressId}>#{r.expressId}: {reasonOf(r)}</li>
                       ))}
                     </ul>
                   )}

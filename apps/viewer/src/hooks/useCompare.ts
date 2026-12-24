@@ -25,6 +25,8 @@ import { useComparePairCache } from './compare/useComparePairCache';
 import { contentMatchingRan } from '@/lib/compare/contentMatches';
 import { compareRunPayload } from '@/lib/compare/runTelemetry';
 import { publishCompareResult, isUncachedCompareResult } from '@/lib/compare/publish-comparison';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom } from '@/lib/refusal';
 import { prepareComparison } from '@/lib/compare/run-comparison';
 import { buildAtCurrentVersion } from '@/lib/compare/versionedBuild';
 import { isCurrentFor, readGeometryContentVersion, type BuiltPair } from './compare/comparePairCache';
@@ -106,18 +108,18 @@ export function useCompare() {
   const runComparison = useCallback(async () => {
     const store = useViewerStore.getState();
     if (isNativeWorkflowBusy()) {
-      store.setCompareError('A workflow is running; wait or cancel it.');
+      store.setCompareError(featureRefusal('checks.workflowBusy'));
       return;
     }
     const baseId = store.compareBaseModelId;
     const headId = store.compareHeadModelId;
 
     if (!baseId || !headId) {
-      store.setCompareError('Select a model for both A and B.');
+      store.setCompareError(featureRefusal('compareRun.selectBoth'));
       return;
     }
     if (baseId === headId) {
-      store.setCompareError('Pick two different models to compare.');
+      store.setCompareError(featureRefusal('compareRun.selectDifferent'));
       return;
     }
 
@@ -129,11 +131,11 @@ export function useCompare() {
     const baseModel = store.models.get(baseId);
     const headModel = store.models.get(headId);
     if (!baseModel?.ifcDataStore || !baseModel.geometryResult) {
-      store.setCompareError('Version A is not fully loaded yet.');
+      store.setCompareError(featureRefusal('compareRun.notLoaded', { side: 'A' }));
       return;
     }
     if (!headModel?.ifcDataStore || !headModel.geometryResult) {
-      store.setCompareError('Version B is not fully loaded yet.');
+      store.setCompareError(featureRefusal('compareRun.notLoaded', { side: 'B' }));
       return;
     }
     // Pin the validated handles for the extraction closure below. `geometryResult`
@@ -199,9 +201,7 @@ export function useCompare() {
         // superseded run reporting its own failure into a newer run's state
         // is the scenario-5 clobber (#2802).
         if (stillWanted()) {
-          store.setCompareError(
-            'The model geometry kept changing while comparing. Run the comparison again.',
-          );
+          store.setCompareError(featureRefusal('compareRun.geometryMoved'));
         }
         return;
       }
@@ -219,7 +219,7 @@ export function useCompare() {
       }
       if (!current(built, readGeometryContentVersion())) {
         built.dispose();
-        store.setCompareError('The model geometry kept changing while comparing. Run the comparison again.');
+        store.setCompareError(featureRefusal('compareRun.geometryMoved'));
         return;
       }
       if (builtRef.current !== built) builtRef.current?.dispose();
@@ -240,7 +240,7 @@ export function useCompare() {
       // state for a run nobody is waiting on, not clobber whatever a newer
       // run already published (#2802 scenario 5).
       if (stillWanted()) {
-        store.setCompareError((err as Error).message ?? 'Comparison failed.');
+        store.setCompareError(refusalFrom(err));
         store.setCompareResult(null);
       }
     } finally {

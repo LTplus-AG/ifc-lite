@@ -33,6 +33,7 @@ import { LensEditor } from './LensEditor';
 import { cloneLensRules } from './lens-editor-utils';
 import { AutoColorEditor } from './AutoColorEditor';
 export { AutoColorEditor } from './AutoColorEditor';
+import { shownRefusal } from '@/lib/refusal';
 import { exportLensFile, importLensFile } from './lens-import';
 import type { Lens } from '@/store/slices/lensSlice';
 import { useTranslation } from '@/i18n';
@@ -221,7 +222,7 @@ export function LensPanel({ onClose }: LensPanelProps) {
     // that fails (removed/unreadable file) reports a failure here instead of
     // never resolving at all (PR #2091 review).
     void importLensFile(file, importLenses).then((result) => {
-      if (!result.ok) toast.error(result.message);
+      if (!result.ok) toast.error(shownRefusal(result.refusal));
     });
   }, [importLenses]);
 

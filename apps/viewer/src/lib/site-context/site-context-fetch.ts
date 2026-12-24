@@ -19,6 +19,9 @@ import type { SiteContextArrival } from '@/hooks/modelLoadOptions';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import { buildSiteContextInWorker, SiteContextBuildError } from './site-context-client';
 import type { SiteContextCategoryMessage } from './site-context-job';
+import { featureRefusal } from '../feature-refusals';
+import { refusal, refusalFrom } from '../refusal';
+import { viewerIssue } from './shown-issue';
 import { siteContextFileName } from './site-context-glb';
 import { siteContextModelName } from './site-context-model';
 
@@ -81,7 +84,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
     let modelId: string | null;
     let reason = '';
     try {
-      modelId = await options.addModel(file, { name: siteContextModelName(kind), siteContextArrival, onError: message => { reason = `: ${message}`; } });
+      modelId = await options.addModel(file, { name: siteContextModelName(kind), siteContextArrival, onError: message => { reason = message; } });
     } catch (error) {
       // A load that throws fails this category only: the chain goes on to the next category and the
       // run still settles (an unhandled rejection here left the request running forever; #10481 review).
@@ -90,7 +93,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
       const kept = store().siteContextCategories[kind];
       store().setSiteContextCategory(abort, kind, {
         status: 'error',
-        issues: [...(kept?.issues ?? []), { code: 'site-context-load-failed', severity: 'error', message: `the ${kind} could not be loaded: ${error instanceof Error ? error.message : String(error)}` }],
+        issues: [...(kept?.issues ?? []), viewerIssue('site-context-load-failed', 'error', featureRefusal('site.categoryFailed', { category: refusal(`siteContext.category.${kind}`), reason: refusalFrom(error) }))],
       });
       return;
     }
@@ -103,9 +106,12 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
       // The new model did not load: the previous one of this kind (if any) stays, and the category says why.
       const kept = store().siteContextCategories[kind];
       const previous = [...store().siteContextModels].some(([, record]) => record.kind === kind);
+      const category = refusal(`siteContext.category.${kind}`);
       store().setSiteContextCategory(abort, kind, {
         status: 'error',
-        issues: [...(kept?.issues ?? []), { code: 'site-context-load-failed', severity: 'error', message: `the new ${kind} could not be loaded${previous ? '; the previous one is still shown' : ''}${reason}` }],
+        issues: [...(kept?.issues ?? []), viewerIssue('site-context-load-failed', 'error', reason
+          ? featureRefusal(previous ? 'site.categoryKeptWhy' : 'site.categoryNotLoadedWhy', { category, reason })
+          : featureRefusal(previous ? 'site.categoryKept' : 'site.categoryNotLoaded', { category }))],
       });
       return;
     }
@@ -120,10 +126,7 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
       const terrain = store().siteContextCategories.terrain;
       store().setSiteContextCategory(abort, 'terrain', {
         status: 'partial',
-        issues: [...(terrain?.issues ?? []), {
-          code: 'imagery-failed', severity: 'warning',
-          message: `aerial imagery could not be draped: ${error instanceof Error ? error.message : String(error)}`,
-        }],
+        issues: [...(terrain?.issues ?? []), viewerIssue('imagery-failed', 'warning', featureRefusal('site.imageryFailed', { reason: refusalFrom(error) }))],
       });
     }
   };

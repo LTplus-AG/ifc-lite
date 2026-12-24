@@ -23,24 +23,26 @@
 import { GeoreferencingError, SITE_SLOTS, planSiteWrite, readSiteValues, type GeorefSiteInput } from '@ifc-lite/sdk/georef-doctor';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 import { useViewerStore } from '@/store';
 
 export type SiteLocationAttribute = keyof typeof SITE_SLOTS;
 
 export type SiteWriteOutcome =
   | { ok: true; siteId: number; batchId: string }
-  | { ok: false; code: GeoreferencingError['code'] | 'NOT_EDITABLE'; message: string };
+  | { ok: false; code: GeoreferencingError['code'] | 'NOT_EDITABLE'; refusal: Refusal };
 
 /** Write a site location to `modelId` as one undoable edit (or as part of `batchId`). Refusals change nothing. */
 export function writeSiteLocation(modelId: string, input: GeorefSiteInput, batchId?: string): SiteWriteOutcome {
   const state = useViewerStore.getState();
   const store = state.models.get(modelId)?.ifcDataStore;
-  if (!store) return { ok: false, code: 'NOT_EDITABLE', message: `No model "${modelId}" is loaded.` };
+  if (!store) return { ok: false, code: 'NOT_EDITABLE', refusal: featureRefusal('site.noModel', { id: modelId }) };
   let plan: ReturnType<typeof planSiteWrite>;
   try {
     plan = planSiteWrite(store, state.mutationViews.get(modelId) ?? null, input, 'all');
   } catch (error) {
-    if (error instanceof GeoreferencingError) return { ok: false, code: error.code, message: error.message };
+    if (error instanceof GeoreferencingError) return { ok: false, code: error.code, refusal: refusalFrom(error) };
     throw error;
   }
   const written = state.setPositionalAttributesBatch(
@@ -50,7 +52,7 @@ export function writeSiteLocation(modelId: string, input: GeorefSiteInput, batch
   );
   return written
     ? { ok: true, siteId: plan.siteId, batchId: written }
-    : { ok: false, code: 'NOT_EDITABLE', message: 'This model cannot be edited.' };
+    : { ok: false, code: 'NOT_EDITABLE', refusal: featureRefusal('site.notEditable') };
 }
 
 export interface SiteLocationRead {

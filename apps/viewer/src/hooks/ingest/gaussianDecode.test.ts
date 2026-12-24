@@ -413,6 +413,6 @@ it('public admission keeps a preceding-element Gaussian PLY disabled; only the d
   const before = layoutPly(1, 0, 'before');
   assert.deepEqual(await inspectGaussianAdmission(before, await before.slice(0, 4096).arrayBuffer()),
     { kind: 'capture', format: 'gaussian-ply', count: 1, shDegree: 0 });
-  assert.deepEqual(await decodeAdmission(before), { kind: 'invalid', reason: 'Unsupported Gaussian PLY element before vertex.' });
+  assert.deepEqual(await decodeAdmission(before), { kind: 'invalid', reason: 'Unsupported Gaussian PLY element before vertex.', code: 'elementOrder' });
   await assert.rejects(decodeGaussianFile(before), /element before vertex/);
 });

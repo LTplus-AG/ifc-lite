@@ -9,6 +9,7 @@
  */
 
 import { trackExportCompleted } from '@/lib/analytics';
+import { featureFailure } from '../../feature-refusals.js';
 import { downloadFile, sanitizeFilename } from '../../export/download.js';
 import { parseChecklistText, serializeChecklist, type ChecklistParseResult, type ChecklistTemplate } from './checklist.js';
 
@@ -28,7 +29,7 @@ export async function importChecklistFile(file: File): Promise<ChecklistParseRes
     text = await file.text();
   } catch (err) {
     console.warn('[ifc-lite] a checklist file could not be read.', err);
-    return { ok: false, error: 'the file could not be read' };
+    return featureFailure('checklist.unreadable');
   }
   return parseChecklistText(text);
 }

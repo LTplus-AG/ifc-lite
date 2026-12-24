@@ -49,7 +49,7 @@ export type CustomBasemapField = 'protocol' | 'url' | 'credit' | 'creditUrl' | '
 
 export type ValidationResult =
   | { ok: true; basemap: CustomBasemap }
-  | { ok: false; field: CustomBasemapField; message: string };
+  | { ok: false; field: CustomBasemapField; refusal: Refusal };
 
 /**
  * Placeholders `UrlTemplateImageryProvider` substitutes for a tile request.
@@ -70,14 +70,16 @@ export type ValidationResult =
  * looking at the field. Adding `subdomains` later re-admits the token as a new
  * capability, the same way `protocol` admits WMTS: an addition, not a fix.
  */
+import { startupRefusal } from '@/lib/startup-refusals';
+import type { Refusal } from '@/lib/refusal';
 import { PLACEHOLDER_RE } from './custom-basemap-access';
 
 const SUPPORTED_PLACEHOLDERS = new Set(['z', 'x', 'y', 'reverseX', 'reverseY', 'reverseZ']);
 
 const MAX_TILE_LEVEL = 30;
 
-function fail(field: CustomBasemapField, message: string): ValidationResult {
-  return { ok: false, field, message };
+function fail(field: CustomBasemapField, ...why: Parameters<typeof startupRefusal>): ValidationResult {
+  return { ok: false, field, refusal: startupRefusal(...why) };
 }
 
 /**
@@ -86,11 +88,11 @@ function fail(field: CustomBasemapField, message: string): ValidationResult {
  */
 export function validateCustomBasemap(draft: CustomBasemapDraft): ValidationResult {
   if (draft.protocol !== undefined && draft.protocol !== 'xyz') {
-    return fail('protocol', `Unsupported basemap protocol "${draft.protocol}". This build serves XYZ/TMS tile templates only.`);
+    return fail('protocol', 'map.protocolKind', { protocol: String(draft.protocol) });
   }
 
   const url = (draft.url ?? '').trim();
-  if (!url) return fail('url', 'Enter a tile URL template, e.g. https://example.org/tiles/{z}/{x}/{y}.png');
+  if (!url) return fail('url', 'map.enter', { example: 'https://example.org/tiles/{z}/{x}/{y}.png' });
 
   // Parse with the placeholders replaced: `{z}` is legal in a template but not
   // in a URL, and `new URL` would reject or mangle it.
@@ -98,24 +100,21 @@ export function validateCustomBasemap(draft: CustomBasemapDraft): ValidationResu
   try {
     parsed = new URL(url.replace(PLACEHOLDER_RE, '0'));
   } catch {
-    return fail('url', 'That is not a valid URL.');
+    return fail('url', 'map.invalidUrl');
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return fail('url', 'Tiles are fetched by the browser, so the URL must be http or https.');
+    return fail('url', 'map.protocol');
   }
   if (parsed.username || parsed.password) {
     // Never echo the value back: the message is rendered in the UI.
-    return fail('url', 'Remove the username and password from the URL: they would be stored in this browser in cleartext and sent with every tile request.');
+    return fail('url', 'map.credentials');
   }
 
   const seen = new Set<string>();
   for (const match of url.matchAll(PLACEHOLDER_RE)) {
     const token = match[1];
     if (!SUPPORTED_PLACEHOLDERS.has(token)) {
-      const hint = token === 's'
-        ? ' This viewer has no subdomain field, so {s} would be filled from Cesium\'s a/b/c default and 404 on a server that shards differently: use the bare hostname instead.'
-        : '';
-      return fail('url', `"{${token}}" is not a tile placeholder this viewer substitutes. Supported: {z}, {x}, {y}, {reverseX}, {reverseY}, {reverseZ}.${hint}`);
+      return fail('url', token === 's' ? 'map.subdomain' : 'map.placeholder', { token: `{${token}}`, supported: [...SUPPORTED_PLACEHOLDERS].map(name => `{${name}}`).join(', ') });
     }
     seen.add(token);
   }
@@ -124,7 +123,7 @@ export function validateCustomBasemap(draft: CustomBasemapDraft): ValidationResu
   if (!seen.has('x') && !seen.has('reverseX')) missing.push('{x}');
   if (!seen.has('y') && !seen.has('reverseY')) missing.push('{y}');
   if (missing.length > 0) {
-    return fail('url', `An XYZ template needs ${missing.join(', ')}: without it every request is the same tile.`);
+    return fail('url', 'map.missing', { missing: missing.join(', ') });
   }
 
   const credit = (draft.credit ?? '').trim();
@@ -132,7 +131,7 @@ export function validateCustomBasemap(draft: CustomBasemapDraft): ValidationResu
     // Required, not optional: an XYZ template carries no capabilities document,
     // so there is nowhere but this field for the attribution to come from, and
     // most public imagery is licensed on condition of visible credit.
-    return fail('credit', 'Attribution is required. Most public imagery is licensed on condition of visible credit, and an XYZ URL carries none: copy the wording the provider asks for.');
+    return fail('credit', 'map.credit');
   }
 
   const creditUrl = (draft.creditUrl ?? '').trim();
@@ -141,17 +140,17 @@ export function validateCustomBasemap(draft: CustomBasemapDraft): ValidationResu
     try {
       parsedCredit = new URL(creditUrl);
     } catch {
-      return fail('creditUrl', 'The attribution link is not a valid URL.');
+      return fail('creditUrl', 'map.creditUrl');
     }
     if (parsedCredit.protocol !== 'https:' && parsedCredit.protocol !== 'http:') {
-      return fail('creditUrl', 'The attribution link must be http or https.');
+      return fail('creditUrl', 'map.creditProtocol');
     }
   }
 
   const maximumLevel = draft.maximumLevel;
   if (maximumLevel !== undefined) {
     if (!Number.isInteger(maximumLevel) || maximumLevel < 1 || maximumLevel > MAX_TILE_LEVEL) {
-      return fail('maximumLevel', `Maximum zoom must be a whole number between 1 and ${MAX_TILE_LEVEL}.`);
+      return fail('maximumLevel', 'map.zoom', { max: MAX_TILE_LEVEL });
     }
   }
   if (seen.has('reverseZ') && maximumLevel === undefined) {
@@ -162,7 +161,7 @@ export function validateCustomBasemap(draft: CustomBasemapDraft): ValidationResu
     // wrong tile at every zoom for a genuinely reverse-Z service. That failure
     // has no visible signal, unlike the CORS/blocked-host case this feature
     // otherwise makes loud, so it is rejected here instead.
-    return fail('maximumLevel', 'A "{reverseZ}" template needs a maximum zoom level: without it Cesium cannot invert the level and silently falls back to the ordinary {z} numbering.');
+    return fail('maximumLevel', 'map.reverseZoom', { token: '{reverseZ}', plain: '{z}' });
   }
 
   return {

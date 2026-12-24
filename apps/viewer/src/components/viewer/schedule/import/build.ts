@@ -21,6 +21,7 @@
  *    imported schedule disagree with the file the planner is looking at.
  */
 
+import { featureRefusal } from '@/lib/feature-refusals';
 import type {
   ScheduleExtraction,
   ScheduleSequenceInfo,
@@ -64,9 +65,7 @@ function resolveHierarchy(
     if (level > maxAllowed) {
       warnings.push({
         code: 'outline-level-jump',
-        message: `Task "${row.name}" is at outline level ${level} but its parent chain only reaches ${
-          maxAllowed - 1
-        }, treated as level ${maxAllowed}.`,
+        ...featureRefusal('schedule.outlineJump', { task: row.name, level: String(level), parent: String(maxAllowed - 1), used: String(maxAllowed) }),
       });
       level = maxAllowed;
     }
@@ -169,14 +168,14 @@ export function buildScheduleExtraction(
       if (!relatingTaskGlobalId) {
         warnings.push({
           code: 'unknown-predecessor',
-          message: `Task "${row.name}" depends on "${dep.predecessorSourceId}", which is not in the file, link dropped.`,
+          ...featureRefusal('schedule.predecessorMissing', { task: row.name, predecessor: dep.predecessorSourceId }),
         });
         continue;
       }
       if (relatingTaskGlobalId === relatedTaskGlobalId) {
         warnings.push({
           code: 'unparsable-predecessor',
-          message: `Task "${row.name}" lists itself as a predecessor, link dropped.`,
+          ...featureRefusal('schedule.selfPredecessor', { task: row.name }),
         });
         continue;
       }
@@ -194,10 +193,8 @@ export function buildScheduleExtraction(
           // lags conflicted rather than silently picking one.
           warnings.push({
             code: 'duplicate-dependency',
-            message:
-              `Task "${row.name}" has more than one ${dep.type} dependency from ` +
-              `"${dep.predecessorSourceId}" with conflicting lags (${existing.timeLagSeconds ?? 0}s vs ` +
-              `${lagSeconds ?? 0}s), kept the first, dropped the duplicate.`,
+            ...featureRefusal('schedule.duplicateLink', { task: row.name, type: dep.type, predecessor: dep.predecessorSourceId,
+              kept: String(existing.timeLagSeconds ?? 0), dropped: String(lagSeconds ?? 0) }),
           });
         }
         continue;

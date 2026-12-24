@@ -6,12 +6,15 @@ import type { CustomBasemap } from './custom-basemap';
 
 export const PLACEHOLDER_RE = /\{([^}]*)\}/g;
 
+import { startupRefusal } from '@/lib/startup-refusals';
+import type { Refusal } from '@/lib/refusal';
+
 // ─── Browser access (CORS) ──────────────────────────────────────────────────
 
 export interface TileAccessResult {
   /** Whether a browser may read this server's tiles at all (the CORS verdict). */
   status: 'ok' | 'blocked';
-  message?: string;
+  refusal?: Refusal;
   httpStatus?: number;
   /**
    * True when the message reports a problem the user should act on, even
@@ -21,8 +24,8 @@ export interface TileAccessResult {
   concerning?: boolean;
 }
 
-export const BROWSER_ACCESS_BLOCKED =
-  'This server does not allow browser access (no CORS headers), or it could not be reached. Tiles would render blank rather than fail visibly.';
+/** One object, so the banner can tell this warning from any other by identity. */
+export const BROWSER_ACCESS_BLOCKED = startupRefusal('map.blocked');
 
 /**
  * Substitute a concrete z0 tile so the template can be fetched once. Every
@@ -67,11 +70,11 @@ export const TILE_PROBE_TIMEOUT_MS = 10_000;
  * tiles may serve perfectly once the globe is up, and the user would be sent to
  * fix a CORS configuration that is fine.
  */
-function tileProbeTimedOutMessage(timeoutMs: number): string {
+function tileProbeTimedOutMessage(timeoutMs: number): Refusal {
   // Derived from the bound actually applied, not written out beside it: a
   // message naming a duration the code no longer uses is worse than none.
   const seconds = Math.max(1, Math.round(timeoutMs / 1000));
-  return `The server did not respond within ${seconds} second${seconds === 1 ? '' : 's'}, so browser access could not be verified. It may still work: check the imagery once the globe is up.`;
+  return startupRefusal('map.timeout', { count: seconds });
 }
 
 export async function probeTileAccess(
@@ -99,13 +102,13 @@ export async function probeTileAccess(
         status: 'ok',
         httpStatus: response.status,
         concerning: true,
-        message: `The server allows browser access but refused the tile with ${response.status}. That is an authorisation failure, not a missing tile, so every zoom level will be refused the same way: check whether this service needs an API key in the URL, and whether the key it carries is still valid.`,
+        refusal: startupRefusal('map.unauthorised', { status: response.status }),
       };
     }
     return {
       status: 'ok',
       httpStatus: response.status,
-      message: `The server allows browser access but answered ${response.status} for the zoom-0 tile. That is normal for a service whose tiles start at a deeper zoom; check the imagery once the globe is over your site.`,
+      refusal: startupRefusal('map.answered', { status: response.status }),
     };
   } catch {
     // Our own abort is the one rejection that is NOT evidence about CORS: the
@@ -113,9 +116,9 @@ export async function probeTileAccess(
     // the opaque `TypeError` the platform gives for a blocked or unreachable
     // request, which is exactly the finding.
     if (controller.signal.aborted) {
-      return { status: 'blocked', message: tileProbeTimedOutMessage(timeoutMs) };
+      return { status: 'blocked', refusal: tileProbeTimedOutMessage(timeoutMs) };
     }
-    return { status: 'blocked', message: BROWSER_ACCESS_BLOCKED };
+    return { status: 'blocked', refusal: BROWSER_ACCESS_BLOCKED };
   } finally {
     clearTimeout(timer);
   }
@@ -146,7 +149,7 @@ export interface RequestImageProvider {
  */
 export function attachTileSuccessRetraction(
   provider: RequestImageProvider,
-  setWarning: (update: (current: string | null) => string | null) => void,
+  setWarning: (update: (current: Refusal | null) => Refusal | null) => void,
 ): void {
   const original = provider.requestImage.bind(provider) as (...args: unknown[]) => unknown;
   provider.requestImage = ((...args: unknown[]) => {
@@ -171,7 +174,7 @@ export function attachTileSuccessRetraction(
  * normal and uninteresting event at the edge of a pyramid. Returns null when
  * there is nothing worth telling the user, so the caller never guesses.
  */
-export function classifyTileProviderError(event: unknown): string | null {
+export function classifyTileProviderError(event: unknown): Refusal | null {
   if (typeof event !== 'object' || event === null) return null;
   const inner = (event as { error?: unknown }).error;
   if (typeof inner !== 'object' || inner === null) return null;

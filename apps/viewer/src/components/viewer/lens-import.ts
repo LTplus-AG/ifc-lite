@@ -11,6 +11,9 @@
 
 import type { Lens } from '@ifc-lite/lens';
 import { downloadFile } from '@/lib/export/download';
+import { featureRefusal } from '@/lib/feature-refusals';
+import type { Refusal } from '@/lib/refusal';
+import type { SaveResult } from '@/lib/storage/save-result';
 import { encodeSavedLens, migrateSavedLens } from '@/lib/lens/migrate-saved-lens';
 
 /** Native JSON download uses the same guarded codec as browser storage (#7186). */
@@ -41,25 +44,25 @@ export function readFileAsText(file: File): Promise<string> {
 
 export type LensImportOutcome =
   | { ok: true }
-  | { ok: false; message: string };
+  | { ok: false; refusal: Refusal };
 
 /**
  * Read, parse and import a lens JSON file. Every failure mode — the file
  * could not be read, its contents are not valid JSON, or the store refused
  * the import (e.g. it could not persist) — resolves to `{ ok: false,
- * message }` for the caller to toast, rather than resolving successfully or
+ * refusal }` for the caller to toast, rather than resolving successfully or
  * (for the read failure specifically) never resolving at all.
  */
 export async function importLensFile(
   file: File,
-  importLenses: (lenses: readonly unknown[]) => { ok: boolean; message?: string },
+  importLenses: (lenses: readonly unknown[]) => SaveResult,
 ): Promise<LensImportOutcome> {
   let text: string;
   try {
     text = await readFileAsText(file);
   } catch (err) {
     console.error('Lens file read failed:', err);
-    return { ok: false, message: 'Could not read that file as lenses.' };
+    return { ok: false, refusal: featureRefusal('lens.unreadable') };
   }
 
   let parsed: unknown;
@@ -69,15 +72,15 @@ export async function importLensFile(
     // Malformed JSON — well-formed-but-invalid lenses are filtered silently
     // by the importer, but a parse failure is worth telling the user about.
     console.error('Lens import failed:', err);
-    return { ok: false, message: 'Could not read that file as lenses.' };
+    return { ok: false, refusal: featureRefusal('lens.unreadable') };
   }
 
   const entries = Array.isArray(parsed) ? parsed : [parsed];
   if (entries.some(entry => entry !== null && typeof entry === 'object'
     && 'format' in entry && entry.format === 'ifc-lite-captured-lens'
     && migrateSavedLens(entry) === null)) {
-    return { ok: false, message: 'The captured Lens population cannot be read. Open this file in a compatible viewer.' };
+    return { ok: false, refusal: featureRefusal('lens.captured') };
   }
   const result = importLenses(entries);
-  return result.ok ? { ok: true } : { ok: false, message: result.message ?? 'Could not import lenses.' };
+  return result.ok ? { ok: true } : { ok: false, refusal: { reason: result.message } };
 }

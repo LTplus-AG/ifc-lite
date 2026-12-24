@@ -10,6 +10,7 @@ import { useTranslation } from '@/i18n';
 import { loadIdsContent } from '@/hooks/ids/loadIdsContent';
 import { activeDefinition, definitionTitle, type DefinitionKind } from '@/lib/validation/definition-library';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
+import { shownRefusal } from '@/lib/refusal';
 import { LibraryPicker } from './LibraryPicker';
 
 /** The same instance controls serve both parsed formats. Import, validation
@@ -65,6 +66,6 @@ export function DefinitionLibraryToolbar({ kind, onNew, onImport, onImportFile }
         downloadFile(current.xml, `${sanitizeFilename(current.document.info.title, { fallback: 'check' })}.ids`, 'application/xml');
       }}>{t('validationPanel.library.idsDownload')}</Button>}
     </>}>
-    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    {error && <p role="alert" className="text-xs text-danger">{shownRefusal(error, t)}</p>}
   </LibraryPicker>;
 }

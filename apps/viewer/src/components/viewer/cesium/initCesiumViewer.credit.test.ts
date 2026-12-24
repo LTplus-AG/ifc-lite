@@ -28,7 +28,6 @@ async function baseMapCredit(
     lifetime: {} as SetupCesiumDataSourceParams['lifetime'],
     customTilesetUrl: null,
     isCancelled: () => false,
-    t: ((key: string) => key) as SetupCesiumDataSourceParams['t'],
     onBasemapWarning: () => {},
     onTileset: () => {},
     onBasemapErrorListener: () => {},

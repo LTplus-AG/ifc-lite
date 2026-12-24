@@ -8,9 +8,12 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { contextBudgetLedger, observeContextSceneCleanup, measuredContextGeometry } from './context-budget-session';
-import { describeMissingFile } from '../missing-file';
+import { missingFileRefusal } from '../missing-file';
 import { subtractTerrain, terrainTriangles } from './terrain-replacement-geometry';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
+import { featureRefusal } from '../feature-refusals';
+import { RefusalError, refusalFrom, type Refusal } from '../refusal';
+import { viewerIssue } from './shown-issue';
 import { uploadTerrainReplacement } from './terrain-replacement-upload';
 import { residentTerrainModels } from './terrain-replacement-residency';
 
@@ -166,7 +169,7 @@ export async function reconcileTerrainReplacement(): Promise<void> {
           const prePatch = old.originalPreAlignment !== undefined || model.preAlignment !== undefined
             ? { preAlignment: old.originalPreAlignment } : {};
           if (!restored.ok) {
-            terrainUploadIssue(id, restored.message);
+            terrainUploadIssue(id, restored.refusal);
             if (restored.queued) {
               pendingRestore.delete(id);
               refused.delete(id);
@@ -218,8 +221,8 @@ export async function reconcileTerrainReplacement(): Promise<void> {
           const scene = renderer.getScene();
           const uploaded = uploadTerrainReplacement(renderer, modelIndex, next, original, original);
           if (!uploaded.ok) {
-            terrainUploadIssue(id, uploaded.message);
-            throw new Error(uploaded.message);
+            terrainUploadIssue(id, uploaded.refusal);
+            throw new RefusalError(uploaded.refusal);
           }
           refused.delete(id);
           pendingRestore.delete(id);
@@ -240,10 +243,8 @@ export async function reconcileTerrainReplacement(): Promise<void> {
           if (live && !live.issues.some(issue => issue.code === 'terrain-replacement-retained-baseline')) {
             issuingWarning = true;
             try {
-              useViewerStore.getState().updateSiteContextModel(id, { issues: [...live.issues, {
-                code: 'terrain-replacement-retained-baseline', severity: 'warning',
-                message: `Baseline terrain retained: ${describeMissingFile(error) ?? (error instanceof Error ? error.message : String(error))}`,
-              }] });
+              useViewerStore.getState().updateSiteContextModel(id, { issues: [...live.issues,
+                viewerIssue('terrain-replacement-retained-baseline', 'warning', featureRefusal('site.terrainKept', { reason: missingFileRefusal(error) ?? refusalFrom(error) }))] });
             } finally { issuingWarning = false; }
           }
         }
@@ -251,14 +252,12 @@ export async function reconcileTerrainReplacement(): Promise<void> {
     }
   } finally { running = false; }
 }
-function terrainUploadIssue(id: string, message: string): void {
+function terrainUploadIssue(id: string, refusal: Refusal): void {
   const live = useViewerStore.getState().siteContextModels.get(id);
-  if (live && !live.issues.some(issue => issue.code === 'terrain-replacement-upload-refused' && issue.message === message)) {
+  if (live && !live.issues.some(issue => issue.code === 'terrain-replacement-upload-refused' && issue.message === refusal.reason)) {
     issuingWarning = true;
     try {
-      useViewerStore.getState().updateSiteContextModel(id, { issues: [...live.issues, {
-        code: 'terrain-replacement-upload-refused', severity: 'warning', message,
-      }] });
+      useViewerStore.getState().updateSiteContextModel(id, { issues: [...live.issues, viewerIssue('terrain-replacement-upload-refused', 'warning', refusal)] });
     } finally { issuingWarning = false; }
   }
 }

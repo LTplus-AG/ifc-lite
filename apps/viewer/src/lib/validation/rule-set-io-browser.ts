@@ -14,6 +14,8 @@
 import { trackExportCompleted } from '@/lib/analytics';
 import type { RuleSetFile, RuleSetParseResult } from '@ifc-lite/rules';
 import { parseRuleSetFile, serializeRuleSet } from '@ifc-lite/rules';
+import { featureFailure } from '../feature-refusals';
+import type { FailedResult } from '../refusal';
 import { downloadFile, sanitizeFilename } from '../export/download.js';
 
 /** Download `file` as `<name>.rules.json` — mirrors `lib/lists/persistence.ts`'s
@@ -27,7 +29,7 @@ export function exportRuleSet(file: RuleSetFile): void {
 /** Read + parse a `.rules.json` `File` (the browser file-picker result).
  *  Never rejects: an unreadable file or malformed JSON comes back as
  *  `{ ok: false, error }`, same as `parseRuleSetFile`. */
-export function importRuleSetFile(file: File): Promise<RuleSetParseResult> {
+export function importRuleSetFile(file: File): Promise<Exclude<RuleSetParseResult, { ok: false }> | FailedResult> {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -35,10 +37,10 @@ export function importRuleSetFile(file: File): Promise<RuleSetParseResult> {
         const parsed: unknown = JSON.parse(reader.result as string);
         resolve(parseRuleSetFile(parsed));
       } catch (err) {
-        resolve({ ok: false, error: `"${file.name}" is not valid JSON: ${(err as Error).message}` });
+        resolve(featureFailure('checks.fileNotJson', { file: file.name, reason: (err as Error).message }));
       }
     };
-    reader.onerror = () => resolve({ ok: false, error: `Failed to read "${file.name}"` });
+    reader.onerror = () => resolve(featureFailure('checks.fileUnread', { file: file.name }));
     reader.readAsText(file);
   });
 }

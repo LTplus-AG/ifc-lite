@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { GaussianDecoded } from './gaussianDecoded.js';
+import { gaussianFailureReply, type GaussianFailureReply } from './gaussianFailure.js';
 
 /**
  * #9018 streaming decode protocol of the dedicated Gaussian worker. `open` reads the
@@ -27,7 +28,7 @@ export interface GaussianCaptureSummary extends Pick<GaussianDecoded, 'count' | 
 export type GaussianDecodeReply =
   | { ok: true; type: 'summary'; summary: GaussianCaptureSummary }
   | { ok: true; type: 'rows'; start: number; count: number; columns: Record<string, Float32Array> }
-  | { ok: false; reason: string };
+  | GaussianFailureReply;
 
 /** What the session needs of a streaming decoder (gaussianDecodeStream in production). */
 export interface GaussianRowStream {
@@ -60,7 +61,7 @@ export function createGaussianDecodeSession(open: (file: File, summary?: Gaussia
       const transfer = [...new Set(Object.values(columns).map(column => column.buffer))];
       return { reply: { ok: true, type: 'rows', start, count, columns }, transfer };
     } catch (error) {
-      return { reply: { ok: false, reason: error instanceof Error ? error.message : 'Gaussian decoding failed.' }, transfer: [] };
+      return { reply: gaussianFailureReply(error), transfer: [] };
     }
   };
 }

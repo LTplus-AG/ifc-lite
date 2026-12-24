@@ -715,7 +715,7 @@ describe('generateDocumentPdf', () => {
     const key = chartElementFilterKey(filtered.chart.filter);
     assert.ok(key);
     const prepared = prepareDocumentCharts(document, { elements: dataset, clash: dataset, bcf: dataset,
-      schedule: dataset, ids: dataset, compare: dataset }, new Map([[key, { status: 'error' as const, message: 'Selector refused' }]]));
+      schedule: dataset, ids: dataset, compare: dataset }, new Map([[key, { status: 'error' as const, refusal: { reason: 'Selector refused' } }]]));
     assert.equal(prepared.aggregations.get('malformed'), null);
     const { seams, calls } = recordingSeams();
     const result = await generateDocumentPdf({ document, bindings: ctx, ...prepared,

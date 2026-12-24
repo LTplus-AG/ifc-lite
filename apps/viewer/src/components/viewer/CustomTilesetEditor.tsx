@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { validateTilesetUrl } from '@/lib/geo/custom-3dtiles';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 
@@ -29,12 +30,12 @@ export function CustomTilesetEditor() {
   const saveUrl = useViewerStore((s) => s.setCesiumCustomTilesetUrl);
 
   const [url, setUrl] = useState(stored ?? '');
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Refusal | null>(null);
 
   const onSave = () => {
     const result = validateTilesetUrl(url);
     if (!result.ok) {
-      setProblem(result.message);
+      setProblem(result.refusal);
       return;
     }
     setProblem(null);
@@ -87,7 +88,7 @@ export function CustomTilesetEditor() {
       </div>
 
       {problem && (
-        <p role="alert" className="text-2xs leading-tight text-danger">{problem}</p>
+        <p role="alert" className="text-2xs leading-tight text-danger">{shownRefusal(problem, t)}</p>
       )}
     </div>
   );

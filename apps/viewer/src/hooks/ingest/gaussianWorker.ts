@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { normalizeGaussianAttributes, type GaussianRowSource, type NormalizedGaussianAttributes } from '@ifc-lite/renderer/core';
 import type { GaussianDecoded } from './gaussianDecoded.js';
+import { GaussianFailure, gaussianReplyError, type GaussianFailureReply } from './gaussianFailure.js';
 import { GAUSSIAN_STREAM_ROWS, type GaussianCaptureSummary, type GaussianDecodeReply, type GaussianDecodeRequest } from './gaussianDecodeSession.js';
 import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
 
@@ -8,20 +9,20 @@ export { GAUSSIAN_STREAM_ROWS };
 
 /** CPU decode only. Caller must still verify renderer readiness and load generation. */
 export function decodeGaussianInWorker(file: File, signal: AbortSignal): Promise<GaussianDecoded> {
-  return oneShotWorkerRun<Worker, { ok: true; decoded: GaussianDecoded } | { ok: false; reason: string }, GaussianDecoded>({
+  return oneShotWorkerRun<Worker, { ok: true; decoded: GaussianDecoded } | GaussianFailureReply, GaussianDecoded>({
     createWorker: () => new Worker(new URL('./gaussianDecode.worker.ts', import.meta.url), { type: 'module' }),
     signal,
     timeoutMs: 120_000,
     createAbortError: () => new DOMException('Gaussian load cancelled.', 'AbortError'),
-    createStartError: (error) => (error instanceof Error ? error : new Error('Gaussian worker initialization failed.')),
-    createTimeoutError: () => new Error('Gaussian decoding timed out.'),
-    createCrashError: ({ message }) => new Error(message || 'Gaussian decoder worker failed.'),
-    createMessageError: () => new Error('Gaussian decoder transfer failed.'),
-    createPostError: (error) => (error instanceof Error ? error : new Error('Gaussian worker initialization failed.')),
+    createStartError: (error) => (error instanceof Error ? error : new GaussianFailure('start')),
+    createTimeoutError: () => new GaussianFailure('timeout'),
+    createCrashError: ({ message }) => (message ? new Error(message) : new GaussianFailure('worker')),
+    createMessageError: () => new GaussianFailure('transfer'),
+    createPostError: (error) => (error instanceof Error ? error : new GaussianFailure('start')),
     onMessage: (data, { resolve, reject }) => {
       if (signal.aborted) { reject(new DOMException('Gaussian load cancelled.', 'AbortError')); return; }
       if (data.ok) resolve(data.decoded);
-      else reject(new Error(data.reason));
+      else reject(gaussianReplyError(data));
     },
     post: (worker) => worker.postMessage(file),
   });
@@ -60,20 +61,20 @@ function openStreamWorker(file: File, signal?: AbortSignal, known?: GaussianCapt
     };
     const abort = () => fail(new DOMException('Gaussian load cancelled.', 'AbortError'));
     signal?.addEventListener('abort', abort, { once: true });
-    worker.onerror = () => fail(new Error('Gaussian decoder worker failed.'));
-    worker.onmessageerror = () => fail(new Error('Gaussian decoder transfer failed.'));
+    worker.onerror = () => fail(new GaussianFailure('worker'));
+    worker.onmessageerror = () => fail(new GaussianFailure('transfer'));
     worker.onmessage = (event: MessageEvent<GaussianDecodeReply>) => {
       const p = pending; pending = null;
       if (!p) return;
       clearTimeout(p.timer);
       const reply = event.data;
       if (reply.ok) p.resolve(reply);
-      else { p.reject(new Error(reply.reason)); close(); }
+      else { p.reject(gaussianReplyError(reply)); close(); }
     };
     const request = (message: GaussianDecodeRequest, ms: number, transfer: Transferable[] = []) => new Promise<GaussianDecodeOk>((ok, ko) => {
       if (closed) { ko(new DOMException('Gaussian decode closed.', 'AbortError')); return; }
-      pending = { resolve: ok, reject: ko, timer: setTimeout(() => fail(new Error('Gaussian decoding timed out.')), ms) };
-      try { worker.postMessage(message, { transfer }); } catch (error) { fail(error instanceof Error ? error : new Error('Gaussian worker initialization failed.')); }
+      pending = { resolve: ok, reject: ko, timer: setTimeout(() => fail(new GaussianFailure('timeout')), ms) };
+      try { worker.postMessage(message, { transfer }); } catch (error) { fail(error instanceof Error ? error : new GaussianFailure('start')); }
     });
     request({ type: 'open', file, ...(known ? { summary: known } : {}) }, 120_000).then((reply) => {
       if (reply.type !== 'summary') throw new Error('Gaussian decoder replied out of order.');

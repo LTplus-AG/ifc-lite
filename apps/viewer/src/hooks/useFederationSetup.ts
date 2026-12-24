@@ -24,6 +24,9 @@ import {
   type FederationSetupFile,
   type FederationSetupSlotMatch,
 } from '../lib/federation/federationSetupFile.js';
+import { featureFailure, featureRefusal } from '../lib/feature-refusals.js';
+import type { FailedResult } from '../lib/refusal.js';
+import type { Refusal } from '../lib/refusal.js';
 import { downloadFile, sanitizeFilename } from '../lib/export/download.js';
 
 /** Result of applying a federation setup — always distinguishes full vs. partial vs. failed restore. */
@@ -43,7 +46,7 @@ export interface FederationSetupApplyResult {
   /** Slots that carried tags but had no local file, so their tags stayed unassigned (#4215). */
   taggedSlotsMissing: string[];
   /** Slots whose file was found but did not load, with the loader's reason (e.g. a refused capture). */
-  failedSlots: Array<{ name: string; reason: string }>;
+  failedSlots: Array<{ name: string } & Refusal>;
 }
 
 /** Store values captured when Save is requested, including the alignment inputs. */
@@ -56,10 +59,10 @@ export function useFederationSetup() {
   const setAnchorModelIdOverride = useViewerStore((s) => s.setAnchorModelIdOverride);
 
   /** Build and download the current federation as a portable setup file. Read-only — never mutates the store. */
-  const exportFederationSetup = useCallback(async (state: FederationSetupSnapshot): Promise<{ ok: true } | { ok: false; error: string }> => {
+  const exportFederationSetup = useCallback(async (state: FederationSetupSnapshot): Promise<{ ok: true } | FailedResult> => {
     const models = Array.from(state.models.values()); // Map insertion order = load order.
     if (models.length === 0) {
-      return { ok: false, error: 'No models loaded — nothing to save.' };
+      return featureFailure('setup.nothing');
     }
     const reference = findReferenceSpatialModel(state);
     const anchorModelId = reference?.modelId ?? state.anchorModelIdOverride ?? null;
@@ -117,7 +120,10 @@ export function useFederationSetup() {
           gaussianUpAxis: match.slot.gaussianUpAxis,
           onError: (message) => { failures.push(message); },
         });
-        if (!modelId) failedSlots.push({ name: match.slot.name, reason: failures.at(-1) ?? 'The model did not load.' });
+        if (!modelId) {
+          const reason = failures.at(-1);
+          failedSlots.push({ name: match.slot.name, ...(reason === undefined ? featureRefusal('setup.notLoaded') : { reason }) });
+        }
         if (modelId) {
           restoredCount += 1;
           if (match.slot.anchor) restoredAnchorModelId = modelId;

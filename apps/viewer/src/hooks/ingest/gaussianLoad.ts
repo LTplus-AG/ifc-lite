@@ -18,7 +18,7 @@ import { adoptGaussianAsset, forgetPendingGaussianAsset, uploadInGaussianFrame }
 import {
   gaussianModelShell, inMemoryGaussianCapture, prepareGaussianCapture, uploadGaussianCapture, type GaussianSplatModel, type GaussianUploadCapture,
 } from './gaussianIngest.js';
-import { captureLoadFailure, captureRefusal, type CaptureRefusal } from './gaussianRefusals.js';
+import { captureFailureText, captureLoadFailure, captureRefusal, type CaptureRefusal } from './gaussianRefusals.js';
 import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
 import { mountedRenderer, rendererDeadline, rendererStart } from './rendererStart.js';
@@ -89,7 +89,7 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
   if (!gaussianAdmissionEnabled()) return refuse(captureRefusal({ kind: 'disabled' }));
   if (ctx.admission.kind === 'invalid') {
     return refuse(ctx.admission.breach ? captureRefusal({ kind: 'limit', breach: ctx.admission.breach })
-      : { message: ctx.admission.reason, code: 'gaussian_invalid_input' });
+      : { message: captureFailureText(ctx.admission.reason, ctx.admission.code), code: 'gaussian_invalid_input' });
   }
   const deadline = rendererDeadline();
   const renderer = await mountedRenderer(() => cancelled(ctx), deadline);
@@ -154,7 +154,7 @@ async function decodeAndPublish(
   } catch (error) {
     // A superseded or cancelled load: its canceller or successor owns the UI.
     if (!ctx.isCurrent()) return 'cancelled';
-    return fail(captureLoadFailure(error instanceof Error ? error.message : String(error)), 'gaussian_load_failed');
+    return fail(captureLoadFailure(error), 'gaussian_load_failed');
   } finally {
     closeCapture(); // a decode the renderer never read ends here
   }

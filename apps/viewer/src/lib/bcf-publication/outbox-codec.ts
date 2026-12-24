@@ -12,6 +12,9 @@ import {
 
 const FAILURES: ReadonlyArray<OutboxFailure['code']> = ['auth', 'permission', 'vocabulary', 'rejected', 'no-response', 'server-error',
   'conflict-exists', 'interrupted', 'confirmed-absent', 'discarded'];
+const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied'];
+const NOTE_CODES: ReadonlyArray<NonNullable<OutboxCheck['noteCode']>> = ['list-incomplete', 'other-author', 'flow-title', 'flow-comment',
+  'topic-unknown', 'topic-differs'];
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 const optional = (value: unknown, max: number) => value === undefined || isText(value, max);
 
@@ -29,6 +32,9 @@ function failure(value: unknown): OutboxFailure | null {
   if (!isRecord(value) || !FAILURES.includes(value.code as OutboxFailure['code']) || !isText(value.message, 2_000, true)
     || !isText(value.at, 40) || value.status !== undefined && !Number.isSafeInteger(value.status)) return null;
   return { code: value.code as OutboxFailure['code'], message: value.message, at: value.at,
+    // An unknown cause comes from a newer viewer; its English message still says it.
+    ...(CAUSES.includes(value.cause as NonNullable<OutboxFailure['cause']>) ? { cause: value.cause as OutboxFailure['cause'] } : {}),
+    ...(isText(value.subject, 200) ? { subject: value.subject } : {}),
     ...(value.status !== undefined ? { status: value.status as number } : {}) };
 }
 
@@ -46,7 +52,8 @@ function check(value: unknown): OutboxCheck | null {
   const candidates = value.candidates.map(candidate);
   if (candidates.some(item => !item)) return null;
   return { at: value.at, result: value.result as OutboxCheck['result'], candidates: candidates.flatMap(item => item ? [item] : []),
-    ...(value.note !== undefined ? { note: value.note as string } : {}) };
+    ...(value.note !== undefined ? { note: value.note as string } : {}),
+    ...(NOTE_CODES.includes(value.noteCode as NonNullable<OutboxCheck['noteCode']>) ? { noteCode: value.noteCode as OutboxCheck['noteCode'] } : {}) };
 }
 
 export function decodeEntry(value: unknown): OutboxEntry | null {

@@ -26,6 +26,8 @@ import { readChartTheme, useEChart, type ChartRenderer, type ChartSize, type Cha
 import { GRID_DRAG_HANDLE_CLASS } from './DashboardGrid';
 import { chartBucketIdentity, chartSelectionIsLive, sameChartBucketIdentity, type Chart3DLink } from './useChart3DLink';
 import type { ChartSourceFilterState } from './useChartSourceFilters';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { shownRefusal } from '@/lib/refusal';
 
 export interface ChartCardProps {
   spec: ChartSpec;
@@ -67,8 +69,8 @@ export function describeAggregation(aggregation: Aggregation): string {
  */
 function subtitleFor(spec: ChartSpec, aggregation: Aggregation | null, filterSelector: string | undefined, filterState: ChartSourceFilterState | undefined, clashRuleLabel: string | undefined): string {
   if (filterSelector) {
-    if (filterState?.status === 'error') return filterState.message;
-    if (filterState === undefined || filterState.status === 'resolving') return 'Resolving filter…';
+    if (filterState?.status === 'error') return shownRefusal(filterState.refusal);
+    if (filterState === undefined || filterState.status === 'resolving') return shownRefusal(featureRefusal('chart.resolving'));
   }
   if (!aggregation) return 'Cannot aggregate — edit the chart';
   const summary = describeAggregation(aggregation);

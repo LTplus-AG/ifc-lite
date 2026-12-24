@@ -59,7 +59,7 @@ it('recognizes complete SH degree one and bounds decoded columns independently (
   assert.deepEqual(await inspect(ply(sh)), { kind: 'capture', format: 'gaussian-ply', count: 1, shDegree: 1 });
   const wide = [...fields, ...Array.from({ length: 150 }, (_, i) => `custom_${i}`)];
   assert.deepEqual(await inspect(ply(wide, 1_000_000)),
-    { kind: 'invalid', reason: 'Gaussian input exceeds the admission allocation limit.', format: 'gaussian-ply' });
+    { kind: 'invalid', reason: 'Gaussian input exceeds the admission allocation limit.', code: 'allocation', format: 'gaussian-ply' });
 });
 
 // #8582 review: admission must agree with the existing PLY parser and streaming

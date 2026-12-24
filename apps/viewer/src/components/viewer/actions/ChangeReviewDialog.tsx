@@ -12,6 +12,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
 import { MODEL_CHANGE_SET_LIMIT, type ChangeConversion, type ConversionIssue } from '@/lib/actions/change-conversion';
+import { shownRefusal } from '@/lib/refusal';
 import { ModelChangeReview } from './ModelChangeReview';
 
 const SHOWN_ISSUES = 100;
@@ -25,7 +26,7 @@ function Issue({ issue }: { issue: ConversionIssue }) {
   return <li className="break-words">
     <span className="font-medium">{t(`tableChanges.issue.${issue.kind}`)}</span>
     {where && <span className="text-muted-foreground"> — {where}</span>}
-    {issue.detail && <span className="text-muted-foreground"> ({issue.detail})</span>}
+    {issue.detail && <span className="text-muted-foreground"> ({shownRefusal({ reason: issue.detail, message: issue.message }, t)})</span>}
   </li>;
 }
 

@@ -24,6 +24,8 @@
  *    (`12SS-1 day`), bare ids, and `,`/`;` separated lists.
  */
 
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 import { detectDateOrder, parseCsvDate } from './csv-dates.js';
 import { parseCsvPredecessors } from './csv-predecessors.js';
 import { depthFromWbs, mapColumns, parseCsvDuration, parsePercentCell, truthy } from './csv-cells.js';
@@ -124,14 +126,12 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
     .map((row, i) => ({ row, sourceLine: i + 1 }))
     .filter(r => r.row.some(c => c.trim() !== ''));
   if (rowsRaw.length < 2) {
-    throw new Error('The CSV has no data rows, expected a header row followed by tasks.');
+    throw new RefusalError(featureRefusal('schedule.noRows'));
   }
 
   const columns = mapColumns(rowsRaw[0]!.row);
   if (columns.name === undefined) {
-    throw new Error(
-      'Could not find a task-name column. Expected a header cell such as "Name", "Task Name" or "Activity".',
-    );
+    throw new RefusalError(featureRefusal('schedule.noNameColumn'));
   }
 
   const body = rowsRaw.slice(1);
@@ -176,14 +176,11 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
     if (id !== base) {
       warnings.push({
         code: 'synthesized-id-collision',
-        message:
-          // Deliberately says nothing about whether row ${line} survives: this
-          // fires in the id pre-pass, before the row loop can drop it for a
-          // missing name or any other per-row reason. Claiming "both rows were
-          // kept" was false in exactly that case.
-          `Row ${line} has no id of its own, so "${base}" was synthesized for it, but another row ` +
-          `states that exact id. Row ${line} uses "${id}" instead, so the two do not collide, and a ` +
-          `predecessor naming "${base}" refers to the row that states it, not to row ${line}.`,
+        // Deliberately says nothing about whether row ${line} survives: this
+        // fires in the id pre-pass, before the row loop can drop it for a
+        // missing name or any other per-row reason. Claiming "both rows were
+        // kept" was false in exactly that case.
+        ...featureRefusal('schedule.rowIdTaken', { line: String(line), base, id }),
         line,
       });
     }
@@ -234,18 +231,13 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
   if (ambiguous) {
     warnings.push({
       code: 'ambiguous-date-format',
-      message:
-        'Dates are ambiguous (no value above 12 in either position), read as day/month/year. ' +
-        'Re-export with ISO dates (YYYY-MM-DD) or as Microsoft Project XML if that is wrong.',
+      ...featureRefusal('schedule.ambiguousDates'),
     });
   }
   if (conflict) {
     warnings.push({
       code: 'mixed-date-format',
-      message:
-        `Mixed date formats in this file, "${conflict.dayFirstExample}" reads as day-first, but ` +
-        `"${conflict.monthFirstExample}" reads as month-first. Ambiguous dates were left unread rather ` +
-        'than guessed from a majority; re-export with ISO dates (YYYY-MM-DD) or as Microsoft Project XML.',
+      ...featureRefusal('schedule.mixedDates', { dayFirst: conflict.dayFirstExample, monthFirst: conflict.monthFirstExample }),
     });
   }
   // Once evidence conflicts, an ambiguous cell (both components <= 12) can no
@@ -260,7 +252,7 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
   body.forEach(({ row, sourceLine: line }, index) => {
     const name = cellAt(row, 'name');
     if (!name) {
-      warnings.push({ code: 'missing-name', message: 'Row has no task name, skipped.', line });
+      warnings.push({ code: 'missing-name', ...featureRefusal('schedule.rowNoName'), line });
       return;
     }
 
@@ -273,7 +265,7 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
     // so it can no longer be reported as -- and dropped for -- a duplicate the
     // user cannot find (#2071).
     if (seenIds.has(sourceId)) {
-      warnings.push({ code: 'duplicate-source-id', message: `Duplicate task id "${sourceId}", skipped.`, line });
+      warnings.push({ code: 'duplicate-source-id', ...featureRefusal('schedule.duplicateId', { id: sourceId }), line });
       return;
     }
     seenIds.add(sourceId);
@@ -291,16 +283,16 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
     const start = startCell ? parseCsvDate(startCell, order, refuseAmbiguousDates) : undefined;
     const finish = finishCell ? parseCsvDate(finishCell, order, refuseAmbiguousDates) : undefined;
     if (startCell && !start) {
-      warnings.push({ code: 'unparsable-date', message: `Could not read start date "${startCell}".`, line });
+      warnings.push({ code: 'unparsable-date', ...featureRefusal('schedule.startUnread', { value: startCell }), line });
     }
     if (finishCell && !finish) {
-      warnings.push({ code: 'unparsable-date', message: `Could not read finish date "${finishCell}".`, line });
+      warnings.push({ code: 'unparsable-date', ...featureRefusal('schedule.finishUnread', { value: finishCell }), line });
     }
 
     const durationCell = cellAt(row, 'duration');
     const durationIso = durationCell ? parseCsvDuration(durationCell) : undefined;
     if (durationCell && !durationIso) {
-      warnings.push({ code: 'unparsable-duration', message: `Could not read duration "${durationCell}".`, line });
+      warnings.push({ code: 'unparsable-duration', ...featureRefusal('schedule.durationUnread', { value: durationCell }), line });
     }
 
     const percentCell = cellAt(row, 'percentComplete');
@@ -325,6 +317,6 @@ export function parseScheduleCsv(text: string): ParsedScheduleSource {
     });
   });
 
-  if (rows.length === 0) throw new Error('No task rows could be read from the CSV.');
+  if (rows.length === 0) throw new RefusalError(featureRefusal('schedule.noTaskRows'));
   return { rows, warnings, dateOrder: order };
 }

@@ -4,6 +4,7 @@
 
 /** Pure outbox transitions; every durable state change goes through one of these. */
 
+import { ownFailure } from './outbox-text.js';
 import type { BcfPublication, OutboxBlock, OutboxEntry, OutboxFailure, OutboxReceipt } from './outbox-types.js';
 
 export class OutboxTransitionError extends Error {
@@ -80,7 +81,7 @@ export function recoverInterrupted(record: BcfPublication, inFlight: ReadonlySet
   const entries = record.entries.map(entry => {
     if (entry.state !== 'sending' || inFlight.has(entry.id)) return entry;
     changed = true;
-    return markUncertain(entry, { code: 'interrupted', message: 'The page closed or reloaded while this write was being sent.', at });
+    return markUncertain(entry, ownFailure(at, { code: 'interrupted' }));
   });
   return changed ? { ...record, updatedAt: at, entries } : null;
 }

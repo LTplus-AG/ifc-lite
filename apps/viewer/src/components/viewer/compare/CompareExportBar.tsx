@@ -30,6 +30,7 @@ import {
   downloadLineageSidecar,
   readIdentityMapSidecar,
 } from '@/lib/compare/identitySidecar';
+import { failedEdit, refusal, shownRefusal, type FailedEdit } from '@/lib/refusal';
 import { compareExportPayload } from '@/lib/compare/runTelemetry';
 import { AnalysisExportMenu } from '../analysis/AnalysisExportMenu';
 
@@ -46,7 +47,8 @@ export function CompareExportBar({ result, reportable }: CompareExportBarProps) 
   const acceptedAll = useViewerStore((s) => s.compareAcceptedIdentity);
   // Only this (A, B) pair's decisions go into its sidecars.
   const accepted = useMemo(() => acceptedForPair(acceptedAll, result), [acceptedAll, result]);
-  const [message, setMessage] = useState<string | null>(null);
+  // Kept as data, so a language switch rewrites it.
+  const [message, setMessage] = useState<FailedEdit | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const downloadReport = (format: 'csv' | 'json') => {
@@ -60,7 +62,7 @@ export function CompareExportBar({ result, reportable }: CompareExportBarProps) 
     setMessage(null);
     const identities = await comparedModelIdentities(result, models);
     if ('error' in identities) {
-      setMessage(identities.error);
+      setMessage(identities);
       return;
     }
     if (format === 'identity-map') downloadIdentityMapSidecar(result, identities, accepted);
@@ -73,24 +75,24 @@ export function CompareExportBar({ result, reportable }: CompareExportBarProps) 
     setMessage(null);
     const identities = await comparedModelIdentities(result, models);
     if ('error' in identities) {
-      setMessage(identities.error);
+      setMessage(identities);
       return;
     }
     const read = readIdentityMapSidecar(await file.text(), identities, result.keyProperty);
     if ('error' in read) {
-      setMessage(read.error);
+      setMessage(read);
       return;
     }
     const refused = useViewerStore.getState().acceptCompareIdentity(result, read.entries);
-    setMessage(
+    setMessage(failedEdit(
       refused.length > 0
-        ? t('comparePanel.exportBar.importedPartial', {
+        ? refusal('comparePanel.exportBar.importedPartial', {
             imported: read.entries.length - refused.length,
             total: read.entries.length,
             refused: refused.length,
           })
-        : t('comparePanel.exportBar.importedAll', { count: read.entries.length }),
-    );
+        : refusal('comparePanel.exportBar.importedAll', { count: read.entries.length }),
+    ));
   };
 
   return (
@@ -135,7 +137,7 @@ export function CompareExportBar({ result, reportable }: CompareExportBarProps) 
       </div>
       {message && (
         <output className="block px-3 pb-2 text-2xs text-warn break-words">
-          {message}
+          {shownRefusal(message, t)}
         </output>
       )}
     </div>

@@ -33,6 +33,8 @@ import type { TerrainImageryDrape } from '@/lib/terrain-imagery/drape-state.js';
 import { encodePng } from '@/lib/terrain-imagery/png-encode.js';
 import type { LandXmlTinDocument } from '@/hooks/ingest/landXmlSemantics.js';
 import { computeFullSourceHash } from '@/utils/sourceContentHash.js';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 
 /** The planner, as the browser (a worker) or a test (the wasm directly) runs it. */
 export type AppearancePlanRunner = (source: Uint8Array, request: AppearanceRequest) => Promise<AppearancePlan>;
@@ -49,14 +51,14 @@ export type LandXmlIfcArchiveResult =
     surveyPoints: number;
     alignments: number;
     /** What happened to the imagery: written, none to write, or refused and why. */
-    imagery: { status: 'exported'; entryName: string } | { status: 'none' } | { status: 'refused'; reason: string };
+    imagery: { status: 'exported'; entryName: string } | { status: 'none' } | { status: 'refused' } & Refusal;
   }
-  | { status: 'refused'; reason: string };
+  | { status: 'refused' } & Refusal;
 
 type DrapeImage = NonNullable<TerrainImageryDrape['image']>;
 type DrapeShipment =
   | { status: 'ship'; image: DrapeImage; linearScaleToMeters: number }
-  | { status: 'refused'; reason: string };
+  | { status: 'refused' } & Refusal;
 
 /**
  * Whether a drape can be packaged with the terrain, decided before anything
@@ -64,9 +66,9 @@ type DrapeShipment =
  */
 function drapeShipment(document: LandXmlTinDocument, drape: TerrainImageryDrape): DrapeShipment {
   if (drape.source === 'tiles' || !drape.image) {
-    return { status: 'refused', reason: 'Map-tile imagery is draped in the viewer only and is never exported.' };
+    return { status: 'refused', ...featureRefusal('landxml.tiles') };
   }
-  if (!document.units) return { status: 'refused', reason: 'The terrain has no resolved units to scale the texture mapping by.' };
+  if (!document.units) return { status: 'refused', ...featureRefusal('landxml.units') };
   return { status: 'ship', image: drape.image, linearScaleToMeters: document.units.linearScaleToMeters };
 }
 
@@ -204,7 +206,7 @@ export async function landXmlToIfcArchive(
   const result = landXmlToIfc(source, { ...options, imagery });
   if (result.status === 'refused') return { status: 'refused', reason: result.reason };
   const productIds = (result.surfaceElements ?? []).map((element) => element.expressId);
-  if (productIds.length === 0) return plain({ status: 'refused', reason: 'No terrain surface was written to carry the imagery.' });
+  if (productIds.length === 0) return plain({ status: 'refused', ...featureRefusal('landxml.noSurface') });
   let planned: AppearancePlan;
   try {
     planned = await plan(new TextEncoder().encode(result.content), {
@@ -213,11 +215,11 @@ export async function landXmlToIfcArchive(
       mapping: plannerMapping(drape.projection, shipment.linearScaleToMeters),
     });
   } catch (error) {
-    return plain({ status: 'refused', reason: error instanceof Error ? error.message : String(error) });
+    return plain({ status: 'refused', ...refusalFrom(error) });
   }
   if (planned.exclusions.length > 0 || planned.edits.length > 0 || planned.removed.length > 0 || planned.items.length !== productIds.length) {
     const reasons = planned.exclusions.map((exclusion) => exclusion.reason).join('; ');
-    return plain({ status: 'refused', reason: reasons || 'The appearance planner would have rewritten existing entities.' });
+    return plain({ status: 'refused', ...(reasons ? { reason: reasons } : featureRefusal('landxml.rewrite')) });
   }
   const content = appendPlannedEntities(result.content, planned);
   const archive = zipSync({

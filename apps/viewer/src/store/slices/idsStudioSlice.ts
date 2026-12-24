@@ -30,6 +30,8 @@ import type {
 import type { StudioDispatchInfo } from '@/lib/ids-studio/session';
 import type { StudioContexts } from '@/lib/ids-studio/context';
 import type { IdsStudioRuntime } from '@/lib/ids-studio/runtime';
+import { startupRefusal } from '@/lib/startup-refusals';
+import type { Refusal } from '@/lib/refusal';
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
 
 export type IdsStudioView = 'inspector' | 'xml';
@@ -40,11 +42,14 @@ export interface IdsStudioFixPreview {
   fixIndex: number;
 }
 
-export type IdsStudioDispatchOutcome = { ok: true } | { ok: false; issues: GateIssue[] };
+/** The store's own refusals carry `refusal`; the gate's come from a package without a catalogue. */
+export type StudioIssue = GateIssue & { refusal?: Refusal };
+
+export type IdsStudioDispatchOutcome = { ok: true } | { ok: false; issues: StudioIssue[] };
 
 /** The last refused batch: the gate's issues, and the batch itself so a remedy can resubmit it. */
 export interface IdsStudioRejection {
-  issues: GateIssue[];
+  issues: StudioIssue[];
   ops: readonly StudioOp[];
   label?: string;
 }
@@ -81,15 +86,15 @@ export interface IdsStudioSlice {
   idsStudioDismissRejection: () => void;
 }
 
-const LOADING_ISSUE: GateIssue = {
-  ok: false, code: 'GATE-OP-001', path: 'ops', opIndex: 0, candidates: [],
-  message: 'The IFC schema tables are still loading; nothing was changed.',
-};
+const studioIssue = (refusal: Refusal): StudioIssue => ({
+  ok: false, code: 'GATE-OP-001', path: 'ops', opIndex: 0, candidates: [], message: refusal.reason, refusal,
+});
 
-const RUNTIME_LOADING_ISSUE: GateIssue = {
-  ...LOADING_ISSUE,
-  message: 'The IDS Studio authoring runtime is still loading; nothing was changed.',
-};
+const NO_DOCUMENT_ISSUE = studioIssue(startupRefusal('studio.noDocument'));
+
+const LOADING_ISSUE = studioIssue(startupRefusal('studio.schemaLoading'));
+
+const RUNTIME_LOADING_ISSUE = studioIssue(startupRefusal('studio.runtimeLoading'));
 
 /** Thrown by an action that cannot refuse with data, when called before the runtime is installed. */
 const IDS_STUDIO_RUNTIME_NOT_LOADED = 'IDS Studio authoring runtime is not loaded; await loadIdsStudioRuntime() first.';
@@ -142,8 +147,8 @@ export const createIdsStudioSlice: StateCreator<IdsStudioSlice, [], [], IdsStudi
     },
     idsStudioDispatch: (ops, info) => {
       const { idsStudioState: state, idsStudioContexts: contexts, idsStudioRuntime: rt } = get();
-      if (!state) return { ok: false, issues: [{ ...LOADING_ISSUE, message: 'No IDS document is open.' }] };
-      const refuse = (issues: GateIssue[]): IdsStudioDispatchOutcome => {
+      if (!state) return { ok: false, issues: [NO_DOCUMENT_ISSUE] };
+      const refuse = (issues: StudioIssue[]): IdsStudioDispatchOutcome => {
         set({ idsStudioRejection: { issues, ops, ...(info?.label ? { label: info.label } : {}) } });
         return { ok: false, issues };
       };

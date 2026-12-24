@@ -234,3 +234,11 @@ it('startup metadata matches every lazy editing refusal and its placeholders (#1
     assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
   }
 });
+
+it('startup metadata matches every lazy feature refusal and its placeholders (#14777)', async () => {
+  const { featureRefusalsEn } = await requiredModule(() => import('./catalogues/feature-refusals.en'), 'the feature refusals have a catalogue');
+  const { startupRefusalsEn } = await requiredModule(() => import('./catalogues/startup-refusals.en'), 'the startup refusals have a catalogue');
+  for (const [key, value] of Object.entries({ ...featureRefusalsEn, ...startupRefusalsEn })) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+});

@@ -109,13 +109,13 @@ test('configures transparent scene defaults, raises/retracts custom basemap warn
   act(() => {
     provider.errorEvent.raiseEvent({ error: { statusCode: 404 } });
   });
-  assert.ok(!hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED));
+  assert.ok(!hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED.reason));
 
   act(() => {
     provider.errorEvent.raiseEvent({ error: { statusCode: undefined } });
   });
   assert.ok(hudHost!.textContent?.includes('Loading 3D context...'));
-  assert.ok(hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED));
+  assert.ok(hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED.reason));
 
   const tileReq = provider.requestImage();
   await act(async () => {
@@ -123,7 +123,7 @@ test('configures transparent scene defaults, raises/retracts custom basemap warn
     await tileReq;
     await Promise.resolve();
   });
-  assert.ok(!hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED));
+  assert.ok(!hudHost!.textContent?.includes(BROWSER_ACCESS_BLOCKED.reason));
   assert.ok(hudHost!.textContent?.includes('Loading 3D context...'));
 
   cleanup();

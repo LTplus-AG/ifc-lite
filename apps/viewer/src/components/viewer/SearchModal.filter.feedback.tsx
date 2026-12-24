@@ -11,20 +11,26 @@
  * search-tab-only fix for #4091 would otherwise reintroduce one field over.
  */
 import type { SelectorParseError } from '@ifc-lite/query';
+import { useTranslation } from '@/i18n';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 
 export interface SelectorFeedback {
   tone: 'error' | 'warning';
-  lines: string[];
+  lines: readonly (string | Refusal)[];
 }
 
 /** "…at character 7: …" plus the offending tail, so the caret is findable. */
-export function describeSelectorParseError(query: string, error: SelectorParseError): string {
+export function describeSelectorParseError(query: string, error: SelectorParseError): Refusal {
   const tail = query.slice(error.offset, error.offset + 24);
-  const at = tail.length > 0 ? ` (at ${JSON.stringify(tail)})` : ' (at the end)';
-  return `Character ${error.offset + 1}${at}: ${error.message}`;
+  const position = String(error.offset + 1);
+  return tail.length > 0 ? featureRefusal('chart.parseAt', { position, text: JSON.stringify(tail), reason: error.message })
+    : featureRefusal('chart.parseEnd', { position, reason: error.message });
 }
 
 export function SelectorFeedbackList({ feedback }: { feedback: SelectorFeedback }) {
+  const { t } = useTranslation();
+  const lines = feedback.lines.map((line) => typeof line === 'string' ? line : shownRefusal(line, t));
   return (
     <ul
       role="alert"
@@ -32,7 +38,7 @@ export function SelectorFeedbackList({ feedback }: { feedback: SelectorFeedback 
         feedback.tone === 'error' ? 'text-destructive' : 'text-warn'
       }`}
     >
-      {feedback.lines.map((line) => (
+      {lines.map((line) => (
         <li key={line}>{line}</li>
       ))}
     </ul>

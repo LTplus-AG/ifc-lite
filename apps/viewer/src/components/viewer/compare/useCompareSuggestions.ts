@@ -18,6 +18,7 @@
 
 import { useMemo } from 'react';
 import { ACCEPTED_AMBIGUOUS_REASON, SUCCESSOR_REASON_PREFIX } from '@ifc-lite/diff';
+import { featureRefusal } from '@/lib/feature-refusals';
 import { useViewerStore } from '@/store';
 import { posthog } from '@/lib/analytics';
 import type { CompareResult } from '@/store/slices/compareSlice';
@@ -76,7 +77,7 @@ export function useCompareSuggestions(
     const store = useViewerStore.getState();
     const refused = store.acceptCompareIdentity(result, [{ base: d.base, here: d.here, reason }]);
     if (refused.length > 0) {
-      store.setCompareError(`${d.base} or ${d.here} is already part of an accepted pair.`);
+      store.setCompareError(featureRefusal('compareRun.alreadyPaired', { base: d.base, head: d.here }));
       return;
     }
     if (store.compareSelectedKey === d.row.key) store.setCompareSelectedKey(null);

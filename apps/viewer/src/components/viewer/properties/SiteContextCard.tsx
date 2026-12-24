@@ -27,6 +27,7 @@ import { equalTranslation, ZERO_TRANSLATION } from '@/lib/model-placement/transl
 import { equalRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { canFreezeContextModel, downloadFrozenContextPackage } from '@/lib/site-context/site-context-freeze-export';
+import { shownIssue } from '@/lib/site-context/shown-issue';
 import { RestoreContextBuildings } from '../site-context/ContextBuildingVisibility';
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -166,7 +167,7 @@ export function SiteContextCard({ model }: { model: FederatedModel }) {
               {info.issues.map((issue, index) => (
                 <li key={`${issue.code}:${index}`} data-issue={issue.code}
                   className={`text-xs ${issue.severity === 'error' ? 'text-error' : issue.severity === 'warning' ? 'text-warn' : 'text-muted-foreground'}`}>
-                  {issue.message}
+                  {shownIssue(issue, t)}
                 </li>
               ))}
             </ul>

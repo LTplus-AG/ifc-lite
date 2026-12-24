@@ -19,6 +19,8 @@
 
 import { PropertyValueType } from '@ifc-lite/data';
 import type { PropertyValue } from '@ifc-lite/mutations';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { failedEdit, RefusalError, refusalFrom, type RefusalMessage } from '@/lib/refusal';
 import type {
   IDSConstraint,
   IDSRequirementResult,
@@ -137,7 +139,7 @@ export function inferValueType(
 }
 
 /** Thrown by {@link parseCorrectionValue} when the raw input can't be parsed as the target type. */
-export class CorrectionValueError extends Error {}
+export class CorrectionValueError extends RefusalError {}
 
 /**
  * Parse the user-supplied replacement string into the value the target
@@ -154,14 +156,14 @@ export function parseCorrectionValue(
     case PropertyValueType.Real: {
       const n = Number(trimmed);
       if (trimmed.length === 0 || !Number.isFinite(n)) {
-        throw new CorrectionValueError(`"${raw}" is not a valid number`);
+        throw new CorrectionValueError(featureRefusal('correction.number', { value: raw }));
       }
       return n;
     }
     case PropertyValueType.Integer: {
       const n = Number(trimmed);
       if (trimmed.length === 0 || !Number.isInteger(n)) {
-        throw new CorrectionValueError(`"${raw}" is not a valid integer`);
+        throw new CorrectionValueError(featureRefusal('correction.integer', { value: raw }));
       }
       return n;
     }
@@ -169,7 +171,7 @@ export function parseCorrectionValue(
       const lower = trimmed.toLowerCase();
       if (lower === 'true' || lower === '1' || lower === 'yes') return true;
       if (lower === 'false' || lower === '0' || lower === 'no') return false;
-      throw new CorrectionValueError(`"${raw}" is not a valid boolean (use true/false)`);
+      throw new CorrectionValueError(featureRefusal('correction.boolean', { value: raw }));
     }
     default:
       return raw;
@@ -198,6 +200,7 @@ export interface CorrectionApplyResult {
   applied: boolean;
   /** Set when `applied` is false — always shown to the user, never swallowed. */
   error?: string;
+  message?: RefusalMessage;
 }
 
 /**
@@ -223,7 +226,7 @@ export function applyPropertyCorrection(
     return {
       expressId,
       applied: false,
-      error: err instanceof Error ? err.message : 'Unknown error applying correction',
+      ...failedEdit(err instanceof Error ? refusalFrom(err) : featureRefusal('correction.failed')),
     };
   }
 
@@ -232,7 +235,7 @@ export function applyPropertyCorrection(
     return {
       expressId,
       applied: false,
-      error: `Correction did not take effect (expected "${String(value)}", read back "${String(readBack)}")`,
+      ...failedEdit(featureRefusal('correction.noEffect', { expected: String(value), actual: String(readBack) })),
     };
   }
   return { expressId, applied: true };

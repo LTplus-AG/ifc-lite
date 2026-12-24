@@ -24,6 +24,7 @@ import { resolveValidationTableState } from './resolve-validation-table';
 import type { TableState } from './resolve-table';
 import type { DocumentSpec } from './types';
 import type { DocumentPdfInput } from './generate-document-pdf';
+import { refusalFrom } from '@/lib/refusal';
 
 /** Await every native list/filter before exporting; no UI result slots are mutated. */
 export async function prepareDocument(document: DocumentSpec, state: ViewerState,
@@ -54,7 +55,7 @@ export async function prepareDocument(document: DocumentSpec, state: ViewerState
       filters.set(key, { status: 'ok', ids: ids ?? new Set() });
     } catch (error) {
       signal?.throwIfAborted();
-      filters.set(key, { status: 'error', message: error instanceof Error ? error.message : String(error) });
+      filters.set(key, { status: 'error', refusal: refusalFrom(error) });
     }
   }
   const { aggregations, chartMessages, chartErrors } = prepareDocumentCharts(document, datasets, filters, chartSourceContext(state));

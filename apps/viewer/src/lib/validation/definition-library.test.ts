@@ -52,7 +52,7 @@ it('#6567 does not overwrite the last restorable sources with an incomplete edit
   const before = localStorage.getItem(key);
   const incomplete = { ...library, entries: library.entries.map(entry => entry.kind === 'rules' && entry.id === 'rules-a'
     ? { ...entry, file: { ...entry.file, name: '' } } : entry) };
-  assert.match(saveDefinitionLibrary(incomplete, true) ?? '', /Complete the rule set/);
+  assert.match(saveDefinitionLibrary(incomplete, true)?.reason ?? '', /Complete the rule set/);
   assert.equal(localStorage.getItem(key), before, 'all prior rule and IDS source records survive a transient invalid editor state');
   assert.deepEqual(loadDefinitionLibrary().library, library);
 });
@@ -62,8 +62,8 @@ it('#6567 refuses a full library before storage mutation instead of silently evi
   assert.equal(saveDefinitionLibrary(library, true), null);
   const before = localStorage.getItem(key);
   const full: DefinitionLibrary = { ...library, entries: Array.from({ length: 101 }, (_, index) => ({ id: `check-${index}`, kind: 'rules', file: rules })) };
-  assert.match(checkDefinitionLibrary(full) ?? '', /full/);
-  assert.match(saveDefinitionLibrary(full, true) ?? '', /full/);
+  assert.match(checkDefinitionLibrary(full)?.reason ?? '', /full/);
+  assert.match(saveDefinitionLibrary(full, true)?.reason ?? '', /full/);
   assert.equal(localStorage.getItem(key), before);
 });
 
@@ -73,7 +73,7 @@ it('#6567 preserves unreadable duplicate-ID source bytes before allowing a fresh
   ] });
   localStorage.setItem(key, raw);
   const recovered = loadDefinitionLibrary();
-  assert.match(recovered.error ?? '', /backed up/);
+  assert.match(recovered.error?.reason ?? '', /backed up/);
   assert.deepEqual(recovered.library, emptyDefinitionLibrary());
   assert.equal(localStorage.getItem(`${key}:unreadable`), raw);
   assert.equal(saveDefinitionLibrary(sources(), recovered.writable), null);
@@ -85,6 +85,6 @@ it('#6567 reports unavailable browser storage instead of claiming persisted defi
   assert.ok(descriptor?.configurable, 'the test host permits the actual unavailable-global environment');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: undefined });
   try {
-    assert.match(saveDefinitionLibrary(sources(), true) ?? '', /storage.*unavailable/i);
+    assert.match(saveDefinitionLibrary(sources(), true)?.reason ?? '', /storage.*unavailable/i);
   } finally { Object.defineProperty(globalThis, 'localStorage', descriptor); }
 });

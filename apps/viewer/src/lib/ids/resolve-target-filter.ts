@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { evaluateFilterGroupsFederated, type FilterGroup } from '@ifc-lite/rules';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError, type Refusal } from '@/lib/refusal';
 import type { ViewerState } from '@/store';
 import { evaluatorModelsFromState, definedModelTagIdsOf } from '../model-tags/evaluator-models';
 
 /** The message for a filter with no rules, which would otherwise widen the run to the whole model. */
-export function targetFilterRefusal(groups: readonly FilterGroup[]): string | null {
-  return groups.some(group => group.rules.length > 0) ? null : 'Add at least one object filter before running a filtered IDS check.';
+export function targetFilterRefusal(groups: readonly FilterGroup[]): Refusal | null {
+  return groups.some(group => group.rules.length > 0) ? null : featureRefusal('checks.filterEmpty');
 }
 
 /** Resolve the same edited values, IFC groups and saved groupings as Search.
@@ -16,7 +18,7 @@ export function targetFilterRefusal(groups: readonly FilterGroup[]): string | nu
 export async function resolveIdsTargetFilter(state: ViewerState, modelId: string, dataStore: IfcDataStore,
   groups: readonly FilterGroup[], signal?: AbortSignal): Promise<number[]> {
   const refusal = targetFilterRefusal(groups);
-  if (refusal) throw new Error(refusal);
+  if (refusal) throw new RefusalError(refusal);
   const canonical = evaluatorModelsFromState(state).find(model => model.id === modelId);
   const model = { ...canonical, id: modelId, store: dataStore, mutationView: state.getMutationView(modelId) ?? undefined };
   const matches = await evaluateFilterGroupsFederated([model], groups, {

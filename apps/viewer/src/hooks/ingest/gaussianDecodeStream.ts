@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createChunkDataPool, readPly, readSplat, ReadStream, type ChunkSource } from '@playcanvas/splat-transform';
 import { inspectGaussianDecodeAdmission } from './gaussianAdmission.js';
+import { GaussianFailure, gaussianReplyError } from './gaussianFailure.js';
 import { readGltfSplatRows, type GltfSplatLayout } from './gaussianGltf.js';
 import { validateGaussianDecoded, gaussianDecodedChannels } from './gaussianDecoded.js';
 import type { GaussianCaptureSummary } from './gaussianDecodeSession.js';
@@ -145,7 +146,7 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
   const head = await file.slice(0, 65_536).arrayBuffer();
   const admission = await inspectGaussianDecodeAdmission(file, head.slice(0, 4096));
   if (admission.kind !== 'capture') {
-    throw new Error(admission.kind === 'invalid' ? admission.reason : 'Not a Gaussian capture.');
+    throw admission.kind === 'invalid' ? gaussianReplyError({ ok: false, ...admission }) : new GaussianFailure('notCapture');
   }
   if (admission.format === 'gltf-splat') return openGltfDecoder(file, admission.layout, windowRows);
   const layout: GaussianPositionLayout = gaussianPositionLayout(new Uint8Array(head), admission.format, admission.recordStride);

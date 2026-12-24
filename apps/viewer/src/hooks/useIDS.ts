@@ -17,6 +17,8 @@
 
 import { beginActivity, finishActivity, updateActivity } from '@/lib/activity/activity-journal';
 import { resolveIdsTargetFilter, targetFilterRefusal } from '@/lib/ids/resolve-target-filter';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom } from '@/lib/refusal';
 import { runIdsCheck } from '@/lib/validation/run-ids-check';
 import { isNativeWorkflowBusy } from '@/lib/flow/run-session';
 import { useCallback, useEffect, useRef } from 'react';
@@ -162,7 +164,7 @@ export function useIDS(options: UseIDSOptions = {}): UseIDSResult {
       void loadIdsContent(useViewerStore, content, undefined, owner);
     } catch (err) {
       if (owner.wanted()) {
-        setIdsError(err instanceof Error ? err.message : 'Failed to read IDS file');
+        setIdsError(err instanceof Error ? refusalFrom(err) : featureRefusal('checks.idsUnread'));
         setIdsAuditing(false);
       }
     } finally {
@@ -178,11 +180,11 @@ export function useIDS(options: UseIDSOptions = {}): UseIDSResult {
 
   const runValidation = useCallback(async (targetModelId?: string): Promise<IDSValidationReport | null> => {
     if (isNativeWorkflowBusy()) {
-      setIdsError('A workflow is running; wait or cancel it.');
+      setIdsError(featureRefusal('checks.workflowBusy'));
       return null;
     }
     if (!document) {
-      setIdsError('No IDS document loaded');
+      setIdsError(featureRefusal('checks.noIds'));
       return null;
     }
     const target = resolveValidationTarget({ targetModelId, activeModelId, models, legacyDataStore: ifcDataStore });
@@ -277,10 +279,10 @@ export function useIDS(options: UseIDSOptions = {}): UseIDSResult {
       return validationReport;
     } catch (err) {
       if (!stillWanted(myEpoch) || (err instanceof Error && err.name === 'AbortError')) return null;
-      const message = err instanceof Error ? err.message : 'Validation failed';
+      const failure = err instanceof Error ? refusalFrom(err) : featureRefusal('checks.failed');
       outcome = 'failed';
-      detail = message;
-      setIdsError(message);
+      detail = failure.reason;
+      setIdsError(failure);
       posthog.captureException(err, { context: 'ids_validation', ...errorCaptureProps(err) });
       console.error('[IDS] Validation error:', err);
       return null;

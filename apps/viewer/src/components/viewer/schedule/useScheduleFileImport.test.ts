@@ -125,9 +125,9 @@ describe('describeImportOutcome', () => {
   it('reports warning kind and includes a preview of the first two warnings', () => {
     const result = makeResult({
       warnings: [
-        { code: 'unparsable-date', message: 'bad date A' },
-        { code: 'unparsable-date', message: 'bad date B' },
-        { code: 'unparsable-date', message: 'bad date C' },
+        { code: 'unparsable-date', reason: 'bad date A' },
+        { code: 'unparsable-date', reason: 'bad date B' },
+        { code: 'unparsable-date', reason: 'bad date C' },
       ],
     });
     const outcome = describeImportOutcome(result, 'plan.csv');
@@ -141,7 +141,7 @@ describe('describeImportOutcome', () => {
   });
 
   it('uses singular "warning" wording for exactly one warning', () => {
-    const result = makeResult({ warnings: [{ code: 'unparsable-date', message: 'bad date' }] });
+    const result = makeResult({ warnings: [{ code: 'unparsable-date', reason: 'bad date' }] });
     const outcome = describeImportOutcome(result, 'plan.csv');
     assert.match(outcome.message, /1 warning:/);
     assert.ok(!outcome.message.includes('1 warnings'));

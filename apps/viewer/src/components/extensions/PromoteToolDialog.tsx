@@ -46,6 +46,7 @@ import { ExtensionInstallError } from '@/services/extensions/host';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
+import { shownRefusal } from '@/lib/refusal';
 
 const MODEL_READ_CAPABILITY = 'model.read';
 
@@ -121,7 +122,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
         if (!isCurrent()) return;
         if (err instanceof ExtensionInstallError) {
           toast.error(t('extensionsPanels.promoteToolDialog.installRejectedToast', {
-            message: err.validationErrors[0]?.message ?? err.message,
+            message: shownRefusal(err.refusal, t),
           }));
         } else {
           toast.error(t('extensionsPanels.promoteToolDialog.installFailedToast', {

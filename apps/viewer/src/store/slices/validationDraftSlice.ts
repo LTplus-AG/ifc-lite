@@ -6,6 +6,8 @@ import type { RuleSetFile } from '@ifc-lite/rules';
 import type { StateCreator } from 'zustand';
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
 import { sameReportEvidence } from '@/lib/flow/report-provenance';
+import { startupRefusal } from '@/lib/startup-refusals';
+import type { Refusal } from '@/lib/refusal';
 import type { IDSSlice } from './idsSlice.js';
 import {
   activeDefinition, checkDefinitionLibrary, ensureDefinitionLibraryRuntime,
@@ -16,7 +18,7 @@ import {
 /** The unsaved Information validation editor survives sidebar unmounts. */
 export interface ValidationDraftSlice {
   validationDefinitions: DefinitionLibrary;
-  validationDefinitionsError: string | null;
+  validationDefinitionsError: Refusal | null;
   validationDefinitionsWritable: boolean;
   validationDefinitionsHydrating: boolean;
   validationDefinitionRevision: number;
@@ -102,7 +104,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
           }),
           validationDefinitionsError: mergeError ?? (hydrated.writable
             ? saveDefinitionLibrary(library, true) ?? hydrated.error
-            : (hydrated.error ?? 'Saved checks could not be read or backed up. Existing storage has been preserved.')),
+            : (hydrated.error ?? startupRefusal('library.unreadable'))),
         });
       },
       (error: unknown) => {
@@ -111,7 +113,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
         set({
           validationDefinitionsHydrating: false,
           validationDefinitionsWritable: false,
-          validationDefinitionsError: 'Saved checks could not be loaded. Existing storage has been preserved.',
+          validationDefinitionsError: startupRefusal('library.notLoaded'),
         });
       },
     );
@@ -165,7 +167,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
           set({
             validationDefinitionsHydrating: false,
             validationDefinitionsWritable: false,
-            validationDefinitionsError: 'Saved checks could not be loaded. Existing storage has been preserved.',
+            validationDefinitionsError: startupRefusal('library.notLoaded'),
           });
         },
       );

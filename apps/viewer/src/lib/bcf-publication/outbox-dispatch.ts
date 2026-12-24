@@ -19,6 +19,7 @@
 
 import type { BcfApiClient, BcfRequestOptions, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
+import { ownFailure } from './outbox-text.js';
 export { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 import { confirmedOwnedFields, normalizeServerUrl, sameOwnedFields } from './outbox-plan.js';
 import { preflightPublication, type PreflightReport } from './outbox-preflight.js';
@@ -78,7 +79,7 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     ({ remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) });
   const { payload } = entry;
   const invalidPayload = (field: string): Prepared => ({
-    refuse: { code: 'rejected', message: `The queued BCF payload needs a string ${field}.`, at },
+    refuse: ownFailure(at, { code: 'rejected', cause: 'payload-field', subject: field }),
   });
   // A topic write's receipt keeps what the server stored, the baseline of the next update's conflict check.
   const topicReceipt = (written: BcfTopicDto): OutboxReceipt => ({ ...receipt(written.guid, written.authorization?.topic_actions),
@@ -89,11 +90,11 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     return { send: async options => topicReceipt(await client.createTopic(projectId, write, options)) };
   }
   const topic = remoteTopic(record, entry);
-  if (!topic.guid) return { refuse: { code: 'rejected', message: 'The server topic of this entry is unknown.', at } };
+  if (!topic.guid) return { refuse: ownFailure(at, { code: 'rejected', cause: 'topic-unknown' }) };
   const topicGuid = topic.guid;
   const denied = (action: string, actions?: string[] | null): Prepared | undefined =>
     Array.isArray(actions) && !actions.includes(action)
-      ? { refuse: { code: 'permission', message: `The server does not allow ${action} on this topic.`, at } } : undefined;
+      ? { refuse: ownFailure(at, { code: 'permission', cause: 'action-denied', subject: action }) } : undefined;
   if (entry.operation === 'updateTopic') {
     const remote = await client.getTopic(projectId, topicGuid, request);
     const refusal = denied('update', remote.authorization?.topic_actions);

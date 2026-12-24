@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Flavor } from '@ifc-lite/extensions';
 import type { ViewerState } from '@/store';
+import type { Refusal } from '../refusal';
 import { definitionTitle } from '../validation/definition-library-core';
 import type { ContentStatus } from '../storage/content-library';
 
@@ -26,7 +27,7 @@ export interface LibraryGroup {
   family: LibraryFamily;
   phase: 'loading' | 'ready' | 'unavailable' | 'session';
   /** Native warnings remain distinct from a truly empty library. */
-  warning?: string;
+  warning?: string | Refusal;
   rows: LibraryArtifact[];
 }
 export interface ProfileLibrary { phase: LibraryGroup['phase']; entries: readonly Flavor[]; warning?: string; owner?: object }

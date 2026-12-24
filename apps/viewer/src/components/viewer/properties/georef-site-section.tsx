@@ -21,6 +21,7 @@ import { toast } from '@/components/ui/toast';
 import { posthog } from '@/lib/analytics';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
+import { shownRefusal } from '@/lib/refusal';
 import { readSiteLocation, writeSiteLocation, type SiteLocationAttribute } from '@/lib/geo/site-location-write';
 import { GeorefRow } from './georef-rows';
 import { INSPECTOR_COUNT, InspectorSectionTrigger } from './inspector-ui';
@@ -58,7 +59,7 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
       setHeld((h) => ({ owner, values: { ...(h.owner === owner ? h.values : NOTHING_HELD), [attribute]: value } }));
       toast.info(t('properties.georef.site.needsBoth'));
     } else {
-      toast.error(t('properties.georef.site.writeRefused', { message: outcome.message }));
+      toast.error(t('properties.georef.site.writeRefused', { message: shownRefusal(outcome.refusal, t) }));
     }
   }, [modelId, owner, pending, site, t]);
 

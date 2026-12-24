@@ -14,6 +14,8 @@ import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { checkEntry, requeueAfterCheck, resolveWithCandidate, settleRemoteConflict } from '@/lib/bcf-publication/outbox-check';
+import { failureRefusal, noteRefusal } from '@/lib/bcf-publication/outbox-text';
+import { shownRefusal } from '@/lib/refusal';
 import type { PublicationConnection } from '@/lib/bcf-publication/outbox-dispatch';
 import type { BcfPublication, OutboxEntry } from '@/lib/bcf-publication/outbox-types';
 
@@ -55,6 +57,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
   });
   const checkable = entry.state === 'uncertain' || entry.state === 'blocked' && entry.blocked === 'imported';
   const check = entry.check;
+  const note = check && noteRefusal(check);
   return (
     <li className="flex flex-col gap-0.5 border-b border-border/50 py-1 last:border-0">
       <div className="flex items-center gap-2">
@@ -62,7 +65,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
         <span className={STATE_TONE[entry.state]}>{t(STATE_KEYS[entry.state])}</span>
       </div>
       {entry.receipt && <span className="text-2xs text-muted-foreground">{t(`bcfDrafts.receipt.${entry.receipt.evidence}`, { guid: entry.receipt.remoteGuid })}</span>}
-      {entry.failure && entry.state !== 'done' && <span className="text-2xs text-muted-foreground">{entry.failure.message}</span>}
+      {entry.failure && entry.state !== 'done' && <span className="text-2xs text-muted-foreground">{shownRefusal(failureRefusal(entry.failure), t)}</span>}
       {entry.blocked === 'imported' && <span className="text-2xs">{t('bcfDrafts.entry.imported')}</span>}
       {entry.blocked === 'remote-conflict' && (
         <div className="flex flex-wrap items-center gap-1 text-2xs">
@@ -91,7 +94,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
       {check && entry.state !== 'done' && (
         <output className="block text-2xs">
           <span>{t(`bcfDrafts.check.${check.result}`, { count: check.candidates.length })}</span>
-          {check.note && <span className="ml-1 text-muted-foreground">{check.note}</span>}
+          {note && <span className="ml-1 text-muted-foreground">{shownRefusal(note, t)}</span>}
           {check.result === 'ambiguous' && (
             <ul className="mt-0.5 flex flex-col gap-0.5">
               {check.candidates.map(candidate => (

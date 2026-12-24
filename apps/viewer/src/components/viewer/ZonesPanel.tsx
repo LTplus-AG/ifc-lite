@@ -38,6 +38,7 @@ import type { TranslationKey } from '@/i18n';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { shownRefusal } from '@/lib/refusal';
 import { generateZonesFromStoreys } from '@/hooks/useZoneStoreyGeneration';
 import { selectElementsInZone } from '@/hooks/useZoneSelection';
 import { useZoneGeometrySplit } from '@/hooks/useZoneGeometrySplit';
@@ -100,7 +101,7 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
   const handleGenerateFromStoreys = useCallback(() => {
     const result = generateZonesFromStoreys();
     if (!result.ok) {
-      toast.error(t('zonesPanel.generateFromStoreysError', { error: result.error }));
+      toast.error(t('zonesPanel.generateFromStoreysError', { error: shownRefusal(result) }));
       return;
     }
     const id = createZoneSet('Storeys');
@@ -118,7 +119,7 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
       const text = await file.text();
       const result = importZoneSetsJSON(text);
       if (!result.ok) {
-        toast.error(t('zonesPanel.importFailed', { error: result.error }));
+        toast.error(t('zonesPanel.importFailed', { error: shownRefusal(result) }));
       } else {
         toast.success(t('zonesPanel.importSuccess'));
       }

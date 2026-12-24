@@ -4,6 +4,8 @@
 
 import type { IDSDocument } from '@ifc-lite/ids';
 import type { RuleSetFile } from '@ifc-lite/rules';
+import { startupRefusal } from '../startup-refusals.js';
+import { RefusalError, refusalFrom, type Refusal } from '../refusal.js';
 
 export type DefinitionKind = 'rules' | 'ids';
 export type ValidationDefinition =
@@ -16,7 +18,7 @@ export interface DefinitionLibrary {
 }
 export interface DefinitionLibraryRead {
   library: DefinitionLibrary;
-  error: string | null;
+  error: Refusal | null;
   writable: boolean;
   hydrating?: true;
 }
@@ -37,21 +39,21 @@ export function definitionTitle(entry: ValidationDefinition): string {
 /** Persist source definitions, never derived validation results. IDS XML is
  * retained exactly; every restored projection uses its original parser. */
 export function encodeDefinitionLibrary(library: DefinitionLibrary): string {
-  if (library.entries.length > MAX_DEFINITIONS) throw new Error('The definition library is full (100 checks). Export or delete a check first.');
+  if (library.entries.length > MAX_DEFINITIONS) throw new RefusalError(startupRefusal('library.full', { max: MAX_DEFINITIONS }));
   const text = JSON.stringify({ ...library, entries: library.entries.map(entry =>
     entry.kind === 'ids' ? { id: entry.id, kind: entry.kind, xml: entry.xml } : entry) });
-  if (new TextEncoder().encode(text).byteLength > MAX_DEFINITION_BYTES) throw new Error('The definition library exceeds 8 MB. Export or delete a check first.');
+  if (new TextEncoder().encode(text).byteLength > MAX_DEFINITION_BYTES) throw new RefusalError(startupRefusal('library.tooLarge', { max: MAX_DEFINITION_BYTES / 1024 / 1024 }));
   return text;
 }
 
-export function checkDefinitionLibrary(library: DefinitionLibrary): string | null {
+export function checkDefinitionLibrary(library: DefinitionLibrary): Refusal | null {
   try { encodeDefinitionLibrary(library); return null; }
-  catch (error) { return error instanceof Error ? error.message : 'The definition library could not be serialized.'; }
+  catch (error) { return error instanceof Error ? refusalFrom(error) : startupRefusal('library.unserializable'); }
 }
 
 export interface DefinitionLibraryCodec {
   load: () => DefinitionLibraryRead;
-  save: (library: DefinitionLibrary, writable: boolean) => string | null;
+  save: (library: DefinitionLibrary, writable: boolean) => Refusal | null;
 }
 
 let registeredCodec: DefinitionLibraryCodec | null = null;

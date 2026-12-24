@@ -49,6 +49,8 @@ import { createViewportCameraCallbacks } from './viewport/viewport-camera-callba
 import { useViewportLighting } from './viewport/useViewportLighting.js';
 import { useViewportControllerRefs } from './viewport/useViewportControllerRefs.js';
 import { useViewportRuntimeHooks } from './viewport/useViewportRuntimeHooks.js';
+import { startupRefusal } from '@/lib/startup-refusals';
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 
 interface ViewportProps {
   geometry: MeshData[] | null;
@@ -88,7 +90,7 @@ export function Viewport({
   const annotationLineVertexCountRef = useRef(0);
   const [isInitialized, setIsInitialized] = useState(false);
   const [gpuRecoveryEpoch, setGpuRecoveryEpoch] = useState(0);
-  const [initError, setInitError] = useState<string | null>(null);
+  const [initError, setInitError] = useState<Refusal | null>(null);
   const [rectSelection, setRectSelection] = useState<RectSelectionRect | null>(null);
   const { t } = useTranslation();
 
@@ -267,9 +269,9 @@ export function Viewport({
       renderCurrent();
     }).catch((err) => {
       if (aborted) return;
-      const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
-      console.error('[Viewport] Renderer init failed:', message);
-      setInitError(message);
+      const refusal = err instanceof Error ? refusalFrom(err) : startupRefusal('start.renderer');
+      console.error('[Viewport] Renderer init failed:', refusal.reason);
+      setInitError(refusal);
       rendererFailed();
     });
 
@@ -331,7 +333,7 @@ export function Viewport({
               </svg>
             </div>
             <p className="font-semibold text-sm">{t('viewportLighting.viewport.renderFailed.title')}</p>
-            <p className="text-xs text-muted-foreground">{initError}</p>
+            <p className="text-xs text-muted-foreground">{shownRefusal(initError, t)}</p>
             <p className="text-xs text-muted-foreground">{t('viewportLighting.viewport.renderFailed.browserHint')}</p>
           </div>
         </div>

@@ -19,6 +19,7 @@
 
 import { isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 import { resolve as translate } from '@/i18n/registry';
+import { refusal, type Refusal } from './refusal';
 import { isChunkLoadError } from './chunk-load-error.js';
 import { checkLiveVersion, lastLiveVersion } from './live-version.js';
 import { isStaleDeploymentError, reportMissingFile, reportOfflineChunkFailure, reportStaleDeployment, retractStaleDeployment } from './stale-deployment.js';
@@ -115,6 +116,10 @@ export function describeMissingFile(err: unknown): string | null {
   void recoverMissingFile({ failure: err, shownByCaller: true });
   return translate('viewerShell.missingFile.message');
 }
+
+/** {@link describeMissingFile} for a caller that keeps the reason and words it when it is shown. */
+export const missingFileRefusal = (err: unknown): Refusal | null =>
+  describeMissingFile(err) === null ? null : refusal('viewerShell.missingFile.message');
 
 /**
  * Load-failure routing for the model loader: `true` when a notice tells the user

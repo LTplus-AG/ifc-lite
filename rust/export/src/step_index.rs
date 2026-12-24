@@ -78,7 +78,7 @@ impl RecordIndex {
     /// The warning a writer reports for each dropped duplicate.
     pub(crate) fn duplicate_warning(id: u32) -> String {
         format!(
-            "Entity #{id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped."
+            "Entity #{id} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped."
         )
     }
 }

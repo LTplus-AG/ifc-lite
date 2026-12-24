@@ -16,6 +16,7 @@ import type { StoreApi } from 'zustand';
 import { type InstancedShardSupply, type PendingInstancedShard, hasPendingInstancedShards, instancedShardGeneration, instancedShardModelEpoch, subscribeInstancedShards, subscribeInstancedShardSupply } from '@/store/instancedShardQueue';
 import { PreTapSupply } from './pre-tap-supply';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
+import { atLoadedHeight } from '@/lib/held-lift';
 import { applyFederationOffsetToShard } from '@/components/viewer/instancedFederationOffset';
 import { addMeshAreas } from './released-mesh-areas';
 import { appendMembers, backingStatusRow, flatRecordsComplete, releaseCandidateOf, type ModelBackingStatus, type TapState, type Tracked } from './store-backing-tap-model';
@@ -219,7 +220,7 @@ export class StoreGeometryBackingTap {
       // and a released copy of a copy reaches its record through its ancestry.
       for await (const batch of replayStoreList(list, this.replaySource(modelId) ?? { meshes: undefined, backing: undefined }, APPEND_BATCH)) {
         addMeshAreas(next.areas, batch);
-        await this.writer(next).append(batch);
+        await this.writer(next).append(batch.map(atLoadedHeight));
       }
     });
   }
@@ -232,13 +233,12 @@ export class StoreGeometryBackingTap {
   private appendSuffix(tracked: Tracked, meshes: MeshData[]): void {
     const from = tracked.consumed, to = meshes.length;
     tracked.consumed = to;
-    // Snapshot the suffix now: the array keeps growing in place.
-    const slice = meshes.slice(from, to);
+    const slice = meshes.slice(from, to); // snapshot the suffix now: the array keeps growing in place
     appendMembers(tracked.members, slice);
     addMeshAreas(tracked.areas, slice); // while the arrays are resident
     this.enqueue(tracked, async () => {
       for (let i = 0; i < slice.length; i += APPEND_BATCH) {
-        await this.writer(tracked).append(slice.slice(i, i + APPEND_BATCH));
+        await this.writer(tracked).append(slice.slice(i, i + APPEND_BATCH).map(atLoadedHeight)); // read-backs get the lift of their time (#14935)
       }
     });
   }

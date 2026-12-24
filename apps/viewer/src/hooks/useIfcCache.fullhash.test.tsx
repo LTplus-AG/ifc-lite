@@ -26,6 +26,7 @@ import 'fake-indexeddb/auto';
 import '@/test/setup-dom.js';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { Blob as NativeBlob } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -37,7 +38,8 @@ import {
   RelationshipGraphBuilder,
 } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { GeometryData } from '@ifc-lite/cache';
+import { BinaryCacheReader, type GeometryData } from '@ifc-lite/cache';
+import { bringToLevel } from '@/lib/held-lift';
 import { useIfcCache, getCached } from './useIfcCache.js';
 
 function buildDataStore(): IfcDataStore {
@@ -147,4 +149,20 @@ describe('saveToCache stores the load\'s full-content hash (#4269, #7022)', () =
     const { entry } = await saveAndRead('fullhash-no-source');
     assert.equal(entry.sourceBuffer, undefined, 'the raw source must not be written to IndexedDB');
   });
+});
+
+it('stores a model that is lifted in Exploded at its loaded height (#14935)', async (t) => {
+  const domBlob = globalThis.Blob; // fake-indexeddb cannot clone it
+  Reflect.set(globalThis, 'Blob', NativeBlob);
+  t.after(() => { Reflect.set(globalThis, 'Blob', domBlob); });
+  const mesh = { expressId: 1, positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array(9),
+    indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] as [number, number, number, number] };
+  bringToLevel([mesh], new Map([[1, 2]]));
+  await act(async () => {
+    await saveToCache!('lifted', buildDataStore(), { ...GEOMETRY, meshes: [mesh], totalVertices: 3, totalTriangles: 1 },
+      new ArrayBuffer(8), 'lifted.ifc');
+  });
+  const { geometry } = await new BinaryCacheReader().read(await ((await getCached('lifted'))!.buffer as Blob).arrayBuffer());
+  assert.deepEqual([...geometry!.meshes[0].positions], [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  assert.equal(mesh.positions[1], 2, 'the drawn mesh stays lifted');
 });

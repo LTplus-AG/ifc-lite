@@ -15,6 +15,7 @@
 //! type origin (the Model/Types orphan-gate footgun).
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use ifc_lite_processing::{process, ElementFilter, MeshData, MeshFrame, ProcessingRequest};
 
@@ -50,6 +51,12 @@ impl Default for ObjOptions {
     }
 }
 
+impl ObjOptions {
+    fn element_filter(&self) -> ElementFilter {
+        ElementFilter::new(&self.hidden, self.isolated.as_deref(), &[])
+    }
+}
+
 /// Coverage stats for an OBJ export.
 pub struct ObjStats {
     /// Meshes written.
@@ -80,9 +87,13 @@ pub fn export_obj(content: &[u8], opts: &ObjOptions) -> Result<String, ExportErr
 
 /// Like [`export_obj`] but also returns coverage stats.
 pub fn export_obj_with_stats(content: &[u8], opts: &ObjOptions) -> Result<(String, ObjStats), ExportError> {
+    // An excluded element is not meshed; the writer still decides what is written.
+    let filter = opts.element_filter();
     let result = process(
         content,
-        &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing),
+        &ProcessingRequest::full_pass()
+            .layer_slicing(opts.layer_slicing)
+            .element_filter((!filter.keeps_everything()).then(|| Arc::new(filter))),
         &mut (),
     );
     let (obj, stats) = write_obj_in(&result.meshes, result.frame, opts);
@@ -110,7 +121,7 @@ fn write_obj_in(meshes: &[MeshData], frame: MeshFrame, opts: &ObjOptions) -> (St
 
     // The frame's rotation check is made once per export, not per vertex.
     let (to_world, direction) = (frame.world_mapper(), frame.direction_mapper());
-    let ids = ElementFilter::new(&opts.hidden, opts.isolated.as_deref(), &[]);
+    let ids = opts.element_filter();
     for mesh in meshes {
         if !mesh_visible(mesh, &ids) {
             continue;

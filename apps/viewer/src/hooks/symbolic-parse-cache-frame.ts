@@ -33,7 +33,11 @@ export function elevationRebaseFor(store: IfcDataStore): ElevationRebase {
   for (const [, model] of state.models) {
     if (model.ifcDataStore !== store) continue;
     ownedByModel = true;
-    info = model.geometryResult?.coordinateInfo ?? null;
+    // Aligned models rebase parsed elevations in their own pre-alignment frame
+    // so `instanceAlignment.frame.map` applies the reference shift once (#15099).
+    info = (model.instanceAlignment
+      ? (model.preAlignment?.coordinateInfo ?? model.geometryResult?.coordinateInfo)
+      : model.geometryResult?.coordinateInfo) ?? null;
     break;
   }
   if (!ownedByModel && state.ifcDataStore === store) info = state.geometryResult?.coordinateInfo ?? null;

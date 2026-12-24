@@ -81,14 +81,38 @@ function sameOrigin(a: CoordinateInfo, b: CoordinateInfo): boolean {
  * lines of a LandXML are stored in that frame too. A document without meshes
  * has `adopted` a whole frame, which need not differ in the RTC offset.
  */
-function followFrame(model: FederatedModel, former: CoordinateInfo, adopted: boolean): Pick<FederatedModel, 'alignmentReference'> {
-  const { alignmentReference: reference, landXmlDocument } = model, now = model.geometryResult!.coordinateInfo;
+function followFrame(
+  model: FederatedModel,
+  former: CoordinateInfo,
+  adopted: boolean,
+  liveDelta?: Readonly<Vec3>,
+  preDelta?: Readonly<Vec3>,
+): Pick<FederatedModel, 'alignmentReference' | 'instanceAlignment'> {
+  const { alignmentReference: reference, instanceAlignment, landXmlDocument } = model, now = model.geometryResult!.coordinateInfo;
   const from = reference?.coordinateInfo ?? former;
-  if (sameOrigin(from, now)) return {};
+  const rebasedInstance = instanceAlignment && (liveDelta || preDelta)
+    ? (() => {
+      const prevMap = instanceAlignment.frame.map;
+      const px = preDelta?.x ?? 0, py = preDelta?.y ?? 0, pz = preDelta?.z ?? 0;
+      const lx = liveDelta?.x ?? 0, ly = liveDelta?.y ?? 0, lz = liveDelta?.z ?? 0;
+      return {
+        ...instanceAlignment,
+        frame: {
+          map: (x: number, y: number, z: number): [number, number, number] | null => {
+            const mapped = prevMap(x + px, y + py, z + pz);
+            return mapped ? [mapped[0] - lx, mapped[1] - ly, mapped[2] - lz] : null;
+          },
+        },
+      };
+    })()
+    : undefined;
+  if (sameOrigin(from, now)) return rebasedInstance ? { instanceAlignment: rebasedInstance } : {};
   if (landXmlDocument) shiftLandXmlRenderedLines(landXmlDocument, from, now);
-  if (!reference) return {};
-  return { alignmentReference: { ...reference, coordinateInfo: adopted || !now.wasmRtcOffset ? structuredClone(now)
-    : rebaseCoordinateInfoOntoRtcAnchor(from, now.wasmRtcOffset) } };
+  return {
+    ...(reference ? { alignmentReference: { ...reference, coordinateInfo: adopted || !now.wasmRtcOffset ? structuredClone(now)
+      : rebaseCoordinateInfoOntoRtcAnchor(from, now.wasmRtcOffset) } } : {}),
+    ...(rebasedInstance ? { instanceAlignment: rebasedInstance } : {}),
+  };
 }
 
 let lastRefusalKey = '';
@@ -132,7 +156,11 @@ export function convergeFederationRtcFrame(): void {
     (entry): entry is [string, FederatedModel] => hasSettledGeometry(entry[1] as FederatedModel),
   );
   const former = new Map(settled.map(([modelId, model]) => [modelId, model.geometryResult!.coordinateInfo]));
-  const publish = (modelId: string, model: FederatedModel) => useViewerStore.getState().updateModel(modelId, followFrame(model, former.get(modelId)!, adoptedIds.includes(modelId)));
+  const preDeltas = new Map<string, Vec3>();
+  const publish = (modelId: string, model: FederatedModel, liveDelta?: Readonly<Vec3>) => useViewerStore.getState().updateModel(
+    modelId,
+    followFrame(model, former.get(modelId)!, adoptedIds.includes(modelId), liveDelta, preDeltas.get(modelId)),
+  );
   const adoptedIds = adoptMeshlessLandXmlFrame(settled), adopted = settled.filter(([modelId]) => adoptedIds.includes(modelId));
   const anchor = chooseSharedRtcOffset(settled.map(([, model]) => model));
   if (!anchor) {
@@ -166,10 +194,11 @@ export function convergeFederationRtcFrame(): void {
   // A snapshot follows its model only once the live geometry is on the anchor:
   // restoring an anchor-framed snapshot onto a refused model or a point cloud
   // would mix two frames in one model.
-  for (const [, model] of settled) {
+  for (const [modelId, model] of settled) {
     if (model.preAlignment && !instancedIds.has(model.geometryResult!) && !carriesGpuInstancedGeometry(model.geometryResult!)
       && isOnRtcAnchor(model.geometryResult!.coordinateInfo, anchor)) {
-      convergeSnapshot(model.preAlignment, anchor);
+      const prevPre = model.preAlignment.coordinateInfo;
+      if (convergeSnapshot(model.preAlignment, anchor)) preDeltas.set(modelId, rtcRebaseDeltaFor(prevPre, anchor));
     }
   }
 
@@ -182,7 +211,10 @@ export function convergeFederationRtcFrame(): void {
     lastRefusalKey = key;
   }
   if (moved.length === 0) {
-    for (const [modelId, model] of adopted) publish(modelId, model);
+    for (const [modelId, model] of settled) {
+      if (!adoptedIds.includes(modelId) && !preDeltas.has(modelId)) continue;
+      publish(modelId, model);
+    }
     return;
   }
 
@@ -206,8 +238,8 @@ export function convergeFederationRtcFrame(): void {
   // the merged-mesh cache and GPU buffers rebuild from them.
   useViewerStore.getState().bumpGeometryContentVersion();
   for (const [modelId, model] of settled) {
-    if (!moved.includes(model.geometryResult!) && !adoptedIds.includes(modelId)) continue;
+    if (!moved.includes(model.geometryResult!) && !adoptedIds.includes(modelId) && !preDeltas.has(modelId)) continue;
     // Re-wrap the entry so subscribers keyed on `models` see the change.
-    publish(modelId, model);
+    publish(modelId, model, moved.includes(model.geometryResult!) ? deltas.get(modelId) : undefined);
   }
 }

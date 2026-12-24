@@ -18,8 +18,9 @@
  * exact RTC frame, and is cached module-globally for compatible consumers.
  */
 
-import { displayedTranslation } from '@/lib/model-placement/state';
-import { toRenderTranslation } from '@/lib/model-placement/translation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { buildRenderPointTransform, type RenderPointTransform } from '@/lib/model-placement/render-point-transform';
+import type { InstancePointMap } from '@ifc-lite/renderer/core';
 import { useEffect, useMemo, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useShallow } from 'zustand/react/shallow';
@@ -98,7 +99,7 @@ function ensureParseFor(stores: IfcDataStore[]): void {
 }
 
 /** Read the active store set from the viewer store. Federation-aware. */
-function useActiveStores(): { id: string; store: IfcDataStore }[] {
+function useActiveStores(): { id: string; store: IfcDataStore; alignmentMap?: InstancePointMap }[] {
   const { models, ifcDataStore, geometryResult, loading } = useViewerStore(
     useShallow((s) => ({
       models: s.models,
@@ -108,9 +109,9 @@ function useActiveStores(): { id: string; store: IfcDataStore }[] {
     })),
   );
   return useMemo(() => {
-    const out: { id: string; store: IfcDataStore }[] = [];
+    const out: { id: string; store: IfcDataStore; alignmentMap?: InstancePointMap }[] = [];
     if (models.size > 0) {
-      for (const [id, m] of models) if (m.ifcDataStore) out.push({ id, store: m.ifcDataStore });
+      for (const [id, m] of models) if (m.ifcDataStore) out.push({ id, store: m.ifcDataStore, alignmentMap: m.instanceAlignment?.frame.map });
     } else if (ifcDataStore) {
       out.push({ id: '', store: ifcDataStore });
     }
@@ -141,9 +142,9 @@ export function useAlignmentLines3D(): AlignmentLines3D {
 
   return useMemo(() => {
     void version; // depend on parse-completion ticks
-    const arrays: { vertices: Float32Array; delta: [number, number, number] }[] = [];
+    const arrays: { vertices: Float32Array; transform: RenderPointTransform | null }[] = [];
     let total = 0;
-    for (const { id, store } of stores) {
+    for (const { id, store, alignmentMap } of stores) {
       const rtc = overlayRtcContextFor(store);
       if (rtc.mode === 'pending') continue;
       const source = sourceKey(store);
@@ -151,8 +152,12 @@ export function useAlignmentLines3D(): AlignmentLines3D {
       const key = `${source}|${rtc.key}`;
       const cached = PARSE_CACHE.get(key);
       if (cached && cached.length > 0) {
-        const delta = toRenderTranslation(displayedTranslation(placement, id));
-        arrays.push({ vertices: cached, delta });
+        const transform = buildRenderPointTransform({
+          alignmentMap,
+          rotation: placementFor(placement, id).rotation,
+          translation: displayedTranslation(placement, id),
+        });
+        arrays.push({ vertices: cached, transform });
         total += cached.length;
       }
     }
@@ -164,11 +169,19 @@ export function useAlignmentLines3D(): AlignmentLines3D {
     // arbitrarily separated sources in one RTE frame, and the renderer
     // deliberately rejects such an invalid frame.
     const world: number[] = [];
-    for (const { vertices, delta } of arrays) {
-      for (let i = 0; i < vertices.length; i++) {
-        world.push(vertices[i] + delta[i % 3]);
+    for (const { vertices, transform } of arrays) {
+      if (!transform) {
+        for (let i = 0; i < vertices.length; i++) world.push(vertices[i]);
+        continue;
+      }
+      for (let i = 0; i + 5 < vertices.length; i += 6) {
+        const a = transform(vertices[i], vertices[i + 1], vertices[i + 2]);
+        const b = transform(vertices[i + 3], vertices[i + 4], vertices[i + 5]);
+        if (!a || !b) continue;
+        world.push(a[0], a[1], a[2], b[0], b[1], b[2]);
       }
     }
+    if (world.length === 0) return EMPTY_F32;
     const directLocal = world.every((coordinate) => Math.abs(coordinate) <= 8_192)
       && world.every((coordinate, index) => index % 6 < 3
         || Math.abs(coordinate - world[index - 3]) <= 8_192);

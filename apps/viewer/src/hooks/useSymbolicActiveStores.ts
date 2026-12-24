@@ -9,12 +9,16 @@ import { useShallow } from 'zustand/react/shallow';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { displayedTranslation } from '@/lib/model-placement/state';
+import type { InstancePointMap } from '@ifc-lite/renderer/core';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { ZERO_ROTATION, type ModelRotation } from '@/lib/model-placement/rotation';
 import type { Translation } from '@/lib/model-placement/translation';
 import { useViewerStore } from '@/store';
 
 export interface SymbolicActiveStore {
   meshes?: readonly MeshData[];
+  alignmentMap?: InstancePointMap;
+  rotation?: ModelRotation;
   translation: Translation;
   store: IfcDataStore;
   modelId: string;
@@ -59,6 +63,8 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
           modelId,
           idOffset: model.idOffset ?? 0,
           mutationView: mutationViews.get(modelId),
+          alignmentMap: model.instanceAlignment?.frame.map,
+          rotation: placementFor(placement, modelId).rotation,
           translation: displayedTranslation(placement, modelId),
         });
       }
@@ -69,6 +75,7 @@ export function useSymbolicActiveStores(visibleOnly = false): SymbolicActiveStor
         modelId: 'legacy',
         idOffset: 0,
         mutationView: getLegacyMutationView(mutationViews),
+        rotation: ZERO_ROTATION,
         translation: [0, 0, 0],
       });
     }

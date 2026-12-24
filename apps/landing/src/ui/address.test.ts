@@ -194,6 +194,20 @@ test('leaving the page writes what is waiting, once', () => {
   assert.equal(now.written, 1);
 });
 
+test('leaving right after a flight writes where it has led to, as soon as a frame has told it', async () => {
+  const { now, address, frame } = page('#site', 0);
+  const { under, end } = flight();
+  const landed = address.during(under);
+  // The sheet changes half way, and the rest of the flight takes longer than the wait.
+  frame(1);
+  pass(600);
+  end(true);
+  await landed;
+  frame(1);
+  address.leave();
+  assert.deepEqual([now.hash, now.written], ['#city', 1]);
+});
+
 test('leaving the page takes no address away: not that of a flight, not that of the index, not that of a link just followed', async () => {
   const { now, address, frame } = page('#bolt', 0);
   const { under, end } = flight();

@@ -42,6 +42,8 @@ export class Address {
   private due = false;
   /** Flights that have not ended. A new one ends the one before a moment later. */
   private flights = 0;
+  /** A flight has ended, and no frame has told its sheet yet. */
+  private landed = false;
 
   constructor(private readonly reading: Reading, private readonly bar: Bar = browser) {
     this.shown = reading.stop();
@@ -49,8 +51,9 @@ export class Address {
 
   /** The sheet in the picture, every frame. */
   at(stop: number): void {
-    if (stop === this.shown) return;
+    if (stop === this.shown && !this.landed) return;
     this.shown = stop;
+    this.landed = false;
     this.changed();
   }
 
@@ -66,6 +69,7 @@ export class Address {
       return await flight;
     } finally {
       this.flights -= 1;
+      this.landed = true;
       this.wait();
     }
   }

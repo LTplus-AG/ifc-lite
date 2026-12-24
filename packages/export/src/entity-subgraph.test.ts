@@ -230,6 +230,64 @@ describe('serializeEntitySubgraph (#6232)', () => {
       store.relationships.getRelated(WALL, RelationshipType.ContainsElements, 'inverse'));
   });
 
+  /** A later project with one wall in its storey, and objects that hang on the wall, the room or the project only. */
+  const laterProject = () => model(0, [
+    `#900=IFCPROJECT(${guid(900)},$,'Q',$,$,$,$,(#20),#901);`,
+    '#901=IFCUNITASSIGNMENT((#902));',
+    '#902=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    `#903=IFCBUILDINGSTOREY(${guid(903)},$,'Q0',$,$,$,$,$,.ELEMENT.,0.);`,
+    `#904=IFCRELAGGREGATES(${guid(904)},$,$,$,#900,(#903,#906));`,
+    `#905=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(905)},$,$,$,(#910),#903);`,
+    `#906=IFCBUILDINGSTOREY(${guid(906)},$,'Q1',$,$,$,$,$,.ELEMENT.,3.);`,
+    `#907=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(907)},$,$,$,(#909),#906);`,
+    ...[909, 910].map((id) => `#${id}=IFCWALL(${guid(id)},$,'In Q',$,$,#101,#104,$,$);`),
+    `#920=IFCOPENINGELEMENT(${guid(920)},$,'O',$,$,#111,#112,$,.OPENING.);`,
+    `#921=IFCRELVOIDSELEMENT(${guid(921)},$,$,$,#910,#920);`,
+    `#922=IFCWINDOW(${guid(922)},$,'Win',$,$,#121,#104,$,$,$,$,$,$);`,
+    `#923=IFCRELFILLSELEMENT(${guid(923)},$,$,$,#920,#922);`,
+    ...[930, 932].map((id) => `#${id}=IFCCOVERING(${guid(id)},$,'C',$,$,#101,#104,$,$);`),
+    `#931=IFCRELCOVERSBLDGELEMENTS(${guid(931)},$,$,$,#910,(#930));`,
+    `#933=IFCRELCOVERSSPACES(${guid(933)},$,$,$,#934,(#932));`,
+    `#934=IFCSPACE(${guid(934)},$,'R',$,$,#41,$,$,.ELEMENT.,.INTERNAL.,$);`,
+    `#935=IFCRELAGGREGATES(${guid(935)},$,$,$,#903,(#934));`,
+    `#936=IFCPROJECTIONELEMENT(${guid(936)},$,'E',$,$,#101,#104,$,$);`,
+    `#937=IFCRELPROJECTSELEMENT(${guid(937)},$,$,$,#910,#936);`,
+    `#938=IFCSURFACEFEATURE(${guid(938)},$,'F',$,$,#101,#104,$,$);`,
+    `#939=IFCRELADHERESTOELEMENT(${guid(939)},$,$,$,#910,(#938));`,
+    ...[940, 942].map((id) => `#${id}=IFCBUILDINGELEMENTPROXY(${guid(id)},$,'Declared',$,$,#101,#104,$,$);`),
+    `#941=IFCRELDECLARES(${guid(941)},$,$,$,#900,(#940));`,
+    `#943=IFCRELNESTS(${guid(943)},$,$,$,#940,(#942));`,
+  ]).replace("'IFC4'", "'IFC4X3_ADD2'");
+
+  it('carries every link an element of a later project may hang on (#14634)', async () => {
+    const store = await parse(laterProject());
+    const links: [target: number, relationships: number[]][] = [
+      [920, [921, 905, 904]], [922, [923, 921, 905, 904]], [930, [931, 905, 904]], [932, [933, 935, 904]],
+      [936, [937, 905, 904]], [938, [939, 905, 904]], [940, [941]], [942, [943, 941]],
+    ];
+    for (const [target, relationships] of links) {
+      const sub = serializeEntitySubgraph(store, null, { targets: new Set([target]) });
+      for (const id of [target, 900, ...relationships]) expect(sub.ids.has(id), `#${id} for #${target}`).toBe(true);
+      expect(sub.ids.has(909), `a neighbour of #${target}`).toBe(false);
+      expect(closure(await parse(sub.bytes)).dangling).toEqual([]);
+    }
+  });
+
+  it('carries the way to its project that an edit made (#14634)', async () => {
+    const store = await parse(laterProject());
+    const { view, editor } = withEditor(store);
+    // The wall moves to the other storey, and a covering is new.
+    editor.removeEntity(905);
+    editor.setPositionalAttribute(907, 4, ['#909', '#910']);
+    const covering = editor.addEntity('IfcCovering', ['1cover0000000000000000', null, 'N', null, null, '#101', '#104', null, null]).expressId;
+    const covers = editor.addEntity('IfcRelCoversBldgElements', ['1covers000000000000000', null, null, null, '#910', [`#${covering}`]]).expressId;
+
+    const sub = serializeEntitySubgraph(store, view, { targets: new Set([covering]) });
+    for (const id of [covers, 910, 907, 906, 904, 900]) expect(sub.ids.has(id), `#${id}`).toBe(true);
+    expect(lineOf(sub.bytes, 907)).toBe(`#907=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(907)},$,$,$,(#910),#906);`);
+    expect(closure(await parse(sub.bytes)).dangling).toEqual([]);
+  });
+
   it('carries queued edits and drops tombstoned context', async () => {
     const store = await parse(model(1));
     const { view, editor } = withEditor(store);

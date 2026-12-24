@@ -5,8 +5,9 @@
 //! A file whose projects differ in their units, in the browser batches (#14634).
 //!
 //! The pre-pass sends the table once (`project-units`, before the first `jobs`)
-//! and every worker installs it. A batch then keeps one decoder and router per
-//! unit group beside its own and meshes each element in its group's. No event,
+//! and every worker installs it. A batch then keeps one decoder and router for
+//! each unit group its elements have beside its own and meshes each element in
+//! its group's. No event,
 //! no table and no second decoder in any other file.
 
 use super::batch_prepare::BatchSetup;
@@ -22,7 +23,7 @@ use wasm_bindgen::prelude::*;
 pub(crate) struct ProjectUnitTable {
     /// Element to its place in `groups`.
     members: FxHashMap<u32, u32>,
-    pub(super) groups: Vec<UnitGroup>,
+    groups: Vec<UnitGroup>,
 }
 
 pub(super) struct UnitGroup {
@@ -131,9 +132,31 @@ impl IfcAPI {
 
 /// A batch's decoder and router per unit group, beside those of its setup.
 pub(super) struct BatchUnits<'a> {
-    pub(super) table: Arc<ProjectUnitTable>,
-    /// Parallel to the table's groups.
+    table: Arc<ProjectUnitTable>,
+    /// The groups of the batch's elements, ascending: a file may hold many more.
+    present: Vec<u32>,
+    /// Parallel to `present`.
     pub(super) lanes: Vec<(EntityDecoder<'a>, GeometryRouter)>,
+}
+
+impl<'a> BatchUnits<'a> {
+    pub(super) fn new(
+        table: Arc<ProjectUnitTable>,
+        jobs_flat: &[u32],
+        lane: impl FnMut(&UnitGroup) -> (EntityDecoder<'a>, GeometryRouter),
+    ) -> Self {
+        let groups = jobs_flat.chunks_exact(3).filter_map(|job| table.members.get(&job[0]).copied());
+        let mut present: Vec<u32> = groups.collect();
+        present.sort_unstable();
+        present.dedup();
+        let lanes = present.iter().map(|&group| &table.groups[group as usize]).map(lane).collect();
+        Self { table, present, lanes }
+    }
+
+    fn lane_of(&mut self, group: usize) -> Option<&mut (EntityDecoder<'a>, GeometryRouter)> {
+        let place = self.present.binary_search(&(group as u32)).ok()?;
+        self.lanes.get_mut(place)
+    }
 }
 
 impl BatchSetup<'_> {
@@ -144,7 +167,7 @@ impl BatchSetup<'_> {
     /// Exchange the setup's decoder and router with those of `group`: once
     /// before an element of the group, once after it.
     pub(super) fn exchange_units(&mut self, group: Option<usize>) {
-        let lane = self.units.as_mut().zip(group).and_then(|(units, group)| units.lanes.get_mut(group));
+        let lane = self.units.as_mut().zip(group).and_then(|(units, group)| units.lane_of(group));
         if let Some((decoder, router)) = lane {
             std::mem::swap(&mut self.decoder, decoder);
             std::mem::swap(&mut self.router, router);

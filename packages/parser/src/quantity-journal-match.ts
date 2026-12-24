@@ -98,7 +98,8 @@ export function quantitySetsUnchanged(
         .map(set => [set.globalId ?? null, set.quantities.map(q => [q.name, q.type, q.value, q.unit ?? null])]));
     return members(base) === members(current)
         // A unit that cannot be read has no symbol to compare, so its removal shows in the edit only (#14672).
-        && !base.some(set => set.name === name && set.quantities.some(q => view.getQuantityMutation?.(entityId, name, q.name)?.unitRemoved));
+        // The undo of an edit also says "removed" of a quantity that never had a unit of its own.
+        && !base.some(set => set.name === name && set.quantities.some(q => q.explicitUnitUnresolved && view.getQuantityMutation?.(entityId, name, q.name)?.unitRemoved));
 }
 
 /** Whether the session took one set off the entity by its GlobalId. Other sets of its name stay. */

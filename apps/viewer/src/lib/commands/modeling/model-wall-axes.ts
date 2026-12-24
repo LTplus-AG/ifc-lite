@@ -9,7 +9,7 @@ import type { WallAxis } from '@/lib/snap/sources/semantic';
 const EMPTY: ReadonlyMap<number, WallAxis> = new Map();
 let cache: {
   modelId: string; storeyId: number; version: number;
-  store: WeakRef<object>; view: WeakRef<object>;
+  store: WeakRef<object>; view: WeakRef<object> | null;
   axes: ReadonlyMap<number, WallAxis>;
 } | null = null;
 
@@ -18,13 +18,14 @@ let cache: {
 export function modelWallAxes(modelId: string, storeyId: number): ReadonlyMap<number, WallAxis> {
   const s = useViewerStore.getState();
   const store = s.models.get(modelId)?.ifcDataStore;
+  if (!store) return EMPTY;
   const view = s.mutationViews.get(modelId);
-  if (!store || !view) return EMPTY;
+  const sameView = view ? cache?.view?.deref() === view : cache?.view === null;
   if (!cache || cache.modelId !== modelId || cache.storeyId !== storeyId
-    || cache.version !== s.mutationVersion || cache.store.deref() !== store || cache.view.deref() !== view) {
+    || cache.version !== s.mutationVersion || cache.store.deref() !== store || !sameView) {
     cache = {
       modelId, storeyId, version: s.mutationVersion,
-      store: new WeakRef(store), view: new WeakRef(view),
+      store: new WeakRef(store), view: view ? new WeakRef(view) : null,
       axes: new Map(storeyWallAxes(store, view, storeyId).map((axis) => [axis.expressId, axis])),
     };
   }

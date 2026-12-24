@@ -33,6 +33,7 @@ import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { trackUiEvent } from '@/lib/analytics';
 import { onFieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { markLoadIntent } from '@/lib/load-intent';
+import { OpenModelsKept } from '@/lib/load-request';
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const ACTION = `inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold whitespace-nowrap transition-colors ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
@@ -85,6 +86,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     try {
       await loadDemoProjectVia(loadFile);
     } catch (err) {
+      if (err instanceof OpenModelsKept) return;
       console.error('[welcome] demo project failed to load', err);
       toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
     } finally {
@@ -97,6 +99,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     void import('@/lib/layers/demo-stack')
       .then((m) => m.loadDemoLayerStack())
       .catch((err: unknown) => {
+        if (err instanceof OpenModelsKept) return;
         console.error('[welcome] layers demo stack failed to load', err);
         toast.error(t('viewportLighting.container.emptyState.loadDemo.failed'));
       });

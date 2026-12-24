@@ -227,7 +227,7 @@ fn mesh_job<'c>(
     let mut decoder = WorkerCacheGuard::new(local_decoder, worker_point_cache, worker_decoder_cache);
 
     let span = crate::execution::JobSpan { id: job.id, start: job.start, end: job.end };
-    let read = match job.lend_records(&mut decoder) {
+    let read = match job.hand_over_records(&mut decoder) {
         Some(product) => Ok(crate::execution::JobEntity::Owned(product)),
         None => crate::execution::decode_job(&mut decoder, span, crate::execution::SchedulerPolicy::PerJob),
     };

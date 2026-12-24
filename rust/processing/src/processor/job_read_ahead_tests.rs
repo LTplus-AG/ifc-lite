@@ -72,12 +72,11 @@ fn appearances(content: &str, ahead: bool, layers: bool, chunk: usize) -> (Vec<S
         }
         for job in jobs.iter_mut() {
             match ahead {
-                true => drop(job.lend_records(&mut decoder)),
+                true => job.lend_records(&mut decoder),
                 false => job.set_identity(&identity.decode_at_uncached(job.start, job.end).unwrap()),
             }
             resolver.resolve(job, styles, &mut decoder);
         }
-        release(jobs);
     }
     let mut refused = decoder.refused_record_ids();
     refused.sort_unstable();
@@ -104,6 +103,10 @@ fn reading_ahead_changes_no_colour_layer_or_refusal() {
     }
 }
 
+fn kept(job: &EntityJob) -> std::sync::MutexGuard<'_, JobRecords> {
+    job.records.lock().unwrap()
+}
+
 /// Read ahead with only #90 styled. Returns the jobs and the walk's decoder.
 fn read(content: &str) -> (Vec<EntityJob>, EntityDecoder<'_>) {
     let mut decoder = lenient(content).with_strict_reals();
@@ -117,8 +120,8 @@ fn read(content: &str) -> (Vec<EntityJob>, EntityDecoder<'_>) {
 #[test]
 fn a_job_keeps_its_own_records_and_the_walk_the_shared_ones() {
     let content = model();
-    let (mut jobs, decoder) = read(&content);
-    let own = |job: &EntityJob| -> Vec<u32> { job.records.own.iter().flat_map(|own| own.iter().map(|e| e.id)).collect() };
+    let (jobs, decoder) = read(&content);
+    let own = |job: &EntityJob| -> Vec<u32> { kept(job).own.iter().flat_map(|own| own.iter().map(|e| e.id)).collect() };
     // Per kind of product, in the order they are read. The styled #90 is not
     // read, the refused #91 and #81 are left to the walk, #5 does not exist.
     for (n, expected) in [&[1001, 1002, 1003][..], &[1011, 1012, 1013], &[1021, 1022, 1023], &[1031, 1032], &[1041, 1042], &[1051]]
@@ -126,16 +129,14 @@ fn a_job_keeps_its_own_records_and_the_walk_the_shared_ones() {
         .enumerate()
     {
         assert_eq!(own(&jobs[n]), *expected, "product {n}");
-        assert_eq!(jobs[n].records.product.as_ref().map(|e| e.id), Some(jobs[n].id));
+        assert_eq!(kept(&jobs[n]).product.as_ref().map(|e| e.id), Some(jobs[n].id));
     }
-    let kept = |id: u32| decoder.get_cached(id).is_some();
+    let shared = |id: u32| decoder.get_cached(id).is_some();
     for id in [60, 62, 61, 70, 72, 71, 80, 82] {
-        assert!(kept(id), "#{id}");
+        assert!(shared(id), "#{id}");
     }
-    assert!(!kept(81) && !kept(1001), "neither a refused nor a product's own record");
+    assert!(!shared(81) && !shared(1001), "neither a refused nor a product's own record");
     assert!(decoder.refused_record_ids().is_empty());
-    release(&mut jobs);
-    assert!(jobs.iter().all(|job| job.records.product.is_none() && job.records.own.is_none()));
 }
 
 #[test]
@@ -147,7 +148,9 @@ fn a_worker_gets_the_records_it_would_read() {
     for job in &jobs[..6] {
         let mut worker = lenient(&content).with_strict_reals();
         let mut alone = lenient(&content).with_strict_reals();
-        let product = job.lend_records(&mut worker).expect("a kept product");
+        let product = job.hand_over_records(&mut worker).expect("a kept product");
+        let left = std::mem::take(&mut *kept(job));
+        assert!(left.product.is_none() && left.own.is_none(), "they go with the worker");
         let expected = alone.decode_at_uncached(job.start, job.end).unwrap();
         assert_eq!(format!("{product:?}"), format!("{expected:?}"));
         for id in [job.id + 1, job.id + 2, job.id + 3, 90, 91] {
@@ -171,7 +174,7 @@ fn a_job_keeps_the_product_at_its_own_place() {
     let mut decoder = lenient(content);
     let resolver = AppearanceResolver::new(Default::default(), Default::default(), false);
     resolver.read_ahead(&mut jobs, &Styles::default(), || lenient(content), &mut decoder);
-    let names = jobs.each_ref().map(|job| job.records.product.as_ref().unwrap().get_string(0).unwrap().to_owned());
+    let names = jobs.each_ref().map(|job| kept(job).product.as_ref().unwrap().get_string(0).unwrap().to_owned());
     assert_eq!(names, ["first", "second"]);
 }
 
@@ -186,5 +189,5 @@ fn a_product_with_many_items_keeps_a_short_list() {
     let mut jobs = [EntityJob::new(1, IfcType::IfcWall, 0, content.find("#2=").unwrap())];
     let resolver = AppearanceResolver::new(Default::default(), Default::default(), false);
     resolver.read_ahead(&mut jobs, &Styles::default(), || lenient(&content), &mut decoder);
-    assert_eq!(jobs[0].records.own.as_ref().unwrap().len(), MAX_RECORDS);
+    assert_eq!(kept(&jobs[0]).own.as_ref().unwrap().len(), MAX_RECORDS);
 }

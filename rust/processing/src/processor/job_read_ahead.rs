@@ -6,8 +6,8 @@
 //! are read here in parallel and kept with the job. The appearance walk borrows
 //! them, which leaves it no parsing to do. It stays serial, because the first
 //! styled item wins, a representation's layer is remembered for the next
-//! element, and refused records are counted on one decoder. The worker borrows
-//! them after it, and then they are dropped ([`release`]).
+//! element, and refused records are counted on one decoder. The worker takes
+//! them after it, and they are dropped with its job.
 //!
 //! A record this step skips or cannot read is read by the walk and the worker
 //! as before, and they report it. One it reads for nothing changes no result.
@@ -18,7 +18,7 @@ use ifc_lite_core::{decoder::ReadAhead, slot, DecodedEntity, EntityDecoder, IfcT
 use ifc_lite_geometry::representation::pds_representation_ids;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 /// Jobs one thread reads ahead at a time.
 const JOBS_PER_TASK: usize = 64;
@@ -39,11 +39,22 @@ pub(in crate::processor) struct JobRecords {
 }
 
 impl EntityJob {
-    /// Let `decoder` use this job's records instead of parsing them, and none
-    /// of another job. Returns the product record, if it was kept.
-    pub(in crate::processor) fn lend_records(&self, decoder: &mut EntityDecoder) -> Option<DecodedEntity> {
-        decoder.lend_records(self.records.own.clone());
-        self.records.product.clone()
+    /// Let the appearance walk's `decoder` use this job's records instead of
+    /// parsing them, and none of another job.
+    pub(in crate::processor) fn lend_records(&mut self, decoder: &mut EntityDecoder) {
+        decoder.lend_records(self.records_mut().own.clone());
+    }
+
+    /// Give the records to the decoder of the worker that meshes this job. They
+    /// go with it. Returns the product record, if it was kept.
+    pub(in crate::processor) fn hand_over_records(&self, decoder: &mut EntityDecoder) -> Option<DecodedEntity> {
+        let records = std::mem::take(&mut *self.records.lock().unwrap_or_else(PoisonError::into_inner));
+        decoder.lend_records(records.own);
+        records.product
+    }
+
+    fn records_mut(&mut self) -> &mut JobRecords {
+        self.records.get_mut().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The identity step. It reads with a lenient decoder. A worker's strict one
@@ -54,14 +65,10 @@ impl EntityJob {
         }
         if let Ok(product) = decoder.decode_at_uncached(self.start, self.end) {
             self.set_identity(&product);
-            self.records.product = product.ifc_type.is_subtype_of(IfcType::IfcObjectDefinition).then_some(product);
+            self.records_mut().product =
+                product.ifc_type.is_subtype_of(IfcType::IfcObjectDefinition).then_some(product);
         }
     }
-}
-
-/// See [`super::release_records`].
-pub(super) fn release(jobs: &mut [EntityJob]) {
-    jobs.par_iter_mut().with_min_len(JOBS_PER_TASK).for_each(|job| job.records = JobRecords::default());
 }
 
 struct Reader<'d, 'c> {
@@ -150,7 +157,7 @@ impl AppearanceResolver {
                     job.identify(&identity);
                     let Some(shape) = job.product_definition_shape_id else { continue };
                     let known = reader.maps.len();
-                    job.records.own = reader.shape(shape);
+                    job.records_mut().own = reader.shape(shape);
                     if self.color_by_shape.contains_key(&shape) {
                         reader.maps.truncate(known); // the walk looks this shape up
                     }

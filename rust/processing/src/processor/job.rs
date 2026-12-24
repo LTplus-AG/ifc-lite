@@ -39,9 +39,10 @@ pub(super) struct EntityJob {
     /// id to render directly (baking its MappingOrigin) instead of walking the
     /// element's `IfcProductDefinitionShape`. `None` for ordinary product jobs.
     pub(super) representation_map_id: Option<u32>,
-    /// The records of this product the metadata step read, until it is meshed.
+    /// The records of this product the metadata step read. The worker that
+    /// meshes it takes them, so they go with that job, not with the block.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) records: read_ahead::JobRecords,
+    pub(super) records: std::sync::Mutex<read_ahead::JobRecords>,
 }
 
 impl EntityJob {
@@ -157,17 +158,9 @@ mod read_ahead;
 #[cfg(target_arch = "wasm32")]
 impl EntityJob {
     /// The browser build keeps no records with a job.
-    pub(super) fn lend_records(&self, _decoder: &mut ifc_lite_core::EntityDecoder) -> Option<DecodedEntity> {
+    pub(super) fn hand_over_records(&self, _decoder: &mut ifc_lite_core::EntityDecoder) -> Option<DecodedEntity> {
         None
     }
-}
-
-/// Drop the records of meshed jobs, on all threads.
-pub(super) fn release_records(jobs: &mut [EntityJob]) {
-    #[cfg(not(target_arch = "wasm32"))]
-    read_ahead::release(jobs);
-    #[cfg(target_arch = "wasm32")]
-    let _ = jobs;
 }
 
 #[cfg(test)]

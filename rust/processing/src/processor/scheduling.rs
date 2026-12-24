@@ -55,7 +55,6 @@ pub(super) fn run_accepted_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) 
     let collector = &ctx.raw_instance_collector;
     let mark = collector.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
     let chunk = run_chunk(jobs, ctx);
-    super::job::release_records(jobs);
     if !ctx.cancel.as_ref().is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire)) {
         return Some(chunk);
     }

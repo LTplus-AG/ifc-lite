@@ -109,11 +109,11 @@ export class WalkSession {
     const c = this.character;
     const wasOutdoors = this.placed && isOutdoorsAt(this.world, { x: c.feetX, y: c.feetY, z: c.feetZ });
     const staysOutdoors = wasOutdoors || eye.y <= b.max.y + WALK_STAND_HEIGHT;
+    // Zooming out while looking up sinks the eye under the terrain the walker
+    // stood on. Any other surface over the eye is a canopy, not the ground.
+    const highest = wasOutdoors ? Math.max(eye.y, c.feetY + WALK_STAND_HEIGHT) : eye.y;
     if (staysOutdoors) {
       const ground = openGroundAt(this.world, eye.x, eye.z);
-      // Zooming out while looking up sinks the eye under the terrain the walker
-      // stood on. Any other surface over the eye is a canopy, not the ground.
-      const highest = wasOutdoors ? Math.max(eye.y, c.feetY + WALK_STAND_HEIGHT) : eye.y;
       if (ground !== null && ground <= highest) {
         this.placeFitting(eye.x, ground, eye.z);
         return 'floor-below';
@@ -130,7 +130,7 @@ export class WalkSession {
     }
 
     if (staysOutdoors && isBesideModel(this.world, eye)) {
-      const edge = nearestTerrain(this.world, eye);
+      const edge = nearestTerrain(this.world, eye, highest);
       if (edge) this.placeFitting(edge.x, edge.y, edge.z);
       else this.place(eye.x, c.groundY, eye.z);
       return edge ? 'terrain-edge' : 'ground-plane';

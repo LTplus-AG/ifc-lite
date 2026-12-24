@@ -177,6 +177,29 @@ describe('WalkSession', () => {
     }
   });
 
+  it('having walked out onto terrain, an eye beyond its edge and below its surface lands on the edge (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-40, -4, 5], [40, -0.05, 40], 'IfcSite');
+    const session = walkedOut(scene);
+    assert.equal(session.spawn({ x: 0, y: -1, z: 45 }, TOWARDS_HOUSE), 'terrain-edge');
+    const c = session.character;
+    assert.ok(c.feetZ > 38 && c.feetZ < 40 && Math.abs(c.feetY + 0.05) < 0.05, `on its near edge ${at(session)}`);
+  });
+
+  it('the roof of a building modelled as one element is not ground outside (#12224)', () => {
+    const scene = new TestScene();
+    scene.boxes([
+      [[-5, -0.3, -5], [5, 0, 5]], [[-5, 3, -5], [5, 3.3, 5]],
+      [[-5, 0, -5], [5, 3, -4.8]], [[-5, 0, 4.8], [5, 3, 5]], [[-5, 0, -5], [-4.8, 3, 5]], [[4.8, 0, -5], [5, 3, 5]],
+    ], 'IfcBuildingElementProxy');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 1.6, z: 12 }, TOWARDS_HOUSE);
+    assert.ok(!isInHouse(session), `starts outside ${at(session)}`);
+    session.spawn({ x: 1, y: 12, z: 0.5 }, { x: 0, y: -1, z: 0 });
+    assert.ok(isInHouse(session) && Math.abs(session.character.feetY) < 0.05, `a view over the building enters it ${at(session)}`);
+  });
+
   it('entered from outside at eye level or halfway up the facade, starts outside, whichever way it looks (#12224)', () => {
     const scene = new TestScene();
     house(scene);

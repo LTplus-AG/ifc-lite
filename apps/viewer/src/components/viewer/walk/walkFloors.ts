@@ -87,10 +87,26 @@ export function isOutdoorsAt(world: WalkCollisionWorld, feet: Vec3): boolean {
 }
 
 /**
+ * True when a spot is inside one element's own solid: going up from it, that
+ * element's surfaces are crossed an odd number of times. Above a room there is
+ * an even number, the underside and the top of its roof, also when floor and
+ * roof belong to one element.
+ */
+function isInsideSolid(world: WalkCollisionWorld, x: number, y: number, z: number, entityId: number): boolean {
+  let from = y, crossings = 0;
+  for (let attempts = 0; attempts < 64; attempts++) {
+    const hit = world.raycast(x, from, z, 0, 1, 0, 1e4);
+    if (!hit) break;
+    if (hit.entityId === entityId) crossings++;
+    from += hit.t + 1e-3;
+  }
+  return crossings % 2 === 1;
+}
+
+/**
  * The ground outside at (x, z), or null over a building or over nothing: the
  * topmost floor, open to the sky, with no room beneath it. That is what tells
- * terrain from a roof. A gap inside one element is that solid's own thickness
- * (deep terrain), not a room.
+ * terrain from a roof. The inside of a solid (deep terrain) is not a room.
  */
 export function openGroundAt(world: WalkCollisionWorld, x: number, z: number): number | null {
   const b = world.bounds;
@@ -100,7 +116,8 @@ export function openGroundAt(world: WalkCollisionWorld, x: number, z: number): n
   let floor = floorHitBelow(world, x, ground.y - 0.05, z);
   for (let attempts = 0; floor && attempts < 64; attempts++) {
     const ceiling = ceilingOver(world, x, floor.y, z);
-    if (ceiling && ceiling.t + 0.1 >= WALK_STAND_HEIGHT && ceiling.entityId !== floor.entityId) return null;
+    if (ceiling && ceiling.t + 0.1 >= WALK_STAND_HEIGHT
+      && (ceiling.entityId !== floor.entityId || !isInsideSolid(world, x, floor.y + 0.1, z, floor.entityId))) return null;
     floor = floorHitBelow(world, x, floor.y - 0.05, z);
   }
   return ground.y;
@@ -118,9 +135,9 @@ export function isBesideModel(world: WalkCollisionWorld, eye: Vec3): boolean {
  * The edge of the terrain nearest an eye beside it, going towards the middle
  * of the model, or null when a building comes first (a model without terrain).
  * What the eye meets first may be the eaves or a gutter instead: those lie
- * above the eye, or belong to an element that also roofs a room further in.
+ * above `highest`, or belong to an element that also roofs a room further in.
  */
-export function nearestTerrain(world: WalkCollisionWorld, eye: Vec3): Vec3 | null {
+export function nearestTerrain(world: WalkCollisionWorld, eye: Vec3, highest: number): Vec3 | null {
   const b = world.bounds;
   if (!b) return null;
   const top = b.max.y + 0.5;
@@ -144,7 +161,7 @@ export function nearestTerrain(world: WalkCollisionWorld, eye: Vec3): Vec3 | nul
     seen.add(surface.entityId);
     if (edge) continue;
     const goesOn = [[ix, iz], [-iz, ix], [iz, -ix]].some(([ox, oz]) => openGroundAt(world, x + ox, z + oz) !== null);
-    if (y > eye.y || !goesOn) return null;
+    if (y > highest || !goesOn) return null;
     edge = { x, y, z };
   }
   return edge;

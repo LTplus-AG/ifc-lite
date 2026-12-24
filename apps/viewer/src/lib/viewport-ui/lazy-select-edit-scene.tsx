@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Gate for `SelectEditScene` (`GizmoOverlay`, `TransformHandles`,
- * `WallEndpointOverlay`, `PushPullHandles`): every child requires
- * `editEnabled`, so keep the modeling/edit gizmo stack off boot until the user
+ * Gate for `SelectEditScene` (`TransformHandles`, `WallEndpointOverlay`,
+ * `PushPullHandles`): every child requires
+ * `editEnabled`, so keep the modeling/edit handle stack off boot until the user
  * enters edit mode.
  */
 

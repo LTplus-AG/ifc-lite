@@ -221,12 +221,30 @@ impl Mesh {
     /// Cheap probe for the canonical cleanup, so void outputs without slivers
     /// avoid topology hashing and rollback snapshots.
     pub(crate) fn needs_degenerate_cleanup(&self) -> bool {
+        self.needs_degenerate_cleanup_scaled(1.0)
+    }
+
+    /// Like [`Self::needs_degenerate_cleanup`], evaluated at `unit_scale`
+    /// without cloning or mutating `self` (matching `scale_positions`'s f32 multiply).
+    pub(crate) fn needs_degenerate_cleanup_scaled(&self, unit_scale: f64) -> bool {
         if !self.indices.len().is_multiple_of(3) { return true; }
         let count = self.positions.len() / 3;
+        let scale = unit_scale as f32;
         self.indices.chunks_exact(3).any(|t| {
             if t.iter().any(|&i| i as usize >= count) { return true; }
-            let [a,b,c] = [t[0],t[1],t[2]].map(|i| tjunction::pos_of(self,i));
-            tjunction::height(a,b,c).is_none_or(|h| h < crate::kernel::mesh_bridge::SNAP_GRID)
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
+                if unit_scale == 1.0 {
+                    tjunction::pos_of(self, i)
+                } else {
+                    let base = i as usize * 3;
+                    [
+                        f64::from(self.positions[base] * scale),
+                        f64::from(self.positions[base + 1] * scale),
+                        f64::from(self.positions[base + 2] * scale),
+                    ]
+                }
+            });
+            tjunction::height(a, b, c).is_none_or(|h| h < crate::kernel::mesh_bridge::SNAP_GRID)
         })
     }
 

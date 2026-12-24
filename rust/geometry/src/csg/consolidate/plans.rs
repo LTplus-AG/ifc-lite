@@ -24,7 +24,7 @@ pub(super) enum ConsolidationUse {
 #[cfg(feature = "csg_manifold_gate")]
 impl super::ClippingProcessor {
     pub(in crate::csg) fn consolidate_shell_union(&self, mesh: Mesh) -> Mesh {
-        Self::consolidate_with_use(mesh, self.length_unit_scale, true, true,
+        Self::consolidate_with_use(&mesh, self.length_unit_scale, true, true,
             ConsolidationUse::ShellUnionRetry, true)
     }
 }

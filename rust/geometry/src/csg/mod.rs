@@ -17,6 +17,7 @@ mod census;
 pub use census::{reset_csg_census, take_csg_census, CsgCensus, CsgCensusContext, CsgOpRecord};
 use census::record_csg_op;
 mod consolidate;
+mod operand_unit_retry;
 mod degenerate_check;
 mod group_cut;
 mod half;
@@ -355,7 +356,12 @@ impl ClippingProcessor {
             );
             return GroupCut::Rejected(GroupReject::BudgetTripped);
         }
-        let result = if opening { self.consolidate(raw) } else { self.consolidate_operand(raw) };
+        let result = if opening {
+            self.consolidate(raw)
+        } else {
+            let consolidated = self.consolidate_operand(&raw);
+            self.retry_operand_in_metres_if_torn(host_mesh, opening_mesh, changed, &raw, consolidated)
+        };
         if !result.is_empty() && !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Difference, BoolFailureReason::KernelOutputInvalid);
             return GroupCut::Rejected(GroupReject::InvalidOutput);

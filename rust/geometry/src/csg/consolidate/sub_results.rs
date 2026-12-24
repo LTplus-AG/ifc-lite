@@ -158,7 +158,7 @@ impl SubResults {
             return known.clone();
         }
         let result = ClippingProcessor::consolidate_with_outcome(
-            mesh.clone(), length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
+            mesh, length_unit_scale, preserve_supported, preserve_folds, usage, preserve_connected,
             None, self,
         )
         .mesh;
@@ -182,7 +182,7 @@ mod tests {
             for bits in 0..8u8 {
                 let (supported, folds, connected) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
                 let direct = ClippingProcessor::consolidate_with_use(
-                    cube.clone(), 1.0, supported, folds, ConsolidationUse::ClosedOutput, connected);
+                    &cube, 1.0, supported, folds, ConsolidationUse::ClosedOutput, connected);
                 let kept = subs.run(&cube, 1.0, supported, folds, ConsolidationUse::ClosedOutput, connected);
                 assert_eq!(kept.positions, direct.positions, "round {round} switches {bits:03b}");
                 assert_eq!(kept.indices, direct.indices, "round {round} switches {bits:03b}");
@@ -203,7 +203,7 @@ mod tests {
             (0.001, ConsolidationUse::BooleanOperand),
         ];
         for (n, &(scale, usage)) in contexts.iter().enumerate() {
-            let direct = ClippingProcessor::consolidate_with_use(cube.clone(), scale, true, true, usage, true);
+            let direct = ClippingProcessor::consolidate_with_use(&cube, scale, true, true, usage, true);
             let kept = subs.run(&cube, scale, true, true, usage, true);
             assert_eq!(kept.positions, direct.positions, "context {n}");
             assert_eq!(kept.indices, direct.indices, "context {n}");

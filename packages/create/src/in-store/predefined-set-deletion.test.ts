@@ -6,7 +6,7 @@
  * predefined one, on the element, in the saved file and on a copy (#14924). */
 import { describe, expect, it } from 'vitest';
 import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, PARAMETER_VALUES_SET, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { copyBatchInStore } from './copy-batch.js';
 import { copyProductInStore, createCopyContext } from './copy-product.js';
@@ -213,5 +213,28 @@ describe('the journal of a deletion beside a predefined set, imported with the r
     expect([listed(replay, id), has(), replay.view.hasChanges()]).toEqual([untouched, true, false]);
     replay.view.restoreSetOverlay(row.setOverlay!.after);
     expect([listed(replay, id), has()]).toEqual([listed(session, id), false]);
+  });
+});
+
+describe('metadata carried to an element with the read-only inputs of a parametric object (#14924)', () => {
+  const inputs = (globalId = PARAMETER_VALUES_SET) => ({ name: PARAMETER_VALUES_SET, globalId, properties: [{ name: 'length', type: 0, value: 2 }] });
+  /** Changes of the set, recorded before the view could know that it is read-only. */
+  it.each<[string, (view: MutablePropertyView) => void]>([
+    ['a changed value', view => { view.setProperty(DOOR, PARAMETER_VALUES_SET, 'length', 3); }],
+    ['a deleted value', view => { view.deleteProperty(DOOR, PARAMETER_VALUES_SET, 'length'); }],
+    ['the deleted set', view => { view.deletePropertySet(DOOR, PARAMETER_VALUES_SET); }],
+  ])('keeps them as they are and carries the rest, when the source has %s', async (_what, change) => {
+    const store = await parse(file('element')), early = new MutablePropertyView(null, 'm'), view = new MutablePropertyView(null, 'm');
+    early.setOnDemandExtractor(id => id === DOOR ? [inputs('own-gid')] : []);
+    change(early);
+    early.setProperty(DOOR, 'Pset_Own', 'Mark', 'D1');
+    view.importMutations(early.exportMutations());
+    view.setOnDemandExtractor((id, current = view, occurrence = id) =>
+      [...extractPropertiesOnDemand(store, id, current, occurrence), ...(id === DOOR || id === OTHER ? [inputs()] : [])]);
+    const editor = new StoreEditor(store, view);
+    cloneElementMetadata(store, view, editor, DOOR, [OTHER]);
+    expect(view.getForEntity(OTHER).filter(set => set.name === PARAMETER_VALUES_SET).map(set => set.properties.map(p => [p.name, p.value]))).toEqual([[['length', 2]]]);
+    expect(view.getPropertyValue(OTHER, 'Pset_Own', 'Mark')).toBe('D1');
+    expect(view.getMutations().filter(row => row.entityId === OTHER && row.psetName === PARAMETER_VALUES_SET)).toEqual([]);
   });
 });

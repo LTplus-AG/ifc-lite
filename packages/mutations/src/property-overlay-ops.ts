@@ -24,7 +24,7 @@ export interface PropertyOverlayContext {
   newPsets: Map<number, Map<string, OverlayPropertySet>>;
   resolveBaseEntityId: (entityId: number) => number;
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
-  refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
+  refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation, target: readonly [string, string]) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;
   captureSetOverlay: (kind: 'property', entityId: number, setName: string) => SetOverlaySnapshot;
@@ -307,7 +307,7 @@ export function createPropertySetOverlay(
   properties: PropertyRow[],
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> }, besidePredefined = false,
 ): Mutation {
-  if (!besidePredefined) ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'replace'); else ctx.refusePredefinedSet(entityId, psetName, 'replace');
   const preserved = properties.map(prop => {
     guardRenameKey(ctx, entityId, psetName, prop.name, 'create property set', psetName);
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, ctx.propertyTargets, entityId, psetName, prop.name);
@@ -366,7 +366,7 @@ export function createPropertySetOverlay(
 export function deletePropertySetOverlay(
   ctx: PropertyOverlayContext, entityId: number, psetName: string, besidePredefined?: true,
 ): Mutation {
-  if (!besidePredefined) ctx.refusePredefinedSet(entityId, psetName, 'delete');
+  if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'delete'); else ctx.refusePredefinedSet(entityId, psetName, 'delete');
   const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
   const before = ctx.captureSetOverlay('property', entityId, psetName);
 

@@ -111,7 +111,7 @@ export const pack20Ru = {
   "geometryExport.energy.exportButton": "Экспортировать {formatLabel}",
   "geometryExport.editCard.header": "Геометрия",
   "geometryExport.editCard.positionSectionLabel": "Положение в системе координат этажа, м (ось Z IFC направлена вверх)",
-  "geometryExport.editCard.turnedModelHint": "Модель повёрнута в этом виде. X, Y и Z — оси её собственного файла.",
+  "geometryExport.editCard.turnedModelHint": "X, Y и Z следуют размещению в файле. В этом виде они повёрнуты.",
   "geometryExport.editCard.nudgeStepAriaLabel": "Шаг смещения в метрах",
   "geometryExport.editCard.nudgeStepOption": "±{step} м",
   "geometryExport.editCard.nonStandardPlacementHint": "У объекта нестандартное размещение (маппирование представления или только 2D). Перемещение напрямую не поддерживается — дублирование и удаление по-прежнему работают.",

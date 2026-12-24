@@ -5,10 +5,11 @@
 import type { EntityWorldAabb } from '@ifc-lite/geometry';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import type { ViewerState } from '@/store/index.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { alignedMove, displayedMove, type Move } from './displayed-move.js';
 import { modelRotationBaker } from './rotation-bake.js';
 
-type MoveState = Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations'>;
+type MoveState = Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations'> & Partial<Pick<ViewerState, 'pendingElementMoves'>>;
 
 /** A stored copy of a mesh, moved. The arrays belong to the copy, so they are written in place. */
 export function moveStoredCopy(positions: Float32Array, box: EntityWorldAabb | undefined, [x, y, z]: Move): EntityWorldAabb | undefined {
@@ -16,19 +17,59 @@ export function moveStoredCopy(positions: Float32Array, box: EntityWorldAabb | u
   return box && { min: [box.min[0] + x, box.min[1] + y, box.min[2] + z], max: [box.max[0] + x, box.max[1] + y, box.max[2] + z] };
 }
 
+let holding = false;
+/** Moves made since `holdElementMoves`, in the order they were made. */
+let held: { modelId: string; globalId: number; move: Move }[] = [];
+
 /**
- * Show an element where an edit put it. `move` is in the axes of the model's
- * file, metres, Y-up (#14907).
+ * Show no move from here until `releaseElementMoves` (#14907).
+ *
+ * A re-alignment takes headings off, restores copies and aligns them again, and
+ * may wait for a download in between. A move shown meanwhile would be turned
+ * for a state the geometry is not in. The edit itself is saved at once.
+ */
+export function holdElementMoves(): void { holding = true; }
+
+/** Forget the waiting moves of closed models. A file opened again keeps its model's id, but not the edits. */
+export function dropMovesOfClosedModels(models: ReadonlyMap<string, unknown>): void {
+  if (held.length > 0) held = held.filter(({ modelId }) => models.has(modelId));
+}
+
+/** Show the moves that waited, now that the geometry stands as `state` says. */
+export function releaseElementMoves(state: () => MoveState): void {
+  dropMovesOfClosedModels(state().models);
+  const moves = held;
+  held = [];
+  holding = false;
+  for (const { modelId, globalId, move } of moves) moveElementMesh(state(), modelId, globalId, move);
+}
+
+/** A point of the element before its next move, in the model's own render frame; null where the alignment does not need it. */
+function standsAt(state: MoveState, modelId: string, globalId: number): Move | null {
+  const model = state.models?.get(modelId), stored = model?.preAlignment;
+  if (!model?.instanceAlignment) return null;
+  const i = model.geometryResult?.meshes.findIndex((mesh) => mesh.expressId === globalId && !hostsOtherEntities(mesh)) ?? -1;
+  const p = stored?.positions[i], origin = stored?.origins[i] ?? [0, 0, 0];
+  if (p && p.length > 0) return [p[0] + origin[0], p[1] + origin[1], p[2] + origin[2]];
+  const part = getGlobalRenderer()?.getScene().getInstancedEntitySource?.(globalId);
+  const waiting = state.pendingElementMoves?.get(globalId)?.inModel ?? [0, 0, 0]; // not in the scene yet
+  return part ? [part[0] + waiting[0], part[1] + waiting[1], part[2] + waiting[2]] : null;
+}
+
+/**
+ * Show an element where an edit put it. `move` is in the model's own axes,
+ * metres, Y-up (#14907); `moveInModelAxes` makes it from what the file stores.
  *
  * The renderer moves the drawn mesh. A re-alignment and a new heading start
  * over from stored copies of it, so the copies move too, each in its own axes;
  * otherwise the element would jump back while the saved file keeps the move.
  * If one of them starts over before the move is drawn, `settleQueuedMoves`
- * draws it first.
+ * draws it first. While a re-alignment runs, the move waits for its end.
  */
 export function moveElementMesh(state: MoveState, modelId: string, globalId: number, move: Move): void {
+  if (holding) { held.push({ modelId, globalId, move }); return; }
   const model = state.models?.get(modelId), stored = model?.preAlignment;
-  const aligned = alignedMove(state, modelId, move);
+  const at = standsAt(state, modelId, globalId), aligned = alignedMove(state, modelId, move, at);
   model?.geometryResult?.meshes.forEach((mesh, i) => {
     // The renderer leaves a mesh alone that also holds other elements.
     if (mesh.expressId !== globalId || hostsOtherEntities(mesh)) return;
@@ -36,5 +77,5 @@ export function moveElementMesh(state: MoveState, modelId: string, globalId: num
     const unturned = modelRotationBaker.storedCopy(mesh);
     if (unturned) unturned.geometryAabb = moveStoredCopy(unturned.positions, unturned.geometryAabb, aligned);
   });
-  state.setPendingMeshTranslations(new Map([[globalId, displayedMove(state, modelId, move)]]), modelId);
+  state.setPendingMeshTranslations(new Map([[globalId, displayedMove(state, modelId, move, at)]]), { modelId, move });
 }

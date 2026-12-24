@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
-import { emptyInstanceExtent, type InstanceFrame, type InstancePointMap } from './instance-frame.js';
+import { emptyInstanceExtent, sourceDisplacement, type InstanceFrame, type InstancePointMap } from './instance-frame.js';
 import { materializeShardOccurrences } from './scene-instance-materialization.js';
 import { measureShardInstances } from './scene-instance-measure.js';
 
@@ -173,4 +173,10 @@ describe('the frame of a model\'s instanced occurrences (#14862)', () => {
     assert.ok(extent.maxError > 0 && extent.maxError < 0.0005, `${extent.maxError}`);
     [1, 5050, count].forEach((id, i) => near(drawn(s, id), mapped(source[i], map), extent.maxError + 1e-5, `part ${id}`));
   });
+});
+
+it('finds the way back of a long move through a curved map (#14907)', () => {
+  const map = (x: number, y: number, z: number) => [x + 1e-7 * x * x, y, z] as const;
+  const [x] = sourceDisplacement(map, [1000, 0, 0], [100.021, 0, 0]);
+  assert.ok(Math.abs(x - 100) < 1e-6, `${x} m`); // 100.001 with the derivative alone
 });

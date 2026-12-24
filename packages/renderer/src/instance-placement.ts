@@ -4,6 +4,7 @@
 
 /** Where a model's GPU-instanced occurrences stand: `translation · yaw · federation frame · source record`. */
 
+import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { frameInstances, readInstanceSource, sourceDisplacement, type InstanceFrame, type InstanceSource, type LocalBox } from './instance-frame.js';
 
 type Offset = readonly [number, number, number];
@@ -58,10 +59,11 @@ function translations(base: Float64Array): Float64Array {
 export class InstancePlacements {
   private instances = new WeakMap<ArrayBuffer, PlacedBuffer>();
 
-  /** Source records of a buffer, placed or not. Reading one that was never placed registers nothing. */
+  /** Source records of a buffer, placed or not, with every entity edit so far. Reading one that was never placed registers nothing. */
   source(data: ArrayBuffer, canonicalAnchors?: Float64Array): InstanceSource {
     const entry = this.instances.get(data);
     if (!entry) return readInstanceSource(data, canonicalAnchors);
+    this.foldEdits(entry, data, INSTANCE_STRIDE_BYTES, canonicalAnchors); // one may be newer than the last placement
     return entry.unframed ?? { base: entry.base, anchors: entry.anchorBase ?? translations(entry.base) };
   }
 

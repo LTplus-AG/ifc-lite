@@ -1,0 +1,20 @@
+(cd packages/parser && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/create && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/ifcx && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/data && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/export && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/sdk && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd packages/cli && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+(cd apps/viewer && node "$(git rev-parse --show-toplevel)/scripts/typecheck-tests.mjs")
+pnpm --filter @ifc-lite/viewer typecheck
+node scripts/typecheck-tests.mjs --audit
+pnpm --filter @ifc-lite/create test
+pnpm --filter @ifc-lite/export test
+pnpm --filter @ifc-lite/parser test
+pnpm --filter @ifc-lite/ifcx test
+pnpm --filter @ifc-lite/data test
+pnpm --filter @ifc-lite/sdk test
+pnpm --filter @ifc-lite/cli test
+pnpm --filter @ifc-lite/rules test
+pnpm --filter @ifc-lite/mcp test
+grep -h "\"version\"" packages/wasm/pkg/package.json

@@ -1,0 +1,3 @@
+cargo test -p ifc-lite-processing --no-fail-fast
+cargo test -p ifc-lite-server --no-fail-fast
+cargo clippy -p ifc-lite-processing -p ifc-lite-server --all-targets -- -D warnings

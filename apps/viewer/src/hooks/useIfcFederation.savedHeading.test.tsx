@@ -610,8 +610,11 @@ it('#14889 a loading model without a saved place, or with one that was only move
   }
 });
 
-/** What the notices on screen say, and that of an old record whose frame is not known, for the models `ids`. */
-const notices = () => getToasts().map(({ message, count }) => [message, count]);
+/** The notices that a place is not certain or not saved. Adding a model that cannot be moved shows another one, that it renders apart. */
+const unsavedNotices = () => getToasts().filter(({ key: name }) => name === 'placement-frame-unknown' || name === 'placement-session-only');
+const notices = () => unsavedNotices().map(({ message, count }) => [message, count]);
+const dismissNotices = () => { for (const { id } of unsavedNotices()) dismiss(id); };
+/** What the notice about old records whose frame is not known says for the models `ids`. */
 const uncertain = (...ids: string[]) => [[translate('notices.placement.frameUnknown', { models: ids.map((id) => state().models.get(id)!.name).join(', ') }), 1]];
 /** `ids` cannot be moved, and an earlier viewer saved a heading of each beside the far model, about a point in its own frame. */
 async function oldRecords(...ids: string[]) {
@@ -629,7 +632,7 @@ for (const [id, ...order] of [['lamp', 'lamp', 'far'], ['bench', 'far', 'bench']
     for (const locked of [true, false]) for (const one of [id, 'far']) state().setModelPositionLocked(one, locked);
     await add('third', 3);
     assert.deepEqual(notices(), uncertain(id), 'not again with every change');
-    dismiss(getToasts()[0].id);
+    dismissNotices();
     state().setModelPositionLocked(id, true);
     await add('fourth', 4);
     assert.deepEqual(notices(), [], 'nor once it is dismissed');
@@ -735,7 +738,7 @@ it('#14889 the user is told once that changes to a model with an old record are 
   const unfinished = () => [[translate('notices.placement.sessionOnly', { models: state().models.get('shed')!.name }), 1]];
   const again = () => { state().resetViewerState(); state().clearAllModels(); state().upsertModel({ ...model('shed', 1, null), loadState: 'streaming-geometry', geometryResult: null }); state().addModel(roomModel()); };
   for (const [name, end] of [
-    ['dismissed', () => dismiss(getToasts()[0].id)], ['loaded again', again], ['removed', () => state().removeModel('shed')],
+    ['dismissed', dismissNotices], ['loaded again', again], ['removed', () => state().removeModel('shed')],
     ['imported', () => state().importModelPlacements(manifestOf('shed', heading('shed')))],
   ] as const) {
     const stored = await openOldRecord('shed');

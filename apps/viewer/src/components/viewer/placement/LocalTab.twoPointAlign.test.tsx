@@ -63,7 +63,8 @@ describe('two-point align panel (#11505)', () => {
   beforeEach(() => {
     runtime = null;
     useViewerStore.setState({ ...fixtureModels(fixtureModel('ifc', { entities: [{ expressId: 1, type: 'IfcWall' }] }), { ...fixtureModel('scan'), ifcDataStore: null }),
-      editEnabled: true, modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, activeTool: 'select' });
+      editEnabled: true, modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, activeTool: 'select',
+      siteContextModels: new Map() }); // a test before may have made a model surroundings, which the panel does not list
     act(() => useViewerStore.getState().openReposition(['ifc']));
     ui = render(<><Probe /><SceneOverlayRoot><ToolOverlays /></SceneOverlayRoot><LocalTab /></>);
   });

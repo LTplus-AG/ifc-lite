@@ -90,8 +90,10 @@ export function collectDetachedSets(
 
 /** An orphaned definition may still be referenced outside ownership, e.g.
  * by IfcRelDefinesByTemplate. Retain its member graph as well. Scan once
- * per selective export, never per detached owner. */
-export function retainDetachedReferences(pass: ExportPass, ctx: PropertySetContext): void {
+ * per selective export, never per detached owner. A set withheld by its name
+ * (`selective` false) is looked for in the relations only, as every edited
+ * export has some (#15076). */
+export function retainDetachedReferences(pass: ExportPass, ctx: PropertySetContext, selective: boolean): void {
   const omitted = pass.skipPropertySetIds;
   if (!omitted.size) return;
   const pending: number[] = [];
@@ -102,7 +104,8 @@ export function retainDetachedReferences(pass: ExportPass, ctx: PropertySetConte
       if (omitted.delete(ref)) pending.push(ref);
     }
   }
-  for (const ids of pass.effective.byType.values()) {
+  for (const [type, ids] of pass.effective.byType) {
+    if (!selective && (!type.startsWith('IFCREL') || type === 'IFCRELDEFINESBYPROPERTIES')) continue;
     for (const id of ids) {
       if (omitted.has(id) || pass.skipRelationshipIds.has(id) || isOmittedFromPassOutput(pass, id)) continue;
       // The source HasPropertySets still lists the removed ids. Ownership

@@ -13,10 +13,11 @@ import { SettingsGroup } from './SettingsGroup';
 const loadStoredModels = () => import('@/lib/storage/stored-models');
 
 function formatSpace(locale: string, bytes: number): string {
-  const inGiB = bytes >= 1024 ** 3;
-  return formatLocaleNumber(locale, bytes / (inGiB ? 1024 ** 3 : 1024 ** 2), {
-    style: 'unit', unit: inGiB ? 'gigabyte' : 'megabyte', maximumFractionDigits: 1,
-  });
+  // What is not empty must not read as 0.
+  const [unit, size] = bytes >= 1024 ** 3 ? ['gigabyte', 1024 ** 3] as const
+    : bytes >= 1024 ** 2 || bytes === 0 ? ['megabyte', 1024 ** 2] as const
+      : bytes >= 1024 ? ['kilobyte', 1024] as const : ['byte', 1] as const;
+  return formatLocaleNumber(locale, bytes / size, { style: 'unit', unit, maximumFractionDigits: 1 });
 }
 
 /** The space of the data the viewer keeps of opened models, and the button that frees it (#14851). */
@@ -27,15 +28,18 @@ export function StoredModelsSection() {
   const [cleared, setCleared] = useState<Cleared | 'failed' | null>(null);
   const [busy, setBusy] = useState<'asking' | 'clearing' | null>(null);
   const mounted = useRef(true);
+  const latest = useRef(0);
 
   const measure = useCallback(async (): Promise<StoredSpace | null> => {
+    const run = ++latest.current;
+    const show = (now: StoredSpace | 'unreadable') => { if (mounted.current && run === latest.current) setSpace(now); };
     try {
       const now = await (await loadStoredModels()).measureStoredModels();
-      if (mounted.current) setSpace(now);
+      show(now);
       return now;
     } catch (error) {
       console.warn('[StoredModels] space not measured:', error);
-      if (mounted.current) setSpace('unreadable');
+      show('unreadable');
       return null;
     }
   }, []);
@@ -43,7 +47,15 @@ export function StoredModelsSection() {
   useEffect(() => {
     mounted.current = true;
     void measure();
-    return () => { mounted.current = false; };
+    // Models may have been closed in another tab meanwhile.
+    const again = () => { if (!document.hidden) void measure(); };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', again);
+    };
   }, [measure]);
 
   const clear = async () => {
@@ -70,8 +82,9 @@ export function StoredModelsSection() {
   };
 
   const measured = space !== null && space !== 'unreadable' ? space : null;
-  // After clearing, what stayed is part of the result. Before, it explains why less can be cleared than is used.
-  const counts = cleared && cleared !== 'failed' ? cleared : measured && { ...measured, failed: 0 };
+  const outcome = cleared !== 'failed' ? cleared : null;
+  // As it is now: after clearing it is measured again, and a model may be closed later.
+  const stays = measured ?? outcome;
   return (
     <SettingsGroup title={t('settings.storedModels.title')}>
       <p className="text-xs text-muted-foreground">{t('settings.storedModels.intro')}</p>
@@ -88,10 +101,10 @@ export function StoredModelsSection() {
       <div role="status" className="space-y-1 text-xs text-muted-foreground">
         {busy === 'clearing' && <p>{t('settings.storedModels.clearing')}</p>}
         {cleared === 'failed' && <p>{t('settings.storedModels.clearFailed')}</p>}
-        {cleared && cleared !== 'failed' && <p>{t('settings.storedModels.freed', { size: formatSpace(locale, cleared.freed) })}</p>}
-        {counts && counts.failed > 0 && <p>{t('settings.storedModels.failed', localeCount(locale, counts.failed))}</p>}
-        {counts && counts.inUse > 0 && <p>{t('settings.storedModels.inUse', localeCount(locale, counts.inUse))}</p>}
-        {counts && counts.unchecked > 0 && <p>{t('settings.storedModels.unchecked', localeCount(locale, counts.unchecked))}</p>}
+        {outcome && <p>{t('settings.storedModels.freed', { size: formatSpace(locale, outcome.freed) })}</p>}
+        {outcome && outcome.failed > 0 && <p>{t('settings.storedModels.failed', localeCount(locale, outcome.failed))}</p>}
+        {stays && stays.inUse > 0 && <p>{t('settings.storedModels.inUse', localeCount(locale, stays.inUse))}</p>}
+        {stays && stays.unchecked > 0 && <p>{t('settings.storedModels.unchecked', localeCount(locale, stays.unchecked))}</p>}
       </div>
     </SettingsGroup>
   );

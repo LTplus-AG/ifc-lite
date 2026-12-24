@@ -1231,6 +1231,13 @@ const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
 
+By default the file has the properties and quantities the official IFC5 schema
+has a name for. `onlyKnownProperties: false` writes all of them, quantities with
+their set, type and unit. Quantities from a STEP file are written in SI units,
+since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
+`result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
+with the reason.
+
 When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
 provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
 concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,

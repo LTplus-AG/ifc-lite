@@ -31,6 +31,7 @@ export const noticesEn = {
   'notices.edit.redoInUse': 'Could not redo this change: something else still uses the element. Nothing was changed.',
   'notices.edit.undoNotWhole': 'Could not undo this change, and part of it could not be put back in the shared room. Reload the room to see what the others see.',
   'notices.edit.redoNotWhole': 'Could not redo this change, and part of it could not be put back in the shared room. Reload the room to see what the others see.',
+  'notices.collab.editsNotShared': 'Some of your changes are only on this device and have not been sent to the room.',
   'notices.edit.toolsLoading': 'The editing tools are still loading. Try again in a moment.',
   'notices.edit.noPlacementToCopy': 'The selected element has no placement to copy from',
   'notices.edit.planeReprojected': 'This model was reprojected into another CRS; draw in the anchor model instead.',

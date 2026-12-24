@@ -7,6 +7,7 @@ import { editRefusalError } from '@/lib/edit-refusals';
 import { RefusalError, type Refusal } from '@/lib/refusal';
 import { readStoreyInventory, readTopAttachment, setTopConstraintInStore, type TopConstraint } from '@ifc-lite/create';
 import { PropertyValueType } from '@ifc-lite/data';
+import { noteSentTogether } from '@/lib/collab/sent-edits';
 import { useViewerStore } from '@/store';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
@@ -24,10 +25,12 @@ export function attachWallTop(modelId: string, wallId: number, constraint: TopCo
     // Native graph publication covers geometry. Attachment properties are
     // overlay mutations and use the same property mirror as inspector fields.
     const view = useViewerStore.getState().mutationViews.get(modelId);
-    for (const name of ['TopConstraint', 'TopBinding']) {
-      const value = view?.getPropertyValue(wallId, 'IfcLite_StoreyAttachment', name);
-      if (value !== undefined && value !== null) tx.store.mirrorPropertyEdit(modelId, wallId, 'IfcLite_StoreyAttachment', name, value, PropertyValueType.Label);
-    }
+    noteSentTogether(() => {
+      for (const name of ['TopConstraint', 'TopBinding']) {
+        const value = view?.getPropertyValue(wallId, 'IfcLite_StoreyAttachment', name);
+        if (value !== undefined && value !== null) tx.store.mirrorPropertyEdit(modelId, wallId, 'IfcLite_StoreyAttachment', name, value, PropertyValueType.Label);
+      }
+    });
     return remesh;
   }, onError);
 }

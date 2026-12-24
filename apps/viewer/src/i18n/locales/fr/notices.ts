@@ -32,6 +32,7 @@ export const noticesFr = {
   'notices.edit.redoInUse': 'Impossible de rétablir cette modification : l’élément est encore utilisé ailleurs. Rien n’a été modifié.',
   'notices.edit.undoNotWhole': 'Impossible d’annuler cette modification, et une partie n’a pas pu être remise en place dans la salle partagée. Rechargez la salle pour voir ce que voient les autres.',
   'notices.edit.redoNotWhole': 'Impossible de rétablir cette modification, et une partie n’a pas pu être remise en place dans la salle partagée. Rechargez la salle pour voir ce que voient les autres.',
+  'notices.collab.editsNotShared': 'Certaines de vos modifications se trouvent uniquement sur cet appareil et n’ont pas été envoyées à la salle.',
   'notices.edit.toolsLoading': 'Les outils de modification sont encore en cours de chargement. Réessayez dans un instant.',
   'notices.edit.noPlacementToCopy': 'L’élément sélectionné n’a pas de placement à partir duquel copier',
   'notices.edit.planeReprojected': 'Ce modèle a été reprojeté dans un autre SCR ; dessinez plutôt dans le modèle d’ancrage.',

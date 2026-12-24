@@ -23,6 +23,7 @@ import { rotateProductYaw } from '@/lib/placement-edit.js';
 import { newMutationBatchId } from './mutation-batch-tags.js';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
+import { noteMove } from './mutation-room-history.js';
 
 type Get = () => ViewerState;
 type RotateOutcome = { ok: true; newYawZ: number } | Refused;
@@ -58,5 +59,5 @@ export function presentEntityRotation(
     }
   }
   // Mirror to peers as the entity's placement (`usd::xformop` refDirection).
-  get().mirrorPlacementEdit(modelId, expressId, [0, 0, 0], deltaYaw);
+  noteMove(get(), modelId, mutation, get().mirrorPlacementEdit(modelId, expressId, [0, 0, 0], deltaYaw));
 }

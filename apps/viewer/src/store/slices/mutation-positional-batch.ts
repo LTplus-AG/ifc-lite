@@ -23,9 +23,11 @@ export function positionalMutations(
   const view = editor.getMutationView();
   return updates.map(({ entityId, index, value }) => {
     const prior = view.getPositionalMutationsForEntity(entityId)?.get(index); // undefined: never edited; null: cleared
+    const from = view.getMutationCount();
     editor.setPositionalAttribute(entityId, index, value);
     return {
-      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      // The view's own record of it, so what is noted about the edit (undone, sent to a room) holds for both.
+      id: view.getMutations(from)[0]?.id ?? `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
       type: 'UPDATE_POSITIONAL_ATTRIBUTE',
       timestamp: Date.now(),
       modelId,

@@ -18,7 +18,7 @@ describe('export completion privacy contract (#5844)', () => {
   it('keeps a fixed surface and aggregate metrics through the actual send gate', () => {
     const properties: ExportCompletedProperties = {
       format: 'ifc-anonymized', surface: 'palette', seed_count: 2,
-      included_count: 15, model_count: 2, relation_toggles: ['voids', 'aggregates'], anonymize_names: true,
+      included_count: 15, model_count: 2, relation_toggles: ['voids', 'projects', 'adheres', 'aggregates'], anonymize_names: true,
     };
     const sent = beforeSend({
       event: 'export_completed',

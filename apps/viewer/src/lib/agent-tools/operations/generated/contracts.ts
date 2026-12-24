@@ -427,6 +427,8 @@ const s188 = () => ({
 });
 const s189 = () => obj({
   IfcRelVoidsElement: bool(),
+  IfcRelProjectsElement: bool(),
+  IfcRelAdheresToElement: bool(),
   IfcRelFillsElement: bool(),
   IfcRelAggregates: s190(),
   IfcRelNests: s190(),

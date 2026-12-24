@@ -14,6 +14,7 @@ import {
   SITE_CONTEXT_MATERIALS,
   type ContextVisualStyle,
 } from './context-lookdev';
+import { stripTexture } from './terrain-undraped';
 
 export function isSkirtMesh(mesh: MeshData, anyHasUvs: boolean): boolean {
   return mesh.material?.roughness === SITE_CONTEXT_MATERIALS.skirt.roughness || (anyHasUvs && !mesh.uvs && !mesh.textureRef);
@@ -42,11 +43,6 @@ function terrainYRange(meshes: readonly MeshData[], anyHasUvs: boolean): { minY:
     }
   }
   return Number.isFinite(minY) ? { minY, maxY } : { minY: 0, maxY: 0 };
-}
-
-export function stripTexture(mesh: MeshData, color: [number, number, number, number]): MeshData {
-  const { textureRef: _ref, textureBitmap: _bmp, texture: _tex, ...rest } = mesh;
-  return { ...rest, color };
 }
 
 /** The index buffer of the surface each elevation band was split from, by the band's own. The entry goes with the band. */

@@ -11,6 +11,7 @@ import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 import { useViewerStore, resolveEntityRef } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { emptyPlacementState } from '@/lib/model-placement/state';
+import { bringToLevel } from '@/lib/held-lift';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 
 const STEP = `ISO-10303-21;
@@ -244,4 +245,17 @@ describe('Duplicate shares the complete copy write (#6232 follow-up)', () => {
     useViewerStore.getState().undo(MODEL);
     assert.equal(byType('IfcBeam').length, 3, 'one undo preserves the first assembly');
   });
+});
+
+it('the copy of an element lifted in Exploded can be brought to its own height (#14935)', async () => {
+  await seed();
+  const meshes = () => useViewerStore.getState().models.get(MODEL)!.geometryResult!.meshes;
+  const source = meshes().find((m) => m.expressId === 400)!;
+  bringToLevel([source], new Map([[source.expressId, 2]]));
+  const { globalId } = duplicate(source.expressId);
+  const copy = meshes().find((m) => m.expressId === globalId)!;
+  assert.equal(copy.positions[1], 2, 'setup: made from the lifted source');
+  // As its upload does: the storey move of the new element is still to come.
+  bringToLevel([copy], new Map());
+  assert.deepEqual([copy.positions[1], source.positions[1]], [0, 2]);
 });

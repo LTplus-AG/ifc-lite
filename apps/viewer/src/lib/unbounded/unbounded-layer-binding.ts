@@ -9,12 +9,14 @@ import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost } from './opfs-storage-error.js';
 import { decodeTilePayload } from './tile-codec.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
+import { framedTilesFirst } from './unbounded-framed-tiles.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
 import { bindProductBounds } from './unbounded-product-bounds.js';
 import type { attachStreamingProbe } from './unbounded-probe.js';
 import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
-import { center, completeTile, TileDemand } from './unbounded-tile-demand.js';
+import { TileDemand } from './unbounded-tile-demand.js';
+import { center, completeTile } from './unbounded-tile-mesh.js';
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
@@ -33,7 +35,13 @@ export interface SessionCallbacks {
   onAdmitted: () => void;
   onReady: (info: Bounds & Pick<TileFrame, 'rtcZup' | 'needsShift'> & { warmHit: boolean; dataStore: UnboundedDataStore; hasPreview: boolean }) => void;
   onProgress: (phase: string, percent: number) => void;
-  onIndexComplete: (info: Summary & Bounds & { tileCount: number; scanMs: number }) => void;
+  onIndexComplete: (info: Summary & Bounds & {
+    tileCount: number; scanMs: number; projectIds: number[]; frame: Pick<TileFrame, 'lengthScale' | 'planeAngleToRadians'>;
+  }) => void;
+  /** The scan found no position for any object. This is the box of the first tile that tells where it is. */
+  onFirstPlace?: (bounds: Bounds) => void;
+  /** Whether parts of the picture stay out because there is no room for them. */
+  onPartsMissing?: (missing: boolean) => void;
   onWarning: (error: Error) => void;
   onError: (error: Error) => void;
 }
@@ -158,24 +166,33 @@ export function bindTileLayerIndex(args: {
   opfs: OpfsStorageClient;
   signal: AbortSignal;
   onWarning: (error: Error) => void;
-  /** Tiles can no longer be read. The session has to end, or parts of the model stay missing without a word. */
+  /** Tiles, or the index behind a lookup, can no longer be read. The session has to end, or parts of the model stay missing without a word. */
   onStorageLost: (error: Error) => void;
+  onFirstPlace?: SessionCallbacks['onFirstPlace'];
+  onPartsMissing?: SessionCallbacks['onPartsMissing'];
   indexProbe?: ReturnType<typeof attachStreamingProbe>;
 }): void {
-  const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, indexProbe } = args;
+  const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, onFirstPlace, onPartsMissing, indexProbe } = args;
   layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
+  const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
-    layer, meshers, cache: opfs, signal,
-    onWarning: error => (isStorageLost(error) ? onStorageLost : onWarning)(error),
+    layer, meshers, cache: opfs, signal, onWarning: report,
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
+    onPartsMissing: missing => { if (isActiveLayer()) onPartsMissing?.(missing); },
+    onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });
-  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost);
+  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;
     const camera = renderer.getCamera();
     const p = camera.getPosition(), t = camera.getTarget();
-    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z]);
+    const up = camera.getUp(), shift = camera.getActiveLensShift();
+    // The lens describes a picture around the view direction. A shifted one is not, so only the direction counts there.
+    demand.update(eye, height, performance.now(), [t.x - p.x, t.y - p.y, t.z - p.z], shift.x || shift.y ? undefined : {
+      up: [up.x, up.y, up.z], fovY: camera.getFOV(), aspect: camera.getAspect(),
+      orthoHalfHeight: camera.getProjectionMode() === 'orthographic' ? camera.getOrthoSize() : undefined,
+    });
   });
   renderer.requestRender();
 }

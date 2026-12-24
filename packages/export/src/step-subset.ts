@@ -20,9 +20,12 @@ import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { detectSchemaVersion, expandTypes, parseSourceHeader } from '@ifc-lite/parser';
 import { getIfcRootTypes } from './subset-roots.js';
 import { planSpatialRelations, refsOutsideStrings, splitTopLevelArgs, STRUCTURE_RELATION_ATTRS, SubsetSelectionError, type StepRecord, type Subset } from './step-subset-relations.js';
+import { HOSTING_RELATION_TYPES } from './host-feature-relations.js';
 import { slotRef } from './schema-converter-structural-source.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { skipStepComment } from './step-comment-skip.js';
+import { findDataSection, firstStringSlot } from './step-subset-text.js';
+import { withoutMissingRefs } from './step-subset-missing-refs.js';
 import { spatialAncestors } from './step-subset-spatial-ancestors.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, expandAttachmentTargets, parseAttachmentCandidate, type AttachmentCandidate } from './step-subset-attachments.js';
 import { resolveStoreyArgument, storeyMembers } from './step-subset-storey.js';
@@ -32,42 +35,13 @@ export type { StepRecord, Subset } from './step-subset-relations.js';
 
 export interface ParsedStep {
   header: string;
+  /** Every record by id, in the order of the file. */
   instances: Map<number, StepRecord>;
   /** 22-char GlobalId → expressId, for rooted entities. */
   guidToId: Map<string, number>;
 }
 
-/** The first attribute's text when it is a string literal, read without splitting the whole body. */
-function firstStringSlot(body: string): string | null {
-  const start = skipStepTrivia(body, 0);
-  if (start < 0 || body[start] !== "'") return null;
-  const end = stepStringLiteralEnd(body, start);
-  if (end < 0) return null;
-  const after = skipStepTrivia(body, end);
-  return after === body.length || body[after] === ',' ? body.slice(start + 1, end - 1) : null;
-}
-
-/** Index after the DATA section opener, ignoring header strings and comments, or -1. */
-function findDataSection(text: string): number {
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "'") {
-      const end = stepStringLiteralEnd(text, i);
-      if (end < 0) return -1;
-      i = end - 1;
-    } else if (ch === '/' && text[i + 1] === '*') {
-      i = skipStepComment(text, i) - 1;
-    } else if (text.startsWith('DATA', i) && !/[A-Za-z0-9_]/.test(text[i - 1] ?? '')) {
-      const end = skipStepTrivia(text, i + 4);
-      if (text[end] === ';') return end + 1;
-    }
-  }
-  return -1;
-}
-
-/** Voids, fills and projections: the relation pulls a feature in once its anchor (attribute 5) is kept. */
 const ASSEMBLY_RELATIONS = new Set(['IFCRELAGGREGATES', 'IFCRELNESTS']);
-const HOST_FEATURE_RELATIONS = new Set(['IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT', 'IFCRELPROJECTSELEMENT']);
 
 /**
  * String-aware STEP DATA tokenizer. Splits the data section into instances at
@@ -84,8 +58,6 @@ export function parseStep(text: string): ParsedStep {
   const data = text;
 
   const instances = new Map<number, StepRecord>();
-  const rooted = getIfcRootTypes();
-  const guidToId = new Map<string, number>();
 
   let i = headerEnd;
   const n = data.length;
@@ -159,13 +131,17 @@ export function parseStep(text: string): ParsedStep {
     // A repeated id counts as its last record, in that record's place (#7682).
     instances.delete(id);
     instances.set(id, { id, type: upperType, body, full, bodyStart: bodyStart - hashStart });
+    i = semi + 1;
+  }
+  // Read from the records that are left, so none answers for a replaced one (#14744).
+  const guidToId = new Map<string, number>();
+  const rooted = getIfcRootTypes();
+  for (const { id, type, body } of instances.values()) {
     // Only IfcRoot records carry a GlobalId (their first attribute); a property
     // or material whose first string happens to be 22 characters must not answer for one.
-    if (rooted.has(upperType)) {
-      const guid = firstStringSlot(body);
-      if (guid?.length === 22) guidToId.set(guid, id);
-    }
-    i = semi + 1;
+    if (!rooted.has(type)) continue;
+    const guid = firstStringSlot(body);
+    if (guid?.length === 22) guidToId.set(guid, id);
   }
   return { header, instances, guidToId };
 }
@@ -226,30 +202,47 @@ export function forwardClosure(seeds: Iterable<number>, parsed: ParsedStep, into
  * the whole skeleton) + spatial-structure relations, each rewritten down to
  * its kept members (so no dangling references).
  */
-export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subset {
+export function buildSubset(seedProducts: Set<number>, source: ParsedStep): Subset {
+  let parsed = source;
   const keep = new Set<number>();
   forwardClosure(seedProducts, parsed, keep);
 
-  // Openings, fillers and physical assembly parts point back to the selected
-  // host through inverse relationships. Traverse them before adding spatial
-  // context, so selecting an assembly never pulls in the contents of a storey.
+  // Openings, fillers, projections, surface features and physical assembly
+  // parts point back to the selected host through inverse relationships.
+  // Traverse them before adding spatial context, so selecting an assembly
+  // never pulls in the contents of a storey.
   const inverse = new Map<number, number[]>();
   const narrowedAssemblies = new Set<number>();
+  /** Relations of a damaged file, as they can be written (#15018). */
+  const repaired = new Map<number, StepRecord>();
   for (const inst of parsed.instances.values()) {
     const assembly = ASSEMBLY_RELATIONS.has(inst.type);
-    if (!assembly && !HOST_FEATURE_RELATIONS.has(inst.type)) continue;
+    if (!assembly && !HOSTING_RELATION_TYPES.has(inst.type)) continue;
     const args = splitTopLevelArgs(inst.body);
     if (!args || args.length !== STRUCTURE_RELATION_ATTRS) continue;
     const anchor = slotRef(args[4]);
     if (anchor === null) continue;
+    const members = refsOutsideStrings(args[5]);
+    // Nothing it names is in the file, so there is no relation to keep (#14567).
+    if (!members.some((member) => parsed.instances.has(member))) continue;
     if (assembly) {
       if (parsed.instances.get(anchor)?.type !== 'IFCELEMENTASSEMBLY') continue;
+    }
+    const usable = withoutMissingRefs(inst, args, parsed.instances);
+    if (usable === null) continue;
+    if (usable !== inst) repaired.set(inst.id, usable);
+    if (assembly) {
       // A selected part narrows all decomposition records on this assembly.
-      if (refsOutsideStrings(args[5]).some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
+      if (members.some((part) => seedProducts.has(part))) narrowedAssemblies.add(anchor);
     }
     const relations = inverse.get(anchor);
     if (relations) relations.push(inst.id);
     else inverse.set(anchor, [inst.id]);
+  }
+  if (repaired.size) {
+    const instances = new Map(source.instances);
+    for (const [id, relation] of repaired) instances.set(id, relation);
+    parsed = { ...source, instances };
   }
   // Set iteration also visits new members. Each anchor and relation is handled
   // once, even for deep or cyclic assembly graphs.
@@ -312,17 +305,16 @@ export function buildSubset(seedProducts: Set<number>, parsed: ParsedStep): Subs
     spatial = planSpatialRelations(parsed.instances.values(), keep);
   }
   for (const id of spatial.add) keep.add(id);
-  return { keep, rewritten: spatial.rewritten };
+  const rewritten = new Map(spatial.rewritten);
+  for (const [id, { full }] of repaired) if (!rewritten.has(id)) rewritten.set(id, full);
+  return { keep, rewritten };
 }
 
-/** Serialize the subset back into a valid STEP file (header preserved). Records are sorted by number, but
- * the property relations keep their order in the file, which orders the sets of an element (#14588). */
+/** Serialize the subset back into a valid STEP file (records in the order of the file, header preserved). */
 export function serializeSubset({ keep, rewritten }: Subset, parsed: ParsedStep): string {
-  const kept = [...keep].filter((id) => parsed.instances.has(id)).sort((a, b) => a - b);
-  const relations = new Set<number>();
-  for (const [id, { type }] of parsed.instances) if (type === 'IFCRELDEFINESBYPROPERTIES' && keep.has(id)) relations.add(id);
-  const inFile = relations.values();
-  const lines = kept.map((id) => relations.has(id) ? inFile.next().value! : id).map((id) => rewritten.get(id) ?? parsed.instances.get(id)!.full);
+  const lines: string[] = [];
+  // By file order, not by number: it is the order of an element's property sets (#14624).
+  for (const [id, record] of parsed.instances) if (keep.has(id)) lines.push(rewritten.get(id) ?? record.full);
   return parsed.header + lines.join('\n') + '\nENDSEC;\nEND-ISO-10303-21;\n';
 }
 

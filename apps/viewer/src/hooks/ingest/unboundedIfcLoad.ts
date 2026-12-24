@@ -5,15 +5,19 @@
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
+import { dismiss, getToasts } from '../../components/ui/toast-store.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
 import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
-import { formatSize } from '../../lib/unbounded/opfs-quota-guard.js';
+import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
+import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
+import { readMixedProjectUnits } from '../../lib/unbounded/unbounded-project-units.js';
+import { mixedProjectUnitMessages } from '../../lib/units/mixed-project-units.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
-import { RENDERER_START_MS, webGPUUnavailable } from '../useWebGPU.js';
+import { webGPUUnavailable } from '../useWebGPU.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getViewerSchemaVersion } from './viewerModelIngest.js';
 
@@ -56,16 +60,27 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
   };
 }
 
+/** The file would have been streamed. Say why it takes the ordinary way, and with it far more memory (#14928). */
+function explainOrdinaryLoad(storage: UnboundedStorageCheckResult | undefined): void {
+  let message: string;
+  if (!storage) message = resolve('unboundedStreaming.fallback.webgpu');
+  else if (storage.reason && storageRefusal(storage.reason).code === 'unbounded_storage_too_small') {
+    message = resolve('unboundedStreaming.fallback.space', { needed: formatSize(storage.requiredBytes), available: formatSize(storage.availableBytes ?? 0) });
+  } else message = resolve('unboundedStreaming.fallback.storage');
+  toast.info(message, undefined, 15_000);
+}
+
 /** The loader owns cancellation until publication. From that point the
  * model owns the session, including cold indexing and warm revalidation. */
 export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' | 'fallback'> {
   const { file, modelId, signal, isCurrent } = args;
   // The load mounts the viewport, so the renderer may still be starting here.
-  const renderer = await waitRendererReady(() => !isCurrent() || signal.aborted, RENDERER_START_MS);
+  const renderer = await waitRendererReady(() => !isCurrent() || signal.aborted);
   if (!isCurrent() || signal.aborted) return 'handled';
   if (!renderer) {
     if (args.fallbackAllowed) {
       console.warn('[useIfc] WebGPU renderer unavailable for optional local streaming; falling back to standard loader.');
+      explainOrdinaryLoad(undefined);
       return 'fallback';
     }
     // Without WebGPU a retry fails the same way, so it gets no Retry.
@@ -80,17 +95,35 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let warned = false;
   /** The pose the loader chose. Once it differs, the view belongs to the user. */
   let fittedPose: string | undefined;
+  /** Only a tile told where the model is, and the view had its chance to go there. */
+  let placedByTile = false;
   const readPose = () => {
     const pose = captureCameraPose(session.getRenderer());
     if (!pose) return undefined;
     // A remount restores orthoSize only in orthographic mode; in perspective it has no effect on the view.
     return JSON.stringify(pose.projectionMode === 'orthographic' ? pose : { ...pose, orthoSize: undefined });
   };
-  const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
+  /** The stores this session has published: a rebuilt index gets a new one. Another model can take over the ID. */
+  const stores = new WeakSet<object>();
+  const owns = () => {
+    const model = useViewerStore.getState().models.get(modelId);
+    return model?.isUnboundedStreaming === true && (!published || (model.ifcDataStore !== null && stores.has(model.ifcDataStore)));
+  };
+  let streamedStore: UnboundedDataStore | undefined;
+  const mixedUnitsNotice = `mixed-project-units:${modelId}:`;
+  /** #14566: the index knows the projects, their units are read from the file. */
+  const reportMixedUnits = async (store: UnboundedDataStore, projectIds: number[], drawn: Parameters<typeof readMixedProjectUnits>[2]) => {
+    const mixedProjectUnits = await readMixedProjectUnits(store, projectIds, drawn);
+    // The model may have been closed, or opened again under the same id, while the file was read.
+    if (streamedStore !== store || useViewerStore.getState().models.get(modelId)?.ifcDataStore !== store) return;
+    useViewerStore.getState().updateModel(modelId, { mixedProjectUnits });
+    mixedProjectUnitMessages(resolve, file.name, mixedProjectUnits)
+      .forEach((message, i) => toast.error(message, `${mixedUnitsNotice}${i}`));
+  };
   const session = new UnboundedSessionCoordinator(
     file,
     renderer,
-    (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted)), RENDERER_START_MS),
+    (sessionSignal) => waitRendererReady(() => sessionSignal.aborted || (!published && (!isCurrent() || signal.aborted))),
     (onRendererChanged) => {
       const read = () => {
         const current = getGlobalRenderer();
@@ -107,6 +140,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     },
   );
   const dispose = () => {
+    streamedStore = undefined;
     unsubscribe?.();
     signal.removeEventListener('abort', dispose);
     session.dispose();
@@ -141,14 +175,18 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         const geometryResult: GeometryResult = {
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
-        state.setIfcDataStore(dataStore);
-        state.setGeometryResult(geometryResult);
-        state.updateCoordinateInfo(coordinateInfo);
+        stores.add(dataStore);
+        streamedStore = dataStore;
+        // A stale saved index is rebuilt from the changed file: what the old one said no longer holds.
+        for (const { id, key } of getToasts()) if (key?.startsWith(mixedUnitsNotice)) dismiss(id);
+        state.setIfcDataStore(modelId, dataStore);
+        state.setGeometryResult(modelId, geometryResult);
+        state.updateCoordinateInfo(modelId, coordinateInfo);
         state.updateModel(modelId, {
           isUnboundedStreaming: true, geometryResult, ifcDataStore: dataStore,
           schemaVersion: getViewerSchemaVersion(dataStore), maxExpressId: 0xffffffff, idOffset: 0,
           loadState: 'complete', geometryLoadState: 'streaming', metadataLoadState: 'bootstrapping',
-          interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
+          interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none', mixedProjectUnits: undefined,
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
         fittedPose = readPose();
@@ -159,7 +197,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, projectIds, frame }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -167,20 +205,37 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         if (current?.geometryResult) {
           const coordinateInfo = streamingCoordinates(boundsMinYup, boundsMaxYup, current.geometryResult.coordinateInfo);
           const geometryResult = { ...current.geometryResult, coordinateInfo };
-          state.setGeometryResult(geometryResult);
-          state.updateCoordinateInfo(coordinateInfo);
+          state.setGeometryResult(modelId, geometryResult);
+          state.updateCoordinateInfo(modelId, coordinateInfo);
           state.updateModel(modelId, { geometryResult, metadataLoadState: 'lazy',
             interactiveReady: true, geometryLoadState: 'interactive' });
           // The preview only covers the start of the file. Show the whole model unless the user has moved.
           // A preview without any size leaves no pose at all: the camera sits on its target.
-          if (!current.interactiveReady || readPose() === fittedPose) {
+          if (!placedByTile && (!current.interactiveReady || readPose() === fittedPose)) {
             activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+            fittedPose = readPose();
           }
         }
         if (oversizedIdCount || truncatedRecordCount) {
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
         activeRenderer.requestRender();
+        if (streamedStore) {
+          reportMixedUnits(streamedStore, projectIds, frame).catch((error: unknown) => {
+            console.warn(`[useIfc] ${file.name}: could not compare the units of its projects`, error);
+          });
+        }
+      },
+      onFirstPlace({ boundsMinYup, boundsMaxYup }) {
+        if (!owns() || placedByTile) return;
+        placedByTile = true;
+        if (readPose() !== fittedPose) return;
+        const activeRenderer = session.getRenderer();
+        activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+        activeRenderer.requestRender();
+      },
+      onPartsMissing(missing) {
+        if (owns()) useViewerStore.getState().updateModel(modelId, { streamingPartsMissing: missing });
       },
       onWarning(error) {
         if (!owns()) return;
@@ -197,6 +252,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     dispose();
     if (!admitted && args.fallbackAllowed && error instanceof UnboundedPreAdmissionError) {
       console.warn('[useIfc] Local streaming prerequisites unavailable before admission; falling back to standard loader:', error.message);
+      explainOrdinaryLoad(error.storage);
       return 'fallback';
     }
     if (!isCurrent() || signal.aborted) throw error;

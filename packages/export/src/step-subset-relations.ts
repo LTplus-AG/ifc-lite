@@ -67,6 +67,7 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
 import { unwrapStepListSlot } from './step-argument-parser.js';
+import { HOST_FEATURE_RELATIONS } from './host-feature-relations.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, parseRelatingRefs, parseRelationMembers } from './step-subset-attachments.js';
 
 /**
@@ -150,6 +151,9 @@ export const STRUCTURE_RELATIONS: Record<string, [number, number]> = {
 const SUBSET_RELATIONS: Record<string, [number, number]> = {
   ...STRUCTURE_RELATIONS,
   IFCRELNESTS: STRUCTURE_RELATIONS.IFCRELAGGREGATES,
+  // A host relation with a SET of features can lose a member like the ones above.
+  ...Object.fromEntries(HOST_FEATURE_RELATIONS.filter((relation) => relation.featureIsSet)
+    .map((relation): [string, [number, number]] => [relation.type, [4, 5]])),
   ...ATTACHMENT_RELATIONS,
 };
 
@@ -246,7 +250,9 @@ function relationLine(
   }
 
   if (kept.length === memberIds.length) return inst.full;
-  return spliceArgument(inst, args, relatedIdx, `${list.leading}(${kept.map((id) => `#${id}`).join(',')})${list.trailing}`);
+  const next = [...args];
+  next[relatedIdx] = `${list.leading}(${kept.map((id) => `#${id}`).join(',')})${list.trailing}`;
+  return spliceArguments(inst, next);
 }
 
 /**
@@ -310,17 +316,12 @@ function keepWhole(inst: StepRecord, keep: ReadonlySet<number>): string | null {
 }
 
 /**
- * Re-emit the record with ONE top-level argument replaced. Rejoining the split
+ * Re-emit the record with other top-level arguments. Rejoining the split
  * arguments normalizes only the whitespace BETWEEN them (each argument's own
  * text is untouched), and this runs only for a relation that actually lost a
- * member, so an unfiltered subset stays byte-identical.
+ * reference, so an unfiltered subset stays byte-identical.
  */
-function spliceArgument(
-  inst: StepRecord,
-  args: string[],
-  index: number,
-  replacement: string,
-): string | null {
+export function spliceArguments(inst: StepRecord, next: readonly string[]): string | null {
   const open = inst.bodyStart !== undefined ? inst.bodyStart - 1 : inst.full.indexOf('(');
   // `bodyStart` from the parser is the authority (a comment before the type
   // may hold a `(`); the first `(` is only the fallback for records built
@@ -328,8 +329,6 @@ function spliceArgument(
   // where the arguments are, and splicing on that offset corrupts the record,
   // so drop it instead of emitting something malformed.
   if (open < 0 || inst.full.slice(open + 1, open + 1 + inst.body.length) !== inst.body) return null;
-  const next = [...args];
-  next[index] = replacement;
   return inst.full.slice(0, open + 1) + next.join(',') + inst.full.slice(open + 1 + inst.body.length);
 }
 

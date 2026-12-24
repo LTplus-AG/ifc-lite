@@ -162,6 +162,8 @@ export function AnonymizedExportDialog({ surface, trigger }: AnonymizedExportDia
 
       const relationToggles = [
         set.options.IfcRelVoidsElement ?? true ? 'voids' : null,
+        set.options.IfcRelProjectsElement ?? true ? 'projects' : null,
+        set.options.IfcRelAdheresToElement ?? true ? 'adheres' : null,
         set.options.IfcRelFillsElement ?? true ? 'fills' : null,
         (set.options.IfcRelAggregates ?? 'both') !== 'none' ? 'aggregates' : null,
         set.options.IfcRelDefinesByType ?? true ? 'type' : null,

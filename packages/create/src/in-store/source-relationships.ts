@@ -2,9 +2,13 @@
 /* This Source Code Form is subject to the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { RelationshipType, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
+import { RelationshipType } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView, type NewEntity } from '@ifc-lite/mutations';
 import { resolveEffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
+import { refList } from './style-entity-reader.js';
+
+/** The relationships that give an object its parent, and the slot that lists the objects below it. */
+const MEMBER_SLOT: ReadonlyMap<string, number> = new Map([['IFCRELCONTAINEDINSPATIALSTRUCTURE', 4], ['IFCRELAGGREGATES', 5], ['IFCRELNESTS', 5]]);
 
 /** Candidate set combines the immutable source domain, indexed authored refs,
  * and sparse slot/type edits. A queued edit can introduce a reference absent
@@ -17,11 +21,16 @@ export function* sourceAssociationCandidates(store: IfcDataStore, view: MutableP
     if (!view?.isDeleted(entity.expressId) && types.includes(type.toUpperCase())) yield { expressId: entity.expressId, type };
   }
   if (!view) return;
+  for (const candidate of sessionAssociationCandidates(store, view, id, types)) if (!seen.has(candidate.expressId)) yield candidate;
+}
+
+/** The part of {@link sourceAssociationCandidates} the session created or edited, without a walk over the file's own relations. */
+export function* sessionAssociationCandidates(store: IfcDataStore, view: MutablePropertyView, id: number, types: readonly string[]) {
   const candidates = new Set(Array.from(view.getNewEntitiesReferencing?.(id)
     ?? view.readNewEntities?.() ?? view.getNewEntities(), e => e.expressId));
   for (const entityId of view.getAttributeOverrideEntityIds(types, id)) candidates.add(entityId);
   for (const expressId of candidates) {
-    if (seen.has(expressId) || view.isDeleted(expressId)) continue;
+    if (view.isDeleted(expressId)) continue;
     const type = view.getEntityTypeMutation(expressId)?.newType ?? view.getNewEntity(expressId)?.type ?? store.getEntity(expressId)?.type;
     if (type && types.includes(type.toUpperCase())) yield { expressId, type };
   }
@@ -29,9 +38,14 @@ export function* sourceAssociationCandidates(store: IfcDataStore, view: MutableP
 
 /** Build only the overlay ancestor subgraph needed by effectiveStoreyId.
  * The immutable source graph already indexes its inverse edges. Created
- * relationships use the overlay's maintained reference buckets. */
-export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyView, sourceId: number) {
-  const edited = view.getAttributeOverrideEntityIds(['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELNESTS']);
+ * relationships use the overlay's maintained reference buckets. The walk goes
+ * on above a storey: only one the project holds counts (#14643), and a storey
+ * added this session may hang on a relationship that is new as well.
+ * Only relationships that place an object count, not those that list what is
+ * below it: a storey can hold thousands of new rooms. `placing` keeps them for
+ * a whole copy batch, so the storey its sources share is looked up once. */
+export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyView, sourceId: number, placing = new Map<number, readonly NewEntity[]>()) {
+  const edited = view.getAttributeOverrideEntityIds([...MEMBER_SLOT.keys()]);
   const created = new Map<number, NewEntity>();
   const reader = {
     createdEntities: () => [...created.values()],
@@ -49,13 +63,21 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
     for (const row of view.readNewEntities?.() ?? view.getNewEntities()) created.set(row.expressId, row);
   }
   const typeName = (id: number) => view.getEntityTypeMutation(id)?.newType ?? view.getNewEntity(id)?.type ?? store.entities.getTypeName(id);
+  const placingRows = (id: number): readonly NewEntity[] => {
+    let rows = placing.get(id);
+    if (!rows) placing.set(id, rows = Array.from(view.getNewEntitiesReferencing?.(id) ?? []).filter((row) => {
+      const slot = MEMBER_SLOT.get(row.type.toUpperCase());
+      return slot !== undefined && refList([row.attributes[slot]].flat()).includes(id);
+    }));
+    return rows;
+  };
   const queue = [sourceId], visited = new Set(queue);
   let relationships = resolveEffectiveRelationshipOverlay(store, reader);
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const id = queue[cursor];
     let added = false;
-    for (const row of view.getNewEntitiesReferencing?.(id) ?? []) {
-      if (!row.type.toUpperCase().startsWith('IFCREL') || created.has(row.expressId)) continue;
+    for (const row of placingRows(id)) {
+      if (created.has(row.expressId)) continue;
       created.set(row.expressId, row); added = true;
     }
     if (added) relationships = resolveEffectiveRelationshipOverlay(store, reader);
@@ -63,9 +85,9 @@ export function sourceSpatialContext(store: IfcDataStore, view: MutablePropertyV
       .concat(store.relationships.inverse.getEdges(id, RelationshipType.Aggregates),
         store.relationships.inverse.getEdges(id, RelationshipType.Nests)).map(edge => edge.target);
     for (const rel of relationships.relationships) {
-      if (['IFCRELCONTAINEDINSPATIALSTRUCTURE', 'IFCRELAGGREGATES', 'IFCRELNESTS'].includes(rel.relationshipType.toUpperCase()) && rel.related.includes(id)) parents.push(...rel.relating);
+      if (MEMBER_SLOT.has(rel.relationshipType.toUpperCase()) && rel.related.includes(id)) parents.push(...rel.relating);
     }
-    for (const parent of parents) if (!visited.has(parent) && !view.isDeleted(parent) && !isStoreyLikeSpatialTypeName(typeName(parent))) { visited.add(parent); queue.push(parent); }
+    for (const parent of parents) if (!visited.has(parent) && !view.isDeleted(parent)) { visited.add(parent); queue.push(parent); }
   }
   return { relationships, isDeleted: reader.isDeleted,
     typeName };

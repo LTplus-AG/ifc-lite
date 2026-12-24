@@ -20,13 +20,15 @@ import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueIn
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
 import { userMovedCamera } from '../components/viewer/streamingBounds.js';
+import { assertCachedInOwnFrame } from './ingest/cachedModelFrame.js';
 import { peekAuthoritativeScoutFit } from './ingest/earlyScoutSlot.js';
 import { tapSceneSnapshot } from '../lib/perf/sceneIdentityTap.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { clearSceneSnapshot, type CacheResult } from '../services/cacheService.js';
 import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
 import { modelIndices } from '../lib/model-placement/model-indices.js';
-import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
+import { getGlobalRenderer, globalRendererFailure, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
+import { RENDERER_START_MS, webGPUUnavailable } from './useWebGPU.js';
 import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import type { DecodedOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import type { DecodedCacheMetadata } from './ifcCacheDecode.js';
@@ -70,49 +72,59 @@ async function readSnapshotShards(entry: Blob, shards: SnapshotHostData['shards'
   return readInstancedShards(new BufferReader(await entry.slice(shards.offset, shards.offset + shards.size).arrayBuffer()));
 }
 
-/** A load mounts the viewport, so a first file can reach its hit while the renderer is still starting. */
-export async function waitRendererReady(isStale: (() => boolean) | undefined, timeoutMs = 3000): Promise<Renderer | null> {
-  if (!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu) return null; // no WebGPU: no renderer is coming
-  const deadline = performance.now() + timeoutMs;
-  let readyAwaitedFor: Renderer | null = null;
-  for (;;) {
-    const renderer = getGlobalRenderer();
-    if (renderer?.getGPUDevice() && renderer.getPipeline() && isGlobalRendererConfigured(renderer)) return renderer;
-    if (isStale?.() || performance.now() > deadline) return null;
-    if (
-      renderer
-      && readyAwaitedFor !== renderer
-      && (!renderer.getGPUDevice() || !renderer.getPipeline())
-      && typeof renderer.whenReady === 'function'
-    ) {
-      readyAwaitedFor = renderer;
-      const remaining = Math.max(1, deadline - performance.now());
-      let initFailed = false;
-      await new Promise<void>((resolve) => {
-        let done = false;
-        const finish = () => { if (done) return; done = true; unsub(); clearTimeout(timer); resolve(); };
-        const unsub = subscribeGlobalRenderer(() => {
-          if (getGlobalRenderer() !== renderer) finish();
-        });
-        const timer = setTimeout(finish, remaining);
-        void renderer.whenReady().then(finish, () => { initFailed = true; finish(); });
-      });
-      if (initFailed && getGlobalRenderer() === renderer) return null;
-      continue;
+/** How often a wait looks for what nothing announces: a cancelled load, a settled WebGPU probe. */
+const RENDERER_POLL_MS = 50;
+/** A capture only saves a copy for the next opening, so it holds back the meshes of this one no longer than this. */
+const CAPTURE_RENDERER_WAIT_MS = 3_000;
+
+/**
+ * The renderer, once it can draw; null, with the reason logged and traced, when the load should go on without it (#14639).
+ *
+ * A load mounts the viewport, so a first file can get here while the renderer is still starting. Loading the file anew
+ * cannot draw before that either, so a stored scene waits as long as every other load does: `RENDERER_START_MS`, counted
+ * from the start of the load, so that the waits of one load never add up. A browser that never answers its adapter request
+ * is reported as failed well before that. A failed start, missing WebGPU and a load that is no longer wanted end the wait.
+ */
+export async function waitRendererReady(isStale: (() => boolean) | undefined, trace?: LoadTrace, limitMs = RENDERER_START_MS): Promise<Renderer | null> {
+  const began = performance.now();
+  const deadline = Math.min(began + limitMs, (trace?.start || began) + RENDERER_START_MS);
+  const giveUp = (reason: string): null => {
+    const now = performance.now();
+    trace?.record('renderer.wait', began, now, { outcome: reason });
+    console.warn(`[Renderer] stopped waiting for the 3D view after ${((now - began) / 1000).toFixed(1)} s: ${reason}`);
+    return null;
+  };
+  if (!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu) return giveUp('this browser has no WebGPU');
+  let watched: Renderer | null = null;
+  const rejected = new Map<Renderer, string>();
+  let wake = () => {};
+  const unsubscribe = subscribeGlobalRenderer(() => wake());
+  try {
+    for (;;) {
+      const renderer = getGlobalRenderer();
+      if (renderer?.getGPUDevice() && renderer.getPipeline() && isGlobalRendererConfigured(renderer)) {
+        if (watched) trace?.record('renderer.wait', began, performance.now(), { outcome: 'ready' });
+        return renderer;
+      }
+      if (isStale?.()) return giveUp('the load no longer needs it');
+      if (!renderer && webGPUUnavailable()) return giveUp('no usable GPU was found');
+      const failure = renderer ? globalRendererFailure(renderer) ?? rejected.get(renderer) : undefined;
+      if (failure !== undefined) return giveUp(`it failed to start (${failure})`);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return giveUp('it is still starting, and the time limit has passed');
+      const changed = new Promise<void>((resolve) => { wake = resolve; });
+      if (renderer && watched !== renderer && typeof renderer.whenReady === 'function') {
+        watched = renderer;
+        renderer.whenReady().then(() => wake(), (error: unknown) => { rejected.set(renderer, error instanceof Error ? error.message : String(error)); wake(); });
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([changed, new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.min(RENDERER_POLL_MS, remaining)); })]);
+      clearTimeout(timer);
     }
-    await new Promise<void>((resolve) => {
-      let done = false;
-      const finish = () => { if (done) return; done = true; unsub(); clearTimeout(timer); resolve(); };
-      const unsub = subscribeGlobalRenderer(() => {
-        const current = getGlobalRenderer();
-        if (current && (!renderer || isGlobalRendererConfigured(current))) finish();
-      });
-      const timer = setTimeout(finish, readyAwaitedFor === renderer ? 16 : 4);
-    });
+  } finally {
+    unsubscribe();
   }
 }
-
-const rendererReady = waitRendererReady;
 
 /** Direct, unlike a stream's queued shards (`instancedShardQueue`): the first frame is complete, and an abandoned adoption can remove them. */
 export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly DecodedInstancedShard[]): boolean {
@@ -132,7 +144,7 @@ export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedSha
 }
 
 /** Stage every draw before the renderer validates the GPU-only pick plan.
- * A refusal rolls back both flat/compact batches and the staged shards. */
+ * A refusal, or an error after the commit, rolls back both flat/compact batches and the staged shards. */
 export function commitOpfsSceneSnapshot(
   renderer: Pick<Renderer, 'getScene' | 'clearCaches' | 'requestRender'>,
   device: GPUDevice,
@@ -150,7 +162,16 @@ export function commitOpfsSceneSnapshot(
   try {
     shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
     if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
-    if (committed) noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
+    if (committed) {
+      try {
+        noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
+      } catch (error) {
+        // Nobody owns the scene yet, so the file read instead would be drawn over it. The stored copy itself is good (#14790).
+        console.warn('[OPFS Cache] the shapes of the stored scene could not be listed; withdrawing it:', error);
+        committed = false;
+        scene.clearDirectSnapshot?.();
+      }
+    }
     return committed ? adoption : null;
   } finally {
     if (!committed) {
@@ -193,7 +214,7 @@ export function attestAdoptedShards(modelId: string, adopted: Pick<AdoptedSceneS
 
 /**
  * Draw the entry's finished scene, or return null so the hit streams. Throws, with nothing
- * drawn, when the entry holds a shard that cannot be read: the caller drops the entry and
+ * drawn, when the entry holds a shard that cannot be read or sits at a distant model's offset: the caller drops the entry and
  * the file is read again, instead of showing the model without that part.
  */
 export async function adoptCachedSceneSnapshot(
@@ -205,7 +226,7 @@ export async function adoptCachedSceneSnapshot(
   const supply = instancedShardSupplyToken(modelId); // before the first await, as the ordinary cache path does
   const { sceneSnapshot, sceneSnapshotKey, buffer: entry } = cacheResult;
   if (!snapshotsEnabled() || !sceneSnapshot || !(entry instanceof Blob) || !sceneMatchesCachedGeometry()) return null;
-  const renderer = await rendererReady(isStale);
+  const renderer = await waitRendererReady(isStale, trace);
   const device = renderer?.getGPUDevice();
   const pipeline = renderer?.getPipeline();
   if (!renderer || !device || !pipeline) return null;
@@ -222,6 +243,7 @@ export async function adoptCachedSceneSnapshot(
   // The last awaits: a reset or discard of the model since adoption began supersedes the snapshot itself,
   // whatever the optional isStale says. Nothing is adopted or uploaded; the hit streams instead.
   if (isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return null;
+  assertCachedInOwnFrame(cacheResult, shards);
   const decodedShards = shards.map((bytes) => decodeInstancedShard(new Uint8Array(bytes)));
   // The viewport hides the stored type index's ids under the current toggles before the first frame.
   const typeToken = {};
@@ -321,7 +343,7 @@ export async function captureSceneSnapshotOfHit(
 ): Promise<boolean> {
   const { createdAt, fullSourceHash, buffer: entry } = cacheResult;
   if (!snapshotsEnabled() || !cacheKey || createdAt === undefined || !(entry instanceof Blob) || !sceneMatchesCachedGeometry()) return false;
-  const renderer = await rendererReady(isStale);
+  const renderer = await waitRendererReady(isStale, trace, CAPTURE_RENDERER_WAIT_MS);
   if (!renderer) return isStale?.() ?? false;
   // Batches built before admission stay f32, and a snapshot would keep them that way for good.
   if (isQuantizedEnabled()) await renderer.enableQuantizedBatches();

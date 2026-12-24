@@ -209,6 +209,30 @@ export function decodeCompactPositionsIndices(
 }
 
 /**
+ * Only the positions of a compact row, relative to `origin`: every record its
+ * triangles use, once. For a bounds pass, which needs no indices or normals.
+ */
+export function decodeCompactPositions(ref: CompactRef, origin: readonly [number, number, number]): Float32Array {
+  const validated = validateCompactRow(ref);
+  if (!validated) return new Float32Array(0);
+  const { view, vertexCount, source, indexStart, triIdxCount, step, wx, wy, wz } = validated;
+  const seen = new Uint8Array(vertexCount);
+  const positions = new Float32Array(vertexCount * 3);
+  let o = 0;
+  for (let t = 0; t < triIdxCount; t++) {
+    const record = source[indexStart + t];
+    if (record >= vertexCount) throw new RangeError(`Compact index ${record} out of vertex bounds (${vertexCount})`);
+    if (seen[record]) continue;
+    seen[record] = 1;
+    const at = record * COMPACT_RECORD_BYTES;
+    positions[o++] = (wx + view.getUint16(at, true)) * step - origin[0];
+    positions[o++] = (wy + view.getUint16(at + 2, true)) * step - origin[1];
+    positions[o++] = (wz + view.getUint16(at + 4, true)) * step - origin[2];
+  }
+  return positions.subarray(0, o);
+}
+
+/**
  * Zero-allocation exact world-space AABB accumulation for a compact mesh row,
  * applying the identical two-step f32 rounding as `decodeCompactPositionsIndices`
  * without allocating a Map, Float32Array, or Uint32Array (or touching hydration).

@@ -66,12 +66,9 @@ interface ActiveSession {
 }
 
 export class OpfsStorageController {
-  private readonly host: OpfsStorageHost;
   private session: ActiveSession | null = null;
 
-  constructor(host: OpfsStorageHost) {
-    this.host = host;
-  }
+  constructor(readonly host: OpfsStorageHost) {}
 
   async probeSyncAccessHandle(): Promise<{ supported: boolean; reason?: string }> {
     return this.host.probeSyncAccessHandle();
@@ -126,11 +123,11 @@ export class OpfsStorageController {
     replaceContent(s.manifestFile, 'manifest.json', new TextEncoder().encode(JSON.stringify(s.manifest)));
   }
 
-  async checkWarm(msg: { key: string; fileSize: number; lastModified: number }): Promise<WarmCheckResult> {
+  async checkWarm(msg: { key: string; fileSize: number; lastModified: number; folder?: string }): Promise<WarmCheckResult> {
     this.close();
     let dir: OpfsDirLike;
     try {
-      dir = await this.host.getKeyDir(msg.key, false);
+      dir = await this.host.getKeyDir(msg.key, false, msg.folder);
     } catch {
       // swallow-ok: cold cache miss when directory does not exist yet
       return { hit: false };
@@ -199,9 +196,8 @@ export class OpfsStorageController {
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<{ quotaBytes: number; usageBytes: number }> {
+  async beginCold(msg: { key: string }): Promise<void> {
     this.close();
-    const est = await this.host.estimateQuota();
     const dir = await this.host.getKeyDir(msg.key, true);
     // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
     await dir.removeEntry('manifest.json');
@@ -213,7 +209,6 @@ export class OpfsStorageController {
       dir.removeEntry('spatial_tree.bin'),
     ]);
     this.session = await this.openTables(msg.key, dir, true);
-    return est;
   }
 
   appendScan(msg: AppendScanPayload): void {
@@ -345,13 +340,12 @@ export class OpfsStorageController {
     if (!Number.isInteger(productId) || productId < 0 || productId > 0xffffffff) return null;
     const uid = productId >>> 0;
     if (hintTileId !== undefined && Number.isInteger(hintTileId) && hintTileId >= 0 && hintTileId <= 0xffffffff) {
-      const candidates = s.tileProducts.lookupOne(hintTileId >>> 0);
-      for (let i = 0; i < candidates.length; i++) {
-        if ((candidates[i]! >>> 0) === uid) return hintTileId >>> 0;
-      }
+      if (s.tileProducts.lookupOne(hintTileId >>> 0).some(id => id >>> 0 === uid)) return hintTileId >>> 0;
     }
     return s.tileProducts.findFirstKeyForValue(uid);
   }
+
+  findTilesForProducts(productIds: Uint32Array): Uint32Array { return this.requireReadySession().tileProducts.findFirstKeysForValues(productIds); }
 
   lookupTileSideData(sortedIds: Uint32Array): {
     voidKeys: Uint32Array; voidVals: Uint32Array;

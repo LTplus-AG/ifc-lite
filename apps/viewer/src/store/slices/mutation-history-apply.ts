@@ -15,7 +15,8 @@ import { replayQuantityMutation, type MutablePropertyView, type IfcAttributeValu
 import type { ViewerState } from '../index.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
-import { stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
+import { mayBeDrawn, stashAndPruneEntityMesh, restoreStashedEntityMesh } from './mutation-mesh-stash.js';
+import { readEffectiveEntity } from '@/lib/effective-entity';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { forgetReverted } from './mutation-inverse-registry.js';
 import { toast } from '@/components/ui/toast';
@@ -287,15 +288,19 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
         return { removedNewEntities: next };
       });
     }
+    // Read before the delete below, after which the view no longer answers for it.
+    const dataStore = authoredDataStore(get(), modelId);
+    const entity = dataStore && readEffectiveEntity(dataStore, mutation.entityId, view);
     syncAuthoredTreeEntry(get(), modelId, mutation.entityId, overlay, false);
     view.deleteEntity(mutation.entityId);
     get().mirrorEntityRemove(modelId, mutation.entityId);
-    // Drop the mesh back out, inverse of the undo handler's restore (#4925).
-    stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
-    // Re-hide the mesh — symmetric with the menu's delete handler
-    // and with the undo path above.
+    // Drop the mesh back out, inverse of the undo handler's restore (#4925). What pruning leaves on screen is hidden,
+    // as the first delete does; a record that is never drawn is not, or it counts as a hidden element (#14680).
+    const gone = stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
     const cross: Partial<ViewerState> = get(); // a store of this slice alone has no visibility actions
-    if (cross.toGlobalId && cross.hideEntity) cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
+    if (!gone && (!entity || mayBeDrawn(entity)) && cross.toGlobalId && cross.hideEntity) {
+      cross.hideEntity(cross.toGlobalId(modelId, mutation.entityId));
+    }
   } else if (mutation.type === 'UPDATE_ENTITY_TYPE') {
     const newType = mutation.entityType ?? (typeof mutation.newValue === 'string' ? mutation.newValue : undefined);
     if (newType) {

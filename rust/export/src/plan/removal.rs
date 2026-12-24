@@ -5,10 +5,10 @@
 //!
 //! A record can go for more than one reason. It reports `Requested` when the
 //! plan deletes it, else `Replaced` when a patch removed it, else `Unhosted`
-//! for an opening or projection that lost its host relationship; otherwise
-//! the reason the delete cascade found first. The cascade walks the plan's
-//! deletes in id order, so the same plan reports the same reasons on every
-//! run. Finding every reason a record also has would mean reading records
+//! for an opening, projection or surface feature that lost its host
+//! relationship; otherwise the reason the delete cascade found first. The
+//! cascade walks the plan's deletes in id order, so the same plan reports the
+//! same reasons on every run. Finding every reason a record also has would mean reading records
 //! the cascade has already removed again, so it is not done: the cost stays
 //! one map entry per removal, recorded where the removal already happens.
 
@@ -23,8 +23,8 @@ pub enum RemovalReason {
     /// and what annotated it, or a relationship the patch's object moved
     /// out of.
     Replaced,
-    /// An opening or projection left without its host relationship: IFC ties
-    /// each to exactly one element.
+    /// An opening, projection or surface feature left without its host
+    /// relationship: IFC ties each to exactly one element.
     Unhosted,
     /// It names a removed record through a single-valued attribute (a
     /// relationship whose relating object went, a placement relative to a

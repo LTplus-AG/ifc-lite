@@ -14,10 +14,13 @@
  */
 
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { copyLiftedPositions } from '@/lib/held-lift';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { remeshAuthoredElement } from './authoredFallbackMesh.js';
+import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerState } from '../index.js';
+import type { EffectiveEntity } from '../../lib/effective-entity.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { correctPreAlignmentTail, type PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
@@ -35,6 +38,17 @@ export function completeEntityRemoval(get: Get, set: Set, modelId: string, expre
   }
 }
 
+/** `Representation` of an IfcProduct, in every schema. */
+const REPRESENTATION_SLOT = 6;
+
+/**
+ * Whether the scene may draw `entity`: an IfcProduct, unless its attributes state that it has no Representation. In
+ * doubt the answer is yes, as a deleted element must not stay on screen; a wrong count of hidden elements does less harm.
+ */
+export function mayBeDrawn({ type, attributes }: EffectiveEntity): boolean {
+  return attributes[REPRESENTATION_SLOT] !== null && getInheritanceChainAcrossSchemas(type).includes('IfcProduct');
+}
+
 /** What `removedMeshes` holds per stashed entity: the pristine (unrotated)
  *  mesh bytes to re-append, plus — when the model was federation-aligned at
  *  delete time — that mesh's true `preAlignment` baseline (#4970): `inModelFrame`
@@ -49,9 +63,9 @@ export interface RemovedMeshStash {
 /**
  * Stash the entity's mesh(es) into `removedMeshes` (keyed by
  * `${modelId}:${expressId}`) and prune them from `geometryResult` — shared
- * by `removeEntity` and `CREATE_ENTITY` undo. Returns false (nothing to
- * prune, e.g. colour-merged or no mesh) so the caller can fall back to
- * hiding instead.
+ * by `removeEntity` and `CREATE_ENTITY` undo. Returns false when the entity
+ * may still be drawn (it had no mesh of its own to prune, or has a part in a
+ * colour-merged mesh too) so the caller can fall back to hiding instead.
  */
 export function stashAndPruneEntityMesh(
   get: Get,
@@ -85,7 +99,7 @@ export function stashAndPruneEntityMesh(
       if (idx < 0 || idx >= snap.positions.length) return undefined;
       const origin = snap.origins[idx];
       return {
-        positions: new Float32Array(snap.positions[idx]),
+        positions: copyLiftedPositions(snap.positions[idx]),
         normals: snap.normals[idx] ? new Float32Array(snap.normals[idx]!) : undefined,
         origin: origin ? [...origin] : undefined,
         geometryAabb: snap.geometryAabbs[idx],
@@ -100,7 +114,7 @@ export function stashAndPruneEntityMesh(
   });
   get().pruneGeometryMeshes(new Set([globalId]));
   get().setPendingMeshRemovals(new Set([globalId]));
-  return true;
+  return !allMeshes.some((m) => hostsOtherEntities(m) && m.entityIds!.includes(globalId));
 }
 
 /**

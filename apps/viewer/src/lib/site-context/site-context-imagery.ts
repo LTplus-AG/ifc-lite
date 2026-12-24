@@ -27,8 +27,8 @@
  * requested for the same box at the same pixel size and drawn over the aerial
  * image (or over the flat terrain colour when no imagery is asked for) in the
  * publisher's own legend colours, unaltered. Either layer can be switched on
- * or off by draping again: each draped mesh remembers the core mesh it was
- * made from, so a second drape starts from the core's UVs, and with neither
+ * or off by draping again: each image remembers the way back to the core's
+ * UVs, so a second drape starts from those, and with neither
  * layer the core meshes come back untextured.
  */
 
@@ -41,6 +41,8 @@ import { getGlobalRenderer } from '@/hooks/useBCF';
 import { createSiteContextResponseCache } from './response-cache';
 import { assertHazardShowsSomething, composeLayers } from './site-context-layer-compose';
 import { swisstopoFetch } from './swisstopo-fetch';
+import { rememberUndraped, undrapedMesh } from './terrain-undraped';
+import { forgetCoveredImages } from './uncut-terrain';
 
 /** Ground sample distance of the drape over the whole site; 25 cm reads well from the air. */
 const COARSE_GSD = 0.25;
@@ -226,20 +228,30 @@ interface DrapeLevel {
 
 const SOURCE_NAMES = ['SWISSIMAGE', 'The overland flow map'] as const;
 
-/** The core mesh each draped copy was made from, so a later drape starts from the core's UVs. */
-const coreMeshOf = new WeakMap<MeshData, MeshData>();
+/** Texture coordinates in the bordered image over `box` → the core UVs over `site`. */
+function coreUvs(image: Float32Array, width: number, height: number, box: PlanBox, site: PlanBox): Float32Array {
+  const inBox = image.map((value, i) => { const texels = i % 2 ? height : width; return (value * (texels + 2) - 1) / texels; });
+  return box === site ? inBox : remapUvs(inBox, box, site);
+}
+
+/** Both ways between the core UVs and an image over `box`. A function of its own: made in the drape, they would keep its images alive. */
+function imageWay(box: PlanBox, site: PlanBox, width: number, height: number) {
+  return {
+    toImage: (uvs: Float32Array) => siteContextGpuUvs(box === site ? uvs : remapUvs(uvs, site, box), width, height),
+    toTerrain: (image: Float32Array) => coreUvs(image, width, height, box, site),
+  };
+}
 
 /**
- * The core meshes behind `meshes`. A textured mesh without a recorded core is
- * refused: its UVs are already the texture's, and draping from them again
- * would misplace the image.
+ * The meshes behind `meshes` as the core made them, in today's place and with the pads cut since.
+ * One with an image from elsewhere is refused: its UVs are the texture's, and draping from them
+ * again would misplace the image.
  */
 function coreMeshes(meshes: readonly MeshData[]): MeshData[] {
   return meshes.map((mesh) => {
-    const core = coreMeshOf.get(mesh);
-    if (core) return core;
-    if (mesh.textureRef) throw new Error('This terrain was changed after it was draped; load the site context again to change its layers.');
-    return mesh;
+    const core = undrapedMesh(mesh);
+    if (!core) throw new Error('This terrain was changed after it was draped; load the site context again to change its layers.');
+    return core;
   });
 }
 
@@ -253,7 +265,7 @@ function uploadTerrain(modelId: string, geometry: GeometryResult, meshes: MeshDa
   if (!uploaded.ok) throw new Error(`The terrain layers could not be uploaded to the GPU (${uploaded.reason}).`);
   const next = { ...geometry, meshes };
   const latest = useViewerStore.getState();
-  if (latest.geometryResult === geometry) latest.setGeometryResult(next);
+  if (latest.geometryResult === geometry) latest.setGeometryResult(modelId, next);
   latest.updateModel(modelId, { geometryResult: next });
   renderer.requestRender();
 }
@@ -302,7 +314,8 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
 
   if (!layers.imagery && !layers.hazard) {
     const geometry = model.geometryResult;
-    uploadTerrain(modelId, geometry, core, core.filter((mesh) => mesh.uvs));
+    uploadTerrain(modelId, geometry, core, core.filter((mesh, i) => mesh.uvs || mesh !== geometry.meshes[i]));
+    forgetCoveredImages(modelId);
     useViewerStore.getState().updateSiteContextModel(modelId, { imagery: undefined, hazard: undefined });
     return;
   }
@@ -350,16 +363,17 @@ async function drapeLayers(modelId: string, layers: TerrainDrapeLayers, signal?:
     if (!mesh.uvs) return;
     const level = fineLevel && fine?.indices.has(index) ? fineLevel : coarseLevel;
     if (!level?.texture) return;
-    const uvs = level.box === site ? mesh.uvs : remapUvs(mesh.uvs, site, level.box);
+    const way = imageWay(level.box, site, level.texture.imageWidth, level.texture.imageHeight);
+    const textureRef = { textureId: level.textureId, url: label, repeatS: false, repeatT: false };
     const draped: MeshData = {
       ...mesh,
-      uvs: siteContextGpuUvs(uvs, level.texture.imageWidth, level.texture.imageHeight),
-      textureRef: { textureId: level.textureId, url: label, repeatS: false, repeatT: false },
+      uvs: way.toImage(mesh.uvs),
+      textureRef,
       textureBitmap: level.texture.bitmap,
       // `texture(uv) × baseColor`: white passes the image through untinted.
       color: [1, 1, 1, mesh.color[3]],
     };
-    coreMeshOf.set(draped, mesh);
+    rememberUndraped(textureRef, { color: mesh.color, uvs: way, reachesAll: true });
     meshes[index] = draped;
     changed.push(draped);
   });

@@ -458,6 +458,12 @@ expansion, a request exceeding 262,144 reverse edge attempts or 16,777,216
 UTF-16 code units raises a `RangeError` instead of returning a partial list.
 Direct lookup with `pathIndex.resolvePath(path)` remains available.
 
+A node may have slashes in its own path, such as `/wall`. A layer entry whose
+path is made of child names, such as `wall/Window` where that child is the node
+`win`, is left out with a warning, because it would replace `win` in every
+reference to `wall/Window`. Use the path of the child itself, or give the entry
+a class if it is a node of its own.
+
 Composition follows explicit child names iteratively, bounded by the number
 of segments in the input. Repeated inherited steps reuse the resolved child.
 Both standalone and federated readers recheck inheritance aliases before
@@ -1171,6 +1177,8 @@ absent on stores not parsed from STEP here.
 from the current conversion, including its optional axis scale factors.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
+
+`buildClassificationUsageTree(store, mutationView)` answers the reverse question for a whole model: which classifications are used, how their references nest through `ReferencedSource`, and which elements carry each one. Classifications with the same `Name` form one node whose `editions` list every distinct `Source` and `Edition`; references merge only when classification, code and name agree. A reference on a type is listed under the type's occurrences. `no-system` holds references that end without an `IfcClassification`, and `unresolved` holds broken chains and IFC2X3 `IfcClassificationNotation` targets. The result is memoised per store until an edit can change it, so an unrelated property edit returns the same tree; it must not be modified.
 
 ## Material occurrence precedence
 

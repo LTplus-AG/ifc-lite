@@ -16,7 +16,7 @@
  *      scan (`lookupSortedKeys`) touching only the 1–4 pages covering a tile's IDs.
  */
 
-import { shortRead } from './opfs-storage-error.js';
+import { shortRead, shortWrite } from './opfs-storage-error.js';
 
 export interface SyncAccessHandleLike {
   getSize(): number;
@@ -151,7 +151,7 @@ export class SortedU32PairTable {
     const byteLen = w * 8;
     const bytes = new Uint8Array(this.sortBuf.buffer, 0, byteLen);
     const written = this.runHandle.write(bytes, { at: this.runWritePos });
-    if (written !== byteLen) throw new Error(`SortedU32PairTable: short run write (${written}/${byteLen})`);
+    if (written !== byteLen) throw shortWrite('SortedU32PairTable: short run write', written, byteLen);
     this.runs.push({ offset: this.runWritePos, count: w });
     this.runWritePos += byteLen;
     this.bufCount = 0;
@@ -239,7 +239,7 @@ export class SortedU32PairTable {
       if (fencesOut) fencesOut.push(outBuf[0]!);
       const byteLen = outCount * 8;
       const written = dest.write(new Uint8Array(outBuf.buffer, 0, byteLen), { at: writeAt });
-      if (written !== byteLen) throw new Error(`SortedU32PairTable: short SST write (${written}/${byteLen})`);
+      if (written !== byteLen) throw shortWrite('SortedU32PairTable: short SST write', written, byteLen);
       writeAt += byteLen;
       outCount = 0;
     };
@@ -367,5 +367,18 @@ export class SortedU32PairTable {
       }
     }
     return null;
+  }
+
+  /** The first key of each of these values, as `[key, value, ...]`. One scan for all, so many take no longer than one. */
+  findFirstKeysForValues(values: Uint32Array): Uint32Array {
+    const left = new Set(values), found: number[] = [];
+    for (let pg = 0; pg < this.fences.length && left.size; pg++) {
+      const count = this.readPage(pg);
+      for (let i = 0; i < count; i++) {
+        const value = this.pageScratch[i * 2 + 1]! >>> 0;
+        if (left.delete(value)) found.push(this.pageScratch[i * 2]! >>> 0, value);
+      }
+    }
+    return Uint32Array.from(found);
   }
 }

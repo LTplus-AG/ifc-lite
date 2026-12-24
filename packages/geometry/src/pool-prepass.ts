@@ -179,11 +179,12 @@ export function installPoolPrepass(host: PrepassHost) {
           if (sparse && !sparse.ready) sparse.offerSortedIndex(ids, starts, lengths);
           else console.log(`[stream] pre-pass entity-index arrived @ ${elapsed()}ms (already delivered via shards; ignoring)`);
         } else {
-          // TODO(#3699): the Rust pre-pass emits no malformed count yet, so
-          // this is undefined ("nothing reported"), carried as such.
+          // The engine says whether it dropped a damaged record, not how many.
+          // An older engine says nothing, which must not read as a clean scan.
+          const damaged = evt.malformedRecordFound;
           setup.deliverEntityIndex(ids, starts, lengths, 'prepass',
             (evt.oversizedIdCount as number | undefined) ?? 0,
-            evt.malformedRecordCount as number | undefined);
+            typeof damaged === 'boolean' ? Number(damaged) : undefined);
         }
       } else if (evt.type === 'global-key-plan-complete') { // the pre-pass's staged content-key plan finished (profile only)
         trace.milestone('prepass.keyPlan'); console.log(`[stream] global-key-plan-complete @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);

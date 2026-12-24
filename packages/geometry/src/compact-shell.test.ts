@@ -306,13 +306,13 @@ describe('bounds without decoding', () => {
   it('stands a shell in by its box', () => {
     const meshes = adopted([testCompactBox(3, [100.5, 0, -7], 2)]);
     const plain: MeshData = { expressId: 9, positions: new Float32Array([0, 0, 0, 1, 1, 1, 2, 0, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] };
-    const view = boundsView([plain, ...meshes]);
+    const view = boundsView([plain, ...meshes], [1e7, 1e5]);
     expect(view[0]).toBe(plain);
     const o = view[1].origin!;
     const corners = [0, 3].map((v) => [0, 1, 2].map((a) => o[a] + view[1].positions[v + a]));
     expect(corners).toEqual([[100.5, 0, -7], [102.5, 2, -5]]);
     expect(Array.from(compactBounds(meshes[0].compact!))).toEqual([100.5, 0, -7, 102.5, 2, -5]);
-    expect(boundsView([plain])[0]).toBe(plain);
+    expect(boundsView([plain], [1e7])[0]).toBe(plain);
     expect(decoded().meshes).toBe(0);
   });
 
@@ -327,12 +327,45 @@ describe('bounds without decoding', () => {
     expect(meshes.every((mesh) => mesh.compact)).toBe(true);
   });
 
+  it('measures a shell across the 100 km limit by its vertices, without keeping the decode', () => {
+    // The corners of its box are (99998, 0, 0) and (100001, 5, 1): the second lies outside, and with it y = 5.
+    const [shell] = adopted([{ expressId: 1, vertices: [[99_998, 0, 0], [99_999, 5, 0], [100_001, 0, 1]],
+      normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], triangles: [[0, 1, 2]] }]);
+    const before = compactHydrationStats();
+    const handler = new CoordinateHandler();
+    handler.setWasmMetadata(1, { x: 2_600_000, y: 1_200_000, z: 0 });
+    processBatchBounds(handler, [shell]);
+    expect(handler.getFinalCoordinateInfo().shiftedBounds).toEqual({ min: { x: 99_998, y: 0, z: 0 }, max: { x: 99_999, y: 5, z: 0 } });
+    expect(compactHydrationStats()).toEqual(before);
+  });
+
+  it('reads no vertex for the 100 km limit in a model that was not moved', () => {
+    const across = () => adopted([{ expressId: 1, vertices: [[99_998, 0, 0], [99_999, 5, 0], [100_001, 0, 1]],
+      normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1]], triangles: [[0, 1, 2]] }]);
+    const standIn = (rtc: { x: number; y: number; z: number } | null) => {
+      const handler = new CoordinateHandler();
+      handler.setWasmMetadata(1, rtc);
+      return boundsView(across(), handler.boundsLimits())[0].positions.length / 3;
+    };
+    expect(standIn(null), 'two corners of its box').toBe(2);
+    expect(standIn({ x: 2_600_000, y: 1_200_000, z: 0 }), 'its three vertices').toBe(3);
+  });
+
+  it('decodes each used record once for a bounds pass, and none that no triangle uses', () => {
+    const [shell] = adopted([{ expressId: 1, vertices: [[99_998, 0, 0], [99_999, 5, 0], [100_001, 0, 1], [100_002, 9, 9]],
+      normals: [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]], triangles: [[0, 1, 2], [2, 1, 0]] }]);
+    const [view] = boundsView([shell], [1e5]);
+    const world = Array.from(view.positions, (v, i) => v + view.origin![i % 3]);
+    expect(world).toEqual([99_998, 0, 0, 99_999, 5, 0, 100_001, 0, 1]);
+  });
+
   it('turns shells into f32 meshes where the handler recentres positions itself', () => {
     const real = new CoordinateHandler();
     const shift = { x: 499_999, y: 0, z: 299_999 };
     const meshes = adopted([testCompactBox(3, [500_000, 20, 300_000], 2)]);
     processBatchBounds({
       processMeshesIncremental: () => undefined,
+      boundsLimits: () => [1e7, 1e5],
       getOriginShift: () => shift,
       shiftPositions: (positions, by) => real.shiftPositions(positions, by),
     }, meshes);
@@ -360,7 +393,7 @@ describe('the eager part before the decoder is loaded', () => {
     const plain: MeshData = { expressId: 1, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array(3), color: [1, 1, 1, 1] };
     fresh.adoptCompactMeshes([plain], undefined);
     const seen: MeshData[][] = [];
-    fresh.processBatchBounds({ processMeshesIncremental: (batch) => { seen.push(batch); }, getOriginShift: () => ({ x: 0, y: 0, z: 0 }), shiftPositions: () => undefined }, [plain]);
+    fresh.processBatchBounds({ processMeshesIncremental: (batch) => { seen.push(batch); }, boundsLimits: () => [1e7], getOriginShift: () => ({ x: 0, y: 0, z: 0 }), shiftPositions: () => undefined }, [plain]);
     expect(seen).toEqual([[plain]]);
     const { payload } = workerBatch([testCompactBox(1, [0, 0, 0], 1)]);
     expect(() => fresh.adoptCompactMeshes([plain], [payload])).toThrow(/loadCompactGeometry/);

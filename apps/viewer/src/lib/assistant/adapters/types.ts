@@ -78,6 +78,8 @@ export interface EvidenceAdapter {
   descriptionKey: TranslationKey;
   rowMeaningKey: TranslationKey;
   unavailableKey: TranslationKey;
+  /** A more exact reason than `unavailableKey`, read from the summary frozen at capture; null when there is none. */
+  unavailableReason?: (summary: unknown) => TranslatableMessage | null;
   suggestionKeys: readonly TranslationKey[];
   readiness: (state: ViewerState) => AdapterReadiness;
   /** For native state outside the viewer store: notifies readiness and frozen-identity changes. */

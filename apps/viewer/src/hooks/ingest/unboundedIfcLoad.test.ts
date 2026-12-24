@@ -10,9 +10,14 @@ import { createElement } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
+import { dismiss, getToasts } from '@/components/ui/toast-store.js';
+import { resolve as translate } from '@/i18n/registry.js';
+import { __resetStaleDeploymentForTests } from '@/lib/stale-deployment.js';
 import { useViewerStore } from '@/store/index.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
+import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
 import type { UnboundedManifest } from '../../lib/unbounded/opfs-storage-host.js';
+import { encodeTilePayload, serializeTilesMeta, type UnboundedTileMeta } from '../../lib/unbounded/tile-codec.js';
 import { GEOMETRY_OUTPUT_REVISION } from '../geometryCacheKey.js';
 import { retryWebGPU } from '../useWebGPU.js';
 import { loadUnboundedIfc } from './unboundedIfcLoad.js';
@@ -24,6 +29,7 @@ const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 
 afterEach(() => {
   cleanup();
+  for (const { id } of getToasts()) dismiss(id);
   setGlobalRendererRef({ current: previousRenderer });
   for (const [key, descriptor] of [['gpu', gpu], ['storage', storage]] as const) {
     if (descriptor) Object.defineProperty(navigator, key, descriptor);
@@ -33,11 +39,11 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'Worker');
 });
 
-function harness(signal = new AbortController().signal) {
+function harness(signal = new AbortController().signal, fallbackAllowed = false) {
   const errors: { message: string; code: string; retry: unknown }[] = [];
   let settled = 0, begun = 0;
   const load = loadUnboundedIfc({
-    file: new File(['ISO-10303-21;'], 'large.ifc'), modelId: 'large', signal, isCurrent: () => !signal.aborted,
+    file: new File(['ISO-10303-21;'], 'large.ifc'), modelId: 'large', signal, fallbackAllowed, isCurrent: () => !signal.aborted,
     begin: () => { begun++; }, publish: () => {}, settle: () => { settled++; },
     onError: (message, code, retry) => { errors.push({ message, code, retry }); },
   });
@@ -644,6 +650,8 @@ function makeStubRenderer(
       getTarget: () => ({ ...target }),
       getUp: () => ({ ...up }),
       getFOV: () => fov,
+      getAspect: () => 1.5,
+      getActiveLensShift: () => ({ x: 0, y: 0 }),
       getProjectionMode: () => projectionMode,
       getOrthoSize: () => orthoSize,
       setPosition: (x: number, y: number, z: number) => { position = { x, y, z }; },
@@ -1201,14 +1209,34 @@ it('retains warm preview across initial reconciliation and aborts before onReady
   });
 });
 
-/** Answer the storage and scan workers for one cold scan or one saved index. A cold scan's result waits for `release` and fails when it rejects. */
-function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, release = Promise.resolve(), fails = () => undefined }: {
-  open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number; release?: Promise<void>;
+const NOWHERE = { boundsMinYup: [-50, -50, -50] as [number, number, number], boundsMaxYup: [50, 50, 50] as [number, number, number] };
+const unplacedTiles = (places: readonly number[]): UnboundedTileMeta[] => places.map((_, i) => (
+  { tileId: i + 1, min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5], sampleProductId: i + 1, productCount: 1, rgba8: 0, suppressHlod: true, unplaced: true }));
+const tileAt = (tileId: number, at: number) => encodeTilePayload({
+  tileId, originYup: [0, 0, 0], boundsMin: [at, 0, 0], boundsMax: [at + 10, 10, 10],
+  productIds: Uint32Array.of(tileId), productColors: Uint32Array.of(0xff123456),
+  opaquePages: [{ vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }],
+  transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles: 1, instanceCount: 0,
+});
+
+/**
+ * Answer the storage and scan workers for one cold scan or one saved index. A cold scan starts after `scout`;
+ * its result waits for `release` and fails when it rejects. No saved index matches its file, so each is rebuilt.
+ */
+function serveStreamingIndex({
+  open, file, blocks, warmPayload, lengthScale, spatialTree, nodes, totalEntities = 1, scout = Promise.resolve(), release = Promise.resolve(),
+  fails = () => undefined, unplacedAt,
+}: {
+  open: 'cold' | 'warm'; lengthScale: number; spatialTree: ArrayBuffer; nodes: object[]; totalEntities?: number;
+  scout?: Promise<void>; release?: Promise<void>;
   /** The browser's error for a request to the storage worker. */
   fails?: (kind: string) => { name: string; error: string } | undefined;
+  /** The scan finds no position for any object, and gives its usual box for that. The tiles 1, 2, ... are 10 m boxes at these places. */
+  unplacedAt?: readonly number[];
 } & Awaited<ReturnType<typeof makeWarmFixture>>) {
   const warm = open === 'warm'
-    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities }, spatialTreeBuf: spatialTree }
+    ? { ...warmPayload, manifest: { ...warmPayload.manifest, lengthScale, totalEntities, ...(unplacedAt && { ...NOWHERE, tileCount: unplacedAt.length }) },
+      spatialTreeBuf: spatialTree, ...(unplacedAt && { tilesMetaBuf: serializeTilesMeta(unplacedTiles(unplacedAt)) }) }
     : { hit: false };
   const none = new Uint32Array(0);
   const pairs = { keys: none, values: none };
@@ -1218,19 +1246,19 @@ function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spa
   });
   Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
     onmessage?: (event: MessageEvent) => void;
-    postMessage(msg: { id?: number; kind?: string }) {
+    postMessage(msg: { id?: number; kind?: string; tileId?: number }) {
       const reply = (data: object) => queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
       const failure = msg.id !== undefined && msg.kind ? fails(msg.kind) : undefined;
       if (failure) reply({ id: msg.id, ok: false, ...failure });
       else if (msg.kind === 'probeSyncAccessHandle') reply({ id: msg.id, ok: true, supported: true });
       else if (msg.kind === 'checkWarm') reply({ id: msg.id, ok: true, ...warm });
-      else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: null });
-      else if (msg.kind === 'scout') reply({ kind: 'scoutDone', scout: {
+      else if (msg.kind === 'readCachedTile') reply({ id: msg.id, ok: true, buffer: unplacedAt ? tileAt(msg.tileId!, unplacedAt[msg.tileId! - 1]!) : null });
+      else if (msg.kind === 'scout') void scout.then(() => reply({ kind: 'scoutDone', scout: {
         schema: 'IFC4', lengthScale, planeAngleToRadians: Math.PI / 180, rtcZup: [0, 0, 0], needsShift: false,
         preamble: new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;"),
         blocks, firstProductIds: none, repMapIds: none, voidKeys: none, voidVals: none, styleKeys: none, styleVals: none,
         matKeys: none, matVals: none, typeKeys: none, typeVals: none, window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
-      } });
+      } }));
       else if (msg.kind === 'scanFull') void release.then(() => {
         reply({ kind: 'scanBatch', bytesScanned: file.size, totalEntities, batch: {
           props: pairs, types: pairs, voids: pairs, styles: pairs, materials: pairs, tileProducts: pairs,
@@ -1238,8 +1266,8 @@ function serveStreamingIndex({ open, file, blocks, warmPayload, lengthScale, spa
         } });
         reply({ kind: 'scanComplete', result: {
           blocks, knownRepMapIds: none, stripeHashes: ['0123456789abcdef'], spatialTree: { nodes },
-          tiles: [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
-          boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+          tiles: unplacedAt ? unplacedTiles(unplacedAt) : [{ tileId: 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1, productCount: 1, rgba8: 0 }],
+          ...(unplacedAt ? NOWHERE : { boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1] }),
           totalEntities, totalProducts: 1, oversizedIdCount: 0, truncatedRecordCount: 0,
         } });
       }, (error: Error) => reply({ kind: 'error', error: error.message }));
@@ -1372,6 +1400,82 @@ function addStreamingModel(id: string) {
   });
 }
 
+for (const open of ['cold', 'warm'] as const) for (const moves of [false, true]) {
+  it(`${moves ? 'leaves the camera where the user put it' : 'shows the model once'} when only its tiles tell where it is, on a ${open} open (#14888)`, async () => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const fixture = await makeWarmFixture('unplaced.ifc', 33);
+      serveStreamingIndex({ ...fixture, open, lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }), unplacedAt: [80_000, 95_000] });
+      const { renderer, layer, cameraPose } = makeStubRenderer(device), camera = renderer.getCamera();
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      /** Draw frames until nothing is loaded any more. The view is judged ten times a second at most. */
+      const draw = async () => {
+        for (let i = 0; i < 4; i++) {
+          const { x, y, z } = camera.getPosition();
+          layer()!.onCameraFrame!([x, y, z], 1, 800);
+          await new Promise(resolve => setTimeout(resolve, 110));
+        }
+      };
+      try {
+        await loadUnboundedIfc({
+          file: fixture.file, modelId: 'unplaced', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => addStreamingModel('unplaced'), publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('unplaced')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.deepEqual(cameraPose().target, { x: 0, y: 0, z: 0 }, 'nobody knows better yet');
+        if (moves) camera.setPosition(1, 2, 3);
+        await draw();
+        if (moves) {
+          assert.deepEqual([cameraPose().position, cameraPose().target], [{ x: 1, y: 2, z: 3 }, { x: 0, y: 0, z: 0 }]);
+          return;
+        }
+        assert.deepEqual(cameraPose().target, { x: 80_005, y: 5, z: 5 });
+        assert.equal(layer()!.hasTile!(1), true, 'and the tile is loaded');
+        // The second tile gets its place as well, but the view stays.
+        camera.setPosition(95_020, 5, 5);
+        await draw();
+        assert.equal(layer()!.hasTile!(2), true);
+        assert.deepEqual(cameraPose().target, { x: 80_005, y: 5, z: 5 });
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    });
+  });
+}
+
+for (const [count, missing] of [[96, false], [97, true]] as const) {
+  it(`${missing ? 'tells' : 'has nothing to tell'} the model when ${count} tiles are in view and 96 have a place (#14618)`, async () => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const fixture = await makeWarmFixture('crowded.ifc', 33);
+      serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }), unplacedAt: Array<number>(count).fill(0) });
+      const { renderer, layer } = makeStubRenderer(device);
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      const says = () => useViewerStore.getState().models.get('crowded')?.streamingPartsMissing;
+      try {
+        await loadUnboundedIfc({
+          file: fixture.file, modelId: 'crowded', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => addStreamingModel('crowded'), publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('crowded')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.equal(says(), undefined);
+        layer()!.onCameraFrame!([17, 15, 17], 1, 800);
+        await waitFor(() => layer()!.hasTile!(96) && says() !== undefined, 'the view is at rest');
+        for (let i = 0; i < 50; i++) await setImmediate();
+        assert.equal(says(), missing);
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    });
+  });
+}
+
 const NOT_FOUND = { name: 'NotFoundError', error: 'A requested file or directory could not be found at the time an operation was processed.' };
 const FULL = { name: 'QuotaExceededError', error: 'The operation failed because it would cause the application to exceed its storage quota.' };
 for (const [when, failing, failure, code, says] of [
@@ -1379,13 +1483,15 @@ for (const [when, failing, failure, code, says] of [
   ['the browser drops the files of a saved model before its first tile is read', 'readCachedTile', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the browser drops the files while the model is indexed', 'finalizeCold', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the browser drops the files of an open model', 'tiles', { name: 'InvalidStateError', error: 'getSize failed' }, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['a search by GlobalId is the first to miss the files', 'lookupGuid', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
+  ['the properties of an element are the first to miss the files', 'lookupEntityRels', NOT_FOUND, 'unbounded_storage_lost', /can no longer read the working files.*Load the file again/],
   ['the disk is full while the model is indexed', 'finalizeCold', FULL, 'unbounded_storage_full', /storage is full/],
 ] as const) {
   it(`ends the model with a plain message and a Retry when ${when} (#14704)`, async () => {
     withWebGPU();
     await withFakeGpuGlobals(async (device) => {
       const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
-      const fixture = await makeWarmFixture('dropped.ifc', 33);
+      const fixture = await makeWarmFixture('dropped.ifc', 33, "#1=IFCWALL('0000000000000000000001',$,$,$,$,$,$,$,$);");
       const open = failing === 'readCachedTile' ? 'warm' : 'cold';
       serveStreamingIndex({
         ...fixture, open, lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }),
@@ -1407,6 +1513,11 @@ for (const [when, failing, failure, code, says] of [
           await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
           layer()!.onCameraFrame!([5, 5, 5], 1, 800);
         }
+        if (failing === 'lookupGuid' || failing === 'lookupEntityRels') {
+          await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+          const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
+          await assert.rejects(failing === 'lookupGuid' ? store.findByGlobalIdAsync('0000000000000000000001') : store.getPropertiesAsync(1), { name: failure.name });
+        }
         await waitFor(() => errors.length > 0, 'the failure is reported');
         assert.deepEqual(errors.map(e => e.code), [code]);
         assert.match(errors[0]!.message, says);
@@ -1421,6 +1532,120 @@ for (const [when, failing, failure, code, says] of [
     });
   });
 }
+
+it('ends the model when a search finds its files gone while no 3D view is mounted (#14797)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('no-view.ifc', 33, "#1=IFCWALL('0000000000000000000001',$,$,$,$,$,$,$,$);");
+    let release!: () => void;
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }),
+      release: new Promise(resolve => { release = resolve; }), fails: kind => (kind === 'lookupGuid' ? NOT_FOUND : undefined) });
+    const { renderer, layer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    const codes: string[] = [];
+    const model = () => useViewerStore.getState().models.get('no-view');
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'no-view', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('no-view'), publish: () => {}, settle: () => {}, onError: (_message, code) => { codes.push(code); },
+      });
+      setGlobalRendererRef(null);
+      assert.equal(layer(), null, 'the view is gone before the index is there');
+      release();
+      await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+      const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
+      await assert.rejects(store.findByGlobalIdAsync('0000000000000000000001'), { name: 'NotFoundError' });
+      for (let i = 0; i < 20; i++) await setImmediate();
+      assert.deepEqual([codes, model()?.loadState], [['unbounded_storage_lost'], 'error']);
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
+it('leaves a new model alone when lookups of the one it replaced fail late (#14797)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('replaced.ifc', 33, "#1=IFCWALL('0000000000000000000001',$,$,$,$,$,$,$,$);");
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+    const late: (() => void)[] = [];
+    const Served = globalThis.Worker as unknown as new () => { postMessage(msg: { id?: number; kind?: string }): void; onmessage?: (event: MessageEvent) => void };
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+      override postMessage(msg: { id?: number; kind?: string }) {
+        if (msg.kind !== 'lookupGuid' && msg.kind !== 'lookupEntityRels') super.postMessage(msg);
+        else late.push(() => this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: false, ...NOT_FOUND } })));
+      }
+    } });
+    const { renderer, layer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    const errors: string[] = [];
+    const model = () => useViewerStore.getState().models.get('same-id');
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'same-id', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('same-id'), publish: () => {}, settle: () => {}, onError: message => { errors.push(message); },
+      });
+      await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+      const store = model()!.ifcDataStore as unknown as UnboundedDataStore;
+      const lookups = Promise.allSettled([store.findByGlobalIdAsync('0000000000000000000001'), store.getPropertiesAsync(1)]);
+      await waitFor(() => late.length === 2, 'both lookups wait');
+      addStreamingModel('same-id');
+      assert.equal(layer(), null, 'the replaced model has left the view');
+      for (const answer of late) answer();
+      assert.deepEqual((await lookups).map(result => result.status), ['rejected', 'rejected']);
+      for (let i = 0; i < 20; i++) await setImmediate();
+      assert.deepEqual([errors, model()?.loadState], [[], 'streaming-geometry']);
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
+it('ends an open model with one message and a Retry when its storage worker is lost, also while nothing waits for it (#14653)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('lost-worker.ifc', 33);
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+    const workers: { onerror?: (event: { message: string }) => void }[] = [];
+    const Served = globalThis.Worker;
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+      constructor(url: URL) { super(url); workers.push(this as never); }
+    } });
+    const { renderer, layer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    const errors: { message: string; code: string; retry: unknown }[] = [];
+    const model = () => useViewerStore.getState().models.get('lost');
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'lost', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('lost'),
+        publish: () => {}, settle: () => {}, onError: (message, code, retry) => { errors.push({ message, code, retry }); },
+      });
+      await waitFor(() => model()?.metadataLoadState === 'lazy', 'the index is installed');
+      const started = workers.length;
+      workers[0]!.onerror?.({ message: 'gone' }); // The session starts its storage worker first.
+      await waitFor(() => errors.length > 0, 'the loss is reported');
+      for (let i = 0; i < 20; i++) await setImmediate();
+      assert.deepEqual(errors.map(({ code, retry }) => [code, retry]), [['unbounded_storage_lost', undefined]]);
+      assert.match(errors[0]!.message, /can no longer read the working files.*Load the file again/);
+      assert.equal(model()?.loadState, 'error');
+      assert.equal(model()?.loadError, errors[0]!.message);
+      assert.equal(layer(), null, 'no part of the model stays in the view');
+      assert.equal(workers.length, started, 'a crashed worker is not replaced');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
 
 const GIB = 1024 ** 3;
 for (const [why, storageApi, handles, code, retry, says] of [
@@ -1478,6 +1703,98 @@ for (const [what, code, says, ask] of [
   }
 });
 
+for (const missing of ['OPFS worker', 'IFC scanner worker']) it(`never loads a file whole because the script of the ${missing} is missing (#14928)`, async (t) => {
+  const site = t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
+  t.after(__resetStaleDeploymentForTests);
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture('missing-script.ifc');
+    serveStreamingIndex({ ...fixture, open: 'cold', lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }) });
+    const Served = globalThis.Worker as unknown as new () => { postMessage(msg: { id?: number }): void; onerror?: (event: Event) => void };
+    // The storage worker numbers its requests, the scanner does not. A browser fires a plain event for a 404.
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Served {
+      override postMessage(msg: { id?: number }) {
+        if ((msg.id !== undefined) === (missing === 'OPFS worker')) queueMicrotask(() => this.onerror?.(new Event('error')));
+        else super.postMessage(msg);
+      }
+    } });
+    setGlobalRendererRef({ current: makeStubRenderer(device).renderer });
+    const errors: string[] = [];
+    try {
+      // The error card shows it, and a newer version is looked for. Never the ordinary load.
+      await assert.rejects(loadUnboundedIfc({
+        file: fixture.file, modelId: 'missing-script', signal: new AbortController().signal, isCurrent: () => true, fallbackAllowed: true,
+        begin: () => addStreamingModel('missing-script'), publish: () => {}, settle: () => {}, onError: message => { errors.push(message); },
+      }), { message: translate('viewerShell.missingFile.message') });
+      assert.deepEqual([errors, getToasts(), site.mock.callCount()], [[], [], 1]);
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});
+
+it('never loads a file whole when the missing script is known before the browser fails to say how much room there is (#14928)', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 503 }));
+  t.after(__resetStaleDeploymentForTests);
+  withWebGPU();
+  setGlobalRendererRef({ current: readyRenderer });
+  let asked = 0;
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => ({}), estimate: () => { asked++; return new Promise(() => {}); } } });
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class {
+    onerror?: (event: Event) => void;
+    constructor() { queueMicrotask(() => this.onerror?.(new Event('error'))); }
+    postMessage() {}
+    terminate() {}
+  } });
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const run = harness(undefined, true);
+    const ended = assert.rejects(run.load, { message: translate('viewerShell.missingFile.message') });
+    for (let i = 0; !asked && i < 1000; i++) await setImmediate();
+    assert.ok(asked);
+    mock.timers.tick(30_000);
+    await ended;
+    assert.deepEqual([run.errors, getToasts(), run.begun()], [[], [], 0]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+for (const [why, prepare, says] of [
+  ['the WebGPU view is missing', () => { Reflect.deleteProperty(navigator, 'gpu'); setGlobalRendererRef(null); }, /streams .*WebGPU 3D view.*whole file is loaded/],
+  ['the storage cannot be used', () => serveRoom(undefined), /streams .*browser storage, which cannot be used.*whole file is loaded/],
+  ['the storage is too small', () => serveRoom({ quota: 0.9 * GIB, usage: 0.7 * GIB }), /needs far less memory.*takes 512 MiB .* only use 205 MiB.*whole file is loaded/],
+] as const) it(`says why a large file is loaded whole when ${why} (#14928)`, async () => {
+  withWebGPU();
+  setGlobalRendererRef({ current: readyRenderer });
+  prepare();
+  const run = harness(undefined, true);
+  assert.equal(await run.load, 'fallback');
+  assert.deepEqual(run.errors, []);
+  assert.equal(getToasts().length, 1);
+  assert.match(getToasts()[0]!.message, says);
+});
+
+function serveRoom(room: { quota: number; usage: number } | undefined) {
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: room && { getDirectory: async () => ({}), estimate: async () => room } });
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { postMessage() {} terminate() {} } });
+}
+
+for (const [what, value, code, retry, says] of [
+  ['has no workers', undefined, 'unbounded_storage_unsupported', null, /cannot store the working files/],
+  ['does not let one start', class { constructor() { throw new DOMException('blocked', 'SecurityError'); } }, 'unbounded_storage_check_failed', undefined, /could not be checked.*Try again/],
+] as const) it(`names the storage when the browser ${what} (#14797)`, async () => {
+  withWebGPU();
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value });
+  setGlobalRendererRef({ current: readyRenderer });
+  const run = harness();
+  await run.load;
+  assert.deepEqual(run.errors.map(e => [e.code, e.retry]), [[code, retry]]);
+  assert.match(run.errors[0]!.message, says);
+  assert.deepEqual([run.settled(), run.begun()], [1, 0]);
+});
+
 for (const [answer, persist] of [['refuses', async () => false], ['has not answered yet', () => new Promise<boolean>(() => {})]] as const) {
   it(`opens a 2 GiB file when the browser ${answer} to keep its storage (#14704)`, async () => {
     withWebGPU();
@@ -1513,3 +1830,133 @@ for (const [answer, persist] of [['refuses', async () => false], ['has not answe
     });
   });
 }
+
+/** Two projects: metres, then `second` as the prefix of the metre. Both texts have one length. */
+const twoProjects = (second: '.MILLI.' | '$') => ["ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;",
+  ...[['1', '$'], ['2', second.padEnd(7)]].flatMap(([p, prefix]) => [
+    `#${p}=IFCPROJECT('p${p}',$,'P',$,$,$,$,(),#${p}0);`, `#${p}0=IFCUNITASSIGNMENT((#${p}1));`,
+    `#${p}1=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);`]), 'ENDSEC;END-ISO-10303-21;'].join('\n');
+
+/** Stream a file of two projects as model `mixed`, from a cold scan or a saved index. */
+async function withTwoProjects(
+  open: 'cold' | 'warm', second: '.MILLI.' | '$', gates: { scout?: Promise<void>; release?: Promise<void>; lengthScale?: number },
+  check: (streamed: { file: File; units: () => unknown; warnings: () => string[] }) => Promise<void>,
+) {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+    const fixture = await makeWarmFixture(`mixed-${open}.ifc`, 21, twoProjects(second));
+    const nodes = [1, 2].map((expressId) => (
+      { expressId, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'P', parentId: 0, containedCount: 0 }));
+    serveStreamingIndex({ ...fixture, lengthScale: 1, ...gates, open, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+    const { renderer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    const reset = () => {
+      useViewerStore.getState().clearAllModels();
+      for (const { id } of getToasts()) dismiss(id);
+    };
+    reset();
+    try {
+      await loadUnboundedIfc({
+        file: fixture.file, modelId: 'mixed', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('mixed'),
+        publish: () => {}, settle: () => {}, onError: (message) => { assert.fail(message); },
+      });
+      await check({
+        file: fixture.file,
+        units: () => useViewerStore.getState().models.get('mixed')?.mixedProjectUnits,
+        warnings: () => getToasts().map(({ message }) => message).filter((message) => /different length units/.test(message)),
+      });
+    } finally {
+      reset();
+    }
+  });
+}
+
+const METRE_AND_MILLIMETRE = [{ kind: 'length', units: ['m', 'mm'], drawn: 'm' }];
+
+for (const open of ['cold', 'warm'] as const) {
+  it(`warns when a ${open} streaming open holds projects in metres and millimetres (#14566)`, () =>
+    withTwoProjects(open, '.MILLI.', {}, async ({ units, warnings }) => {
+      await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
+      assert.match(warnings()[0]!, /\(m, mm\).*in one unit \(m\)/);
+      assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    }));
+
+  it(`names the unit a ${open} streaming open is drawn in, not the first project's (#14566)`, () =>
+    withTwoProjects(open, '.MILLI.', { lengthScale: 0.001 }, async ({ units, warnings }) => {
+      await waitFor(() => Array.isArray(units()) && warnings().length > 0, 'the projects are compared');
+      assert.match(warnings()[0]!, /\(m, mm\).*in one unit \(mm\)/);
+      assert.deepEqual(units(), [{ kind: 'length', units: ['m', 'mm'], drawn: 'mm' }]);
+    }));
+
+  it(`stays quiet when a ${open} streaming open holds two metre projects (#14566)`, () =>
+    withTwoProjects(open, '$', {}, async ({ units, warnings }) => {
+      // The comparison stores its result, empty or not.
+      await waitFor(() => Array.isArray(units()), 'the projects are compared');
+      assert.deepEqual(units(), []);
+      assert.deepEqual(warnings(), []);
+    }));
+}
+
+for (const [how, replace] of [
+  ['closed and opened again', () => { useViewerStore.getState().removeModel('mixed'); addStreamingModel('mixed'); }],
+  ['replaced in place', () => addStreamingModel('mixed')],
+] as const) {
+  it(`a slow read says nothing about a model that was ${how} under the same id (#14566)`, async () => {
+    let release!: () => void, answer!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    await withTwoProjects('cold', '.MILLI.', { release: released }, async ({ file, units, warnings }) => {
+      const slice = file.slice.bind(file);
+      let asked = 0, served = 0;
+      Object.defineProperty(file, 'slice', { value: (start?: number, end?: number) => ({
+        arrayBuffer: async () => {
+          asked++;
+          await answered;
+          const bytes = await slice(start, end).arrayBuffer();
+          served++;
+          return bytes;
+        },
+      }) });
+      release();
+      await waitFor(() => asked > 0, 'the projects are being read');
+      replace();
+      useViewerStore.getState().updateModel('mixed', { mixedProjectUnits: [] });
+      answer();
+      // Until the old loader has read all it wants.
+      for (let quiet = 0; quiet < 20;) {
+        const before = asked;
+        await setImmediate();
+        quiet = asked === before && served === asked ? quiet + 1 : 0;
+      }
+      assert.ok(served > 1, 'premise: the old loader read on after the replacement');
+      assert.deepEqual(units(), [], 'the new model keeps its own report');
+      assert.deepEqual(warnings(), []);
+    });
+  });
+}
+
+it('drops the warning when a stale saved index is rebuilt from a file whose projects now agree (#14566)', async () => {
+  let scout!: () => void, release!: () => void;
+  const gates = {
+    scout: new Promise<void>((resolve) => { scout = resolve; }), release: new Promise<void>((resolve) => { release = resolve; }),
+  };
+  await withTwoProjects('warm', '.MILLI.', gates, async ({ file, units, warnings }) => {
+    await waitFor(() => warnings().length > 0, 'the saved index warns');
+    assert.deepEqual(units(), METRE_AND_MILLIMETRE);
+    // The file on disk changes; the rebuild reads the new content.
+    const changed = new Blob([new Uint8Array(55), twoProjects('$')]);
+    assert.equal(changed.size, file.size);
+    Object.defineProperty(file, 'slice', { value: (start?: number, end?: number) => changed.slice(start, end) });
+    scout();
+    await waitFor(() => useViewerStore.getState().models.get('mixed')?.cacheState === 'none', 'the rebuild has started');
+    assert.equal(units(), undefined, 'the old result does not outlive its index');
+    assert.deepEqual(warnings(), []);
+    release();
+    await waitFor(() => Array.isArray(units()), 'the new projects are compared');
+    assert.deepEqual(units(), []);
+    assert.deepEqual(warnings(), []);
+  });
+});

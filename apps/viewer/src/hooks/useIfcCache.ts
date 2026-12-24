@@ -9,6 +9,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
+import { atOneHeight } from '@/lib/held-lift';
 import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { useCallback } from 'react';
 import type { CacheDataStore, GeometryData } from '@ifc-lite/cache';
@@ -22,6 +23,7 @@ import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '../store/index.js';
+import { modelDataWriters } from './ingest/modelDataWriters.js';
 import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { getCached, setCached, deleteCached, writeOfHit, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
@@ -75,14 +77,10 @@ export interface CacheGeometryResult {
 export function useIfcCache() {
   const {
     setProgress,
-    setIfcDataStore,
-    setGeometryResult,
     appendGeometryBatch,
     setGeometryStreamingActive,
   } = useViewerStore(useShallow((s) => ({
     setProgress: s.setProgress,
-    setIfcDataStore: s.setIfcDataStore,
-    setGeometryResult: s.setGeometryResult,
     appendGeometryBatch: s.appendGeometryBatch,
     setGeometryStreamingActive: s.setGeometryStreamingActive,
   })));
@@ -117,6 +115,7 @@ export function useIfcCache() {
     isStale?: () => boolean,
     trace: LoadTrace = NOOP_LOAD_TRACE, // #6956: the J2 (warm open) spans land on the caller's load trace
   ): Promise<CacheLoadResult> => {
+    const { setIfcDataStore, setGeometryResult } = modelDataWriters(modelId);
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
     const supplyMoved = (): CacheLoadResult | null => (!instancedShardModelRemoved(modelId, shardGeneration) ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
@@ -179,7 +178,7 @@ export function useIfcCache() {
         }
 
         // Before anything draws: an entry with a shard that cannot be read throws, is deleted and the file is parsed.
-        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }); // an adoption drew its own
+        const shards = adopted ? [] : readCachedInstancedShards({ dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection }, cacheResult); // an adoption drew its own
         let allMeshes: MeshData[] = [];
         let superseded = false;
         let firstVisible: Promise<void> | undefined;
@@ -314,7 +313,7 @@ export function useIfcCache() {
       inflater.close();
       snapMod?.abandonAdoptedSceneSnapshot(adopted);
     }
-  }, [setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, setGeometryStreamingActive]);
+  }, [setProgress, appendGeometryBatch, setGeometryStreamingActive]);
 
   /**
    * Save parsed data and geometry to cache
@@ -325,7 +324,7 @@ export function useIfcCache() {
     geometry: GeometryData,
     sourceBuffer: ArrayBuffer | SharedArrayBuffer,
     fileName: string,
-    options: { lastModified?: number; fullSourceHash?: Promise<string | undefined> } = {}
+    options: { lastModified?: number; fullSourceHash?: Promise<string | undefined>; ownFrame?: boolean } = {}
   ): Promise<SnapshotEntry | null> => {
     // The raw source is never persisted (cacheTier.ts `planCacheWrite`): on
     // re-open the freshly read file buffer rehydrates the lazy accessors, so a
@@ -346,18 +345,17 @@ export function useIfcCache() {
       const runtime = await loadCacheRuntime();
       if (!runtime) return null;
       const { BinaryCacheReader, BinaryCacheWriter, SectionType, toCacheDataStore } = runtime;
-      const writer = new BinaryCacheWriter();
 
       // The cache package owns the schema mapping and entity count fallback.
       const cacheDataStore: CacheDataStore = toCacheDataStore(dataStore);
 
       console.log('[useIfcCache] Writing cache buffer...');
       let meshOrder: readonly MeshData[] | undefined;
-      const cacheBuffer = await writer.write(cacheDataStore, geometry, new Uint8Array(sourceBuffer), {
+      const cacheBuffer = await atOneHeight(geometry.meshes, (meshes) => new BinaryCacheWriter().write(cacheDataStore, { ...geometry, meshes }, new Uint8Array(sourceBuffer), {
         includeGeometry: true, compressGeometryChunksInWorker: true,
         omitSourceHash: true, onGeometryOrder: (ordered) => { meshOrder = ordered; },
         yieldBetweenSections: true, // written while the page is interactive
-      });
+      }));
       console.log('[useIfcCache] Cache buffer written:', cacheBuffer.byteLength, 'bytes');
 
       // BOTH tiers (#4269): the only gate for an mtime-preserved, length-preserving edit.
@@ -370,7 +368,7 @@ export function useIfcCache() {
         fileName,
         sourceBuffer.byteLength,
         undefined,
-        { lastModified, fullSourceHash, sourceContentKey: dataStore.source.contentKey ?? undefined },
+        { lastModified, fullSourceHash, ownFrame: options.ownFrame, sourceContentKey: dataStore.source.contentKey ?? undefined },
       );
       if (!write) return null;
       console.log(`[useIfcCache] ✓ Cache saved successfully (mtime=${lastModified ?? 'n/a'}, fullHash=${fullSourceHash ? 'yes' : 'no'})`);

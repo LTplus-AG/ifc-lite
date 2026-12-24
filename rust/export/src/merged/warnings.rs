@@ -130,9 +130,11 @@ pub(super) struct MergedUpgrade {
 impl MergedUpgrade {
     pub(super) fn note(&mut self, upgrade: Option<crate::schema_unrooted_upgrade::Upgrade>, target: &str, ty: &str, id: u32, text: &str) {
         let Some(upgrade) = upgrade else { return };
-        if upgrade.section_seeds(text.as_bytes()).next().is_some() {
+        // Only an upgrade can write a record under another omitted type than its own.
+        let omitted = if upgrade.removes_obsolete() { upgrade.section_seeds(text.as_bytes()).next().is_some() } else { upgrade.omitted_type(ty) };
+        if omitted {
             self.omitted.insert(id);
-        } else if crate::schema_convert::canon(target) == "IFC4" && crate::schema_structural_varying::StructuralVarying::is_varying(ty) {
+        } else if upgrade.removes_obsolete() && crate::schema_convert::canon(target) == "IFC4" && crate::schema_structural_varying::StructuralVarying::is_varying(ty) {
             self.varying.insert(id);
         }
     }

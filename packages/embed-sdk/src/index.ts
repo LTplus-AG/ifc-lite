@@ -163,12 +163,17 @@ export class IFCLiteEmbed {
 
   // --- Commands (promise-based) ---
 
-  /** Load a model from a URL */
+  /**
+   * Load a model from a URL in place of the scene, and resolve to the figures of that file.
+   *
+   * Rejects with the reason when the file cannot be fetched or read, also when only its geometry could be
+   * read, and when another load replaces this one before it has finished.
+   */
   loadModel(url: string): Promise<ModelStats> {
     return this.request('LOAD_MODEL', { url }) as Promise<ModelStats>;
   }
 
-  /** Load a model from an ArrayBuffer (zero-copy transfer) */
+  /** Load a model from an ArrayBuffer (zero-copy transfer). Resolves and rejects like `loadModel`. */
   loadModelBuffer(buffer: ArrayBuffer): Promise<ModelStats> {
     return this.request('LOAD_MODEL_BUFFER', buffer, [buffer]) as Promise<ModelStats>;
   }

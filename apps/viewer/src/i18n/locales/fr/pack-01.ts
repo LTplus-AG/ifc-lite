@@ -163,6 +163,8 @@ export const pack01Fr = {
   'anonymizedExport.relations.connectedAriaLabel': 'Éléments connectés',
   'anonymizedExport.relations.connectedDepthLabel': 'Connectés, profondeur',
   'anonymizedExport.relations.openingsLabel': 'Ouvertures',
+  'anonymizedExport.relations.projectionsLabel': 'Saillies',
+  'anonymizedExport.relations.surfaceFeaturesLabel': 'Éléments de surface',
   'anonymizedExport.relations.fillingsLabel': 'Remplissages et hôte',
   'anonymizedExport.relations.aggregatesLabel': 'Agrégations et imbrications (parents/enfants)',
   'anonymizedExport.relations.typeObjectsLabel': 'Objets types',

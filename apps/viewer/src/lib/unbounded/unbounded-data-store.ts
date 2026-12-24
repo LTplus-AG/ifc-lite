@@ -21,14 +21,17 @@ import {
 } from '@ifc-lite/data';
 import { declareLengthUnitScale, EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
+import { isStorageLost } from './opfs-storage-error.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
-import { findStepRecordInBlock, type DecodedStepRecord } from './step-record-decode.js';
-import { fetchStepRecords, MAX_BLOCK_READ_BYTES, type UnboundedFileReader } from './step-record-fetch.js';
+import { findStepRecordInBlock } from './step-record-decode.js';
+import {
+  fetchStepRecords, MAX_BLOCK_READ_BYTES, type LocatedRecordBatchResult, type LocatedStepRecord, type UnboundedFileReader,
+} from './step-record-fetch.js';
 import type { ProductBoundsSource } from './unbounded-product-bounds.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
   decodeEntitySummary, estimateHydratedEntryBytes, extractDirectTypePropertySetIds, hydrateEntitySets,
-  MAX_HYDRATION_BATCH_BYTES, type BudgetedRecordBatchResult, type HydratedEntry, type UnboundedEntitySummary,
+  MAX_HYDRATION_BATCH_BYTES, type HydratedEntry, type UnboundedEntitySummary,
 } from './unbounded-hydration-extract.js';
 
 export type { UnboundedFileReader } from './step-record-fetch.js';
@@ -63,6 +66,8 @@ export class UnboundedDataStore implements IfcDataStore {
   lengthUnitScale = 1.0;
   /** Finds where elements are (#14750). Null while no tile layer is bound. */
   productBounds: ProductBoundsSource | null = null;
+  /** Told when a lookup finds the stored index gone, so that the session can end with its message (#14797). */
+  onStorageLost: ((error: Error) => void) | null = null;
 
   private readonly file: UnboundedFileReader;
   blocks: EntityBlockIndex;
@@ -176,6 +181,7 @@ export class UnboundedDataStore implements IfcDataStore {
   /** Settle pending GUID queries when the owner abandons an unfinished scan. */
   endSession(): void {
     this.ended = true;
+    this.onStorageLost = null;
     this.indexReady = false;
     this.indexReadyResolve?.();
     this.indexReadyResolve = null;
@@ -245,7 +251,7 @@ export class UnboundedDataStore implements IfcDataStore {
   }
 
   /** Fetch one raw STEP record by 32-bit `expressId` at any 64-bit byte offset. */
-  async fetchStepRecord(expressId: number): Promise<(DecodedStepRecord & { byteOffset: number }) | null> {
+  async fetchStepRecord(expressId: number): Promise<LocatedStepRecord | null> {
     const uid = expressId >>> 0;
     const spans = this.blocks.findSpansForId(uid);
     for (const sp of spans) {
@@ -258,16 +264,19 @@ export class UnboundedDataStore implements IfcDataStore {
   }
 
   /** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. */
-  async fetchStepRecordsBatchBudgeted(
-    ids: readonly number[],
-    maxBytes = MAX_HYDRATION_BATCH_BYTES,
-  ): Promise<BudgetedRecordBatchResult> {
+  async fetchStepRecordsBatchBudgeted(ids: readonly number[], maxBytes = MAX_HYDRATION_BATCH_BYTES): Promise<LocatedRecordBatchResult> {
     return fetchStepRecords(this.file, this.blocks, ids, maxBytes);
   }
 
-  /** Coalesced batch fetch for multiple `expressId`s (property sets + values). */
-  async fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, DecodedStepRecord>> {
-    return (await this.fetchStepRecordsBatchBudgeted(ids)).records;
+  /** Every record of `ids`, however many: budgeted batches, one after the other. */
+  async fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, LocatedStepRecord>> {
+    const all = new Map<number, LocatedStepRecord>();
+    for (let rest = ids; ;) {
+      const { records, truncated } = await this.fetchStepRecordsBatchBudgeted(rest);
+      for (const [id, record] of records) all.set(id, record);
+      if (!truncated || records.size === 0) return all;
+      rest = rest.filter((id) => !all.has(id >>> 0));
+    }
   }
 
   async getEntityAsync(expressId: number): Promise<UnboundedEntitySummary | null> {
@@ -279,12 +288,22 @@ export class UnboundedDataStore implements IfcDataStore {
     return decodeEntitySummary(rec, this.schemaVersion);
   }
 
+  /** The caller gets the error as well: it has no answer. */
+  private async lookup<T>(request: Promise<T>): Promise<T> {
+    try {
+      return await request;
+    } catch (error) {
+      if (error instanceof Error && isStorageLost(error)) this.onStorageLost?.(error);
+      throw error;
+    }
+  }
+
   async findByGlobalIdAsync(guid: string): Promise<number | null> {
     if (!guid || guid.length !== 22) return null;
     await this.whenIndexReady();
     if (!this.indexReady) return null;
     const { hi, lo } = fnv1a64Ascii(guid);
-    const candidates = await this.opfs.lookupGuid(hi, lo);
+    const candidates = await this.lookup(this.opfs.lookupGuid(hi, lo));
     for (const id of candidates) {
       const ent = await this.getEntityAsync(id);
       if (ent && ent.globalId === guid) return ent.expressId;
@@ -330,7 +349,7 @@ export class UnboundedDataStore implements IfcDataStore {
     const entity = decodeEntitySummary(rec, this.schemaVersion);
 
     const { psetIds, typeIds } = this.indexReady
-      ? await this.opfs.lookupEntityRels(uid)
+      ? await this.lookup(this.opfs.lookupEntityRels(uid))
       : { psetIds: [], typeIds: [] };
     // Directly selected IfcTypeObject entities own HasPropertySets on attribute[5] rather than IfcRelDefinesByProperties (#13194).
     const directTypePsetIds = extractDirectTypePropertySetIds(rec, this.schemaVersion);

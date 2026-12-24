@@ -142,6 +142,8 @@ export function createPoolOutput(host: OutputHost, eventQueue: StreamingGeometry
             totalMeshes += meshes.length;
             processBatchBounds(coordinator, meshes);
           }
+          // Drawn from the shards alone, never as flat meshes: their extent counts here.
+          if (instanced.fields.instancedShards) coordinator.processInstancedShards(instanced.fields.instancedShards);
           // Count rendered instanced occurrences omitted from the flat array.
           totalMeshes += instanced.occurrences;
           const coordinateInfo = coordinator.getCurrentCoordinateInfo();

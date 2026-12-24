@@ -11,11 +11,13 @@
 
 import type { AppendScanPayload, FinalizeColdPayload } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
+import { isQuotaExceededError } from './tile-cache-ring.js';
 
 export type OpfsWorkerRequest =
   | { id: number; kind: 'probeSyncAccessHandle' }
-  | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number }
-  | { id: number; kind: 'beginCold'; key: string }
+  | { id: number; kind: 'makeRoom'; key: string; requiredBytes: number }
+  | { id: number; kind: 'checkWarm'; key: string; fileSize: number; lastModified: number; folder?: string }
+  | { id: number; kind: 'beginCold'; key: string; requiredBytes: number }
   | ({ id: number; kind: 'appendScan' } & AppendScanPayload)
   | ({ id: number; kind: 'finalizeCold' } & FinalizeColdPayload)
   | { id: number; kind: 'invalidate'; key: string }
@@ -23,6 +25,7 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'lookupEntityRels'; expressId: number }
   | { id: number; kind: 'readTileProducts'; tileId: number }
   | { id: number; kind: 'findTileForProduct'; productId: number; hintTileId?: number }
+  | { id: number; kind: 'findTilesForProducts'; productIds: Uint32Array }
   | { id: number; kind: 'lookupTileSideData'; sortedIds: Uint32Array }
   | { id: number; kind: 'readCachedTile'; tileId: number }
   | { id: number; kind: 'writeCachedTile'; tileId: number; buffer: ArrayBuffer; flushManifest?: boolean }
@@ -41,17 +44,27 @@ export function createSerializedOpfsDispatcher(
 ): (msg: OpfsWorkerRequest | 'unreadable') => Promise<void> {
   let chain: Promise<void> = Promise.resolve();
   let lastId = 0;
+  /** The file whose index is being written. */
+  let scanning: { key: string; requiredBytes: number } | undefined;
   const dispatchOne = async (msg: OpfsWorkerRequest): Promise<void> => {
     const { id } = msg;
     try {
       if (msg.kind === 'probeSyncAccessHandle') post({ id, ok: true, ...(await controller.probeSyncAccessHandle()) });
+      else if (msg.kind === 'makeRoom') { await controller.host.makeRoom(msg.key, msg.requiredBytes); post({ id, ok: true }); }
       else if (msg.kind === 'checkWarm') {
         const { transfers, ...rest } = await controller.checkWarm(msg);
-        post({ id, ok: true, ...rest }, transfers);
-      } else if (msg.kind === 'beginCold') post({ id, ok: true, ...(await controller.beginCold(msg)) });
+        post({ id, ok: true, ...rest, folder: controller.host.folderFor(msg.key) }, transfers);
+        // Not awaited: a load never waits for its date.
+        if (rest.hit) controller.host.markUsed(msg.key).catch((error: unknown) => console.debug('[opfs-storage] last use not saved:', error));
+      } else if (msg.kind === 'beginCold') { scanning = msg; await controller.beginCold(msg); post({ id, ok: true }); }
       else if (msg.kind === 'appendScan') { controller.appendScan(msg); post({ id, ok: true }); }
-      else if (msg.kind === 'finalizeCold') post({ id, ...(await controller.finalizeCold(msg)) });
-      else if (msg.kind === 'invalidate') { await controller.invalidate(msg.key); post({ id, ok: true }); }
+      else if (msg.kind === 'finalizeCold') {
+        post({ id, ...(await controller.finalizeCold(msg)) });
+        const done = scanning;
+        scanning = undefined;
+        // Not awaited: the model is open, and its next request does not wait for this.
+        if (done) controller.host.trim(done.key).catch((error: unknown) => console.warn('[opfs-storage] old folders not removed:', error));
+      } else if (msg.kind === 'invalidate') { scanning = undefined; await controller.invalidate(msg.key); post({ id, ok: true }); }
       else if (msg.kind === 'lookupGuid') post({ id, ok: true, ids: controller.lookupGuid(msg.hashHi, msg.hashLo) });
       else if (msg.kind === 'lookupEntityRels') post({ id, ok: true, ...controller.lookupEntityRels(msg.expressId) });
       else if (msg.kind === 'readTileProducts') {
@@ -59,6 +72,9 @@ export function createSerializedOpfsDispatcher(
         post({ id, ok: true, productIds }, [productIds.buffer]);
       } else if (msg.kind === 'findTileForProduct') {
         post({ id, ok: true, tileId: controller.findTileForProduct(msg.productId, msg.hintTileId) });
+      } else if (msg.kind === 'findTilesForProducts') {
+        const pairs = controller.findTilesForProducts(msg.productIds);
+        post({ id, ok: true, pairs }, [pairs.buffer]);
       } else if (msg.kind === 'lookupTileSideData') {
         const side = controller.lookupTileSideData(msg.sortedIds);
         post({ id, ok: true, ...side }, [
@@ -75,6 +91,12 @@ export function createSerializedOpfsDispatcher(
       else throw new Error(`opfs-storage: unknown command ${String((msg as { kind?: unknown }).kind)}`);
     } catch (err) {
       post({ id, ok: false, error: err instanceof Error ? err.message : String(err), name: (err as { name?: unknown } | null)?.name });
+      const stopped = scanning;
+      // The browser's estimate was wrong. Make room now, so that loading the file again works.
+      if (stopped && isQuotaExceededError(err)) {
+        scanning = undefined;
+        await controller.host.makeRoomAfterScan(stopped.key, stopped.requiredBytes).catch((error: unknown) => console.warn('[opfs-storage] no room made:', error));
+      }
     }
   };
   return (msg) => {

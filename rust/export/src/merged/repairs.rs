@@ -136,11 +136,12 @@ impl Body<'_> {
             return None;
         }
         let dropped = upgrade::omitted_in_body(self.lines(), seeds, schema)?;
+        let quantities = crate::schema_quantity_number::warnings(|| self.lines(), seeds, schema);
         let mut losses = Vec::new();
         let changes: Vec<_> = self
             .rows()
             .filter_map(|(pos, line)| {
-                upgrade::prune_record(&line, seeds, &dropped, schema, &mut losses)
+                upgrade::prune_record(&line, seeds, &dropped, &quantities, schema, &mut losses)
                     .map(|text| (pos, text))
             })
             .collect();

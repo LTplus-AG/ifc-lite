@@ -426,7 +426,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     mock.method(Ifc5Exporter.prototype, 'export', () => {
       const streamed = { ...fixtureModel('streamed-mid-export', { idOffset: 1000 }), isUnboundedStreaming: true };
       useViewerStore.setState({ ...fixtureModels(normal, streamed), activeModelId: normal.id });
-      return { content: '{}', stats: { skippedCount: 0, propertyCollisions: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } } as never;
+      return { content: '{}', stats: { skippedCount: 0, propertyCollisions: [], leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [], nodeCount: 0, meshCount: 0, propertyCount: 0 } } as never;
     });
 
     const ui = render(<ExportDialog surface="ribbon" />);
@@ -741,6 +741,17 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.match(chip.getAttribute('aria-label') ?? '', /4\.70 GiB/);
     cleanup();
 
+    const missing = () => document.querySelector('[data-unbounded-streaming-missing]')?.textContent ?? null;
+    const partly = seedUnboundedModel();
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    assert.equal(missing(), null);
+    const say = (streamingPartsMissing: boolean) => act(() => useViewerStore.getState().updateModel(partly.id, { streamingPartsMissing }));
+    await say(true);
+    assert.match(missing() ?? '', /parts of the model in this view are missing.*Move closer/i, 'and says when parts are missing (#14618)');
+    await say(false);
+    assert.equal(missing(), null);
+    cleanup();
+
     seedUnboundedModel(0);
     render(<><ViewportHud /><UnboundedStreamingBanner /></>);
     const unsizedChip = document.querySelector('[data-unbounded-streaming-chip="true"]');
@@ -766,7 +777,9 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       'unboundedStreaming.chip.title',
       'unboundedStreaming.chip.aria',
       'unboundedStreaming.chip.ariaWithSize',
+      'unboundedStreaming.partsMissing',
       'unboundedStreaming.schedule.reason',
+      'unboundedStreaming.schedule.importReason',
       'unboundedStreaming.schedule.title',
       'unboundedStreaming.schedule.message',
     ] as const;

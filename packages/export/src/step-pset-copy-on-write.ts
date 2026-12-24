@@ -27,6 +27,7 @@
 import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import { splitRelation, splitRelationIds, type DefinedRelation } from './step-relation-splits.js';
 import {
   type PropertySetContext,
@@ -79,6 +80,16 @@ export interface KeptSetGlobalIdOptions {
    * onto another model's copy and lose the edit.
    */
   freshEditedSetGlobalIds?: boolean;
+  /**
+   * Write an `IfcQuantityNumber` even where the schema lacks it (#14882). For the same
+   * merge: it converts afterwards, and leaves out and reports what its own target lacks.
+   */
+  keepQuantityNumbers?: boolean;
+  /**
+   * The schema whose rule for counts the export follows, if not its own (#14817). For the
+   * same merge: whether a count keeps a fraction is up to the merged file, not to the bake.
+   */
+  countSchema?: IfcSchemaVersion;
 }
 
 /** What `settle` reads to tell whether anything else still names a set. */
@@ -143,7 +154,7 @@ export class SharedSetDetachments {
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
     };
     const candidates = new Set(this.typeOwned.keys());
-    const mint = splitRelationIds(pass, ctx, index.relations);
+    const mint = splitRelationIds(pass, ctx);
     for (const [relId, detached] of this.byRel) {
       for (const setId of detached.keys()) candidates.add(setId);
       const relation = index.relations.get(relId);
@@ -231,13 +242,6 @@ export function unmodifiedSourceMembers(
   }
   for (const [name, rows] of found) if (rows.every(row => row === null)) found.delete(name);
   return found;
-}
-
-/** The session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the writer applies them; `undefined` when none. */
-export function attributeEdit(view: MutablePropertyView, id: number, slot: number, name: string): unknown {
-  // Probed: callers pass partial, duck-typed views.
-  const positional = view.getPositionalMutationsForEntity?.(id);
-  return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
 }
 
 /**

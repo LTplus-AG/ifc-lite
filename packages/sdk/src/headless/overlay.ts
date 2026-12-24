@@ -40,6 +40,7 @@ import {
   type IfcDataStore,
   normalizeIfcTypeName,
 } from '@ifc-lite/parser';
+import { literalText, sealMark, unsealMark } from './authored-attribute-value.js';
 import { effectiveSourceIds, pendingEntityMembership } from './effective-entity-membership.js';
 /** An entity that exists only in the overlay (`entity_create`). */
 export interface CreatedEntity {
@@ -176,15 +177,17 @@ class ViewOverlay implements PendingOverlay {
     return this.tombstones;
   }
 
-  /** The created entity as export writes it: effective class, name-relaid attributes, edits applied. */
+  /** The created entity as export writes it: effective class, name-relaid attributes, edits applied.
+   *  The resolver hands out `{ literal: '#12' }` as `#12`, so the markers are sealed for that call:
+   *  without one, {@link stepText} takes the text for a token (#14669). */
   private effectiveCreatedEntity(entity: NewEntity): CreatedEntity {
     this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(this.store.schemaVersion === 'IFC2X3' ? 'IFC2X3' : this.store.schemaVersion === 'IFC4X3' || this.store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
-    const record = resolveEffectiveEntityRecord(entity, {
+    const record = resolveEffectiveEntityRecord({ type: entity.type, attributes: entity.attributes.map(sealMark) }, {
       retype: this.view.getEntityTypeMutation(entity.expressId)?.newType,
       named: this.view.getAttributeMutationsForEntity(entity.expressId).map(({ name, value }) => [name, value] as const),
-      positional: this.view.getPositionalMutationsForEntity(entity.expressId) ?? [],
+      positional: [...this.view.getPositionalMutationsForEntity(entity.expressId) ?? []].map(([index, value]) => [index, sealMark(value)] as const),
     }, this.store.schemaVersion, this.schemaNames);
-    return toCreatedEntity({ ...entity, type: record.type, attributes: record.attributes as NewEntity['attributes'] });
+    return toCreatedEntity({ ...entity, type: record.type, attributes: record.attributes.map(unsealMark) as NewEntity['attributes'] });
   }
 
   get createdAll(): readonly CreatedEntity[] {
@@ -371,9 +374,12 @@ function toCreatedEntity(entity: NewEntity): CreatedEntity {
  * ways to write a string attribute, so the quotes have to come off before the
  * value is hashed — otherwise a created entity could never content-match the
  * same entity read back out of a file. `$` (unset), `*` (derived) and `#42`
- * (a reference) are not text.
+ * (a reference) are not text, unless they were authored as `{ literal }`, which
+ * the export quotes (#14669).
  */
 export function stepText(value: unknown): string | undefined {
+  const text = literalText(value);
+  if (text !== undefined) return text || undefined;
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (trimmed === '' || trimmed === '$' || trimmed === '*' || trimmed.startsWith('#')) return undefined;

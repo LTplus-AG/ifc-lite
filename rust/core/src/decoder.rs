@@ -28,6 +28,8 @@ mod units_and_cache;
 pub(crate) mod source_caches;
 #[path = "decoder/execution.rs"]
 mod execution;
+mod read_failures;
+pub use read_failures::ReadFailures;
 mod record;
 mod representation_context;
 pub use representation_context::RepresentationContextCache;
@@ -109,6 +111,8 @@ pub struct EntityDecoder<'a> {
     /// Out-of-core decoder only (`sparse_source.rs`): where an id that is looked up and not found is
     /// reported, so the arena's host can fetch it. `None` for every other decoder.
     pub(crate) sparse_misses: Option<Arc<crate::SparseIndex>>,
+    /// Where a failed read is noted, for a reader that reports what it skips (#14600).
+    read_failures: Option<Arc<ReadFailures>>,
     /// Cache of cartesian point coordinates for FacetedBrep optimization
     /// Only populated when using get_polyloop_coords_cached
     point_cache: FxHashMap<u32, (f64, f64, f64)>,
@@ -199,6 +203,7 @@ impl<'a> EntityDecoder<'a> {
             cache_provenance: None,
             entity_index: None,
             sparse_misses: None,
+            read_failures: None,
             point_cache: FxHashMap::default(),
             point_cache_hits: 0,
             point_cache_misses: 0,
@@ -274,7 +279,7 @@ impl<'a> EntityDecoder<'a> {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn parse_at_bytes(
         content: &'a [u8], refused_records: &std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
-        start: usize, end: usize, method: &str,
+        failures: &Option<Arc<ReadFailures>>, start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
         let content_len = content.len();
         if start > end || end > content_len {
@@ -293,6 +298,9 @@ impl<'a> EntityDecoder<'a> {
                 Self::note_refused_record(refused_records, id);
                 return e;
             }
+            if let Some(failures) = failures {
+                failures.note_unreadable(start, end);
+            }
             // `e` is already bounded (offset, nom kind and a short context, see
             // `entity_parse_error`, #7675). Add the record's head, lossily, so
             // the source need not be UTF-8.
@@ -305,19 +313,7 @@ impl<'a> EntityDecoder<'a> {
     fn parse_at(
         &self, start: usize, end: usize, method: &str,
     ) -> Result<(u32, crate::IfcType, Vec<crate::parser::Token<'a>>)> {
-        Self::parse_at_bytes(self.content, &self.refused_records, start, end, method)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn missing_entity_error(
-        sparse_misses: &Option<Arc<crate::SparseIndex>>,
-        entity_id: u32,
-    ) -> Error {
-        if let Some(sink) = sparse_misses {
-            sink.record_miss(entity_id);
-        }
-        Error::parse(0, format!("Entity #{} not found", entity_id))
+        Self::parse_at_bytes(self.content, &self.refused_records, &self.read_failures, start, end, method)
     }
 
     /// Decode entity by ID - O(1) lookup using entity index
@@ -348,10 +344,10 @@ impl<'a> EntityDecoder<'a> {
                     .as_ref()
                     .and_then(|idx| idx.lookup(entity_id))
                 else {
-                    return Err(Self::missing_entity_error(&self.sparse_misses, entity_id));
+                    return Err(Self::missing_entity_error(&self.sparse_misses, &self.read_failures, entity_id));
                 };
                 let (id, ifc_type, tokens) =
-                    Self::parse_at_bytes(self.content, &self.refused_records, start, end, "decode_at")?;
+                    Self::parse_at_bytes(self.content, &self.refused_records, &self.read_failures, start, end, "decode_at")?;
                 if id != entity_id {
                     return self.decode_parsed_at(id, ifc_type, &tokens, start, end);
                 }

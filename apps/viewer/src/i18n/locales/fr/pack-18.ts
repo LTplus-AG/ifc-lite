@@ -107,7 +107,7 @@ export const pack18Fr = {
   "geometryExport.energy.exportButton": "Exporter {formatLabel}",
   "geometryExport.editCard.header": "Géométrie",
   "geometryExport.editCard.positionSectionLabel": "Position locale à l’étage en m (IFC : Z vertical)",
-  "geometryExport.editCard.turnedModelHint": "Le modèle est tourné dans cette vue. X, Y et Z sont les axes de son propre fichier.",
+  "geometryExport.editCard.turnedModelHint": "X, Y et Z suivent le placement dans le fichier. Dans cette vue, ils sont tournés.",
   "geometryExport.editCard.nudgeStepAriaLabel": "Pas de déplacement en mètres",
   "geometryExport.editCard.nudgeStepOption": "±{step} m",
   "geometryExport.editCard.nonStandardPlacementHint": "L’entité a un positionnement non standard (représentation mappée ou uniquement 2D). Le déplacement direct n’est pas pris en charge ; Dupliquer et Supprimer restent disponibles.",

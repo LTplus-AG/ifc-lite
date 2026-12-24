@@ -7,7 +7,7 @@ import { carryReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
-import { dropElementMovesPatch, queueTranslationsPatch } from './data-pending-translations.js';
+import { dropElementMovesPatch, queueTranslationsPatch, type ElementEdit } from './data-pending-translations.js';
 import type { PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
@@ -127,15 +127,15 @@ export interface DataSlice {
    * lives in the action that produces the entry.
    */
   pendingMeshTranslations: Map<number, [number, number, number]> | null;
-  /** `editedIn`: the model whose element an edit moved, so that its share of the queue is known (`pendingElementMoves`). */
-  setPendingMeshTranslations: (updates: Map<number, [number, number, number]>, editedIn?: string) => void;
+  /** `edit`: the element edit this shows, so that its share of the queue is known (`pendingElementMoves`). */
+  setPendingMeshTranslations: (updates: Map<number, [number, number, number]>, edit?: ElementEdit) => void;
   /**
    * The part of `pendingMeshTranslations` that comes from edits, not from
    * Exploded lifts. The stored copies a heading or alignment starts from hold
    * these moves already, so they must reach the drawn meshes before it rebuilds
    * them (`settle-moves.ts`, #14907).
    */
-  pendingElementMoves: Map<number, { modelId: string; delta: [number, number, number] }> | null;
+  pendingElementMoves: Map<number, { modelId: string; delta: [number, number, number]; inModel: [number, number, number] }> | null;
   /** Take the edits' share of these elements out of both queues: the caller has drawn it. */
   dropPendingElementMoves: (ids: Iterable<number>) => void;
   clearPendingMeshTranslations: () => void;
@@ -349,7 +349,7 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     set((state) => replaceEntityMeshesPatch(state, modelId, byGlobalId, preAligned)),
   clearPendingMeshEdits: () => set({ pendingMeshEdits: null }),
 
-  setPendingMeshTranslations: (updates, editedIn) => set((state) => queueTranslationsPatch(state, updates, editedIn)),
+  setPendingMeshTranslations: (updates, edit) => set((state) => queueTranslationsPatch(state, updates, edit)),
   dropPendingElementMoves: (ids) => set((state) => dropElementMovesPatch(state, ids)),
   clearPendingMeshTranslations: () => set({ pendingMeshTranslations: null, pendingElementMoves: null }),
 

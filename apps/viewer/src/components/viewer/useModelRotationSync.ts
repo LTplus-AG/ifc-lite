@@ -7,6 +7,7 @@ import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
 import { placementFor } from '@/lib/model-placement/state';
 import { equalRotation } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
+import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves } from '@/lib/model-placement/settle-moves';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
@@ -78,6 +79,7 @@ function clearRendererRotations(renderer: Renderer, indices: ReadonlyMap<string,
 }
 
 export function reconcileModelRotations(state: ViewerState, previous?: ViewerState): string[] {
+  dropMovesOfClosedModels(state.models); // at once: the same id may be back before the pass ends
   // The bump below re-enters this through the subscription. The second pass
   // would find nothing to do, but re-entering a geometry rewrite is not a thing
   // to leave to luck.
@@ -126,9 +128,12 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
  * middle would re-rotate models the operation has not reached yet — which it
  * would then snapshot as their "pre-alignment" state, baking a heading into the
  * snapshot that the next re-align restores and rotates again.
+ *
+ * Elements moved meanwhile are shown at the end, on the finished geometry.
  */
 export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promise<T> {
   suspended += 1;
+  holdElementMoves();
   try {
     const state = useViewerStore.getState();
     for (const modelId of state.models.keys()) settleQueuedMoves(modelId);
@@ -146,7 +151,14 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // Once, after the operation has written everything, so the headings land
     // on its final geometry. Also on a throw: the models must not be left
     // un-rotated under a placement that still declares a heading.
-    if (suspended === 0) reconcileModelRotations(useViewerStore.getState());
+    if (suspended === 0) {
+      try {
+        reconcileModelRotations(useViewerStore.getState());
+      } finally {
+        releaseElementMoves(useViewerStore.getState);
+        for (const modelId of useViewerStore.getState().models.keys()) settleQueuedMoves(modelId); // the caller has the scene built anew
+      }
+    }
   }
 }
 

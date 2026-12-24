@@ -6,19 +6,24 @@ import type { DataSlice } from './dataSlice.js';
 
 type Queues = Pick<DataSlice, 'pendingMeshTranslations' | 'pendingElementMoves'>;
 type Delta = [number, number, number];
+/** The edit a queued translation shows: which model it is in, and the move in that model's own axes. */
+export interface ElementEdit { modelId: string; move: readonly [number, number, number] }
 
 /**
  * Accumulate deltas across calls: a single drag frame may bump translateEntity
  * many times before the streaming hook drains, and the renderer sees one
- * combined translation per entity. With `editedIn` they also count as moves of
+ * combined translation per entity. With `edit` they also count as moves of
  * that model's elements.
  */
-export function queueTranslationsPatch(state: Queues, updates: ReadonlyMap<number, Delta>, editedIn?: string): Partial<Queues> {
+export function queueTranslationsPatch(state: Queues, updates: ReadonlyMap<number, Delta>, edit?: ElementEdit): Partial<Queues> {
   const merged = new Map(state.pendingMeshTranslations ?? []);
   for (const [id, delta] of updates) merged.set(id, sum(merged.get(id), delta));
-  if (editedIn === undefined) return { pendingMeshTranslations: merged };
+  if (!edit) return { pendingMeshTranslations: merged };
   const moves = new Map(state.pendingElementMoves ?? []);
-  for (const [id, delta] of updates) moves.set(id, { modelId: editedIn, delta: sum(moves.get(id)?.delta, delta) });
+  for (const [id, delta] of updates) {
+    const queued = moves.get(id);
+    moves.set(id, { modelId: edit.modelId, delta: sum(queued?.delta, delta), inModel: sum(queued?.inModel, edit.move) });
+  }
   return { pendingMeshTranslations: merged, pendingElementMoves: moves };
 }
 
@@ -36,4 +41,4 @@ export function dropElementMovesPatch(state: Queues, ids: Iterable<number>): Que
   return { pendingMeshTranslations: queue.size > 0 ? queue : null, pendingElementMoves: moves.size > 0 ? moves : null };
 }
 
-const sum = (a: Delta | undefined, b: Delta): Delta => a ? [a[0] + b[0], a[1] + b[1], a[2] + b[2]] : [...b];
+const sum = (a: Delta | undefined, b: ElementEdit['move']): Delta => a ? [a[0] + b[0], a[1] + b[1], a[2] + b[2]] : [...b];

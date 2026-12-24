@@ -47,6 +47,9 @@ export function readInstanceSource(data: ArrayBuffer, canonicalAnchors?: Float64
   return { base, anchors };
 }
 
+/** A shorter horizontal move leaves a projection's derivative by far less than a millimetre. */
+const FLAT_MOVE_M = 5;
+
 /** Side of the cubes that share one derivative, metres, and how far a part that uses it may reach from its centre. */
 const CELL_M = 32, CELL_PART_REACH_M = 8;
 /** A cell is used only where its affine image stays this close to the map, up to the reach of its parts. */
@@ -197,7 +200,18 @@ export function frameInstances(map: InstancePointMap, source: InstanceSource, bo
 export function sourceDisplacement(map: InstancePointMap, p: readonly [number, number, number], delta: readonly [number, number, number]): [number, number, number] {
   const cell = cellAt(map, p), j = cell ? null : derivative(map, p, MIN_STEP_M);
   const m = cell ? cell.inverse : j && inverted(j), [x, y, z] = delta;
-  return m ? [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z] : [x, y, z];
+  if (!m) return [x, y, z];
+  const back = (dx: number, dy: number, dz: number): [number, number, number] =>
+    [m[0] * dx + m[1] * dy + m[2] * dz, m[3] * dx + m[4] * dy + m[5] * dz, m[6] * dx + m[7] * dy + m[8] * dz];
+  const moved = back(x, y, z), from = Math.hypot(x, z) > FLAT_MOVE_M ? map(p[0], p[1], p[2]) : null;
+  // Far enough for the map's bend to show: take off what the derivative missed. A lift is vertical and never gets here.
+  for (let pass = 0; from && pass < 2; pass++) {
+    const to = map(p[0] + moved[0], p[1] + moved[1], p[2] + moved[2]);
+    if (!to) break;
+    const rest = back(from[0] + x - to[0], from[1] + y - to[1], from[2] + z - to[2]);
+    for (let axis = 0; axis < 3; axis++) moved[axis] += rest[axis];
+  }
+  return moved;
 }
 
 /** The inverse of a column-major 3x3 matrix, by rows; null where it has none. */

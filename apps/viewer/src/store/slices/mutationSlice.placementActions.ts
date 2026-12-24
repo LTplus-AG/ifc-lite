@@ -13,6 +13,7 @@ import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedR
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
 import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { presentEntityRotation, rotateImplicitRefEntity } from './mutation-rotate-entity.js';
@@ -80,12 +81,9 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, moveBatch)) {
 
       // Push the renderer-frame delta so the visible mesh follows
-      // the IFC mutation. IFC is Z-up; renderer is Y-up. Conversion:
-      //   renderer.x =  ifc.x
-      //   renderer.y =  ifc.z
-      //   renderer.z = -ifc.y
+      // the IFC mutation, which is along the axes of the parent placement.
       const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-      const rendererDelta: [number, number, number] = [delta[0], delta[2], -delta[1]];
+      const rendererDelta = moveInModelAxes(get(), modelId, expressId, delta);
       moveElementMesh(get(), modelId, globalId, rendererDelta);
 
       // Record the mesh translation against the mutation id so undo /
@@ -144,8 +142,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
           'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
       };
     }
-    // Push the IFC → renderer delta for the rendered mesh. Same
-    // Z-up → Y-up conversion as `translateEntity` above. `position` is
+    // Push the IFC → renderer delta for the rendered mesh, converted
+    // as in `translateEntity` above. `position` is
     // metres; the point holds the file's native unit (#6233).
     const [oldX, oldY, oldZ] = pointToMetres(dataStore, chain.coordinates);
     const dx = position[0] - oldX;
@@ -163,7 +161,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (dx !== 0 || dy !== 0 || dz !== 0) {
       if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, updated?.batch)) {
         const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-        const rendererDelta: [number, number, number] = [dx, dz, -dy];
+        const rendererDelta = moveInModelAxes(get(), modelId, expressId, [dx, dy, dz]);
         moveElementMesh(get(), modelId, globalId, rendererDelta);
         // Record so undo / redo can move the rendered mesh — see the
         // matching note in `translateEntity`.

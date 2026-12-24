@@ -56,9 +56,34 @@ afterEach(async () => {
   useViewerStore.setState(initial, true);
 });
 
+const isReported = (text: string) => beforeSend({ event: '$exception', properties: { $exception_list: [{ value: text }] } }) !== null;
+
+describe('several engine files are missing at once: error tracking', () => {
+  const texts = [
+    ...['ifc-lite_bg-DGIhe_QG', 'ifc_lite_context_bg-Ab12', 'manifold-Cd34'].map((file) => `failed to fetch Wasm: 404 Not Found fetching 'https://viewer.example/assets/${file}.wasm'`),
+    ...Object.values(FAILURES).map(({ text }) => text),
+  ];
+  const allFail = async () => {
+    for (const { kind, text } of Object.values(FAILURES)) window.dispatchEvent(new CustomEvent(WASM_ASSET_UNAVAILABLE_EVENT, { detail: { kind, message: text } }));
+    for (const message of texts) window.dispatchEvent(new CustomEvent(WASM_ASSET_UNAVAILABLE_EVENT, { detail: { kind: 'wasm', message } }));
+    await settle();
+  };
+
+  it('hears of none during the one reload, and of all when that reload did not help', async () => {
+    siteAnswers(NEWER);
+    await allFail();
+    assert.equal(reload.mock.callCount(), 1);
+    assert.deepEqual(texts.map(isReported), texts.map(() => false), 'during the reload');
+    __setChunkReloadPendingForTests(null); // module memory does not survive a reload, sessionStorage does
+    await allFail();
+    assert.equal(reload.mock.callCount(), 1);
+    assert.deepEqual(texts.map(isReported), texts.map(() => true), 'after the reload');
+  });
+});
+
 for (const [what, { kind, text }] of Object.entries(FAILURES)) {
   const fails = () => { window.dispatchEvent(new CustomEvent(WASM_ASSET_UNAVAILABLE_EVENT, { detail: { kind, message: text } })); };
-  const reported = () => beforeSend({ event: '$exception', properties: { $exception_list: [{ value: text }] } }) !== null;
+  const reported = () => isReported(text);
 
   describe(`${what} is missing: error tracking`, () => {
     it('hears nothing while the page reloads onto a newer version', async () => {

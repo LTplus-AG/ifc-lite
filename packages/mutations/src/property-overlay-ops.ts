@@ -95,12 +95,15 @@ export function readPropertiesForEntity(
   const newPsetsForEntity = ctx.newPsets.get(entityId);
   if (newPsetsForEntity) {
     for (const [psetName, pset] of newPsetsForEntity) {
-      if (!seenPsets.has(psetName)) result.push(pset);
+      if (!seenPsets.has(psetName) && !emptiedBlind(ctx, pset)) result.push(pset);
     }
   }
 
   return result;
 }
+
+/** A set that was renamed without a property reader may have more in the file. It is kept, unseen, so that an export can tell (#14977). */
+const emptiedBlind = (ctx: PropertyOverlayContext, set: OverlayPropertySet) => set.renamedFrom !== undefined && !set.properties.length && !ctx.hasPropertyBase();
 
 function setHiddenIds(ctx: PropertyOverlayContext, entityId: number, setName: string, excludeProp?: string) {
   return hiddenIdsForSet(entityId, setName, ctx.propertyKeysByEntity, ctx.propertyMutations, excludeProp);
@@ -176,8 +179,7 @@ export function writePropertyOverlay(
     ensureEntityPsets(ctx, entityId).set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
   } else if (psetExistsInNew) {
     const pset = ctx.newPsets.get(entityId)!.get(psetName)!;
-    const existingPropIndex = pset.properties.findIndex(p => p.name === propName);
-    if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
+    const existingPropIndex = pset.properties.findIndex(p => p.name === propName); if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
     else pset.properties.push(newProp);
   }
 
@@ -236,14 +238,15 @@ export function removePropertyOverlay(
     : (prior?.operation === 'SET' ? undefined : survivingBaseMember(baseSets, propName, prior, hidden))
       ?? editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
   const removal = renameRemoval && { renameRemoval };
-  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval);
+  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval) // Without a reader the file may hold it too. An undo leaves no mark.
+    ?? (skipHistory || ctx.hasPropertyBase() ? undefined : { operation: 'DELETE' as const, ...removal });
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 
   const entityPsets = ctx.newPsets.get(entityId), newPset = entityPsets?.get(psetName);
   if (entityPsets && newPset) {
     newPset.properties = newPset.properties.filter(p => p.name !== propName);
-    if (newPset.properties.length === 0) {
+    if (newPset.properties.length === 0 && !emptiedBlind(ctx, newPset)) {
       entityPsets.delete(psetName);
       if (entityPsets.size === 0) ctx.newPsets.delete(entityId);
     }
@@ -337,7 +340,7 @@ export function deletePropertySetOverlay(
   // Clear both base overrides and members created in this session.
   const prefix = overlayRowPrefix(entityId, psetName);
   for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) if (key.startsWith(prefix)) ctx.deletePropertyMutation(entityId, key);
-  if (baseSets.length) ctx.deletedPsets.add(`${entityId}:${psetName}`);
+  if (baseSets.length || !ctx.hasPropertyBase()) ctx.deletedPsets.add(`${entityId}:${psetName}`);
   for (const pset of baseSets) {
     for (const prop of pset.properties) ctx.setPropertyMutation(entityId, prefix + prop.name, { operation: 'DELETE' }, [psetName, prop.name]);
   }

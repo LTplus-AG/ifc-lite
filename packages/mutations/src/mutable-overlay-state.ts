@@ -16,6 +16,7 @@ import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 import type { ExpressIdLimit } from './express-id-watermark.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
+import { refuseBlindEdits } from './blind-property-edits.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
   EntityTypeMutation, Mutation, SetOverlaySnapshot } from './types.js';
@@ -50,7 +51,7 @@ export class MutableOverlayState extends OverlayRevisions {
   protected detachedSets: DetachedSets = new Map();
   protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
   protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
-  protected newPsets: Map<number, Map<string, PropertySet>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
+  protected newPsets: Map<number, Map<string, PropertySet & { renamedFrom?: string }>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
   protected newQsets: Map<number, Map<string, QuantitySet>> = new Map(); // entityId -> qsetName -> QuantitySet
   protected attributeMutations: Map<string, AttributeMutation> = new Map(); // `${entityId}:attr:${attrName}`
   protected positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>> = new Map(); // entityId -> argIndex -> value
@@ -158,14 +159,11 @@ export class MutableOverlayState extends OverlayRevisions {
   protected set mutationHistory(rows: Mutation[]) { this.journal = indexedHistory(rows); }
 
   /** Current quantity override, including skipHistory and Undo. */
-  getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
-    return this.quantityMutations.get(overlayRowKey(entityId, qsetName, quantityName));
-  }
-
+  getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined { return this.quantityMutations.get(overlayRowKey(entityId, qsetName, quantityName)); }
   /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
-  getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> {
-    return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations);
-  }
+  getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> { return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations); }
+  /** For an export of a view without a property reader: throws for an edit that the file's own sets (`base`) show to be wrong (#14977). */
+  refuseBlindEdits(entityId: number, base: readonly PropertySet[], predefinedNames: Iterable<string> = []): void { refuseBlindEdits(this.overlayState(), entityId, base, predefinedNames); }
 
   /** Narrow creations by effective class; source rows remain conservative
    * candidates because this overlay does not own the immutable source index. */

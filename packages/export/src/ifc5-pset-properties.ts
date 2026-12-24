@@ -42,6 +42,7 @@ import {
   type RoundedInteger, type TypedPropertyValue,
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
+import { refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
@@ -135,7 +136,11 @@ export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutableP
 }
 
 function effectivePsets(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): readonly PsetLike[] {
-  if (view) return view.getForEntity(entityId);
+  if (view) {
+    const base = storePropertyBase(dataStore, view, entityId);
+    if (base) refuseBlindSetEdits(dataStore, view, entityId, base);
+    return view.getForEntity(entityId, base && (() => base));
+  }
   const eager = dataStore.properties?.getForEntity(entityId) ?? [];
   return eager.length > 0 ? eager : (dataStore.onDemandPropertyMap?.has(entityId) ? extractPropertiesOnDemand(dataStore, entityId) : eager);
 }

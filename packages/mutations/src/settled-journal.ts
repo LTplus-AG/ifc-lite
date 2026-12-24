@@ -16,6 +16,7 @@
  */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { keepDeletion, markDeleted } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
 import { readQuantitiesForEntity } from './quantity-overlay-ops.js';
@@ -96,7 +97,7 @@ function markShownAgain(
 }
 
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
-export interface Replaying { id: string | null; readonly revision: () => number }
+export interface Replaying { id: string | null; readonly revision: () => number; readonly hasPropertyBase: () => boolean }
 
 /** Run the writes that undo or redo `record`, and mark it if they wrote anything. In the order of an undo stack the
  * journal then replays to the state of the session. Known limit: when a single value is undone or redone out of
@@ -104,6 +105,20 @@ export interface Replaying { id: string | null; readonly revision: () => number 
  * or show a member that the session does not. `context` is built only when an earlier edit may show again: an undo
  * of many edits asks for each of them (#15033). */
 export function replayRecorded<T>(
+  journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
+): T {
+  // A deletion that a view without a property reader redoes leaves its mark again, which the write alone cannot know (#14977).
+  const marked = direction === 'redo' && record.type === 'DELETE_PROPERTY' && !record.rows;
+  const result = settleReplay(journal, context, record, direction, !marked ? write : known => {
+    const written = write(known);
+    markDeleted(context(), record);
+    return written;
+  }, replaying);
+  if (direction === 'undo' && replaying.id === null && !replaying.hasPropertyBase() && scopeOf(record)?.[0] === 'property') keepDeletion(journal(), context, record, record);
+  return result;
+}
+
+function settleReplay<T>(
   journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
 ): T {
   if (replaying.id === record.id) return write(true);

@@ -64,7 +64,9 @@ export async function writePropertiesOnDemand(
 
     for (const id of view ? effectiveOwnerIds(sourceIds, view) : sourceIds) {
         if (effective?.isDeleted(id)) continue;
-        const psets = view ? view.getForEntity(id, getBase) : getBase(id);
+        const base = view?.hasPropertyBase?.() === false ? getBase(view.resolveBaseEntityId(id)) : undefined;
+        if (view && base) view.refuseBlindEdits?.(id, base);
+        const psets = view ? view.getForEntity(id, base ? () => base : getBase) : getBase(id);
         for (const pset of psets) {
             for (const prop of pset.properties) {
                 entityIdCol.push(id);

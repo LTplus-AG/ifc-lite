@@ -20,6 +20,7 @@ import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js
 import { restoreIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
+import { refuseBlindSetEdits, storePropertyBase } from './step-overlay-property-base.js';
 import { withoutComments } from './step-comment-skip.js';
 
 interface StoredIfcxPayload {
@@ -304,6 +305,11 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     };
     const rank = (kind: string): number => (kind === 'pset-deleted' ? 0 : kind === 'pset-added' ? 1 : 2);
     const orderedChanges = [...(mutationView.getEffectiveChanges?.() ?? [])].sort((a, b) => rank(a.kind) - rank(b.kind));
+
+    for (const id of new Set(orderedChanges.map(change => change.entityId))) {
+      const base = mutationView.isDeleted?.(id) ? undefined : storePropertyBase(dataStore, mutationView, id);
+      if (base) refuseBlindSetEdits(dataStore, mutationView, id, base);
+    }
 
     const patchesByPath = new Map<string, Record<string, unknown>>();
     for (const change of orderedChanges) {

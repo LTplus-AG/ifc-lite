@@ -28,13 +28,9 @@ import { useReplaceableTimeout } from '@/hooks/useReplaceableTimeout';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
 import { buildExportFilename, downloadFile } from '@/lib/export/download';
-import {
-  collectChangedModels,
-  totalChangeCount,
-  buildChangedArtifacts,
-  type ChangedModelsResult,
-} from '@/lib/export/model-changes';
+import { collectChangedModels, totalChangeCount, buildChangedArtifacts, type ChangedModelsResult } from '@/lib/export/model-changes';
 import { defaultBuildArtifactsDeps, unrepresentedPsetsNote } from '@/lib/export/changed-model-export';
+import { toastExportWarnings } from './export-step-result';
 import {
   ExportChangesReviewDialog,
   buildReviewGroups,
@@ -292,6 +288,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       } else {
         toast.success(exported);
       }
+      toastExportWarnings(files.flatMap(f => f.warnings.map(w => files.length === 1 ? w : `${f.base}: ${w}`)), t);
     } catch (error) {
       console.error('[ExportChangesButton] Export failed:', error);
       flashStatus('error', 3000);

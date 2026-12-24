@@ -185,7 +185,7 @@ export interface StepExportResult {
      * reported rather than left to be discovered by a diff.
      */
     warnings: string[];
-    /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[];
+    /** The `warnings` the georefMutations phase raised: an edit it refused or wrote only in part. */ georeferencingWarnings?: string[]; /** The `warnings` about values saved without their unit (#14672). */ unitWarnings?: string[];
     /** The `warnings` for a value written rounded, or left out, where only whole numbers can stand (#14819). */ changedValues?: ChangedValue[];
   };
 }
@@ -358,7 +358,7 @@ export interface ExportPass {
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
   readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: SourceMembers; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
-  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → the source set it replaces (#12656)
+  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; definitions?: readonly { psetId: number }[] }>; // set → the source set it replaces (#12656); every set related to the element
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;
@@ -371,7 +371,7 @@ export interface ExportPass {
   readonly relationSplits: Map<number, RelationSplit>; // shared rel → how it is written without the elements copied on write off its sets (#5794, #14583)
   readonly newGeorefLines: string[];
   readonly warnings: string[]; readonly changedValues: ChangedValue[]; readonly roundedValues: ChangedValue[]; // values the export changed, the second those in edited records before `reportRoundedRecords` (#14819)
-  readonly georeferencingWarnings: string[]; // the `warnings` the georef phase added (stats.georeferencingWarnings)
+  readonly georeferencingWarnings: string[]; readonly unitWarnings: string[]; // the `warnings` those phases added (same names in `stats`)
   /** The slots an IFC2X3 downgrade must settle: `OwnerHistory` by reuse
    *  (#4686), every other required slot from the generated table (#4714). The
    *  owner history is settled by `export()` once `willBeEmitted` can answer,

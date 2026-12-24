@@ -10,6 +10,11 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
+  replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
+  /** Sets the value in the unit the file states, `symbol`: `null` if it cannot be read, `undefined` if this kind does not use it. */
+  setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
+    type: QuantityType, symbol: string | null | undefined, skipHistory?: boolean): unknown;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -19,19 +24,38 @@ export function replayQuantityMutation(
   direction: 'undo' | 'redo' = 'redo',
   skipHistory = false,
 ): void {
-  const value = direction === 'undo' ? mutation.oldValue : mutation.newValue;
-  if (!mutation.psetName || !mutation.propName || value === undefined || (direction === 'undo' && value === null)) return;
-  const needsCurrent = direction === 'undo'
+  const { entityId, psetName, propName } = mutation, undo = direction === 'undo';
+  const value = undo ? mutation.oldValue : mutation.newValue;
+  if (!psetName || !propName || value === undefined) return;
+  const replay = (write: () => void) => skipHistory && target.replayRecord ? target.replayRecord(mutation, direction, write) : write();
+  if (undo && value === null) {
+    // Only a deleted quantity has no old value. An early history, which names no old unit, may just not know it.
+    if (mutation.oldUnit !== undefined && target.deleteQuantity) replay(() => target.deleteQuantity?.(entityId, psetName, propName, skipHistory));
+    return;
+  }
+  const needsCurrent = undo
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;
   const current = needsCurrent && target.getQuantitiesForEntity
-    ? findQuantityInBaseSets(target.getQuantitiesForEntity(mutation.entityId), mutation.psetName, mutation.propName)
+    ? findQuantityInBaseSets(target.getQuantitiesForEntity(entityId), psetName, propName)
     : undefined;
   // Older history never captured prior metadata. Restoring its value retains
   // the current class/unit; a prior type change cannot be reconstructed.
-  const type = direction === 'undo' ? mutation.oldQuantityType ?? current?.type : mutation.quantityType ?? current?.type;
-  const unit = direction === 'undo'
-    ? mutation.oldUnit === null ? null : mutation.oldUnit ?? current?.unit
-    : mutation.unitRemoved ? null : mutation.quantityType === undefined ? mutation.unit ?? current?.unit : mutation.unit;
-  target.setQuantity(mutation.entityId, mutation.psetName, mutation.propName, Number(value), (type ?? QuantityType.Count) as QuantityType, unit, skipHistory);
+  const type = ((undo ? mutation.oldQuantityType : mutation.quantityType) ?? current?.type ?? QuantityType.Count) as QuantityType;
+  const recorded = undo ? mutation.oldUnit : mutation.unit;
+  const fromFile = undo ? mutation.oldUnitFromFile : mutation.unitFromFile;
+  if (fromFile) {
+    if (target.setQuantityInFileUnit) {
+      const symbol = fromFile === 'unused' ? undefined : recorded ?? null;
+      return replay(() => target.setQuantityInFileUnit?.(entityId, psetName, propName, Number(value), type, symbol, skipHistory));
+    }
+    // Its symbol means the file's unit as well. Without one, a plain write would keep the edit's unit without a word.
+    if (fromFile !== 'unused' && typeof recorded !== 'string') {
+      throw new Error(`Cannot restore the unit of quantity "${psetName}.${propName}" on #${entityId}: the file's unit has no readable symbol and the target has no setQuantityInFileUnit.`);
+    }
+  }
+  const unit = fromFile === 'unused' ? null : undo
+    ? recorded === null ? null : recorded ?? current?.unit
+    : mutation.unitRemoved ? null : mutation.quantityType === undefined ? recorded ?? current?.unit : recorded;
+  replay(() => target.setQuantity(entityId, psetName, propName, Number(value), type, unit, skipHistory));
 }

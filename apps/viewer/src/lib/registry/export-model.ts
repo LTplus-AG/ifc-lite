@@ -17,7 +17,7 @@ export function registryExportModelId(state: ReturnType<typeof useViewerStore.ge
 }
 
 /** Export the active model through the same complete, mutation-aware path as Export modified IFC. */
-export async function exportRegistryModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>; filename: string }> {
+export async function exportRegistryModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>; filename: string; warnings: readonly string[] }> {
   const state = useViewerStore.getState();
   const id = registryExportModelId(state);
   if (!id) throw new RegistryError('Open and select an IFC model before publishing.');
@@ -49,5 +49,5 @@ export async function exportRegistryModel(): Promise<{ bytes: Uint8Array<ArrayBu
   if (current.mutationVersion !== state.mutationVersion || current.models.get(id) !== model) {
     throw new RegistryError('The model changed while exporting. Please publish again.');
   }
-  return { bytes: typeof result.content === 'string' ? new TextEncoder().encode(result.content) : new Uint8Array(result.content), filename };
+  return { bytes: typeof result.content === 'string' ? new TextEncoder().encode(result.content) : new Uint8Array(result.content), filename, warnings: result.warnings ?? [] };
 }

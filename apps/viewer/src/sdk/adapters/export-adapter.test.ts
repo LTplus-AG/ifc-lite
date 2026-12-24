@@ -15,6 +15,7 @@ import type { ScheduleExtraction, IfcDataStore, WasmScanApi } from '@ifc-lite/pa
 import { asSourceBytes, scanIfcEntities } from '@ifc-lite/parser';
 import { createBimContext } from '@ifc-lite/sdk';
 import { LocalBackend } from '../local-backend.js';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '../../store/index.js';
 
@@ -927,6 +928,21 @@ describe('resolveVisibilityFilterSets: full-model classification requires member
  * defect lives in the handover: the namespace is what turns an omitted
  * argument into whatever the adapter sees.
  */
+describe('sdk.export.ifc() hands on the warnings of the export (#14672)', () => {
+  beforeEach(() => useViewerStore.getState().resetViewerState());
+
+  it('calls onWarnings for a value saved without its unit', () => {
+    const view = new MutablePropertyView(null, LEGACY_MODEL_ID);
+    view.setProperty(3, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    useViewerStore.setState({ models: new Map(), ifcDataStore: buildFourEntityStore(), mutationViews: new Map([[LEGACY_MUTATION_MODEL_ID, view]]) });
+    const store = useViewerStore as unknown as StoreApi;
+    const warnings: string[] = [];
+    createExportAdapter(store).ifc(undefined, { onWarnings: (list: readonly string[]) => warnings.push(...list) });
+    assert.equal(warnings.filter(warning => warning.includes('The unit "furlong" could not be written for Pset_New.A of ')).length, 1);
+    assert.throws(() => createExportAdapter(store).ifc(undefined, { onWarnings: 'no function' }), /onWarnings\?/);
+  });
+});
+
 describe('sdk.export.ifc() with no ref list exports the whole model (#4738)', () => {
   beforeEach(() => {
     useViewerStore.getState().resetViewerState();

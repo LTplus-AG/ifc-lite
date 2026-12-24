@@ -339,6 +339,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     georeferencingWarnings: [],
     changedValues: [],
     roundedValues: [],
+    unitWarnings: [],
     slotFill: new Ifc2x3SlotFill(),
     ifc4Slots: new Ifc4SlotCheck(),
     enums: new EnumReconciliation(true),

@@ -20,6 +20,7 @@ import { parseRegistryAddress } from '@/lib/registry/connection';
 import { clearRegistrySession, registryTransport, updateRegistryWorkspace as update, useRegistryWorkspace } from '@/lib/registry/workspace';
 import { RegistryArtifacts, type RegistryRelease } from '@/lib/registry/artifacts';
 import { exportRegistryModel } from '@/lib/registry/export-model';
+import { toastExportWarnings } from '@/components/viewer/export-step-result';
 import { RegistryShares } from './RegistryShares';
 import { RegistryPublication, RegistryReleaseDetails } from './RegistryReleaseDetails';
 
@@ -214,6 +215,7 @@ export function RegistrySource({ expanded, navigationDisabled, onToggle, onBusyC
               const info: RegistryRelease = { tag: version, digest, title: source.filename.replace(/\.ifc$/i, '') };
               update({ fingerprint: digest, published: digest, release: version, releases: [info, ...releases.filter(item => item.tag !== version)], tags: [...new Set([...releases.map(item => item.tag), version])] });
               setMessage(t('registry.published', { version }));
+              toastExportWarnings(source.warnings, t);
             })}>{t('registry.publish')}</Button>
             {published && <Button variant="outline" disabled={busy} onClick={() => void run(signal => pull(published, signal))}>{t('registry.reopen')}</Button>}
           </div>

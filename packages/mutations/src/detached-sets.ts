@@ -28,9 +28,9 @@ function recordId(set: object): number | undefined {
     ? set.expressId : undefined;
 }
 
-/** A predefined or derived set stays visible even when a replay selected it
- * before the extractor could tell what it was (#13829). */
-function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {
+/** A predefined or derived set stays visible even when a replay selected it (#13829) or
+ * deleted its name (#14963) before the extractor could tell what it was. */
+export function isReadOnly(kind: Kind, set: { name: string; globalId?: string; predefined?: boolean }): boolean {
   return set.predefined === true
     || (kind === 'property' && set.name === PARAMETER_VALUES_SET && set.globalId === PARAMETER_VALUES_SET);
 }

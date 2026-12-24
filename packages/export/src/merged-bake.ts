@@ -108,7 +108,9 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
     }
     const { schema, result } = exported ?? bake(sourceSchema);
     // A converting bake reports its conversion warnings too: the merge loop sees an already-converted store.
-    const reported = schema !== sourceSchema ? result.stats.warnings : result.stats.georeferencingWarnings ?? [];
+    // Nor can it see that a value lost its unit here (#14672).
+    const reported = schema !== sourceSchema ? result.stats.warnings
+      : [...result.stats.georeferencingWarnings ?? [], ...result.stats.unitWarnings ?? []];
     const changed = result.stats.changedValues ?? [];
     changedValues.set(model.id, changed.map((change) => ({ ...change, message: `${label}: ${change.message}` })));
     const changedMessages = new Set(changed.map(({ message }) => message));

@@ -36,7 +36,7 @@ import { resolveSiteContextAnchor } from '../lib/site-context/site-context-ancho
 import { modelFootprint } from '../lib/site-context/site-context-subject.js';
 import { markWorldwideSubject } from '../lib/site-context/worldwide-context-subject.js';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
-import { useViewerStore } from '../store/index.js';
+import { useViewerStore, type FederatedModel } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { cleanup, renderCommits, waitFor } from '../test/render.js';
 import { fixtureModel } from '../test/store-fixture.js';
@@ -283,6 +283,7 @@ it('#14770 site-context anchor coalesces repeated moves into one stored read and
   // Model B keeps its own geometry in memory (not OPFS-backed), while A is blocked reading from disk.
   const modelBResident = {
     ...fixtureModel('other'),
+    ifcDataStore: undefined,
     spatialReference: spatialReferenceFromIfc({
       mapConversion: otherConversion,
       projectedCRS: { id: 3, name: 'EPSG:2056', mapUnitScale: 1, verticalDatum: 'LN02' },
@@ -290,7 +291,7 @@ it('#14770 site-context anchor coalesces repeated moves into one stored read and
       coordinateInfo: otherCoords,
     }),
     geometryResult: { meshes: [wall(1, 0, [1, 0, 0, 1])], totalVertices: 8, totalTriangles: 12, coordinateInfo: otherCoords },
-  };
+  } as unknown as FederatedModel;
   useViewerStore.setState({ models: new Map([[MODEL, modelA], ['other', modelBResident]]) });
 
   const switchUi = renderCommits(createElement(AnchorProbe, { modelId: MODEL }), () => null);

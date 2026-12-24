@@ -41,6 +41,8 @@ export interface CompleteEntityIndex {
   get(id: number): ExportEntityRef | undefined;
   has(id: number): boolean;
   readonly size: number;
+  /** The primary and the deferred index of a combined view, each in ascending id order. */
+  readonly parts?: readonly [CompleteEntityIndex, CompleteEntityIndex];
   [Symbol.iterator](): IterableIterator<[number, ExportEntityRef]>;
 }
 
@@ -48,7 +50,8 @@ export interface CompleteEntityIndex {
  * Returns a view over the COMPLETE set of source entities — the primary
  * `entityIndex.byId` plus any `deferredEntityIndex`. A record is in one of the
  * two (deferred atoms are removed from `byId`), so the merged view yields an id
- * twice only when the file does.
+ * twice only when the file does. `get` then answers with the primary one, wherever
+ * it stands in the file, while a save writes the last one ({@link replacedRecords}).
  *
  * Fast path: when there is no deferred index the primary index is returned
  * directly (no wrapper allocation, identical iteration order and cost).
@@ -62,6 +65,7 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
   }
 
   return {
+    parts: [byId, deferred],
     get: (id: number) => byId.get(id) ?? deferred.get(id),
     has: (id: number) => byId.has(id) || deferred.has(id),
     get size() {
@@ -122,6 +126,38 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
   };
 }
 
+/** `index` in ascending id order: its two parts, each in that order, walked side by side. */
+function* byNumber(index: CompleteEntityIndex): Generator<[number, ExportEntityRef]> {
+  if (!index.parts) return yield* index;
+  const primary = index.parts[0][Symbol.iterator](), deferred = index.parts[1][Symbol.iterator]();
+  let a = primary.next(), b = deferred.next();
+  while (!a.done || !b.done) {
+    if (b.done || (!a.done && a.value[0] <= b.value[0])) { yield a.value; a = primary.next(); }
+    else { yield b.value; b = deferred.next(); }
+  }
+}
+
+/**
+ * The byte offsets of the records whose express id a later record of the file has
+ * too: the LAST one counts, as in core's index (#7682, EXPORT-STEP-11; the Rust
+ * twin is `step_index::RecordIndex`). `onReplaced` gets the id once per such record.
+ */
+export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: number) => void): ReadonlySet<number> {
+  const replaced = new Set<number>();
+  let heldId = -1, heldOffset = -1;
+  for (const [id, { byteOffset }] of byNumber(index)) {
+    if (id === heldId && byteOffset !== heldOffset) {
+      replaced.add(Math.min(heldOffset, byteOffset));
+      onReplaced?.(id);
+      heldOffset = Math.max(heldOffset, byteOffset);
+    } else {
+      heldId = id;
+      heldOffset = byteOffset;
+    }
+  }
+  return replaced;
+}
+
 /**
  * The records of a source `index` that `StepExporter` writes, in source order
  * ({@link inSourceOrder}): the order readers list an element's property sets in,
@@ -129,39 +165,20 @@ function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEnt
  * session's own records in it: those have no place in the file, and would make an
  * ordered index look unordered and be sorted.
  *
- * A repeated express id keeps the LAST record with that id, the one core's index
- * resolves it to (#7682, EXPORT-STEP-11; the Rust twin is `step_index::RecordIndex`),
- * and each record dropped is reported in `warnings`, in the Rust writer's words.
- * They are found before the walk; only their offsets are held. Within one index
- * equal ids are adjacent, in file order. An id can also be in both the primary
- * index and the deferred one, which comes second, so from the first step back in
- * the ids on, each record is compared with the one the index answers for its id.
+ * A repeated express id keeps its last record ({@link replacedRecords}), and each
+ * record dropped is reported in `warnings`. The Rust writer adds that ifc-lite
+ * reads that record; here a reader can get the primary index's one instead.
  */
 export function* writtenSourceRecords(
   index: CompleteEntityIndex,
   isDeleted: (id: number) => boolean,
   warnings: string[],
 ): Generator<[number, ExportEntityRef]> {
-  const superseded = new Set<number>();
-  /** Of two records with one id, only the later can be the last. */
-  const dropEarlier = (id: number, a: number, b: number) => {
-    const earlier = Math.min(a, b);
-    if (a === b || superseded.has(earlier) || isDeleted(id)) return;
-    superseded.add(earlier);
-    warnings.push(
-      `Entity #${id} appears more than once in the source; only its last record, the one ifc-lite reads, was written, and every earlier record with that id was dropped.`,
-    );
-  };
-  let heldId = -1, heldOffset = -1, steppedBack = false;
-  for (const [id, { byteOffset }] of index) {
-    if (id === heldId) dropEarlier(id, heldOffset, byteOffset);
-    steppedBack ||= id < heldId;
-    if (steppedBack) dropEarlier(id, index.get(id)?.byteOffset ?? byteOffset, byteOffset);
-    heldId = id;
-    heldOffset = byteOffset;
-  }
+  const replaced = replacedRecords(index, (id) => {
+    if (!isDeleted(id)) warnings.push(`Entity #${id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`);
+  });
   for (const entry of inSourceOrder(index)) {
-    if (!superseded.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
+    if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
   }
 }
 

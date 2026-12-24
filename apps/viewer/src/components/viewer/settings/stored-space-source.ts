@@ -17,6 +17,7 @@ export type MeasuredSpace = StoredSpace | 'unreadable' | null;
 export function createStoredSpaceSource(read = async (): Promise<StoredSpace> => (await loadStoredModels()).measureStoredModels()) {
   let space: MeasuredSpace = null;
   let latest = 0;
+  let left = new AbortController();
   const watchers = new Set<() => void>();
 
   const measure = async (): Promise<StoredSpace | null> => {
@@ -40,6 +41,7 @@ export function createStoredSpaceSource(read = async (): Promise<StoredSpace> =>
   const again = () => { if (!document.hidden) void measure(); };
   const subscribe = (changed: () => void) => {
     if (watchers.size === 0) {
+      left = new AbortController();
       window.addEventListener('focus', again);
       document.addEventListener('visibilitychange', again);
       void measure();
@@ -48,10 +50,12 @@ export function createStoredSpaceSource(read = async (): Promise<StoredSpace> =>
     return () => {
       watchers.delete(changed);
       if (watchers.size > 0) return;
+      left.abort();
       window.removeEventListener('focus', again);
       document.removeEventListener('visibilitychange', again);
     };
   };
 
-  return { measure, subscribe, current: () => space };
+  /** `untilLeft` ends when nobody looks any more. */
+  return { measure, subscribe, current: () => space, untilLeft: () => left.signal };
 }

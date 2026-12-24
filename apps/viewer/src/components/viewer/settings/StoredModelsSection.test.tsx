@@ -10,7 +10,7 @@ import { act } from 'react';
 import { setLocale } from '@/i18n';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog.js';
 import { FolderOpfs } from '@/test/folder-opfs.js';
-import { cleanup, click, render, waitFor } from '@/test/render.js';
+import { cleanup, click, render, renderCommits, waitFor } from '@/test/render.js';
 import { StoredModelsSection } from './StoredModelsSection.js';
 
 const MIB = 1024 ** 2;
@@ -72,6 +72,32 @@ describe('Settings > Privacy > Stored models (#14851)', () => {
     click(button('Cancel', dialog()!)!);
     await waitFor(() => dialog() === null && !button('Clear stored models')!.disabled, 'the page is ready again');
     assert.deepEqual([opfs.keys(), opfs.removed], [[A, B, C], []]);
+  });
+
+  it('asks nothing and deletes nothing when Settings was closed while it still measured', async () => {
+    await openPage();
+    const { getDirectory } = navigator.storage;
+    let goOn = () => {};
+    const slow = new Promise<void>(done => { goOn = done; });
+    navigator.storage.getDirectory = async () => { await slow; return getDirectory.call(navigator.storage); };
+    click(button('Clear stored models')!);
+    cleanup();
+    render(<ConfirmDialogHost />);
+    goOn();
+    await act(() => new Promise(done => setTimeout(done, 50)));
+    assert.equal(dialog() === null, true, 'no question without its page');
+    assert.deepEqual([opfs.keys(), opfs.removed], [[A, B, C], []]);
+  });
+
+  it('takes the question back when Settings goes away', async () => {
+    opfs.seed(A, MIB, 1);
+    const page = (settings: boolean) => <>{settings && <StoredModelsSection />}<ConfirmDialogHost /></>;
+    const { rerender } = renderCommits(page(true), () => null);
+    await says('1 MB used, 1 MB of it can be cleared');
+    await pressClear();
+    rerender(page(false));
+    await waitFor(() => dialog() === null, 'the question is gone');
+    assert.deepEqual([opfs.keys(), opfs.removed], [[A], []]);
   });
 
   it('says what could not be deleted, and deletes the rest', async () => {

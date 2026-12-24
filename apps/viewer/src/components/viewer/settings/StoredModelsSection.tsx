@@ -23,12 +23,13 @@ function formatSpace(locale: string, bytes: number): string {
 export function StoredModelsSection() {
   const { t, locale } = useTranslation();
   const { confirmDialog } = useDialogs();
-  const [{ measure, subscribe, current }] = useState(createStoredSpaceSource);
+  const [{ measure, subscribe, current, untilLeft }] = useState(createStoredSpaceSource);
   const space = useSyncExternalStore(subscribe, current);
   const [cleared, setCleared] = useState<Cleared | 'failed' | null>(null);
   const [busy, setBusy] = useState<'asking' | 'clearing' | null>(null);
 
   const clear = async () => {
+    const signal = untilLeft();
     setBusy('asking');
     setCleared(null);
     try {
@@ -37,10 +38,12 @@ export function StoredModelsSection() {
       if (!now?.free) return;
       if (!await confirmDialog({
         title: t('settings.storedModels.clear'), description: t('settings.storedModels.confirm', { size: formatSpace(locale, now.free) }),
-        confirmLabel: t('settings.storedModels.clear'), destructive: true,
+        confirmLabel: t('settings.storedModels.clear'), destructive: true, signal,
       })) return;
       setBusy('clearing');
-      const result = await (await loadStoredModels()).clearStoredModels();
+      const { clearStoredModels } = await loadStoredModels();
+      if (signal.aborted) return;
+      const result = await clearStoredModels();
       setCleared(result);
       await measure();
     } catch (error) {

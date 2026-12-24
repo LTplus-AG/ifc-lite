@@ -126,6 +126,9 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
 /// Skipping a zero factor is safe even with nonfinite values on the other axis:
 /// their product is zero or NaN, neither of which passes the existing threshold.
+/// A rational surface counts every control point in play, however small its basis
+/// value: a heavy one can decide there (#14733). Without weights such a value
+/// moves nothing, and every bit stays.
 fn evaluate_bspline_surface(
     u_basis: &[(usize, f64)],
     v_basis: &[(usize, f64)],
@@ -134,12 +137,13 @@ fn evaluate_bspline_surface(
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
     let mut weight_sum = 0.0;
+    let cutoff = if weights.is_some() { 0.0 } else { tol::BASIS_EPS };
     for &(i, n_i) in u_basis {
         let Some(row) = control_points.get(i) else { continue };
         for &(j, n_j) in v_basis {
             let Some(cp) = row.get(j) else { continue };
             let basis = n_i * n_j;
-            if basis.abs() > tol::BASIS_EPS {
+            if basis.abs() > cutoff {
                 let w = weights
                     .and_then(|ws| ws.get(i))
                     .and_then(|row_w| row_w.get(j))

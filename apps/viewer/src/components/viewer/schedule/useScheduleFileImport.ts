@@ -76,15 +76,15 @@ export function sanitizeImportFileName(fileName: string): string {
 /**
  * Whether an import should be staged behind a clobber confirmation rather
  * than applied immediately: true whenever the schedule currently in the
- * panel carries real work — hand edits, or tasks read from the model
- * itself (`expressId > 0`) — that a straight replace would discard.
+ * panel carries real work — hand edits, also when they deleted every task
+ * (#15020), or tasks read from the model itself (`expressId > 0`) — that a
+ * straight replace would discard.
  */
 export function shouldConfirmClobber(
   scheduleData: { tasks: { expressId: number }[] } | null,
   scheduleIsEdited: boolean,
 ): boolean {
-  return !!scheduleData && scheduleData.tasks.length > 0
-    && (scheduleIsEdited || scheduleData.tasks.some(t => t.expressId > 0));
+  return !!scheduleData && (scheduleIsEdited || scheduleData.tasks.some(t => t.expressId > 0));
 }
 
 export interface ImportOutcome {
@@ -214,6 +214,7 @@ export function useScheduleFileImport() {
       }
 
       const seq = ++importSeqRef.current;
+      const target = importTarget();
 
       const reader = new FileReader();
       reader.onload = () => {
@@ -244,9 +245,14 @@ export function useScheduleFileImport() {
           return;
         }
 
+        // The file was picked for the model that was active then, not for one that became active while it was read (#15020).
+        if (importTarget() !== target) {
+          toast.error(translate('schedule.toolbar.changedMeanwhile'));
+          return;
+        }
         // Read now: the schedule can have changed while the file was read.
         const state = useViewerStore.getState();
-        if (shouldConfirmClobber(state.scheduleData, state.scheduleIsEdited || replacesOtherSchedule(state, importTarget()))) {
+        if (shouldConfirmClobber(state.scheduleData, state.scheduleIsEdited || replacesOtherSchedule(state, target))) {
           setPendingImport({ result, fileName: displayFileName, unchanged: rememberSchedule(useViewerStore.getState) });
           return;
         }

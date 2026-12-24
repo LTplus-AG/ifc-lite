@@ -240,9 +240,17 @@ describe('an edited schedule when another open model becomes active (#14946)', (
   });
 });
 
+const CHANGED = 'The schedule or the active model has changed in the meantime. Nothing was discarded or replaced.';
+const messages = () => getToasts().map(({ message }) => message);
+/** Pick a file with one task for the import. It is read asynchronously, so it is not read yet when this returns. */
+const pickSchedule = () => {
+  const input = document.querySelector<HTMLInputElement>('input[accept=".xml,.csv,.txt"]');
+  assert.ok(input);
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['Name,Start\nPainting,2026-01-05\n'], 'plan.csv')] });
+  act(() => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
+};
+
 describe('an answer about a schedule that has changed since (#14946)', () => {
-  const CHANGED = 'The schedule or the active model has changed in the meantime. Nothing was discarded or replaced.';
-  const messages = () => getToasts().map(({ message }) => message);
   const question = () => {
     const dialog = document.querySelector('[role="alertdialog"]');
     assert.ok(dialog, 'the question is asked');
@@ -293,15 +301,70 @@ describe('an answer about a schedule that has changed since (#14946)', () => {
 
   it('imports nothing after another model became active', async () => {
     const { toBridge } = await openBoth();
-    const input = document.querySelector<HTMLInputElement>('input[accept=".xml,.csv,.txt"]');
-    assert.ok(input);
-    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['Name,Start\nPainting,2026-01-05\n'], 'plan.csv')] });
-    act(() => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    pickSchedule();
     await waitFor(() => button('Replace') !== undefined, 'the file was read');
     await toBridge();
     await press('Replace');
     assert.deepEqual(shown(), ['Excavate']);
     assert.deepEqual(messages(), [CHANGED]);
     assert.equal(button('Replace'), undefined, 'the question is gone');
+  });
+});
+
+describe('importing a schedule (#15020)', () => {
+  const answered = () => waitFor(() => button('Replace') !== undefined || messages().length > 0, 'the file was read');
+  const nothingImported = () => {
+    assert.deepEqual(messages(), [CHANGED]);
+    assert.equal(button('Replace'), undefined, 'no question about the other model');
+    assert.doesNotMatch((shown() ?? []).join(), /Painting/);
+  };
+
+  it('imports nothing when a model with a schedule becomes active while the file is read', async () => {
+    await openBoth();
+    pickSchedule();
+    await activate('bridge');
+    await answered();
+    nothingImported();
+    assert.deepEqual(shown(), ['Excavate']);
+  });
+
+  it('imports nothing when a model without a schedule becomes active while the file is read', async () => {
+    await openBoth(plainModel('plain'));
+    pickSchedule();
+    await activate('plain');
+    await answered();
+    nothingImported();
+    assert.doesNotMatch(await exported('house'), /Painting/);
+  });
+
+  it('imports nothing when the model it was picked for is closed while the file is read', async () => {
+    await openBoth(plainModel('plain'));
+    pickSchedule();
+    act(() => state().removeModel('house'));
+    await answered();
+    nothingImported();
+  });
+
+  it('goes to the model it was picked for when that one is active again', async () => {
+    await openBoth(plainModel('plain'));
+    await activate('plain');
+    pickSchedule();
+    act(() => useViewerStore.setState({ activeModelId: 'house' }));
+    act(() => useViewerStore.setState({ activeModelId: 'plain' }));
+    await answered();
+    assert.deepEqual(shown(), ['Painting']);
+    assert.equal(state().scheduleSourceModelId, 'plain');
+  });
+
+  it('asks before it replaces an edited schedule whose tasks were all deleted', async () => {
+    await openBoth();
+    act(() => state().deleteTask(TASK));
+    await settle();
+    assert.deepEqual(shown(), []);
+    pickSchedule();
+    await answered();
+    assert.deepEqual(shown(), [], 'nothing is replaced before the answer');
+    await press('Replace');
+    assert.deepEqual(shown(), ['Painting']);
   });
 });

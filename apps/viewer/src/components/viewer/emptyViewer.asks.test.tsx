@@ -9,6 +9,7 @@ import { afterEach, before, describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
+import { initSync } from '@ifc-lite/wasm';
 import { cleanup, click, render, settle, waitFor } from '@/test/render.js';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
@@ -54,6 +55,7 @@ const choose = (files: File[]) => {
 before(async () => {
   Object.defineProperty(navigator, 'gpu', { configurable: true, value: { requestAdapter: async () => ({}) } }); // a blank model needs WebGPU
   assert.equal((await retryWebGPU()).supported, true);
+  initSync({ module: readFileSync(new URL('ifc-lite_bg.wasm', import.meta.resolve('@ifc-lite/wasm'))) }); // and the engine, which fetch cannot load here
 });
 afterEach(async () => {
   cleanup();
@@ -62,7 +64,8 @@ afterEach(async () => {
   useViewerStore.setState(initial, true);
 });
 
-const WAYS: { way: string; opens: string[]; start: (t: TestContext) => void | Promise<void> }[] = [
+/** `opens`: the names of the models that are open afterwards, or null for one model whose name does not matter here. */
+const WAYS: { way: string; opens: string[] | null; start: (t: TestContext) => void | Promise<void> }[] = [
   { way: 'the sample on the welcome card', opens: ['building-architecture.ifc'], start: (t) => {
     t.mock.method(globalThis, 'fetch', async () => new Response(bytes()));
     press(resolve('viewportLighting.container.emptyState.loadDemo.explore'), resolve('viewportLighting.container.emptyState.loadDemo.button'));
@@ -80,7 +83,7 @@ const WAYS: { way: string; opens: string[]; start: (t: TestContext) => void | Pr
       name, buffer: bytes().buffer, sourceFile: { id: name, name }, tag: { provider: 'test', fileId: name },
     }) as unknown as SourceDownloadItem)));
   } },
-  { way: 'a blank model', opens: [], start: () => press(resolve('viewportLighting.container.emptyState.startBlank')) },
+  { way: 'a blank model', opens: null, start: () => press(resolve('viewportLighting.container.emptyState.startBlank')) },
 ];
 
 for (const { way, opens, start } of WAYS) {
@@ -92,6 +95,12 @@ for (const { way, opens, start } of WAYS) {
           isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }] } }));
       await start(t);
       await waitFor(() => dialog() !== null || tasks().length === 0 || state().models.size > 0, 'something happens');
+    };
+    const opened = async () => {
+      const count = opens?.length ?? 1;
+      await waitFor(() => tasks().length === 0 && names().length >= count && !state().loading, 'the files are open');
+      if (opens) assert.deepEqual(names().sort(), opens);
+      else assert.equal(names().length, count);
     };
     const answer = async (label: string) => {
       assert.ok(dialog(), 'the viewer asks');
@@ -113,14 +122,13 @@ for (const { way, opens, start } of WAYS) {
     it('opens it once the user agrees', async (t: TestContext) => {
       await begin(t, true);
       await answer(resolve('layersPanel.merge.discardEditsConfirm'));
-      await waitFor(() => tasks().length === 0 && names().length >= opens.length && !state().loading, 'the files are open');
-      if (opens.length > 0) assert.deepEqual(names().sort(), opens);
+      await opened();
     });
 
     it('does not ask when the schedule has no edits', async (t: TestContext) => {
       await begin(t, false);
       assert.equal(dialog(), null);
-      await waitFor(() => names().length >= opens.length && !state().loading, 'the files are open');
+      await opened();
     });
   });
 }

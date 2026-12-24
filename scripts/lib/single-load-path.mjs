@@ -48,11 +48,13 @@ export function scanParserEntryCalls(path, text) {
 const REPLACING_CALLS = new Set(['loadFile', 'loadFederatedIfcx', 'resetViewerState', 'clearAllModels']);
 const REPLACING_MENTIONS = new RegExp(`\\b(?:${[...REPLACING_CALLS].join('|')})\\b`);
 
-/** `loadFile(file, { kind: 'federated', ... })` joins the open models; any other target may replace them. */
+/** `loadFile(file, { ..., kind: 'federated' })` joins the open models; any other target may replace them, also one that can set `kind` again. */
 function joinsOpenModels(call) {
   const target = call.arguments[1];
-  return target !== undefined && ts.isObjectLiteralExpression(target) && target.properties.some((property) =>
-    ts.isPropertyAssignment(property) && property.name.getText() === 'kind' && ts.isStringLiteral(property.initializer) && property.initializer.text === 'federated');
+  if (target === undefined || !ts.isObjectLiteralExpression(target)) return false;
+  const last = target.properties.findLast(({ name }) => !name || ts.isComputedPropertyName(name) || name.text === 'kind');
+  return last !== undefined && ts.isPropertyAssignment(last) && last.name.text === 'kind'
+    && ts.isStringLiteral(last.initializer) && last.initializer.text === 'federated';
 }
 
 /**

@@ -25,6 +25,13 @@ state.resetViewerState();
 clearAllModels();`), ['1: loadFile(', '2: .loadFile(', '3: loadFile(', '4: .loadFederatedIfcx(', '5: .resetViewerState(', '6: clearAllModels(']);
 });
 
+test('finds a load whose kind can be set again after "federated" (#15020)', () => {
+  assert.deepEqual(scan(`loadFile(file, { kind: 'federated', ...options });
+loadFile(file, { kind: 'federated', [key]: value });
+loadFile(file, { kind: 'federated', kind });
+loadFile(file, { ...options, kind: 'federated', modelId });`), ['1: loadFile(', '2: loadFile(', '3: loadFile(']);
+});
+
 test('leaves out a load that joins the open models, and what is no call', () => {
   assert.deepEqual(scan(`loadFile(file, { kind: 'federated', modelId });
 // loadFile(file)

@@ -19,7 +19,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { historyForEntity, replaceHistoryRow } from './indexed-mutation-history.js';
+import { historyBefore, historyForEntity, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
 import { readPropertyMutation, readPropertyValue, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { readQuantitiesForEntity, type QuantityOverlayContext } from './quantity-overlay-ops.js';
 import { attributeKey, quantityKey } from './types.js';
@@ -184,22 +184,25 @@ export function completesRecord(history: Mutation[], snapshot: SetOverlaySnapsho
   return historyForEntity(history, snapshot.entityId).some(row => !row.undone && row.setOverlay?.after === snapshot);
 }
 
-function recordsOf(overlay: Overlay, entityId: number, [kind, name]: JournalScope): Mutation[] {
-  return historyForEntity(overlay.mutationHistory, entityId).filter(row => {
-    const scope = scopeOf(row);
-    return scope !== null && scope[0] === kind && scope[1] === name;
-  });
+function inScope(row: Mutation, [kind, name]: JournalScope): boolean {
+  const scope = scopeOf(row);
+  return scope !== null && scope[0] === kind && scope[1] === name;
+}
+
+function recordsOf(overlay: Overlay, entityId: number, scope: JournalScope): Mutation[] {
+  return historyForEntity(overlay.mutationHistory, entityId).filter(row => inScope(row, scope));
 }
 
 function setMark(history: Mutation[], { undone: _, ...row }: Mutation, undone: boolean): void {
   replaceHistoryRow(history, undone ? { ...row, undone: true } : row);
 }
 
-/** Mark the undone edits that show again, given the edits that an undo may have brought back: for every
- * member the newest that fits, unless a later edit of it is still in effect. */
-function markShownAgain(overlay: Overlay, edits: Mutation[], single: boolean): void {
+/** Mark the undone edits that show again, given the edits that an undo may have brought back, newest first:
+ * for every member the newest that fits, unless a later edit of it is still in effect. */
+function markShownAgain(overlay: Overlay, edits: Iterable<Mutation>, concerned: (row: Mutation) => boolean, single: boolean): void {
   const settled = new Set<string>();
-  for (const row of edits.reverse()) {
+  for (const row of edits) {
+    if (!concerned(row)) continue;
     const writes = writesOf(overlay, row).filter(({ slot }) => !settled.has(slot.key));
     if (row.undone) {
       if (!writes.length || !writes.every(({ slot, after }) => sameState(after, slot.row(), true))) continue;
@@ -213,27 +216,35 @@ function markShownAgain(overlay: Overlay, edits: Mutation[], single: boolean): v
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
 export interface Replaying { id: string | null; readonly revision: () => number }
 
-/** Run the writes that undo or redo `record`, and mark it if they wrote anything. */
+/** Run the writes that undo or redo `record`, and mark it if they wrote anything. In the order of an undo stack the
+ * journal then replays to the state of the session. Known limit: when a single value is undone or redone out of
+ * order around a deletion of its whole set, the replay can differ in the unit, the type or the order of a member,
+ * or show a member that the session does not. */
 export function replayRecorded<T>(
   context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: () => T, replaying: Replaying,
 ): T {
   if (replaying.id === record.id) return write();
   if (replaying.id !== null) throw new Error('replayRecord undoes or redoes one record at a time: it cannot name a second one inside `write`.');
   const scope = scopeOf(record), undo = direction === 'undo';
-  const known = () => scope ? recordsOf(context(), record.entityId, scope) : [];
-  if (!known().some(row => row.id === record.id)) return write();
+  /** The row that the journal has for the record now. */
+  const known = () => {
+    const row = historyRow(context().mutationHistory, record.id);
+    return row && row.entityId === record.entityId && scope && inScope(row, scope) ? row : undefined;
+  };
+  if (!scope || !known()) return write();
   const revision = replaying.revision();
   let result: T;
   replaying.id = record.id;
   try { result = write(); } finally { replaying.id = null; }
   if (replaying.revision() === revision) return result; // refused, or nothing to do
-  const overlay = context(), rows = known(), at = rows.findIndex(row => row.id === record.id);
-  if (at < 0) return result;
-  setMark(overlay.mutationHistory, rows[at], undo);
+  const overlay = context(), { mutationHistory: history } = overlay, row = known();
+  if (!row) return result;
+  setMark(history, row, undo);
   // Out of order, the write also replaced what later edits of the same value had written.
-  const covered = (row: Mutation) => record.setOverlay !== undefined || (!row.setOverlay && row.propName === record.propName);
-  for (const later of rows.slice(at + 1)) if (!later.undone && covered(later)) setMark(overlay.mutationHistory, later, true);
-  if (undo) markShownAgain(overlay, rows.slice(0, at).filter(covered), !record.setOverlay);
+  const covered = (other: Mutation) => inScope(other, scope)
+    && (record.setOverlay !== undefined || (!other.setOverlay && other.propName === record.propName));
+  for (const later of liveHistoryAfter(history, row)) if (covered(later)) setMark(history, later, true);
+  if (undo) markShownAgain(overlay, historyBefore(history, row), covered, !record.setOverlay);
   return result;
 }
 

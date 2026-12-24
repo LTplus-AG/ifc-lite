@@ -200,6 +200,15 @@ describe('removals', () => {
   });
 });
 
+it('leaves later edits of another set, or of a quantity of that name, in effect when it undoes an edit', () => {
+  const view = open(), first = view.setProperty(WALL, PSET, 'N0', 1, Real);
+  view.setProperty(WALL, 'Pset_B', 'N0', 2, Real);
+  view.setQuantity(WALL, PSET, 'N0', 3, Length);
+  property(view, first, 'undo');
+  expect(view.getMutations().map(row => Boolean(row.undone))).toEqual([true, false, false]);
+  expectReplay(view);
+});
+
 it('reads the file once before and once after a write, however many edits there were', () => {
   let reads = 0;
   const count = (edits: number) => {

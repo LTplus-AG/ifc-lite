@@ -174,7 +174,7 @@ export class MutablePropertyView extends MutableOverlayState {
     return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, forgets) : edit();
   }
   override restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
-    this.write(!completesRecord(this.mutationHistory, snapshot), snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));
+    this.write(this.replaying.id === null && !completesRecord(this.mutationHistory, snapshot), snapshot.entityId, [snapshot.kind, snapshot.setName], () => super.restoreSetOverlay(snapshot));
   }
   setProperty(
     entityId: number, psetName: string, propName: string, value: PropertyValue,

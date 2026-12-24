@@ -175,7 +175,7 @@ export const pack43De = {
   "zonesPanel.roomPanel.leaveAbandonsUploadLabel": "Verlassen (bricht Upload ab)",
   "zonesPanel.roomPanel.leaveRoomLabel": "Sitzung verlassen",
   "zonesPanel.roomPanel.leaveUnsentTitle": "Mit nicht gesendeten Änderungen verlassen?",
-  "zonesPanel.roomPanel.leaveUnsentDescription": "Einige eigene Änderungen sind nur auf diesem Gerät und wurden nicht an die Sitzung gesendet. Beim Verlassen werden sie verworfen. Um sie zu behalten, zuerst das Modell exportieren.",
+  "zonesPanel.roomPanel.leaveUnsentDescription": "Einige eigene Änderungen sind nur auf diesem Gerät und wurden nicht an die Sitzung gesendet. Beim Verlassen werden sie verworfen. Um sie zu behalten, zuerst das Modell exportieren. Änderungen am Terminplan bleiben nur in einer IFC-Datei (STEP) erhalten, nicht in IFCX.",
   "zonesPanel.roomPanel.leaveUnsentConfirm": "Verlassen und Änderungen verwerfen",
   "zonesPanel.roomPanel.copyLinkFailed": "Einladungslink konnte nicht kopiert werden. Verbindung und Zwischenablagezugriff prüfen und erneut versuchen.",
   "zonesPanel.roomPanel.revokeLinkFailed": "Freigabelink konnte nicht widerrufen werden. Bereits geteilte Links funktionieren weiterhin.",

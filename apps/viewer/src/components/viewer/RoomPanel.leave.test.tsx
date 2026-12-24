@@ -90,4 +90,15 @@ describe('leaving a room (#14875)', () => {
     await press('Leave and discard changes');
     assert.equal(left, 0);
   });
+
+  it('does not end a new session of the same room that began while the question was open', async () => {
+    const session = () => ({}) as NonNullable<ReturnType<typeof useViewerStore.getState>['collabSession']>;
+    useViewerStore.setState({ collabSession: session() });
+    measure();
+    show();
+    await press('Leave session');
+    act(() => useViewerStore.setState({ collabSession: session() }));
+    await press('Leave and discard changes');
+    assert.deepEqual([left, closed], [0, 0]);
+  });
 });

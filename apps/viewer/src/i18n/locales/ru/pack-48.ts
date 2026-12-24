@@ -185,7 +185,7 @@ export const pack48Ru = {
   "zonesPanel.roomPanel.leaveAbandonsUploadLabel": "Выйти (прервать загрузку)",
   "zonesPanel.roomPanel.leaveRoomLabel": "Покинуть сеанс",
   "zonesPanel.roomPanel.leaveUnsentTitle": "Выйти с неотправленными изменениями?",
-  "zonesPanel.roomPanel.leaveUnsentDescription": "Некоторые ваши изменения есть только на этом устройстве и не отправлены в сеанс. При выходе они будут потеряны. Чтобы сохранить их, сначала экспортируйте модель.",
+  "zonesPanel.roomPanel.leaveUnsentDescription": "Некоторые ваши изменения есть только на этом устройстве и не отправлены в сеанс. При выходе они будут потеряны. Чтобы сохранить их, сначала экспортируйте модель. Изменения календарного плана сохраняются только в файле IFC (STEP), но не в IFCX.",
   "zonesPanel.roomPanel.leaveUnsentConfirm": "Выйти и отменить изменения",
   "zonesPanel.roomPanel.copyLinkFailed": "Не удалось скопировать ссылку-приглашение. Проверьте подключение и доступ к буферу обмена, затем повторите попытку.",
   "zonesPanel.roomPanel.revokeLinkFailed": "Не удалось отозвать ссылку для общего доступа. Ссылки, которыми вы уже поделились, по-прежнему работают.",

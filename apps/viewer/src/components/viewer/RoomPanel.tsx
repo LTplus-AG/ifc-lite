@@ -220,14 +220,16 @@ export function RoomPanel({ onClose }: RoomPanelProps) {
   }, [kickPeer, t]);
 
   const handleLeave = useCallback(async () => {
+    const asked = useViewerStore.getState().collabSession;
     if (leavingLosesEdits(useViewerStore) && !(await confirmDialog({
       title: t('zonesPanel.roomPanel.leaveUnsentTitle'),
       description: t('zonesPanel.roomPanel.leaveUnsentDescription'),
       confirmLabel: t('zonesPanel.roomPanel.leaveUnsentConfirm'),
       destructive: true,
     }))) return;
-    // The session may have ended, or another begun, while the question was open.
-    if (useViewerStore.getState().collabRoomId !== collabRoomId) return;
+    // The session may have ended, or another begun, also of the same room, while the question was open.
+    const now = useViewerStore.getState();
+    if (now.collabRoomId !== collabRoomId || now.collabSession !== asked) return;
     stopCollab();
     onClose();
   }, [confirmDialog, t, collabRoomId, stopCollab, onClose]);

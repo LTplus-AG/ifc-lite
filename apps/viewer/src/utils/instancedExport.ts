@@ -57,6 +57,7 @@ import { assertInstancesHeld, geometryOwnerNeedsReadback } from '@/lib/geometry-
 import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owners';
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
 import { assertBoundInPlace, assertStoredModelsWhole, bindStoredModels, readStoredModels, whileBound, withStoredFlatMeshes, type StoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
 import { inParseRange, type InstancedModelRange } from './instancedModelRange';
 
@@ -289,6 +290,8 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
   residentGeometry?: GeometryResult,
   /** `once`: the caller starts again itself on a ShapesMovedError. */
   options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread'; ignoreEdits?: boolean; once?: boolean }): Promise<T> {
+  const unread = storedSceneRead();
+  if (unread) await unread; // before anything is fixed: the model has no shapes to bind yet
   const scope = modelIds === undefined ? undefined : [...modelIds];
   const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope, options?.ignoreEdits); // 'unread' still refuses a model that changed
   const previous = exportTail;

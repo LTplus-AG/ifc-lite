@@ -17,6 +17,7 @@ import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
+import type { StoreApi } from 'zustand';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
@@ -25,6 +26,8 @@ import { buildGeometryCacheKey, buildOpfsOptionsKey } from '../hooks/geometryCac
 import type { ServedCacheHit } from '../hooks/ingest/cacheRevalidation.js';
 import { tryOpfsFastReopen } from '../hooks/opfsReopen.js';
 import { setGlobalRendererRef } from '../hooks/useBCF.js';
+import { geometryBackingCommand } from '../lib/geometry-backing/backing-debug-hook.js';
+import type { TapState } from '../lib/geometry-backing/store-backing-tap.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
 import { emptyPlacementState } from '../lib/model-placement/state.js';
 import { seedSharedMeshedIds } from '../lib/object-count.js';
@@ -37,6 +40,7 @@ import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { useViewerStore } from '../store/index.js';
+import { completeInstancedShardSupply, discardInstancedShards, drainInstancedShards, enqueueInstancedShards, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { configureMutationView } from '../utils/configureMutationView.js';
 import { fixtureModel, fixtureModels } from './store-fixture.js';
 
@@ -72,8 +76,8 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
   occurrences.map(([entityId, x, alpha = 1]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, alpha] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
 );
 
-/** The stand-in disk the reopen's I/O worker reads. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), /** Stored copies a reopen asked to delete. */ deleted: 0 };
+/** The stand-in disk the reopen's I/O worker reads; `meta.bin` and `source.bin` wait for `metadata`. */
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** The generation of each stored copy a reopen asked to delete. */ deleted: [] as (string | undefined)[], /** Copies a reopen let go of, so that they may be evicted. */ released: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -81,10 +85,14 @@ class DiskWorker {
   postMessage(request: OpfsWorkerRequest) {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
-    if (request.kind === 'deleteEntry') disk.deleted++;
+    if (request.kind === 'deleteEntry') disk.deleted.push(request.expectedDirName);
+    if (request.kind === 'reclaimGeneration') disk.released++;
     if (request.kind === 'readFiles') {
-      for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
-      send({ kind: 'done', id, ok: true });
+      const serve = (metadata: boolean) => {
+        for (const name of request.files) if ((name === 'meta.bin' || name === 'source.bin') === metadata) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
+      };
+      serve(false);
+      void disk.metadata.then(() => { serve(true); send({ kind: 'done', id, ok: true }); });
     } else if (request.kind === 'reclaimGeneration') {
       send({ kind: 'done', id, ok: true });
     } else if (!['init', 'touchEntry', 'deleteEntry'].includes(request.kind)) {
@@ -95,7 +103,8 @@ class DiskWorker {
   }
 }
 
-function show(scene: Scene): void {
+/** Make `scene` the one the viewport draws. */
+export function show(scene: Scene): void {
   setGlobalRendererRef({ current: {
     isReady: () => true, isGpuTessellationEnabled: () => false, getCanvas: () => null, clearCaches() {}, requestRender() {}, getFrameStats: () => null,
     setModelRotation: (index: number, yaw: number, pivot: [number, number, number]) => { scene.setModelRotation(index, yaw, pivot); },
@@ -166,24 +175,70 @@ END-ISO-10303-21;`;
   return scene;
 }
 
-/** Open the same file again: served from the stored copy, into an empty scene. */
-export async function reopen(revalidate: (hit: ServedCacheHit) => void = () => {}): Promise<Scene> {
+/**
+ * Open the same file again: served from the stored copy, into an empty scene. It draws before it reads the rest of the
+ * copy (#14752), unless `drawFirst` is false. `inGap` runs between the two, with the scene drawn and the model still empty.
+ * `revalidate` gets the served copy that is to be confirmed.
+ */
+export async function reopen({ drawFirst = true, inGap, revalidate = () => {} }: {
+  drawFirst?: boolean; inGap?: () => void | Promise<void>; revalidate?: (hit: ServedCacheHit) => void;
+} = {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
+  for (const entry of Object.values(disk.entries)) { if (drawFirst) entry.worldView = false; else delete entry.worldView; }
+  let gap: Promise<void> | undefined;
+  disk.metadata = inGap ? new Promise((read) => {
+    const draw = scene.commitDirectSnapshot.bind(scene);
+    scene.commitDirectSnapshot = (...args) => {
+      const drawn = draw(...args);
+      gap = new Promise((done) => { setTimeout(done, 20); }).then(inGap); // past the first frame
+      void gap.then(read, read);
+      return drawn;
+    };
+  }) : Promise.resolve();
   federationRegistry.clear();
   useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
   let geometry: GeometryResult | null = null;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
-    preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: g => { geometry = g; }, updateModel() {},
-    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
+    preflightReplacement: () => true, beginLoad() { useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: null, geometryResult: null, loadState: 'streaming-geometry' })); }, setProgress() {},
+    setGeometryResult: g => { geometry = g; }, updateModel() {},
+    finalizeModel: async (store, result, _schema, finish) => {
+      assert.ok(store && result && finish?.publishWith && finish.publishIf?.());
+      finish.publishWith(() => publish(store, result));
+    },
     settleLoadUi() {}, revalidateServedCacheHit: async (hit) => { revalidate(hit); },
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
+  await gap; // its failure first
+  assert.equal(Boolean(gap), Boolean(inGap), 'the scene was drawn before the rest was read');
   assert.equal(outcome, 'served', 'the stored copy was used');
   assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no mesh was read back at opening');
   return scene;
+}
+
+/**
+ * Run `work` once `scene`, that of a reopened model, has really released its shapes. `occurrences` are the instanced ones
+ * that can be read back. The test file imports `fake-indexeddb/auto`.
+ */
+export async function withReleasedScene(scene: Scene, occurrences: [number, number, number?][], work: () => Promise<void>): Promise<void> {
+  const store = useViewerStore as unknown as StoreApi<TapState>;
+  await geometryBackingCommand(store, undefined, { action: 'start', options: { database: { name: `released-${process.pid}-${occurrences.length}`, locks: null } } as never });
+  try {
+    // The reopen drew its instanced shapes before the backing started, so they count only once supplied anew and stated whole.
+    discardInstancedShards();
+    const supply = instancedShardSupplyToken(MODEL);
+    enqueueInstancedShards(MODEL, [shard(occurrences)], supply);
+    drainInstancedShards((shards, settle) => { for (const part of shards) settle(part, 'uploaded'); }); // the scene has them already
+    completeInstancedShardSupply(MODEL, 1, supply);
+    const [status] = await geometryBackingCommand(store, undefined, { action: 'seal' }) as Array<{ complete: boolean }>;
+    assert.equal(status.complete, true);
+    scene.releaseGeometryData();
+    assert.equal(scene.isGeometryDataReleased(), true);
+    assert.equal(scene.getInstancedClashSnapshot().entityMap.size, 0, 'the scene no longer answers for its instanced shapes');
+    await work();
+  } finally { await geometryBackingCommand(store, undefined, { action: 'stop' }); }
 }
 
 const undo: Array<() => void> = [];

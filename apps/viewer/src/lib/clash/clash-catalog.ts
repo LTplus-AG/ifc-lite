@@ -25,6 +25,7 @@ import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snaps
 import { recordGatheredModel } from '@/lib/federation/federation-identity';
 import type { GeometryOwnerScene } from '@/lib/geometry-backing/geometry-owner-residency';
 import { assertModelShapesComplete, keepsFlatMeshesStored, mergeStoredFlatMeshes, readStoredFlatMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
 import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { ClashFederationIdentity } from './federation-identity';
@@ -69,6 +70,8 @@ export async function buildClashCatalog(
   signal?: AbortSignal,
   modelIds?: ReadonlySet<string>,
 ): Promise<ClashCatalog> {
+  const unread = storedSceneRead(signal);
+  if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const begun = useViewerStore.getState();
   const hidden = hiddenInstances(); // once for all models, before the first wait: a preview that starts later takes no shape out of the run (#14813)

@@ -193,8 +193,9 @@ describe('XLSX reader refuses: broken XML', () => {
 });
 
 describe('XLSX reader refuses: formats, numbers and dates', () => {
+  const escaped = (code: string): string => code.replaceAll('"', '&quot;').replaceAll('<', '&lt;');
   const formats = (...codes: string[]): Record<string, string> => ({
-    'xl/styles.xml': `<styleSheet><numFmts>${codes.map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${code.replace(/"/g, '&quot;').replace(/</g, '&lt;')}"/>`).join('')}</numFmts>`
+    'xl/styles.xml': `<styleSheet><numFmts>${codes.map((code, i) => `<numFmt numFmtId="${164 + i}" formatCode="${escaped(code)}"/>`).join('')}</numFmts>`
       + `<cellXfs>${codes.map((_, i) => `<xf numFmtId="${164 + i}"/>`).join('')}</cellXfs></styleSheet>`,
   });
   const shown = (code: string, ...numbers: number[]): string[] =>

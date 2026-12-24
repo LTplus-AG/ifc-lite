@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 /** #14927: an edited schedule can outlive its model, and whatever is opened in the empty viewer then discarded it without a question. */
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';

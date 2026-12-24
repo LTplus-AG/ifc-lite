@@ -32,7 +32,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { IfcxFile } from '@ifc-lite/ifcx';
+import { parseIfcxJson, stringifyIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import type { RefEntry } from '@ifc-lite/merge';
 import {
   assertPushableLayer,
@@ -134,7 +134,7 @@ export class FsLayerRegistry implements LayerRegistryStore {
     const id = assertPushableLayer(file);
     const target = this.layerFile(id);
     if (!target) throw new LayerPushError('id-mismatch', `unsupported content-address shape ${id}`);
-    const bytes = JSON.stringify(file);
+    const bytes = stringifyIfcx(file, false);
     // First write wins (same rationale as the memory store): a re-push of an
     // existing id must be byte-identical, or an attacker could swap the
     // non-canonical parts (signatures, derived content) under a trusted id.
@@ -176,7 +176,7 @@ export class FsLayerRegistry implements LayerRegistryStore {
     const file = this.layerFile(layerId);
     if (file !== undefined) {
       try {
-        return JSON.parse(fs.readFileSync(file, 'utf8')) as IfcxFile;
+        return parseIfcxJson(fs.readFileSync(file, 'utf8')) as IfcxFile;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }

@@ -1,0 +1,135 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #15106: IFCX layer files keep every digit of integers beyond 2^53. */
+
+import * as http from 'node:http';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { initDiff } from '@ifc-lite/diff';
+import { diffLayerStacks } from '@ifc-lite/merge';
+import { layerBakeCommand } from './layer-history.js';
+import { publishLayer } from './layer-publish.js';
+import { pushToRegistry, registryApiBase } from './layer-push.js';
+import { loadLayer, openStore, readIfcxFile } from './layer-store.js';
+import { createRef, moveRef } from './ref.js';
+
+const BIG = '1234567890123456789';
+const NEIGHBOR = '1234567890123456788';
+const NEG = '-9007199254740993';
+
+const rawIfcx = (storeys: string, extras = ''): string =>
+  `{"header":{"id":"x","ifcxVersion":"ifcx_alpha","dataVersion":"1","author":"a","timestamp":"2026-12-24T00:00:00Z"},"imports":[],"schemas":{},"data":[{"path":"w","attributes":{"bsi::ifc::prop::NumberOfStoreys":${storeys}${extras}}}]}`;
+
+beforeAll(async () => { await initDiff(); });
+
+describe('IFCX layer files keep every digit of large integers (#15106)', () => {
+  const dirs: string[] = [];
+  let closeServer: (() => Promise<void>) | undefined;
+
+  const makeDir = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'ifc-lite-layer-int-'));
+    dirs.push(dir);
+    return dir;
+  };
+
+  afterEach(async () => {
+    await closeServer?.();
+    closeServer = undefined;
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('publish writes the exact integer digits, verifies integrity on load, and distinguishes adjacent integers', () => {
+    const dir = makeDir();
+    const store = openStore(join(dir, '.ifc-lite'));
+    const inputPath = join(dir, 'a.ifcx');
+    const neighborPath = join(dir, 'b.ifcx');
+    writeFileSync(
+      inputPath,
+      rawIfcx(BIG, `,"user::Serial":${NEG},"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${BIG}}`),
+      'utf-8'
+    );
+    writeFileSync(neighborPath, rawIfcx(NEIGHBOR), 'utf-8');
+
+    const first = publishLayer(store, {
+      delta: readIfcxFile(inputPath),
+      baseRef: null,
+      intent: 'probe',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+    const hex = first.layerId.slice('blake3:'.length);
+    const storedText = readFileSync(join(store.dir, 'layers', `${hex}.ifcx`), 'utf-8');
+    expect(storedText).toContain(`"bsi::ifc::prop::NumberOfStoreys": ${BIG}`);
+    expect(storedText).toContain(`"user::Serial": ${NEG}`);
+    expect(storedText).toContain(`"value": "${BIG}"`);
+    expect(storedText).not.toContain('1234567890123456800');
+
+    const loaded = loadLayer(store, first.layerId);
+    expect(loaded.data[0].attributes).toMatchObject({
+      'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: BIG },
+      'user::Serial': { type: 'IfcInteger', value: NEG },
+      'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: BIG },
+    });
+
+    const second = publishLayer(store, {
+      delta: readIfcxFile(neighborPath),
+      baseRef: null,
+      intent: 'probe',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+    expect(second.layerId).not.toBe(first.layerId);
+    const diff = diffLayerStacks([loaded], [loadLayer(store, second.layerId)]);
+    expect(diff.modified.map((entry) => entry.path)).toEqual(['w']);
+  });
+
+  it('layer push and layer bake emit bare integer digits without rounding', async () => {
+    const dir = makeDir();
+    const store = openStore(join(dir, '.ifc-lite'));
+    const inputPath = join(dir, 'a.ifcx');
+    writeFileSync(inputPath, rawIfcx(BIG), 'utf-8');
+
+    const published = publishLayer(store, {
+      delta: readIfcxFile(inputPath),
+      baseRef: null,
+      intent: 'probe',
+      principal: 'alice',
+      created: '2026-12-24T00:00:00Z',
+    });
+    createRef(store, 'main');
+    moveRef(store, 'main', published.layerId);
+
+    const bodies: string[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        bodies.push(Buffer.concat(chunks).toString('utf-8'));
+        res.writeHead(201, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ id: published.layerId }));
+      });
+    });
+    const base = await new Promise<string>((resolve) => {
+      server.listen(0, '127.0.0.1', () => {
+        const { port } = server.address() as { port: number };
+        resolve(`http://127.0.0.1:${port}`);
+      });
+    });
+    closeServer = () => new Promise((resolve) => server.close(() => resolve()));
+
+    await pushToRegistry(store, published.layerId, { base: registryApiBase(base) }, false);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain(`"bsi::ifc::prop::NumberOfStoreys":${BIG}`);
+    expect(bodies[0]).not.toContain('1234567890123456800');
+
+    const bakedPath = join(dir, 'baked.ifcx');
+    await layerBakeCommand(['main', '-o', bakedPath, '--store', store.dir]);
+    const bakedText = readFileSync(bakedPath, 'utf-8');
+    expect(bakedText).toContain(`"bsi::ifc::prop::NumberOfStoreys": ${BIG}`);
+    expect(bakedText).not.toContain('1234567890123456800');
+  });
+});

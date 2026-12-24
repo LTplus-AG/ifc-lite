@@ -13,6 +13,7 @@ import {
   computeStackHash,
   blake3Digest,
 } from './canonical.js';
+import { parseIfcxJson, stringifyIfcx } from './integer-json.js';
 import { createProvenanceManifest, setProvenance, validateProvenance, getProvenance } from './provenance.js';
 
 function makeFile(data: IfcxNode[]): IfcxFile {
@@ -132,6 +133,67 @@ describe('computeLayerId', () => {
     const roundTripped = JSON.parse(JSON.stringify(file)) as IfcxFile;
     assert.deepStrictEqual(canonicalizeLayer(file), canonicalizeLayer(roundTripped));
     assert.strictEqual(computeLayerId(file), computeLayerId(roundTripped));
+  });
+
+  it('canonicalizes and hashes large integers under flat and user keys as exact JSON integer literals (#15106)', () => {
+    const exact = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: '1234567890123456789' },
+          'user::Serial': { type: 'IfcInteger', value: '-9007199254740993' },
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    const canonicalText = new TextDecoder().decode(canonicalizeLayer(exact));
+    assert.ok(canonicalText.includes('"bsi::ifc::prop::NumberOfStoreys":1234567890123456789'), canonicalText);
+    assert.ok(canonicalText.includes('"user::Serial":-9007199254740993'), canonicalText);
+    assert.ok(
+      canonicalText.includes('"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":"1234567890123456789"}'),
+      canonicalText
+    );
+    assert.ok(!canonicalText.includes('1234567890123456800'), canonicalText);
+
+    // Distinct large integers that round to the same IEEE-754 double must hash differently.
+    const neighbor = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: '1234567890123456788' },
+          'user::Serial': { type: 'IfcInteger', value: '-9007199254740993' },
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    const rounded = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': 1234567890123456800,
+          'user::Serial': -9007199254740992,
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    assert.notStrictEqual(computeLayerId(exact), computeLayerId(neighbor));
+    assert.notStrictEqual(computeLayerId(exact), computeLayerId(rounded));
+
+    // Reader, writer and hash agree across stringifyIfcx -> parseIfcxJson, including STEP-style +0 prefix.
+    const prefixed = makeFile([
+      {
+        path: 'w',
+        attributes: {
+          'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: '+01234567890123456789' },
+          'user::Serial': { type: 'IfcInteger', value: '-9007199254740993' },
+          'bsi::ifc::v5a::Pset_A::Tag': { type: 'IfcInteger', value: '1234567890123456789' },
+        },
+      },
+    ]);
+    const roundTripped = parseIfcxJson(stringifyIfcx(prefixed, false)) as IfcxFile;
+    assert.strictEqual(computeLayerId(prefixed), computeLayerId(exact));
+    assert.strictEqual(computeLayerId(roundTripped), computeLayerId(exact));
+    assert.deepStrictEqual(canonicalizeLayer(roundTripped), canonicalizeLayer(exact));
   });
 });
 

@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { computeLayerId, type IfcxFile } from '@ifc-lite/ifcx';
 import { LayerRegistryClient, RegistryError } from './registry-client.js';
 
 type FetchImpl = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -203,6 +204,49 @@ test('concurrent read refusals notify active registry subscribers once (#13705)'
       ]);
       unsubscribe();
       assert.deepEqual(snapshots, [true]);
+    },
+  );
+});
+
+test('pullLayer and pushLayer keep every digit of large integers (#15106)', async () => {
+  const BIG = '1234567890123456789';
+  const base: IfcxFile = {
+    header: {
+      id: '',
+      ifcxVersion: 'ifcx_alpha',
+      dataVersion: '1',
+      author: 'a',
+      timestamp: '2026-12-24T00:00:00Z',
+    },
+    imports: [],
+    schemas: {},
+    data: [{ path: 'w', attributes: { 'bsi::ifc::prop::NumberOfStoreys': { type: 'IfcInteger', value: BIG } } }],
+  };
+  const id = computeLayerId(base);
+  const rawWire = `{"header":{"id":"${id}","ifcxVersion":"ifcx_alpha","dataVersion":"1","author":"a","timestamp":"2026-12-24T00:00:00Z"},"imports":[],"schemas":{},"data":[{"path":"w","attributes":{"bsi::ifc::prop::NumberOfStoreys":${BIG}}}]}`;
+  const posted: string[] = [];
+
+  await withMockFetch(
+    async (_, init) => {
+      if (init?.method === 'POST') {
+        posted.push(String(init.body ?? ''));
+        return new Response(JSON.stringify({ id }), { status: 201 });
+      }
+      return new Response(rawWire, { status: 200 });
+    },
+    async () => {
+      const client = new LayerRegistryClient(BASE);
+      const pulled = await client.pullLayer(id);
+      assert.deepEqual(pulled.data[0].attributes?.['bsi::ifc::prop::NumberOfStoreys'], {
+        type: 'IfcInteger',
+        value: BIG,
+      });
+      assert.equal(computeLayerId(pulled), id);
+
+      await client.pushLayer(pulled);
+      assert.equal(posted.length, 1);
+      assert.ok(posted[0].includes(`"bsi::ifc::prop::NumberOfStoreys":${BIG}`), posted[0]);
+      assert.ok(!posted[0].includes('1234567890123456800'), posted[0]);
     },
   );
 });

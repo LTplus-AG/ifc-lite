@@ -137,6 +137,14 @@ export function parseIfcxJson(text: string): unknown {
   return holder.document;
 }
 
+/** Canonical JSON integer literal for an in-memory large integer carried under a bare-value key, or `null`. */
+export function bareIntegerLiteral(key: string, value: unknown): string | null {
+  if (!holdsBareValue(key) || !isTypedPropertyValue(value) || value.type !== 'IfcInteger') return null;
+  const digits = largeIntegerDigits(value.value);
+  // STEP writes `+1` and `01`; JSON has neither.
+  return digits === null ? null : String(BigInt(digits));
+}
+
 /** `JSON.stringify` for an IFCX document, the inverse of {@link parseIfcxJson}. */
 export function stringifyIfcx(file: Pick<IfcxFile, 'data'>, pretty: boolean): string {
   const marker = newMarker();
@@ -144,12 +152,10 @@ export function stringifyIfcx(file: Pick<IfcxFile, 'data'>, pretty: boolean): st
   const data = file.data.map((node) => {
     let attributes = node.attributes;
     for (const [key, value] of Object.entries(attributes ?? {})) {
-      if (!holdsBareValue(key) || !isTypedPropertyValue(value) || value.type !== 'IfcInteger') continue;
-      const digits = largeIntegerDigits(value.value);
-      if (digits === null) continue;
+      const literal = bareIntegerLiteral(key, value);
+      if (literal === null) continue;
       if (attributes === node.attributes) attributes = { ...attributes };
-      // STEP writes `+1` and `01`; JSON has neither.
-      (attributes as Record<string, unknown>)[key] = `${marker}${BigInt(digits)}`;
+      (attributes as Record<string, unknown>)[key] = `${marker}${literal}`;
       marked = true;
     }
     return attributes === node.attributes ? node : { ...node, attributes };

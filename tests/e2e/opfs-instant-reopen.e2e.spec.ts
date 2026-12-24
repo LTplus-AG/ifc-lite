@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { pickOnCanvas } from './pick-on-canvas';
 
 const FZK_FIXTURE = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const FZK_PROPERTY_ENTITY = 14502; // IfcStair Wendeltreppe with Pset_StairCommon.
@@ -208,34 +209,6 @@ async function finalizeAfterClick(page: Page): Promise<void> {
  */
 async function waitForRenderer(page: Page): Promise<void> {
   await page.waitForFunction(() => typeof (globalThis as unknown as E2EWindow).__ifc_lite_render_frame__ === 'function', null, { timeout: LOAD_TIMEOUT_MS });
-}
-
-/** Call once the scene has settled (written or adopted): the finalize's last camera fit voids a pick in flight. */
-async function pickOnCanvas(page: Page, preferred?: [number, number]): Promise<{ fraction: [number, number]; expressId: number }> {
-  const canvas = page.locator('canvas[data-viewport="main"]');
-  const box = await canvas.boundingBox();
-  if (!box) throw new Error('Render canvas missing');
-  const probes: Array<[number, number]> = preferred ? [preferred] : [[0.5, 0.5], [0.5, 0.55], [0.45, 0.55], [0.55, 0.45], [0.5, 0.4]];
-  for (const [fx, fy] of probes) {
-    await page.evaluate(() => (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
-    await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
-    const hit = await expect.poll(
-      () => page.evaluate(() => {
-        const s = (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState();
-        if (s.selectedEntityId === null) return null;
-        return s.resolveGlobalIdFromModels(s.selectedEntityId)?.expressId ?? s.selectedEntityId;
-      }),
-      { timeout: 15_000 },
-    ).not.toBeNull().then(
-      () => page.evaluate(() => {
-        const s = (globalThis as unknown as E2EWindow).__ifc_lite_viewer_store__!.getState();
-        return s.resolveGlobalIdFromModels(s.selectedEntityId!)?.expressId ?? s.selectedEntityId!;
-      }),
-      () => null,
-    );
-    if (typeof hit === 'number' && Number.isInteger(hit) && hit > 0) return { fraction: [fx, fy], expressId: hit };
-  }
-  throw new Error('Pick probe did not select any entity on canvas');
 }
 
 async function readDigest(page: Page, sampleExpressId?: number) {

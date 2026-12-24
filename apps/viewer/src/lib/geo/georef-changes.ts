@@ -20,7 +20,7 @@ import {
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
-import { asInFile, MAP_CONVERSION_FIELDS, pendingGeorefFields, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
+import { asInFile, editsOfFile, MAP_CONVERSION_FIELDS, pendingGeorefFields, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
 
 /** A cleared text field is an absent one. */
 const stated = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
@@ -167,7 +167,8 @@ const IFCX_NOTES = {
 export const ifcxGeorefNotes = (leftOut: readonly Ifc5GeoreferenceLeftOut[]): TranslationKey[] => leftOut.map(({ reason }) => IFCX_NOTES[reason]);
 
 /** The edits in effect, for an IFCX export. An undone edit leaves the 0 the panel shows for a coordinate the file does not state. */
-export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
+export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, pending: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
+  const edits = editsOfFile(dataStore, pending);
   if (!changesGeoreferencing(dataStore, edits)) return undefined;
   const inEffect: { mapConversion: Record<string, unknown>; projectedCRS: Record<string, unknown> } = { mapConversion: {}, projectedCRS: {} };
   const file = dataStore ? extractGeoreferencingOnDemand(asInFile(dataStore)) : null;
@@ -194,10 +195,12 @@ export function pendingGeoreferencing(
   schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: MutablePropertyView | null | undefined,
 ): { edited: boolean; written: boolean; leftOut: TranslationKey | null } {
   if (schemaVersion === 'IFC5') {
-    if (!changesGeoreferencing(dataStore, edits)) return { edited: false, written: false, leftOut: null };
-    const { value, leftOut } = ifcxGeoreferencing(dataStore, edits, view, true);
+    const changed = changesGeoreferencing(dataStore, editsOfFile(dataStore, edits)), none = { edited: false, written: false, leftOut: null };
+    if (!changed && dataStore?.georeferencing !== null) return none;
+    const { value, cleared = false, leftOut } = ifcxGeoreferencing(dataStore, edits, view, true);
+    if (!changed && !cleared) return none;
     // Neither written nor left out is an edit that says the same in metres: the model's own file has it already.
-    return { edited: true, written: value !== undefined, leftOut: ifcxGeorefNotes(leftOut)[0] ?? null };
+    return { edited: true, written: cleared || value !== undefined, leftOut: ifcxGeorefNotes(leftOut)[0] ?? null };
   }
   const written = writesGeoreferencing(dataStore, edits, view);
   const leftOut = written ? losesValues(schemaVersion, dataStore, edits, view) : changesGeoreferencing(dataStore, edits);

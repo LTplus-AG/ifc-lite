@@ -10,19 +10,19 @@
 
 import { ATTR, IFCX_GEOREFERENCE, IFCX_GEOREFERENCE_SCHEMAS, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { ifcxSourceTree, sourceGlobalIds, sourcePaths } from './ifc5-changes-only.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { buildIfc5EntityMaps, type Ifc5EntityMaps } from './ifc5-entity-maps.js';
 import { generateUuid, stripNodePathPrefix } from './ifc5-export-helpers.js';
-import { resolveIfc5Georeference, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
+import { resolveIfc5Georeference, statedGeoreferencing, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
 
 export interface WrittenIfc5Georeference { schemas: IfcxFile['schemas']; leftOut: Ifc5GeoreferenceLeftOut[] }
 
 /** Where the source has its georeferencing, by the paths of the exported file. */
 function statedPaths(dataStore: IfcDataStore, maps: Pick<Ifc5EntityMaps, 'pathOf'>, { changesOnly, stripPathPrefix }: Ifc5ExportOptions): string[] {
-  const stated = extractGeoreferencingOnDemand(dataStore)?.ifcxPaths ?? [];
+  const stated = statedGeoreferencing(dataStore)?.ifcxPaths ?? [];
   if (!stated.length) return [];
   const ids = new Map<string, number>();
   for (const [id, globalId] of sourceGlobalIds(dataStore)) if (!ids.has(globalId)) ids.set(globalId, id);
@@ -56,9 +56,10 @@ export function writeIfc5Georeference(
   dataStore: IfcDataStore, view: MutablePropertyView | null, options: Ifc5ExportOptions,
   rows: readonly Ifc5EntityRow[], maps: Pick<Ifc5EntityMaps, 'pathOf' | 'rootPath'>, nodes: IfcxNodeOutput[],
 ): WrittenIfc5Georeference {
-  const edits = options.applyMutations !== false ? { mutationView: view, georefMutations: options.georefMutations } : {};
-  const { value, leftOut } = resolveIfc5Georeference({ dataStore, ...edits, changesOnly: options.changesOnly });
-  if (!value) return { schemas: {}, leftOut };
+  const { applyMutations, changesOnly } = options;
+  const edits = applyMutations !== false ? { mutationView: view, georefMutations: options.georefMutations } : {};
+  const { value, cleared, leftOut } = resolveIfc5Georeference({ dataStore, ...edits, applyMutations, changesOnly });
+  if (!value && !(cleared && changesOnly)) return { schemas: {}, leftOut }; // over its source, null takes the value away
   const stated = statedPaths(dataStore, maps, options);
   const paths = new Set(stated.length ? stated : [projectPath(dataStore, options, rows, maps)]);
   const nodeAt = new Map<string, IfcxNodeOutput>(); // the first node of each path
@@ -66,9 +67,9 @@ export function writeIfc5Georeference(
   for (const path of paths) {
     let node = nodeAt.get(path);
     if (!node) nodes.push(node = { path });
-    (node.attributes ??= {})[IFCX_GEOREFERENCE] = value;
+    (node.attributes ??= {})[IFCX_GEOREFERENCE] = value ?? null;
   }
-  return { schemas: IFCX_GEOREFERENCE_SCHEMAS, leftOut };
+  return { schemas: value ? IFCX_GEOREFERENCE_SCHEMAS : {}, leftOut };
 }
 
 /**
@@ -77,10 +78,10 @@ export function writeIfc5Georeference(
  */
 export function restoreIfc5Georeference(dataStore: IfcDataStore, view: MutablePropertyView | null, options: Ifc5ExportOptions, data: IfcxNode[]): WrittenIfc5Georeference {
   const { georefMutations, applyMutations } = options;
-  if (applyMutations === false || !georefMutations) return { schemas: {}, leftOut: [] };
+  if (applyMutations === false || (!georefMutations && dataStore.sourceGeoreferencing === undefined)) return { schemas: {}, leftOut: [] };
   const input = { dataStore, mutationView: view, georefMutations };
-  const { value, leftOut } = resolveIfc5Georeference({ ...input, changesOnly: true });
-  const lost = leftOut.some(({ reason }) => reason !== 'notCarried');
+  const { value, cleared, leftOut } = resolveIfc5Georeference({ ...input, changesOnly: true });
+  const lost = cleared || leftOut.some(({ reason }) => reason !== 'notCarried');
   if (!value && !lost) return { schemas: {}, leftOut };
   const paths = new Set(data.filter(({ attributes }) => attributes?.[IFCX_GEOREFERENCE] != null).map(({ path }) => path));
   if (value && !paths.size) {

@@ -27,6 +27,20 @@ function sourceType({ entityIndex, deferredEntityIndex }: IfcDataStore, id: numb
   return (entityIndex?.byId.get(id) ?? deferredEntityIndex?.get(id))?.type.toUpperCase() ?? '';
 }
 
+/** A unit the parser takes for the length unit of the project: these two classes, and exactly this kind of unit. */
+function isLengthUnit(dataStore: IfcDataStore, id: number): boolean {
+  return ['IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT'].includes(sourceType(dataStore, id))
+    && String(attributesOf(dataStore, id)[1]).replace(/\./g, '').toUpperCase() === 'LENGTHUNIT';
+}
+
+/** Whether the parser stops at this length unit. It goes on to the next one when a conversion has no factor to read. */
+function hasScale(dataStore: IfcDataStore, id: number): boolean {
+  if (sourceType(dataStore, id) === 'IFCSIUNIT') return true;
+  const measure = ids(attributesOf(dataStore, id)[3])[0];
+  const factor = measure === undefined ? undefined : [attributesOf(dataStore, measure)[0]].flat().at(-1);
+  return typeof factor === 'number' && factor > 0;
+}
+
 function recordsRead(dataStore: IfcDataStore, source: GeoreferenceInfo | null): Reads {
   const reads: Reads = new Map();
   const readUnit = (id: number | undefined): void => {
@@ -44,8 +58,10 @@ function recordsRead(dataStore: IfcDataStore, source: GeoreferenceInfo | null): 
     const [assignment] = ids(attributesOf(dataStore, project)[8]);
     if (assignment !== undefined) reads.set(assignment, null);
     for (const unit of assignment === undefined ? [] : ids(attributesOf(dataStore, assignment)[0])) {
-      if (String(attributesOf(dataStore, unit)[1]).toUpperCase().includes('LENGTHUNIT')) { readUnit(unit); break; }
-      reads.set(unit, ['UnitType', '@1']); // the first length unit counts, and this one comes before it
+      if (isLengthUnit(dataStore, unit)) {
+        readUnit(unit);
+        if (hasScale(dataStore, unit)) break;
+      } else reads.set(unit, ['UnitType', '@1']); // the first length unit counts, and this one comes before it
     }
   }
   for (const id of [source?.mapConversion?.id, source?.projectedCRS?.id]) if (id) reads.set(id, null);

@@ -185,6 +185,26 @@ describe('a changes-only file (#14805)', () => {
       expect(stats.georeferencingLeftOut).toEqual([]);
     }
   });
+  it('takes the value away when a shared room cleared it, and puts a new one in its place', async () => {
+    const source = JSON.parse(write(await fromStep()).content) as IfcxFile;
+    const project = source.data.find(({ path }) => path === PROJECT)!, site = source.data.find(({ path }) => path === SITE)!;
+    site.attributes![IFCX_GEOREFERENCE] = project.attributes![IFCX_GEOREFERENCE];
+    delete project.attributes![IFCX_GEOREFERENCE];
+    const store = await fromIfcx(JSON.stringify(source));
+    store.sourceGeoreferencing = extractGeoreferencingOnDemand(store);
+    store.georeferencing = null;
+    expect(carriers(write(store).content)).toEqual([]);
+    expect(await eastings(write(store, { applyMutations: false }).content)).toBe(2600000); // what the file itself states
+    const cleared = write(store, changes()).content;
+    expect(nodesOf(cleared)).toEqual([{ path: SITE, attributes: { [IFCX_GEOREFERENCE]: null } }]);
+    expect(await eastings(JSON.stringify(source), cleared)).toBeUndefined();
+    const again = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } };
+    expect(await eastings(JSON.stringify(source), write(store, changes({ georefMutations: again })).content)).toBe(1);
+    // Half a position is not completed with the old one.
+    const { content, stats } = write(store, { georefMutations: { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 1 } } });
+    expect(carriers(content)).toEqual([]);
+    expect(stats.georeferencingLeftOut).toEqual([{ reason: 'incomplete', attributes: ['Northings', 'OrthogonalHeight'] }]);
+  });
   it('names an edit the file cannot hold, and leaves the source as it is', async () => {
     const store = await fromStep();
     const { content, stats } = write(store, changes({ georefMutations: { projectedCRS: { name: 'LV95' } } }));

@@ -132,12 +132,15 @@ export function mergeProjectedCRS(
   // Passing `undefined` as the fallback for an empty string routes it to the
   // absent path (scale 1). A non-empty but unparseable MapUnit keeps today's
   // length-unit fallback.
-  const mapUnitScale = mutations?.mapUnit !== undefined
+  //
+  // An undo leaves the old values behind as pending ones, and those are no edits: the unit keeps the scale of the file,
+  // and the reference system what else the file says about it (#14805).
+  const unitEdited = mutations?.mapUnit !== undefined && mutations.mapUnit !== original?.mapUnit;
+  const renamed = mutations?.name !== undefined && mutations.name !== original?.name;
+  const mapUnitScale = unitEdited
     ? inferMapUnitScale(mapUnit, mapUnit ? lengthUnitScale : undefined)
     : original?.mapUnitScale ?? inferMapUnitScale(mapUnit, undefined);
-  // The scale of a unit nobody could read is a guess, and stays marked as one until the unit is edited (#14805). The
-  // panel shows the guess, so an edit that says the same is none.
-  const unitEdited = mutations?.mapUnit !== undefined && !(original?.mapUnitResolved === false && mutations.mapUnit === original.mapUnit);
+  // The scale of a unit nobody could read is a guess, and stays marked as one until the unit is edited (#14805).
   const mapUnitResolved = !unitEdited ? original?.mapUnitResolved : mapUnit && inferMapUnitScale(mapUnit, undefined) === undefined ? false : undefined;
   return {
     id: original?.id ?? 0,
@@ -152,8 +155,8 @@ export function mergeProjectedCRS(
     ...(mapUnitResolved !== undefined ? { mapUnitResolved } : {}),
     // An edited Name replaces the authored CRS, including its WKT definition
     // (which would otherwise stay authoritative in `resolveProjection`).
-    ...(mutations?.name === undefined && original?.wellKnownText ? { wellKnownText: original.wellKnownText } : {}),
-    ...(mutations?.name === undefined && original?.kind ? { kind: original.kind } : {}),
+    ...(!renamed && original?.wellKnownText ? { wellKnownText: original.wellKnownText } : {}),
+    ...(!renamed && original?.kind ? { kind: original.kind } : {}),
   };
 }
 

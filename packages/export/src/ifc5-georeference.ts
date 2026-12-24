@@ -39,14 +39,19 @@ export interface Ifc5GeoreferenceLeftOut {
   value?: string;
 }
 
-/** `value` is absent when there is no georeferencing to write, or when `leftOut` says why there is none. */
-export interface Ifc5Georeference { value?: IfcxGeoreference; leftOut: Ifc5GeoreferenceLeftOut[] }
+/**
+ * `value` is absent when there is no georeferencing to write, or when `leftOut` says why there is none. `cleared`: a
+ * shared room took away the one the file states, and there is no new one.
+ */
+export interface Ifc5Georeference { value?: IfcxGeoreference; cleared?: boolean; leftOut: Ifc5GeoreferenceLeftOut[] }
 
 export interface Ifc5GeoreferenceInput {
   dataStore: IfcDataStore;
   /** The session's edits, both absent where they are not to be applied. */
   mutationView?: MutablePropertyView | null;
   georefMutations?: StepGeoreferencingOptions['georefMutations'];
+  /** False for what the file itself states, whatever a shared room made of it. */
+  applyMutations?: boolean;
   /** For a file laid over its source: only a georeferencing the edits change, and only what is left out of the edits. */
   changesOnly?: boolean;
 }
@@ -137,12 +142,25 @@ function convert(dataStore: IfcDataStore, source: GeoreferenceInfo | null, edits
 
 const same = (a: IfcxGeoreference | undefined, b: IfcxGeoreference | undefined): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** The georeferencing the file states, also where a shared room replaced it. */
+export function statedGeoreferencing(dataStore: IfcDataStore): GeoreferenceInfo | null {
+  return dataStore.sourceGeoreferencing !== undefined ? dataStore.sourceGeoreferencing : extractGeoreferencingOnDemand(dataStore);
+}
+
 /** What an IFCX export of the model writes as its georeferencing, and what it leaves out. */
-export function resolveIfc5Georeference({ dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput): Ifc5Georeference {
-  const stated = dataStore.sourceGeoreferencing !== undefined ? dataStore.sourceGeoreferencing : extractGeoreferencingOnDemand(dataStore);
+export function resolveIfc5Georeference(input: Ifc5GeoreferenceInput): Ifc5Georeference {
+  const stated = statedGeoreferencing(input.dataStore);
   // The latitude and longitude of the site are no map conversion, and edits do not complete them to one. Under another
   // name than the one the reader gives them, they are what the members of a shared room made of them.
   const source = stated?.source === 'siteLocation' && stated.projectedCRS?.name === 'EPSG:4326' ? null : stated;
+  // Edits cannot say that there is none any more. A room does, and what is edited after that starts from nothing.
+  const { georeferencing, sourceGeoreferencing } = input.dataStore;
+  if (input.applyMutations === false || georeferencing !== null || sourceGeoreferencing === undefined) return resolve(input, source);
+  const result = resolve(input, null);
+  return source && !result.value ? { ...result, cleared: true } : result;
+}
+
+function resolve({ dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput, source: GeoreferenceInfo | null): Ifc5Georeference {
   const conversion = source?.mapConversion;
   const edits = {
     projectedCRS: differing<ProjectedCRS>(CRS_FIELDS, georefMutations?.projectedCRS, source?.projectedCRS),

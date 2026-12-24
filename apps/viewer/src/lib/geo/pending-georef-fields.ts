@@ -21,9 +21,20 @@ export interface PendingGeorefField {
   fileValue?: string | number;
 }
 
-/** The store with the georeferencing its file states, which a shared room can have replaced (#14805). */
+/** The store with the georeferencing its file states, which a shared room can have replaced (#14805), but not one the room cleared. */
 export function asInFile<T extends IfcDataStore | null | undefined>(dataStore: T): T {
-  return dataStore?.sourceGeoreferencing === undefined ? dataStore : { ...dataStore, georeferencing: dataStore.sourceGeoreferencing };
+  return !dataStore?.georeferencing || dataStore.sourceGeoreferencing === undefined ? dataStore
+    : { ...dataStore, georeferencing: dataStore.sourceGeoreferencing };
+}
+
+/**
+ * The edits as changes of the file: what a shared room made of its georeferencing is one too, also when the pending
+ * edits that said so are gone.
+ */
+export function editsOfFile(dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined): GeorefMutationDataLike | undefined {
+  if (!dataStore?.georeferencing || dataStore.sourceGeoreferencing === undefined) return edits;
+  const { mapConversion, projectedCRS } = dataStore.georeferencing;
+  return { mapConversion: { ...mapConversion, ...edits?.mapConversion }, projectedCRS: { ...projectedCRS, ...edits?.projectedCRS } };
 }
 
 /**

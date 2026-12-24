@@ -55,8 +55,8 @@ const OTHER_SET = `${property(70, 'Reference', "IFCLABEL('x')")}#71=IFCPROPERTYS
 const SETS = [MAP_SET, FACTOR_SET, CRS_SET, OTHER_SET].join('\n');
 
 type Edit = (view: MutablePropertyView) => void;
-async function reasons(records: string, edit: Edit, options: Ifc5ExportOptions = {}): Promise<string[]> {
-  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(step(records)).buffer as ArrayBuffer, { disableWorkerScan: true });
+async function reasons(records: string, edit: Edit, options: Ifc5ExportOptions = {}, change = (text: string): string => text): Promise<string[]> {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(change(step(records))).buffer as ArrayBuffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(store.properties, 'm');
   view.setExpressIdWatermark(100);
   edit(view);
@@ -104,6 +104,18 @@ describe('records the georeferencing depends on (#14805)', () => {
     ['the units of a project without georeferencing', '', (view) => { view.setPositionalAttribute(29, 0, ['#30']); }],
   ])('does not count %s', async (_name, records, edit) => {
     expect(await reasons(records, edit)).toEqual([]);
+  });
+
+  // The parser takes the first IfcSIUnit or IfcConversionBasedUnit of length it can read, and passes over these.
+  it.each([
+    ['a derived unit per length', 'IFCDERIVEDUNIT((#39),.MASSPERLENGTHUNIT.,$)'],
+    ['a length unit nobody can convert', "IFCCONTEXTDEPENDENTUNIT(#34,.LENGTHUNIT.,'CUBIT')"],
+    ['a conversion based length unit without a factor', "IFCCONVERSIONBASEDUNIT(#34,.LENGTHUNIT.,'CUBIT',$)"],
+  ])('finds the length unit behind %s', async (_name, unit) => {
+    const records = `#38=${unit};\n#39=IFCDERIVEDUNITELEMENT(#33,1);\n${SETS}`;
+    const units = (text: string): string => text.replace('(#33,#32,#31)', '(#38,#31)');
+    expect(await reasons(records, (view) => { view.setPositionalAttribute(31, 2, null); }, {}, units)).toEqual(NAMED);
+    expect(await reasons(records, (view) => { view.setPositionalAttribute(33, 2, '.MEGA.'); }, {}, units)).toEqual([]);
   });
 
   it('counts the units for a georeferencing that only the edits state', async () => {

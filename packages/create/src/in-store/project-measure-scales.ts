@@ -1,28 +1,30 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
 
 export interface ProjectMeasureScales {
   readonly areaUnitScale: number;
   readonly volumeUnitScale: number;
   readonly planeAngleUnitScale: number;
 }
-const cache = new WeakMap<IfcDataStore, ProjectMeasureScales>();
+type Measure = 'IfcAreaMeasure' | 'IfcVolumeMeasure' | 'IfcPlaneAngleMeasure';
+const unitsOf = new WeakMap<IfcDataStore, ProjectUnits | 'none'>();
 
-/** SI per project unit; missing assignments use the parser's canonical SI defaults. */
+/** SI per project unit, or null for a declared unit that cannot be read; missing assignments use the parser's canonical SI defaults. */
+export function readableMeasureScale(store: IfcDataStore, type: Measure): number | null {
+  let units = unitsOf.get(store);
+  if (!units) unitsOf.set(store, units = store.source?.length && store.entityIndex ? extractProjectUnits(store.source, store.entityIndex) : 'none');
+  const scale = units === 'none' ? 1 : units.unitForMeasure(type)?.siScale;
+  return scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : null;
+}
+
+/** The same scales for writers that must refuse a unit that cannot be read. */
 export function projectMeasureScales(store: IfcDataStore): ProjectMeasureScales {
-  const existing = cache.get(store);
-  if (existing) return existing;
-  const units = store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
-  const scale = (type: string): number => {
-    const resolved = units?.unitForMeasure(type);
-    if (units && !resolved) throw new Error(`Cannot resolve the project's ${type} unit`);
-    const value = resolved?.siScale ?? 1;
-    if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid project ${type} unit scale`);
+  const scale = (type: Measure): number => {
+    const value = readableMeasureScale(store, type);
+    if (value === null) throw new Error(`Cannot resolve the project's ${type} unit`);
     return value;
   };
-  const result = { areaUnitScale: scale('IfcAreaMeasure'), volumeUnitScale: scale('IfcVolumeMeasure'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure') };
-  cache.set(store, result);
-  return result;
+  return { areaUnitScale: scale('IfcAreaMeasure'), volumeUnitScale: scale('IfcVolumeMeasure'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure') };
 }

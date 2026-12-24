@@ -5,8 +5,9 @@
 /** Which tiles leave for a new one, over the memory for tiles, for shared shapes and for product tables together. */
 
 import { GPU_PAGE_BYTES, pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
+import { UNBOUNDED_INSTANCE_STRIDE } from './unbounded-pipelines.js';
 import { hashPairKey, type UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
-import type { ResidentUnboundedTile, SharedPrototypeGpu, UnboundedPrototypePayload } from './unbounded-tile-types.js';
+import type { ResidentUnboundedTile, SharedPrototypeGpu, UnboundedPrototypePayload, UnboundedTilePayload } from './unbounded-tile-types.js';
 
 /** Tiles together take less than this share of a pool. The rest is reserve while the GPU frees memory. A single tile may take all. */
 export const FULL_SHARE = 0.8;
@@ -46,6 +47,15 @@ const slicesOf = ({ opaquePages, transparentPages, instancedGroups }: ResidentUn
 
 const bytesOf = (pages: readonly number[]) => pages.reduce((sum, count) => sum + count, 0) * GPU_PAGE_BYTES;
 
+/** What a tile takes from the pool for tiles at least. A group with opaque and transparent instances can take a page or two more. */
+export function tilePoolBytes({ opaquePages, transparentPages, instancedGroups }: UnboundedTilePayload): number {
+  const buffers = [
+    ...[...opaquePages, ...transparentPages].flatMap(({ vertices, indices }) => [vertices.byteLength, indices.byteLength]),
+    ...instancedGroups.flatMap(({ instances }) => [instances.byteLength, instances.byteLength / UNBOUNDED_INSTANCE_STRIDE * 4]),
+  ];
+  return buffers.reduce((sum, bytes) => sum + (bytes && pageRoundedBytes(bytes)), 0);
+}
+
 const poolBytes = (tile: ResidentUnboundedTile) => bytesOf(slicesOf(tile).map(slice => slice.pageCount));
 
 /** The pages of the buffers of those shapes that are not resident yet, in the order in which they are allocated. */
@@ -76,7 +86,7 @@ function shapesToKeep(need: TileNeed, protos: UnboundedPrototypeRegistry): Set<n
 }
 
 /** Whether `more` can stay next to `left`, and enter while the old version of the tile still takes `old`. */
-const fits = (left: number, more: number, old: number, budget: number) =>
+export const fits = (left: number, more: number, old: number, budget: number) =>
   !more || (left + old + more <= budget && (!left || left + more < Math.floor(budget * FULL_SHARE)));
 
 /**
@@ -113,7 +123,8 @@ function planTileRoom(need: TileNeed, { spare, maxTiles }: TileRoom, pools: Tile
     }
   };
   const leave: ResidentUnboundedTile[] = [];
-  for (const id of spare) {
+  // Named twice, a tile still makes room only once.
+  for (const id of new Set(spare)) {
     if (enough()) break;
     const tile = tiles.get(id);
     if (!tile || id === need.tileId) continue;

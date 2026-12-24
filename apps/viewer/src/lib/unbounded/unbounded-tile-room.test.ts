@@ -40,7 +40,7 @@ function payloadOf(tileId: number, { pieces = 0, shapes = {}, products = 0 }: Si
  * With `byAge` the oldest tiles make room and each tile gets one try per view, as before there was a ranking. The GPU
  * reports after `fails` steps that the buffer of the tile `broken` failed. Tile `i + 1` has size `sizes[i]` and stands at `at`. The view needs the tiles closest to it most.
  */
-function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => number; ticks?: () => number; frees?: () => number; preview?: Size; byAge?: boolean; broken?: number; fails?: number } = {}) {
+function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => number; ticks?: () => number; frees?: () => number; preview?: Size; byAge?: boolean; broken?: number; fails?: number; unreadable?: number[] } = {}) {
   const g = globalThis as Record<string, unknown>;
   g.GPUBufferUsage ??= { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
   g.GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
@@ -81,11 +81,12 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => n
     return taken;
   };
   const demand = new TileDemand(all, {
-    layer: options.byAge ? { hasTile: id => layer.hasTile(id), evictTile: id => layer.evictTile(id), uploadTile: tile => layer.uploadTile(tile), isFull: () => false, memoryFreed: async () => false } : layer,
+    layer: options.byAge ? { hasTile: id => layer.hasTile(id), evictTile: id => layer.evictTile(id), uploadTile: tile => layer.uploadTile(tile), fitsBeside: () => true, isFull: () => false, memoryFreed: async () => false } : layer,
     signal: controller.signal, onWarning: error => warnings.push(error.message), onUpload() {},
     cache: {
       async readCachedTile(id) {
         reads.push(id);
+        if (options.unreadable?.includes(id)) throw new Error('unreadable');
         await pause(options.wait?.() ?? 0);
         // Reads can also end right after one another, while an upload is not finished yet.
         for (let ticks = options.ticks?.() ?? 0; ticks > 0; ticks--) await undefined;
@@ -120,7 +121,7 @@ function run(sizes: Size[], budgets: Partial<Budgets>, options: { wait?: () => n
     do if (upload(payload, { spare: [], maxTiles: 96 })) return true; while (await layer.memoryFreed());
     return false;
   };
-  return { look, reads, warnings, controller, layer, rank, loading, wouldFit, bytesOf };
+  return { look, reads, warnings, controller, layer, rank, loading, wouldFit };
 }
 
 describe('room for a tile when the GPU memory is full', () => {
@@ -142,24 +143,60 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(warnings, ['GPU upload refused for IFC tile 2']);
   });
 
-  it('gives up when eight tiles found no room in full memory, and tries again from elsewhere', async () => {
-    const { look, reads } = run(inRow(Array.from({ length: 40 }, (_, i) => ({ shapes: { [i + 1]: 2 } }))), { shapes: 8 });
+  /** Tiles that take only this many pieces of two pages each. */
+  const flat = (pieces: number[]) => inRow(pieces.map(count => ({ pieces: count })));
+  const row = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+  it('gives up after eight tiles in a row that were too large, and tries again from elsewhere', async () => {
+    // Four tiles of four pages stay below 80 % of 22.
+    const { look, reads } = run(flat(Array(40).fill(2)), { tiles: 22 });
     assert.deepEqual(await look(0), [1, 2, 3, 4]);
-    // One more was on its way when the eighth was refused.
-    assert.deepEqual(reads, Array.from({ length: 13 }, (_, i) => i + 1));
+    assert.deepEqual(reads, row(1, 12));
     assert.deepEqual(await look(200), [37, 38, 39, 40]);
-    assert.ok(new Set(reads).size <= 13, 'tiles that left let others try again, but never more than these: ' + reads.join());
+    assert.ok(new Set(reads).size <= 14, 'tiles that left let others try again, but hardly more than these: ' + reads.join());
   });
 
-  it('still tries small tiles after many large ones found no room', async () => {
-    // Tile 1 takes 52 of 64 pages, and the next twelve need 20 each. The five small ones after them fit.
-    const { look, reads } = run(inRow([52, ...Array(12).fill(20), ...Array(5).fill(2)].map((pages, i) => ({ shapes: { [i + 1]: pages } }))), { shapes: 64 });
-    assert.deepEqual(await look(0), [1, 14, 15, 16, 17, 18]);
+  it('goes on to the tiles that need no shapes when the memory for shapes is full', async () => {
+    // Tiles 1 to 4 fill the memory for shapes, and nine more need new ones. The 40 after them need none.
+    const sizes = [...row(1, 13).map(shape => ({ shapes: { [shape]: 2 } })), ...Array.from({ length: 40 }, () => ({ pieces: 1 }))];
+    // So close to one another that the view asks for all of them.
+    const { look } = run(sizes.map((size, i) => ({ ...size, at: 2 * i })), { shapes: 8 });
+    assert.deepEqual(await look(0), [1, 2, 3, 4, ...row(14, 53)]);
+  });
+
+  it('does not count tiles that only lack room for shapes', async () => {
+    // Three tiles take 12 of 17 pages. Nine small ones need shapes that are too large. The many products of the last one make it look large, but it is small.
+    const sizes = [...Array(3).fill({ pieces: 2 }), ...row(1, 9).map(shape => ({ shapes: { [shape]: 20 } })), { pieces: 1, products: 40_000 }];
+    const { look, reads } = run(inRow(sizes), { tiles: 22, shapes: 8, products: 40_000 * ENTRY });
+    assert.deepEqual(await look(0), [1, 2, 3, 13]);
+    assert.deepEqual(reads, row(1, 13));
+  });
+
+  it('still tries small tiles after many large ones were too large', async () => {
+    // Tile 1 takes 52 of the 63 pages that tiles can have together, and the next twelve need 30 each. The five small ones fit.
+    const { look, reads } = run(flat([26, ...Array(12).fill(15), ...Array(5).fill(1)]), { tiles: 80 });
+    assert.deepEqual(await look(0), [1, ...row(14, 18)]);
     assert.ok(reads.length < 18, 'not all of the large ones are tried: ' + reads.join());
+    await look(1);
+    const again = reads.filter(id => id > 1 && id < 14);
+    await look(2);
+    assert.ok(!reads.some(id => again.includes(id)), 'and none whose size is known is read again');
+  });
+
+  it('counts only tiles in a row, and starts anew after one that fits', async () => {
+    const { look, reads } = run(flat([26, ...Array(7).fill(15), 1, ...Array(12).fill(15)]), { tiles: 80 });
+    assert.deepEqual(await look(0), [1, 9]);
+    assert.deepEqual(reads, row(1, 17));
+  });
+
+  it('does not count tiles that could not be read', async () => {
+    const { look, reads } = run(flat(Array(40).fill(2)), { tiles: 22 }, { unreadable: row(5, 12) });
+    assert.deepEqual(await look(0), [1, 2, 3, 4]);
+    assert.deepEqual(reads, row(1, 20));
   });
 
   it('starts again without a move of the camera when a tile leaves after it gave up', async () => {
-    const { look, reads, layer } = run(inRow(Array.from({ length: 40 }, (_, i) => ({ shapes: { [i + 1]: 2 } }))), { shapes: 8 });
+    const { look, reads, layer } = run(flat(Array(40).fill(2)), { tiles: 22 });
     await look(0);
     layer.evictTile(1);
     assert.deepEqual(await look(0), [2, 3, 4, 5]);
@@ -290,7 +327,7 @@ describe('room for a tile when the GPU memory is full', () => {
   // more of them, but the best one that only one of both shows has to be here. With shapes of different lengths, luck with
   // the gaps could decide otherwise. That did not happen with these seeds, and is no promise for others.
   it('shows the best tiles that fit', async t => {
-    let checked = 0, gaps = 0, most = 0, untried = 0;
+    let checked = 0, gaps = 0, most = 0;
     /** Full views with shapes of one length, and of different lengths. */
     const [same, mixed] = [0, 1].map(() => ({ full: 0, better: 0, worse: 0, fewer: 0, more: 0 }));
     const random = (seed: number) => (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
@@ -310,7 +347,7 @@ describe('room for a tile when the GPU memory is full', () => {
         const wait = random(round), frees = random(-round), ticks = random(3 * round);
         return run(sizes, budgets, { broken, wait: () => wait(late), ticks: () => ticks(8), frees: () => 1 + frees(6), preview, byAge });
       };
-      const { look, reads, rank, controller, wouldFit, bytesOf } = start(false), old = start(true);
+      const { look, reads, rank, controller, wouldFit } = start(false), old = start(true);
       /** What tiles take together, by their sizes alone. */
       const sum = (ids: number[]): Budgets => {
         const of = ids.map(id => sizes[id - 1]!), shapes = new Set(of.flatMap(size => Object.keys(size.shapes).map(Number)));
@@ -328,8 +365,6 @@ describe('room for a tile when the GPU memory is full', () => {
         assert.ok(now.tiles <= budgets.tiles && now.shapes <= budgets.shapes && now.products <= budgets.products, text());
         for (let id = 1; id <= count; id++) {
           if (shown.includes(id) || rank(id) === Infinity || id === broken) continue;
-          // With eight better ones without room that are not much larger, the view gives up.
-          if (sizes.filter((_, i) => !shown.includes(i + 1) && rank(i + 1) < rank(id) && bytesOf[i]! <= 2 * bytesOf[id - 1]!).length >= 8) { untried++; continue; }
           assert.ok(!await wouldFit(id), `tile ${id} still fits: ${text()}`);
           const more = shown.filter(other => rank(other) < rank(id)), left = sum(more), then = sum([...more, id]);
           // Would it fit without all tiles that matter less? Tiles together take less than 80 %, a single one may take all.
@@ -355,7 +390,7 @@ describe('room for a tile when the GPU memory is full', () => {
       controller.abort();
       old.controller.abort();
     }
-    const text = JSON.stringify({ same, mixed, checked, gaps, most, untried });
+    const text = JSON.stringify({ same, mixed, checked, gaps, most });
     t.diagnostic(text);
     assert.ok(Math.min(same!.full, mixed!.full) > 100 && checked > 500 && Math.min(same!.better, mixed!.better) > 100 && !mixed!.worse, text);
     assert.ok(most <= 4, `a tile was loaded ${most} times`);

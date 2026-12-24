@@ -40,7 +40,7 @@ import {
   assertHlodIdsDisjointAcrossModels, assertTileIdsDisjointAcrossModels, captureEffectivePickVisibility,
   patchTileVisibilityGpu, ProductBufferTracker, releaseTilePoolAndProtoRefs, selectLruEvictionCandidate,
 } from './unbounded-tile-residency.js';
-import { FULL_SHARE, makeTileRoom, type TileRoom } from './unbounded-tile-room.js';
+import { fits, FULL_SHARE, makeTileRoom, type TileRoom } from './unbounded-tile-room.js';
 import { uploadTileToGpu } from './unbounded-tile-upload.js';
 
 const DEFAULT_TILE_POOL_BYTES = 384 * 1024 * 1024;
@@ -225,6 +225,8 @@ export class UnboundedTileLayer implements ExternalTileLayer {
 
   /** So full that a tile without room is nothing unusual. */
   isFull(): boolean { return this.aboveLowWater() || this.protoPool.usedBytes > this.protoPool.budgetBytes * 0.75; }
+  /** Whether the pool for tiles can hold a tile of `more` bytes next to others of `kept` bytes. Every tile needs that pool, whatever else it needs. */
+  fitsBeside(kept: number, more: number): boolean { return fits(kept, more, 0, this.tilePool.budgetBytes); }
   private aboveLowWater(): boolean { return this.tilePool.usedBytes > this.tilePool.budgetBytes * 0.75 || this.products.liveBytes > this.productBudgetBytes * 0.75; }
   /** Resolves with `true` when the memory released so far can be used again, or with `false` at once when there is none. */
   async memoryFreed(): Promise<boolean> {

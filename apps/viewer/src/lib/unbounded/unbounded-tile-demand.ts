@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { tilePoolBytes, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
@@ -21,7 +21,7 @@ interface ProbeJob {
   cancel(): void;
 }
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
-type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'isFull' | 'memoryFreed'>;
+type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>;
 
 export function center(min: Point, max: Point): [number, number, number] {
   return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
@@ -33,6 +33,8 @@ export function completeTile(result: EncodedTile): boolean {
 
 /** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
+/** After this many tiles in a row whose place was found, and none of which came into view, the search waits until the camera moves. */
+const MAX_PLACED_IN_VAIN = 8;
 
 interface DemandOptions {
   cache: TileCache;
@@ -58,6 +60,7 @@ export class TileDemand {
   private readonly sizes = new TileSizes();
   private readonly places: TilePlaces;
   private placing = false;
+  private placedInVain = 0;
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
   private probeTile?: UnboundedTileMeta;
@@ -94,6 +97,7 @@ export class TileDemand {
       (forward === last.forward || forward?.every((v, i) => v === last.forward?.[i]))) return;
     this.last = { eye: [...eye], height, forward };
     this.lastRefresh = now;
+    this.placedInVain = 0;
     this.cameraTargets = this.rankCameraTargets(eye, height, forward);
     this.refreshTargets();
   }
@@ -226,18 +230,14 @@ export class TileDemand {
         this.pump();
       });
     }
-    /** The sizes of the more important tiles that found no room. */
-    const without: number[] = [];
+    const worthLoading = this.sizes.inOrder(layer, this.attempted);
     for (const tile of this.targets) {
       if (this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
-      if (this.running.has(id) || this.permanentFailed.has(id) || layer.hasTile(id)) continue;
-      const size = this.sizes.of(id, this.productsIn(tile));
-      if (this.attempted.has(id)) without.push(size);
-      else if (!layer.isFull() || !this.sizes.hopeless(size, without)) this.start(tile, this.load);
+      if (worthLoading(id, this.productsIn(tile)) && !this.running.has(id) && !this.permanentFailed.has(id)) this.start(tile, this.load);
     }
     // Everything the view asks for is there or on its way.
-    if (this.placing || this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
+    if (this.placing || this.placedInVain >= MAX_PLACED_IN_VAIN || this.running.size + Number(this.probing) >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
     const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
     if (!next) return;
     this.placing = true;
@@ -254,6 +254,7 @@ export class TileDemand {
       if (signal.aborted) return;
       const err = error instanceof Error ? error : new Error(String(error));
       if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
+      else if (job === this.place) this.placedInVain++;
       onWarning(err);
     }).finally(() => {
       this.running.delete(id);
@@ -266,6 +267,7 @@ export class TileDemand {
   private async place(tile: UnboundedTileMeta): Promise<void> {
     const { cache, signal } = this.options, ready = await this.fetch(tile, () => !signal.aborted);
     if (!ready || signal.aborted) return;
+    this.placedInVain++;
     // Before it is stored: that can fail, and the tile is to be shown all the same.
     this.attempted.delete(tile.tileId);
     if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
@@ -314,6 +316,7 @@ export class TileDemand {
       }
       if (!done && !await this.memoryFreed()) break;
     }
+    if (done) this.placedInVain = 0;
     // Where tiles left, a smaller one may fit now that did not before, or one of those that left.
     if (left) this.retryBelow(id);
     if (!done && this.wanted(id) && !layer.isFull()) this.options.onWarning(new Error('GPU upload refused for IFC tile ' + id));
@@ -357,7 +360,7 @@ export class TileDemand {
     const { cache, meshers, signal, onWarning } = this.options, id = tile.tileId;
     const part = this.split.get(id), cached = await cache.readCachedTile(id);
     if (!needed()) return;
-    let payload = cached && decodeTilePayload(cached), bytes = cached?.byteLength ?? 0;
+    let payload = cached && decodeTilePayload(cached);
     let save: ArrayBuffer | undefined;
     if (!payload || payload.tileId !== id) {
       const productIds = part ?? await cache.readTileProducts(id);
@@ -374,7 +377,6 @@ export class TileDemand {
       }
       if (!needed()) return;
       payload = decodeTilePayload(result.buffer);
-      bytes = result.buffer.byteLength;
       if (!payload || payload.tileId !== id) throw new Error('Invalid IFC tile response for tile ' + id);
       // The store knows a tile by its id and all its products.
       if (completeTile(result)) save = part ? undefined : result.buffer;
@@ -391,7 +393,7 @@ export class TileDemand {
         onWarning(new Error(message));
       }
     }
-    this.sizes.set(id, this.productsIn(tile), bytes);
+    this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));
     if (this.places.isOpen(tile)) this.setPlace(tile, payload);
     return { payload, save };
   }

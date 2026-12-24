@@ -18,6 +18,7 @@ import {
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
 import { GPU_PAGE_BYTES, pageRoundedBytes, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
+import { tilePoolBytes } from './unbounded/unbounded-tile-room.js';
 import type { ExternalTileEncodeInput, ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
@@ -736,6 +737,33 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.equal(await layer.memoryFreed(), true);
     assert.equal(layer.uploadTile(own(5), room), true);
     assert.deepEqual(resident(), [1, 2, 4, 5]);
+    layer.destroy();
+  });
+
+  it('counts a tile once that the caller names twice', async () => {
+    const { device } = createFakeGpuDevice();
+    const products = (id: number, count: number) => makeTilePayload(id, { productIds: Array.from({ length: count }, (_, i) => id * 1000 + i) });
+    const layer = new UnboundedTileLayer(device, { productBudgetBytes: 100 * 16 });
+    for (const id of [1, 2, 3]) assert.equal(layer.uploadTile(products(id, 25), { spare: [], maxTiles: 9 }), true);
+    // Without tile 3 there are 50 of 80. The new one needs 40.
+    assert.equal(layer.uploadTile(products(4, 40), { spare: [3, 3, 3], maxTiles: 9 }), false);
+    assert.deepEqual([1, 2, 3, 4].filter((id) => layer.hasTile(id)), [1, 2, 3], 'none leaves in vain');
+    const room = { spare: [3, 3, 2, 3, 2], maxTiles: 9 };
+    assert.equal(layer.uploadTile(products(4, 40), room), false);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(products(4, 40), room), true);
+    assert.deepEqual([1, 2, 3, 4].filter((id) => layer.hasTile(id)), [1, 4]);
+    layer.destroy();
+  });
+
+  it('never expects more memory for a tile than it takes, and tells whether it fits beside others', () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device, { tilePoolBytes: 100 * GPU_PAGE_BYTES });
+    const tile = makeTilePayload(1, { vertBytes: 3 * GPU_PAGE_BYTES, instExpressIds: [1, 2, 3], protoRepMapId: 1, protoHash: [1, 1] });
+    assert.equal(layer.uploadTile(tile), true);
+    assert.equal(tilePoolBytes(tile), layer.getStats().tilePoolUsedBytes);
+    const pages = (count: number) => count * GPU_PAGE_BYTES;
+    assert.deepEqual([layer.fitsBeside(pages(60), pages(19)), layer.fitsBeside(pages(60), pages(20)), layer.fitsBeside(0, pages(100)), layer.fitsBeside(0, pages(101))], [true, false, true, false]);
     layer.destroy();
   });
 

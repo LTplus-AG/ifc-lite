@@ -18,12 +18,15 @@ function encoded(tileId: number, flatTriangles = 0, x = 0) {
   return encodeTilePayload({
     tileId, originYup: [0, 0, 0], boundsMin: [x, 0, 0], boundsMax: [x + 1, 1, 1],
     productIds: Uint32Array.of(tileId + 200), productColors: Uint32Array.of(0xff123456),
-    opaquePages: [], transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles, instanceCount: 0,
+    opaquePages: [{ vertices: new Uint8Array(60), indices: Uint16Array.of(0, 1, 2), vertexCount: 3 }],
+    transparentPages: [], prototypes: [], instancedGroups: [], flatTriangles, instanceCount: 0,
   });
 }
+/** Two pages of GPU memory. */
+const TILE_BYTES = 2048;
 
 /** A layer that shows `visible` and is full above `capacity` tiles. unbounded-tile-room.test.ts has the real one. */
-function fakeLayer(visible: Pick<Set<number>, 'has' | 'delete' | 'size'>, capacity = Infinity, show = (id: number): void => { (visible as Set<number>).add(id); }): Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'isFull' | 'memoryFreed'> {
+function fakeLayer(visible: Pick<Set<number>, 'has' | 'delete' | 'size'>, capacity = Infinity, show = (id: number): void => { (visible as Set<number>).add(id); }): Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'> {
   return {
     hasTile: id => visible.has(id),
     evictTile: id => { visible.delete(id); },
@@ -34,6 +37,7 @@ function fakeLayer(visible: Pick<Set<number>, 'has' | 'delete' | 'size'>, capaci
       show(tileId);
       return true;
     },
+    fitsBeside: (kept, more) => kept + more <= (capacity + 1) * TILE_BYTES,
     isFull: () => visible.size > capacity,
     memoryFreed: async () => false,
   };
@@ -162,16 +166,36 @@ describe('streaming demand (#13165)', () => {
     s.controller.abort();
   });
 
-  it('meshes and stores a tile without a position once, also when the camera never moves', async () => {
+  it('meshes and stores a tile without a position once, and rests when no more of them come into view', async () => {
     const tiles = Array.from({ length: 3 * DEFAULT_MAX_RESIDENT_TILES }, (_, i): UnboundedTileMeta => ({ ...meta(i + 1, 0), unplaced: true }));
     const store = new Map<number, ArrayBuffer>();
     const s = setup(tiles, async id => store.get(id) ?? null, 0, id => { const mesh = encoded(id, 1, id); store.set(id, mesh); return mesh; });
     s.demand.update([0, 0, 0], 800, 0);
     for (let i = 0; i < 3000; i++) await setImmediate();
-    assert.deepEqual(s.meshed, tiles.map(tile => tile.tileId));
+    // The view is full with the first 96, and eight more in a row were too far away.
+    const found = DEFAULT_MAX_RESIDENT_TILES + 8;
+    assert.deepEqual(s.meshed, tiles.slice(0, found).map(tile => tile.tileId));
     assert.ok(tiles.every(tile => tile.unplaced), 'the index is not changed');
     assert.deepEqual([...s.visible].sort((a, b) => a - b), tiles.slice(0, DEFAULT_MAX_RESIDENT_TILES).map(tile => tile.tileId));
+    for (let frame = 1; frame < 20; frame++) s.demand.update([0, 0, 0], 800, frame * 200);
+    for (let i = 0; i < 100; i++) await setImmediate();
+    assert.equal(s.meshed.length, found, 'a still camera stays at rest');
+    s.demand.update([1, 0, 0], 800, 10_000);
+    for (let i = 0; i < 300; i++) await setImmediate();
+    assert.equal(s.meshed.length, found + 8, 'it goes on when the camera moves');
+    assert.equal(new Set(s.meshed).size, s.meshed.length);
     assert.deepEqual(s.warnings, []);
+    s.controller.abort();
+  });
+
+  it('goes on looking for tiles without a position as long as they come into view', async () => {
+    // Every eighth of them is near. The others are beyond the tiles that fill the view.
+    const known = Array.from({ length: DEFAULT_MAX_RESIDENT_TILES }, (_, i) => meta(i + 1, 100 + i));
+    const near = (id: number) => id % 8 === 0, tiles = [...known, ...Array.from({ length: 80 }, (_, i): UnboundedTileMeta => ({ ...meta(i + 97, 0), unplaced: true }))];
+    const s = setup(tiles, async id => encoded(id, 1, id <= 96 ? 100 + id : near(id) ? 1 : 5000));
+    s.demand.update([0, 0, 0], 800, 0);
+    for (let i = 0; i < 3000; i++) await setImmediate();
+    assert.deepEqual([...s.visible].filter(id => id > 96).sort((a, b) => a - b), tiles.map(tile => tile.tileId).filter(id => id > 96 && near(id)));
     s.controller.abort();
   });
 

@@ -39,7 +39,7 @@ interface GuardedClashModel {
   readonly frame: CoordinateInfo | undefined;
   readonly edits: ShapeEdits;
   readonly place: ReturnType<typeof placementSnapshot>;
-  readonly stored: boolean;
+  readonly usesStoredCoords: boolean;
 }
 
 /** Snapshot of both operands' models (resident or stored) verified through contact-line and solid publication. */
@@ -196,7 +196,11 @@ export function resolveClashElementOnDemand(ref: ClashElementRef): ResolvedFocus
 }
 
 /** Capture identity, mesh list, shape revision, and placement frame for BOTH operands' models. */
-export function captureClashPairGuard(refA: ClashElementRef, refB: ClashElementRef): ClashPairGuard {
+export function captureClashPairGuard(
+  refA: ClashElementRef,
+  refB: ClashElementRef,
+  storedCoordModels?: ReadonlySet<string>,
+): ClashPairGuard {
   const state = useViewerStore.getState();
   const seen = new Set<string>();
   const models: GuardedClashModel[] = [];
@@ -213,7 +217,7 @@ export function captureClashPairGuard(refA: ClashElementRef, refB: ClashElementR
       frame: model.geometryResult?.coordinateInfo,
       edits: shapeEdits(state, modelId),
       place: placementSnapshot(state, [modelId], false),
-      stored: keepsFlatMeshesStored(model),
+      usesStoredCoords: Boolean(storedCoordModels?.has(modelId) && keepsFlatMeshesStored(model)),
     });
   }
   return {
@@ -229,7 +233,7 @@ export function assertClashPairCurrent(guard: ClashPairGuard): void {
   for (const entry of guard.models) {
     const now = state.models.get(entry.model.id);
     if (!now || now.ifcDataStore !== entry.model.ifcDataStore) throw new ModelShapesChangedError(entry.model);
-    if (entry.stored && storedShapesDisplaced(state, entry.model)) {
+    if (entry.usesStoredCoords && storedShapesDisplaced(state, entry.model)) {
       throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
     }
     const meshes = now.geometryResult?.meshes;
@@ -248,7 +252,18 @@ export function assertClashPairCurrent(guard: ClashPairGuard): void {
   }
 }
 
-function needsStoredOperand(
+function pairIsCurrent(guard: ClashPairGuard): boolean {
+  try {
+    assertClashPairCurrent(guard);
+    return true;
+  } catch {
+    // swallow-ok: callers re-run assertClashPairCurrent to surface the exact refusal error
+    return false;
+  }
+}
+
+/** Whether one missing operand belongs to a model keeping flat meshes in OPFS. */
+export function needsStoredOperand(
   state: Pick<ViewerState, 'models'>,
   ref: ClashElementRef,
   sync: ResolvedFocusGeometry | null,
@@ -257,17 +272,6 @@ function needsStoredOperand(
   if (INST_SUFFIX_RE.test(ref.key)) return false;
   const model = state.models.get(ref.model);
   return Boolean(model && keepsFlatMeshesStored(model));
-}
-
-/** Whether either missing operand belongs to a model keeping flat meshes in OPFS. */
-export function needsStoredFocusRead(
-  state: Pick<ViewerState, 'models'>,
-  refA: ClashElementRef,
-  refB: ClashElementRef,
-  syncA: ResolvedFocusGeometry | null,
-  syncB: ResolvedFocusGeometry | null,
-): boolean {
-  return needsStoredOperand(state, refA, syncA) || needsStoredOperand(state, refB, syncB);
 }
 
 /**
@@ -305,10 +309,11 @@ export function resolveClashPairWithStoredShapes(
     for (const model of neededModels) {
       if (!isStillCurrent()) return null;
       assertClashPairCurrent(guard);
-      const flat = await readModelFlatMeshesCoalesced(model, isStillCurrent);
+      const flat = await readModelFlatMeshesCoalesced(model, () => isStillCurrent() && pairIsCurrent(guard));
       // Stop superseded focus work before merging any meshes or starting another read.
-      if (!isStillCurrent() || flat === undefined) return null;
+      if (!isStillCurrent()) return null;
       assertClashPairCurrent(guard);
+      if (flat === undefined) return null;
       if (flat) flatByModel.set(model.id, flat);
     }
     if (!isStillCurrent()) return null;

@@ -100,7 +100,8 @@ class DiskWorker {
   }
 }
 
-function show(scene: Scene): void {
+/** Make `scene` the one the viewport draws. */
+export function show(scene: Scene): void {
   setGlobalRendererRef({ current: {
     isReady: () => true, isGpuTessellationEnabled: () => false, getCanvas: () => null, clearCaches() {}, requestRender() {}, getFrameStats: () => null,
     setModelRotation: (index: number, yaw: number, pivot: [number, number, number]) => { scene.setModelRotation(index, yaw, pivot); },
@@ -195,7 +196,7 @@ export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
-    preflightReplacement: () => true, beginLoad() { useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: null, geometryResult: null })); }, setProgress() {},
+    preflightReplacement: () => true, beginLoad() { useViewerStore.setState(fixtureModels({ ...fixtureModel(MODEL), ifcDataStore: null, geometryResult: null, loadState: 'streaming-geometry' })); }, setProgress() {},
     setGeometryResult: g => { geometry = g; }, updateModel() {},
     finalizeModel: async (store, result, _schema, finish) => {
       assert.ok(store && result && finish?.publishWith && finish.publishIf?.());

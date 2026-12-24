@@ -274,7 +274,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
-      state.setClashError(err instanceof Error ? err.message : String(err), err instanceof ClashSetFilterRefusal ? 'refused' : 'internal');
+      state.setClashError(err instanceof Error ? err.message : String(err), err instanceof ClashSetFilterRefusal ? 'refused' : err instanceof ModelShapesUnreadableError ? 'unavailable' : 'internal');
       releaseAbortableRun(prepared.controller, runAbortRef);
       state.setClashRunning(false);
       return;

@@ -12,7 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { emptyPlacementState } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
-import { addStoredModel, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture';
+import { addStoredModel, disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, show } from '@/test/reopened-model-fixture';
 import { PdfViewPageNotices } from './PdfViewPageNotices';
 import { useViewPdfSource } from './useViewPdfSource';
 
@@ -65,4 +65,23 @@ it('#14752 a view PDF opened between the drawn scene and its data loads until th
   for (let i = 0; i < 200 && result.status === 'loading'; i++) await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 5); }));
   assert.equal(result.status, 'ready');
   assert.deepEqual(drawn(), [1, 2, 3, 4, 5, 5]);
+});
+
+it('#14752 a view PDF opened in between keeps loading when the stored copy turns out unreadable, and draws the model once its file is read', async (t) => {
+  const box = document.createElement('div'), root = createRoot(box);
+  t.after(() => act(async () => root.unmount()));
+  const settle = async () => { for (let i = 0; i < 200 && result.status === 'loading'; i++) await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 5); })); };
+  const scene = await firstOpening();
+  const { models } = useViewerStore.getState();
+  await assert.rejects(reopen({ async inGap() {
+    disk.files.set('meta.bin', new ArrayBuffer(64));
+    await act(async () => root.render(<Dialog />));
+    assert.equal(result.status, 'loading');
+  } }), /the stored copy was used/);
+  await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 50); }));
+  assert.deepEqual([result.status, result.source], ['loading', null], 'no empty sheet');
+
+  await act(async () => { show(scene); useViewerStore.setState({ models }); }); // read from the file instead
+  await settle();
+  assert.deepEqual([result.status, drawn()], ['ready', [1, 2, 3, 4, 5, 5]]);
 });

@@ -26,7 +26,7 @@ import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { analysisStampOf, isAnalysisStale } from './useAnalysisStaleness.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
+import { disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, show, wall, withReleasedScene } from '../test/reopened-model-fixture.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -146,6 +146,22 @@ it('#14752 a run started in between that is cancelled, cleared or torn down befo
     });
     const { clashResult, clashError, clashRunning } = useViewerStore.getState();
     assert.deepEqual([kinds, clashResult, clashError, clashRunning], [[], null, null, false], `${name} ${how}`);
+  }
+});
+
+it('#14752 a run started in between refuses when the stored copy turns out unreadable, also when the file is loaded right after', async () => {
+  for (const [name, run] of Object.entries(clashRuns().runs)) {
+    const scene = await firstOpening();
+    const { models } = useViewerStore.getState();
+    let early: Promise<void> | undefined;
+    const kinds = await published(async () => {
+      await assert.rejects(reopen({ inGap() { disk.files.set('meta.bin', new ArrayBuffer(64)); early = run(); } }), /the stored copy was used/);
+      show(scene); useViewerStore.setState({ models }); // read from the file: a set filter resolved before this has no members
+      await early;
+    });
+    const { clashResult, clashError, clashErrorKind, clashRunning } = useViewerStore.getState();
+    assert.deepEqual([kinds, clashResult, clashErrorKind, clashRunning], [[], null, 'unavailable', false], name);
+    assert.match(clashError ?? '', /The model changed while the result was being prepared/, name);
   }
 });
 

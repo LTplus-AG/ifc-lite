@@ -8,6 +8,7 @@ import { useViewerStore } from '@/store';
 import { captureAnalysisStamp, stampAnalysisReport } from '@/hooks/useAnalysisStaleness';
 import type { FlowRunWindow } from '@/store/slices/flowSlice';
 import { approveFlowHosts, type ConfirmFlowHost, invalidateForExternalChange, runFlowInViewer, viewerFlowFeatures, flowRegistry } from '@/lib/flow/runner';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { viewerTableAccess } from '@/lib/flow/viewer-tables';
 import { openBackendWriteCapture } from '@/sdk/adapters/backend-write-capture';
 import { createViewerOpenModel } from '@/lib/flow/open-model';
@@ -106,6 +107,8 @@ export class NativeFlowRunner {
     let finalized: FlowCheckpoint | null = null, paused: FlowCheckpoint | null = null, finalizeFailed = false;
     let claimed: FlowCheckpoint | null = null, terminal: RunResult | null = null, failure: string | null = null;
     try {
+      await storedSceneRead(); // a drawn model without data would count as empty, and the result would be kept (#14752)
+      session.check();
       // AI nodes get the Assistant's model, spending one root budget per run; a
       // resume continues the paused run's budget, and its restored nodes need no model.
       const restored = new Set(Object.keys(resume?.outputs ?? {}));

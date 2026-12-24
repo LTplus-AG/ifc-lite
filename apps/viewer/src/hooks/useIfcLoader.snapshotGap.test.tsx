@@ -21,6 +21,9 @@ const harness = await import('@/test/blank-ifc-loader-harness.js');
 const { resolveEntityRef, useViewerStore } = await import('@/store');
 const { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } = await import('@/components/viewer/snapshot-type-index');
 const { storedOccurrenceOwners } = await import('@/store/instancedShardQueue');
+const { createBimContext } = await import('@ifc-lite/sdk');
+const { LocalBackend } = await import('@/sdk/local-backend.js');
+const { NativeFlowRunner } = await import('@/lib/flow/native-runner.js');
 const { createClashDetection } = await import('@/lib/clash/clash-native-detection');
 const { hasActiveDirectSnapshotOwner } = await import('@/components/viewer/sceneSnapshotOwnership');
 const { buildShardBytes } = await import('@/test/instanced-shard-fixture.js');
@@ -253,4 +256,44 @@ for (const kind of ['runAll', 'runDuplicates'] as const) it(`a clash check befor
   // It has read the model by then: this scene is a stand-in without the instanced shapes the copy names.
   assert.deepEqual([state().clashResult, state().clashErrorKind, state().clashRunning], [null, 'unavailable', false]);
   assert.match(state().clashError ?? '', /Some shapes of “first\.ifc” could not be read/);
+});
+
+for (const ending of ['served', 'miss'] as const) it(`a connected tool hears of the model once its data is there, and a query before that is refused, not answered empty (#14752, ${ending})`, options, async (t) => {
+  const first = ifc('first', 3), backend = new LocalBackend(useViewerStore), heard: unknown[] = [];
+  const walls = () => backend.query.entities({ types: ['IfcWall'] }).map(({ ref }) => ref.expressId).sort((a, b) => a - b);
+  t.after(backend.subscribe('model:loaded', (data) => {
+    const { model } = data as { model: { id: string; entityCount: number } };
+    heard.push([model.id, model.entityCount > 0, walls()]);
+  }));
+  const outcome = await reopen(t, first.file, 'before the data is read', () => {
+    assert.deepEqual([heard, [...state().models.keys()]], [[], ['first']]);
+    assert.throws(walls, /still being read/);
+    if (ending === 'miss') setGlobalRendererRef({ current: storedSceneRenderer([]).renderer });
+  });
+  assert.equal(outcome, ending);
+  assert.deepEqual(heard, [['first', true, first.walls]], 'once, and the tool can ask at that moment');
+});
+
+for (const ending of ['served', 'miss'] as const) it(`a flow started before the data is read ${ending === 'served' ? 'waits for it' : 'fails when the copy is withdrawn'}, and does not count nothing (#14752)`, options, async (t) => {
+  const first = ifc('first', 3), before = state().flowDoc;
+  t.after(() => useViewerStore.setState({ flowDoc: before }));
+  useViewerStore.setState({ flowDoc: { flowVersion: 1, id: 'walls', name: 'Walls', capabilities: ['model.read'], inputs: [], outputs: [],
+    nodes: [{ id: 'walls', type: 'model.byType', params: { type: 'IfcWall' } }], edges: [] } as never });
+  const runner = new NativeFlowRunner(createBimContext({ backend: new LocalBackend(useViewerStore) }), async () => assert.fail('no other model'));
+  let running: ReturnType<typeof runner.run> | undefined;
+  const outcome = await reopen(t, first.file, 'before the data is read', async () => {
+    running = runner.run();
+    await new Promise((done) => setTimeout(done, 50));
+    assert.equal(state().flowRunning, true, 'it shows as running, so it can be cancelled');
+    if (ending === 'miss') setGlobalRendererRef({ current: storedSceneRenderer([]).renderer });
+  });
+  assert.equal(outcome, ending);
+  const early = await running;
+  if (ending === 'miss') {
+    assert.equal(early?.state, 'failed');
+    assert.match(early?.error ?? '', /The model changed while the result was being prepared/);
+  } else assert.equal(early?.state, 'completed', early?.error ?? '');
+  const { result } = ending === 'served' ? early! : await runner.run();
+  const found = JSON.stringify([...result?.outputs.get('walls')?.values() ?? []]);
+  for (const wall of first.walls) assert.ok(found.includes(`"expressId":${wall}`), found);
 });

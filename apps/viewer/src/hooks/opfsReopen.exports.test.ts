@@ -134,7 +134,7 @@ it('#14752 an export asked for between the drawn scene and its data has every sh
   assert.deepEqual(await atOnce, first);
 });
 
-it('#14752 an export asked for in between refuses when the copy cannot be read, and ends when the scene is taken away again', async () => {
+it('#14752 an export asked for in between refuses when the copy cannot be read, and when the scene is taken away again', async () => {
   await firstOpening();
   let early: ReturnType<typeof startInGap> | undefined;
   await reopen({ inGap() { disk.files.set('cpu.bin', new ArrayBuffer(64)); early = startInGap(); } });
@@ -142,7 +142,7 @@ it('#14752 an export asked for in between refuses when the copy cannot be read, 
 
   await firstOpening();
   await assert.rejects(reopen({ inGap() { disk.files.set('meta.bin', new ArrayBuffer(64)); early = startInGap(); } }), /the stored copy was used/);
-  assert.deepEqual((await early)?.[1], { status: 'fulfilled', value: [] }, 'nothing is drawn, so nothing is on the sheet');
+  for (const result of await early ?? []) assert.match(String(result.status === 'rejected' && result.reason), /The model changed while the result was being prepared/);
 });
 
 it('#14770 an export refuses when the stored copy cannot be read, instead of writing the shapes it has', async () => {

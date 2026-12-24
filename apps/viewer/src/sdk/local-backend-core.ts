@@ -27,6 +27,7 @@ import type {
   StructuralBackendMethods,
   CostBackendMethods,
 } from '@ifc-lite/sdk';
+import type { FederatedModel } from '../store/types.js';
 import type { StoreApi } from './adapters/types.js';
 import { LEGACY_MODEL_ID } from './adapters/model-compat.js';
 import { createModelAdapter } from './adapters/model-adapter.js';
@@ -42,7 +43,11 @@ import { createFilesAdapter } from './adapters/files-adapter.js';
 import { createScheduleAdapter } from './adapters/schedule-adapter.js';
 import { createStructuralAdapter } from './adapters/structural-adapter.js';
 import { createCostAdapter } from './adapters/cost-adapter.js';
+import { refusingUnreadModel } from './adapters/unread-model.js';
 import { withBackendWriteTracking } from './adapters/backend-write-capture.js';
+
+/** Whether a model can be asked: the loader adds it to the store before it has read any of its data (#14752). */
+const hasLoaded = (model: FederatedModel | undefined) => model !== undefined && (model.ifcDataStore !== null || model.loadState === 'complete');
 
 export class LocalBackendCore implements BimBackend {
   readonly model: ModelBackendMethods;
@@ -67,20 +72,21 @@ export class LocalBackendCore implements BimBackend {
     // Every namespace attributes the mutations its calls push to the open
     // batch / flow-run captures (#5634); the mutate adapter tracks its own.
     const tracked = <T extends object>(adapter: T): T => withBackendWriteTracking(store, adapter);
+    const reading = <T extends object>(adapter: T): T => tracked(refusingUnreadModel(store, adapter));
     this.model = tracked(createModelAdapter(store));
-    this.query = tracked(createQueryAdapter(store));
+    this.query = reading(createQueryAdapter(store));
     this.selection = tracked(createSelectionAdapter(store));
     this.visibility = tracked(createVisibilityAdapter(store));
     this.viewer = tracked(createViewerAdapter(store));
-    this.mutate = createMutateAdapter(store);
-    this.store = tracked(createStoreAdapter(store));
-    this.spatial = tracked(createSpatialAdapter(store));
+    this.mutate = refusingUnreadModel(store, createMutateAdapter(store));
+    this.store = reading(createStoreAdapter(store));
+    this.spatial = reading(createSpatialAdapter(store));
     this.lens = tracked(createLensAdapter(store));
-    this.export = tracked(exportAdapter);
+    this.export = reading(exportAdapter);
     this.files = tracked(createFilesAdapter(store));
-    this.schedule = tracked(createScheduleAdapter(store));
-    this.structural = tracked(createStructuralAdapter(store));
-    this.cost = tracked(createCostAdapter(store));
+    this.schedule = reading(createScheduleAdapter(store));
+    this.structural = reading(createStructuralAdapter(store));
+    this.cost = reading(createCostAdapter(store));
   }
 
   async validateModelIds(xml: string, signal?: AbortSignal) {
@@ -101,9 +107,9 @@ export class LocalBackendCore implements BimBackend {
 
       case 'model:loaded':
         return this.storeApi.subscribe((state, prev) => {
-          if (state.models.size > prev.models.size) {
+          if (state.models !== prev.models) {
             for (const [id, model] of state.models) {
-              if (!prev.models.has(id)) {
+              if (hasLoaded(model) && !hasLoaded(prev.models.get(id))) {
                 // @raw-entity-enumeration-ok model:loaded reports the initial parsed source count before session edits
                 handler({
                   model: {

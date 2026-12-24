@@ -117,7 +117,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let typeToken: object | null = null;
   let matchedEntry: OpfsManifestEntry | null = null;
   let retainedRead: RetainedOpfsRead | null = null;
-  let sceneRead: (() => void) | undefined; // ends the wait of whoever needs the drawn model's shapes
+  let sceneRead: ReturnType<typeof storedSceneDrawn> | undefined; // ends the wait of whoever needs the drawn model's shapes
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
@@ -296,7 +296,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const firstVisible = recordFirstVisible(trace, trace.milestone('geometry.firstAppend'));
 
     if (!sections) {
-      sceneRead = storedSceneDrawn(modelId);
+      sceneRead = storedSceneDrawn({ id: modelId, name: file.name });
       // The scene is complete: let it paint before any metadata work. A hidden tab paints nothing to wait for.
       if (document.visibilityState !== 'hidden') await firstVisible.then(yieldToTask);
       sections = await decodeMetadata();
@@ -347,7 +347,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     ));
     if (totalMs === null || modelGone()) { await cleanupOnMiss(false); return lost ?? 'stale'; }
 
-    afterPublish();
+    afterPublish(); sceneRead?.(true);
     if (entry === specEntry) touchOpfsEntry(entry.key); // after the reads: it rewrites the manifest in the same worker
     console.log(`[OPFS Cache] INSTANT REOPEN "${file.name}" (${matchTier}): ${(totalMs as number).toFixed(1)}ms`);
 
@@ -392,7 +392,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     await cleanupOnMiss(true);
     return 'miss';
   } finally {
-    sceneRead?.(); retainedRead?.release();
+    sceneRead?.(false); retainedRead?.release();
   }
 }
 

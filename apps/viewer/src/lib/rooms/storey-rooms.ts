@@ -38,7 +38,10 @@ import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
+import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
+import { appearancePreviewEnds } from '@/lib/appearance/preview-end';
 import type { CommandContext, Workplane } from '@/lib/commands/modeling/types';
+import { clearStoredRoomMeshesCache, resolveStoredRoomMeshes, storedRoomMeshesRevision } from './stored-room-meshes';
 
 export type { Pt };
 import { roomCandidatesFromFaces, type RoomCandidate } from '../../../../../packages/create/src/in-store/room-candidates.js';
@@ -54,6 +57,7 @@ export interface LocalWall {
 export type StoreyRooms =
   | { status: 'ready'; rooms: RoomCandidate[]; walls: number }
   | { status: 'loading' }
+  | { status: 'unavailable'; reason: string }
   | { status: 'noWalls' };
 
 const WALL_TYPES = new Set(['IfcWall', 'IfcWallStandardCase']);
@@ -88,7 +92,7 @@ function liveMesh(s: ViewerState, modelId: string): (mesh: MeshData) => boolean 
 }
 
 /** What deriving a storey's rooms needs: its height band and the map into its storey-local plan. */
-function storeyPlan(s: ViewerState, modelId: string, storeyId: number, plane: Workplane) {
+function storeyPlan(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, meshesOverride?: readonly MeshData[]) {
   const model = s.models.get(modelId);
   const coord = model?.geometryResult?.coordinateInfo;
   const storeys = modelStoreys(s, modelId);
@@ -97,7 +101,7 @@ function storeyPlan(s: ViewerState, modelId: string, storeyId: number, plane: Wo
   const floorToFloor = floorToFloorHeight(storeys.map((st) => ({ id: st.expressId, elev: st.elevation })), storeyId);
   const shiftY = coord?.originShift?.y ?? 0;
   return {
-    meshes: model?.geometryResult?.meshes ?? [],
+    meshes: meshesOverride ?? model?.geometryResult?.meshes ?? [],
     coord,
     elevation: storey.elevation,
     floorToFloor,
@@ -130,31 +134,46 @@ export function storeyRoomGeometryIds(s: ViewerState, modelId: string, storeyId:
   // Native instanced-only products may have no flat CPU mesh yet. These
   // authoritative absolute Y-up boxes use the same band before JS shifting.
   const shiftY = at.coord?.originShift?.y ?? 0;
-  for (const [globalId, bounds] of s.models.get(modelId)?.geometryResult?.instancedGeometryAabbs ?? []) {
+  const model = s.models.get(modelId);
+  for (const [globalId, bounds] of model?.geometryResult?.instancedGeometryAabbs ?? []) {
     if (!(bounds.max[1] > at.band.lo + shiftY && bounds.min[1] < at.band.hi + shiftY)) continue;
     const local = s.resolveGlobalIdFromModels(globalId);
     if (local?.modelId === modelId && candidates.has(local.expressId)) ids.add(local.expressId);
   }
+  // Reopened models keep flat meshes in OPFS; their boxes live in flatEvidence (#14770).
+  if (model) {
+    for (const { globalId, worldBox } of storedFlatElements(s, model)) {
+      if (!worldBox || !(worldBox.max[1] > at.band.lo + shiftY && worldBox.min[1] < at.band.hi + shiftY)) continue;
+      const local = s.resolveGlobalIdFromModels(globalId);
+      if (local?.modelId === modelId && candidates.has(local.expressId)) ids.add(local.expressId);
+    }
+  }
   return [...ids];
 }
 
-let wallsCache: { modelId: string; store: unknown; view: unknown; revision: number | undefined; meshes: unknown; count: number; version: number; plane: Workplane; storeyId: number; walls: LocalWall[] } | null = null;
+let wallsCache: { modelId: string; store: unknown; view: unknown; revision: number | undefined; meshes: unknown; count: number; version: number; storedRev: number; placementRev: number; previewRev: number; plane: Workplane; storeyId: number; walls: LocalWall[] } | null = null;
 
 /** The storey's walls in its storey-local frame (the last storey's are kept: a layer asks every frame). */
-export function storeyWalls(s: ViewerState, modelId: string, storeyId: number, plane: Workplane): LocalWall[] {
-  const meshes = s.models.get(modelId)?.geometryResult?.meshes;
+export function storeyWalls(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, meshesOverride?: readonly MeshData[]): LocalWall[] {
+  if (meshesOverride) return deriveStoreyWalls(s, modelId, storeyId, plane, meshesOverride);
+  const stored = resolveStoredRoomMeshes(s, modelId);
+  if (stored.status === 'loading' || stored.status === 'unavailable') return [];
+  const meshes = stored.status === 'ready' ? stored.meshes : s.models.get(modelId)?.geometryResult?.meshes;
   const store = s.models.get(modelId)?.ifcDataStore, view = s.mutationViews.get(modelId), revision = view?.getMutationRevision();
+  const storedRev = storedRoomMeshesRevision(), placementRev = s.modelPlacement.revision, previewRev = appearancePreviewEnds();
   const c = wallsCache;
-  if (c && c.modelId === modelId && c.store === store && c.view === view && c.revision === revision && c.meshes === meshes && c.count === (meshes?.length ?? 0) && c.version === s.mutationVersion && c.plane === plane && c.storeyId === storeyId) {
+  if (c && c.modelId === modelId && c.store === store && c.view === view && c.revision === revision && c.storedRev === storedRev
+    && c.placementRev === placementRev && c.previewRev === previewRev
+    && c.meshes === s.models.get(modelId)?.geometryResult?.meshes && c.count === (meshes?.length ?? 0) && c.version === s.mutationVersion && c.plane === plane && c.storeyId === storeyId) {
     return c.walls;
   }
-  const walls = deriveStoreyWalls(s, modelId, storeyId, plane);
-  wallsCache = { modelId, store, view, revision, meshes, count: meshes?.length ?? 0, version: s.mutationVersion, plane, storeyId, walls };
+  const walls = deriveStoreyWalls(s, modelId, storeyId, plane, meshes);
+  wallsCache = { modelId, store, view, revision, storedRev, placementRev, previewRev, meshes: s.models.get(modelId)?.geometryResult?.meshes, count: meshes?.length ?? 0, version: s.mutationVersion, plane, storeyId, walls };
   return walls;
 }
 
-function deriveStoreyWalls(s: ViewerState, modelId: string, storeyId: number, plane: Workplane): LocalWall[] {
-  const at = storeyPlan(s, modelId, storeyId, plane);
+function deriveStoreyWalls(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, meshesOverride?: readonly MeshData[]): LocalWall[] {
+  const at = storeyPlan(s, modelId, storeyId, plane, meshesOverride);
   if (!at) return [];
   const live = liveMesh(s, modelId);
   const walls = at.meshes.filter((m) => m.ifcType !== undefined && WALL_TYPES.has(m.ifcType) && live(m));
@@ -166,13 +185,18 @@ function deriveStoreyWalls(s: ViewerState, modelId: string, storeyId: number, pl
 }
 
 /** The storey's wall rectangles in its storey-local frame. */
-export function storeyWallRects(s: ViewerState, modelId: string, storeyId: number, plane: Workplane): Pt[][] {
-  return storeyWalls(s, modelId, storeyId, plane).map((w) => w.corners);
+export function storeyWallRects(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, meshesOverride?: readonly MeshData[]): Pt[][] {
+  return storeyWalls(s, modelId, storeyId, plane, meshesOverride).map((w) => w.corners);
 }
 
 /** Whether a storey-local plan point already lies in a room of the storey. */
-export function storeyOccupancy(s: ViewerState, modelId: string, storeyId: number, plane: Workplane): (p: Pt) => boolean {
-  const at = storeyPlan(s, modelId, storeyId, plane);
+export function storeyOccupancy(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, meshesOverride?: readonly MeshData[]): (p: Pt) => boolean {
+  let meshes = meshesOverride;
+  if (!meshes) {
+    const stored = resolveStoredRoomMeshes(s, modelId);
+    if (stored.status === 'ready') meshes = stored.meshes;
+  }
+  const at = storeyPlan(s, modelId, storeyId, plane, meshes);
   if (!at) return () => false;
   const { cx, cy } = roomFramePlanOffsets(at.coord);
   const triangles = spaceMeshTriangles(at.meshes, at.band, (x, _y, z) => at.toLocal([x + cx, cy - z]), liveMesh(s, modelId));
@@ -201,6 +225,9 @@ interface CacheEntry {
   store: unknown;
   view: unknown;
   revision: number | undefined;
+  storedRev: number;
+  placementRev: number;
+  previewRev: number;
   meshes: readonly MeshData[] | undefined;
   meshCount: number;
   mutationVersion: number;
@@ -220,27 +247,34 @@ let cached: CacheEntry | null = null;
 /**
  * The storey's candidate rooms, derived once per wall geometry / edit /
  * workplane / weld and then served from cache. `loading` until the space
- * wasm is initialised (`ensureSpaceWasm`), which the tool starts on launch.
+ * wasm is initialised (`ensureSpaceWasm`) and, on a reopened model, its
+ * stored wall/space meshes are read back.
  */
 export function storeyRooms(s: ViewerState, modelId: string, storeyId: number, plane: Workplane, weld = DEFAULT_WELD, minArea = DEFAULT_MIN_AREA): StoreyRooms {
   if (!spaceWasmLoaded()) return { status: 'loading' };
+  const stored = resolveStoredRoomMeshes(s, modelId);
+  if (stored.status === 'loading') return { status: 'loading' };
+  if (stored.status === 'unavailable') return { status: 'unavailable', reason: stored.reason };
   const meshes = s.models.get(modelId)?.geometryResult?.meshes;
   const head = undoHead(s, modelId);
   const store = s.models.get(modelId)?.ifcDataStore, view = s.mutationViews.get(modelId), revision = view?.getMutationRevision();
+  const storedRev = storedRoomMeshesRevision(), placementRev = s.modelPlacement.revision, previewRev = appearancePreviewEnds();
   const c = cached;
-  if (c && c.store === store && c.view === view && c.revision === revision && c.meshes === meshes && c.meshCount === (meshes?.length ?? 0) && c.mutationVersion === s.mutationVersion
+  if (c && c.store === store && c.view === view && c.revision === revision && c.storedRev === storedRev && c.placementRev === placementRev
+    && c.previewRev === previewRev && c.meshes === meshes && c.meshCount === (meshes?.length ?? 0) && c.mutationVersion === s.mutationVersion
     && c.head === head && c.layouts === layoutVersion() && c.plane === plane && c.storeyId === storeyId && c.modelId === modelId && c.weld === weld && c.minArea === minArea) {
     return c.result;
   }
-  const rects = storeyWallRects(s, modelId, storeyId, plane);
+  const sourceMeshes = stored.status === 'ready' ? stored.meshes : undefined;
+  const rects = storeyWallRects(s, modelId, storeyId, plane, sourceMeshes);
   const result: StoreyRooms = rects.length === 0
     ? { status: 'noWalls' }
     : {
       status: 'ready',
-      rooms: roomCandidatesFromFaces(layoutFaces(s, modelId, storeyId, weld, rects, minArea), storeyOccupancy(s, modelId, storeyId, plane), storeySpaces(s, modelId, storeyId)),
+      rooms: roomCandidatesFromFaces(layoutFaces(s, modelId, storeyId, weld, rects, minArea), storeyOccupancy(s, modelId, storeyId, plane, sourceMeshes), storeySpaces(s, modelId, storeyId)),
       walls: rects.length,
     };
-  cached = { store, view, revision, meshes, meshCount: meshes?.length ?? 0, mutationVersion: s.mutationVersion, head, layouts: layoutVersion(), plane, storeyId, modelId, weld, minArea, result };
+  cached = { store, view, revision, storedRev, placementRev, previewRev, meshes, meshCount: meshes?.length ?? 0, mutationVersion: s.mutationVersion, head, layouts: layoutVersion(), plane, storeyId, modelId, weld, minArea, result };
   return result;
 }
 
@@ -253,6 +287,7 @@ export function sessionRooms(ctx: Pick<CommandContext, 'get' | 'modelId' | 'stor
 /** Forget the cached storey and every filed room layout (tests; a reloaded model). */
 export function clearStoreyRoomsCache(): void {
   clearRoomLayouts();
+  clearStoredRoomMeshesCache();
   cached = null;
   footprintCache = null;
   wallsCache = null;

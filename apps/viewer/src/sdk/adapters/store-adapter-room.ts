@@ -14,9 +14,12 @@ import { mutationDenial } from '@/store/mutation-permission';
 import { ensureSpaceWasm } from '@/lib/rooms/space-wasm';
 import { roomLayoutCache, undoHead } from '@/lib/rooms/room-layout';
 import { storeyWalls, storeySpaces, storeyOccupancy, storeyRoomGeometryIds } from '@/lib/rooms/storey-rooms';
+import { readRoomModelMeshes } from '@/lib/rooms/stored-room-meshes';
+import { assertBoundInPlace, bindStoredModels, keepsFlatMeshesStored, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { buildStoreyWorkplane } from '@/lib/commands/modeling/workplane';
+import { expandAffectedSet } from '@/lib/remesh/affected-set';
 import { requestRemesh } from '@/lib/remesh/remesh-service';
-import { missingRoomWallGeometry, roomGeometryLease } from './store-adapter-room-geometry';
+import { missingRoomWallGeometry, roomGeometryLease, type StoredRoomGeometry } from './store-adapter-room-geometry';
 import { nativeLengthUnitAvailable, readOnlyModelEditTarget } from '@/lib/actions/model-authoring-read-target';
 
 type Methods = ReturnType<typeof createModellingStoreBackend>;
@@ -57,21 +60,52 @@ function createNativeRoomService(store: StoreApi) {
     // script edit cannot derive rooms from an older renderer snapshot.
     const initial = store.getState(), initialPlane = buildStoreyWorkplane(initial, model.modelId, storeyId, 0);
     if ('refused' in initialPlane) return { walls:[],factory:SpacePlateHandle,unavailable:initialPlane.refused.reason };
-    if (!initial.models.get(model.modelId)?.geometryResult) return {walls:[],factory:SpacePlateHandle,unavailable:'Current native mesh geometry is unavailable'};
+    const initialModel = initial.models.get(model.modelId);
+    if (!initialModel?.geometryResult) return {walls:[],factory:SpacePlateHandle,unavailable:'Current native mesh geometry is unavailable'};
     const frameBefore = JSON.stringify([[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(point=>initialPlane.localToRender(point as [number,number,number])));
     const ids = storeyRoomGeometryIds(initial, model.modelId, storeyId, initialPlane);
-    if (ids.length) {
-      const mesh = await requestRemesh(store.getState, model.modelId, ids, 'shape');
+    const storedModel = keepsFlatMeshesStored(initialModel);
+    const remeshIds = storedModel
+      ? (() => {
+          const view = initial.mutationViews.get(model.modelId);
+          if (!view || view.getShapeRevision() === 0 || !initialModel.ifcDataStore) return [];
+          const edited = new Set(view.getEffectiveChanges().map((c) => c.entityId));
+          if (edited.size === 0) return [];
+          const affected = expandAffectedSet(initialModel.ifcDataStore, view, edited, 'shape');
+          return ids.filter((id) => affected.has(id));
+        })()
+      : ids;
+    if (remeshIds.length) {
+      const mesh = await requestRemesh(store.getState, model.modelId, remeshIds, 'shape');
       if (mesh.status !== 'applied') throw new Error(`Room native geometry preparation ${mesh.status}; retry after the model finishes updating`);
     }
     const state = store.getState(), plane = buildStoreyWorkplane(state, model.modelId, storeyId, 0);
     if ('refused' in plane) return {walls:[],factory:SpacePlateHandle,unavailable:plane.refused.reason};
     if (JSON.stringify([[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(point=>plane.localToRender(point as [number,number,number])))!==frameBefore) throw new Error('The native storey/model frame changed during Room preparation');
-    const missing = missingRoomWallGeometry(state,model.modelId,storeyId,plane);
+    let storedGeometry: StoredRoomGeometry | undefined;
+    let roomMeshes = state.models.get(model.modelId)?.geometryResult?.meshes;
+    if (storedModel) {
+      const bound = bindStoredModels([model.modelId]);
+      try {
+        const read = await readRoomModelMeshes(model.modelId);
+        assertBoundInPlace(bound);
+        if (read) {
+          storedGeometry = { bound, flat: read.storedFlat };
+          roomMeshes = read.meshes;
+        }
+      } catch (error) {
+        if (error instanceof ModelShapesUnreadableError) return { walls: [], factory: SpacePlateHandle, unavailable: error.message };
+        throw error;
+      }
+    }
+    const afterRead = store.getState(), afterPlane = storedModel ? buildStoreyWorkplane(afterRead, model.modelId, storeyId, 0) : plane;
+    if ('refused' in afterPlane) return { walls: [], factory: SpacePlateHandle, unavailable: afterPlane.refused.reason };
+    if (JSON.stringify([[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(point=>afterPlane.localToRender(point as [number,number,number])))!==frameBefore) throw new Error('The native storey/model frame changed during Room preparation');
+    const missing = missingRoomWallGeometry(afterRead, model.modelId, storeyId, afterPlane, roomMeshes);
     if (missing) return {walls:[],factory:SpacePlateHandle,unavailable:missing};
-    const lease = roomGeometryLease(store.getState,model.modelId,storeyId);
-    return { factory: SpacePlateHandle, validate:lease.validate, current:lease.current, walls: storeyWalls(state, model.modelId, storeyId, plane),
-      spaces: storeySpaces(state, model.modelId, storeyId), occupied: storeyOccupancy(state, model.modelId, storeyId, plane) };
+    const lease = roomGeometryLease(store.getState, model.modelId, storeyId, storedGeometry);
+    return { factory: SpacePlateHandle, validate:lease.validate, current:lease.current, walls: storeyWalls(afterRead, model.modelId, storeyId, afterPlane, roomMeshes),
+      spaces: storeySpaces(afterRead, model.modelId, storeyId), occupied: storeyOccupancy(afterRead, model.modelId, storeyId, afterPlane, roomMeshes) };
   }, {
     layouts: roomLayoutCache,
     historyHead: modelId => undoHead(store.getState(), modelId),

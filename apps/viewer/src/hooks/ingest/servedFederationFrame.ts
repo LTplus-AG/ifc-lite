@@ -51,7 +51,7 @@ export function servedFrameDelta(slot: CoordinateInfo, federation: CoordinateInf
   return { x: from.x - to.x, y: from.y - to.y, z: from.z - to.z };
 }
 
-/** One shard with every occurrence moved by `d` (Y-up); template keys, item ids and finishes kept. */
+/** One shard with every occurrence moved by `d` (Y-up); template keys, own-order mark, item ids and finishes kept. */
 function moveShard(shard: ArrayBuffer, d: Readonly<Vec3>): ArrayBuffer {
   const decoded = decodeInstancedShard(shard);
   const z = viewerToIfcAxes(d); // the transform is row-major in the shard's IFC Z-up frame
@@ -70,6 +70,7 @@ function moveShard(shard: ArrayBuffer, d: Readonly<Vec3>): ArrayBuffer {
         ...(instance.metallic !== undefined ? { metallic: instance.metallic } : {}),
         ...(instance.roughness !== undefined ? { roughness: instance.roughness } : {}) };
     }),
+    { ownOrder: decoded.ownOrder },
   );
 }
 

@@ -29,6 +29,7 @@
 //! neither gate (EDGE-WASM-18, #8341).
 
 use super::batch_partition::is_class_toggled;
+use super::global_key_plan::is_mirrored;
 use ifc_lite_geometry::SharedMappedItemCache;
 use ifc_lite_processing::element::StyleSource;
 use ifc_lite_processing::{
@@ -37,12 +38,26 @@ use ifc_lite_processing::{
 use rustc_hash::FxHashMap;
 
 /// A batch-local template's shard-relevant facts: its PRE-RTC composed world
-/// transform and whether it is shard-eligible (opaque, untextured, ordinary
-/// occurrence geometry — the exact criteria the partition routes a candidate to
-/// the instanced shard by). Built by the batch from each retained instanceable
+/// transform (row-major) and whether it is shard-eligible (opaque, untextured,
+/// ordinary occurrence geometry — the exact criteria the partition routes a
+/// candidate to the instanced shard by). Built by the batch from each retained instanceable
 /// mesh; consumed here to decide keep-as-shard vs recover-flat per rep group.
 pub(super) struct TemplateInfo {
     pub eligible: bool,
+    pub world_transform: [f64; 16],
+}
+
+impl TemplateInfo {
+    /// Whether the transform the shard stores for a copy placed at `world` tells
+    /// a reader which way round its triangles go. The engine reverses a finished
+    /// copy when its placement mirrors, so the copy is the reverse of the
+    /// finished template when exactly one of the two placements does. A nearly
+    /// flat transform can lose that when it is rounded to `f32`.
+    fn gives_triangle_order(&self, world: &[f64; 16], rtc: [f64; 3]) -> bool {
+        ifc_lite_geometry::instance_rel_row_major_f32(world, &self.world_transform, rtc)
+            .and_then(|rel| ifc_lite_geometry::is_mirroring_f32(&rel))
+            == Some(is_mirrored(world) != is_mirrored(&self.world_transform))
+    }
 }
 
 /// One resolved don't-bake occurrence, ready to ride the IFNS shard as a pose-only
@@ -104,15 +119,21 @@ pub(super) fn resolve_batch_occurrences(
         if occs.is_empty() {
             continue;
         }
+        // Nor does one whose stored transform would not say which way round its
+        // triangles go: its own bake does.
+        let template = template_by_rep.get(&rep).filter(|t| t.eligible);
+        let (occs, unclear): (Vec<_>, Vec<_>) = occs
+            .into_iter()
+            .partition(|(occ, _)| template.is_none_or(|t| t.gives_triangle_order(&occ.world_transform, rtc)));
+        if !unclear.is_empty() {
+            recover_paired_flat(rep, &unclear, mapped_item_cache, rtc, recovered_flats);
+        }
         // Keep as shard instances only when a shard-eligible in-batch template exists
         // (batch-local mode materializes one per source, so it normally does) AND the
         // group (template + occurrences) clears the instancing gate — matching the
         // partition's `INSTANCE_MIN_OCCURRENCES` routing. Otherwise recover flat: the
         // template renders flat and these occurrences must too.
-        let keep = template_by_rep
-            .get(&rep)
-            .is_some_and(|t| t.eligible)
-            && (occs.len() + 1) >= min_occurrences;
+        let keep = template.is_some() && (occs.len() + 1) >= min_occurrences;
         if keep {
             for (occ, style) in occs {
                 shard.push(ShardOccurrence {
@@ -200,6 +221,12 @@ mod resolve_batch_occurrences_tests {
     }
     const REP: u128 = 42;
 
+    const IDENTITY: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+
+    fn template(eligible: bool) -> TemplateInfo {
+        TemplateInfo { eligible, world_transform: IDENTITY }
+    }
+
     fn make_occ(express_id: u32) -> RawInstanceOccurrence {
         RawInstanceOccurrence {
             express_id,
@@ -226,7 +253,7 @@ mod resolve_batch_occurrences_tests {
     fn shard_len_for(occ_count: u32) -> usize {
         let raw: Vec<RawInstanceOccurrence> = (0..occ_count).map(make_occ).collect();
         let mut template_by_rep = FxHashMap::default();
-        template_by_rep.insert(REP, TemplateInfo { eligible: true });
+        template_by_rep.insert(REP, template(true));
         let mut recovered_flats = Vec::new();
         let shard = resolve_batch_occurrences(
             paired(raw),
@@ -281,7 +308,7 @@ mod resolve_batch_occurrences_tests {
             raw.push(occ);
         }
         let mut template_by_rep = FxHashMap::default();
-        template_by_rep.insert(REP, TemplateInfo { eligible: true });
+        template_by_rep.insert(REP, template(true));
         let mut recovered_flats = Vec::new();
         let shard = resolve_batch_occurrences(
             paired(raw),
@@ -353,7 +380,7 @@ mod resolve_batch_occurrences_tests {
         occ.geometry_item_id = Some(ITEM_ID);
         let mut template_by_rep = FxHashMap::default();
         // Not eligible ⇒ the group recovers flat rather than riding the shard.
-        template_by_rep.insert(REP, TemplateInfo { eligible: false });
+        template_by_rep.insert(REP, template(false));
         let mut recovered_flats = Vec::new();
         let shard = resolve_batch_occurrences(
             vec![(occ, StyleSource::Style(STYLED_ITEM))],
@@ -375,5 +402,37 @@ mod resolve_batch_occurrences_tests {
         assert_eq!(recovered_flats[0].0.material_id, None);
         // #10698: the recovered mesh keeps the source of the occurrence it was baked from.
         assert_eq!(recovered_flats[0].1, StyleSource::Style(STYLED_ITEM));
+    }
+
+    /// A copy whose stored transform does not say which way round its triangles
+    /// go is baked instead, in the order the engine gives it: here a mirroring
+    /// shear that is flat once rounded to `f32`. Clear copies, mirrored ones
+    /// included, still ride the shard, and the baked one no longer lifts the
+    /// group over the gate.
+    #[test]
+    fn a_copy_whose_stored_transform_loses_its_side_is_baked() {
+        let mut source = ifc_lite_geometry::Mesh::new();
+        source.positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        source.normals = vec![0.0; 9];
+        source.indices = vec![0, 1, 2];
+        let cache: SharedMappedItemCache = Arc::new(Mutex::new(FxHashMap::default()));
+        cache.lock().unwrap().insert(REP as u32, Arc::new(source));
+        let mut sheared = IDENTITY;
+        (sheared[1], sheared[4], sheared[5]) = (1.0, 1.0, 1.0 - 2f64.powi(-26));
+        let resolve = |clear: u32| {
+            let mut raw: Vec<RawInstanceOccurrence> = (0..clear).map(make_occ).collect();
+            raw[0].world_transform[0] = -1.0;
+            let mut unclear = make_occ(100);
+            unclear.world_transform = sheared;
+            raw.push(unclear);
+            let templates = FxHashMap::from_iter([(REP, template(true))]);
+            let mut flats = Vec::new();
+            let shard = resolve_batch_occurrences(paired(raw), &templates, &cache, [0.0; 3], MIN_OCCURRENCES, &mut flats);
+            let flats: Vec<(u32, Vec<u32>)> = flats.into_iter().map(|(m, _)| (m.express_id, m.indices)).collect();
+            (shard.iter().map(|o| o.entity_id).collect::<Vec<_>>(), flats)
+        };
+        assert_eq!(resolve(3), (vec![0, 1, 2], vec![(100, vec![0, 2, 1])]));
+        let (shard, flats) = resolve(2);
+        assert!(shard.is_empty() && flats.len() == 3, "the group is below the gate without it");
     }
 }

@@ -13,7 +13,7 @@
 import type { DecodedInstance, DecodedInstancedShard, DecodedInstancedTemplate } from '@ifc-lite/geometry';
 import { UnsupportedBackingFieldError } from './mesh-record';
 
-const SHARD_FIELDS = { templates: true, instances: true, carriesItemIds: true, carriesFinishes: true, templateKeys: true } as const satisfies Record<keyof DecodedInstancedShard, true>;
+const SHARD_FIELDS = { templates: true, instances: true, carriesItemIds: true, carriesFinishes: true, templateKeys: true, ownOrder: true } as const satisfies Record<keyof DecodedInstancedShard, true>;
 const TEMPLATE_FIELDS = { positions: true, normals: true, indices: true, origin: true } as const satisfies Record<keyof DecodedInstancedTemplate, true>;
 /** `offset` is left out: a shard is stored as it came, the moves are kept beside it. */
 const INSTANCE_FIELDS = {
@@ -68,6 +68,7 @@ export function encodeShardRecord(shard: DecodedInstancedShard): EncodedShard {
     ...(shard.carriesFinishes !== undefined ? { carriesFinishes: shard.carriesFinishes } : {}),
     // Keyed records (global instance plan) rejoin their model-wide slot on replay.
     ...(shard.templateKeys !== undefined ? { templateKeys: [...shard.templateKeys] } : {}),
+    ...(shard.ownOrder ? { ownOrder: shard.ownOrder } : {}),
   };
   return { record, bytes, entityIds: Uint32Array.from([...entities].sort((a, b) => a - b)) };
 }

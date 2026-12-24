@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { linearDeterminant, normalMap, transformNormals, type LinearMap } from './linear-map.js';
+import { linearDeterminant, normalMap, reverseTriangles, transformNormals, type LinearMap } from './linear-map.js';
 
 type V = [number, number, number];
 const apply = (l: LinearMap, [x, y, z]: V): V =>
@@ -43,4 +43,10 @@ describe('normals under a linear map', () => {
     transformNormals(normalMap(STRETCH), Float32Array.from([1, 0, 0, 0, 1, 0]), target, 3, 3, 6);
     expect([...target]).toEqual([0, 0, 0, 0, 0, 0, 0, 1, 0]);
   });
+});
+
+it('reverseTriangles swaps the second and third corners in place', () => {
+  const indices = Uint32Array.from([0, 1, 2, 3, 4, 5]);
+  expect(reverseTriangles(indices)).toBe(indices);
+  expect([...indices]).toEqual([0, 2, 1, 3, 5, 4]);
 });

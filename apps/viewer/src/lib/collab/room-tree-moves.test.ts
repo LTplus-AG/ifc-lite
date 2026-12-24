@@ -54,7 +54,13 @@ function storeys(model: IfcDataStore): string {
 
 /** What a viewer from before this change composes its tree from: the edges of the document and nothing else. */
 function olderViewer(doc: RoomDoc): string {
-  const held = collab.snapshotToIfcx(doc).data.flatMap((node) => Object.values(node.children ?? {}).map((child) => ({ child, holder: node.path })));
+  // Later nodes of a path change its edges, up to the `null` that removes one.
+  const edges = new Map<string, Record<string, string | null>>(), gone = new Set<string>();
+  for (const { path, children, attributes } of collab.snapshotToIfcx(doc).data) {
+    edges.set(path, { ...edges.get(path), ...children });
+    if (attributes?.['ifclite::deleted'] === true) gone.add(path);
+  }
+  const held = [...edges].filter(([path]) => !gone.has(path)).flatMap(([holder, children]) => Object.values(children).map((child) => ({ child, holder })));
   return Object.values(WALLS).map((guid) => {
     const holders = held.filter(({ child }) => child === roomPath(guid)).map(({ holder }) => holder);
     assert.equal(holders.length, 1, 'it is in one place');
@@ -65,8 +71,8 @@ function olderViewer(doc: RoomDoc): string {
 afterEach(leaveRoom);
 
 /** The file's owner in a room, and a check of where A, B and C are for everyone else in it. */
-async function sharedRoom() {
-  const room = await joinRoom(STEP, { owner: true }), present = room.person();
+async function sharedRoom(shared = STEP) {
+  const room = await joinRoom(STEP, { owner: true, shared }), present = room.person();
   const everyone = async (expected: string, when: string) => {
     assert.equal(storeys(await present.now()), expected, `${when}: already in the room`);
     assert.equal(storeys(await room.late()), expected, `${when}: late joiner`);
@@ -104,6 +110,43 @@ describe('elements of the file that move to another storey in a shared room (#14
     await everyone('000', 'undo');
     state().redo(room.modelId);
     await everyone('111', 'redo');
+  });
+
+  it('keep a place, and the edits are taken back, when deleting their storey fails after it is gone', async () => {
+    const { room } = await sharedRoom(), { mirrorEntityRemove, mirrorAttributeEdit } = state(), sent: string[] = [];
+    useViewerStore.setState({
+      mirrorEntityRemove: (modelId, id) => {
+        mirrorEntityRemove(modelId, id);
+        if (id === LOWER) throw new Error('the room refused');
+      },
+      mirrorAttributeEdit: (modelId, id, name, value) => {
+        sent.push(`${id} ${name}`);
+        return mirrorAttributeEdit(modelId, id, name, value);
+      },
+    });
+    const outcome = commitStoreyOp(useViewerStore, room.modelId, { kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER } });
+    assert.equal(outcome.ok, false);
+    assert.equal(olderViewer(room.doc), '111');
+    const edits = sent.slice(0, sent.length / 2);
+    assert.ok(edits.length > 0);
+    assert.deepEqual(sent.slice(edits.length), edits.reverse(), 'each edit is taken back');
+  });
+
+  it('come back to their storey, and move, when a delete from before the share is undone', async () => {
+    const { room, everyone } = await sharedRoom(STEP.split('\n').filter((line) => !line.startsWith('#50=')).join('\n').replace('(#50,#51,#52)', '(#51,#52)'));
+    const { mirrorEntityRemove } = state();
+    assert.equal(collab.getEntity(room.doc, roomPath(WALLS.A)), undefined);
+    useViewerStore.setState({ mirrorEntityRemove: () => {} }); // no room yet
+    state().removeEntity(room.modelId, IDS.A);
+    useViewerStore.setState({ mirrorEntityRemove });
+    // The room has the record of the storey since this move, without the wall it does not know.
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.B], LOWER, UPPER));
+    state().undo(room.modelId);
+    state().undo(room.modelId);
+    assert.ok(collab.entityToJSON(collab.getEntity(room.doc, roomPath(WALLS.A))!).meta?.createdAt, 'the room has it as new');
+    await everyone('000', 'back');
+    recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    await everyone('100', 'moved');
   });
 
   it('move when a script writes the records itself', async () => {

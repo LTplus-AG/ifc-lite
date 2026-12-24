@@ -100,7 +100,8 @@ export function mirrorStoreOverlayDelta(
       for (const id of removed) state.mirrorEntityRemove(modelId, id);
     } catch (error) {
       failure = error;
-      takeBackMoves();
+      try { takeBackMoves(); }
+      catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
       // The one that failed too: it can have reached the room before it did.
       for (const edit of edits.slice(0, sent + 1).reverse()) {
         try { send(edit, edit.prior); }

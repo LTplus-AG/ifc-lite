@@ -58,13 +58,14 @@ export function person(doc: RoomDoc, blobs: collab.MemoryBlobStore) {
   };
 }
 
-/** The viewer store in a room where `file` was shared: as someone who joined, or with the file itself open, as the owner. */
-export async function joinRoom(file: string, { owner = false, schema = 'IFC4' }: { owner?: boolean; schema?: 'IFC4' | 'IFC2X3' } = {}) {
-  const own = await parseStep(file), owners: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
-  registerStoreSlot(own, SLOT);
+/** The viewer store in a room where `file` was shared: as someone who joined, or with the file itself open, as the owner.
+ * `shared` is what the room got of it, when the owner had edited it before. */
+export async function joinRoom(file: string, { owner = false, schema = 'IFC4', shared = file }: { owner?: boolean; schema?: 'IFC4' | 'IFC2X3'; shared?: string } = {}) {
+  const own = await parseStep(file), seeded = shared === file ? own : await parseStep(shared), owners: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+  for (const store of new Set([own, seeded])) registerStoreSlot(store, SLOT);
   await ownerShare(owners, blobs, [{
-    modelId: 'owner', name: 'walls.ifc', store: own, isIfcx: false, meshes: [], idOffset: 0,
-    schemaVersion: schema, fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(file),
+    modelId: 'owner', name: 'walls.ifc', store: seeded, isIfcx: false, meshes: [], idOffset: 0,
+    schemaVersion: schema, fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(shared),
   }], new Map([['owner', SLOT]]));
   let session!: CollabSession;
   hook.__collabSessionCreated = (created) => {

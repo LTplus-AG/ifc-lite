@@ -95,7 +95,10 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const { destination } = stackKeys(direction), before = get()[destination].get(modelId)?.length ?? 0;
     replayHistoryBatch(get, set, api, modelId, direction);
     const store = session && getModelForRef(get(), modelId)?.ifcDataStore, view = session && get().getMutationView(modelId);
-    if (store && view) mirrorTreeMoves(get(), modelId, store, view, (get()[destination].get(modelId) ?? []).slice(before).map(({ entityId }) => entityId));
+    if (!store || !view) return;
+    const steps = (get()[destination].get(modelId) ?? []).slice(before), targets = inverseMutationTargets(api);
+    const restored = steps.map((step) => targets.get(step.id) ?? step).filter(({ type, entityId }) => type === 'DELETE_ENTITY' && !view.isDeleted(entityId));
+    mirrorTreeMoves(get(), modelId, store, view, steps.map(({ entityId }) => entityId), restored.map(({ entityId }) => entityId));
   };
   if (session) session.transact(replay);
   else replay();

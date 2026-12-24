@@ -138,6 +138,11 @@ export function encodeRoomAttributeEdit(
   return encodeRoomAttributeValue(store, value, allowsReferences);
 }
 
+/** The room paths a list of references names. */
+export function referencedPaths(value: unknown): Set<unknown> {
+  return new Set((Array.isArray(value) ? value : []).map((item: Record<string, unknown> | null) => item?.[PATH_KEY]));
+}
+
 /** Resolve stable room paths into this recipient's local STEP ID space. */
 export function decodeRoomAttributeValue(store: IfcDataStore, value: unknown):
   { ok: true; value: unknown } | { ok: false; reason: string } {

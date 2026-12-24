@@ -9,7 +9,9 @@ import { getTypeOwnedHasPropertySetIds, findUnitId, type PropertySetContext } fr
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
-import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
+import { quantityTypeToIfcType } from './step-serialization.js';
+import { changedCount, quantityValueToken } from './quantity-count-value.js';
+import type { ChangedValue } from './changed-integer-values.js';
 import { generateQuantityAtom } from './step-property-set-generators.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
@@ -158,8 +160,13 @@ function replaced(line: string, slot: number, value: string): string {
 export function generateTypeQuantityCopy(
   pass: ExportPass, freshGlobalId: () => string, ctx: PropertySetContext,
   entityId: number, qset: QuantitySet, source: TypeQuantitySource,
-): { lines: string[]; count: number; setId: number } {
+): { lines: string[]; count: number; setId: number; changedValues: ChangedValue[] } {
   const lines: string[] = [];
+  const changedValues: ChangedValue[] = [];
+  const noteCount = (quantity: Quantity, id: number) => {
+    const changed = changedCount(ctx.dataStore, entityId, id, qset.name, quantity, pass.schema);
+    if (changed !== null) changedValues.push(changed);
+  };
   const memberIds: number[] = [];
   const usedNames = new Set<string>();
   const remaining = new Map(qset.quantities.map(quantity => [quantity.name, quantity]));
@@ -192,7 +199,7 @@ export function generateTypeQuantityCopy(
         throw new Error(`Type quantity #${id} unit dimension is incompatible with ${targetType}`);
       }
     }
-    let copy = replaced(line, 3, toStepReal(quantity.value));
+    let copy = replaced(line, 3, quantityValueToken(quantity, pass.schema));
     // Omitted unit intent retains the native reference, including non-length units.
     if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');
     else if (mutation?.unit !== undefined) {
@@ -207,10 +214,12 @@ export function generateTypeQuantityCopy(
     if (!slots) throw new Error('Type quantity edited copy has invalid native slots');
     copy = `#${newId}=${targetType}(${slots.slots.join(',')});`;
     lines.push(copy); memberIds.push(newId);
+    noteCount(quantity, newId);
   }
   for (const quantity of remaining.values()) {
-    const atom = generateQuantityAtom(ctx, quantity, pass.effective, true);
+    const atom = generateQuantityAtom(ctx, quantity, pass.effective, true, pass.schema);
     lines.push(atom.line); memberIds.push(atom.id);
+    noteCount(quantity, atom.id);
   }
   if (memberIds.length === 0) throw new Error('An empty native type quantity copy cannot be emitted');
   const setId = ctx.allocateExpressId();
@@ -222,5 +231,5 @@ export function generateTypeQuantityCopy(
   // replaceStepArgument framed the record, so it has a head (#13370: trivia may sit before its `=`).
   lines.push(`#${setId}${setLine.slice(stepRecordHead(setLine)!.eq)}`);
   // Source-schema records; the caller converts every generated quantity line once.
-  return { lines, count: lines.length, setId };
+  return { lines, count: lines.length, setId, changedValues };
 }

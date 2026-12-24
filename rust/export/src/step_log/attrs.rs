@@ -205,6 +205,12 @@ pub(crate) fn named_attribute(upper: &str, index: usize, value: &str, current: &
     if is_string_slot(upper, index) {
         return Some(string_slot(value));
     }
+    if super::counts::is_whole_slot(upper, index, schema) {
+        let number = serde_json::Value::from(value.trim());
+        if let Some(digits) = super::counts::whole_digits(&number).filter(|_| !value.trim().is_empty()) {
+            return Some(digits);
+        }
+    }
     if is_real_slot(upper, index, schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {

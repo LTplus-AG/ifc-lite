@@ -33,6 +33,7 @@ pub fn export_merged_models_with_logs(
     let _ = crate::file_schema::validate_target_schema(opts.schema.as_deref())?;
     let mut baked: Vec<Option<Vec<u8>>> = Vec::with_capacity(models.len());
     let mut georef_dropped = 0usize;
+    let mut rounded = Vec::new();
     // `hasGeorefEdits`: an empty `georefMutations: {}` requests nothing, so nothing is dropped.
     let requests_georef = |l: &MutationLog| l.georef_mutations.as_ref().is_some_and(super::georef::requests_anything);
     for (i, model) in models.iter().enumerate() {
@@ -46,8 +47,10 @@ pub fn export_merged_models_with_logs(
         let mut edits = log.clone();
         edits.georef_mutations = None;
         // A kept set GlobalId would unify onto another model's set (#12616, #12648).
-        let (text, _) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1, true)
+        let (text, bake_stats) = bake(model.content, &StepOptions::default(), &edits, models.len() > 1, true)
             .map_err(|e| io::Error::new(e.kind(), format!("model {i}: {e}")))?;
+        // A value the bake wrote rounded is gone from the merge's source, so the merge names it (#14817).
+        rounded.extend(bake_stats.warnings.into_iter().filter(|w| super::counts::is_rounding(w)).map(|w| format!("Model \"{}\": {w}", model.id)));
         baked.push(Some(text.into_bytes()));
     }
     let inputs: Vec<MergedModel> = models
@@ -63,6 +66,7 @@ pub fn export_merged_models_with_logs(
     if out.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, stats.warnings.join("\n")));
     }
+    stats.warnings.append(&mut rounded);
     if georef_dropped > 0 {
         stats.warnings.push(format!(
             "{georef_dropped} model log(s) carried georeferencing edits, which a native merged export does not apply yet; export the model on its own to write them."

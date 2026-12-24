@@ -163,7 +163,7 @@ function serializeInnerByBase(value: string | number | boolean, base: string | n
  * `IFCLENGTHMEASURE(3.)`). `type` is the IFC type name (`'IfcBoolean'`); the
  * inner value is serialized to match that type's underlying primitive.
  */
-export function serializeTypedMarker(type: string, value: string | number | boolean | number[], note?: NoteWhole): string {
+export function serializeTypedMarker(type: string, value: string | number | boolean | number[], note?: NoteWhole, registry?: SchemaRegistry): string {
   let token = type.toUpperCase();
   if (!token.startsWith('IFC')) token = `IFC${token}`;
   // The token is written bare, outside any string quotes: a `(`, `;` or newline
@@ -181,7 +181,7 @@ export function serializeTypedMarker(type: string, value: string | number | bool
     }
     return `${token}((${value.join(',')}))`;
   }
-  return `${token}(${serializeInnerByBase(value, resolveExpressBase(type), note)})`;
+  return `${token}(${serializeInnerByBase(value, (registry && resolveExpressBase(type, registry)) ?? resolveExpressBase(type), note)})`;
 }
 
 /**
@@ -333,8 +333,8 @@ export function serializeStepValue(value: IfcAttributeValue, forceReal = false):
   return serializeSlotValue(value, { real: forceReal });
 }
 
-/** How a slot is written: REAL literals only, or whole numbers only (rounded). `note` is told of each whole number. */
-export interface SlotForm { real?: boolean; whole?: boolean; note?: NoteWhole }
+/** How a slot is written: REAL literals only, or whole numbers only (rounded). `note` is told of each whole number; `types` says what a typed value is. */
+export interface SlotForm { real?: boolean; whole?: boolean; note?: NoteWhole; types?: SchemaRegistry }
 
 /**
  * `inList` separates the two places a non-finite number can arrive. As a
@@ -373,7 +373,7 @@ export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inL
   if (typeof value === 'object' && 'typed' in value) {
     // Write-only typed-value marker (see `IfcAttributeValue`): a type-qualified
     // token `IFC<TYPE>(<value>)` for SELECT members / the IfcValue family.
-    return serializeTypedMarker(value.typed.type, value.typed.value, form.note);
+    return serializeTypedMarker(value.typed.type, value.typed.value, form.note, form.types);
   }
   const trimmed = String(value).trim();
   if (trimmed === '$' || trimmed === '*') return trimmed;

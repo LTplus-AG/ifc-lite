@@ -14,7 +14,7 @@ import type { NoteWhole } from './rounded-records.js';
 import { isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
-import { getWholeTypedSlots, isTypedMarker } from './attribute-real-slots.js';
+import { getWholeTypedSlots, isTypedMarker, typedValueRegistry } from './attribute-real-slots.js';
 import { serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
@@ -103,9 +103,10 @@ export function serializePositionalOverride(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
 ): string {
-  if (isTypedMarker(value)) return serializeSlotValue(value, { note });
+  const types = typedValueRegistry(schemaVersion);
+  if (isTypedMarker(value)) return serializeSlotValue(value, { note, types });
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, note);
   if (qualified !== null) return qualified;
   const whole = getWholeTypedSlots(entityType, schemaVersion).has(index);
-  return serializeSlotValue(value, { real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole, note });
+  return serializeSlotValue(value, { real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole, note, types });
 }

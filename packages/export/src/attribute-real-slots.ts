@@ -20,7 +20,7 @@
  * at serialization time — no caller change, no `{ real }` marker required.
  */
 
-import type { IfcAttributeValue } from '@ifc-lite/parser';
+import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { getAttributeNamesAcrossSchemas, getSchemaRegistryForVersion } from '@ifc-lite/parser';
 import { IFC_ENTITY_NAMES, getAttributeXsdTypes, type IfcSchemaVersion as DataSchemaVersion } from '@ifc-lite/data';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -57,12 +57,13 @@ export function serializeAttributeSlot(
   version: IfcSchemaVersion,
   note?: NoteWhole,
 ): string {
-  if (isTypedMarker(value)) return serializeSlotValue(value, { note });
+  const types = typedValueRegistry(version);
+  if (isTypedMarker(value)) return serializeSlotValue(value, { note, types });
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, note);
   if (qualified !== null) return qualified;
   try {
     return serializeSlotValue(value, {
-      real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version).has(index), note,
+      real: getRealTypedSlots(entityType, version).has(index), whole: getWholeTypedSlots(entityType, version).has(index), note, types,
     });
   } catch (error) {
     // Name the record the unwritable value came from (#5217).
@@ -126,6 +127,11 @@ export function getRealTypedSlots(entityType: string, version: IfcSchemaVersion)
   }
   realSlotCache.set(key, slots);
   return slots;
+}
+
+/** The schema that says what a typed value is: `IfcCountMeasure` is whole in IFC4X3 only (#14817). Others read the IFC4 default. */
+export function typedValueRegistry(version: IfcSchemaVersion): SchemaRegistry | undefined {
+  return version === 'IFC4X3' ? getSchemaRegistryForVersion(version) : undefined;
 }
 
 const wholeSlotCache = new Map<string, ReadonlySet<number>>();

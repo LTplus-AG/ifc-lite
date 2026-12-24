@@ -52,7 +52,7 @@ async function startScan(cleanupError?: Error) {
   const promise = driveFullBackgroundScan({
     worker, opfs, signal: controller.signal, fingerprint: 'test', file: new File(['STEP'], 'site.ifc'),
     scout: {
-      schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
+      schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, unitReports: ['units: BANANA'], rtcZup: [0, 0, 0], needsShift: false,
       blocks, preamble: new TextEncoder().encode('DATA;'), firstProductIds: empty, repMapIds: empty,
       voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty, matKeys: empty, matVals: empty,
       typeKeys: empty, typeVals: empty,
@@ -107,6 +107,7 @@ describe('cold scan publication (#13165)', () => {
     assert.equal(saved.manifestBase.truncatedRecordCount, 2);
     assert.equal(saved.manifestBase.oversizedIdCount, 1);
     assert.equal(saved.manifestBase.preambleBase64, btoa('DATA;'));
+    assert.deepEqual(saved.manifestBase.unitReports, ['units: BANANA']);
     assert.deepEqual(saved.manifestBase.knownRepMapIds, [500]);
     assert.deepEqual(deserializeBlocksFromBuffer(saved.blocksBuf), result.blocks);
     assert.equal(saved.manifestBase.totalProducts, 1);

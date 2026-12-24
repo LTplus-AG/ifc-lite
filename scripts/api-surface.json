@@ -6224,6 +6224,7 @@
     "AnonymizeOptions: interface",
     "AnonymizeResult: interface",
     "ApplySimplifiedGeometryOptions: interface",
+    "ChangedValue: interface",
     "ConversionLossEntry: interface",
     "ConversionLossReport: interface",
     "CsvCellOptions: interface",

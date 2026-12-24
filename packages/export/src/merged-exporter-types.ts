@@ -185,6 +185,7 @@ export interface MergeExportResult {
     federatedModelCount: number;
     normalizedModelCount: number;
     droppedContainerCount: number;
+    /** Also the only place a merge lists the whole numbers it wrote rounded (#14819): it has no `changedValues`, as an id alone does not say which model it is from. */
     warnings: string[];
   };
 }

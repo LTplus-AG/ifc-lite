@@ -33,6 +33,12 @@ function assertDense(items: readonly unknown[], what: string): void {
   }
 }
 
+/** The set's name as a STEP string. Script and JSON callers are untyped, so it can be missing (#14815). */
+function setNameText(name: unknown, method: string): string {
+  if (typeof name !== 'string') throw new Error(`${method}: Name is required and must be text, got ${JSON.stringify(name) ?? String(name)}`);
+  return `'${esc(name)}'`;
+}
+
 /** The creator hooks these emitters need. */
 export interface DefinitionContext {
   schema: 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -52,16 +58,18 @@ export function emitPropertySet(
   pset: PropertySetDef,
   context: DefinitionContext,
 ): number {
+  const name = setNameText(pset.Name, 'addIfcPropertySet');
   assertDense(pset.Properties, `addIfcPropertySet '${pset.Name}': Properties`);
-  // Every value is serialized before the first record is written: one that is
-  // refused must not leave the properties before it behind without a set (#14651).
+  // Every value is serialized, and both GlobalIds are made, before the first record is written:
+  // one that is refused must not leave the properties before it behind without a set (#14651, #14815).
   const propArgs = pset.Properties.map(prop => `'${esc(prop.Name)}',$,${serializePropertyValue(prop)},$`);
+  const setGlobalId = context.newGlobalId(), relGlobalId = context.newGlobalId();
   const propIds = propArgs.map(args => context.emit('IFCPROPERTYSINGLEVALUE', args));
   const refs = propIds.map(id => `#${id}`).join(',');
   const psetId = context.emit('IFCPROPERTYSET',
-    `'${context.newGlobalId()}',${context.ownerRef},'${esc(pset.Name)}',$,(${refs})`);
+    `'${setGlobalId}',${context.ownerRef},${name},$,(${refs})`);
   context.emit('IFCRELDEFINESBYPROPERTIES',
-    `'${context.newGlobalId()}',${context.ownerRef},$,$,(#${elementId}),#${psetId}`);
+    `'${relGlobalId}',${context.ownerRef},$,$,(#${elementId}),#${psetId}`);
   return psetId;
 }
 
@@ -74,17 +82,19 @@ export function emitElementQuantity(
   qset: QuantitySetDef,
   context: DefinitionContext,
 ): number {
+  const name = setNameText(qset.Name, 'addIfcElementQuantity');
   assertDense(qset.Quantities, `addIfcElementQuantity '${qset.Name}': Quantities`);
-  // As for a property set: every quantity is serialized before the first record is written (#14788).
+  // As for a property set: everything that can be refused comes before the first record (#14788, #14815).
   const records = qset.Quantities.map(qty => {
     const { type, valueField } = serializeQuantity(qty, context.schema);
     return { type, args: `'${esc(qty.Name)}',$,${valueField}${context.ifc4Only('$')}` };
   });
+  const setGlobalId = context.newGlobalId(), relGlobalId = context.newGlobalId();
   const qtyIds = records.map(({ type, args }) => context.emit(type, args));
   const refs = qtyIds.map(id => `#${id}`).join(',');
   const qsetId = context.emit('IFCELEMENTQUANTITY',
-    `'${context.newGlobalId()}',${context.ownerRef},'${esc(qset.Name)}',$,$,(${refs})`);
+    `'${setGlobalId}',${context.ownerRef},${name},$,$,(${refs})`);
   context.emit('IFCRELDEFINESBYPROPERTIES',
-    `'${context.newGlobalId()}',${context.ownerRef},$,$,(#${elementId}),#${qsetId}`);
+    `'${relGlobalId}',${context.ownerRef},$,$,(#${elementId}),#${qsetId}`);
   return qsetId;
 }

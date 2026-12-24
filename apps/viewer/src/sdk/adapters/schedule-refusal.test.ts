@@ -319,7 +319,7 @@ describe('schedule changes that cannot be exported', () => {
   it('exports no file when the refused schedule is the only change', async () => {
     const result = await changes({ dataStore: await parse(WITH_SCHEDULE) });
     assert.deepEqual(result.files, []);
-    assert.deepEqual(result.skipped, [{ name: 'm', reason: REASON }], 'without a claim about everything else');
+    assert.deepEqual(result.skipped, [{ name: 'm', reason: REASON, deliberate: true }], 'without a claim about everything else');
     assert.equal(result.scheduleSpliced, false);
     assert.equal(result.scheduleRefused, REASON);
     assert.deepEqual(messages(), [], 'the caller shows the reason');

@@ -382,7 +382,9 @@ export async function buildChangedArtifacts(
         georefLeftOut: entry.georefLeftOut,
       });
     } catch (err) {
-      skipped.push({ name: entry.name, reason: err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError') });
+      const reason = err instanceof Error ? err.message : translate('bulkPropertyEditor.unknownError');
+      // Another fault of the same model must not hide its refused schedule.
+      skipped.push({ name: entry.name, reason: entry.id === scheduleTargetModelId && scheduleRefused ? `${reason} ${scheduleRefused}` : reason });
     }
   }
 

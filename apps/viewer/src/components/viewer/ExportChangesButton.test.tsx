@@ -172,9 +172,11 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
   it('gives the reason for the schedule also when another model was skipped before it', async () => {
     const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
     const NO_DATA = 'Model data is unavailable for export';
-    const parse = (schema: string) => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const parse = (schema: string, more = '') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\n${more}ENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
     const missing = { ...makeModel(), id: 'missing', name: 'missing', ifcDataStore: null };
     const planned = { ...makeModel(), id: 'planned', name: 'planned', schemaVersion: 'IFC2X3' as const, ifcDataStore: await parse('IFC2X3') };
+    const mapped = { ...planned, ifcDataStore: await parse('IFC2X3', '#2=IFCMAPCONVERSION(#3,#4,1.,2.,0.,$,$,$);\n') };
+    const NO_GEOREF = 'Georeferencing creation and editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.';
     const good = { ...makeModel(), id: 'good', name: 'good', ifcDataStore: await parse('IFC4') };
     const edit = (id: string) => { const view = new MutablePropertyView(null, id); view.setAttribute(1, 'Name', 'Edit'); return [id, view] as const; };
     const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
@@ -182,20 +184,21 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     const shown: string[] = [];
     const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
     try {
-      for (const [models, message, placed = false] of [
+      for (const [models, message, georef] of [
         [[missing, planned], `error: Export failed: ${NO_DATA} — ${REASON}`],
         // With a refused schedule the message is an error, which stays until it is dismissed.
         [[missing, planned, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
         [[planned, missing, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
         [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${REASON})`],
         [[missing, good], `info: Exported 1 of 2 models — 1 skipped (${NO_DATA})`],
-        // IFC2X3 can hold neither the schedule nor the georeferencing: both are named.
-        [[planned], `error: Export failed: Not all georeferencing edits can be written to the file. ${REASON}`, true],
-        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (Not all georeferencing edits can be written to the file. ${REASON})`, true],
+        // IFC2X3 can hold neither the schedule nor the georeferencing: both are named, also when the exporter refuses the latter.
+        [[planned], `error: Export failed: ${NO_GEOREF} ${REASON}`, { projectedCRS: { name: 'EPSG:2056' } }],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${NO_GEOREF} ${REASON})`, { projectedCRS: { name: 'EPSG:2056' } }],
+        [[mapped], `error: Export failed: Not all georeferencing edits can be written to the file. ${REASON}`, { mapConversion: { factorX: 2, factorY: 2, factorZ: 2 } }],
       ] as const) {
         shown.length = 0;
-        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model !== planned).map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned',
-          georefMutations: new Map(placed ? [['planned', { projectedCRS: { name: 'EPSG:2056' } }]] : []) });
+        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model.id !== 'planned').map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned',
+          georefMutations: new Map(georef ? [['planned', georef]] : []) });
         const container = renderButton();
         await act(async () => { findToolbarButton(container).click(); });
         await act(async () => { findDialogExportButton().click(); });

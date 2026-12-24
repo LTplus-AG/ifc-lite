@@ -19,6 +19,24 @@ export interface ServerQuantitySet {
 
 type ServerPropertySetEntry = DataModel['propertySets'] extends Map<number, infer P> ? P : never;
 
+/** Add `set` to the list of the element `rel` names, unless `attached` has it for that list already. */
+function attachOnce<T>(
+  target: Map<number, T[]>, attached: Map<object, Map<number, Set<number>>>,
+  rel: { relating_id: number; related_id: number }, set: T | undefined,
+): void {
+  if (!set) return;
+  let byElement = attached.get(target);
+  if (!byElement) attached.set(target, byElement = new Map());
+  let ids = byElement.get(rel.related_id);
+  if (!ids) {
+    byElement.set(rel.related_id, ids = new Set());
+    target.set(rel.related_id, []);
+  }
+  if (ids.has(rel.relating_id)) return;
+  ids.add(rel.relating_id);
+  target.get(rel.related_id)!.push(set);
+}
+
 /** Build the graph and property/quantity mappings from a server data model. */
 export function buildRelationships(dataModel: DataModel): {
   relationships: RelationshipGraph;
@@ -34,6 +52,8 @@ export function buildRelationships(dataModel: DataModel): {
   const typeOwnQsets = new Map<number, Array<ServerQuantitySet>>();
   // The rows come in file order, which is the order an element's sets are listed
   // in, each once however many relations name it, as in the local parser (#14624).
+  const attached = new Map<object, Map<number, Set<number>>>();
+  const quantitySets = (dataModel as { quantitySets?: Map<number, ServerQuantitySet> }).quantitySets;
   const unmappedRelTypes = new Set<string>();
   let sawRelId = false;
 
@@ -42,20 +62,9 @@ export function buildRelationships(dataModel: DataModel): {
     const relType = REL_TYPE_MAP[upperType];
 
     if (upperType === 'IFCRELDEFINESBYPROPERTIES' || upperType === 'TYPEHASPROPERTYSETS') {
-      const psetTarget = upperType === 'TYPEHASPROPERTYSETS' ? typeOwnPsets : entityToPsets;
-      const qsetTarget = upperType === 'TYPEHASPROPERTYSETS' ? typeOwnQsets : entityToQsets;
-      const pset = dataModel.propertySets.get(rel.relating_id);
-      if (pset) {
-        if (!psetTarget.has(rel.related_id)) psetTarget.set(rel.related_id, []);
-        const sets = psetTarget.get(rel.related_id)!;
-        if (!sets.includes(pset)) sets.push(pset);
-      }
-      const qset = (dataModel as { quantitySets?: Map<number, ServerQuantitySet> }).quantitySets?.get(rel.relating_id);
-      if (qset) {
-        if (!qsetTarget.has(rel.related_id)) qsetTarget.set(rel.related_id, []);
-        const sets = qsetTarget.get(rel.related_id)!;
-        if (!sets.includes(qset)) sets.push(qset);
-      }
+      const own = upperType === 'TYPEHASPROPERTYSETS';
+      attachOnce(own ? typeOwnPsets : entityToPsets, attached, rel, dataModel.propertySets.get(rel.relating_id));
+      attachOnce(own ? typeOwnQsets : entityToQsets, attached, rel, quantitySets?.get(rel.relating_id));
       if (upperType === 'TYPEHASPROPERTYSETS') continue;
     }
 

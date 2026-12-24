@@ -14,3 +14,5 @@ Property records that were indexed separately on large files are also written at
 If a file uses one record number twice, once for a property value and once for something else, `StepExporter` could write both. It now writes only the last of them and reports the other.
 
 A conversion from IFC2X3 can need new record numbers for material and profile values. When the free numbers run out, the record that comes first in the file now keeps its value, and `analyzeConversionLoss` reports the ones that lose theirs.
+
+On large files, where property values are indexed separately, `analyzeConversionLoss` missed the records an upgrade leaves out because a required reference is lost. It reports them there too now.

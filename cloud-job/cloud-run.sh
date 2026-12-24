@@ -13,11 +13,11 @@ finish() {
   echo "TOTAL $((SECONDS-T0)) s" >> "$R"; touch "$W/command.log"
   plain "$R" > "$W/clean.txt"; plain "$W/command.log" > "$W/cmd.txt"; cat "$W/clean.txt" "$W/cmd.txt" > "$W/all.txt"
   {
-    grep -aE '^(JOB|HEAD|STOP|with patch|merged with|RESULT|AGAIN ALONE|CHECKS|COMMAND|TOTAL|tracked changes)' "$W/clean.txt" | cut -c1-230
-    grep -aE '^SETUP .* rc=[1-9]|^NOTE' "$W/clean.txt" | cut -c1-150
-    grep -aE '^RED ' "$W/clean.txt" | cut -c1-160 | head -8
-    grep -aE '^ *(Test Files|Tests) +[0-9]|^. (tests|pass|fail|cancelled|skipped) [0-9]+$|exit ?(code)?[=: ]+[0-9]+' "$W/cmd.txt" | cut -c1-140 | awk '!s[$0]++' | tail -24
-    grep -aE '^ *not ok |^ *(FAIL|×|✖) ' "$W/all.txt" | cut -c1-170 | awk '!s[$0]++' | head -6
+    grep -aE '^(STOP|CHECKS|RESULT|COMMAND|AGAIN ALONE)' "$W/clean.txt" | cut -c1-200
+    grep -aE '^RED ' "$W/clean.txt" | cut -c1-150 | head -8
+    grep -aE '^ *not ok |^ *(FAIL|×|✖) |│ .FAIL. ' "$W/all.txt" | cut -c1-170 | awk '!s[$0]++' | head -8
+    grep -aE '^ *(Test Files|Tests) +[0-9]|^. (tests|pass|fail|cancelled|skipped) [0-9]+$' "$W/cmd.txt" | cut -c1-100 | tail -16
+    grep -aE '^(JOB|HEAD|with patch|merged with|TOTAL|tracked changes|NOTE)' "$W/clean.txt" | cut -c1-200
   } | head -c 1800 > "$W/summary.txt"
   grep -aE -A14 '^error|^RED |^ *not ok |^ *(FAIL|×|✖) |AssertionError|^Error|error TS|^SETUP .* rc=[1-9]' "$W/all.txt" | cut -c1-260 > "$W/fail.txt"
   # Rust: first every failed test, grouped by module, then the messages.
@@ -45,6 +45,8 @@ fi
 # MERGE=<main commit> in front of the command: also the other modes run on the merge with main (branches from before 24 December lack the context engine).
 if [ $MODE = checks ] || [ -n "${MERGE:-}" ]; then
   M=${MERGE:-${4:-}}; git cat-file -e "$M^{commit}" 2>/dev/null || git fetch -q origin "$M"
+  # silent-revert in pre-handoff needs history: a shallow checkout makes it exit 2.
+  [ "$(git rev-parse --is-shallow-repository)" != true ] || git fetch -q --deepen=2000 origin "$M" || note "NOTE: history not deepened"
   git -c user.name=cloud-check -c user.email=cloud-check@invalid merge -q --no-edit "$M" || { note "STOP: conflict with $M"; git status --short | grep '^U' >> "$R"; exit 1; }
   note "merged with $M: tree $(git rev-parse 'HEAD^{tree}')"
 fi

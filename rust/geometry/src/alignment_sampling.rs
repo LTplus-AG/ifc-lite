@@ -3,15 +3,16 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Opt-in alignment samples: f64 absolute IFC Z-up metres, never renderer lines.
-use crate::{locate_axis_curve, AlignmentCurve, Error, GeometryRouter, Result};
+use crate::{locate_axis_curve, AlignmentCurve, Error, GeometryRouter, ProjectRouters, Result};
 use ifc_lite_core::{
-    build_entity_index, extract_length_unit_scale, keyword_eq, slot, EntityDecoder,
-    EntityScanner, IfcType, ProjectUnits,
+    build_entity_index, extract_length_unit_scale, find_project_ids, keyword_eq, slot, EntityDecoder,
+    EntityScanner, IfcType, ProjectUnitMap, ProjectUnits,
 };
 use serde::Serialize;
 
 const MAX_OUTPUT_SAMPLES: usize = 1_000_000;
 const MAX_DIAGNOSTICS: usize = 1_000;
+const NO_SCALE: &str = "No declared, resolvable LENGTHUNIT matching the canonical geometry scale";
 
 /// Output bounds include both endpoints. Distance starts at the physical start,
 /// irrespective of authored chainage; spacing is horizontal distance in metres.
@@ -101,18 +102,21 @@ pub struct AlignmentAxis {
 }
 impl AlignmentAxis {
     /// Resolve one retained evaluator. Missing units, placement and directrix
-    /// fail explicitly; no fallback identity, scale or truncated success.
+    /// fail explicitly; no fallback identity, scale or truncated success. In a
+    /// file whose projects differ in their units the alignment's own project
+    /// decides (#14634).
     pub fn from_content<T>(content: &T, express_id: u32) -> Result<Self>
     where
         T: AsRef<[u8]> + ?Sized,
     {
         let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals();
-        let project = decoder.project_id();
-        let scale = resolve_scale(&mut decoder, project).ok_or_else(|| {
-            Error::geometry(
-                "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
-            )
-        })?;
+        let units = ProjectUnitMap::resolve(content.as_ref(), &find_project_ids(content.as_ref()), &mut decoder);
+        let scales = units.as_ref().and_then(|units| units.scales_for(express_id));
+        let project = scales.map_or_else(|| decoder.project_id(), |scales| scales.project_id);
+        if let Some(scales) = scales {
+            scales.seed(&mut decoder);
+        }
+        let scale = resolve_scale(&mut decoder, project).ok_or_else(|| Error::geometry(NO_SCALE))?;
         Self::from_decoder(express_id, &mut decoder, scale)
     }
     fn from_decoder(id: u32, decoder: &mut EntityDecoder, unit_scale: f64) -> Result<Self> {
@@ -211,8 +215,10 @@ fn resolve_scale(decoder: &mut EntityDecoder, project: Option<u32>) -> Option<f6
 /// Sample every resolvable alignment in source order. Failed axes are reported;
 /// no identity-placement or implicit-metre fallback is permitted. When bounds
 /// coarsen spacing both endpoints remain; exhausted total budgets omit later
-/// axes with explicit diagnostics. The cap applies to emitted samples, not IFC
-/// parsing memory (which is bounded by input size and canonical refwalk guards).
+/// axes with explicit diagnostics. Where the projects of the file differ in
+/// their units, each alignment is read in those of its own (#14634). The cap
+/// applies to emitted samples, not IFC parsing memory (which is bounded by input
+/// size and canonical refwalk guards).
 pub fn sample_alignment_axes<T>(
     content: &T,
     options: AlignmentSamplingOptions,
@@ -248,15 +254,21 @@ where
     }
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content)).with_strict_reals(); // #7678
     let project = decoder.project_id();
-    let scale = resolve_scale(&mut decoder, project);
-    let Some(unit_scale) = scale else {
+    let first_scale = resolve_scale(&mut decoder, project);
+    let units = ProjectUnitMap::resolve(content.as_ref(), &find_project_ids(content.as_ref()), &mut decoder);
+    if first_scale.is_none() && units.is_none() {
+        report.diagnostic(None, AlignmentSamplingDiagnosticCode::UnitResolution, NO_SCALE);
+        return Ok(report);
+    }
+    if let Some(several) = units.as_ref().map(ProjectUnitMap::in_several_projects).filter(|&several| several > 0) {
         report.diagnostic(
             None,
             AlignmentSamplingDiagnosticCode::UnitResolution,
-            "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
+            format!("{several} objects belong to several projects in different units; the first link in the file decides"),
         );
-        return Ok(report);
-    };
+    }
+    let router = GeometryRouter::with_scale(first_scale.unwrap_or(1.0));
+    let mut routers = ProjectRouters::new(&router, units.as_ref(), &mut decoder);
     let mut evaluated = 0;
     for id in ids {
         let remaining = options.max_total_samples - evaluated;
@@ -268,6 +280,15 @@ where
             );
             continue;
         }
+        routers.enter(id, &mut decoder);
+        let unit_scale = match units.as_ref().and_then(|units| units.scales_for(id)) {
+            Some(scales) => resolve_scale(&mut decoder, scales.project_id),
+            None => first_scale,
+        };
+        let Some(unit_scale) = unit_scale else {
+            report.diagnostic(Some(id), AlignmentSamplingDiagnosticCode::UnitResolution, NO_SCALE);
+            continue;
+        };
         let result = (|| -> Result<(SampledAlignmentAxis, bool, bool, bool)> {
             let axis = AlignmentAxis::from_decoder(id, &mut decoder, unit_scale)?;
             let approximate = axis.approximate;

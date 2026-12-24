@@ -7,10 +7,19 @@
 use std::sync::Arc;
 
 use ifc_lite_export::{stream_export_model_with_inherited, EntityRow, Inherited, ModelOptions, PropValue, UnitScales};
+use ifc_lite_processing::project_units::{self, ProjectUnitMap};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
 use super::run_geometry;
+
+/// The rows, the units of the file's first project, and those of the rows that
+/// belong to a project in other units.
+struct EntityExport {
+    rows: Vec<(EntityRow, Inherited)>,
+    units: UnitScales,
+    projects: Option<ProjectUnitMap>,
+}
 
 /// Run the attribute/property extraction on the large-stack geometry pool.
 ///
@@ -23,7 +32,7 @@ fn run_entity_export(
     placements: bool,
     type_properties: bool,
     attributes: bool,
-) -> PyResult<(Vec<(EntityRow, Inherited)>, UnitScales)> {
+) -> PyResult<EntityExport> {
     let opts = ModelOptions::default()
         .with_placements(placements)
         .with_inherit_type_properties(type_properties)
@@ -34,7 +43,8 @@ fn run_entity_export(
         let units = stream_export_model_with_inherited(&ifc_bytes, &index, &opts, |row, flags, _| {
             rows.push((row, flags));
         });
-        (rows, units)
+        let projects = project_units::units_of_indexed_file(&ifc_bytes, &index);
+        EntityExport { rows, units, projects }
     })
 }
 
@@ -64,6 +74,11 @@ fn run_entity_export(
 /// length and plane-angle scales are resolved, so a model declaring an area or
 /// volume unit inconsistent with its length unit cannot be reconciled from what
 /// is returned here.
+///
+/// The top-level scales are those of the file's first project. A merged file can
+/// hold projects in different units; a row of such another project carries its
+/// own `length_unit_scale` and `plane_angle_to_radians`, which then replace the
+/// top-level ones for that row. No other row has these keys.
 ///
 /// `placement` is `None` unless `placements=True`, and is then a list of 16
 /// floats: a COLUMN-major 4x4, translation in metres at indices 12/13/14.
@@ -165,7 +180,7 @@ pub(super) fn entity_data(
     type_properties: bool,
     attributes: bool,
 ) -> PyResult<Py<PyAny>> {
-    let (rows, units) = run_entity_export(py, ifc_bytes, placements, type_properties, attributes)?;
+    let EntityExport { rows, units, projects } = run_entity_export(py, ifc_bytes, placements, type_properties, attributes)?;
 
     let out = PyDict::new(py);
     out.set_item("length_unit_scale", units.length_unit_scale)?;
@@ -181,6 +196,11 @@ pub(super) fn entity_data(
         d.set_item("description", row.description.clone())?;
         d.set_item("object_type", row.object_type.clone())?;
         d.set_item("has_geometry", row.has_geometry)?;
+        // Only where the file-level scales are not the ones of this row (#14634).
+        if let Some(own) = projects.as_ref().and_then(|projects| projects.scales_for(row.express_id)) {
+            d.set_item("length_unit_scale", own.length_unit_scale)?;
+            d.set_item("plane_angle_to_radians", own.plane_angle_to_radians)?;
+        }
         d.set_item("placement", row.placement.map(|p| p.matrix.to_vec()))?;
 
         let psets = PyList::empty(py);

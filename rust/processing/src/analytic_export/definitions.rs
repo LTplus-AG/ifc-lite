@@ -26,10 +26,19 @@ pub enum AnalyticSourceContext {
 pub struct AnalyticSourceKey {
     pub model_sha256: String,
     pub schema: Option<String>,
-    /// Sixteen hex digits preserve f64 identity through JSON/JavaScript.
+    /// Metres per length unit of this source. Sixteen hex digits preserve f64
+    /// identity through JSON/JavaScript.
     pub length_unit_scale_bits: String,
     pub context: AnalyticSourceContext,
     pub solid_id: u32,
+}
+
+impl AnalyticSourceKey {
+    /// Metres per length unit of the raw source coordinates: those of the
+    /// project the source was read for (#14634). NaN for a key not made here.
+    pub(crate) fn length_unit_scale(&self) -> f64 {
+        u64::from_str_radix(&self.length_unit_scale_bits, 16).map_or(f64::NAN, f64::from_bits)
+    }
 }
 
 /// Compatible name for source keys returned by swept-disk APIs.
@@ -89,6 +98,8 @@ pub struct SweptDiskDefinitions {
     pub coordinate_space: &'static str,
     pub model_sha256: String,
     pub schema: Option<String>,
+    /// Of the file's first project. A source of a later project in other units
+    /// has its own in its key.
     pub length_unit_scale: f64,
     pub sources: Vec<SweptDiskDefinition>,
     pub instances: BTreeMap<u32, Vec<SweptDiskInstance>>,
@@ -105,9 +116,8 @@ impl SweptDiskDefinitions {
             sources: Vec::new(), instances: BTreeMap::new(), diagnostics: Vec::new() }
     }
 
-    pub(super) fn key(&self, context: AnalyticSourceContext, solid_id: u32) -> AnalyticSourceKey {
-        source_key(&self.model_sha256, self.schema.as_deref(), self.length_unit_scale,
-            context, solid_id)
+    pub(super) fn key(&self, context: AnalyticSourceContext, solid_id: u32, unit_scale: f64) -> AnalyticSourceKey {
+        source_key(&self.model_sha256, self.schema.as_deref(), unit_scale, context, solid_id)
     }
 }
 

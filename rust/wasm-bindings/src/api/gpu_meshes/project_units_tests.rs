@@ -7,7 +7,7 @@
 //! The native tests ask the same of the same file.
 
 #[path = "../../../../processing/tests/common/mixed_units_14634.rs"]
-mod mixed_units;
+pub(crate) mod mixed_units;
 
 use super::batch_output::ElementMeshOutput;
 use super::batch_wire::BatchWire;

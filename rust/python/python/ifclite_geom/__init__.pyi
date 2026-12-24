@@ -394,7 +394,13 @@ class QuantitySet(TypedDict):
     name: str
     quantities: List[QuantityValue]
 
-class EntityRow(TypedDict):
+class _EntityRowUnits(TypedDict, total=False):
+    # Only on a row of a project whose units differ from the file's first
+    # project: they replace the top-level scales for this row.
+    length_unit_scale: float
+    plane_angle_to_radians: float
+
+class EntityRow(_EntityRowUnits):
     ifc_type: str
     global_id: Optional[str]
     name: Optional[str]
@@ -413,6 +419,7 @@ class EntityRow(TypedDict):
     attributes: List[PropValue]
 
 class EntityData(TypedDict):
+    # Of the file's first project; see EntityRow for the rows of another.
     length_unit_scale: float  # file length unit -> metres (0.001 for mm files)
     plane_angle_to_radians: float
     project_id: Optional[int]
@@ -638,6 +645,10 @@ def entity_data(
     dimensionless. Only the length and plane-angle scales are resolved, so a
     model declaring an area or volume unit inconsistent with its length unit
     cannot be reconciled from what is returned here.
+
+    The top-level scales are those of the file's first project. In a merged file
+    whose projects differ in their units, a row of another project carries its
+    own ``length_unit_scale`` and ``plane_angle_to_radians``; use those for it.
 
     Pass ``placements=True`` to resolve each product's ``ObjectPlacement``;
     it is off by default because it costs an extra decode per product. The

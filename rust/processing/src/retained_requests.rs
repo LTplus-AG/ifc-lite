@@ -147,7 +147,8 @@ impl RetainedSource {
 #[derive(Debug)]
 pub struct RetainedSources {
     pub model_sha256: String,
-    /// Raw IFC file length unit -> metres.
+    /// Raw IFC file length unit -> metres, of the file's first project. Each
+    /// request carries the scale of its own source.
     pub length_unit_scale: f64,
     pub admitted: Vec<RetainedSource>,
     pub refused: Vec<RefusedSource>,
@@ -170,7 +171,7 @@ impl RetainedSources {
         for definition in definitions.sources {
             let recipe = RetainedExtrusion {
                 source: definition.source,
-                length_unit_scale: sources.length_unit_scale,
+                length_unit_scale: definition.key.length_unit_scale(),
             };
             let placements = placements.remove(&definition.key).unwrap_or_default();
             let status = recipe.source.status.clone();
@@ -193,7 +194,7 @@ impl RetainedSources {
         );
         let mut placements = by_source(definitions.instances.into_values().flatten());
         for definition in definitions.sources {
-            let recipe = swept_disk_recipe(&definition, sources.length_unit_scale);
+            let recipe = swept_disk_recipe(&definition);
             let placements = placements.remove(&definition.key).unwrap_or_default();
             sources.admit(definition.key, &definition.status, placements, |document| {
                 document.add_retained_swept_disk(recipe)
@@ -282,10 +283,7 @@ fn by_source(
 }
 
 /// The definition carries every captured field of the extracted disk.
-fn swept_disk_recipe(
-    definition: &SweptDiskDefinition,
-    length_unit_scale: f64,
-) -> RetainedSweptDisk {
+fn swept_disk_recipe(definition: &SweptDiskDefinition) -> RetainedSweptDisk {
     RetainedSweptDisk {
         solid_id: definition.key.solid_id,
         source: AnalyticSweptDisk {
@@ -299,7 +297,7 @@ fn swept_disk_recipe(
             segments: definition.directrix.clone(),
             status: definition.status.clone(),
         },
-        length_unit_scale,
+        length_unit_scale: definition.key.length_unit_scale(),
     }
 }
 

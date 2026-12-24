@@ -1054,10 +1054,11 @@ before the first batch, built from the pass's own scan and index:
   `ProcessingResult::site_transform`, `None` without a placement.
 - `materials`: the `MaterialAssociation` rows of `data_model::DataModel::materials`
   (one per element per layer, constituent or profile; thickness in metres).
-  Layer sets are the rows with `kind == "IfcMaterialLayerSet"`. A federated file
-  whose projects declare different length units is read at the pass's one
-  length unit, where the data model resolves one per project.
+  Layer sets are the rows with `kind == "IfcMaterialLayerSet"`.
 - `materials_refused`: set when the rows pass the data model's size budget.
+
+In a file whose projects declare different length units, each storey and each
+material row is read in the unit of the project its element belongs to.
 
 It travels on the sink rather than on `ProcessingResult`, because that struct
 can be built literally downstream and a new field on it would be a Rust major.
@@ -1232,6 +1233,15 @@ digits so JSON consumers preserve exact identity. Repeated mapped items that use
 same representation map share a source but remain separate instances with
 deterministic ordinals and mapped-item paths. `source_modified` still marks CSG
 operands.
+
+In a file whose projects have different units, each product is read in the units
+of its own project. The scale in a source's key is then the one of that source,
+and the `length_unit_scale` of the whole result is the first project's. A solid
+drawn by two projects that differ in length units gives two sources. If they
+differ only in angle units the key cannot tell them apart, so the products of
+the later one get no reusable sources and `diagnostics` says so; their world
+descriptions stay complete. `diagnostics` also counts products that belong to
+several projects in different units.
 
 `extract_swept_disk_views` returns the world descriptions and reusable raw
 definitions together from one bounded walk and one decoded source cache. The

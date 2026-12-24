@@ -25,9 +25,7 @@ pub(super) fn unit_phase(content: &[u8], s: &mut Scanned<'_>) -> UnitScales {
         crate::project_units::units_per_project(content, s.project_id, &s.later_project_ids, &mut s.decoder);
     if let Some(units) = &s.project_units {
         let elements: Vec<u32> = s.jobs.iter().map(|job| job.id).collect();
-        for note in crate::project_units::notes(units, &elements, &mut s.decoder) {
-            tracing::warn!(target: "ifc_lite_processing::processor", "{note}");
-        }
+        crate::project_units::warn(units, &elements, &mut s.decoder);
     }
     unit_scales
 }

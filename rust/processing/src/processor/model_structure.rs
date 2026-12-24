@@ -13,10 +13,11 @@
 use super::entity_index::ProcessingIndex;
 use crate::data_model::{extract_materials_from_spans, MaterialAssociation};
 use crate::prepass::UnitScales;
+use crate::project_units::LengthScales;
 use ifc_lite_core::slot::IfcBuildingStorey as Slots;
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{optional_text, DecodedEntity, EntityDecoder};
-use ifc_lite_geometry::GeometryRouter;
+use ifc_lite_core::{optional_text, DecodedEntity, EntityDecoder, ProjectUnitMap};
+use ifc_lite_geometry::{GeometryRouter, ProjectRouters};
 
 /// What [`Features::model_structure`](super::Features::model_structure) adds
 /// to a pass.
@@ -29,9 +30,7 @@ pub struct ModelStructure {
     /// layer, constituent or profile: the rows of
     /// [`DataModel::materials`](crate::data_model::DataModel::materials).
     /// Material layer sets are the rows whose `kind` is `"IfcMaterialLayerSet"`.
-    /// Layer thickness is in metres at the pass's one length unit; a federated
-    /// file whose projects declare different length units differs from the
-    /// data model, which resolves a unit per project.
+    /// Layer thickness is in metres.
     pub materials: Vec<MaterialAssociation>,
     /// Set when the material rows passed their size budget (elements x
     /// layers, see `DataModel::refused`); `materials` is then empty.
@@ -76,6 +75,7 @@ pub(super) fn collect(
     decoder: &mut EntityDecoder<'_>,
     router: &GeometryRouter,
     units: &UnitScales,
+    projects: Option<&ProjectUnitMap>,
 ) -> ModelStructure {
     let mut storey_spans = Vec::new();
     index.for_each_span(|(start, end)| {
@@ -87,6 +87,9 @@ pub(super) fn collect(
     });
     storey_spans.sort_unstable(); // file order; ids need not follow it
     let mut data = index.decoder(content);
+    // Projects in different units: each storey is read in its own (#14634).
+    let lengths = LengthScales { first: units.length_unit_scale, projects };
+    let mut routers = ProjectRouters::new(router, projects, decoder);
     let storeys = storey_spans
         .into_iter()
         .filter_map(|(start, end)| {
@@ -97,13 +100,14 @@ pub(super) fn collect(
             // is no placement, not one at Z = 0. Column-major: Z is element 14.
             let placement_z = entity
                 .get_ref(Slots::OBJECT_PLACEMENT.index())
-                .and_then(|_| router.resolve_scaled_placement(&entity, decoder).ok())
+                .and_then(|_| routers.enter(entity.id, decoder).resolve_scaled_placement(&entity, decoder).ok())
                 .map(|matrix| matrix[14]);
-            Some(storey(&entity, units.length_unit_scale, placement_z))
+            Some(storey(&entity, lengths.of(entity.id), placement_z))
         })
         .collect();
+    routers.leave(decoder);
     let (materials, materials_refused) =
-        match extract_materials_from_spans(material_spans, content.len(), &mut data, units.length_unit_scale) {
+        match extract_materials_from_spans(material_spans, content, &mut data, lengths) {
             Ok(rows) => (rows, None),
             Err(reason) => (Vec::new(), Some(reason)),
         };

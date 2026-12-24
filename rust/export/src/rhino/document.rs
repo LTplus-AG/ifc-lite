@@ -42,8 +42,8 @@ pub(super) fn earth_anchor(
     metadata: &ModelMetadata,
     warnings: &mut Vec<String>,
 ) -> Option<EarthAnchor> {
-    let AnchorSite { location: site, origin } = anchor_site?;
-    let Some(length_unit_scale) = metadata.length_unit_scale else {
+    let AnchorSite { location: site, origin, length_unit_scale } = anchor_site?;
+    let Some(length_unit_scale) = *length_unit_scale else {
         warnings.push("the model's length unit was refused, so RefElevation has no metres; wrote no earth anchor".to_string());
         return None;
     };
@@ -113,9 +113,9 @@ mod tests {
     use ifc_lite_processing::MeshFrame;
 
     fn anchor(origin: Option<[f64; 3]>, length_unit_scale: Option<f64>) -> (Option<EarthAnchor>, Vec<String>) {
-        let site = AnchorSite { location: SiteRefLocation { latitude: 47.0, longitude: 8.0, elevation: 408.0 }, origin };
+        let site = AnchorSite { location: SiteRefLocation { latitude: 47.0, longitude: 8.0, elevation: 408.0 }, origin, length_unit_scale };
         let space = OutputSpace::new(MeshFrame::select(None, None), RhinoCoordinates::Local, 1.0);
-        let metadata = ModelMetadata { length_unit_scale, ..ModelMetadata::default() };
+        let metadata = ModelMetadata::default();
         let mut warnings = Vec::new();
         (earth_anchor(Some(&site), None, &space, &metadata, &mut warnings), warnings)
     }

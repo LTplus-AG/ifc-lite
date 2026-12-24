@@ -73,7 +73,8 @@
 use output_cap::SymbolicAccumulator;
 use ifc_lite_core::resource_stop::ProgramStop;
 use rebase::RenderFrameRebase;
-use ifc_lite_core::{build_entity_index, keyword_eq, EntityDecoder, EntityScanner};
+use ifc_lite_core::{build_entity_index, keyword_eq, EntityDecoder, EntityScanner, ProjectUnitMap};
+use ifc_lite_geometry::ProjectRouters;
 
 mod color;
 mod conic;
@@ -109,7 +110,7 @@ pub use primitives::{
     SymbolicText,
 };
 
-use color::build_prepass_indexes;
+use color::{build_prepass_indexes, PrepassIndexes};
 use grid::extract_grid;
 use representation_walk::walk_own_representations;
 use transform::resolve_object_placement;
@@ -207,23 +208,26 @@ fn extract_symbolic_data_into_frame<T>(
     // Reuse the geometry router for both unit-scale and the RTC offset.
     // Not drained: meshes nothing. Pinned by rust/geometry/tests/issue_3821_auxiliary_routers_mesh_nothing.rs.
     let router = ifc_lite_geometry::GeometryRouter::with_units(content, &mut decoder);
-    if router.length_unit_refused() { return; } // a refused unit draws nothing (#7678)
-    let unit_scale = router.unit_scale();
-    // Re-based by the frame the caller's meshes are in, or - when it has none
-    // - by the browser mesh frame this can resolve for itself (#4706).
-    let frame =
-        frame.unwrap_or_else(|| crate::MeshFrame::for_overlay(&router, content, &mut decoder));
-    let rebase = RenderFrameRebase::from_frame(frame);
-
     // Pre-pass: build a reverse index from "styled representation-item id"
     // to "list of style refs". Walked once at parse start (O(n)) so per-
     // item colour lookup is O(1) later. See `resolve_color_via_styles()`
     // for the chain (deprecated IfcPresentationStyleAssignment unwrap +
     // IfcFillAreaStyle → IfcColourRgb).
     // The same scan maps occurrence -> type, for the type-level symbol
-    // fallback (#8233).
-    let (styled_items, type_of) = build_prepass_indexes(content, &mut decoder);
+    // fallback (#8233), and finds the projects.
+    let PrepassIndexes { styled_items, type_of, projects } = build_prepass_indexes(content, &mut decoder);
+    // Projects in different units: each product is read in its own (#14634).
+    let units = ProjectUnitMap::resolve(content, &projects, &mut decoder);
+    if router.length_unit_refused() && units.is_none() { return; } // a refused unit draws nothing (#7678)
+    // Re-based by the frame the caller's meshes are in, or - when it has none
+    // - by the browser mesh frame this can resolve for itself (#4706).
+    let frame = frame.unwrap_or_else(|| {
+        crate::project_units::overlay_frame(&router, content, units.as_ref(), &mut decoder)
+    });
+    let rebase = RenderFrameRebase::from_frame(frame);
+    let mut routers = ProjectRouters::new(&router, units.as_ref(), &mut decoder);
 
+    let mut grids = Vec::new();
     let mut scanner = EntityScanner::new(content);
 
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
@@ -248,6 +252,16 @@ fn extract_symbolic_data_into_frame<T>(
         let Ok(entity) = decoder.decode_at_with_id(id, start, end) else {
             continue;
         };
+
+        if is_grid && units.is_some() {
+            grids.push(id);
+        }
+        // The decoder's angles and the scale below are those of its project.
+        let router = routers.enter(id, &mut decoder);
+        if router.length_unit_refused() {
+            continue;
+        }
+        let unit_scale = router.unit_scale();
 
         if is_grid {
             let grid_transform = resolve_object_placement(&entity, &mut decoder, unit_scale);
@@ -293,5 +307,9 @@ fn extract_symbolic_data_into_frame<T>(
                 );
             }
         }
+    }
+    // The mesh pass reports its own elements, which grids are not among.
+    if let (Some(units), false) = (&units, grids.is_empty()) {
+        crate::project_units::warn(units, &grids, &mut decoder);
     }
 }

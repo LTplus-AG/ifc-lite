@@ -7,6 +7,7 @@
 //! (`sample_rtc_anchor_for_ids`).
 
 use super::GeometryRouter;
+use crate::router::ProjectRouters;
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::{is_geometry_job, EntityDecoder, ProjectUnitMap, RtcVerdict};
 
@@ -69,28 +70,13 @@ impl GeometryRouter {
         units: Option<&ProjectUnitMap>,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        // The decoder's own scales, and per other unit group a router. Not
-        // drained: these mesh nothing.
-        let own = units.map(|_| (decoder.length_unit_scale(), decoder.plane_angle_to_radians()));
-        let groups = units.map_or(&[][..], ProjectUnitMap::groups);
-        let routers: Vec<Self> = groups.iter().map(Self::for_units).collect();
-        let mut seeded = None;
+        // Not drained: these routers mesh nothing.
+        let mut routers = ProjectRouters::new(self, units, decoder);
         let mut samples: Vec<(f64, f64, f64)> = Vec::new();
         for (id, start, end) in file_geometry_spans(content) {
-            let mut router = self;
-            if let (Some(units), Some((length, angle))) = (units, own) {
-                let group = units.group_of(id);
-                if group != seeded {
-                    match group {
-                        Some(group) => groups[group].seed(decoder),
-                        None => decoder.seed_unit_scales(length, angle),
-                    }
-                    seeded = group;
-                }
-                router = group.map_or(self, |group| &routers[group]);
-                if router.length_unit_refused() {
-                    continue;
-                }
+            let router = routers.enter(id, decoder);
+            if units.is_some() && router.length_unit_refused() {
+                continue;
             }
             if let Ok(entity) = decoder.decode_at_uncached(start, end) {
                 samples.extend(router.sample_element_translation(&entity, decoder));
@@ -105,9 +91,7 @@ impl GeometryRouter {
                 break;
             }
         }
-        if let (Some((length, angle)), Some(_)) = (own, seeded) {
-            decoder.seed_unit_scales(length, angle);
-        }
+        routers.leave(decoder);
         (!samples.is_empty()).then(|| Self::rtc_offset_from_translations(&samples))
     }
 

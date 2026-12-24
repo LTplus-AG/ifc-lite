@@ -289,7 +289,8 @@ symbol, SI factor, source, and explicit unit ID where present. If a unit cannot
 be resolved or has the wrong dimension, `unit=None` and `unit_diagnostic`
 explains why. `IfcQuantityCount` and IFC4X3 `IfcQuantityNumber` are
 dimensionless when no unit is supplied; a resolved explicit named unit is
-preserved instead of being discarded.
+preserved instead of being discarded. Without an explicit unit, a quantity is
+in the units of the project its product or type belongs to.
 
 ```python
 view = ifclite_geom.authored_quantity_analysis(ifc_bytes, ids={50})
@@ -349,7 +350,8 @@ Each row exposes the occurrence's `GlobalId` and `Name` under their exact
 EXPRESS names.
 Authored attributes use exact EXPRESS names and record whether they came from
 the occurrence or its `IfcReinforcingBarType`. Numeric attributes retain their
-raw IFC value and an SI conversion. An authored `CrossSectionArea` of zero
+raw IFC value and an SI conversion, in the units of the project the bar or type
+belongs to. An authored `CrossSectionArea` of zero
 remains in the record, with a row diagnostic stating that it does not establish
 a physical section area. Each source sweep separately carries
 radius, centreline length and bend angles, geometric checks, and reusable
@@ -546,6 +548,11 @@ its own mesh bounds.
   Only the length and plane-angle scales are resolved, so a model that declares
   an area or volume unit inconsistent with its length unit cannot be reconciled
   from what is returned here.
+
+  The top-level scales are those of the file's first project. In a merged file
+  whose projects differ in their units, a row of another project carries its own
+  `length_unit_scale` and `plane_angle_to_radians`; use those for that row:
+  `row.get("length_unit_scale", data["length_unit_scale"])`.
 - **Every property kind is decoded.** Each property dictionary contains
   `name`, `value` and `value_type`. An `IfcPropertySingleValue` returns its
   nominal value as a string. An enumerated, list, bounded, table, reference or

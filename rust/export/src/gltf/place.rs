@@ -31,6 +31,21 @@ pub(super) struct Triangles<'a> {
     pub(super) origin: [f64; 3],
 }
 
+impl Placement {
+    /// Of a shape whose vertex `v` (IFC axes) stands at
+    /// `matrix * (scale * (origin + v))` in the baked frame. Nothing is rounded
+    /// here, and `origin` may be any point.
+    pub(super) fn of_use(matrix: &[f64; 16], scale: [f64; 3], origin: [f64; 3]) -> Self {
+        let mut m = *matrix;
+        for row in m.chunks_exact_mut(4) {
+            (0..3).for_each(|k| row[k] *= scale[k]);
+            row[3] += (0..3).map(|k| row[k] * origin[k]).sum::<f64>();
+        }
+        // The last row of a placement is 0 0 0 1 and stays so.
+        Self { matrix: mat4::mul(&mat4::mul(&frame::ZUP_TO_YUP, &m), &frame::YUP_TO_ZUP) }
+    }
+}
+
 impl BakedFrame {
     pub(super) fn new(space: MeshCoordinateSpace, rtc: [f64; 3], site: Option<&[f64]>) -> Self {
         Self(baked_basis_yup(space, rtc, site))

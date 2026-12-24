@@ -16,8 +16,12 @@ use super::place::{is_copy, Placement, Triangles};
 pub(super) struct SharedShape {
     source: Arc<Mesh>,
     finished: OnceLock<Mesh>,
-    packed: Mutex<State>,
+    packed: PackOnce,
 }
+
+/// Packed by the first thread that needs it, handed to the scene once.
+#[derive(Default)]
+pub(super) struct PackOnce(Mutex<State>);
 
 #[derive(Default)]
 enum State {
@@ -32,7 +36,7 @@ enum State {
 
 impl SharedShape {
     pub(super) fn new(source: Arc<Mesh>) -> Self {
-        Self { source, finished: OnceLock::new(), packed: Mutex::default() }
+        Self { source, finished: OnceLock::new(), packed: PackOnce::default() }
     }
 
     /// The shape as every copy carries it, in its own coordinates. Whoever
@@ -53,18 +57,32 @@ impl SharedShape {
         is_copy(source, placed, at)
     }
 
-    /// Pack on first use. Others wait for it rather than pack it again.
     pub(super) fn usable(&self, quantize: bool) -> bool {
-        let mut packed = self.packed.lock().unwrap_or_else(|e| e.into_inner());
+        self.packed.usable(|| {
+            let Mesh { positions, normals, indices, origin, .. } = self.mesh();
+            Packed::new(Source { positions, normals, indices, uvs: None, origin: *origin, zup: true }, quantize)
+        })
+    }
+
+    pub(super) fn take(&self) -> Option<Packed> {
+        self.packed.take()
+    }
+}
+
+impl PackOnce {
+    /// Whether the shape can be written; `pack` runs on first use only. Others
+    /// wait for it rather than pack it again.
+    pub(super) fn usable(&self, pack: impl FnOnce() -> Option<Packed>) -> bool {
+        let mut packed = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*packed, State::New) {
-            *packed = self.pack(quantize).map_or(State::Refused, |p| State::Ready(Box::new(p)));
+            *packed = pack().map_or(State::Refused, |p| State::Ready(Box::new(p)));
         }
         !matches!(*packed, State::Refused)
     }
 
     /// The packed shape, for the scene; `None` when it is already there.
     pub(super) fn take(&self) -> Option<Packed> {
-        let mut packed = self.packed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut packed = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if !matches!(*packed, State::Ready(_)) {
             return None;
         }
@@ -72,11 +90,6 @@ impl SharedShape {
             State::Ready(shape) => Some(*shape),
             _ => None,
         }
-    }
-
-    fn pack(&self, quantize: bool) -> Option<Packed> {
-        let Mesh { positions, normals, indices, origin, .. } = self.mesh();
-        Packed::new(Source { positions, normals, indices, uvs: None, origin: *origin, zup: true }, quantize)
     }
 }
 

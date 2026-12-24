@@ -116,3 +116,20 @@ fn a_copy_under_mappings_gets_no_wider_limit() {
         assert!(!check_mapped(steps, 1e-4), "{steps:?}");
     }
 }
+
+#[test]
+fn a_use_puts_scale_and_origin_into_the_node() {
+    // Turned a quarter about z, or mirrored in x; 2,600 km out, off any grid.
+    let origin = [2_600_000.1, -40.3, 7.7];
+    let scale = [3.0, 0.2, 1.0];
+    for m in [TURNED, MIRRORED] {
+        let at = Placement::of_use(&m, scale, origin);
+        let v = [0.5, 2.0, -3.0];
+        let want = mat4::transform_point(&m, std::array::from_fn(|k| scale[k] * (origin[k] + v[k])));
+        let got = mat4::transform_point(&at.matrix, frame::zup_to_yup(v));
+        let off = length(std::array::from_fn(|k| got[k] - frame::zup_to_yup(want)[k]));
+        assert!(off < 1e-8, "{off}");
+        assert_eq!(mirrors(&at.matrix), mirrors(&m));
+        assert_eq!(at.matrix[12..], [0.0, 0.0, 0.0, 1.0]);
+    }
+}

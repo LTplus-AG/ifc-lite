@@ -9,7 +9,7 @@ use super::{CutContext, ExactState, Flow};
 use crate::router::voids::admission::{
     aabb_engulfs, admit_cutter, cut_retains_triangles, min_opening_volume, CutterRejection, ENGULF_TOLERANCE_F32,
 };
-use crate::router::voids::geom::opening_engulfs_host_solid;
+use crate::router::voids::covered_host::opening_covers_host;
 use crate::router::voids::sweep::mesh_to_keep;
 use crate::router::voids::CutterKind;
 use crate::{GeometryRouter, Mesh};
@@ -71,7 +71,9 @@ impl ExactState {
                     [result_max.x, result_max.y, result_max.z],
                     ENGULF_TOLERANCE_F32,
                 );
-                if host_aabb_engulfed && opening_engulfs_host_solid(result, opening_mesh) {
+                if host_aabb_engulfed
+                    && opening_covers_host(result, context.original_host, opening_mesh, (open_min_f32, open_max_f32))
+                {
                     // The empty result marks the host consumed
                     // (`program::openings::execute`).
                     *result = Mesh::default();

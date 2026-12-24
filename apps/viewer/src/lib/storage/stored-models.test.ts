@@ -4,12 +4,12 @@
 
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
-import { beforeEach, describe, it } from 'node:test';
+import { beforeEach, describe, it, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { FolderOpfs } from '../../test/folder-opfs.js';
 import { indexStreamed, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { clearCache, getCached, setCached } from '../../services/ifc-cache.js';
-import { entryDirName, OPFS_GENERATION_LOCK_PREFIX, type OpfsManifestEntry } from '../../services/opfs-cache/opfs-format.js';
+import { entryDirName, OPFS_GENERATION_LOCK_PREFIX, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../../services/opfs-cache/opfs-format.js';
 import { storedModelLock, takeStoredModel } from '../../services/stored-model-lock.js';
 import { OpfsStorageClient } from '../unbounded/opfs-storage-client.js';
 import { clearStoredModels, measureStoredModels } from './stored-models.js';
@@ -55,6 +55,16 @@ const ask = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
 });
+
+/** Joins the page to the real worker module, which `useWorker` starts. */
+let toWorker: ((event: { data: unknown }) => void) | undefined;
+let workerPage: StorageWorker | undefined;
+class StorageWorker {
+  onmessage?: (event: { data: unknown }) => void;
+  constructor() { workerPage = this; }
+  postMessage(data: unknown) { toWorker!({ data: structuredClone(data) }); }
+  terminate() {}
+}
 
 beforeEach(async () => { await clearCache(); localStorage.clear(); });
 
@@ -221,29 +231,63 @@ describe('stored models (#14851)', () => {
     }
   });
 
-  it('takes the deleted copies off the list for fast reopening', async t => {
-    const opfs = new FolderOpfs(), page = opfs.env({});
-    opfs.seedCopy(copyOf(K1), 8 * KB);
-    opfs.seedCopy(copyOf(K2), 8 * KB);
-    await hold(opfs, OPFS_GENERATION_LOCK_PREFIX + copyOf(K2));
-    const listed = Object.fromEntries([K1, K2].map(key => [key, { key, dirName: copyOf(key) } as OpfsManifestEntry]));
-    const deleted: unknown[] = [];
-    class ListWorker {
-      onmessage: ((event: { data: unknown }) => void) | null = null;
-      postMessage({ id, kind, ...rest }: { id: number; kind: string; key?: string }) {
-        if (kind === 'deleteEntry') { deleted.push(rest); delete listed[rest.key!]; }
-        queueMicrotask(() => this.onmessage?.({ data: { id, kind: 'manifest', ok: true, manifest: { version: 3, entries: { ...listed } } } }));
-      }
-      terminate() {}
-    }
-    const own = (['Worker', 'navigator'] as const).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  /** The page's own storage worker, on the files of `opfs`. */
+  async function useWorker(t: TestContext, opfs: FolderOpfs): Promise<void> {
+    const page = opfs.env({});
+    const globals = {
+      Worker: StorageWorker, navigator: page, postMessage: (data: unknown) => workerPage?.onmessage?.({ data }),
+      self: { addEventListener: (_type: string, listener: typeof toWorker) => { toWorker = listener; } },
+    };
+    const before = Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
     t.after(() => {
-      for (const [name, before] of own) if (before) Object.defineProperty(globalThis, name, before); else Reflect.deleteProperty(globalThis, name);
+      for (const [name, own] of before) if (own) Object.defineProperty(globalThis, name, own); else Reflect.deleteProperty(globalThis, name);
     });
-    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: ListWorker });
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: page });
-    await clearStoredModels();
-    assert.deepEqual(deleted, [{ key: K1, expectedDirName: copyOf(K1) }]);
+    for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value });
+    if (!toWorker) await import('../../services/opfs-cache/opfs-io.worker.js');
+    workerPage?.onmessage?.({ data: { kind: 'manifestInvalidated' } }); // the page has not read the list yet
+  }
+  const file = (text: string) => ({ bytes: new TextEncoder().encode(text), padding: 0, date: 1 });
+  const list = (keys: string[]) => file(JSON.stringify({ version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: Object.fromEntries(keys.map(key => [key, {
+    key, dirName: copyOf(key), fileName: 'model.ifc', optionsKey: 'o', headHash: 'h', sampledFingerprint: 's', sceneSnapshotKey: 'p',
+    lastModified: 1, fileSize: 1, totalBytes: 8 * KB, createdAt: 1, lastAccessedAt: 1,
+  } satisfies OpfsManifestEntry])) }));
+  const listed = (opfs: FolderOpfs): string[] =>
+    Object.keys((JSON.parse(new TextDecoder().decode((opfs.copies.get('manifest.json') as ReturnType<typeof file>).bytes)) as { entries: object }).entries);
+
+  it('takes the deleted copies off the list for fast reopening, and only those', async t => {
+    const opfs = new FolderOpfs();
+    for (const key of [K1, K2]) opfs.seedCopy(copyOf(key), 8 * KB);
+    opfs.copies.set('manifest.json', list([K1, K2]));
+    await hold(opfs, OPFS_GENERATION_LOCK_PREFIX + copyOf(K2));
+    await useWorker(t, opfs);
+    assert.deepEqual(await clearStoredModels(), { freed: 8 * KB, inUse: 1, unchecked: 0, failed: 0 });
+    assert.deepEqual([listed(opfs), opfs.copies.has(copyOf(K1)), opfs.copies.has(copyOf(K2))], [[K2], false, true]);
+  });
+
+  it('removes no other folder when the list for fast reopening cannot be read', async t => {
+    const opfs = new FolderOpfs();
+    for (const key of [K1, K2]) opfs.seedCopy(copyOf(key), 8 * KB);
+    opfs.seedCopy(copyOf(K3), 8 * KB, ['gpu.bin', 'notes.txt']);
+    opfs.copies.set('foreign', new Map([['notes.txt', file('mine')]]));
+    opfs.copies.set('manifest.json', file('{"version":1,"entries":{}}'));
+    await hold(opfs, storedModelLock(K2)); // its file is open, but nobody reads this copy
+    await useWorker(t, opfs);
+    assert.deepEqual(await clearStoredModels(), { freed: 8 * KB, inUse: 1, unchecked: 1, failed: 0 });
+    assert.deepEqual([...opfs.copies.keys()].sort(), [copyOf(K2), copyOf(K3), 'foreign', 'manifest.json'].sort());
+    assert.equal(new TextDecoder().decode((opfs.copies.get('manifest.json') as ReturnType<typeof file>).bytes), '{"version":1,"entries":{}}');
+  });
+
+  it('says what is true when a file of a copy could not be deleted: nothing is tried again behind the result', async t => {
+    const opfs = new FolderOpfs();
+    opfs.seedCopy(copyOf(K1), 8 * KB);
+    opfs.copies.set('manifest.json', list([K1]));
+    let refusals = 0;
+    opfs.onRemove = path => { if (path.endsWith('/meta.bin') && !refusals++) throw new Error('refused'); };
+    await useWorker(t, opfs);
+    assert.deepEqual(await clearStoredModels(), { freed: 2 * KB, inUse: 0, unchecked: 0, failed: 1 });
+    assert.deepEqual([listed(opfs), (await measureStoredModels()).used], [[], 6 * KB], 'the rest is still there, and no longer listed');
+    assert.deepEqual(await clearStoredModels(), { freed: 6 * KB, inUse: 0, unchecked: 0, failed: 0 });
+    assert.deepEqual([...opfs.copies.keys()], ['manifest.json']);
   });
 });
 

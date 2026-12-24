@@ -5,6 +5,7 @@
 //! captures nothing and the host defers to the exact kernel.
 use super::requests::{OpeningReady, OpeningReply, OpeningSource};
 use super::{protocol, source_option, OpeningOutput, OpeningPoll};
+use crate::kernel::mesh_bridge::SNAP_GRID;
 use crate::program::opening::{OpeningChild, OpeningProgram};
 use crate::router::voids::geom::{mesh_signed_volume, signed_permutation_map};
 use crate::router::voids::{ParamRectCut, RectParam};
@@ -204,13 +205,20 @@ impl<'a> Capture<'a> {
     }
 }
 
-/// Every box must map onto the host frame by a signed permutation.
+/// Every box must map onto the host frame by a signed permutation, and what
+/// that leaves of its turn may move no corner by more than the kernel's grid:
+/// the cut has the host's axes, so the rest of the turn is lost (#14855).
 pub(super) fn share_frame(host: &Matrix3<f64>, boxes: Vec<RectParam>) -> Option<Vec<RectParam>> {
     let rt = host.transpose();
-    boxes
-        .iter()
-        .all(|op| signed_permutation_map(&(rt * op.r), 1.0e-3).is_some())
-        .then_some(boxes)
+    let shares = |op: &RectParam| {
+        let turn = rt * op.r;
+        let Some(map) = signed_permutation_map(&turn, 1.0e-3) else { return false };
+        (0..3).all(|i| {
+            let moved: f64 = (0..3).filter(|&j| j != map[i].0).map(|j| turn[(i, j)].abs() * op.half[j]).sum();
+            moved <= SNAP_GRID
+        })
+    };
+    boxes.iter().all(shares).then_some(boxes)
 }
 
 /// True iff the parametric `boxes` account for the actual meshed opening by

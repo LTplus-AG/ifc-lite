@@ -28,24 +28,20 @@
  * and its source do, become one ({@link splitRelationsForIfc2x3}, #14635).
  */
 
-import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { ExportPass, StepExportOptions } from './step-export-types.js';
 import { isRootedType, readLeadingGuid } from './merged-guid.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
 import { writtenRelationLine } from './step-property-set-index.js';
-import { droppedRelationEditWarning, swappedSetWarnings, type MergedRelation } from './step-relation-set-order.js';
+import { isInvolved, listsAll, settleRelations, sharedSets, splitGlobalIds, swappedSetWarnings, type DefinedRelation, type NamedSets } from './relation-set-settlement.js';
+import { currentSetLabel, droppedRelationEditWarning } from './step-relation-set-order.js';
 import { typedPropertyDefinitions, withPropertyDefinitions } from './step-reference-list-slot.js';
 
 const RELATED_OBJECTS = 4;
 const RELATING_PROPERTY_DEFINITION = 5;
 
-/** What an effective `IfcRelDefinesByProperties` names. */
-export interface DefinedRelation {
-  readonly related: readonly number[];
-  readonly setIds: readonly number[];
-}
+export type { DefinedRelation } from './relation-set-settlement.js';
 
 /** A relation a split adds. */
 export interface RelationPart extends DefinedRelation {
@@ -131,24 +127,6 @@ export function splitRelation(
 }
 
 /**
- * GlobalIds for the relations a split adds. Each is named from the original's
- * GlobalId and what the relation holds, so exporting the same model twice
- * writes the same one; a name `taken` by a record of the file, which can be
- * the result of an earlier split, is passed over.
- */
-function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
-  let used: Set<string | null> | undefined;
-  return (original, { related, setIds }) => {
-    used ??= new Set(taken());
-    const seed = `rel-split|${original}|${related.join()}|${setIds.join()}`;
-    let globalId = deterministicGlobalId(seed);
-    for (let n = 1; used.has(globalId); n++) globalId = deterministicGlobalId(`${seed}|${n}`);
-    used.add(globalId);
-    return globalId;
-  };
-}
-
-/**
  * {@link splitGlobalIds} beside the GlobalId of every rooted record of the
  * model (#14648) and those this export already minted. A record this export
  * withholds counts too: the set or relation that replaces it can keep its
@@ -210,16 +188,9 @@ export function splitRelationsForIfc2x3(
     && (pass.isOverlayCreated(relId) || (options.deltaOnly !== true
       && (pass.converting || pass.relationSplits.has(relId) || pass.effective.hasSourceMutation?.(relId) === true))));
   // A relation names each set once (`buildRelDefinesByPropertiesIndex`), so a second sighting is a second relation.
-  const seen = new Set<number>(), shared = new Set<number>();
-  for (const [, { setIds }] of rewritten) for (const setId of setIds) (seen.has(setId) ? shared : seen).add(setId);
-  const involved = rewritten
-    .filter(([, { related, setIds }]) => setIds.length > 1 || setIds.some(id => shared.has(id)) || new Set(related).size < related.length);
-
-  /** Set → the elements that carry it, and the first relation naming it. */
-  const carried = new Map<number, { readonly related: Set<number>; readonly first: number }>();
-  /** Relation → the set its own line names; and every set so named. */
-  const setOf = new Map<number, number>(), takenSets = new Set<number>();
-  const settled: Array<[number, DefinedRelation]> = [], merged: MergedRelation[] = [];
+  const shared = sharedSets(rewritten.map(([, relation]) => relation));
+  const involved = rewritten.filter(([, relation]) => isInvolved(relation, shared));
+  const settled: Array<[number, DefinedRelation]> = [], named: NamedSets[] = [];
   for (const { relId, relation } of inFileOrder(pass, involved)) {
     // Nothing to write, or a line the output filter withholds for another reason, such as a deleted
     // OwnerHistory: it must not take the elements of a relation that is written.
@@ -232,29 +203,12 @@ export function splitRelationsForIfc2x3(
     if (relation.setIds.some(id => shared.has(id)) && !isWritten(ctx, relId, survives)) continue;
     pass.relationSplits.delete(relId);
     settled.push([relId, relation]);
-    merged.push({ relId, groups });
-    for (const { related, setIds: [setId] } of groups) {
-      let carriers = carried.get(setId);
-      if (!carriers) carried.set(setId, carriers = { related: new Set(), first: relId });
-      for (const id of related) carriers.related.add(id);
-      if (setOf.has(relId) || takenSets.has(setId)) continue;
-      setOf.set(relId, setId);
-      takenSets.add(setId);
-    }
+    named.push({ relId, groups });
   }
 
-  const added = new Map<number, DefinedRelation[]>();
-  for (const [setId, { related, first }] of carried) {
-    if (takenSets.has(setId)) continue;
-    const part = { related: [...related], setIds: [setId] };
-    const parts = added.get(first);
-    if (parts) parts.push(part);
-    else added.set(first, [part]);
-  }
-  const home = new Map(Array.from(setOf, ([relId, setId]) => [setId, { relId, part: 0 }]));
-  for (const [relId, parts] of added) parts.forEach(({ setIds: [setId] }, i) => home.set(setId, { relId, part: i + 1 }));
-  pass.warnings.push(...swappedSetWarnings(ctx, merged, home, () => {
-    const before = new Map(merged.map(relation => [relation.relId, relation]));
+  const { own, added, home } = settleRelations(named);
+  pass.warnings.push(...swappedSetWarnings(currentSetLabel(ctx), named, home, () => {
+    const before = new Map(named.map(relation => [relation.relId, relation]));
     const written = [...relations].filter(([relId]) => before.has(relId) || (!pass.skipRelationshipIds.has(relId) && survives(relId)
       && (options.deltaOnly !== true || pass.isOverlayCreated(relId))));
     return inFileOrder(pass, written).map(({ relId, relation }) => before.get(relId) ?? { relId, groups: [relation] });
@@ -262,20 +216,18 @@ export function splitRelationsForIfc2x3(
 
   const mint = splitRelationIds(pass, ctx);
   for (const [relId, relation] of settled) {
-    const setId = setOf.get(relId);
-    const carriers = setId === undefined ? undefined : carried.get(setId)?.related;
-    if (setId === undefined || carriers === undefined) {
+    const part = own.get(relId);
+    if (part === undefined) {
       pass.skipRelationshipIds.add(relId);
       const dropped = droppedRelationEditWarning(ctx, relId);
       if (dropped !== null) pass.warnings.push(dropped);
       continue;
     }
-    const listed = new Set(relation.related);
-    const listIsComplete = listed.size === relation.related.length && [...carriers].every(id => listed.has(id));
+    const carriers = new Set(part.related);
     pass.relationSplits.set(relId, {
-      leaving: new Set([...listed].filter(id => !carriers.has(id))),
-      related: listIsComplete ? null : [...carriers],
-      setIds: [setId],
+      leaving: new Set(relation.related.filter(id => !carriers.has(id))),
+      related: listsAll(relation.related, part) ? null : part.related,
+      setIds: part.setIds,
       parts: (added.get(relId) ?? []).map(part => ({ ...part, globalId: mint(relId, part) })),
     });
   }

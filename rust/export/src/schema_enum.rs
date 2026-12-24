@@ -231,6 +231,7 @@ pub(crate) struct ConversionChecks {
     /// Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565).
     pub(crate) tessellation: crate::schema_tessellation::Tessellation,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
+    pub(crate) relation_sets: crate::schema_relation_sets::RelationSets, // #14665: a relation over several property sets, one per set in IFC2X3
     pub(crate) georef: crate::schema_georef_psets::GeorefPsets, // #12564: the IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
@@ -257,6 +258,7 @@ impl ConversionChecks {
             tessellation: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
+            relation_sets: Default::default(),
             georef: Default::default(),
             plans: Default::default(),
             indexed_curves: Default::default(),
@@ -305,6 +307,7 @@ impl ConversionChecks {
         }
         // Varying actions mint ids above the final DATA ids, including typed properties.
         let typed_added = if self.typed_properties.defers() { body.rewrite_held(|text| self.finish_typed_properties(text, || ids)) } else { 0 };
+        let (settled, divided) = if self.relation_sets.defers() { body.rewrite_held(|text| self.relation_sets.finish(text, ids)) } else { (0, 0) };
         // Nothing deferred leaves the held section in chunks (#9209 memory fix).
         // Names every pass the `deferred` closure below runs.
         let defers = self.structural.defers_varying() || self.forms.defers_temporal_values();
@@ -328,7 +331,7 @@ impl ConversionChecks {
             surviving_deferred.set(typed_added - typed_removed + varying);
             header(out, varying, omitted)
         }, &mut self.upgrade_omissions)?;
-        Ok((count + typed_added as isize + body_delta, surviving_deferred.get()))
+        Ok((count + typed_added as isize + settled + body_delta, surviving_deferred.get() + divided))
     }
 
     pub(crate) fn finish_typed_properties(&mut self, text: &[u8], ids: impl FnOnce() -> crate::step_ids::IdAllocator) -> Option<(Vec<u8>, usize)> {
@@ -359,6 +362,7 @@ impl ConversionChecks {
         out.extend(self.plans.warnings());
         out.extend(self.upgrade_omissions.iter().cloned());
         out.extend(self.typed_properties.warning());
+        out.extend(self.relation_sets.warnings());
         out.extend(self.georef.warnings());
         out
     }

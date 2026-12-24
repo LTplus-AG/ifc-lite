@@ -219,6 +219,8 @@ impl ParentClaims {
         let first_retype = self.retyped.len();
         for rule in rules {
             match read_side(&line, rule.claimed) {
+                // A property set relation over several sets claims none: stripping it would lose the set for its elements (#14665).
+                Some(Side::List(_)) if rule.inverse == PROPERTY_DEFINITION_OF.inverse => {}
                 Some(Side::List(members)) => {
                     let claimed = self.claimed.entry(rule.inverse).or_default();
                     if dedupe {

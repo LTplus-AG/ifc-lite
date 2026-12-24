@@ -53,7 +53,6 @@ mod units;
 mod warnings;
 
 pub use guid::{deterministic_global_id, extract_global_id_fast, leading_rooted_global_id};
-pub(crate) use guid::read_leading_guid;
 pub use units::UnitReconciliation;
 
 pub use spatial::{ContainerMergeStrategy, StoreyMergeStrategy};

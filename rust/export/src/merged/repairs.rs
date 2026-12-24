@@ -6,6 +6,7 @@
 use super::{output::Body, single_parents::ParentClaims, MergedStats};
 use crate::schema_enum::ConversionChecks;
 use crate::schema_ifc2x3_placements as placements;
+use crate::schema_relation_sets::RelationSets;
 use crate::schema_unrooted_upgrade as upgrade;
 use crate::step_text::{data_scanner, ref_spans};
 use std::collections::{HashMap, HashSet};
@@ -74,6 +75,39 @@ impl Body<'_> {
             selected.install(self);
             stats.written += added;
         }
+    }
+
+    /// One relation per property set for IFC2X3 (#14665), a new one beside its original.
+    pub(super) fn relation_sets(&mut self, sets: &mut RelationSets, offset: u32, stats: &mut MergedStats) {
+        if !sets.defers() {
+            return;
+        }
+        let max = self.lines().filter_map(|line| data_scanner(line.as_bytes()).next_entity().map(|(id, ..)| id)).fold(offset, u32::max);
+        let mut settled = sets.settle(
+            &|visit| {
+                for line in self.lines() {
+                    if let Some((id, ty, _, _)) = data_scanner(line.as_bytes()).next_entity() {
+                        visit(id, ty, line.as_bytes());
+                    }
+                }
+            },
+            &mut crate::step_ids::IdAllocator::after(max),
+        );
+        let changes: Vec<_> = self
+            .rows()
+            .filter_map(|(pos, line)| {
+                let (id, ..) = data_scanner(line.as_bytes()).next_entity()?;
+                Some((pos, settled.remove(&id)?))
+            })
+            .collect();
+        let mut added = HashMap::new();
+        for ((model, row), lines) in changes {
+            stats.written = (stats.written + lines.len()).saturating_sub(1);
+            let mut lines = lines.into_iter();
+            self.replace(model, row, lines.next().unwrap_or_default());
+            added.insert((model, row), lines.collect());
+        }
+        self.insert_after(added);
     }
 
     pub(super) fn temporal(&mut self, checks: &mut ConversionChecks, stats: &mut MergedStats) {

@@ -12,6 +12,7 @@
  */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 (globalThis as { __VITE_ENV__?: Record<string, unknown> }).__VITE_ENV__ = { MODE: 'test', VITE_USE_SERVER: 'true' }; // no address: no server until a test names one
 import { afterEach, beforeEach, it, mock, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,13 +20,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcCreator } from '@ifc-lite/create';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { BufferWriter } from '@ifc-lite/cache';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { IfcParser } from '@ifc-lite/parser';
+import { encodeSceneSnapshot } from '@ifc-lite/renderer';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { IfcServerClient } from '@ifc-lite/server-client';
+import { writeInstancedShards } from '../../../../packages/cache/src/sections/instanced-shards.js';
 const harness = await import('@/test/blank-ifc-loader-harness.js');
 const { resolveEntityRef, useViewerStore } = await import('@/store');
-const { instancedShardSupplyToken } = await import('@/store/instancedShardQueue');
+const { drainInstancedShards, instancedShardSupplyToken } = await import('@/store/instancedShardQueue');
+const { StoreGeometryBackingTap } = await import('@/lib/geometry-backing/store-backing-tap');
 const { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } = await import('@/components/viewer/snapshot-type-index');
 const { resetProcessedModelRequestsForTests } = await import('@/lib/processed-model');
 const { setProcessingServerUrl } = await import('@/lib/processing-server');
@@ -37,6 +42,9 @@ const { registerOpfsFastReopen } = await import('./opfsReopenBridge.js');
 const { tryOpfsFastReopen } = await import('./opfsReopen.js');
 const { abandonAdoptedSceneSnapshot, publishAdoptedSceneMeshes } = await import('./sceneSnapshotLoad.js');
 const { setGlobalRendererRef } = await import('./useBCF.js');
+const { useIfcCache } = await import('./useIfcCache.js');
+const { sceneSnapshotKey } = await import('@/components/viewer/sceneSnapshotOwnership');
+const { TypeHiddenIndex } = await import('@/components/viewer/type-hidden-index');
 
 type Reopen = Parameters<typeof registerOpfsFastReopen>[0] & {};
 type Adopted = Parameters<typeof publishAdoptedSceneMeshes>[0];
@@ -56,6 +64,8 @@ function ifc(name: string, walls: number): { file: File; walls: number[] } {
 }
 
 let root: Root, container: HTMLDivElement;
+let loadFromCache: ReturnType<typeof useIfcCache>['loadFromCache'];
+function CacheProbe() { loadFromCache = useIfcCache().loadFromCache; return null; }
 let ranges: { modelId: string; max: number; offset: number }[];
 let scene: ReturnType<typeof storedSceneRenderer>, events: string[];
 
@@ -81,7 +91,7 @@ beforeEach(async () => {
   const { ConfirmDialogHost } = await loadDialogs();
   container = document.body.appendChild(document.createElement('div'));
   root = createRoot(container);
-  await act(async () => { root.render(<ConfirmDialogHost />); });
+  await act(async () => { root.render(<><ConfirmDialogHost /><CacheProbe /></>); });
 });
 
 afterEach(async () => {
@@ -205,6 +215,34 @@ for (const from of ['same', 'other'] as const) {
   });
 }
 
+/** The browser cache draws its stored scene for the load's model, and its data then turns out unreadable: the entry holds only the scene. */
+const drawnFromBrowserCache = (shards: ArrayBuffer[]): Reopen => async ({ beginLoad, file, modelId, isStale }) => {
+  beginLoad(true);
+  const writer = new BufferWriter();
+  writeInstancedShards(writer, shards);
+  const buffer = new Blob([writer.build()]);
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, policy = scene.scene.sceneSnapshotPolicy();
+  const sceneSnapshot = encodeSceneSnapshot({ policy, pieceCount: 0, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [],
+    hostData: { fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null, shards: { offset: 0, size: buffer.size }, typeIndex: TypeHiddenIndex.metadataOf([]) } });
+  let taken = 0;
+  mock.method(scene.scene, 'abandonSceneSnapshot', () => { taken++; });
+  const { success } = await loadFromCache({ buffer, sceneSnapshot, sceneSnapshotKey: sceneSnapshotKey(policy) }, file.name, modelId, undefined, undefined, isStale);
+  assert.deepEqual([success, events, taken], [false, shards.map(() => 'part'), 1], 'the stored scene was drawn and taken away again');
+  return 'miss';
+};
+
+for (const parts of [1, 0]) it(`#14711 a browser cache scene ${parts ? 'with' : 'without'} repeated parts is withdrawn and the file then draws nothing: no model and no ids are left`, options, async (t) => {
+  const first = ifc('first', 3), added = ifc('added', 2);
+  onReopen(t, drawnFromBrowserCache(parts ? [buildShardBytes(STORED_ONLY)] : []), () => {});
+  const engine = mock.method(GeometryProcessor.prototype, 'processAdaptive', () => { throw new Error('the engine stopped'); });
+  await act(async () => { await open(first.file); });
+  assert.ok(engine.mock.callCount() > 0, 'the file was read');
+  assert.deepEqual([[...state().models.keys()], state().geometryResult, federationRegistry.getModelIds()], [[], null, []]);
+  engine.mock.restore();
+  await act(async () => { await add(added.file, 'other'); });
+  assertOnlyAdded(added.walls);
+});
+
 /** A stored scene whose meshes are in the row already when the load gives it up. */
 const publishedAndAbandoned = (meshes: MeshData[]): Reopen => async ({ beginLoad, setGeometryResult, modelId, isStale }) => {
   beginLoad(true);
@@ -263,4 +301,19 @@ for (const agreed of [true, false]) it(`a withdrawn snapshot goes to the server,
   assert.deepEqual(ranges.map(({ modelId, offset }) => [modelId, offset]), [['first', 0], ['added', offsetAfter(Math.max(...first.walls))]]);
   assertClicksLeadTo('first', first.walls);
   assertClicksLeadTo('added', added.walls);
+});
+
+for (const copy of ['offline', 'browser cache'] as const) it(`#14711 the ${copy} copy is drawn and withdrawn and the file then loads: its geometry may leave memory`, options, async (t) => {
+  const first = ifc('first', 3);
+  const tap = await StoreGeometryBackingTap.start(useViewerStore, { database: { name: `fallback-${process.pid}-${copy}`, locks: null } });
+  t.after(() => tap.stop());
+  if (copy === 'offline') await drawnAndWithdrawn(t, first.file);
+  else onReopen(t, drawnFromBrowserCache([buildShardBytes(STORED_ONLY)]), () => {});
+  await act(async () => { await open(first.file); });
+  assert.equal(state().models.get('first')?.loadState, 'complete');
+  drainInstancedShards((shards, settle) => { for (const shard of shards) settle(shard, 'uploaded'); }); // there is no viewport here
+  await tap.seal();
+  const candidate = tap.releaseCandidate('first');
+  assert.ok(candidate, 'nothing of the stored scene holds it back');
+  assert.equal(candidate.meshes, state().models.get('first')?.geometryResult?.meshes);
 });

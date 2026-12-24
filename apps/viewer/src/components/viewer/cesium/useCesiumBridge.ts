@@ -169,20 +169,7 @@ export function useCesiumBridge({
         setGlobePlacementStatus(null);
         return;
       }
-      // Placement is purely IFC-authored — no terrain/storey clamp. The
-      // tentative bridges already carry the model's authored altitude
-      // (IfcMapConversion.OrthogonalHeight + geometry origin), so they ARE
-      // the final bridges. computeCesiumPlacement is still called for the
-      // clip-plane Y; placementHeight == ifcOriginHeight.
-      const placement = computeCesiumPlacement({
-        coordinateInfo,
-        ifcOriginHeight: modelTentative.modelOrigin.height,
-        terrainHeight: null,
-        storeyElevations,
-        viewerUpScale: modelTentative.viewerUpScale,
-      });
-
-      // The model bridge is the tentative one — placement == authored origin.
+      // Both bridges already carry the IFC-authored altitude.
       const bridge = modelTentative;
 
       const { latitude: lat, longitude: lon } = cameraTentative.modelOrigin;
@@ -223,13 +210,13 @@ export function useCesiumBridge({
       // moving instead of the model — exactly what the user reported.
       const prevPlacement = prevPlacementRef.current;
       // Hold the height through the frame's Scale x FactorZ and centre, which can change too (#4675).
-      const { placementHeight, modelCenterY } = placement;
+      const { placementHeight, modelCenterY } = bridge;
       const nextPlacement = { placementHeight, modelCenterY, viewerUpScale: bridge.viewerUpScale };
       if (!usesSeparateCameraBridge) {
         prevPlacementRef.current = nextPlacement;
       }
       if (!usesSeparateCameraBridge && prevPlacement !== null) {
-        const dh = placement.placementHeight - prevPlacement.placementHeight;
+        const dh = placementHeight - prevPlacement.placementHeight;
         // 5 cm threshold — rejects float jitter from cached terrain reads
         // re-flowing through the same effect, while a real placement edit
         // is always far larger.

@@ -50,8 +50,7 @@ export function useCesiumCameraSync({
     if (!viewer) return;
 
     let cancelled = false;
-    const floor = new CameraFloor();
-    let ground: number | null = null;
+    const floor = new CameraFloor(0.05);
 
     function syncCamera() {
       if (cancelled) return;
@@ -75,8 +74,8 @@ export function useCesiumCameraSync({
       // While the height at a new place is being read there is neither ground nor answer; the camera
       // then keeps the ground it had, instead of diving below the terrain and coming up again.
       const { cesiumTerrainClipY, cesiumTerrainSource } = useViewerStore.getState();
-      if (cesiumTerrainClipY !== null || cesiumTerrainSource !== null) ground = cesiumTerrainClipY;
-      const lift = floor.lift(ground === null ? null : ground + 0.05, camPos.y, performance.now());
+      const ground = cesiumTerrainClipY === null && cesiumTerrainSource === null ? undefined : cesiumTerrainClipY;
+      const lift = floor.lift(ground, camPos.y, performance.now(), cameraBridge);
       if (lift > 0) {
         camPos = { ...camPos, y: camPos.y + lift };
         camTarget = { ...camTarget, y: camTarget.y + lift };

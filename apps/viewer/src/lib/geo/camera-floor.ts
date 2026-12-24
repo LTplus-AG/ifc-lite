@@ -11,37 +11,36 @@
  * next (#14679). The camera is drawn at the higher of the gliding floor and its own height.
  */
 
+import { divideByAxisScale, holdCameraY, type ViewerHeightFrame } from './viewer-up-scale';
+
 const GLIDE_MS = 1000;
+const WORLD: ViewerHeightFrame = { placementHeight: 0, modelCenterY: 0, viewerUpScale: 1 };
 
 export class CameraFloor {
-  /** Floor and camera height of the previous frame; the floor is undefined before the first one. */
+  // All remembered heights are in world metres, including an unfinished glide.
+  // Editing Scale or FactorZ changes the length of a viewer unit (#14679).
   private floor: number | null | undefined;
-  private y = 0;
-  /** How far the previous frame raised the camera. */
-  private raised = 0;
-  /** `from`: where the floor was at `since`. */
+  private raisedTo: number | null = null;
   private glide: { from: number; since: number } | null = null;
 
-  /** How far to raise a camera at height `y` in the frame drawn at `now` (ms). Without a floor it goes down to its own height. */
-  lift(floor: number | null, y: number, now: number): number {
-    if (this.floor !== undefined && floor !== this.floor) this.glide = { from: this.start(floor, y), since: now };
+  constructor(private readonly clearanceMetres = 0) {}
+
+  /** Return the lift in viewer units. An outstanding read keeps the previous floor;
+   *  a completed read without a height (null) lets the camera down. */
+  lift(ground: number | null | undefined, y: number, now: number, frame: ViewerHeightFrame = WORLD): number {
+    const camera = holdCameraY(y, frame, WORLD);
+    const floor = ground === undefined ? this.floor ?? null
+      : ground === null ? null : holdCameraY(ground, frame, WORLD) + this.clearanceMetres;
+    const goal = floor ?? camera;
+    if (this.floor !== undefined && floor !== this.floor) {
+      this.glide = { from: this.raisedTo ?? Math.min(camera, goal), since: now };
+    }
     const t = this.glide ? Math.min(1, (now - this.glide.since) / GLIDE_MS) : 1;
     if (t === 1) this.glide = null;
-    const goal = floor ?? y;
     const gap = this.glide ? (goal - this.glide.from) * (1 - t * t * (3 - 2 * t)) : 0;
-    this.raised = Math.max(0, goal - gap - y);
+    const drawn = goal - gap;
+    this.raisedTo = drawn > camera ? drawn : null;
     this.floor = floor;
-    this.y = y;
-    return this.raised;
-  }
-
-  /** Where the floor sets out from when it changes: where the camera is drawn, so that nothing jumps. */
-  private start(floor: number | null, y: number): number {
-    if (this.raised === 0) return Math.min(y, floor ?? y);
-    // A new model height moves floor and camera alike, and the raised camera with them. Of any other move
-    // the camera makes in the same frame, no more than the floor's own change counts.
-    const change = floor === null ? 0 : floor - (this.floor ?? floor);
-    const shared = Math.max(Math.min(0, change), Math.min(Math.max(0, change), y - this.y));
-    return this.y + this.raised + shared;
+    return divideByAxisScale(Math.max(0, drawn - camera), frame.viewerUpScale);
   }
 }

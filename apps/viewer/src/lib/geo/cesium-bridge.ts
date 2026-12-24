@@ -37,6 +37,8 @@ import { ecefCameraFrame } from './ecef-camera-frame';
 import { viewBasis } from '@ifc-lite/renderer';
 import { ifcToViewerAxes } from './coordinate-frame';
 import { resolveMapAxisDirection } from './map-axis-direction';
+import { viewerFrameCenter } from './map-absolute';
+import type { ViewerHeightFrame } from './viewer-up-scale';
 import { buildViewerToEcefMatrix } from './cesium-viewer-frame';
 import { loadCesium } from '@/components/viewer/cesium/cesium-module';
 import { createBridgeGlobe, createExactCameraFrame } from './bridge-globe';
@@ -59,7 +61,7 @@ export {
   type GeodesicPosition,
 };
 
-export interface CesiumBridge {
+export interface CesiumBridge extends ViewerHeightFrame {
   modelOrigin: GeodesicPosition;
   rotationAngle: number;
   /**
@@ -70,8 +72,6 @@ export interface CesiumBridge {
    * meridian convergence off the true-north basemap. See #1408.
    */
   viewerRotation: ViewerToEnuRotation;
-  /** Effective FactorZ/Scale coefficient for viewer Y-up deltas. */
-  viewerUpScale: number;
 
   /**
    * Sync the Cesium camera using lookAtTransform with a viewer→ECEF matrix.
@@ -357,6 +357,8 @@ export async function createCesiumBridge(
     modelOrigin,
     rotationAngle: rotAngle,
     viewerRotation: rot,
+    placementHeight: modelOrigin.height,
+    modelCenterY: viewerFrameCenter(coordinateInfo).y,
     viewerUpScale: originScaleZ,
     syncCamera,
     viewerToGeodetic,

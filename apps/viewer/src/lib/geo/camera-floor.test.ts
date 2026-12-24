@@ -4,11 +4,12 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ViewerHeightFrame } from './viewer-up-scale';
 import { CameraFloor } from './camera-floor';
 
 /** Camera heights over two seconds at 60 frames a second. */
-function heights(floor: CameraFloor, ground: number | null, y: number, from = 0): number[] {
-  return Array.from({ length: 121 }, (_, i) => y + floor.lift(ground, y, from + i * 1000 / 60));
+function heights(floor: CameraFloor, ground: number | null, y: number, from = 0, frame?: ViewerHeightFrame): number[] {
+  return Array.from({ length: 121 }, (_, i) => y + floor.lift(ground, y, from + i * 1000 / 60, frame));
 }
 const largestStep = (ys: number[]) => Math.max(...ys.slice(1).map((y, i) => Math.abs(y - ys[i])));
 
@@ -49,7 +50,8 @@ describe('camera floor', () => {
     const floor = new CameraFloor();
     heights(floor, 1660, 10);
     // OrthogonalHeight up by 1600 m: the viewer frame rises, so both heights in it fall by as much.
-    assert.deepEqual(new Set(heights(floor, 60, -1590, 2000)), new Set([60]));
+    const frame = { placementHeight: 1600, modelCenterY: 0, viewerUpScale: 1 };
+    assert.deepEqual(new Set(heights(floor, 60, -1590, 2000, frame)), new Set([60]));
   });
 
   it('flying into a known floor is stopped at once', () => {
@@ -98,8 +100,20 @@ describe('camera floor', () => {
 
   it('a new height of the model during a glide moves nothing on screen either', () => {
     const floor = correcting(1668), still = correcting(1668);
-    const above = floor.lift(68, -1590, 2120) - 1590 - 68, expected = still.lift(1668, 10, 2120) + 10 - 1668;
+    const frame = { placementHeight: 1600, modelCenterY: 0, viewerUpScale: 1 };
+    const above = floor.lift(68, -1590, 2120, frame) - 1590 - 68, expected = still.lift(1668, 10, 2120) + 10 - 1668;
     assert.ok(Math.abs(above - expected) < 0.5, `${above} m from the floor, not ${expected}`);
+  });
+
+  it('a scale edit keeps an ongoing glide on the same path and deadline (#14679)', () => {
+    const edited = correcting(1668), unchanged = correcting(1668);
+    const frame = { placementHeight: 200, modelCenterY: 30, viewerUpScale: 2 };
+    // Ground 1668 m and camera 10 m become viewer Y 764 and -65.
+    for (const now of [2100, 2500, 2990, 3000]) {
+      const expected = 10 + unchanged.lift(1668, 10, now);
+      const actual = 10 + 2 * edited.lift(764, -65, now, frame);
+      assert.ok(Math.abs(actual - expected) < 1e-8, `${now} ms: ${actual} vs ${expected} m`);
+    }
   });
 
   it('a second correction during the glide continues from where the floor is at that moment', () => {

@@ -14,7 +14,7 @@ use crate::{Mesh, Point3};
 impl Execution {
     /// The frame-local chain: stage B (WallLocalFrame, facet weld, RectFast),
     /// then the exact tail (stage C) and its post passes (stage D), in the
-    /// statement order below. `allow_local_frame` (#3641) caps the wall-frame
+    /// statement order below. `openings_from` (#3641) caps the wall-frame
     /// recursion at one level.
     pub(in crate::router::voids) fn cut_in_frame(
         &self,
@@ -22,7 +22,7 @@ impl Execution {
         ctx: &VoidContext,
         element_id: u32,
         host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)),
-        allow_local_frame: bool,
+        openings_from: Option<[f64; 3]>,
     ) -> Mesh {
         // Capture the input triangle count so the per-host diagnostic can flag
         // the "cuts attempted but produced no change" case — the silent-no-op
@@ -41,9 +41,9 @@ impl Execution {
         // subtract is clean and f32-precise — then the result is rotated back.
         // The world-space tilted cut at large coordinates over-cuts and
         // fragments badly. Scoped to plan-rotated walls; everything else falls
-        // through to the world path unchanged. Gated on `allow_local_frame`.
-        if allow_local_frame {
-            if let Some(cut) = self.cut_in_wall_frame(&mesh, ctx, element_id, host_bounds_capture) {
+        // through to the world path unchanged. Gated on `openings_from`.
+        if let Some(from) = openings_from {
+            if let Some(cut) = self.cut_in_wall_frame(&mesh, ctx, element_id, host_bounds_capture, from) {
                 return cut;
             }
         }
@@ -72,8 +72,8 @@ impl Execution {
 
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
         // host and before the dense-host subdivision (see `rect_fast`). Only the
-        // wall-frame call comes with `allow_local_frame` off: a turned wall.
-        let turned = !allow_local_frame;
+        // wall-frame call comes without `openings_from`: a turned wall.
+        let turned = openings_from.is_none();
         if let Some(fast) =
             rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, turned)
         {

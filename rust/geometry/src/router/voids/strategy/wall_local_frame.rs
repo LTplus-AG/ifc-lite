@@ -6,7 +6,7 @@
 //! axis-aligned, origin-centred frame, retrying once on snapped operands when
 //! the first cut comes back open or an opening only touches the host. The
 //! frame recursion runs the frame-local chain again with
-//! `allow_local_frame: false` (#3641).
+//! `openings_from: None` (#3641).
 
 use super::super::flush::recess_face_tol;
 use super::super::frame_snap;
@@ -17,6 +17,7 @@ use super::super::geom::{
 use super::super::local_frame::{
     dominant_horizontal_normal, host_thickness_wall_frame, vertical_depth_wall_frame,
 };
+use super::super::touching_pairs;
 use super::super::{CutterKind, VoidContext, NORMALIZE_EPSILON, WALL_NORMAL_DEPTH_COS};
 use crate::mesh_check::triangle_shape;
 use crate::program::openings::execute::Execution;
@@ -38,13 +39,14 @@ impl Execution {
     /// watertight `rect_fast` path. Curved / brep openings keep their mesh and
     /// are subtracted there too. The result is rotated back; the orthonormal,
     /// origin-centred round-trip is identity for untouched geometry. Recurses
-    /// into [`Self::cut_in_frame`] with `allow_local_frame: false` (#3641).
+    /// into [`Self::cut_in_frame`] with `openings_from: None` (#3641).
     pub(super) fn cut_in_wall_frame(
         &self,
         mesh: &Mesh,
         ctx: &VoidContext,
         element_id: u32,
         host_world_bounds: ((f32, f32, f32), (f32, f32, f32)),
+        openings_from: [f64; 3],
     ) -> Option<Mesh> {
         // Most hosts never need a wall frame. Scan the stored positions on the
         // first use, then share those bounds with the frame and closure checks.
@@ -58,7 +60,7 @@ impl Execution {
         );
         let host_local = mesh_to_frame(mesh, &axes, center);
 
-        let local_ctx = openings_in_frame(ctx, &axes, center)?;
+        let local_ctx = openings_in_frame(ctx, &axes, center, center + Vector3::from(openings_from))?;
         // The WORLD magnitude (a local-frame host's origin folded in), so
         // the tolerance does not depend on the vertex frame (#5739). For a
         // world-frame host these are its own bounds, as before.
@@ -105,7 +107,7 @@ impl Execution {
         let frame = Matrix3::from_columns(&axes);
         let center_point = Point3::from(center);
         let result_local = self
-            .cut_in_frame(host_local, &local_ctx, element_id, host_world_bounds, false);
+            .cut_in_frame(host_local, &local_ctx, element_id, host_world_bounds, None);
         // Rotation-only positions retain the far centre in `Mesh::origin`.
         let mut result = rotate_mesh_from_frame(&result_local, &frame, &center_point);
         // #5635: the operands arrive as f32 WORLD positions, so in the frame one
@@ -163,7 +165,7 @@ impl Execution {
                 &snapped_ctx,
                 element_id,
                 host_world_bounds,
-                false,
+                None,
             );
             let retry_volume = frame_snap::enclosed_volume(&retry);
             let same_cut = (retry_volume - first_volume).abs()
@@ -274,8 +276,14 @@ fn off_axis(dir: &Vector3<f64>) -> f64 {
 
 /// The merged openings re-expressed in the wall frame `axes` around `center`,
 /// each reclassified there without changing its authored depth. `None` when
-/// an opening has no cutter mesh to carry into the frame.
-fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector3<f64>) -> Option<VoidContext> {
+/// an opening has no cutter mesh to carry into the frame. `stored_center` is
+/// `center` in the coordinates the openings were rounded in.
+fn openings_in_frame(
+    ctx: &VoidContext,
+    axes: &[Vector3<f64>; 3],
+    center: Vector3<f64>,
+    stored_center: Vector3<f64>,
+) -> Option<VoidContext> {
     let z = Vector3::new(0.0, 0.0, 1.0);
     let mut local_openings: Vec<CutterKind> = Vec::with_capacity(ctx.merged_openings.len());
     for op in &ctx.merged_openings {
@@ -324,6 +332,7 @@ fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector
             local_openings.push(CutterKind::NonRectangular(mesh_local, lmn, lmx, Some(dir)));
         }
     }
+    touching_pairs::align(&mut local_openings, axes, stored_center);
     Some(VoidContext {
         merged_openings: GeometryRouter::merge_rectangular_openings(&local_openings),
         openings: local_openings,

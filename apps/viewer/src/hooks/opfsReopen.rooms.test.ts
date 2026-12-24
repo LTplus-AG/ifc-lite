@@ -148,10 +148,10 @@ const allWalls = (): MeshData[] => BOX.map(([a, b], i) => wallMesh(21 + i, a, b,
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
 
 let file: File;
-function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): void {
+function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult, editEnabled = true): void {
   useViewerStore.setState({
     ...fixtureModels({ ...fixtureModel(MODEL, { name: 'rooms-reopen' }), ifcDataStore, maxExpressId: 25, geometryResult }),
-    geometryResult, editEnabled: true, collabRoomId: null, canCollabEdit: () => true,
+    geometryResult, editEnabled, collabRoomId: null, canCollabEdit: () => true,
     mutationViews: new Map(), storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
     modelPlacement: emptyPlacementState(),
   });
@@ -165,8 +165,16 @@ async function openFirstTime(): Promise<void> {
   const walls = allWalls();
   const flatMeshes = walls.slice(0, 3);
   const instancedWall = walls[3];
+  // Instanced shards store template geometry in producer-native IFC Z-up; the
+  // renderer applies SWAP_ZUP_TO_YUP `(x, y, z) -> (x, z, -y)` on upload.
+  const zUpPositions = new Float32Array(instancedWall.positions.length);
+  for (let i = 0; i < instancedWall.positions.length; i += 3) {
+    zUpPositions[i] = instancedWall.positions[i];
+    zUpPositions[i + 1] = -instancedWall.positions[i + 2];
+    zUpPositions[i + 2] = instancedWall.positions[i + 1];
+  }
   const shards = [encodeInstancedShard(
-    [{ positions: instancedWall.positions, normals: instancedWall.normals, indices: instancedWall.indices, origin: [0, 0, 0] }],
+    [{ positions: zUpPositions, normals: instancedWall.normals, indices: instancedWall.indices, origin: [0, 0, 0] }],
     [{ templateIndex: 0, entityId: instancedWall.expressId, color: [0.8, 0.8, 0.8, 1], transform: [...IDENTITY] }],
   )];
   const scene = newScene();
@@ -210,18 +218,19 @@ async function reopenFromOpfs(): Promise<void> {
   const scene = newScene();
   show(scene);
   federationRegistry.clear();
-  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
+  useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, editEnabled: false, modelPlacement: emptyPlacementState() });
   let geometry: GeometryResult | null = null;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: (g) => { geometry = g; }, updateModel() {},
-    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
+    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result, false); },
     settleLoadUi() {}, revalidateServedCacheHit: async () => {},
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
   assert.equal(outcome, 'served', 'the stored copy was used');
   assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no flat mesh was read back at opening');
+  useViewerStore.setState({ editEnabled: true });
 }
 
 const turn = (angle: number) => useViewerStore.setState({

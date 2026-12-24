@@ -174,6 +174,7 @@ impl<'a> ProductControl<'a> {
             }),
             // Retained admission plans no later tier (`retained_structure`).
             ProductOutput::Retained(..) => false,
+            ProductOutput::Unfinished(host) => host.is_empty(),
         }) {
             self.plan = None;
             self.next_rep = 0;

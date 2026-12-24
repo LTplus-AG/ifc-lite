@@ -157,6 +157,10 @@ impl FrameParts {
         }
     }
 
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &(Mesh, Option<[f32; 6]>)> {
+        self.parts.iter()
+    }
+
     pub(crate) fn into_parts(self) -> impl Iterator<Item = (Mesh, Option<[f32; 6]>)> {
         self.parts.into_iter()
     }

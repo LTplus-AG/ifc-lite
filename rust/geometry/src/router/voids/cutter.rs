@@ -91,6 +91,32 @@ impl CutterKind {
         Cutter { kind: self }
     }
 
+    /// Conservative world-space AABB, penetration direction, and whether this
+    /// cutter is diagonal (used to partition reached vs unreached host parts,
+    /// #14427). For `NonRectangular`, unions the stored bounds with the cutter
+    /// mesh's own world bounds so a malformed fin is never missed.
+    pub(crate) fn reach_bounds(&self) -> (Point3<f64>, Point3<f64>, Option<Vector3<f64>>, bool) {
+        match self {
+            Self::Rectangular(lo, hi, dir) => (*lo, *hi, *dir, false),
+            Self::DiagonalRectangular(mesh, frame) => {
+                let (lo, hi) = world_mesh_bounds_f64(mesh);
+                (lo, hi, Some(frame.depth), true)
+            }
+            Self::NonRectangular(mesh, lo, hi, dir) => {
+                if mesh.is_empty() {
+                    return (*lo, *hi, *dir, false);
+                }
+                let (mlo, mhi) = world_mesh_bounds_f64(mesh);
+                (
+                    Point3::new(lo.x.min(mlo.x), lo.y.min(mlo.y), lo.z.min(mlo.z)),
+                    Point3::new(hi.x.max(mhi.x), hi.y.max(mhi.y), hi.z.max(mhi.z)),
+                    *dir,
+                    false,
+                )
+            }
+        }
+    }
+
     /// Return a copy translated by `-origin` (world → host-local frame). Bounds
     /// (`Point3`) shift; direction vectors and the oriented `OpeningFrame` are
     /// translation-invariant and pass through unchanged.
@@ -202,5 +228,15 @@ fn mesh_bounds_f64(mesh: &Mesh) -> (Point3<f64>, Point3<f64>) {
     (
         Point3::new(lo.x as f64, lo.y as f64, lo.z as f64),
         Point3::new(hi.x as f64, hi.y as f64, hi.z as f64),
+    )
+}
+
+/// [`mesh_bounds_f64`] with `mesh.origin` folded back in (`world = origin + position`).
+fn world_mesh_bounds_f64(mesh: &Mesh) -> (Point3<f64>, Point3<f64>) {
+    let (lo, hi) = mesh_bounds_f64(mesh);
+    let o = mesh.origin;
+    (
+        Point3::new(lo.x + o[0], lo.y + o[1], lo.z + o[2]),
+        Point3::new(hi.x + o[0], hi.y + o[1], hi.z + o[2]),
     )
 }

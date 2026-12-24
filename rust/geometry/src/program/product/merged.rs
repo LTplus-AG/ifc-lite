@@ -61,6 +61,61 @@ impl Merged {
         }
         true
     }
+
+    /// Unpack into `(primary, far, rebased)` matching [`finish`] before source
+    /// hygiene and placement run (#14427).
+    pub(in crate::program) fn into_raw(mut self) -> (Mesh, FrameParts, (Mesh, Option<[f32; 6]>)) {
+        if self.combined.positions.is_empty() {
+            std::mem::swap(&mut self.combined, &mut self.rebased);
+            self.bounds = self.rebased_bounds.take();
+        }
+        if instancing_enabled() {
+            self.combined.instance_meta = self.single_instance_meta;
+        }
+        self.combined.local_bounds = self.bounds;
+        (self.combined, self.far, (self.rebased, self.rebased_bounds))
+    }
+}
+
+/// Pre-hygiene, pre-placement host geometry for a voided element (#14427).
+/// Hygiene (`Watertight` vs `BooleanOperand`) and placement run per component
+/// once the element's openings are classified.
+pub(in crate::program) struct UnfinishedHost {
+    pub(in crate::program) sink: Sink,
+    pub(in crate::program) placement: ObjectPlacement,
+}
+
+impl UnfinishedHost {
+    pub(in crate::program) fn is_empty(&self) -> bool {
+        match &self.sink {
+            Sink::Merged(merged) => {
+                merged.combined.indices.is_empty()
+                    && merged.rebased.indices.is_empty()
+                    && merged.far.iter().all(|(mesh, _)| mesh.indices.is_empty())
+            }
+            Sink::Styled(parts) => parts.parts.iter().all(|part| part.sub.mesh.indices.is_empty()),
+            Sink::Retained(..) => false,
+        }
+    }
+
+    /// Raw pre-placement meshes for cut-frame outgrowth checks.
+    pub(in crate::program) fn raw_meshes(&self) -> Vec<&Mesh> {
+        match &self.sink {
+            Sink::Merged(merged) => {
+                let mut out = Vec::with_capacity(2);
+                out.push(&merged.combined);
+                for (part, _) in merged.far.iter() {
+                    out.push(part);
+                }
+                if !merged.rebased.positions.is_empty() {
+                    out.push(&merged.rebased);
+                }
+                out
+            }
+            Sink::Styled(parts) => parts.parts.iter().map(|part| &part.sub.mesh).collect(),
+            Sink::Retained(..) => Vec::new(),
+        }
+    }
 }
 
 /// Finished geometry awaiting its placement.

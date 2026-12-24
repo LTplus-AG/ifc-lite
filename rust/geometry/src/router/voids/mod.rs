@@ -73,7 +73,8 @@ mod reveal_tests;
 
 pub(crate) use cutter::{CutterKind, OpeningFrame};
 use geom::*;
-use malformed_opening_repair::{cutter_is_closed_manifold, translate_cutter_mesh, world_host_bounds};
+use malformed_opening_repair::{cutter_is_closed_manifold, translate_cutter_mesh};
+pub(crate) use malformed_opening_repair::world_host_bounds;
 #[cfg(test)]
 use malformed_opening_repair::{opening_obb_if_malformed, recut_malformed_openings, OpeningBox};
 mod sweep;

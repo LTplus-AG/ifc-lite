@@ -166,6 +166,30 @@ impl NumericalOutcome {
         let _ = id;
         Ok(mesh)
     }
+    /// Outcome for a host part that no opening reaches (#14427): preserves the
+    /// mesh untouched and records the same miss/no-op diagnostics at accept.
+    pub(crate) fn untouched(mesh: Mesh, context: &VoidContext, id: u32) -> Self {
+        let execution = Execution::new(TessellationQuality::default());
+        let (_, telemetry) = crate::telemetry_transaction::capture(|| {});
+        let had_triangles = mesh.triangle_count() > 0;
+        if !had_triangles || context.is_noop() {
+            execution.record_incomplete_cut();
+        } else {
+            let tris = mesh.triangle_count();
+            execution.record_host_cut_effect(
+                id,
+                tris,
+                tris,
+                context.rect_opening_count(),
+                crate::router::voids::world_host_bounds(&mesh),
+            );
+        }
+        Self {
+            result: Ok(mesh),
+            effects: execution.finish(),
+            telemetry,
+        }
+    }
 }
 
 /// Cut one host part by a classified context. The one place that decides a
@@ -175,6 +199,28 @@ pub(crate) fn execute(
     context: &VoidContext,
     id: u32,
     quality: TessellationQuality,
+) -> NumericalOutcome {
+    execute_inner(mesh, context, id, quality, false)
+}
+
+/// [`execute`] for the reached subset of a host part that also carries
+/// untouched components (#14427): consuming the reached subset does not mark
+/// the whole host consumed while untouched components survive.
+pub(crate) fn execute_with_untouched(
+    mesh: Mesh,
+    context: &VoidContext,
+    id: u32,
+    quality: TessellationQuality,
+) -> NumericalOutcome {
+    execute_inner(mesh, context, id, quality, true)
+}
+
+fn execute_inner(
+    mesh: Mesh,
+    context: &VoidContext,
+    id: u32,
+    quality: TessellationQuality,
+    has_untouched: bool,
 ) -> NumericalOutcome {
     let execution = Execution::new(quality);
     let (result, telemetry) = crate::telemetry_transaction::capture(|| {
@@ -195,7 +241,7 @@ pub(crate) fn execute(
             // it; the kernel paths refuse an empty result. So an empty cut
             // of a host that had triangles is the consumed answer, and the
             // element keeps it instead of re-rendering the host uncut.
-            if had_triangles && cut.triangle_count() == 0 {
+            if !has_untouched && had_triangles && cut.triangle_count() == 0 {
                 execution.record_void_consumed_host(id);
             }
             cut

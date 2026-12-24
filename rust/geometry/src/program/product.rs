@@ -33,11 +33,12 @@ mod run;
 #[cfg(test)]
 mod mapping_budget_tests;
 use merged::{Merged, Prepared};
+pub(in crate::program) use merged::UnfinishedHost;
 
 type Textures<'a> = Option<&'a FxHashMap<u32, ResolvedTextureMap>>;
 
 /// What the walk's items feed.
-enum Sink {
+pub(in crate::program) enum Sink {
     /// Boxed with `Prepared`: the accumulators are two meshes and more, and
     /// would otherwise size every program and move with every step.
     Merged(Box<Merged>),
@@ -62,6 +63,8 @@ pub(super) enum ProductOutput {
     Parts(Vec<Mesh>),
     Styled(StyledParts),
     Retained(Vec<LogicalRetainedValue>, RetainedSelection),
+    /// Pre-hygiene, pre-placement host geometry for a voided element (#14427).
+    Unfinished(Box<UnfinishedHost>),
 }
 
 /// What a mapping child's output becomes.
@@ -173,6 +176,9 @@ pub(super) struct ProductControl<'a> {
     retained: Option<RetainedSelection>,
     element: &'a DecodedEntity,
     hygiene: SourceHygiene,
+    /// Defer hygiene and placement to `VoidControl` so untouched parts keep
+    /// `Watertight` hygiene while reached parts keep `BooleanOperand` (#14427).
+    defer_finish: bool,
     /// `None` for the merged walk.
     styled: Option<Styled<'a>>,
     plan: Option<AdmittedProduct>,
@@ -206,6 +212,7 @@ impl<'a> ProductControl<'a> {
             retained: None,
             element,
             hygiene,
+            defer_finish: false,
             styled,
             plan: None,
             allowance: crate::representation::MAX_WALK_LEVELS,
@@ -224,10 +231,25 @@ impl<'a> ProductControl<'a> {
         Self::new(element, hygiene, None)
     }
 
+    /// Merged voided-host walk: defers hygiene and placement until openings
+    /// are classified (#14427).
+    pub(super) fn merged_deferred(element: &'a DecodedEntity) -> Self {
+        Self { defer_finish: true, ..Self::new(element, SourceHygiene::BooleanOperand, None) }
+    }
+
     /// The styled walk: one sub-mesh per item, under its geometry id.
     pub(super) fn styled(element: &'a DecodedEntity, allow_instancing: bool, textures: Textures<'a>,
         hygiene: SourceHygiene) -> Self {
         Self::new(element, hygiene, Some(Styled { allow_instancing, textures }))
+    }
+
+    /// Styled voided-host walk: defers hygiene and placement until openings
+    /// are classified (#14427).
+    pub(super) fn styled_deferred(element: &'a DecodedEntity) -> Self {
+        Self {
+            defer_finish: true,
+            ..Self::new(element, SourceHygiene::BooleanOperand, Some(Styled { allow_instancing: false, textures: None }))
+        }
     }
 
     pub(super) fn stage(&self) -> std::result::Result<Option<ProgramStage>, ProgramError> {
@@ -306,7 +328,19 @@ impl<'a> ProductControl<'a> {
                 _ => return Err(ProgramError::StaleRequest),
             },
             Action::Finish if self.retained.is_some() => ProductReply::Finished(Ok(())),
+            Action::Finish if self.defer_finish => ProductReply::Finished(if crate::resource::is_active() {
+                crate::resource::check_current().map_err(Into::into)
+            } else {
+                Ok(())
+            }),
             Action::Place(placement) if self.retained.is_some() => ProductReply::Placed(self.place_retained(&placement)),
+            Action::Place(placement) if self.defer_finish => match std::mem::replace(&mut self.body, Body::Empty) {
+                Body::Sink(sink) => {
+                    ProductReply::Placed(Ok(ProductOutput::Unfinished(Box::new(UnfinishedHost { sink, placement }))))
+                }
+                Body::Prepared(prepared) => ProductReply::Placed(prepared.place(&placement, router)),
+                Body::Empty => return Err(ProgramError::StaleRequest),
+            },
             Action::Finish => match std::mem::replace(&mut self.body, Body::Empty) {
                 Body::Sink(sink) => ProductReply::Finished(merged::finish(sink, self.hygiene.for_router(router))
                     .map(|prepared| self.body = Body::Prepared(Box::new(prepared)))),

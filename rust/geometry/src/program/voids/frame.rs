@@ -4,16 +4,16 @@
 //! undone once by placing the finished cut.
 use super::{hosts_complete, Phase, VoidControl};
 use crate::program::product::{ProductControl, ProductOutput};
-use crate::router::processing::SourceHygiene;
 use crate::{GeometryRouter, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
-/// The walk of a host that has openings to cut.
+/// The walk of a host that has openings to cut: source hygiene and placement
+/// are deferred until the openings are classified (#14427).
 pub(super) fn host_walk(host: &DecodedEntity, styled: bool) -> ProductControl<'_> {
     if styled {
-        ProductControl::styled(host, false, None, SourceHygiene::BooleanOperand)
+        ProductControl::styled_deferred(host)
     } else {
-        ProductControl::merged(host, SourceHygiene::BooleanOperand)
+        ProductControl::merged_deferred(host)
     }
 }
 
@@ -31,6 +31,9 @@ impl<'a> VoidControl<'a> {
         let outgrown = match &hosts {
             Ok(ProductOutput::Parts(parts)) => self.frame.outgrown_by(parts.iter()),
             Ok(ProductOutput::Styled(subs)) => self.frame.outgrown_by(subs.parts.iter().map(|part| &part.sub.mesh)),
+            Ok(ProductOutput::Unfinished(raw)) => {
+                self.frame.outgrown_by_unplaced(&raw.placement, raw.raw_meshes().into_iter())
+            }
             _ => false,
         };
         if outgrown {
@@ -54,7 +57,7 @@ impl<'a> VoidControl<'a> {
             ProductOutput::Styled(subs) => {
                 subs.subs_mut(0).for_each(|sub| router.place_root_frame_cut_sub(sub, &at))
             }
-            ProductOutput::Retained(..) => {}
+            ProductOutput::Retained(..) | ProductOutput::Unfinished(..) => {}
         }
     }
 }

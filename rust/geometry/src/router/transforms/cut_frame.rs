@@ -261,6 +261,35 @@ impl CutFrame {
         outgrown
     }
 
+    /// [`Self::outgrown_by`] for pre-placement host meshes paired with their
+    /// resolved placement in this frame (#14427).
+    pub(crate) fn outgrown_by_unplaced<'m>(
+        &mut self,
+        placement: &super::ObjectPlacement,
+        mut meshes: impl Iterator<Item = &'m Mesh>,
+    ) -> bool {
+        let far = |mesh: &Mesh| {
+            let (min, max) = mesh.bounds();
+            let o = mesh.origin;
+            let lo = [min.x as f64 + o[0], min.y as f64 + o[1], min.z as f64 + o[2]];
+            let hi = [max.x as f64 + o[0], max.y as f64 + o[1], max.z as f64 + o[2]];
+            (0..8).any(|corner| {
+                let p = nalgebra::Point3::new(
+                    if corner & 1 == 0 { lo[0] } else { hi[0] },
+                    if corner & 2 == 0 { lo[1] } else { hi[1] },
+                    if corner & 4 == 0 { lo[2] } else { hi[2] },
+                );
+                let t = placement.transform.transform_point(&p);
+                crate::coord_is_large((t.x, t.y, t.z))
+            })
+        };
+        let outgrown = matches!(self, Self::Root { .. }) && meshes.any(|mesh| !mesh.is_empty() && far(mesh));
+        if outgrown {
+            *self = Self::Outer;
+        }
+        outgrown
+    }
+
     /// The bounds `mesh` has in the caller's frame once placed, for the host
     /// diagnostic. `None` when the mesh is in the caller's frame already.
     pub(crate) fn outer_bounds(&self, mesh: &Mesh) -> Option<((f32, f32, f32), (f32, f32, f32))> {

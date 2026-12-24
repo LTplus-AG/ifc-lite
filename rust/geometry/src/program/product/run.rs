@@ -95,6 +95,16 @@ impl ProductControl<'_> {
                     };
                     if merged.merge(parts) { self.advance() } else { Action::Finish }
                 }
+                Action::Finish if self.defer_finish => {
+                    if crate::resource::is_active() {
+                        match crate::resource::check_current() {
+                            Ok(()) => Action::Placement,
+                            Err(stop) => Action::Complete(Err(stop.into())),
+                        }
+                    } else {
+                        Action::Placement
+                    }
+                }
                 Action::Finish => {
                     let Body::Sink(sink) = std::mem::replace(&mut self.body, Body::Empty) else {
                         return Err(ProgramError::StaleRequest);
@@ -114,6 +124,20 @@ impl ProductControl<'_> {
                         Err(error) => Action::Complete(Err(error)),
                     }
                 },
+                Action::Place(_) if self.defer_finish => {
+                    let Action::Place(placement) = std::mem::replace(&mut self.action, Action::Taken) else {
+                        return Err(ProgramError::StaleRequest);
+                    };
+                    let result = match std::mem::replace(&mut self.body, Body::Empty) {
+                        Body::Sink(sink) => Ok(super::ProductOutput::Unfinished(Box::new(super::UnfinishedHost {
+                            sink,
+                            placement,
+                        }))),
+                        Body::Prepared(prepared) => prepared.place(&placement, router),
+                        Body::Empty => return Err(ProgramError::StaleRequest),
+                    };
+                    self.placed(result)
+                }
                 Action::Place(_) => {
                     let Action::Place(placement) = std::mem::replace(&mut self.action, Action::Taken) else {
                         return Err(ProgramError::StaleRequest);

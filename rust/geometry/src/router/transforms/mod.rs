@@ -27,6 +27,13 @@ pub(crate) struct ObjectPlacement {
     placed: bool,
 }
 
+#[cfg(test)]
+impl ObjectPlacement {
+    pub(crate) fn identity() -> Self {
+        Self { transform: Matrix4::identity(), placed: false }
+    }
+}
+
 static LOCAL_FRAME_OVERRIDE: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(-1);
 
 /// Test/harness-only: force the target/env fallback on/off, or `None` for the
@@ -105,7 +112,7 @@ impl ObjectPlacement {
 }
 
 impl GeometryRouter {
-    pub(super) fn local_frame_enabled(&self) -> bool {
+    pub(crate) fn local_frame_enabled(&self) -> bool {
         self.config.local_frame.unwrap_or_else(local_frame_enabled)
     }
 

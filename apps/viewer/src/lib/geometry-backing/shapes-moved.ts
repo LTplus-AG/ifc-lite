@@ -24,19 +24,25 @@ export class ShapesMovedError extends StaleGeometryGenerationError {
 
 export const MOVED_ATTEMPTS = 5;
 
+type Read<T> = [placements: () => Iterable<StoredPlacement | undefined>, height: StoredHeight, read: () => Promise<T>, drop?: (result: T) => void];
+
+/** What `read` gives, or a ShapesMovedError if a stored shape moved meanwhile. For a reader whose caller starts again. */
+export async function readOnceInPlace<T>(...[placements, height, read, drop]: Read<T>): Promise<T> {
+  const inPlace = stillInPlace(placements(), height), result = await read();
+  if (inPlace()) return result;
+  drop?.(result);
+  throw new ShapesMovedError();
+}
+
 /**
  * What `read` gives while no stored shape moves. It is started again if one did, so its result never holds shapes from
- * two states, and ends in an error if they do not come to rest. `drop` is told of a result that is not used.
+ * two states, and ends in an error if they do not come to rest. `drop` is told of a result that is not used. Only the
+ * outermost reader may use this, or the attempts multiply.
  */
-export async function readWhileInPlace<T>(
-  placements: () => Iterable<StoredPlacement | undefined>, height: StoredHeight, read: () => Promise<T>, drop: (result: T) => void = () => {},
-): Promise<T> {
+export async function readWhileInPlace<T>(...args: Read<T>): Promise<T> {
   for (let attempt = 0; attempt < MOVED_ATTEMPTS; attempt++) {
-    const inPlace = stillInPlace(placements(), height);
     try {
-      const result = await read();
-      if (inPlace()) return result;
-      drop(result);
+      return await readOnceInPlace(...args);
     } catch (error) {
       if (!(error instanceof ShapesMovedError)) throw error;
     }

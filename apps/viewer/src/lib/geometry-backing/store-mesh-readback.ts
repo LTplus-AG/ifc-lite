@@ -20,7 +20,7 @@ import type { MeshLease, ReadOptions } from './backing-reader';
 import type { Vec3 } from './backing-directory';
 import { releasedAncestry } from '@/lib/released-mesh-provenance';
 import { type BackingSource, GeometryUnavailableError, meshIsResident } from './geometry-readback';
-import { readWhileInPlace } from './shapes-moved';
+import { readOnceInPlace, readWhileInPlace } from './shapes-moved';
 
 /** Points with `min <= dot(p, normal) <= max`, in the mesh frame (`origin + positions`). */
 export interface Slab { normal: Vec3; min: number; max: number }
@@ -74,7 +74,8 @@ export function releasedCopyFrom(readBack: ReadonlyMap<MeshData, MeshData>, mesh
 }
 
 export const DEFAULT_STORE_READBACK_BYTES = 256 * 1024 * 1024;
-type StoreReadOptions = ReadOptions & { slab?: Slab; budgetBytes?: number };
+/** `once`: the caller starts again itself if the shapes move. */
+type StoreReadOptions = ReadOptions & { slab?: Slab; budgetBytes?: number; once?: boolean };
 
 /**
  * `wanted`, with every released member (store mesh or copy) replaced by its
@@ -88,7 +89,7 @@ export async function leaseStoreMeshes(
 ): Promise<MeshLease> {
   if (wanted.every(meshIsResident)) return { meshes: wanted, release: () => undefined };
   const lists = [...models];
-  return readWhileInPlace(() => lists.map(({ modelId }) => source?.backing(modelId)?.placement), options.height ?? 'current',
+  return (options.once ? readOnceInPlace : readWhileInPlace)(() => lists.map(({ modelId }) => source?.backing(modelId)?.placement), options.height ?? 'current',
     () => leaseOnce(source, lists, wanted, options), (lease) => lease.release());
 }
 

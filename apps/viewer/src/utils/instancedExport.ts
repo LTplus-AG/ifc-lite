@@ -287,7 +287,8 @@ export function geometryReleased(geometryResult?: GeometryResult, modelIds?: Ite
 export async function withReleasedExportGeometry<T>(run: (context: ReleasedExportContext) => T | Promise<T>, modelIds?: Iterable<string>,
   /** The resident geometry the export supplies, so an owner the store does not know is judged as the collector judges it. */
   residentGeometry?: GeometryResult,
-  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread'; ignoreEdits?: boolean }): Promise<T> {
+  /** `once`: the caller starts again itself on a ShapesMovedError. */
+  options?: { includeGpuTessellated?: boolean; isCurrent?: () => boolean; stored?: 'skip' | 'unread'; ignoreEdits?: boolean; once?: boolean }): Promise<T> {
   const scope = modelIds === undefined ? undefined : [...modelIds];
   const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope, options?.ignoreEdits); // 'unread' still refuses a model that changed
   const previous = exportTail;
@@ -358,7 +359,7 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
     if (!geometryReleased(residentGeometry, scope)) return await whileBound(bound, () => run({ prepared: null, scope, gpuMeshes, stored }));
     const { prepareReleasedExport } = await import('@/lib/geometry-backing/export-readback');
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
-    const prepared = await prepareReleasedExport(getViewerState(), scene, scope, undefined, (id) => assertBoundInPlace(bound, id));
+    const prepared = await prepareReleasedExport(getViewerState(), scene, scope, undefined, (id) => assertBoundInPlace(bound, id), options?.once);
     if (options?.isCurrent && !options.isCurrent()) return undefined as T;
     if (gpuSnap) assertGpuSnapshotCurrent(gpuSnap);
     return await whileBound(bound, () => run({ prepared, scope, gpuMeshes, stored }));

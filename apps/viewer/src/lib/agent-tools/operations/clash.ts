@@ -38,7 +38,7 @@ export const clashOperations = [operation<ClashInput>({
     // Released CPU geometry (#10264) is read back first; resident geometry is unchanged.
     const begun = useViewerStore.getState();
     const gathered = await withReleasedExportGeometry((context) => gatherClashElements(new Set([c.model.id]), context, begun), [c.model.id],
-      undefined, { stored: 'skip' }); // the collector reads a reopened model's stored shapes itself (#14760)
+      undefined, { stored: 'skip', once: true }); // the collector reads a reopened model's stored shapes itself (#14760)
     if (!gathered.elements.length) throw unavailable('No native mesh geometry is loaded for this model.');
     const result = await c.model.bim.clash.run(gathered.elements, rules, { signal, exclusions: gathered.exclusions, onProgress: progress => c.progress?.({ phase: progress.phase, done: progress.done, total: progress.total }) });
     return { gathered, result };

@@ -119,9 +119,7 @@ export class BackingReader {
 
   /** The box of an element's flat shapes. */
   entityBounds(id: number, options: ReadOptions = {}): { min: Vec3; max: Vec3 } | undefined {
-    const bounds = this.directory.summary(id)?.bounds, level = this.begin(options)?.level;
-    const y = bounds && level ? this.directory.shiftOf(id, level) : 0;
-    return bounds && y !== 0 ? { min: [bounds.min[0], bounds.min[1] + y, bounds.min[2]], max: [bounds.max[0], bounds.max[1] + y, bounds.max[2]] } : bounds;
+    return this.directory.entityBounds(id, this.begin(options)?.level);
   }
 
   /** The chunks that can hold a shape in this box. */
@@ -245,11 +243,11 @@ export class BackingReader {
     try {
       for (const index of indices) held.push(await this.acquire(index, options.signal));
       this.fence(options.signal, begun);
+      return { meshes: held.flatMap((entry) => this.meshesOf(entry, begun)), release }; // copying can run out of memory
     } catch (error) {
       release();
       throw error;
     }
-    return { meshes: held.flatMap((entry) => this.meshesOf(entry, begun)), release };
   }
 
   /** Every backed flat mesh of one entity (as owner or colour-merged host). */

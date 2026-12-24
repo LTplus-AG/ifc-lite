@@ -44,7 +44,11 @@ export interface EntityGeometrySummary {
 }
 
 /** Growing f64 columns: one slot per entity rather than one object per entity. */
-const COLUMNS = 10; // minX minY minZ maxX maxY maxZ meshes triangles vertices lift (NaN: with other elements in it, never lifted)
+const COLUMNS = 15; // minX minY minZ maxX maxY maxZ meshes triangles vertices, then:
+/** The lowest and highest lift stored in the element's own meshes, and their minY and maxY without it. */
+const LIFT = 9, OWN_Y = 11;
+/** minY and maxY of its meshes that carry other elements too. Those are never lifted. */
+const SHARED_Y = 13;
 
 function addMembership(map: Map<number, number | number[]>, id: number, index: number): void {
   const prior = map.get(id);
@@ -118,7 +122,8 @@ export class BackingDirectory {
     const base = slot * COLUMNS;
     this.columns.fill(Infinity, base, base + 3);
     this.columns.fill(-Infinity, base + 3, base + 6);
-    this.columns.fill(0, base + 6, base + COLUMNS);
+    this.columns.fill(0, base + 6, base + LIFT);
+    for (const range of [LIFT, OWN_Y, SHARED_Y]) { this.columns[base + range] = Infinity; this.columns[base + range + 1] = -Infinity; }
     this.slots.set(id, slot);
     return slot;
   }
@@ -132,11 +137,17 @@ export class BackingDirectory {
     const c = this.columns;
     c[base + 6] += 1;
     this.meshCount++;
-    c[base + 9] = hostsOtherEntities(mesh) ? NaN : heldLift(mesh);
-    if (c[base + 9]) this.lifted = true;
+    const shared = hostsOtherEntities(mesh), lift = shared ? 0 : heldLift(mesh);
+    const widen = (range: number, min: number, max: number) => {
+      c[base + range] = Math.min(c[base + range], min);
+      c[base + range + 1] = Math.max(c[base + range + 1], max);
+    };
+    if (!shared) widen(LIFT, lift, lift);
+    if (lift) this.lifted = true;
     c[base + 7] += Math.floor(mesh.indices.length / 3);
     c[base + 8] += Math.floor(mesh.positions.length / 3);
     if (!bounds) return;
+    widen(shared ? SHARED_Y : OWN_Y, bounds.min[1] - lift, bounds.max[1] - lift);
     for (let axis = 0; axis < 3; axis++) {
       if (bounds.min[axis] < c[base + axis]) c[base + axis] = bounds.min[axis];
       if (bounds.max[axis] > c[base + 3 + axis]) c[base + 3 + axis] = bounds.max[axis];
@@ -166,10 +177,14 @@ export class BackingDirectory {
   shardsOf(id: number): readonly number[] { return membership(this.entityShards, id); }
   has(id: number): boolean { return this.entityChunks.has(id) || this.entityShards.has(id); }
 
-  /** How far the flat shapes of `id` stand above their stored place when the storeys are at `level`. */
-  shiftOf(id: number, level: ReadonlyMap<number, number>): number {
-    const slot = this.slots.get(id), lift = slot === undefined ? NaN : this.columns[slot * COLUMNS + 9];
-    return Number.isNaN(lift) ? 0 : (level.get(id) ?? 0) - lift;
+  /** The box of the flat shapes of `id` with the storeys at `level` (none: as stored). */
+  entityBounds(id: number, level?: ReadonlyMap<number, number>): { min: Vec3; max: Vec3 } | undefined {
+    const bounds = this.summary(id)?.bounds;
+    if (!bounds || !level) return bounds;
+    const c = this.columns, base = this.slots.get(id)! * COLUMNS, y = level.get(id) ?? 0;
+    if (y === c[base + LIFT] && y === c[base + LIFT + 1]) return bounds; // all of it is stored at this height
+    return { min: [bounds.min[0], Math.min(c[base + OWN_Y] + y, c[base + SHARED_Y]), bounds.min[2]],
+      max: [bounds.max[0], Math.max(c[base + OWN_Y + 1] + y, c[base + SHARED_Y + 1]), bounds.max[2]] };
   }
 
   /** The box of chunk `index` with its shapes at `level` (none: as stored); may be too large, never too small. */
@@ -182,8 +197,11 @@ export class BackingDirectory {
     if (!shift) {
       shift = shifts[index] = { min: 0, max: 0 };
       for (const id of entities) {
-        const y = this.shiftOf(id, level);
-        if (y < shift.min) shift.min = y; else if (y > shift.max) shift.max = y;
+        const slot = this.slots.get(id), y = level.get(id) ?? 0;
+        if (slot === undefined) continue;
+        // Without a mesh of its own both are infinite the other way, and nothing moves.
+        shift.min = Math.min(shift.min, y - this.columns[slot * COLUMNS + LIFT + 1]);
+        shift.max = Math.max(shift.max, y - this.columns[slot * COLUMNS + LIFT]);
       }
     }
     return { min: [min[0], min[1] + shift.min, min[2]], max: [max[0], max[1] + shift.max, max[2]] };

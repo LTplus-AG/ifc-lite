@@ -11,22 +11,29 @@ import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { buildClashCatalog } from '@/lib/clash/clash-catalog';
 import { gatherReleasedElements } from '@/lib/clash/clash-released-shapes';
+import { atOneStoreyHeight } from '@/lib/clash/one-storey-height';
 import { bringToLevel, heldLift } from '@/lib/held-lift';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { enqueueInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { buildShardBytes } from '@/test/instanced-shard-fixture';
 import { FLAT, INSTANCED, at, cleanUp, exported, load, move, queueExploded, storeOf, triangle, unmount } from '@/test/moved-shapes-fixture';
 import { ReadbackRaycastFeeder, type ReadbackRaycastHost } from './readback-raycast-feeder';
+import { BackingDirectory, ChunkBuilder, meshFrameBounds } from './backing-directory';
+import { prepareReleasedExport } from './export-readback';
+import { placeArrivingShard, subscribeShapeMoves } from './moved-shapes';
 import { releasedGeometryMetadata } from './released-geometry-metadata';
 import { placedReleasedBatches } from './released-scene-replay-run';
 import { MOVED_ATTEMPTS, ShapesMovedError } from './shapes-moved';
 import { leaseStoreMeshes } from './store-mesh-readback';
+import { currentLevel } from './stored-placement';
 
 afterEach(cleanUp);
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -136,12 +143,87 @@ it('#14895 a cut finds released shapes at the height they were switched to', asy
   const loaded = await loadWalls(t), meshes = loaded.model.geometryResult!.meshes.slice(0, 1);
   await loaded.release();
   await explode(7, loaded);
-  const cut = async (y: number) => {
-    const lease = await leaseStoreMeshes(loaded.tap, [{ modelId: loaded.model.id, meshes: loaded.model.geometryResult!.meshes }], meshes, { slab: { normal: [0, 1, 0], min: y, max: y } });
-    lease.release();
-    return lease.meshes.map((mesh) => at(mesh)[1]);
-  };
-  assert.deepEqual(await cut(7.5), [7]);
+  assert.deepEqual(await cut(loaded, meshes, 7.5), [7]);
+});
+
+/** The heights of the `wanted` meshes that a level cut at `y` finds. */
+async function cut(loaded: Loaded, wanted: readonly MeshData[], y: number): Promise<number[]> {
+  const lease = await leaseStoreMeshes(loaded.tap, [{ modelId: loaded.model.id, meshes: loaded.model.geometryResult!.meshes }], wanted, { slab: { normal: [0, 1, 0], min: y, max: y } });
+  lease.release();
+  return lease.meshes.map((mesh) => at(mesh)[1]);
+}
+
+for (const [stored, now] of [[0, 7], [7, 0]]) {
+  it(`#14895 an element with a mesh of its own and one it shares with others is found after a switch from ${stored} to ${now}`, async (t) => {
+    const loaded = await load(t), shared = triangle(FLAT), { meshes } = loaded.model.geometryResult!;
+    Object.assign(loaded.model, { ifcDataStore: await storeOf(FLAT) });
+    shared.entityIds = new Uint32Array([FLAT, FLAT, 61]); // stays where it is, as the scene cannot lift one element of it
+    await act(async () => useViewerStore.setState({ models: new Map([[loaded.model.id, loaded.model]]) }));
+    meshes.push(shared);
+    loaded.scene.addMeshData(shared);
+    await act(async () => useViewerStore.setState((s) => ({ models: new Map(s.models) })));
+    await explode(stored, loaded);
+    await loaded.release();
+    assert.ok(tap(loaded).directory.chunksOf(FLAT).length === 2, 'setup: in two chunks');
+    await explode(now, loaded);
+    assert.deepEqual(await cut(loaded, meshes.slice(0, 1), now + 0.5), [now]);
+    const { min, max } = releasedGeometryMetadata()!.bounds(loaded.model.id, FLAT)!;
+    assert.deepEqual([min[1], max[1]], [0, now + 1], 'the box is exact');
+  });
+}
+
+it('#14895 the boxes cover the meshes of an element that were stored at different lifts', () => {
+  const directory = new BackingDirectory(), [low, high] = [triangle(FLAT), triangle(FLAT)];
+  bringToLevel([high], new Map([[FLAT, 7]]));
+  [low, high].forEach((mesh, index) => {
+    const built = new ChunkBuilder(), bounds = meshFrameBounds(mesh);
+    directory.noteMesh(mesh, index, bounds);
+    built.add(mesh, 84, bounds);
+    directory.sealChunk(index, built);
+  });
+  for (const y of [7, 0, 3]) {
+    const level = new Map([[FLAT, y]]);
+    assert.deepEqual(directory.chunksIntersecting([0, y + 0.4, 0], [1, y + 0.6, 0], level), [0, 1], `both at ${y}`);
+    assert.deepEqual(directory.entityBounds(FLAT, level), { min: [0, y, 0], max: [1, y + 1, 0] });
+  }
+  assert.deepEqual(directory.entityBounds(FLAT), { min: [0, 0, 0], max: [1, 8, 0] }, 'as stored');
+});
+
+it('#14895 the lifts last asked for do not keep closed models', async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const models = (() => {
+    const store = {} as NonNullable<FederatedModel['ifcDataStore']>, open = new Map([['A', { id: 'A', ifcDataStore: store } as FederatedModel]]);
+    useViewerStore.setState({ models: open, appliedEntityLevelOffsets: new Map([['A', { store, offsets: new Map([[FLAT, 7]]), geometryRefs: new Map() }]]) });
+    assert.equal(currentLevel().get(FLAT), 7);
+    assert.equal(currentLevel(), currentLevel());
+    useViewerStore.setState({ models: new Map(), appliedEntityLevelOffsets: new Map() });
+    return [new WeakRef<object>(open), new WeakRef<object>(store)];
+  })();
+  for (let i = 0; i < 10 && models.some((ref) => ref.deref()); i++) { await new Promise((resolve) => setTimeout(resolve, 0)); gc(); }
+  assert.deepEqual(models.map((ref) => ref.deref()), [undefined, undefined]);
+});
+
+it('#14895 an arriving part looks up its own elements only, not every lifted one', (t) => {
+  const none = () => {};
+  t.after(subscribeShapeMoves({ rewritten: none, instancesMoved: none, instancesLifted: none, movesOf: () => new Map([[8, [0, 5, 0]]]) }));
+  const level = new Map([[8, 7], [9, 7]]);
+  for (const walk of ['entries', 'keys', 'values', 'forEach', Symbol.iterator] as const) Object.defineProperty(level, walk, { value: () => assert.fail('went through all lifts') });
+  const instance = (entityId: number) => ({ entityId, transform: new Float32Array(16) });
+  const placed = placeArrivingShard('A', { templates: [], instances: [instance(8), instance(9)] } as unknown as Parameters<typeof placeArrivingShard>[1], level);
+  assert.deepEqual(placed.instances.map(({ transform, offset }) => [transform[11], offset]), [[0, [0, -0, 5]], [7, undefined]]);
+});
+
+it('#14895 a read that fails while it copies shapes to their height lets go of them', async (t) => {
+  const loaded = await load(t);
+  await loaded.release();
+  await explode(7, loaded);
+  const { reader } = tap(loaded), real = globalThis.Float32Array;
+  (await reader.leaseEntity(FLAT, { height: 'drawn' })).release(); // decoded, and still at the stored height
+  globalThis.Float32Array = class extends real { constructor(...args: never[]) { super(...args as []); throw new RangeError('Array buffer allocation failed'); } } as never;
+  try { await assert.rejects(reader.leaseEntity(FLAT), /allocation failed/); } finally { globalThis.Float32Array = real; }
+  reader.clear();
+  assert.equal(reader.retainedBytes, 0);
 });
 
 it('#14895 a read of repeated shapes that is overtaken by a move ends, and an export starts again', async (t) => {
@@ -169,6 +251,45 @@ it('#14895 a read of repeated shapes that is overtaken by a move ends, and an ex
   reads = 0; moves = Infinity;
   await assert.rejects(exported(loaded), /moved during every attempt/);
   assert.equal(reads, MOVED_ATTEMPTS);
+});
+
+it('#14895 an export starts again when Exploded is switched on during one model and off during the next', async (t) => {
+  const loaded = await load(t), { model, scene } = loaded, other = { ...model, id: `${model.id}-b`, idOffset: 100,
+    geometryResult: { ...model.geometryResult!, meshes: [triangle(101)] } };
+  scene.addMeshData(other.geometryResult.meshes[0]);
+  await act(async () => useViewerStore.setState({ models: new Map([[model.id, model], [other.id, other]]) }));
+  await loaded.release();
+  const level = (y: number) => act(() => useViewerStore.setState({ appliedEntityLevelOffsets: new Map(y === 0 ? []
+    : [[model.id, { store: model.ifcDataStore!, offsets: new Map([[FLAT, y], [101, y]]), geometryRefs: new Map() }]]) }));
+  const steps = [7, 0];
+  for (const { id } of [model, other]) {
+    const { reader } = loaded.tap.backing(id)!, real = reader.leaseChunks.bind(reader);
+    // Switched when the model has been read, so each model alone is read at one height.
+    reader.leaseChunks = async (...args) => {
+      const lease = await real(...args);
+      return { ...lease, release: () => { lease.release(); const y = steps.shift(); if (y !== undefined) level(y); } };
+    };
+  }
+  const { flat } = await prepareReleasedExport(useViewerStore.getState(), scene, [model.id, other.id]);
+  assert.equal(steps.length, 0, 'setup: switched there and back');
+  assert.deepEqual([...flat.values()].map((mesh) => at(mesh)[1]), [0, 0]);
+});
+
+it('#14895 an export and a clash run read released shapes five times at most when they never stand still', async (t) => {
+  const loaded = await loadWalls(t);
+  await loaded.release();
+  const { reader } = tap(loaded), real = reader.leaseChunks.bind(reader);
+  let reads = 0;
+  reader.leaseChunks = async (...args) => {
+    const lease = await real(...args);
+    await explode(++reads % 2 ? 7 : 0, loaded);
+    return lease;
+  };
+  await assert.rejects(exported(loaded), /moved during every attempt/);
+  assert.equal(reads, 2 * MOVED_ATTEMPTS, 'two chunks each time');
+  reads = 0;
+  await assert.rejects(atOneStoreyHeight(new AbortController().signal, () => gatherReleasedElements()), { why: 'storeysKeptMoving' });
+  assert.equal(reads, 2 * MOVED_ATTEMPTS, 'two chunks each time');
 });
 
 it('#14895 store meshes in several chunks are leased at one height', async (t) => {

@@ -27,7 +27,7 @@ import { activeGeometryBackingTap } from './backing-debug-hook';
 import { GeometryNotBackedError } from './backing-reader';
 import { type BackingSource, GeometryUnavailableError, meshIsResident } from './geometry-readback';
 import { readInstancedOccurrences } from './instanced-readback';
-import { readWhileInPlace } from './shapes-moved';
+import { readOnceInPlace, readWhileInPlace } from './shapes-moved';
 import { leaseStoreMeshes } from './store-mesh-readback';
 import { storeGeometryOwners, type StoreGeometryOwner } from './store-geometry-owners';
 import { geometryOwnerNeedsReadback, type GeometryOwnerScene } from './geometry-owner-residency';
@@ -55,6 +55,8 @@ export async function prepareReleasedExport(
   modelIds?: Iterable<string>, budgetBytes = DEFAULT_EXPORT_READBACK_BYTES,
   /** Called in the tick a model's occurrences were placed; throws when that is not where the export needs them (#14770). */
   assertInPlace: (modelId: string) => void = () => {},
+  /** The caller starts again itself if the shapes move. */
+  once = false,
 ): Promise<ReleasedExportGeometry> {
   const tap = activeGeometryBackingTap();
   // A federation can publish its next model before that model has geometry.
@@ -62,7 +64,7 @@ export async function prepareReleasedExport(
   // Preserve shard-only geometry and reject explicitly missing model owners.
   const sources = new Map(storeGeometryOwners(state).map((owner) => [owner.modelId, owner]));
   const requested = [...(modelIds ?? sources.keys())];
-  return readWhileInPlace(() => requested.map((modelId) => tap?.backing(modelId)?.placement), 'current',
+  return (once ? readOnceInPlace : readWhileInPlace)(() => requested.map((modelId) => tap?.backing(modelId)?.placement), 'current',
     () => readScope(state, scene, tap, sources, requested, budgetBytes, assertInPlace));
 }
 
@@ -98,7 +100,7 @@ async function readScope(
     const meshes = sources.get(modelId)?.geometryResult?.meshes ?? [];
     const released = meshes.filter((mesh) => !meshIsResident(mesh));
     if (released.length > 0) {
-      const lease = await leaseStoreMeshes(tap, [{ modelId, meshes }], released, { budgetBytes });
+      const lease = await leaseStoreMeshes(tap, [{ modelId, meshes }], released, { budgetBytes, once: true });
       released.forEach((mesh, i) => flat.set(mesh, lease.meshes[i]));
       // The copies live on through the map; the lease only pinned the decode cache.
       lease.release();

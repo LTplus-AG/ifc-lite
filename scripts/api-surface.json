@@ -6379,6 +6379,8 @@
     "MergedExporter: class"
   ],
   "@ifc-lite/export/step-records": [
+    "HOST_FEATURE_RELATIONS: const",
+    "HostFeatureRelation: interface",
     "effectiveCreatedRecord: function",
     "effectiveReferencers: function",
     "effectiveSourceRecord: function",

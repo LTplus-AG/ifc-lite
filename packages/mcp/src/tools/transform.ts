@@ -224,7 +224,7 @@ const modelExtract: Tool = {
   name: 'model_extract',
   title: 'Extract entities to a standalone IFC',
   description:
-    'Extract a standalone IFC from the union of selectors. Keeps referenced records, hosted openings and fillers, spatial ancestors, project context and attached metadata including materials, property/quantity sets, types and documents. Extraction is not redaction. Use model_anonymize and inspect before sharing. Unsaved edits cause reserialization.',
+    'Extract a standalone IFC from the union of selectors. Keeps referenced records, hosted openings and fillers, spatial ancestors, project context, materials, property/quantity sets, types and documents. Extraction is not redaction: use model_anonymize and inspect before sharing. Unsaved edits cause reserialization.',
   scope: 'export',
   annotations: FILE_WRITE_ANNOTATIONS,
   inputSchema: {
@@ -233,9 +233,9 @@ const modelExtract: Tool = {
       model_id: { type: 'string', description: 'Source model; optional when one model is loaded.' },
       file_path: { type: 'string', description: 'Output .ifc path, inside the allowed paths.' },
       global_ids: { ...stringList, description: 'Products by GlobalId.' },
-      express_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Entities by express id in the source file.' },
-      types: { ...stringList, description: 'Every entity of these IFC types, subtypes included (IfcWall selects IfcWallStandardCase).' },
-      storeys: { ...stringList, description: 'The storey plus its elements: those contained in it or in a space it aggregates (openings and parts follow their host), and unassigned elements placed under it. Token: GlobalId, #id, or exact Name (else LongName); a bare number is a storey id first, a Name otherwise, refused when it is both.' },
+      express_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Entities by source express id.' },
+      types: { ...stringList, description: 'Entities of these IFC types, subtypes included.' },
+      storeys: { ...stringList, description: 'The storey plus elements contained in it or its aggregated spaces (openings and parts follow their host), and unassigned elements placed under it. Token: GlobalId, #id, or exact Name (else LongName); a bare number is a storey id first, else a Name, refused when both.' },
     },
     required: ['file_path'],
     additionalProperties: false,
@@ -285,7 +285,7 @@ const modelExtract: Tool = {
       const subset = buildSubset(seeds, parsed);
       const out = Buffer.from(serializeSubset(subset, parsed), 'latin1');
       await writeTransformOutput(ctx, [m], filePath, out);
-      const reported = exportWarnings(warnings);
+      const reported = exportWarnings([...warnings, ...(subset.warnings ?? [])]);
       return okResult(
         `Extracted ${seeds.size} selected entities into ${subset.keep.size} instances: ${filePath}.${reported.text}`,
         { filePath, bytes: out.length, seedCount: seeds.size, instanceCount: subset.keep.size, ...reported.fields },

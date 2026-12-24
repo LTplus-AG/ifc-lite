@@ -44,6 +44,8 @@ const CONNECT_DEPTH_CHOICES = [1, 2, 3] as const;
 export function RelationTogglePanel({ options, onChange, related }: RelationTogglePanelProps) {
   const { t } = useTranslation();
   const voidsOn = options.IfcRelVoidsElement ?? true;
+  const projectionsOn = options.IfcRelProjectsElement ?? true;
+  const surfaceFeaturesOn = options.IfcRelAdheresToElement ?? true;
   const fillsOn = options.IfcRelFillsElement ?? true;
   const aggregatesOn = (options.IfcRelAggregates ?? 'both') !== 'none';
   const typeOn = options.IfcRelDefinesByType ?? true;
@@ -56,6 +58,16 @@ export function RelationTogglePanel({ options, onChange, related }: RelationTogg
       key: 'voids', labelKey: 'anonymizedExport.relations.openingsLabel', on: voidsOn,
       count: groupCount(related, ['IfcRelVoidsElement']),
       onToggle: (checked) => onChange({ IfcRelVoidsElement: checked }),
+    },
+    {
+      key: 'projects', labelKey: 'anonymizedExport.relations.projectionsLabel', on: projectionsOn,
+      count: groupCount(related, ['IfcRelProjectsElement']),
+      onToggle: (checked) => onChange({ IfcRelProjectsElement: checked }),
+    },
+    {
+      key: 'adheres', labelKey: 'anonymizedExport.relations.surfaceFeaturesLabel', on: surfaceFeaturesOn,
+      count: groupCount(related, ['IfcRelAdheresToElement']),
+      onToggle: (checked) => onChange({ IfcRelAdheresToElement: checked }),
     },
     {
       key: 'fills', labelKey: 'anonymizedExport.relations.fillingsLabel', on: fillsOn,

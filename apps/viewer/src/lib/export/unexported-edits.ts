@@ -3,13 +3,33 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
-import { collectChangedModels, totalChangeCount } from './model-changes.js';
+import { hasPendingScheduleEdits } from '@/store/slices/pending-outside-view';
+import { countGeneratedTasks } from '@/store/slices/schedule-edit-helpers';
+import { collectChangedModels } from './model-changes.js';
+
+/** Unsaved changes per open model: what an export would write, and work that no export can write, which is lost all the same. */
+export function unsavedChanges(): Map<string, number> {
+  const state = useViewerStore.getState();
+  const counts = new Map(collectChangedModels(state).models.map(({ id, changeCount }) => [id, changeCount]));
+  for (const id of state.models.keys()) {
+    if (!counts.has(id) && (state.mutationViews.get(id)?.hasPendingChanges() || hasPendingScheduleEdits(state, id))) counts.set(id, 1);
+  }
+  return counts;
+}
+
+/** A generated or edited schedule that belongs to no open model, so {@link unsavedChanges} does not have it. */
+function hasUnownedSchedule(): boolean {
+  const state = useViewerStore.getState();
+  return state.scheduleData !== null && (state.scheduleIsEdited || countGeneratedTasks(state.scheduleData) > 0)
+    && collectChangedModels(state).scheduleTargetModelId === null
+    && (state.scheduleSourceModelId === null || !state.models.has(state.scheduleSourceModelId));
+}
 
 /** What the user can lose with the open models, and the state it was counted in. */
 export function unexportedEdits() {
   const state = useViewerStore.getState();
   return {
-    count: totalChangeCount(collectChangedModels(state)),
+    count: [...unsavedChanges().values()].reduce((sum, count) => sum + count, hasUnownedSchedule() ? 1 : 0),
     version: [state.mutationVersion, state.georefMutations, state.scheduleData, state.scheduleIsEdited, state.scheduleSourceModelId] as const,
   };
 }

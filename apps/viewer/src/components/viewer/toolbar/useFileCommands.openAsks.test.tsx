@@ -15,7 +15,10 @@ import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { useIfc } from '@/hooks/useIfc';
 import { resolve } from '@/i18n/registry';
+import { collectChangedModels } from '@/lib/export/model-changes';
 import { unexportedEdits } from '@/lib/export/unexported-edits';
+import { loadDemoLayerStack } from '@/lib/layers/demo-stack';
+import { loadDemoProject } from '@/lib/tours/demo-kit';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
 import { LayersPanel } from '../layers/LayersPanel.js';
@@ -134,6 +137,49 @@ for (const { way, files, start } of WAYS) {
     });
   });
 }
+
+describe('Unexported edits and the buttons that load a sample (#14927)', () => {
+  const serve = (t: TestContext) => t.mock.method(globalThis, 'fetch', async () => new Response(await sample('hello-wall.ifcx').arrayBuffer()));
+
+  for (const [what, load] of [['layer stack', loadDemoLayerStack], ['project', loadDemoProject]] as const) {
+    it(`the sample ${what} is not loaded on Cancel, and its caller learns it`, async (t: TestContext) => {
+      await openViewer();
+      const before = stores();
+      serve(t);
+      const refused = assert.rejects(load(), /The open models stay open/);
+      await answer('Cancel');
+      await refused;
+      assert.deepEqual(stores(), before);
+      assert.equal(state().loading, false);
+      assert.equal(unexported(), 1);
+    });
+  }
+
+  it('the sample layer stack is loaded once the user agrees', async (t: TestContext) => {
+    await openViewer();
+    serve(t);
+    const loaded = loadDemoLayerStack();
+    await agree();
+    await loaded;
+    await waitFor(() => state().layerStack.length === 3 && !state().loading, 'the stack is open');
+    assert.equal(names().includes(OPEN), false);
+    assert.equal(unexported(), 0);
+  });
+});
+
+it('Open also asks about an edited schedule that no export can write (#14927)', async () => {
+  const container = await openViewer({ edited: false });
+  act(() => {
+    state().setScheduleData({ hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [], tasks: [{ expressId: 42, globalId: 'task', name: 'Pour',
+      isMilestone: false, childGlobalIds: [], productExpressIds: [1], productGlobalIds: [], controllingScheduleGlobalIds: [] }] });
+    state().updateTask('task', { name: 'Cast' });
+  });
+  assert.equal(collectChangedModels(state()).models.length, 0, 'an IFCX model takes no schedule, so the export has nothing to write');
+  choose(container, '#file-input-open', [sample('hello-wall.ifcx')]);
+  await answer('Cancel');
+  assert.deepEqual(names(), [OPEN]);
+  assert.deepEqual(state().scheduleData?.tasks.map(({ name }) => name), ['Cast']);
+});
 
 describe('Unexported edits and loading the model again for a geometry setting (#14927)', () => {
   it('asks, and Cancel keeps the edits and the offer to load it again', async () => {

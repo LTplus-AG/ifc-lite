@@ -16,6 +16,7 @@
  */
 
 import { isFeatureEnabled } from '@/lib/features';
+import { requestReplacingLoad } from '@/lib/load-request';
 import type { IfcxFile, IfcxNode, ProvenanceBase } from '@ifc-lite/ifcx';
 import {
   computeLayerId,

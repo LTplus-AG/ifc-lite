@@ -153,6 +153,7 @@ export const propertiesRu = {
   "properties.rawStepRow.saveTooltip": "Сохранить (Enter)",
   "properties.rawStepRow.cancelTooltip": "Отменить (Esc)",
   "properties.rawStepRow.editTooltip": "Редактировать",
+  'properties.rawStepRow.listOrTyped': 'Списки и типизированные значения изменяются на панели скриптов',
   "properties.precisionGrid.loadedBadge": "сетка",
   "properties.precisionGrid.loadedTooltip": "Для {region} загружена высокоточная сетка NTv2/GeoTIFF.",
   "properties.precisionGrid.loadedDetail": "Точность преобразования геодезического датума лучше дециметра с помощью {filename}.",

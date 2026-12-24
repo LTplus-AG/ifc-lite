@@ -153,6 +153,7 @@ export const propertiesDe = {
   "properties.rawStepRow.saveTooltip": "Speichern (Enter)",
   "properties.rawStepRow.cancelTooltip": "Abbrechen (Esc)",
   "properties.rawStepRow.editTooltip": "Bearbeiten",
+  'properties.rawStepRow.listOrTyped': 'Listen und typisierte Werte lassen sich nur im Skriptbereich bearbeiten',
   "properties.precisionGrid.loadedBadge": "Gitter",
   "properties.precisionGrid.loadedTooltip": "Präzisionsgitter NTv2/GeoTIFF für {region} geladen.",
   "properties.precisionGrid.loadedDetail": "Genauigkeit des Datumswechsels unter einem Dezimeter über {filename}.",

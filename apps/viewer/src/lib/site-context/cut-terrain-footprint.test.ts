@@ -363,17 +363,17 @@ test('a pad can be cut 20 times in a row at the same place on detailed terrain (
     near(planArea(terrain()), SURFACE - PAD);
     assert.equal(hasGround(terrain(), 0.6, 0.2), false);
   }
-  // Rounding at the edge of the pad adds some vertices with every cut.
-  assert.ok(vertexCount(terrain()) < before * 1.5, `got ${vertexCount(terrain())}`);
+  assert.ok(vertexCount(terrain()) < before + 500, `got ${vertexCount(terrain())}`);
 });
 
-test('after the model moved, a cut opens a pad under it as well (#14742)', async () => {
+test('after the model moved, a cut opens a pad under it and closes the old one (#14745)', async () => {
   const { cut, move, terrain } = modelOnTerrain([terrainGrid()]);
   assert.equal(await cut(), true);
   move(40.3, -30.7);
   assert.equal(await cut(), true);
-  near(planArea(terrain()), SURFACE - 2 * PAD);
+  near(planArea(terrain()), SURFACE - PAD);
   assert.equal(hasGround(terrain(), 40.3, -30.7), false);
+  assert.equal(hasGround(terrain(), 0.3, 0.1), true);
   assert.ok(vertexCount(terrain()) < 10_201 + 1_000);
 });
 
@@ -426,7 +426,7 @@ test('a second cut keeps the look and the place the terrain got after the first 
   move(40.3, -30.7);
   assert.equal(await cut(), true);
   const after = terrain()[0]!;
-  near(planArea(terrain()), SURFACE - 2 * PAD);
+  near(planArea(terrain()), SURFACE - PAD);
   assert.equal(after.textureRef?.textureId, -3);
   assert.deepEqual(after.color, [1, 1, 1, 1]);
   for (let i = 0; i < after.positions.length / 3; i += 1) {

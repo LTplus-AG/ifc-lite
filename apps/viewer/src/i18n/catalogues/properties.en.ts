@@ -193,6 +193,7 @@ export const propertiesEn = {
   'properties.rawStepRow.saveTooltip': 'Save (Enter)',
   'properties.rawStepRow.cancelTooltip': 'Cancel (Esc)',
   'properties.rawStepRow.editTooltip': 'Edit',
+  'properties.rawStepRow.listOrTyped': 'Lists and typed values must be edited from the script panel',
 
   // PrecisionGridBadge
   'properties.precisionGrid.loadedBadge': 'grid',

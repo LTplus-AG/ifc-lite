@@ -24,6 +24,7 @@ import type { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import { findStepRecordInBlock, type DecodedStepRecord } from './step-record-decode.js';
 import { fetchStepRecords, MAX_BLOCK_READ_BYTES, type UnboundedFileReader } from './step-record-fetch.js';
+import type { ProductBoundsSource } from './unbounded-product-bounds.js';
 import type { HydrationChangeEvent } from './use-unbounded-hydration.js';
 import {
   decodeEntitySummary, estimateHydratedEntryBytes, extractDirectTypePropertySetIds, hydrateEntitySets,
@@ -60,6 +61,8 @@ export class UnboundedDataStore implements IfcDataStore {
   entityCount = 0;
   parseTime = 0;
   lengthUnitScale = 1.0;
+  /** Finds where elements are (#14750). Null while no tile layer is bound. */
+  productBounds: ProductBoundsSource | null = null;
 
   private readonly file: UnboundedFileReader;
   blocks: EntityBlockIndex;

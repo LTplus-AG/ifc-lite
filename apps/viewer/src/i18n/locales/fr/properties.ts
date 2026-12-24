@@ -153,6 +153,7 @@ export const propertiesFr = {
   "properties.rawStepRow.saveTooltip": "Enregistrer (Entrée)",
   "properties.rawStepRow.cancelTooltip": "Annuler (Échap)",
   "properties.rawStepRow.editTooltip": "Modifier",
+  'properties.rawStepRow.listOrTyped': 'Les listes et les valeurs typées se modifient dans le panneau de script',
   "properties.precisionGrid.loadedBadge": "grille",
   "properties.precisionGrid.loadedTooltip": "Grille de précision NTv2/GeoTIFF chargée pour {region}.",
   "properties.precisionGrid.loadedDetail": "Précision de transformation géodésique inférieure au décimètre via {filename}.",

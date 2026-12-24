@@ -51,6 +51,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
   private attributeExtractor: AttributeExtractor | null = null;
   private predefinedSetNames: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | undefined;
+  protected override hasGlobalId(id: number): boolean { return Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
   private expressIdFloor(): number { return Math.max(this.sourceWatermark + 1, this.minNextExpressId()); }
 
   constructor(private readonly baseTable: PropertyTable | null, private readonly modelId: string) {
@@ -59,6 +60,7 @@ export class MutablePropertyView extends MutableOverlayState {
       modelId,
       transact: (edit, record) => runSparseAtomic(this, edit, record),
       capture: () => this.overlayState(),
+      hasGlobalId: id => this.hasGlobalId(id),
       rebuild: snapshot => {
         const draft = this.detachedReadView(snapshot);
         draft.configureExpressIdAllocator(() => this.expressIdFloor());
@@ -66,7 +68,7 @@ export class MutablePropertyView extends MutableOverlayState {
         return draft.overlayState();
       },
       matches: snapshot => this.matchesOverlayState(snapshot),
-      publish: (snapshot, changedIds) => this.restoreOverlayState(snapshot, undefined, changedIds),
+      publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
       draft: (snapshot, minNextExpressId = 1) => {
         const draft = this.detachedReadView(snapshot);
         draft.configureExpressIdAllocator(() => Math.max(minNextExpressId, this.expressIdFloor()));
@@ -86,7 +88,7 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
     snapshot.attributeExtractor = this.attributeExtractor;
     snapshot.predefinedSetNames = this.predefinedSetNames;
-    snapshot.restoreOverlayState(state, this.getMutationRevision());
+    snapshot.restoreOverlayState(state, this);
     return snapshot;
   }
 
@@ -224,7 +226,7 @@ export class MutablePropertyView extends MutableOverlayState {
   removePositionalMutation(entityId: number, index: number): void {
     const entityMap = this.positionalAttrMutations.get(entityId);
     if (!entityMap) return;
-    if (entityMap.delete(index)) this.markOverlayChanged(entityId);
+    if (entityMap.delete(index)) this.markAttributeChanged(entityId, index);
     if (entityMap.size === 0) this.positionalAttrMutations.delete(entityId);
     this.indexAttributeOverride(entityId);
   }
@@ -386,14 +388,13 @@ export class MutablePropertyView extends MutableOverlayState {
       deleteQuantityMutation: (id, k) => this.deleteQuantityMutation(id, k),
       setAttributeMutation: (id, k, m) => this.setAttributeMutation(id, k, m),
       deleteAttributeMutation: (id, k) => this.deleteAttributeMutation(id, k),
-      markOverlayChanged: id => this.markOverlayChanged(id),
+      markOverlayChanged: (id, shapeless) => this.markOverlayChanged(id, shapeless), markAttributeChanged: (id, attribute) => this.markAttributeChanged(id, attribute),
       indexAttributeOverride: id => this.indexAttributeOverride(id),
       captureSetOverlay: (kind, id, name) => this.captureSetOverlay(kind, id, name),
       stampSetOverlay: (m, b) => this.stampSetOverlay(m, b),
       pushHistory: m => this.mutationHistory.push(m),
       replaceHistory: next => { this.mutationHistory = next; },
-      resetExpressIdAllocator: () => this.resetExpressIdAllocator(),
-      allocateCreationPosition: () => ++this.nextAllocatedId,
+      resetExpressIdAllocator: () => this.resetExpressIdAllocator(), allocateCreationPosition: () => ++this.nextAllocatedId,
     };
   }
 }

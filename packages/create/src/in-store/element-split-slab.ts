@@ -56,7 +56,7 @@ function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnviro
     case 'IfcRoof': return { expressId: addRoofToStore(editor, anchor, params).roofId, element: { kind: 'roof', params } };
     case 'IfcPlate': return { expressId: addPlateToStore(editor, anchor, params).plateId, element: { kind: 'plate', params } };
     default: {
-      const params = { ...base, Height: thickness };
+      const params = { ...base, Height: thickness, ...(env.external ? { PredefinedType: 'EXTERNAL' } : {}) };
       return { expressId: addSpaceToStore(editor, anchor, params).spaceId, element: { kind: 'space', params } };
     }
   }

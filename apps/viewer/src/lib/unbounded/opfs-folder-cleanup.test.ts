@@ -67,13 +67,13 @@ afterEach(() => {
 });
 
 /** What the page sees of the browser's storage. */
-function usePage(opfs: FolderOpfs): void {
+function installPage(opfs: FolderOpfs): void {
   const page = opfs.env({});
   for (const name of ['storage', 'locks'] as const) Object.defineProperty(navigator, name, { configurable: true, value: page[name] });
 }
 /** The storage check of a load of file `name`, which needs 512 MiB: true when it may go on, else the reason why not. */
 async function check(opfs: FolderOpfs, name: string, client = tab(opfs)): Promise<true | string> {
-  usePage(opfs);
+  installPage(opfs);
   const { supported, reason } = await checkStorageAndMakeRoom(client, name, 1);
   return supported || String(reason);
 }
@@ -624,7 +624,7 @@ describe('opening a large file with little space left (#14767)', () => {
   let storage: MemoryStorageWorker;
   /** True when the load passed the storage check, else the reason why not. */
   async function admitted(opfs: FolderOpfs, fileBytes?: number): Promise<true | string> {
-    usePage(opfs);
+    installPage(opfs);
     Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class { constructor() { return storage = new MemoryStorageWorker(opfs); } } });
     const renderer = { getGPUDevice: () => ({}), getExternalTileLayer: () => null } as unknown as Renderer;
     const file = new File(['ISO-10303-21;'], 'new.ifc');

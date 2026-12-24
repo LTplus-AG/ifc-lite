@@ -101,7 +101,7 @@ export function buildIfc5EntityMaps(
     const id = row.expressId;
     if (isOmitted(id)) continue;
     let name = row.name;
-    if (!name) name = spatialNodeNames.get(id) || '';
+    if (!name && !row.nameEdited) name = spatialNodeNames.get(id) || '';
     if (!name) {
       if (row.type !== 'IFCUNCLASSIFIED') name = stepTypeToClassName(row.type);
     }

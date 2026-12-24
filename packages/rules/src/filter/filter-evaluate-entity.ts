@@ -254,8 +254,8 @@ function evaluateRule(
     case 'ifcType':
       return setOpMatches(rule.op, fields.ifcType, rule.values);
     case 'predefinedType': {
-      // No columnar accessor - resolve from the source buffer, per-store (#1462). A live edit (#4946) wins.
-      const pt = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType')
+      // No columnar accessor - resolve from the source buffer, per-store (#1462). A live edit (#4946, #14993) wins.
+      const pt = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType', ctx.store)
         ?? ctx.options.predefinedTypeOf?.(expressId)
         ?? resolveEntityPredefinedType(ctx.store, expressId)
         ?? '';
@@ -313,5 +313,5 @@ function relatingTypeNameOf(ctx: EvalContext, expressId: number): string | undef
   if (!ctx.store.relationships) return null;
   const typeIds = ctx.store.relationships.getRelated(expressId, RelationshipType.DefinesByType, 'inverse');
   if (typeIds.length === 0) return null;
-  return ctx.table.getNameOrUndefined(typeIds[0]);
+  return effectiveFilterFields(ctx.store, ctx.mutationView, typeIds[0]).name;
 }

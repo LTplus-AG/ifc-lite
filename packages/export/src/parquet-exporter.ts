@@ -15,6 +15,7 @@ import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
 import { appendCreatedParquetEntityRows } from './parquet-created-entity-rows.js';
+import { createSchemaSlotLookup, effectiveSourceRootFields } from './effective-root-fields.js';
 import { parquetRelationshipRows } from './parquet-relationship-rows.js';
 import { buildIndexBufferColumns, buildMeshColumns, buildVertexBufferColumns } from './parquet-geometry-tables.js';
 import { buildParquetMetadata } from './parquet-metadata.js';
@@ -166,6 +167,24 @@ export class ParquetExporter {
             DefinedByType: Array.from(entities.definedByType),
             GeometryIndex: Array.from(entities.geometryIndex),
         };
+        if (this.mutationView) {
+            const slotsOf = createSchemaSlotLookup(this.store.schemaVersion);
+            for (let i = 0; i < expressId.length; i++) {
+                const id = expressId[i];
+                if (effective?.isDeleted(id)) continue;
+                const sourceType = exactTypeName(entities, id);
+                const fields = effectiveSourceRootFields(id, sourceType, columns.Type[i], {
+                    globalId: columns.GlobalId[i],
+                    name: columns.Name[i],
+                    description: columns.Description[i],
+                    objectType: columns.ObjectType[i],
+                }, this.mutationView, slotsOf);
+                columns.GlobalId[i] = fields.globalId;
+                columns.Name[i] = fields.name;
+                columns.Description[i] = fields.description;
+                columns.ObjectType[i] = fields.objectType;
+            }
+        }
         appendCreatedParquetEntityRows(columns, this.store, this.mutationView, effective);
         // Source rows retain their columnar order; live creations follow in
         // allocation order. Tombstones are filtered from both domains.

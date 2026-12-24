@@ -207,9 +207,9 @@ export function createLensDataProvider(
       const { ifcDataStore: store, mutationView } = resolved.entry;
       const id = resolved.expressId;
 
-      // Live edit wins (#5207), same lookup filter-evaluate.ts uses.
-      const edited = mutatedAttributeValue(mutationView, id, attrName);
-      if (edited !== undefined) return edited;
+      // Live edit wins (#5207, #14993), same lookup filter-evaluate.ts uses.
+      const edited = mutatedAttributeValue(mutationView, id, attrName, store);
+      if (edited !== undefined) return edited || undefined;
 
       // Fast path: columnar attributes stored during initial parse
       switch (attrName) {

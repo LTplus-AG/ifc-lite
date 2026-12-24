@@ -32,11 +32,22 @@ describe('explicit literal strings (#9876)', () => {
   });
 });
 
-describe('stepAttributeText (#14568)', () => {
+describe('stepAttributeText (#14568, #14993)', () => {
   it.each(['$', '*', '#42', "'quoted'", ''])('reads the marked text %j exactly', text => {
     expect(stepAttributeText(stepString(text))).toBe(text);
   });
-  it.each([['Wall', 'Wall'], ["'O''Brien'", "O'Brien"], ["'", "'"], ['$', ''], [null, ''], [undefined, ''], [3, ''], [{ real: 3 }, '']])('reads %j as %j', (value, text) => {
+  it.each([
+    ['Wall', 'Wall'],
+    ["'A'", "'A'"],
+    ["'O''Brien'", "'O''Brien'"],
+    ["'", "'"],
+    ['$', ''],
+    ['*', ''],
+    [null, ''],
+    [undefined, ''],
+    [3, ''],
+    [{ real: 3 }, ''],
+  ])('reads %j as %j', (value, text) => {
     expect(stepAttributeText(value)).toBe(text);
   });
 });

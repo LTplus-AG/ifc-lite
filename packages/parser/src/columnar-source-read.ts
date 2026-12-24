@@ -15,10 +15,8 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
-import {
-  findQuotedAttrRange,
-  hasAttrValueAt,
-} from './columnar-parser-attributes.js';
+import { findQuotedRootRanges, type BatchRootMetadata, type ByteRange } from './batch-root-attributes.js';
+import { hasAttrValueAt } from './columnar-parser-attributes.js';
 import { extractPropertyRelFast, extractRelFast } from './columnar-parser-relationships.js';
 
 function recordHasComment(record: Uint8Array): boolean {
@@ -70,13 +68,21 @@ export function extractPropertyRelFastFromSource(
 }
 
 export interface BlockedRootMetadataResult {
-  metadata: Map<number, { globalId: string; name: string | undefined }>;
+  metadata: Map<number, BatchRootMetadata>;
   geomHasRep: Uint8Array;
   otherHasRep: Uint8Array;
 }
 
+function decodeRange(rec: Uint8Array, range: ByteRange): string {
+  if (!range || range[1] <= range[0]) return '';
+  const raw = safeUtf8Decode(rec, range[0], range[1]);
+  return raw.includes("'") || raw.includes('\\')
+    ? decodeIfcString(raw.replace(/''/g, "'"))
+    : raw;
+}
+
 /**
- * Extract GlobalId, Name, and per-row `hasRepresentation` flags across all
+ * Extract GlobalId, Name, Description, ObjectType, and per-row `hasRepresentation` flags across all
  * three buckets in ONE file-offset-sorted sweep over a non-resident
  * {@link IfcSourceBytes} so the block cache inflates each compressed block
  * once instead of 5x.
@@ -93,8 +99,9 @@ export async function batchExtractRootMetadataFromBlockedSource(
   hasOwnRepSlot: (typeUpper: string) => boolean,
   getTypeUpper: (type: string) => string,
   yieldIfNeeded?: () => Promise<void>,
+  schemaVersion?: string,
 ): Promise<BlockedRootMetadataResult> {
-  const metadata = new Map<number, { globalId: string; name: string | undefined }>();
+  const metadata = new Map<number, BatchRootMetadata>();
   const geomLen = geometryRefs.length;
   const typeLen = typeObjectRefs.length;
   const otherLen = otherRelevantRefs.length;
@@ -136,12 +143,17 @@ export async function batchExtractRootMetadataFromBlockedSource(
       }
     }
 
-    const schema = getRootAttrIndices(ref.type);
+    const schema = getRootAttrIndices(ref.type, schemaVersion);
     const gidIndex = schema.known ? schema.globalId : 0;
     const nameIndex = schema.known ? schema.name : 2;
-    const gidRange = gidIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, gidIndex);
-    const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, nameIndex);
-    const commentSuspect = ((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec);
+    const descIndex = schema.known ? schema.description : 3;
+    const objIndex = schema.known ? schema.objectType : 4;
+    const found = findQuotedRootRanges(rec, 0, rec.byteLength, gidIndex, nameIndex, descIndex, objIndex);
+    const missed = (gidIndex >= 0 && found.globalId === null)
+      || (nameIndex >= 0 && found.name === null)
+      || (descIndex >= 0 && found.description === null)
+      || (objIndex >= 0 && found.objectType === null);
+    const commentSuspect = missed && recordHasComment(rec);
 
     // Duplicate ids: the contiguous path extracts the geometry, type and other buckets in turn, each overwriting the
     // last; within a bucket its comment fallback runs after the batch pass, so a comment-suspect row beats a plain
@@ -153,27 +165,31 @@ export async function batchExtractRootMetadataFromBlockedSource(
     winnerIndex.set(ref.expressId, rank);
 
     if (commentSuspect) {
-      const attrs = (fallback ??= new EntityExtractor(source)).extractEntity(ref)?.attributes ?? [];
-      const globalId = attrs[gidIndex];
-      const name = attrs[nameIndex];
+      const entity = (fallback ??= new EntityExtractor(source)).extractEntity(ref);
+      const attrs = entity?.attributes ?? [];
+      const enumIdx = entity?.enumAttrIndices;
+      const readStr = (slot: number): string | undefined => {
+        if (slot < 0) return undefined;
+        const raw = attrs[slot];
+        if (typeof raw !== 'string') return undefined;
+        if (!schema.known && enumIdx !== undefined && enumIdx.includes(slot)) return undefined;
+        return raw;
+      };
       metadata.set(ref.expressId, {
-        globalId: typeof globalId === 'string' ? globalId : '',
-        name: typeof name === 'string' ? name : undefined,
+        globalId: readStr(gidIndex) ?? '',
+        name: readStr(nameIndex),
+        description: readStr(descIndex) ?? '',
+        objectType: readStr(objIndex) ?? '',
       });
       continue;
     }
 
-    const globalId = gidRange && gidRange[1] > gidRange[0]
-      ? safeUtf8Decode(rec, gidRange[0], gidRange[1])
-      : '';
-    let name: string | undefined;
-    if (nameRange !== null) {
-      const rawName = nameRange[1] > nameRange[0]
-        ? safeUtf8Decode(rec, nameRange[0], nameRange[1])
-        : '';
-      name = rawName ? decodeIfcString(rawName.replace(/''/g, "'")) : '';
-    }
-    metadata.set(ref.expressId, { globalId, name });
+    metadata.set(ref.expressId, {
+      globalId: decodeRange(rec, found.globalId),
+      name: found.name !== null ? decodeRange(rec, found.name) : undefined,
+      description: decodeRange(rec, found.description),
+      objectType: decodeRange(rec, found.objectType),
+    });
   }
 
   return { metadata, geomHasRep, otherHasRep };

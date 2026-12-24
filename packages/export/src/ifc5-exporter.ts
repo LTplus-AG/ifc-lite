@@ -193,7 +193,7 @@ export class Ifc5Exporter {
       };
 
       // Name → bsi::ifc::prop::Name (IFC5 uses prop namespace, not bsi::ifc::name)
-      const name = row.name || maps.spatialNodeNames.get(expressId);
+      const name = row.name || (row.nameEdited ? '' : maps.spatialNodeNames.get(expressId));
       if (name) {
         attributes['bsi::ifc::prop::Name'] = name;
       }

@@ -121,3 +121,19 @@ it('reads the marked text $ of a created element as text, a bare $ as absent (#1
   assert.deepEqual(read({ literal: '$' }), ['$', '$']);
   assert.deepEqual(read('$'), [undefined, undefined]);
 });
+
+it('applies positional edits and cleared attributes on file elements (#14993)', async () => {
+  const store = await parseAbsentNameStore();
+  const view = new MutablePropertyView(null, 'm');
+  view.setPositionalAttribute(52, 2, { literal: '#12' });
+  assert.equal(effectiveFilterFields(store, view, 52).name, '#12');
+  assert.equal(attributesFor(store, 52, view).find((a) => a.name === 'Name')?.value, '#12');
+
+  view.setPositionalAttribute(52, 2, null);
+  assert.equal(effectiveFilterFields(store, view, 52).name, undefined);
+  assert.equal(attributesFor(store, 52, view).find((a) => a.name === 'Name'), undefined);
+
+  view.setPositionalAttribute(52, 2, { literal: '$' });
+  assert.equal(effectiveFilterFields(store, view, 52).name, '$');
+  assert.equal(attributesFor(store, 52, view).find((a) => a.name === 'Name')?.value, '$');
+});

@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { stepAttributeText } from '@ifc-lite/data';
-import { effectiveSlotValue, getAttributeNamesAcrossSchemas, getInheritanceChainAcrossSchemas, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import { effectiveCreatedRootRecord } from './effective-root-fields.js';
 
 interface EntityColumns {
   ExpressId: number[];
@@ -31,23 +31,13 @@ export function appendCreatedParquetEntityRows(
   if (!view || !effective) return;
   for (const created of view.readNewEntities?.() ?? view.getNewEntities()) {
     if (!effective.isOverlayCreated(created.expressId) || effective.isDeleted(created.expressId)) continue;
-    const record = resolveEffectiveEntityRecord(
-      { type: created.type, attributes: created.attributes },
-      {
-        retype: view.getTypeMutations().get(created.expressId)?.newType,
-        named: view.getAttributeMutationsForEntity(created.expressId).map(({ name, value }) => [name, value] as const),
-        positional: view.getPositionalMutationsForEntity(created.expressId) ?? [],
-      },
-      store.schemaVersion,
-    );
-    const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
-    const field = (name: string): string => stepAttributeText(effectiveSlotValue(record, names.indexOf(name)));
+    const { record, fields } = effectiveCreatedRootRecord(created, created.expressId, view, store);
     columns.ExpressId.push(created.expressId);
-    columns.GlobalId.push(field('GlobalId'));
-    columns.Name.push(field('Name'));
-    columns.Description.push(field('Description'));
+    columns.GlobalId.push(fields.globalId);
+    columns.Name.push(fields.name);
+    columns.Description.push(fields.description);
     columns.Type.push(record.type);
-    columns.ObjectType.push(field('ObjectType'));
+    columns.ObjectType.push(fields.objectType);
     // Geometry and relationship-derived indexes are absent until their own
     // Parquet tables can write the authored mesh/relationship rows.
     columns.HasGeometry.push(false);

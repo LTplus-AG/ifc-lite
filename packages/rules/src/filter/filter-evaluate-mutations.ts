@@ -12,14 +12,24 @@
  * is the ONE place that overlay gets applied to what a rule reads, so a
  * selector run right after an edit matches the edited value, not the file —
  * on the occurrence AND on its defining TYPE object (`typePropertySetsFor`).
- * A `type=` rule's own type-Name lookup and DELETE-suppression on a
- * TYPE-inherited property (`mergeInheritedPropertySets` has no delete
- * concept) remain base-store-only; both are follow-up scope.
  */
-import { extractPropertiesOnDemand, extractQuantitiesOnDemand, extractAllEntityAttributes, type IfcDataStore } from '@ifc-lite/parser';
+import { isStepString } from '@ifc-lite/data';
+import {
+  effectiveSlotValue,
+  extractPropertiesOnDemand,
+  extractQuantitiesOnDemand,
+  extractAllEntityAttributes,
+  normalizeIfcTypeName,
+  type IfcDataStore,
+} from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { AttrRows } from './filter-match.js';
-import { createdFilterRecord } from './effective-filter-fields.js';
+import {
+  createdFilterRecord,
+  isStringSchemaAttribute,
+  namedOptionalText,
+  schemaSlotNames,
+} from './effective-filter-fields.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
@@ -81,32 +91,135 @@ export function quantitySetsFor(store: IfcDataStore, expressId: number, mutation
   return overlayFirstQtySets(overlay, base);
 }
 
-/** The occurrence's root attributes, an edited one overriding its base value
- *  by name (order otherwise kept) — same merge `element-field-reader.ts`'s
- *  `attrsFor` does. */
+/** Decode one positional or created-record slot value to the primitive shape `extractAllEntityAttributes` returns. */
+function positionalAttrRowValue(raw: unknown): string | number | boolean | undefined {
+  if (isStepString(raw)) return raw.literal;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === '$' || trimmed === '*' || trimmed === '.U.' || trimmed === '.X.') return undefined;
+  if (trimmed === '.T.') return true;
+  if (trimmed === '.F.') return false;
+  if (/^#\d+$/.test(trimmed)) return Number(trimmed.slice(1));
+  if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.slice(1, -1).toUpperCase();
+  return raw;
+}
+
+/** Decode one named attribute edit (`setAttribute`) for a filter attribute row. */
+function namedAttrRowValue(
+  effectiveType: string,
+  attrName: string,
+  value: string,
+  schemaVersion: string | undefined,
+): string | boolean | undefined {
+  if (isStringSchemaAttribute(effectiveType, attrName, schemaVersion)) {
+    return namedOptionalText(value);
+  }
+  const trimmed = value.trim();
+  if (trimmed === '$' || trimmed === '*' || trimmed === '' || trimmed === '.U.' || trimmed === '.X.') return undefined;
+  if (trimmed === '.T.') return true;
+  if (trimmed === '.F.') return false;
+  if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.slice(1, -1).toUpperCase();
+  return value;
+}
+
+/** The occurrence's root attributes, applying retype, named edits and positional
+ *  edits using the model's schema so filters agree with the saved STEP file (#14993). */
 export function attributesFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): AttrRows {
   const created = createdFilterRecord(store, mutationView, expressId);
   if (created) {
     return created.names.flatMap((name, index) => {
-      const value = created.attributes[index];
-      return (typeof value === 'string' && (value !== '$' || created.quoted?.has(index))) || typeof value === 'number' || typeof value === 'boolean'
-        ? [{ name, value }] : [];
+      const value = positionalAttrRowValue(effectiveSlotValue(created, index));
+      return value !== undefined ? [{ name, value }] : [];
     });
   }
   const base = extractAllEntityAttributes(store, expressId);
-  const edits = mutationView?.getAttributeMutationsForEntity(expressId);
-  if (!edits || edits.length === 0) return base;
+  if (!mutationView) return base;
+  const retype = mutationView.getEntityTypeMutation?.(expressId)?.newType
+    ?? mutationView.getTypeMutations?.().get(expressId)?.newType;
+  const namedEdits = mutationView.getAttributeMutationsForEntity(expressId);
+  const positionalEdits = mutationView.getPositionalMutationsForEntity(expressId);
+  if (!retype && namedEdits.length === 0 && (!positionalEdits || positionalEdits.size === 0)) {
+    return base;
+  }
+  const effectiveType = retype ? normalizeIfcTypeName(retype) : store.entities.getTypeName(expressId);
+  const slots = schemaSlotNames(effectiveType, store.schemaVersion);
   const merged = new Map<string, AttrRows[number]>();
-  for (const a of base) merged.set(a.name, a);
-  for (const e of edits) merged.set(e.name, e);
+  for (const a of base) {
+    if (retype && slots.length > 0 && !slots.includes(a.name)) continue;
+    merged.set(a.name, a);
+  }
+  for (const { name, value } of namedEdits) {
+    if (slots.length > 0 && !slots.includes(name)) continue;
+    const decoded = namedAttrRowValue(effectiveType, name, value, store.schemaVersion);
+    if (decoded === undefined) merged.delete(name);
+    else merged.set(name, { name, value: decoded });
+  }
+  for (const [slot, raw] of positionalEdits ?? []) {
+    const name = slots[slot];
+    if (!name) continue;
+    const decoded = positionalAttrRowValue(raw);
+    if (decoded === undefined) merged.delete(name);
+    else merged.set(name, { name, value: decoded });
+  }
   return [...merged.values()];
 }
 
-/** An edited value for ONE root attribute (#4946 review), for the two rule
- *  kinds that read a dedicated fast-path column instead of `attributesFor`'s
- *  full merge: `name` (`ctx.table.getNameOrUndefined`) and `predefinedType`
- *  (`resolveEntityPredefinedType`). `undefined` means "no edit" — the caller
- *  falls through to its base read, same as an unedited `attributesFor` row. */
-export function mutatedAttributeValue(mutationView: MutablePropertyView | undefined, expressId: number, attrName: string): string | undefined {
-  return mutationView?.getAttributeMutationsForEntity(expressId).find((e) => e.name === attrName)?.value;
+/** An edited value for ONE root attribute (#4946 review, #14993), for rule kinds
+ *  that read a dedicated fast-path accessor (`predefinedType`, lens attributes).
+ *  `undefined` means "no edit" — the caller falls through to its base read;
+ *  `''` means "explicitly cleared or set empty" so callers do not resurrect a
+ *  stale base value. When `store` is supplied, created entities and positional
+ *  edits (using the model's schema) are resolved too. */
+export function mutatedAttributeValue(
+  mutationView: MutablePropertyView | undefined,
+  expressId: number,
+  attrName: string,
+  store?: IfcDataStore,
+): string | undefined {
+  if (!mutationView) return undefined;
+  if (store) {
+    const created = createdFilterRecord(store, mutationView, expressId);
+    if (created) {
+      const idx = created.names.indexOf(attrName);
+      if (idx < 0) return '';
+      const decoded = positionalAttrRowValue(effectiveSlotValue(created, idx));
+      return typeof decoded === 'string' ? decoded : '';
+    }
+    const retype = mutationView.getEntityTypeMutation?.(expressId)?.newType
+      ?? mutationView.getTypeMutations?.().get(expressId)?.newType;
+    const namedEdits = mutationView.getAttributeMutationsForEntity(expressId);
+    const positionalEdits = mutationView.getPositionalMutationsForEntity(expressId);
+    if (!retype && namedEdits.length === 0 && (!positionalEdits || positionalEdits.size === 0)) {
+      return undefined;
+    }
+    const effectiveType = retype ? normalizeIfcTypeName(retype) : store.entities.getTypeName(expressId);
+    const slots = schemaSlotNames(effectiveType, store.schemaVersion);
+    let touched = false;
+    let current: string | undefined;
+    if (retype && slots.length > 0 && !slots.includes(attrName)) {
+      touched = true;
+      current = '';
+    }
+    for (const { name, value } of namedEdits) {
+      if (name !== attrName) continue;
+      if (slots.length > 0 && !slots.includes(name)) continue;
+      touched = true;
+      const decoded = namedAttrRowValue(effectiveType, name, value, store.schemaVersion);
+      current = typeof decoded === 'string' ? decoded : '';
+    }
+    if (positionalEdits && positionalEdits.size > 0) {
+      const slot = slots.indexOf(attrName);
+      if (slot >= 0 && positionalEdits.has(slot)) {
+        touched = true;
+        const decoded = positionalAttrRowValue(positionalEdits.get(slot));
+        current = typeof decoded === 'string' ? decoded : '';
+      }
+    }
+    return touched ? (current ?? '') : undefined;
+  }
+  const hit = mutationView.getAttributeMutationsForEntity(expressId).find((e) => e.name === attrName);
+  if (!hit) return undefined;
+  return hit.value === '$' || hit.value === '*' ? '' : hit.value;
 }

@@ -304,7 +304,7 @@ export function discoverFilterValues(
   for (const id of cappedKeys(undefined, store, view, VALUE_SAMPLE_CAP)) {
     const authored = view?.getNewEntity(id)
       ? attributesFor(store, id, view).find((a) => a.name === 'PredefinedType')?.value
-      : mutatedAttributeValue(view ?? undefined, id, 'PredefinedType');
+      : mutatedAttributeValue(view ?? undefined, id, 'PredefinedType', store);
     const pt = typeof authored === 'string' ? authored : resolveEntityPredefinedType(store, id);
     // USERDEFINED/NOTDEFINED carry no discriminating value - skip the noise.
     if (pt && pt !== 'USERDEFINED' && pt !== 'NOTDEFINED') predefinedTypes.add(pt);

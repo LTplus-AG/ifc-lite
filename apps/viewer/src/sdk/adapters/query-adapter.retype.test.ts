@@ -36,7 +36,7 @@ test('parsed entity reads name positional slots by the effective class and honou
   // not ObjectType, so a positional write there must NOT surface as objectType.
   view.setEntityType(3, 'IfcRelAggregates');
   view.setPositionalAttribute(3, 4, '#1');
-  view.setPositionalAttribute(3, 0, "'0000000000000000000099'");
+  view.setPositionalAttribute(3, 0, '0000000000000000000099');
   const data = adapter.entityData(ref);
   assert.equal(data?.type, 'IfcRelAggregates');
   assert.equal(data?.objectType, '', 'slot 4 of the effective class is RelatingObject, not ObjectType');

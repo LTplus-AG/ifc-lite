@@ -63,6 +63,8 @@ export interface IfcxExportData {
   mutationView?: MutablePropertyView;
   /** ID to path mapping (for round-trip scenarios) */
   idToPath?: Map<number, string>;
+  /** IFC schema of the model (`IFC2X3`, `IFC4`, `IFC4X3`), used to map positional attribute slots. */
+  schemaVersion?: string;
 }
 
 /**

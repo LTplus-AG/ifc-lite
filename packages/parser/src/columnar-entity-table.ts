@@ -14,14 +14,14 @@ import {
     REL_TYPE_MAP,
     SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
-import { batchExtractGlobalIdAndName } from './columnar-parser-attributes.js';
+import { batchExtractRootMetadata } from './columnar-parser-attributes.js';
 import {
     batchExtractRootMetadataFromBlockedSource,
     extractRelFastFromSource,
     hasAttrValueAtFromSource,
 } from './columnar-source-read.js';
 import type { IfcSourceBytes } from './source-bytes.js';
-import { extractRootAttributesFromEntity, pickLongName } from './columnar-parser-root-attributes.js';
+import { extractRootAttributesFromEntity, getRootAttrIndices, pickLongName } from './columnar-parser-root-attributes.js';
 import { getAttributeNamesAcrossSchemas } from './ifc-schema.js';
 import { indexTypeRelationship, type SelectionRelationshipIndex } from './selection-relationship-index.js';
 
@@ -84,14 +84,28 @@ export async function buildColumnarEntitiesAndHierarchy({
     // Spatial entities: small count, use extractEntity for full accuracy.
     // `name` stays `undefined` for a STEP `$` rather than defaulting to
     // '', distinct from an explicit empty string (#4930).
-    const parsedEntityData = new Map<number, { globalId: string; name: string | undefined; hasRepresentation?: boolean }>();
+    const parsedEntityData = new Map<number, {
+        globalId: string;
+        name: string | undefined;
+        description?: string;
+        objectType?: string;
+        hasRepresentation?: boolean;
+    }>();
     for (const ref of spatialRefs) {
         const entity = extractor.extractEntity(ref);
         if (entity) {
             const attrs = entity.attributes || [];
+            const idx = getRootAttrIndices(entity.type, relationshipSchemaVersion);
+            const readStr = (slot: number): string | undefined => {
+                if (slot < 0) return undefined;
+                const raw = attrs[slot];
+                return typeof raw === 'string' ? raw : undefined;
+            };
             parsedEntityData.set(ref.expressId, {
-                globalId: typeof attrs[0] === 'string' ? attrs[0] : '',
-                name: typeof attrs[2] === 'string' ? attrs[2] : undefined,
+                globalId: readStr(idx.known ? idx.globalId : 0) ?? '',
+                name: readStr(idx.known ? idx.name : 2),
+                description: readStr(idx.known ? idx.description : 3) ?? '',
+                objectType: readStr(idx.known ? idx.objectType : 4) ?? '',
             });
         }
     }
@@ -108,7 +122,7 @@ export async function buildColumnarEntitiesAndHierarchy({
     for (const ref of groupRefs) {
         const entity = extractor.extractEntity(ref);
         if (!entity) continue;
-        const root = extractRootAttributesFromEntity(entity);
+        const root = extractRootAttributesFromEntity(entity, relationshipSchemaVersion);
         const longName = pickLongName(entity);
         parsedEntityData.set(ref.expressId, {
             globalId: root.globalId,
@@ -138,19 +152,19 @@ export async function buildColumnarEntitiesAndHierarchy({
     if (!(byteReader instanceof Uint8Array)) {
         const merged = await batchExtractRootMetadataFromBlockedSource(
             byteReader, geometryRefs, typeObjectRefs, otherRelevantRefs,
-            hasOwnRepresentationSlot, getTypeUpper, yieldIfNeeded,
+            hasOwnRepresentationSlot, getTypeUpper, yieldIfNeeded, relationshipSchemaVersion,
         );
         for (const [id, data] of merged.metadata) parsedEntityData.set(id, data);
         blockedGeomHasRep = merged.geomHasRep;
         blockedOtherHasRep = merged.otherHasRep;
         logPhase('batch blocked root metadata');
     } else {
-        const geomData = await batchExtractGlobalIdAndName(byteReader, geometryRefs, yieldIfNeeded);
+        const geomData = await batchExtractRootMetadata(byteReader, geometryRefs, yieldIfNeeded, relationshipSchemaVersion);
         for (const [id, data] of geomData) parsedEntityData.set(id, data);
 
         await yieldIfNeeded();
 
-        const typeData = await batchExtractGlobalIdAndName(byteReader, typeObjectRefs, yieldIfNeeded);
+        const typeData = await batchExtractRootMetadata(byteReader, typeObjectRefs, yieldIfNeeded, relationshipSchemaVersion);
         for (const [id, data] of typeData) parsedEntityData.set(id, data);
         logPhase('batch geom GlobalId+Name');
 
@@ -161,7 +175,7 @@ export async function buildColumnarEntitiesAndHierarchy({
         // hierarchy / lists instead of nothing. Previously these were added to
         // the EntityTable with an empty name (parsedEntityData never covered
         // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
-        const otherData = await batchExtractGlobalIdAndName(byteReader, otherRelevantRefs, yieldIfNeeded);
+        const otherData = await batchExtractRootMetadata(byteReader, otherRelevantRefs, yieldIfNeeded, relationshipSchemaVersion);
         for (const [id, data] of otherData) parsedEntityData.set(id, data);
         logPhase('batch other-relevant GlobalId+Name');
     }
@@ -214,8 +228,8 @@ export async function buildColumnarEntitiesAndHierarchy({
                 ref.type,
                 entityData?.globalId || '',
                 entityData?.name,
-                '', // description
-                '', // objectType
+                entityData?.description || '',
+                entityData?.objectType || '',
                 hasGeometry,
                 isType
             );
@@ -235,8 +249,8 @@ export async function buildColumnarEntitiesAndHierarchy({
             ref.type,
             entityData?.globalId || '',
             entityData?.name,
-            '', // description
-            '', // objectType
+            entityData?.description || '',
+            entityData?.objectType || '',
             hasOwnRepresentationSlot(getTypeUpper(ref.type))
                 && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6),
             false
@@ -250,8 +264,8 @@ export async function buildColumnarEntitiesAndHierarchy({
             ref.type,
             entityData?.globalId || '',
             entityData?.name,
-            '', // description
-            '', // objectType
+            entityData?.description || '',
+            entityData?.objectType || '',
             blockedGeomHasRep !== undefined
                 ? blockedGeomHasRep[i] === 1
                 : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
@@ -269,8 +283,8 @@ export async function buildColumnarEntitiesAndHierarchy({
             ref.type,
             entityData?.globalId || '',
             entityData?.name,
-            '', // description
-            '', // objectType
+            entityData?.description || '',
+            entityData?.objectType || '',
             blockedOtherHasRep !== undefined
                 ? blockedOtherHasRep[i] === 1
                 : (hasOwnRepresentationSlot(getTypeUpper(ref.type))

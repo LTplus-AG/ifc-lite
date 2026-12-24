@@ -3,9 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** The IFC5 writer's columnar source domain, with live entity edits folded in. */
-import { IfcTypeEnumToString, iterateEffectiveEntities, stepAttributeText, type IfcTypeEnum } from '@ifc-lite/data';
-import { effectiveSlotValue, getAttributeNamesAcrossSchemas, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum } from '@ifc-lite/data';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import {
+  createSchemaSlotLookup,
+  effectiveCreatedRootRecord,
+  effectiveSourceRootFields,
+} from './effective-root-fields.js';
 
 export interface Ifc5EntityRow {
   expressId: number;
@@ -13,30 +18,8 @@ export interface Ifc5EntityRow {
   globalId: string;
   name: string;
   description: string;
-}
-
-function createdFields(names: readonly string[], record: EffectiveEntityRecord): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
-  const field = (name: string): string => stepAttributeText(effectiveSlotValue(record, names.indexOf(name)));
-  return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
-}
-
-function editedFields(
-  id: number,
-  type: string,
-  fields: Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'>,
-  view: MutablePropertyView | null,
-): typeof fields {
-  if (!view) return fields;
-  const values = { ...fields };
-  const slots = getAttributeNamesAcrossSchemas(type);
-  const set = (name: string, value: unknown): void => {
-    if (name === 'GlobalId') values.globalId = stepAttributeText(value);
-    if (name === 'Name') values.name = stepAttributeText(value);
-    if (name === 'Description') values.description = stepAttributeText(value);
-  };
-  for (const { name, value } of view.getAttributeMutationsForEntity(id)) set(name, value);
-  for (const [slot, value] of view.getPositionalMutationsForEntity(id) ?? []) set(slots[slot] ?? '', value);
-  return values;
+  /** True when the session authored or edited `Name` (suppresses stale spatial-tree name fallback). */
+  nameEdited?: boolean;
 }
 
 /**
@@ -53,6 +36,7 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
     && typeof mutationView.getNewEntity === 'function'
     && typeof mutationView.isDeleted === 'function'
       ? mutationView : null;
+  const slotsOf = createSchemaSlotLookup(store.schemaVersion);
   const sourceIds: number[] = [];
   const sourceRows = new Map<number, number>();
   const byId = new Map<number, { type: string }>();
@@ -73,30 +57,34 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
   for (const entity of iterateEffectiveEntities({ entityIndex: { byType: new Map(), byId } }, view, undefined, sourceIds)) {
     const row = sourceRows.get(entity.expressId);
     if (row !== undefined) {
-      const fields = editedFields(entity.expressId, entity.type, {
+      const sourceType = byId.get(entity.expressId)?.type ?? entity.type;
+      const fields = effectiveSourceRootFields(entity.expressId, sourceType, entity.type, {
         globalId: strings.get(entities.globalId[row]) || '',
         name: strings.get(entities.name[row]) || '',
         description: strings.get(entities.description[row]) || '',
-      }, view);
+        objectType: strings.get(entities.objectType[row]) || '',
+      }, view, slotsOf);
       result.push({
-        expressId: entity.expressId, type: entity.type,
-        ...fields,
+        expressId: entity.expressId,
+        type: entity.type,
+        globalId: fields.globalId,
+        name: fields.name,
+        description: fields.description,
+        ...(fields.nameEdited ? { nameEdited: true } : {}),
       });
       continue;
     }
     const created = view?.readNewEntity?.(entity.expressId) ?? view?.getNewEntity(entity.expressId);
-    if (!created) continue;
-    const record = resolveEffectiveEntityRecord(
-      { type: created.type, attributes: created.attributes },
-      {
-        retype: view?.getTypeMutations?.().get(entity.expressId)?.newType,
-        named: (view?.getAttributeMutationsForEntity(entity.expressId) ?? []).map(({ name, value }) => [name, value] as const),
-        positional: view?.getPositionalMutationsForEntity(entity.expressId) ?? [],
-      },
-      store.schemaVersion,
-    );
-    const names = record.names.length > 0 ? record.names : getAttributeNamesAcrossSchemas(record.type);
-    result.push({ expressId: entity.expressId, type: entity.type, ...createdFields(names, record) });
+    if (!created || !view) continue;
+    const { fields } = effectiveCreatedRootRecord(created, entity.expressId, view, store);
+    result.push({
+      expressId: entity.expressId,
+      type: entity.type,
+      globalId: fields.globalId,
+      name: fields.name,
+      description: fields.description,
+      nameEdited: true,
+    });
   }
   return result;
 }

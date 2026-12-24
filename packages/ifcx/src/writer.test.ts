@@ -724,3 +724,40 @@ describe('IfcxWriter effective spatial edges (#5249)', () => {
     assert.deepStrictEqual(live.data[0].children, { element_2: 'ifc:IfcWall.2' });
   });
 });
+
+describe('IfcxWriter edited names, descriptions and schema slots (#14993)', () => {
+  it('applies named and positional edits to both file elements and created elements', () => {
+    const { entities, strings } = makeEntities([
+      { expressId: 20, typeEnum: TYPE_WALL, globalId: '0GUID00000000000000020', name: 'Old', description: 'Old text' },
+    ]);
+    const view = new MutablePropertyView(null, 'm');
+    view.setExpressIdWatermark(20);
+    view.setAttribute(20, 'Name', "'A'");
+    view.setPositionalAttribute(20, 3, { literal: '#12' });
+    const created = view.createEntity('IfcWall', ['0GUID00000000000000021', null, 'Initial', 'Initial text']);
+    view.setPositionalAttribute(created.expressId, 2, { literal: '$' });
+    view.setAttribute(created.expressId, 'Description', '$');
+
+    const file = parse(new IfcxWriter({ entities, strings, mutationView: view }).export({ includeProperties: false }).content);
+    const sourceNode = file.data.find((n) => n.path === '0GUID00000000000000020');
+    assert.strictEqual(sourceNode?.attributes?.['bsi::ifc::prop::Name'], "'A'");
+    assert.strictEqual(sourceNode?.attributes?.['bsi::ifc::prop::Description'], '#12');
+
+    const createdNode = file.data.find((n) => n.path === '0GUID00000000000000021');
+    assert.strictEqual(createdNode?.attributes?.['bsi::ifc::prop::Name'], '$');
+    assert.strictEqual(createdNode?.attributes?.['bsi::ifc::prop::Description'], undefined);
+  });
+
+  it('uses IFC2X3 attribute positions for a created IfcApproval', () => {
+    const { entities, strings } = makeEntities([]);
+    const view = new MutablePropertyView(null, 'm');
+    view.setExpressIdWatermark(10);
+    // IFC2X3 IfcApproval: [0: Description, 1: ApprovalDateTime, 2: ApprovalStatus, 3: ApprovalLevel, 4: ApprovalQualifier, 5: Name, 6: Identifier]
+    const approval = view.createEntity('IfcApproval', ['Old desc', '#1', 'Approved', null, null, 'Old name', 'APR-1']);
+    const data = Object.assign({ entities, strings, mutationView: view }, { schemaVersion: 'IFC2X3' });
+    const file = parse(new IfcxWriter(data).export({ includeProperties: false }).content);
+    const node = file.data.find((n) => n.path === `ifc:IfcApproval.${approval.expressId}`);
+    assert.strictEqual(node?.attributes?.['bsi::ifc::prop::Name'], 'Old name');
+    assert.strictEqual(node?.attributes?.['bsi::ifc::prop::Description'], 'Old desc');
+  });
+});

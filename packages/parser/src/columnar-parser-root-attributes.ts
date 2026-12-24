@@ -50,7 +50,7 @@ export function extractEntityAttributesOnDemand(
 
     const longNameIdx = attrIndex(entity.type, 'LongName', store.schemaVersion);
     const rawLongName = longNameIdx >= 0 ? (entity.attributes || [])[longNameIdx] : undefined;
-    return { ...extractRootAttributesFromEntity(entity), longName: typeof rawLongName === 'string' ? rawLongName : '' };
+    return { ...extractRootAttributesFromEntity(entity, store.schemaVersion), longName: typeof rawLongName === 'string' ? rawLongName : '' };
 }
 
 /**
@@ -270,10 +270,11 @@ interface RootAttrIndices {
 // entities, keeping the on-demand path cheap even when called per entity.
 const rootAttrIndexCache = new Map<string, RootAttrIndices>();
 
-export function getRootAttrIndices(type: string): RootAttrIndices {
-    let idx = rootAttrIndexCache.get(type);
+export function getRootAttrIndices(type: string, schemaVersion?: string): RootAttrIndices {
+    const key = schemaVersion ? `${schemaVersion}|${type}` : type;
+    let idx = rootAttrIndexCache.get(key);
     if (!idx) {
-        const names = getAttributeNames(type);
+        const names = schemaVersion ? attributeNamesFor(type, schemaVersion) : getAttributeNames(type);
         idx = {
             known: names.length > 0,
             globalId: names.indexOf('GlobalId'),
@@ -283,7 +284,7 @@ export function getRootAttrIndices(type: string): RootAttrIndices {
             tag: names.indexOf('Tag'),
             longName: names.indexOf('LongName'),
         };
-        rootAttrIndexCache.set(type, idx);
+        rootAttrIndexCache.set(key, idx);
     }
     return idx;
 }
@@ -304,11 +305,12 @@ export function getRootAttrIndices(type: string): RootAttrIndices {
  * IfcRoot/IfcElement positions so we never regress vs. the old fixed-index path.
  */
 export function extractRootAttributesFromEntity(
-    entity: IfcEntity
+    entity: IfcEntity,
+    schemaVersion?: string,
 ): { globalId: string; name: string; description: string; objectType: string; tag: string } {
     const attrs = entity.attributes || [];
     const enumIdx = entity.enumAttrIndices;
-    const idx = getRootAttrIndices(entity.type);
+    const idx = getRootAttrIndices(entity.type, schemaVersion);
     const pick = (schemaIndex: number, fallbackIndex: number): string => {
         const i = idx.known ? schemaIndex : fallbackIndex;
         const raw = i >= 0 ? attrs[i] : undefined;

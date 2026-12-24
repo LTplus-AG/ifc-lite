@@ -41,13 +41,14 @@ export function isStepString(value: unknown): value is { literal: string } {
 }
 
 /**
- * The text of an authored attribute as an exporter shows it: marked text exactly as it is, else a
- * string without its STEP quotes. `''` for `$` and for anything that is not text.
+ * The text of an authored attribute as an exporter shows it: marked text (`stepString`)
+ * or a plain string as it is (apostrophes are text, not STEP quotes), and `''` for `$`,
+ * `*`, or anything that is not text.
  */
 export function stepAttributeText(value: unknown): string {
   if (isStepString(value)) return value.literal;
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.length >= 2 && value.startsWith("'") && value.endsWith("'") ? value.slice(1, -1).replaceAll("''", "'") : value;
+  if (typeof value !== 'string' || value === '$' || value === '*') return '';
+  return value;
 }
 
 /**

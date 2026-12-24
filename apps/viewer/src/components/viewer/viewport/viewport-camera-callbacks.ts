@@ -246,8 +246,9 @@ export function createViewportCameraCallbacks(
         const current = selection();
         if (current.every((part, i) => part === checked[i])) return true;
         const now = idsToFrame();
-        checked = current;
-        return now.length === ids.length && now.every((id, i) => id === ids[i]);
+        const same = now.length === ids.length && now.every((id, i) => id === ids[i]);
+        if (same) checked = current;
+        return same;
       };
       const streamedFrame = streamed.frame(ids, ({ min, max }) => {
         wakeSceneProjectors();

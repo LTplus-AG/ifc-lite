@@ -39,6 +39,7 @@
  */
 
 import { createdRowsSnapshot } from './effective-index-created-rows.js';
+import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -47,7 +48,6 @@ import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
-import { reportRefusedEdits } from './step-attribute-mutations.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
@@ -200,7 +200,7 @@ export function writeOverlayCreatedEntities(
         // source-backed ones do. Without this the slot was kept and NOTHING
         // was said - the silent discard this whole change exists to
         // prevent, surviving in the one path that had no test.
-        (attr, reason) => reportRefusedEdits(pass, [`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`]),
+        (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
         rounded,
       );
     }
@@ -222,7 +222,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, upperType));
+        pass.warnings.push(ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && STYLE_RESCUE_TYPES.has(upperType)) {
@@ -233,7 +233,7 @@ export function writeOverlayCreatedEntities(
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
-        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, upperType));
+        pass.warnings.push(styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
       }
     } else if (mayNameOmittedRefs && getNonRelRefListTypes().has(upperType)) {

@@ -747,7 +747,10 @@ it was left out). The Rust writer returns the same lines from
 `exportStepWithWarnings`. `exportToStep` returns the text alone, so use `StepExporter` to
 see them. A merged export (`MergedExporter`) has these lines in `stats.warnings`
 only, without `changedValues`. It puts the name of the model in front of each line,
-and lists only values that are in the merged file.
+and lists only values that are in the merged file. In the same way it lists each edit
+of a model that was not written, and each relationship or style that was left out
+because a deleted entity left nothing it could refer to. If an edited model has two
+records under one id, a line says that only the last one was written.
 
 #### Quantities the target schema does not have
 

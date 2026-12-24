@@ -292,13 +292,12 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         && req.opening_filter == OpeningFilterMode::Default
         && !req.features.presentation_layers;
 
-    let mut prepass_spans = prepass_spans;
     let prepass = if req.is_cancelled() {
         ResolvedPrepass::default()
     } else {
         decoder.reserve_cache((total_entities / 16).min(32_768)); // avoid phase-boundary rehashes
         crate::prepass_styled::resolve_prepass_native(
-            &mut prepass_spans,
+            &prepass_spans,
             &mut decoder,
             defer_style_updates,
             || entity_index.decoder(content).with_strict_reals(),
@@ -326,11 +325,11 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
 }
 
 /// Space/zone properties and, under `fast_first`, the priority order.
-fn lookup_phase(req: &ProcessingRequest, s: &mut Scanned<'_>) -> Duration {
+fn lookup_phase(content: &[u8], req: &ProcessingRequest, s: &mut Scanned<'_>) -> Duration {
     let lookup_start = mark(Mark::LookupStart, Clock::now());
     let lookup_span = tracing::debug_span!(target: "ifc_lite_processing::processor", "lookup", phase_ms = tracing::field::Empty).entered();
     if req.features.properties {
-        resolve_space_zone_properties_lazy(&mut s.jobs, &mut s.decoder, &s.rel_defines_spans);
+        resolve_space_zone_properties_lazy(&mut s.jobs, content, &s.decoder, &s.rel_defines_spans);
     }
     if req.batching.fast_first {
         s.jobs.sort_by(|left, right| {

@@ -60,15 +60,20 @@ pub fn build_element_material_colors(
     }
 
     let mut out: FxHashMap<u32, Vec<[f32; 4]>> = FxHashMap::default();
+    // One material select dresses many elements (hundreds of selects for tens
+    // of thousands of products): walk its chain once.
+    let mut by_select: FxHashMap<u32, Vec<[f32; 4]>> = FxHashMap::default();
     for (&element_id, &material_select_id) in element_to_material {
-        let mut colors: Vec<[f32; 4]> = Vec::new();
-        for material_id in resolve_material_ids(material_select_id, decoder) {
-            if let Some(mat_colors) = material_styles.get(&material_id) {
-                colors.extend(mat_colors);
-            }
-        }
+        let colors = by_select.entry(material_select_id).or_insert_with(|| {
+            resolve_material_ids(material_select_id, decoder)
+                .iter()
+                .filter_map(|material_id| material_styles.get(material_id))
+                .flatten()
+                .copied()
+                .collect()
+        });
         if !colors.is_empty() {
-            out.insert(element_id, colors);
+            out.insert(element_id, colors.clone());
         }
     }
     out

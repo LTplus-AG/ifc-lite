@@ -9,8 +9,17 @@
 use ifc_lite_core::{slot, EntityDecoder};
 use rustc_hash::FxHashMap;
 
-use crate::prepass::{collect_geometry_style_info, extract_style_info_from_styled_item, surface_style_from_styled_item, Span};
+use crate::prepass::{
+    collect_geometry_style_info, extract_style_info_from_styled_item, surface_style_from_styled_item, PrepassSpans,
+    ResolveOptions, ResolvedPrepass, Span,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::prepass::{join_materials, read_indexed_colour_maps, read_materials, read_openings};
 use crate::style::{GeometryStyleInfo, SpecularMaterial, SurfaceOptics};
+
+/// Pre-pass records one thread reads faster than several share them out.
+#[cfg(not(target_arch = "wasm32"))]
+const PARALLEL_SPANS: usize = 2048;
 
 /// Pre-resolved styled maps: `(orphan id -> rgba, geometry id -> style info)`.
 pub type StyleSeeds = (FxHashMap<u32, [f32; 4]>, FxHashMap<u32, GeometryStyleInfo>);
@@ -83,7 +92,9 @@ pub fn resolve_styled_items_parallel<'c>(
         })
         .collect();
     let mut orphan_all = FxHashMap::default();
-    let mut geom_all = FxHashMap::default();
+    // Sized once: growing step by step would rehash every style several times.
+    let styled = chunks.iter().map(|(_, geom, _)| geom.len()).sum();
+    let mut geom_all = FxHashMap::with_capacity_and_hasher(styled, Default::default());
     let mut refused_all = Vec::new();
     for (orphan, geom, refused) in chunks {
         orphan_all.extend(orphan);
@@ -95,43 +106,84 @@ pub fn resolve_styled_items_parallel<'c>(
     ((orphan_all, geom_all), refused_all)
 }
 
-/// Native helper: resolve `PrepassSpans` with parallel styled-item resolution
-/// when non-deferred and large, otherwise delegate straight to `resolve_prepass`.
+/// `read` into an empty [`ResolvedPrepass`] with a decoder of its own, dropped
+/// here: the pass's decoder outlives the pre-pass and has no use for these
+/// records. Returns the ids it refused too.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_apart<'c>(
+    make_decoder: &(impl Fn() -> EntityDecoder<'c> + Sync),
+    read: impl FnOnce(&mut EntityDecoder, &mut ResolvedPrepass),
+) -> (ResolvedPrepass, Vec<u32>) {
+    let (mut decoder, mut out) = (make_decoder(), ResolvedPrepass::default());
+    read(&mut decoder, &mut out);
+    (out, decoder.refused_record_ids())
+}
+
+/// [`crate::prepass::resolve_prepass`] for the native pass: from
+/// [`PARALLEL_SPANS`] records on, the styled items and the three relation reads
+/// run side by side, each filling its own fields, and only the material join
+/// waits for them. The result does not depend on the thread count.
 #[inline(always)]
 pub(crate) fn resolve_prepass_native<'c>(
-    spans: &mut crate::prepass::PrepassSpans,
+    spans: &PrepassSpans,
     decoder: &mut EntityDecoder<'c>,
     defer_attached_styles: bool,
     make_decoder: impl Fn() -> EntityDecoder<'c> + Sync,
-) -> crate::prepass::ResolvedPrepass {
-    let opts = crate::prepass::ResolveOptions {
+) -> ResolvedPrepass {
+    let opts = ResolveOptions {
         collect_indexed_colour_full: true,
         defer_attached_styles,
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let (saved_styled, seeds) = if !defer_attached_styles
-        && spans.styled_items.len() > 2048
-        && rayon::current_num_threads() > 1
-    {
-        let styled = std::mem::take(&mut spans.styled_items);
-        let (seeds, refused) = resolve_styled_items_parallel(&styled, make_decoder);
-        for id in refused { let _ = decoder.refuse_record(id); }
-        (Some(styled), Some(seeds))
-    } else {
-        (None, None)
-    };
-    #[cfg(target_arch = "wasm32")]
-    let (saved_styled, seeds): (Option<Vec<Span>>, Option<StyleSeeds>) = {
-        let _ = make_decoder;
-        (None, None)
-    };
-    let resolved = crate::prepass::resolve_prepass_with_style_seeds(spans, decoder, opts, seeds);
-    if let Some(styled) = saved_styled {
-        spans.styled_items = styled;
+    if spans.records() > PARALLEL_SPANS && rayon::current_num_threads() > 1 {
+        let styled = || {
+            if !defer_attached_styles && spans.styled_items.len() > PARALLEL_SPANS {
+                let ((orphan_styled_items, geometry_style_index), refused) =
+                    resolve_styled_items_parallel(&spans.styled_items, &make_decoder);
+                return (ResolvedPrepass { orphan_styled_items, geometry_style_index, ..Default::default() }, refused);
+            }
+            read_apart(&make_decoder, |decoder, out| {
+                resolve_styled_items_into(
+                    &spans.styled_items,
+                    decoder,
+                    defer_attached_styles,
+                    &mut out.orphan_styled_items,
+                    &mut out.geometry_style_index,
+                    &mut out.deferred_attached_styled_spans,
+                )
+            })
+        };
+        let ((styled, colours), (materials, openings)) = rayon::join(
+            || {
+                rayon::join(styled, || {
+                    read_apart(&make_decoder, |decoder, out| read_indexed_colour_maps(spans, decoder, opts, out))
+                })
+            },
+            || {
+                rayon::join(
+                    || read_apart(&make_decoder, |decoder, out| read_materials(spans, decoder, out)),
+                    || read_apart(&make_decoder, |decoder, out| read_openings(spans, decoder, out)),
+                )
+            },
+        );
+        for id in [&styled.1, &colours.1, &materials.1, &openings.1].into_iter().flatten() {
+            let _ = decoder.refuse_record(*id);
+        }
+        let mut out = ResolvedPrepass {
+            indexed_colour_index: colours.0.indexed_colour_index,
+            indexed_colour_full: colours.0.indexed_colour_full,
+            material_def_reprs: materials.0.material_def_reprs,
+            element_to_material: materials.0.element_to_material,
+            filling_by_opening: openings.0.filling_by_opening,
+            void_index: openings.0.void_index,
+            ..styled.0
+        };
+        join_materials(&mut out, decoder);
+        return out;
     }
-    resolved
+    let _ = make_decoder;
+    crate::prepass::resolve_prepass(spans, decoder, opts)
 }
-
 
 /// IFC-authored metallic/roughness per styled geometry item (#5582), keyed
 /// exactly like the colour index [`resolve_styled_items_into`] builds: the
@@ -280,3 +332,7 @@ pub fn flat_styles_rgba8_from_geometry_columns(
     }
     (ids, rgba)
 }
+
+#[cfg(test)]
+#[path = "prepass_styled_tests.rs"]
+mod tests;

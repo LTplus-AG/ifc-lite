@@ -20,6 +20,26 @@ impl EntityDecoder<'_> {
         self.decode_parsed_at(id, ifc_type, &tokens, start, end)
     }
 
+    /// [`Self::decode_by_id`] without retaining the entity, for a reader that
+    /// looks at each record once: the same value, served from the cache when it
+    /// is there (an injected edit included), otherwise built and handed over.
+    /// It borrows the decoder shared, so several threads can read at once.
+    /// `strict_reals` stands in for the decoder's own mode; `false` reads as
+    /// [`Self::decode_by_id_lossless`]. Needs an installed entity index.
+    #[doc(hidden)]
+    pub fn decode_by_id_transient(&self, id: u32, strict_reals: bool) -> Result<DecodedEntity> {
+        debug_assert!(self.entity_index.is_some(), "a transient read needs an installed index");
+        if let Some(entity) = self.cache.get(&id) {
+            return Ok(entity.as_ref().clone());
+        }
+        let Some((start, end)) = self.entity_index.as_ref().and_then(|index| index.lookup(id)) else {
+            return Err(Self::missing_entity_error(&self.sparse_misses, id));
+        };
+        let (parsed_id, ifc_type, tokens) = self.parse_at(start, end, "decode_at")?;
+        Self::admit_tokens(strict_reals, &self.refused_records, parsed_id, ifc_type, &tokens)
+            .map(|(entity, _)| entity)
+    }
+
     /// Decode entity at byte offset with known ID (faster - checks cache before parsing)
     /// Use this when the scanner provides the entity ID to avoid re-parsing cached entities
     #[cfg_attr(not(target_arch = "wasm32"), inline)]

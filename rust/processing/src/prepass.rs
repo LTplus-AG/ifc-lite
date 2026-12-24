@@ -92,6 +92,18 @@ impl PrepassSpans {
         list.push((id, start, end));
         true
     }
+
+    /// Records over all lists.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn records(&self) -> usize {
+        [
+            &self.styled_items, &self.indexed_colour_maps, &self.material_def_reprs, &self.rel_associates_material,
+            &self.void_rels, &self.fills_rels, &self.aggregate_rels, &self.defines_by_type,
+        ]
+        .iter()
+        .map(|list| list.len())
+        .sum()
+    }
 }
 
 /// Resolution switches (both pipelines share the resolver).
@@ -188,7 +200,24 @@ pub fn resolve_prepass_with_style_seeds(
         &mut out.deferred_attached_styled_spans,
     );
 
-    // ── IfcIndexedColourMap (#663/#858) ──
+    read_indexed_colour_maps(spans, decoder, opts, &mut out);
+    read_materials(spans, decoder, &mut out);
+    read_openings(spans, decoder, &mut out);
+    join_materials(&mut out, decoder);
+    out
+}
+
+// The span lists below do not read each other's results, so the native prepass
+// runs the three `read_*` steps side by side (`resolve_prepass_native`). Each
+// fills only its own fields of `out`.
+
+/// `IfcIndexedColourMap` (#663/#858): the two `indexed_colour_*` maps.
+pub(crate) fn read_indexed_colour_maps(
+    spans: &PrepassSpans,
+    decoder: &mut EntityDecoder,
+    opts: ResolveOptions,
+    out: &mut ResolvedPrepass,
+) {
     for &(id, start, end) in &spans.indexed_colour_maps {
         let Ok(icm) = decoder.decode_at_with_id(id, start, end) else {
             continue;
@@ -204,8 +233,11 @@ pub fn resolve_prepass_with_style_seeds(
             out.indexed_colour_full.entry(geometry_id).or_insert(full);
         }
     }
+}
 
-    // ── Material chain inputs (#407) ──
+/// The material chain's inputs (#407): `material_def_reprs` and
+/// `element_to_material`, type materials included.
+pub(crate) fn read_materials(spans: &PrepassSpans, decoder: &mut EntityDecoder, out: &mut ResolvedPrepass) {
     for &(id, start, end) in &spans.material_def_reprs {
         if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
             if let Some(material_id) = entity.get_ref(
@@ -239,7 +271,11 @@ pub fn resolve_prepass_with_style_seeds(
     }
 
     crate::prepass_type_material::propagate_type_material(&spans.defines_by_type, decoder, &mut out.element_to_material);
-    // ── Fills + voids with aggregate propagation (#845) ──
+}
+
+/// Fills, and voids with aggregate propagation (#845): `filling_by_opening`
+/// and `void_index`.
+pub(crate) fn read_openings(spans: &PrepassSpans, decoder: &mut EntityDecoder, out: &mut ResolvedPrepass) {
     for &(id, start, end) in &spans.fills_rels {
         if let Ok(entity) = decoder.decode_at_with_id(id, start, end) {
             if let (Some(opening_id), Some(filling_id)) = (
@@ -254,16 +290,17 @@ pub fn resolve_prepass_with_style_seeds(
     // canonical opening order (#2019) live in one place.
     out.void_index =
         ifc_lite_geometry::resolve_void_index(&spans.void_rels, &spans.aggregate_rels, decoder);
+}
 
-    // ── Material chain join (#407): element id → colour list ──
+/// The material chain's join (#407): element id → colour list. Reads the
+/// orphan styled items and [`read_materials`]' maps, so it comes last.
+pub(crate) fn join_materials(out: &mut ResolvedPrepass, decoder: &mut EntityDecoder) {
     out.element_material_colors = crate::style::build_element_material_colors(
         &out.material_def_reprs,
         &out.orphan_styled_items,
         &out.element_to_material,
         decoder,
     );
-
-    out
 }
 
 /// Resolve geometry-attached styled-item spans into a style index — the

@@ -138,3 +138,29 @@ fn every_decode_path_refuses_and_counts_a_record_too_wide_13610() {
         assert_eq!(decoder.cache_size(), 0, "{name}");
     }
 }
+
+/// A transient read is `decode_by_id` without the retained copy: the same
+/// value, an injected edit included, and the same refusals.
+#[test]
+fn transient_entity_read_matches_decode_by_id_and_retains_nothing() {
+    let source: &[u8] = b"#1=IFCPROPERTYSET('g',$,'File',$,(#2));#2=IFCPROPERTYSINGLEVALUE('n',$,IFCREAL(1.E400),$);";
+    let second = source.iter().position(|&byte| byte == b';').unwrap() + 1;
+    let index = EntityIndex::from_iter([(1, (0, second)), (2, (second, source.len()))]);
+    let mut decoder = EntityDecoder::with_index(source, index).with_strict_reals();
+
+    let read = decoder.decode_by_id_transient(1, true).unwrap();
+    assert_eq!(read.get_string(2), Some("File"));
+    assert!(decoder.decode_by_id_transient(3, true).is_err(), "a dangling id");
+    assert!(decoder.decode_by_id_transient(2, false).is_ok(), "read losslessly");
+    assert!(decoder.refused_record_ids().is_empty());
+    assert!(decoder.decode_by_id_transient(2, true).is_err(), "refused when strict");
+    assert_eq!(decoder.refused_record_ids(), [2]);
+    assert_eq!(decoder.cache_size(), 0);
+
+    let edited: &[u8] = b"#1=IFCPROPERTYSET('g',$,'Edited',$,(#2));";
+    let edited = EntityDecoder::new(edited).decode_at_uncached(0, edited.len()).unwrap();
+    decoder.inject_shared_cache(&rustc_hash::FxHashMap::from_iter([(1, Arc::new(edited))]));
+    let read = decoder.decode_by_id_transient(1, true).unwrap();
+    assert_eq!(read.get_string(2), decoder.decode_by_id(1).unwrap().get_string(2));
+    assert_eq!(read.get_string(2), Some("Edited"));
+}

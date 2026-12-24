@@ -26,8 +26,13 @@ use ifc_lite_core::limits::{
 /// class, as `getAttributeNamesAcrossSchemas` reads them: IFC4X3 first, then
 /// the schemas that still carry classes it dropped (`IfcDoorStyle`).
 pub(crate) fn property_reference_label(decoder: &mut EntityDecoder, id: u32) -> String {
+    reference_label(id, decoder.decode_by_id_lossless(id).ok())
+}
+
+/// [`property_reference_label`] over a target the caller has read.
+pub(crate) fn reference_label(id: u32, target: Option<DecodedEntity>) -> String {
     const SCHEMAS: [SchemaVersion; 3] = [SchemaVersion::Ifc4x3, SchemaVersion::Ifc4, SchemaVersion::Ifc2x3];
-    let label = decoder.decode_by_id_lossless(id).ok().and_then(|target| {
+    let label = target.and_then(|target| {
         let class = target.ifc_type.as_str();
         let schema = SCHEMAS.into_iter().find(|schema| schema.attributes(class).is_some())?;
         ["Name", "Identification"].iter().find_map(|attribute| {

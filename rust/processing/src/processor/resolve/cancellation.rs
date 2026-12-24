@@ -32,7 +32,7 @@ pub(super) fn prepare(
             unit_scales: UnitScales::default(),
         };
     }
-    let lookup_time = lookup_phase(req, scanned);
+    let lookup_time = lookup_phase(content, req, scanned);
     let (skipped_entity_ids, filtered_void_index) = filter_phase(req, scanned);
     let schema_version = detect_schema_version(content).to_string();
     let unit_scales = unit_phase(content, scanned);

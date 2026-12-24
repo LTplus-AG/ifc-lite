@@ -103,10 +103,10 @@ fn lazy_resolution_applies_every_grouped_property_set() {
         ENDSEC;\nEND-ISO-10303-21;\n";
     let index = build_entity_index(content);
     let spans = [index[&40]];
-    let mut decoder = EntityDecoder::with_index(content, index);
+    let decoder = EntityDecoder::with_index(content, index);
     let mut jobs = [EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
 
-    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
+    resolve_space_zone_properties_lazy(&mut jobs, content, &decoder, &spans);
 
     let properties = jobs[0]
         .space_zone_properties
@@ -161,10 +161,10 @@ fn space_zone_bounded_range_reads_lower_first_and_reference_reads_its_label() {
       ENDSEC;\nEND-ISO-10303-21;\n";
     let index = build_entity_index(content);
     let rel_defines_spans = [index[&40]];
-    let mut decoder = EntityDecoder::with_index(content, index).with_strict_reals();
+    let decoder = EntityDecoder::with_index(content, index).with_strict_reals();
     let mut jobs = vec![EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
 
-    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &rel_defines_spans);
+    resolve_space_zone_properties_lazy(&mut jobs, content, &decoder, &rel_defines_spans);
 
     // Each property lands under its bare name and its `Pset_T.` scoped name.
     let expected: BTreeMap<String, String> = [
@@ -218,7 +218,7 @@ fn ignore_misplaced_property_fields_13374() {
         assert!(collect_rel_defines_by_properties_link(&rel).is_none(), "#{id}");
     }
     let mut jobs = [EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
-    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
+    resolve_space_zone_properties_lazy(&mut jobs, content, &decoder, &spans);
     let expected = BTreeMap::from([
         ("Side".to_owned(), "East".to_owned()),
         ("Pset_A.Side".to_owned(), "East".to_owned()),
@@ -239,14 +239,14 @@ fn only_space_zone_jobs_take_properties_from_a_mixed_link_14048() {
         ENDSEC;\nEND-ISO-10303-21;\n";
     let index = build_entity_index(content);
     let spans = [index[&40]];
-    let mut decoder = EntityDecoder::with_index(content, index);
+    let decoder = EntityDecoder::with_index(content, index);
     let mut jobs = [
         EntityJob::new(50, IfcType::IfcSpace, 0, 0),
         EntityJob::new(51, IfcType::IfcWall, 0, 0),
         EntityJob::new(50, IfcType::IfcWall, 0, 0),
     ];
 
-    resolve_space_zone_properties_lazy(&mut jobs, &mut decoder, &spans);
+    resolve_space_zone_properties_lazy(&mut jobs, content, &decoder, &spans);
 
     let expected = BTreeMap::from([
         ("Side".to_owned(), "East".to_owned()),
@@ -255,4 +255,32 @@ fn only_space_zone_jobs_take_properties_from_a_mixed_link_14048() {
     assert_eq!(jobs[0].space_zone_properties.as_ref(), Some(&expected));
     assert_eq!(jobs[1].space_zone_properties, None, "a wall on a mixed link");
     assert_eq!(jobs[2].space_zone_properties, None, "a wall reusing the space's id");
+}
+
+/// The decoder outlives the property lookup by the whole geometry pass, so the
+/// sets and atoms read here must not stay in it: on a large model they add up.
+/// An entity edited in memory is still read as edited, not as the file has it.
+#[test]
+fn property_reads_retain_nothing_and_respect_an_edited_atom() {
+    let content = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+        #1=IFCPROPERTYSINGLEVALUE('Side',$,IFCLABEL('East'),$);\n\
+        #2=IFCPROPERTYSINGLEVALUE('Floor',$,IFCLABEL('Oak'),$);\n\
+        #20=IFCPROPERTYSET('gid1',$,'Pset_A',$,(#1,#2));\n\
+        #40=IFCRELDEFINESBYPROPERTIES('gid2',$,$,$,(#50),#20);\n\
+        #41=IFCRELDEFINESBYPROPERTIES('gid3',$,$,$,(#51),#20);\n\
+        ENDSEC;\nEND-ISO-10303-21;\n";
+    let index = build_entity_index(content);
+    let spans = [index[&40], index[&41]];
+    let mut decoder = EntityDecoder::with_index(content, index);
+    let edited: &[u8] = b"#1=IFCPROPERTYSINGLEVALUE('Side',$,IFCLABEL('West'),$);";
+    let edited = EntityDecoder::new(edited).decode_at_uncached(0, edited.len()).unwrap();
+    decoder.inject_shared_cache(&FxHashMap::from_iter([(1, std::sync::Arc::new(edited))]));
+    let mut jobs = [EntityJob::new(50, IfcType::IfcSpace, 0, 0)];
+
+    resolve_space_zone_properties_lazy(&mut jobs, content, &decoder, &spans);
+
+    let properties = jobs[0].space_zone_properties.as_ref().expect("the space has a set");
+    assert_eq!(properties.get("Side").map(String::as_str), Some("West"));
+    assert_eq!(properties.get("Floor").map(String::as_str), Some("Oak"));
+    assert_eq!(decoder.cache_size(), 1, "only the injected edit");
 }

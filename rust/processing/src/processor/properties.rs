@@ -7,6 +7,8 @@ use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType}
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
+mod links;
+
 #[derive(Debug, Clone)]
 struct PropertySetDefinition {
     name: Option<String>,
@@ -113,7 +115,7 @@ fn attribute_value_to_string(value: &AttributeValue) -> Option<String> {
 
 fn extract_property_name_and_value(
     property_entity: &DecodedEntity,
-    decoder: &mut EntityDecoder,
+    decoder: &EntityDecoder,
 ) -> Option<(String, String)> {
     let property_name = normalize_ifc_property_name(property_entity.get_string(slot::IfcProperty::NAME.index()))?;
     let property_type = property_entity.ifc_type.name();
@@ -136,7 +138,7 @@ fn extract_property_name_and_value(
         "IfcPropertyReferenceValue" => property_entity
             .get(slot::IfcPropertyReferenceValue::PROPERTY_REFERENCE.index())
             .and_then(AttributeValue::as_entity_ref)
-            .map(|id| crate::data_model::property_reference_label(decoder, id)),
+            .map(|id| crate::data_model::reference_label(id, decoder.decode_by_id_transient(id, false).ok())),
         _ => None,
     }?;
     let normalized_value = value.trim();
@@ -209,6 +211,23 @@ fn build_space_zone_properties_by_entity(
     properties_by_entity
 }
 
+/// `read` once per distinct id, in parallel when there are many.
+fn resolve_each<'i, T: Send>(
+    ids: impl Iterator<Item = &'i u32>,
+    read: impl Fn(u32) -> Option<T> + Sync,
+) -> FxHashMap<u32, T> {
+    let ids: FxHashSet<u32> = ids.copied().collect();
+    let pair = |id: u32| read(id).map(|value| (id, value));
+    #[cfg(not(target_arch = "wasm32"))]
+    if ids.len() >= 512 && rayon::current_num_threads() > 1 {
+        use rayon::prelude::*;
+        let mut ids: Vec<u32> = ids.into_iter().collect();
+        ids.sort_unstable(); // neighbours in the file: cheaper reads
+        return ids.into_par_iter().with_min_len(128).filter_map(pair).collect::<Vec<_>>().into_iter().collect();
+    }
+    ids.into_iter().filter_map(pair).collect()
+}
+
 /// `space_zone_ids` holds the ids of the space/zone jobs in `entity_jobs`.
 fn assign_space_zone_properties(
     entity_jobs: &mut [EntityJob],
@@ -217,7 +236,7 @@ fn assign_space_zone_properties(
     property_sets_by_id: &FxHashMap<u32, PropertySetDefinition>,
     rel_defines_by_properties: &[RelDefinesByPropertiesLink],
 ) {
-    let properties_by_entity = build_space_zone_properties_by_entity(
+    let mut properties_by_entity = build_space_zone_properties_by_entity(
         space_zone_ids,
         property_values_by_id,
         property_sets_by_id,
@@ -228,6 +247,9 @@ fn assign_space_zone_properties(
         return;
     }
 
+    // One job per id, the rule in a valid file: hand its map over uncopied.
+    let one_job_each = entity_jobs.iter().filter(|job| is_space_or_zone_type(&job.ifc_type)).count()
+        == space_zone_ids.len();
     // The type check matters on a malformed file that reuses a space's
     // express id for another product: the scan schedules a job per
     // occurrence, and only the space/zone one may carry the map (#14048).
@@ -235,8 +257,13 @@ fn assign_space_zone_properties(
         .iter_mut()
         .filter(|job| is_space_or_zone_type(&job.ifc_type))
     {
-        if let Some(properties) = properties_by_entity.get(&job.id) {
-            job.space_zone_properties = Some(properties.clone());
+        let properties = if one_job_each {
+            properties_by_entity.remove(&job.id)
+        } else {
+            properties_by_entity.get(&job.id).cloned()
+        };
+        if properties.is_some() {
+            job.space_zone_properties = properties;
         }
     }
 }
@@ -251,13 +278,19 @@ fn assign_space_zone_properties(
 /// the scan only stashes the `IfcRelDefinesByProperties` spans and defers the
 /// rest to here. We then:
 ///   1. bail entirely when the model has no space/zone job (steel/MEP pays zero);
-///   2. decode the rel-defines in scan order, keeping only the links that
-///      relate at least one space/zone (dropping the rest changes no output);
+///   2. decode, in scan order, the rel-defines whose bytes name a space/zone
+///      ([`links::links_to`]) and keep the links that relate one (dropping the
+///      rest changes no output);
 ///   3. decode ONLY the property sets a space/zone actually references — gated to
 ///      genuine `IfcPropertySet` entities, mirroring the eager scan's exact
 ///      `keyword_eq(type_name, "IFCPROPERTYSET")` branch so a stray ref to a non-pset entity
 ///      cannot mint phantom properties — and only the property atoms those sets
 ///      list, resolving each by id through the completed entity index.
+///
+/// Every record is read once and kept nowhere: the decoder lives to the end of
+/// the pass, and its cache used to hold every set and atom read here. The reads
+/// go wide on a large model; each result lands under its own id, or in span
+/// order, so the thread count changes nothing.
 ///
 /// **Parity — against what.** For STEP-valid input — every entity has a unique
 /// express id, which the standard requires — this is byte-identical to this
@@ -301,7 +334,8 @@ fn assign_space_zone_properties(
 /// field grows a real consumer.
 pub(super) fn resolve_space_zone_properties_lazy(
     entity_jobs: &mut [EntityJob],
-    decoder: &mut EntityDecoder,
+    content: &[u8],
+    decoder: &EntityDecoder,
     rel_defines_spans: &[(usize, usize)],
 ) {
     let space_zone_ids: FxHashSet<u32> = entity_jobs
@@ -313,58 +347,33 @@ pub(super) fn resolve_space_zone_properties_lazy(
         return;
     }
 
-    // Decode every IfcRelDefinesByProperties in scan order, keeping only the
-    // links that relate a space/zone. Order is preserved, so first-wins keys
-    // resolve exactly as they did over the full link vector.
-    let mut rel_defines_by_properties = Vec::new();
-    for &(start, end) in rel_defines_spans {
-        if let Ok(rel_defines) = decoder.decode_at_uncached(start, end) { // single-pass scan; never looked up by id later
-            if let Some(link) = collect_rel_defines_by_properties_link(&rel_defines)
-                .filter(|link| link.related_object_ids.iter().any(|id| space_zone_ids.contains(id)))
-            {
-                rel_defines_by_properties.push(link);
-            }
-        }
-    }
+    // Span order is preserved, so first-wins keys resolve exactly as they did
+    // over the full link vector.
+    let rel_defines_by_properties = links::links_to(&space_zone_ids, content, decoder, rel_defines_spans);
 
     // Decode only the property sets (and their listed property atoms) that a
     // space/zone references, resolving each by id through the completed index.
-    let mut property_sets_by_id: FxHashMap<u32, PropertySetDefinition> = FxHashMap::default();
-    let mut property_values_by_id: FxHashMap<u32, (String, String)> = FxHashMap::default();
-    for link in &rel_defines_by_properties {
-        for &property_set_id in &link.property_set_ids {
-            if property_sets_by_id.contains_key(&property_set_id) {
-                continue;
-            }
-            let Ok(property_set) = decoder.decode_by_id(property_set_id) else {
-                continue;
-            };
+    let property_sets_by_id = resolve_each(
+        rel_defines_by_properties.iter().flat_map(|link| &link.property_set_ids),
+        |id| {
+            let property_set = decoder.decode_by_id_transient(id, decoder.strict_reals()).ok()?;
             // Type gate: the eager scan only stashed exact `IFCPROPERTYSET` matches,
             // so a link whose RelatingPropertyDefinition resolves to some other
             // entity (a malformed ref, or an `IfcElementQuantity`) must contribute
             // nothing rather than have `collect_property_set_definition` mine a stray
             // list in the HasProperties slot into invented properties.
-            if property_set.ifc_type != IfcType::IfcPropertySet {
-                continue;
-            }
-            let Some(definition) = collect_property_set_definition(&property_set) else {
-                continue;
-            };
-            for &property_id in &definition.property_ids {
-                if property_values_by_id.contains_key(&property_id) {
-                    continue;
-                }
-                if let Ok(property_entity) = decoder.decode_by_id_lossless(property_id) { // #7678
-                    if let Some((name, value)) =
-                        extract_property_name_and_value(&property_entity, decoder)
-                    {
-                        property_values_by_id.insert(property_id, (name, value));
-                    }
-                }
-            }
-            property_sets_by_id.insert(property_set_id, definition);
-        }
-    }
+            (property_set.ifc_type == IfcType::IfcPropertySet)
+                .then(|| collect_property_set_definition(&property_set))
+                .flatten()
+        },
+    );
+    let property_values_by_id = resolve_each(
+        property_sets_by_id.values().flat_map(|definition| &definition.property_ids),
+        |id| {
+            let property_entity = decoder.decode_by_id_transient(id, false).ok()?; // #7678
+            extract_property_name_and_value(&property_entity, decoder)
+        },
+    );
 
     assign_space_zone_properties(
         entity_jobs,

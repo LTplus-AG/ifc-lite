@@ -312,12 +312,19 @@ pub(super) fn has_uncertified_needle(mesh: &Mesh, supported: &Supported) -> bool
     })
 }
 
+/// Cell pairs the optional certificate compares at most.
+pub(super) const MAX_PAIRS: usize = 4096;
+
+pub(super) fn within_pair_bound(cells: usize) -> bool {
+    cells.saturating_mul(cells.saturating_sub(1)) / 2 <= MAX_PAIRS
+}
+
 // Bypassing a bucket's NonZero union is valid only when its complete source
 // partition has no positive-area projected overlap. Exact SAT permits shared
 // vertices/edges, rejects duplicates and opposite-wound overlaps. Bound this
 // optional certificate's pair work; a large bucket retains ordinary cleanup.
 pub(super) fn nonoverlapping(tris: &[PlaneTri]) -> bool {
-    if tris.len().saturating_mul(tris.len().saturating_sub(1)) / 2 > 4096 {
+    if !within_pair_bound(tris.len()) {
         return false;
     }
     if tris.is_empty()

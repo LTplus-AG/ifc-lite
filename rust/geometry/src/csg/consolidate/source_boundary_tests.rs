@@ -362,3 +362,84 @@ fn issue_7943_planar_height_certificate_matches_rational_oracle_on_every_axis() 
         assert_eq!(certify_height_span(&source,2), exact);
     }
 }
+
+/// A fan over `rim` points of a circle around (`x`, 0), stored as f32 exactly.
+fn disc(rim: usize, x: f64, radius: f64, first: usize) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
+    let points = (0..rim).map(|i| {
+        let (sin, cos) = (std::f64::consts::TAU * i as f64 / rim as f64).sin_cos();
+        [f64::from((x + radius * cos) as f32), f64::from((radius * sin) as f32), 0.]
+    }).collect();
+    (points, (1..rim - 1).map(|i| [first, first + i, first + i + 1]).collect())
+}
+
+/// #14933: a flat face beside a fine arc has more than 91 rim edges. The retry
+/// gave up there, whatever the rim looked like.
+#[test]
+fn issue_14933_a_rim_of_any_length_keeps_its_boundary() {
+    for rim in [91, 92, 93, 94, 700] {
+        let (points, faces) = disc(rim, 0., 3., 0);
+        let (plans, buckets) = patch(&points, &faces);
+        let output = build(&plans, &buckets).is_some_and(|mesh| boundary(&mesh).len() == rim);
+        assert!(output, "{rim} rim edges");
+    }
+}
+
+#[test]
+fn issue_14933_a_long_rim_is_still_proved_simple_and_apart() {
+    let two = |x: f64, radius: f64| {
+        let (mut points, mut faces) = disc(100, 0., 3., 0);
+        let (more, others) = disc(100, x, radius, 100);
+        points.extend(more);
+        faces.extend(others);
+        let (plans, buckets) = patch(&points, &faces);
+        build(&plans, &buckets).is_some()
+    };
+    assert!(two(7., 3.), "separate faces");
+    assert!(!two(1., 3.), "faces that cross");
+    assert!(!two(0., 1.), "a face inside another one");
+    // One rim point pulled through the opposite side: the fan overlaps itself.
+    let (mut points, faces) = disc(100, 0., 3., 0);
+    points[50] = [4., 0.5, 0.];
+    let (plans, buckets) = patch(&points, &faces);
+    assert!(build(&plans, &buckets).is_none(), "a rim that crosses itself");
+}
+
+/// A flat ring between radius 2 and 3 around the origin, 100 points on each rim.
+fn annulus() -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
+    let (mut points, _) = disc(100, 0., 3., 0);
+    points.extend(disc(100, 0., 2., 0).0);
+    let faces = (0..100).flat_map(|i| {
+        let next = (i + 1) % 100;
+        [[i, next, 100 + next], [i, 100 + next, 100 + i]]
+    });
+    (points, faces.collect())
+}
+
+#[test]
+fn issue_14933_a_face_with_a_hole_may_hold_another_face_in_that_hole() {
+    let (mut points, mut faces) = annulus();
+    let (plans, buckets) = patch(&points, &faces);
+    let output = build(&plans, &buckets).expect("a large face with a hole");
+    assert_eq!(boundary(&output).len(), 200);
+    let (inner, others) = disc(100, 0., 1., 200);
+    points.extend(inner);
+    faces.extend(others);
+    let (plans, buckets) = patch(&points, &faces);
+    let output = build(&plans, &buckets).expect("a separate face inside the hole");
+    assert_eq!(boundary(&output).len(), 300);
+}
+
+/// The proof from the boundary needs each hole to run against the outer ring.
+#[test]
+fn issue_14933_a_hole_that_runs_with_the_outer_ring_is_refused() {
+    let (points, faces) = annulus();
+    let (plans, buckets) = patch(&points, &faces);
+    let source = partition(buckets.values().next().unwrap()).unwrap();
+    let xy: Vec<XY> = source.points.iter().map(|p| [p.x, p.y]).collect();
+    let loops = rings(&source.faces, &source.components[0]).unwrap();
+    let mut turned = loops.clone();
+    turned[1].reverse();
+    let emits = |loops| emit_component(&mut Mesh::new(), &source, &xy, loops, 1, &plans[0]).is_some();
+    assert!(emits(loops), "the hole as it is");
+    assert!(!emits(turned), "the hole turned round");
+}

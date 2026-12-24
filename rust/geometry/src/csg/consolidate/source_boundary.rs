@@ -15,13 +15,23 @@ use std::collections::BTreeMap;
 type XY = [f64; 2];
 
 /// Reuse the source partition only after its complete projected nonoverlap
-/// certificate succeeds (the existing 4096-pair bound). All buckets/components
-/// must succeed; the caller still applies cleanup and all closure/needle bars.
+/// certificate succeeds. All buckets/components must succeed; the caller still
+/// applies cleanup and all closure/needle bars.
+///
+/// A bucket within the 4096-pair bound compares its cells pair by pair. A larger
+/// one, such as the cap beside a finely segmented arc (#14933), is proved from its
+/// boundary: `partition` pairs every inner edge, every cell has one winding and
+/// `emit_component` requires one simple outer ring with separate holes, so the
+/// boundary winds once around each point inside and no two cells of a component
+/// overlap. `apart` adds that no component lies in another.
 pub(super) fn build(plans: &[PlanBucket], buckets: &Buckets) -> Option<Mesh> {
     let mut output = Mesh::new();
+    let mut plan_of = BTreeMap::new();
+    for plan in plans { plan_of.entry(plan.bid as usize).or_insert(plan); }
     for (bid, tris) in buckets.values().enumerate() {
-        if !supported_cells::nonoverlapping(tris) { return None; }
-        let plan = plans.iter().find(|p| p.bid as usize == bid)?;
+        let pairwise = supported_cells::within_pair_bound(tris.len());
+        if pairwise && !supported_cells::nonoverlapping(tris) { return None; }
+        let plan = *plan_of.get(&bid)?;
         let source = partition(tris)?;
         // Use the SAME dominant-coordinate projection as the nonoverlap proof,
         // avoiding another rotated projection's rounding of source boundaries.
@@ -45,8 +55,10 @@ pub(super) fn build(plans: &[PlanBucket], buckets: &Buckets) -> Option<Mesh> {
         let winding = orientation(xy[first[0]],xy[first[1]],xy[first[2]]);
         if winding == 0 || source.faces.iter().any(|t|
             orientation(xy[t[0]],xy[t[1]],xy[t[2]]) != winding) { return None; }
-        for component in &source.components {
-            let loops = rings(&source.faces, component)?;
+        let components = source.components.iter().map(|component| rings(&source.faces, component))
+            .collect::<Option<Vec<_>>>()?;
+        if !pairwise && !apart(&components, &xy) { return None; }
+        for loops in components {
             emit_component(&mut output, &source, &xy, loops, winding, plan)?;
         }
     }
@@ -122,14 +134,47 @@ fn ring_winding(ring: &[usize], xy: &[XY]) -> i32 {
         xy[ring[(least+1)%ring.len()]])
 }
 
+/// Whether no component of a bucket lies in another one. Components whose rings
+/// touch are refused.
+fn apart(components: &[Vec<Vec<usize>>], xy: &[XY]) -> bool {
+    if components.len() == 1 { return true; }
+    let all: Vec<_> = components.iter().flatten().cloned().collect();
+    let edges = all.iter().map(Vec::len).sum::<usize>();
+    // The rings do not meet, so one point of a component decides for all of it.
+    components.len().saturating_mul(edges) <= pair_allowance(edges) && simple(&all, xy)
+        && components.iter().enumerate().all(|(i, a)| components.iter().enumerate().all(|(j, b)|
+            i == j || b.iter().filter(|ring| inside(xy[a[0][0]], ring, xy)).count() % 2 == 0))
+}
+
+/// Edge pairs a boundary may compare: every pair up to 91 edges, and 64 per edge
+/// beyond that, which bounds the work of this optional retry linearly.
+fn pair_allowance(edges: usize) -> usize {
+    edges.saturating_mul(64).max(supported_cells::MAX_PAIRS)
+}
+
 /// Reject self-crossings, nonadjacent contacts, and contacts between hole rings.
 /// Adjacent collinear edges may continue forward, but may never double back.
 fn simple(loops: &[Vec<usize>], xy: &[XY]) -> bool {
-    let edges: Vec<_> = loops.iter().enumerate().flat_map(|(r,ring)|
+    let mut edges: Vec<_> = loops.iter().enumerate().flat_map(|(r,ring)|
         (0..ring.len()).map(move |i| (r,i,ring[i],ring[(i+1)%ring.len()]))).collect();
-    if edges.len().saturating_mul(edges.len().saturating_sub(1))/2 > 4096 { return false; }
+    // Sorted by their lower end along the longer side, edges past the upper end
+    // of one cannot meet it. Exact comparisons, so no pair that meets is missed.
+    let span = |axis: usize| {
+        let (lo,hi) = edges.iter().map(|e| xy[e.2][axis])
+            .fold((f64::INFINITY,f64::NEG_INFINITY), |(lo,hi),v| (lo.min(v),hi.max(v)));
+        hi-lo
+    };
+    let axis = usize::from(span(1) > span(0));
+    let lower = |e: &(usize,usize,usize,usize)| xy[e.2][axis].min(xy[e.3][axis]);
+    edges.sort_by(|a,b| lower(a).total_cmp(&lower(b)));
+    let mut left = pair_allowance(edges.len());
     for (i,&(r,k,a,b)) in edges.iter().enumerate() {
-        for &(s,l,c,d) in &edges[i+1..] {
+        let upper = xy[a][axis].max(xy[b][axis]);
+        for other in &edges[i+1..] {
+            if lower(other) > upper { break; }
+            if left == 0 { return false; }
+            left -= 1;
+            let &(s,l,c,d) = other;
             let adjacent = r == s && ((k+1)%loops[r].len() == l || (l+1)%loops[r].len() == k);
             if adjacent {
                 let (before,corner,after) = if b == c { (a,b,d) } else { (c,d,b) };

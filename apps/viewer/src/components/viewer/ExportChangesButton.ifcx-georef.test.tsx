@@ -220,8 +220,8 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     await openConversion('IFC4');
     act(() => { store().setGeorefFields('A', 'mapConversion', Object.entries(factors(1)).map(([field, value]) => ({ field, value }))); });
     assert.equal(unexportedEdits().count, 0);
-    review();
-    assert.equal(shell().includes(NOT_WRITTEN), false);
+    render(<TooltipProvider><ExportChangesButton surface="ribbon" /></TooltipProvider>);
+    assert.equal(document.querySelector('button'), null, 'nothing to export, so no button');
   });
 
   for (const schemas of [['IFC5', 'IFC4'], ['IFC4', 'IFC5']] as const) {

@@ -626,3 +626,280 @@ fn planar_face_keeps_the_projection_with_fewer_zero_area_ears() {
     }
     assert!((signed - normal.norm()).abs() < 1e-9, "covers {signed} of {}", normal.norm());
 }
+
+/// #14343: a holed planar face whose hole corners lie on the same line as
+/// corners of the outer ring must keep every outer and hole edge instead of
+/// dropping collinear bridge corners in `earcutr::filter_points`.
+#[test]
+fn holed_face_keeps_hole_corners_collinear_with_outer_ring() {
+    use std::collections::{HashMap, HashSet};
+
+    let outer = vec![
+        Point3::new(0.00, 0.0, 0.65),
+        Point3::new(0.05, 0.0, 0.65),
+        Point3::new(0.05, 0.0, 0.28),
+        Point3::new(0.30, 0.0, 0.28),
+        Point3::new(0.30, 0.0, 0.65),
+        Point3::new(0.35, 0.0, 0.65),
+        Point3::new(0.35, 0.0, 0.00),
+        Point3::new(0.30, 0.0, 0.00),
+        Point3::new(0.30, 0.0, 0.20),
+        Point3::new(0.05, 0.0, 0.20),
+        Point3::new(0.05, 0.0, 0.00),
+        Point3::new(0.00, 0.0, 0.00),
+    ];
+    let hole = vec![
+        Point3::new(0.30, 0.0, 0.23),
+        Point3::new(0.30, 0.0, 0.25),
+        Point3::new(0.05, 0.0, 0.25),
+        Point3::new(0.05, 0.0, 0.23),
+    ];
+
+    let indices = triangulate_planar_face(&outer, std::slice::from_ref(&hole)).expect("triangulate");
+    let expected_tris = outer.len() + hole.len() + 2 - 2;
+    assert_eq!(indices.len() / 3, expected_tris, "must keep all 16 triangles");
+
+    let mut all_pts = outer.clone();
+    all_pts.extend_from_slice(&hole);
+
+    let mut boundary: HashSet<(u32, u32)> = HashSet::new();
+    for i in 0..outer.len() as u32 {
+        let j = (i + 1) % outer.len() as u32;
+        boundary.insert((i.min(j), i.max(j)));
+    }
+    let hbase = outer.len() as u32;
+    for i in 0..hole.len() as u32 {
+        let a = hbase + i;
+        let b = hbase + (i + 1) % hole.len() as u32;
+        boundary.insert((a.min(b), a.max(b)));
+    }
+
+    let mut uses: HashMap<(u32, u32), [usize; 2]> = HashMap::new();
+    let mut area = 0.0_f64;
+    for t in indices.chunks_exact(3) {
+        let [a, b, c] = [all_pts[t[0] as usize], all_pts[t[1] as usize], all_pts[t[2] as usize]];
+        let cross = (b - a).cross(&(c - a));
+        assert!(cross.y > 0.0, "triangle {t:?} must wind along +Y normal");
+        area += 0.5 * cross.y;
+        for (u, v) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let key = (u.min(v), u.max(v));
+            let side = usize::from(u > v);
+            uses.entry(key).or_default()[side] += 1;
+        }
+    }
+
+    for e in &boundary {
+        let ways = uses.get(e).copied().unwrap_or([0, 0]);
+        assert_eq!(ways[0] + ways[1], 1, "authored boundary edge {e:?} lost or duplicated: {ways:?}");
+    }
+    for (e, ways) in &uses {
+        if !boundary.contains(e) {
+            assert_eq!(*ways, [1, 1], "interior edge {e:?} must be paired: {ways:?}");
+        }
+    }
+
+    let expected_area = 2.0 * 0.05 * 0.65 + 0.25 * 0.08 - 0.25 * 0.02;
+    assert!((area - expected_area).abs() < 1e-12, "area {area} != {expected_area}");
+}
+
+/// #14343: a hole touching the outer ring in one point (shared corner or
+/// interior of an outer edge) must keep only the face's own corners.
+#[test]
+fn holed_face_touching_outer_in_one_point_uses_only_own_corners() {
+    let outer = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 2.0),
+        Point3::new(0.0, 0.0, 2.0),
+    ];
+    let shared_corner_hole = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.5, 0.0, 1.0),
+        Point3::new(1.0, 0.0, 0.5),
+    ];
+    let idx = triangulate_planar_face(&outer, std::slice::from_ref(&shared_corner_hole))
+        .expect("shared-corner touching hole");
+    let limit = (outer.len() + shared_corner_hole.len()) as u32;
+    assert!(!idx.is_empty() && idx.len().is_multiple_of(3));
+    assert!(idx.iter().all(|&i| i < limit), "indices must stay within the face's own points");
+
+    let edge_touch_hole = vec![
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.5, 0.0, 1.0),
+        Point3::new(1.5, 0.0, 1.0),
+    ];
+    let idx2 = triangulate_planar_face(&outer, std::slice::from_ref(&edge_touch_hole))
+        .expect("edge-interior touching hole");
+    let limit2 = (outer.len() + edge_touch_hole.len()) as u32;
+    assert!(!idx2.is_empty() && idx2.len().is_multiple_of(3));
+    assert!(idx2.iter().all(|&i| i < limit2), "indices must stay within the face's own points");
+}
+
+/// #14343 review (Astra 1 finding 1): an invalid inner bound surrounding the
+/// outer ring (`[-1, 3]^2` around `[0, 2]^2`) is discarded by `safe_earcut`;
+/// recovery must NOT reintroduce it and fill the 12 m^2 exterior frame.
+#[test]
+fn holed_face_ignores_invalid_surrounding_inner_bound() {
+    let outer = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ];
+    let surrounding = vec![
+        Point3::new(-1.0, -1.0, 0.0),
+        Point3::new(-1.0, 3.0, 0.0),
+        Point3::new(3.0, 3.0, 0.0),
+        Point3::new(3.0, -1.0, 0.0),
+    ];
+    let idx = triangulate_planar_face(&outer, std::slice::from_ref(&surrounding))
+        .expect("surrounding invalid hole falls back to outer square");
+    assert_eq!(idx.len() / 3, 2, "must emit 2 triangles for [0,2]^2, not 8 for the outer frame");
+    assert!(idx.iter().all(|&i| (i as usize) < outer.len()), "must only reference outer corners");
+    let area: f64 = idx
+        .chunks_exact(3)
+        .map(|t| {
+            let [a, b, c] = [outer[t[0] as usize], outer[t[1] as usize], outer[t[2] as usize]];
+            0.5 * (b - a).cross(&(c - a)).z
+        })
+        .sum();
+    assert!((area - 4.0).abs() < 1e-12, "area must be 4.0 m^2, got {area}");
+}
+
+/// Count unmatched directed edges along the shared vertical line `x == seam_x`
+/// across two triangulated planar faces, skipping zero-area triangles (matching
+/// downstream mesh hygiene).
+fn unmatched_seam_edges(
+    faces: &[(&[Point3<f64>], &[Vec<Point3<f64>>], &[u32])],
+    seam_x: f64,
+) -> usize {
+    use std::collections::HashMap;
+    let key = |p: Point3<f64>| [p.x, p.y, p.z].map(|c| (c + 0.0).to_bits());
+    let mut walks: HashMap<([u64; 3], [u64; 3]), [usize; 2]> = HashMap::new();
+    for &(outer, holes, idx) in faces {
+        let mut pts = outer.to_vec();
+        for h in holes {
+            pts.extend_from_slice(h);
+        }
+        for t in idx.chunks_exact(3) {
+            let [pa0, pb0, pc0] = [pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]];
+            if (pb0 - pa0).cross(&(pc0 - pa0)).norm() <= 1e-12 {
+                continue;
+            }
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (pa, pb) = (pts[a as usize], pts[b as usize]);
+                if (pa.x - seam_x).abs() > 1e-9 || (pb.x - seam_x).abs() > 1e-9 {
+                    continue;
+                }
+                let (ka, kb) = (key(pa), key(pb));
+                let (edge, way) = if ka <= kb { ((ka, kb), 0) } else { ((kb, ka), 1) };
+                walks.entry(edge).or_default()[way] += 1;
+            }
+        }
+    }
+    walks.values().filter(|&&ways| ways != [1, 1]).count()
+}
+
+/// #14343 review (Astra 1 finding 2): when earcut only drops a straight
+/// midpoint along a ring edge (no turning-corner edge lost), recovery must
+/// keep earcut's result so adjacent faces whose own retry declines (repeated
+/// hole, >4096-vertex hole, or a hole-free convex neighbour) keep their shared
+/// seam matched with 0 open edges.
+#[test]
+fn holed_face_with_only_straight_midpoint_loss_stays_matched_across_neighbours() {
+    let left_outer = vec![
+        Point3::new(10.0, 10.0, 0.0),
+        Point3::new(0.0, 10.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+        Point3::new(10.0, 5.0, 0.0),
+    ];
+    let left_hole = vec![
+        Point3::new(4.0, 4.0, 0.0),
+        Point3::new(4.0, 6.0, 0.0),
+        Point3::new(6.0, 6.0, 0.0),
+        Point3::new(6.0, 4.0, 0.0),
+    ];
+    let left_holes = vec![left_hole];
+    let left_idx = triangulate_planar_face(&left_outer, &left_holes).expect("left face");
+    assert_eq!(
+        left_idx.len() / 3,
+        8,
+        "only the straight midpoint (10,5) was dropped; must keep earcut's 8 triangles"
+    );
+
+    let right_outer = vec![
+        Point3::new(10.0, 0.0, 0.0),
+        Point3::new(20.0, 0.0, 0.0),
+        Point3::new(20.0, 10.0, 0.0),
+        Point3::new(10.0, 10.0, 0.0),
+        Point3::new(10.0, 5.0, 0.0),
+    ];
+
+    // Variant 1: adjacent holed face whose inner bound is repeated once.
+    let right_sq = vec![
+        Point3::new(14.0, 4.0, 0.0),
+        Point3::new(14.0, 6.0, 0.0),
+        Point3::new(16.0, 6.0, 0.0),
+        Point3::new(16.0, 4.0, 0.0),
+    ];
+    let right_rep_holes = vec![right_sq.clone(), right_sq];
+    let right_rep_idx =
+        triangulate_planar_face(&right_outer, &right_rep_holes).expect("right repeated hole");
+    assert_eq!(
+        unmatched_seam_edges(
+            &[
+                (&left_outer, &left_holes, &left_idx),
+                (&right_outer, &right_rep_holes, &right_rep_idx),
+            ],
+            10.0,
+        ),
+        0,
+        "shared seam with repeated-hole neighbour must have 0 unmatched edges"
+    );
+
+    // Variant 2: adjacent holed face with a 4,092-point circular hole (>4096 total vertices).
+    let n_circle = 4092usize;
+    let circle_hole: Vec<Point3<f64>> = (0..n_circle)
+        .map(|k| {
+            let theta = -std::f64::consts::TAU * (k as f64) / (n_circle as f64);
+            Point3::new(15.0 + theta.cos(), 5.0 + theta.sin(), 0.0)
+        })
+        .collect();
+    let right_big_holes = vec![circle_hole];
+    let right_big_idx =
+        triangulate_planar_face(&right_outer, &right_big_holes).expect("right 4092-pt hole");
+    assert_eq!(
+        unmatched_seam_edges(
+            &[
+                (&left_outer, &left_holes, &left_idx),
+                (&right_outer, &right_big_holes, &right_big_idx),
+            ],
+            10.0,
+        ),
+        0,
+        "shared seam with >4096-vertex hole neighbour must have 0 unmatched edges"
+    );
+
+    // Variant 3: adjacent hole-free 5-corner convex neighbour carrying the same
+    // straight midpoint (triangulated via the 2D convex fan fast path, matching
+    // FacetedBrepProcessor::triangulate_face + zero-area ear cleanup).
+    let right_no_hole_2d: Vec<Point2<f64>> =
+        right_outer.iter().map(|p| Point2::new(p.x, p.y)).collect();
+    let right_no_hole_idx: Vec<u32> = triangulate_polygon(&right_no_hole_2d)
+        .expect("right hole-free neighbour")
+        .into_iter()
+        .map(|i| i as u32)
+        .collect();
+    assert_eq!(
+        unmatched_seam_edges(
+            &[
+                (&left_outer, &left_holes, &left_idx),
+                (&right_outer, &[], &right_no_hole_idx),
+            ],
+            10.0,
+        ),
+        0,
+        "shared seam with hole-free neighbour must have 0 unmatched edges"
+    );
+}

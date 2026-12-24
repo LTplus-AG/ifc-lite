@@ -14,6 +14,7 @@
 #[cfg(feature = "triangulation-alt")]
 pub(crate) mod alt_oracle;
 mod hole_overlap;
+mod holed_face;
 mod ring_geom;
 pub(crate) mod straight_corners;
 use ring_geom::{point_in_ring, ring_bbox};
@@ -62,6 +63,15 @@ pub(crate) fn safe_earcut(
     data: &[f64],
     hole_indices: &[usize],
     dims: usize,
+) -> std::result::Result<Vec<usize>, String> {
+    safe_earcut_inner(data, hole_indices, dims, false)
+}
+
+fn safe_earcut_inner(
+    data: &[f64],
+    hole_indices: &[usize],
+    dims: usize,
+    recover_planar: bool,
 ) -> std::result::Result<Vec<usize>, String> {
     debug_assert_eq!(dims, 2, "safe_earcut is used for 2D rings only");
     let n = data.len() / dims;
@@ -188,6 +198,16 @@ pub(crate) fn safe_earcut(
             orig.extend_from_slice(&rings[ring_no].1);
         }
         let indices = ear_clip(&coords, &holes)?;
+        let indices = if recover_planar
+            && !holes.is_empty()
+            && separate_polys.is_empty()
+            && real_holes.len() + 1 == ring_bounds.len()
+            && orig.len() == n
+        {
+            holed_face::recover_if_deficit(&coords, &holes, indices)
+        } else {
+            indices
+        };
         out.extend(indices.into_iter().map(|i| orig[i]));
     }
 
@@ -360,6 +380,14 @@ pub fn triangulate_polygon_with_holes(
     outer: &[Point2<f64>],
     holes: &[Vec<Point2<f64>>],
 ) -> Result<Vec<usize>> {
+    triangulate_polygon_with_holes_inner(outer, holes, false)
+}
+
+fn triangulate_polygon_with_holes_inner(
+    outer: &[Point2<f64>],
+    holes: &[Vec<Point2<f64>>],
+    recover_planar: bool,
+) -> Result<Vec<usize>> {
     if outer.len() < 3 {
         return Err(Error::TriangulationError(
             "Need at least 3 points in outer boundary".to_string(),
@@ -377,6 +405,7 @@ pub fn triangulate_polygon_with_holes(
     // earcutr. (See triangulate_polygon: the no-Steiner CDT here was reverted
     // for hot-path cost; the consolidate path uses the quality CDT via
     // triangulate_polygon_with_holes_refined_bounded.)
+    let all_holes_valid = valid_holes.len() == holes.len();
     let total_points: usize = outer.len() + valid_holes.iter().map(|h| h.len()).sum::<usize>();
     let mut vertices = Vec::with_capacity(total_points * 2);
     for p in outer {
@@ -391,8 +420,8 @@ pub fn triangulate_polygon_with_holes(
             vertices.push(p.y);
         }
     }
-    let indices =
-        safe_earcut(&vertices, &hole_indices, 2).map_err(Error::TriangulationError)?;
+    let indices = safe_earcut_inner(&vertices, &hole_indices, 2, recover_planar && all_holes_valid)
+        .map_err(Error::TriangulationError)?;
 
     Ok(indices)
 }
@@ -515,6 +544,8 @@ pub fn triangulate_planar_face(
             },
             held => held,
         }
+    } else if !holes_2d.is_empty() {
+        triangulate_polygon_with_holes_inner(&outer_2d, &holes_2d, true)
     } else {
         triangulate_polygon_with_holes(&outer_2d, &holes_2d)
     };

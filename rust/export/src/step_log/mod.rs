@@ -62,6 +62,7 @@ mod refs;
 mod live_members;
 mod retype;
 mod replay;
+mod set_text;
 mod source;
 mod units;
 mod values;

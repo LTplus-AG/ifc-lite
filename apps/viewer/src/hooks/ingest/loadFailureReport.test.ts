@@ -5,10 +5,13 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';
-import { noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
+import { isStaleDeploymentLoadFailure, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
+import { __resetStaleDeploymentForTests } from '@/lib/stale-deployment';
 import { failedPlaceholderDiscard, loadFailureReporter } from './loadFailureReport.js';
+import { settleLoadFailure, type LoadFailureContext } from './localSourceLoad.js';
 import { planReplacedSceneRestore, type ReplacedScene } from './primaryReplacement.js';
 
 const activity = { fail: (message: string) => message };
@@ -37,6 +40,51 @@ function placeholderRow(id: string, sourceFile: File | undefined, overrides: Par
   } as unknown as FederatedModel;
 }
 
+describe('#14702 how a failed load ends', () => {
+  const missingChunk = new TypeError('Failed to fetch dynamically imported module: /assets/x.js');
+  type Case = { composition?: boolean; offline?: boolean; replacedDuringCheck?: boolean };
+  const settle = async (t: { mock: typeof import('node:test').mock }, err: unknown, file: File, { composition, offline, replacedDuringCheck }: Case = {}) => {
+    const cards: string[] = [];
+    let settled = 0;
+    let stale = false;
+    // The site cannot say which version is live, so no reload is known to help.
+    t.mock.method(globalThis, 'fetch', async () => { stale = replacedDuringCheck === true; return new Response('', { status: 503 }); });
+    if (offline) t.mock.getter(navigator, 'onLine', () => false);
+    await settleLoadFailure({
+      file, fileName: file.name, target: { kind: 'primary' }, modelId: 'm', options: composition ? { ifcxOverlays: [] } : undefined,
+      initialized: false, loadStage: 'parse', isStale: () => stale, activity: { error: null }, tryResourceRetry: async () => false,
+      updateModel: () => {}, showLoadError: (message: string) => { cards.push(message); }, settleLoadUi: () => { settled += 1; },
+    } as unknown as LoadFailureContext, err);
+    __resetStaleDeploymentForTests();
+    return { cards, settled };
+  };
+
+  it('a missing file with no newer version gets the card, which advises no reload, and nothing waits for one', async (t) => {
+    const file = new File(['ifc'], 'a.ifc');
+    assert.deepEqual(await settle(t, missingChunk, file), { cards: [resolve('viewerShell.missingFile.message')], settled: 1 });
+    assert.equal(isStaleDeploymentLoadFailure(file), false);
+  });
+
+  it('leaves an announced failure to the notice and remembers the file for the reload', async (t) => {
+    const file = new File(['ifc'], 'b.ifc');
+    assert.deepEqual(await settle(t, missingChunk, file, { offline: true }), { cards: [], settled: 1 });
+    assert.equal(isStaleDeploymentLoadFailure(file), true);
+  });
+
+  it('shows the card for a composition, which no reload reopens, and for any other failure', async (t) => {
+    const file = new File(['ifc'], 'c.ifc');
+    assert.equal((await settle(t, missingChunk, file, { composition: true, offline: true })).cards.length, 1);
+    assert.equal((await settle(t, new Error('bad file'), file)).cards.length, 1);
+    assert.equal(isStaleDeploymentLoadFailure(file), false);
+  });
+
+  it('reports nothing for a load that was replaced during the check', async (t) => {
+    const file = new File(['ifc'], 'd.ifc');
+    assert.deepEqual(await settle(t, missingChunk, file, { replacedDuringCheck: true }), { cards: [], settled: 0 });
+    assert.equal(isStaleDeploymentLoadFailure(file), false);
+  });
+});
+
 describe('loadFailureReporter Retry', () => {
   it('re-runs the load by default', () => {
     const retryThisLoad = () => {};
@@ -56,6 +104,14 @@ describe('loadFailureReporter Retry', () => {
     assert.match(useViewerStore.getState().error ?? '', /can't run the WebAssembly SIMD instructions/);
     assert.equal(useViewerStore.getState().lastLoadRetry, null);
   });
+});
+
+it('#14702 failed surroundings tell their caller, never that the open model could not be loaded', () => {
+  const told: string[] = [];
+  loadFailureReporter(undefined, activity, () => {}, (message) => told.push(message), true)('no buildings', 'wasm_engine_load');
+  assert.deepEqual(told, ['no buildings']);
+  assert.equal(useViewerStore.getState().error, null);
+  assert.equal(useViewerStore.getState().lastLoadRetry, null);
 });
 
 describe('failedPlaceholderDiscard and planReplacedSceneRestore with prepared sources', () => {

@@ -94,6 +94,16 @@ export const noticesFr = {
   'notices.reload.cancelled': 'Actualisation annulée : impossible de relire {files}. Les modèles chargés sont conservés.',
   'notices.reload.file': '« {file} » actualisé',
   'notices.reload.models': { one: '{count} modèle actualisé', many: '{count} modèles actualisés', other: '{count} modèles actualisés' },
+  'notices.reload.unchanged': '« {file} » n’a pas changé sur le disque. Le modèle reste ouvert avec ses modifications non exportées.',
+  'notices.reload.editedMeanwhile': 'Les modèles ont changé pendant l’actualisation, rien n’a donc été remplacé. Actualisez de nouveau.',
+  'notices.reload.failed': 'Impossible de recharger {files}. Rouvrez les fichiers.',
+  'notices.reload.failedAfterDiscard': 'Impossible de recharger {files}. Les modifications non exportées de {edited} sont abandonnées. Rouvrez les fichiers.',
+  'notices.reload.discardConfirm': 'Abandonner et actualiser',
+  'notices.reload.discardDescription': {
+    one: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modification non exportée, car elle pourrait se retrouver sur un autre élément. Cette action est irréversible. Pour la conserver dans un fichier, annulez et exportez-la d’abord.',
+    many: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modifications non exportées, car elles pourraient se retrouver sur d’autres éléments. Cette action est irréversible. Pour les conserver dans un fichier, annulez et exportez-les d’abord.',
+    other: 'Modifié sur le disque ou impossible à comparer : {files}. L’actualisation y abandonne {count} modifications non exportées, car elles pourraient se retrouver sur d’autres éléments. Cette action est irréversible. Pour les conserver dans un fichier, annulez et exportez-les d’abord.',
+  },
   'notices.tags.noModel': 'Ouvrez d’abord un modèle — les étiquettes s’appliquent aux modèles chargés.',
   // BCF
   'notices.bcf.noModel': 'BCF importé. Chargez le modèle auquel ce BCF se rapporte pour voir les points de vue de ses sujets en 3D.',

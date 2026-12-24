@@ -16,7 +16,8 @@ import { releaseAllModelSessions, releaseRemovedModelSession } from './modelSlic
 
 type ModelSliceSet = (partial: Partial<ViewerState> | ((state: ViewerState) => Partial<ViewerState>)) => void;
 
-function modelHasMutationFootprint(state: Partial<ViewerState>, modelId: string): boolean {
+/** Whether anything in the store names the model's elements because of an edit: the edit, its history or its schedule. */
+export function modelHasMutationFootprint(state: Partial<ViewerState>, modelId: string): boolean {
   const prefix = `${modelId}:`;
   const hasPrefixedKey = (map?: ReadonlyMap<string, unknown>) => {
     if (!map) return false;

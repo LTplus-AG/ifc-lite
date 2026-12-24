@@ -94,6 +94,16 @@ export const noticesIt = {
   'notices.reload.cancelled': 'Aggiornamento annullato: impossibile rileggere {files}. I modelli caricati restano invariati.',
   'notices.reload.file': '"{file}" aggiornato',
   'notices.reload.models': { one: '{count} modello aggiornato', many: '{count} modelli aggiornati', other: '{count} modelli aggiornati' },
+  'notices.reload.unchanged': '"{file}" non è cambiato sul disco. Il modello resta aperto con le modifiche non esportate.',
+  'notices.reload.editedMeanwhile': 'I modelli sono cambiati durante l’aggiornamento, quindi non è stato sostituito nulla. Aggiorna di nuovo.',
+  'notices.reload.failed': 'Impossibile ricaricare {files}. Apri di nuovo i file.',
+  'notices.reload.failedAfterDiscard': 'Impossibile ricaricare {files}. Le modifiche non esportate di {edited} sono state scartate. Apri di nuovo i file.',
+  'notices.reload.discardConfirm': 'Scarta e aggiorna',
+  'notices.reload.discardDescription': {
+    one: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifica non esportata, perché potrebbe finire su un altro elemento. L’operazione non si può annullare. Per conservarla in un file, annulla ed esportala prima.',
+    many: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifiche non esportate, perché potrebbero finire su altri elementi. L’operazione non si può annullare. Per conservarle in un file, annulla ed esportale prima.',
+    other: 'Modificato sul disco o non confrontabile: {files}. L’aggiornamento scarta {count} modifiche non esportate, perché potrebbero finire su altri elementi. L’operazione non si può annullare. Per conservarle in un file, annulla ed esportale prima.',
+  },
   'notices.tags.noModel': 'Apri prima un modello: i tag si applicano ai modelli caricati.',
   // BCF
   'notices.bcf.noModel': 'BCF importato. Carica il modello a cui si riferisce questo BCF per vedere in 3D i punti di vista dei suoi topic.',

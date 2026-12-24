@@ -286,6 +286,7 @@ pub struct BoolFailure {
 
 impl BoolFailure {
     pub fn new(op: BoolOp, reason: BoolFailureReason) -> Self {
+        crate::kernel::zz::fail(format!("{op:?} {reason:?}"));
         Self {
             op,
             reason,

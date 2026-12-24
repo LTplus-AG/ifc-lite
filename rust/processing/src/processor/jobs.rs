@@ -135,7 +135,7 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     }
     let run = || {
         with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
-            mesh_job(job, ctx, points, decoder)
+            let zz_t = std::time::Instant::now(); let zz_r = mesh_job(job, ctx, points, decoder); ifc_lite_geometry::kernel::zz::job(job.id, zz_t); zz_r
         })
     };
     // Request cancellation reaches the worker explicitly: a job not yet started

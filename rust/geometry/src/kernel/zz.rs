@@ -21,3 +21,10 @@ pub fn report(tag: &str) {
     for i in 0..N { let (t, c, p) = (T[i].swap(0, Relaxed), C[i].swap(0, Relaxed), PEAK[i].swap(0, Relaxed)); if t + c > 0 { s += &format!(" | {} {}ms sum={c} peak={p}", NAMES[i], t / 1_000_000); } }
     let _ = &CHARGE; println!("{s}");
 }
+pub fn old() -> bool { static O: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *O.get_or_init(|| std::env::var("ZZ_OLD").is_ok()) }
+static FAILS: std::sync::Mutex<std::collections::BTreeMap<String, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub fn fail(s: String) { *FAILS.lock().unwrap().entry(s).or_insert(0) += 1; }
+pub fn fails(tag: &str) { for (k, v) in std::mem::take(&mut *FAILS.lock().unwrap()) { println!("ZZF {tag} {v} x {k}"); } }
+static JOBS: std::sync::Mutex<Vec<(u32, u128)>> = std::sync::Mutex::new(Vec::new());
+pub fn job(id: u32, t: std::time::Instant) { JOBS.lock().unwrap().push((id, t.elapsed().as_micros())); }
+pub fn jobs(tag: &str) { for (id, us) in std::mem::take(&mut *JOBS.lock().unwrap()) { if us > 500 { println!("ZZE {tag} #{id} {:.1}ms", us as f64 / 1000.0); } } }

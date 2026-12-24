@@ -190,7 +190,7 @@ pub fn element_cap() -> Option<u64> {
 /// Begin a boolean operation: reset the per-op escalation counter and snapshot
 /// the cap. Call once at every public boolean entry in [`crate::csg`].
 #[inline]
-pub fn zz_fold() { super::zz::fold(COUNT.with(Cell::get), incidence_work::zz_op()); }
+pub fn zz_fold() { if COUNT.with(Cell::get) > 0 && tripped() { super::zz::fail("operation tripped".into()); } super::zz::fold(COUNT.with(Cell::get), incidence_work::zz_op()); }
 pub fn begin() {
     zz_fold();
     incidence_work::begin();
@@ -284,6 +284,7 @@ impl Drop for ElementScope {
             PEAK.fetch_max(last_op, Ordering::Relaxed);
         }
         let finished = ELEM_COUNT.with(Cell::get);
+        if finished >= ELEM_CAP.with(Cell::get) { super::zz::fail("element budget spent".into()); }
         if finished != 0 {
             ELEM_PEAK.fetch_max(finished, Ordering::Relaxed);
         }

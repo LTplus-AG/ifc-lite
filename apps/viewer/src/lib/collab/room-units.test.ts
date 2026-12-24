@@ -102,6 +102,18 @@ describe('the units of a shared file', () => {
       .resolvedForUnitType('LENGTHUNIT')?.siScale), [0.001, 0.3048]);
   });
 
+  it("knows a feet file's area unit as its owner does, with and without the file in the room", async () => {
+    const text = ifc(FEET, '10.', `#21=IFCCONVERSIONBASEDUNIT(#23,.AREAUNIT.,'SQUARE FOOT',#24);
+#22=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#23=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#24=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#22);`).replace('((#3))', '((#3,#21))');
+    const owner = await parse(text), area = (store: IfcDataStore) => extractProjectUnits(store.source, store.entityIndex).resolvedForUnitType('AREAUNIT');
+    assert.equal(area(owner)?.siScale, 0.09290304);
+    for (const file of [{}, { portableStepSource: new TextEncoder().encode(text), portableStepSourceFormat: 'step' as const }]) {
+      assert.deepEqual(area((await join(await room(seed('a', owner, file))))[0]!), area(owner));
+    }
+  });
+
   it('shows no unit for a kind the file does not declare', async () => {
     const [store] = await join(await room(seed('a', await parse(ifc(MM)))));
     assert.equal(resolveQuantityDisplay(80, QuantityType.Weight, currentProjectUnitContext(store!, null).value!, {}).unit, null);
@@ -200,6 +212,9 @@ describe('the units of a shared file', () => {
     const units = (store: IfcDataStore) => extractProjectUnits(store.source, store.entityIndex);
     const alone = resolveListColumnUnits(column, new Map([['b', units(unknown!)]]), {});
     assert.deepEqual([alone.unitSymbol(0), alone.convertCell(0, 3000, 'b')], [null, 3000]);
+    // A unit chosen for display changes nothing: the numbers stay as they are and are still added up.
+    const chosen = resolveListColumnUnits(column, new Map([['b', units(unknown!)]]), { LENGTHUNIT: 'cm' });
+    assert.deepEqual([chosen.unitSymbol(0), chosen.convertCell(0, 3000, 'b')], [null, 3000]);
     const both = resolveListColumnUnits(column, new Map([['a', units(known!)], ['b', units(unknown!)]]), {});
     assert.deepEqual([both.unitSymbol(0), both.convertCell(0, 3000, 'a'), both.convertCell(0, 3000, 'b')], ['mm', 3000, '3000 ?']);
     // Two models that both say nothing may well be in different units, so their numbers are not added up either.
@@ -210,6 +225,18 @@ describe('the units of a shared file', () => {
       generatedAt: '', modelUnits: new Map([['a', units(known!)], ['b', units(unknown!)]]), unitDisplayOverrides: {} } as never);
     assert.deepEqual([model.totals.sums.l, model.warningKeys], [3000, ['lists.resultChrome.unknownUnits']]);
     assert.match(model.warning!, /not in the totals/);
+  });
+
+  it('keeps layer thickness in metres, whatever the models know', async () => {
+    const old = await room(seed('a', await parse(ifc(MM))), seed('b', await parse(ifc(MM))));
+    for (const slot of ['m0', 'm1']) without(old.doc, slot, 'units');
+    const [first, second] = (await join(old)).map((store) => extractProjectUnits(store.source, store.entityIndex));
+    const column = [{ id: 't', source: 'material', propertyName: 'LayerThickness' }] as never;
+    for (const models of [new Map([['a', first!]]), new Map([['a', first!], ['b', second!]])]) {
+      const plain = resolveListColumnUnits(column, models, {}), chosen = resolveListColumnUnits(column, models, { LENGTHUNIT: 'cm' });
+      assert.deepEqual([plain.unitSymbol(0), plain.convertCell(0, 0.2, 'a')], ['m', 0.2]);
+      assert.deepEqual([chosen.unitSymbol(0), chosen.convertCell(0, 0.2, 'a')], ['cm', 20]);
+    }
   });
 
   it('says that the measuring tool leaves out a quantity whose unit is not known', async () => {

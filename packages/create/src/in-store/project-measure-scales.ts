@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { declaredProjectUnits, extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore } from '@ifc-lite/parser';
 
 export interface ProjectMeasureScales {
   readonly areaUnitScale: number;
@@ -14,11 +14,16 @@ const cache = new WeakMap<IfcDataStore, ProjectMeasureScales>();
 export function projectMeasureScales(store: IfcDataStore): ProjectMeasureScales {
   const existing = cache.get(store);
   if (existing) return existing;
-  const units = store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null;
+  const stated = declaredProjectUnits(store.entityIndex);
+  // A shared model that names some units left the others out because its file does not declare them: SI, as in the file.
+  // One that names none may be in any unit, and a number written as SI could be wrong for everybody else in the room.
+  if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
+    throw new Error("This shared model's units are not known, so nothing that needs them can be written to it. Ask its owner to share the file again.");
+  }
+  const units = stated ?? (store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null);
   const scale = (type: string): number => {
     const resolved = units?.unitForMeasure(type);
-    // A model from a shared room may not know a unit its file never declared: that is the SI default too.
-    if (units && !resolved && !declaredProjectUnits(store.entityIndex)) throw new Error(`Cannot resolve the project's ${type} unit`);
+    if (units && !resolved && !stated) throw new Error(`Cannot resolve the project's ${type} unit`);
     const value = resolved?.siScale ?? 1;
     if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid project ${type} unit scale`);
     return value;

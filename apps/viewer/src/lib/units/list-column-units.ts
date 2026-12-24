@@ -131,7 +131,7 @@ export function resolveListColumnUnits(
   overrides: Record<string, string>,
 ): ListColumnUnitResolver {
   const kinds = columns.map(columnUnitKind);
-  const targets = kinds.map((kind) => (kind ? resolveTarget(kind, modelUnits, overrides) : undefined));
+  const targets = kinds.map((kind, i) => (kind ? resolveTarget(kind, modelUnits, overrides, isLayerThickness(columns[i])) : undefined));
 
   return {
     unitSymbol(colIndex) {
@@ -177,7 +177,12 @@ function resolveTarget(
   kind: ColumnUnitKind,
   modelUnits: Map<string, ProjectUnits>,
   overrides: Record<string, string>,
+  alwaysMetres: boolean,
 ): TargetUnit | undefined {
+  // Where no model knows the unit, neither does the column, whatever unit is chosen for display: the numbers stay as
+  // they are, without a symbol. Layer thickness is in metres in every model.
+  const units = [...modelUnits.values()];
+  if (!alwaysMetres && units.length > 0 && units.every((pu) => !pu.unitForType(kind.unitType, kind.defaultSymbol))) return undefined;
   const overrideId = overrides[kind.unitType];
   if (overrideId) {
     const option = alternativesForUnitType(kind.unitType).find((o) => o.id === overrideId);
@@ -196,9 +201,6 @@ function resolveTarget(
       return { scale: lin.scale, offset: lin.offset, symbol: declared.symbol };
     }
   }
-  // Where no model knows the unit, neither does the column: the numbers stay as they are, without a symbol.
-  const units = [...modelUnits.values()];
-  if (units.length > 0 && units.every((pu) => !pu.unitForType(kind.unitType, kind.defaultSymbol))) return undefined;
   const def = resolveFromUnit(kind.unitType, { symbol: kind.defaultSymbol, siScale: 1 });
   return { scale: def.scale, offset: def.offset, symbol: kind.defaultSymbol };
 }

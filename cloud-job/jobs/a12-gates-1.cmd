@@ -1,0 +1,1 @@
+bash $HERE/meshes/gate.sh named:614ab9c7f6c58237ddb68b09f7e3188e305e915b named:dd82869426ac87ca4d9652aa0661110c9d3a7d38 full:dd82869426ac87ca4d9652aa0661110c9d3a7d38:csg_manifold_gate,csg_topology_gate full:dd82869426ac87ca4d9652aa0661110c9d3a7d38:none:processing

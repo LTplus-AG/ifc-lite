@@ -157,6 +157,18 @@ it('undo takes back the own move only (#14949)', async () => {
   near((await saved()).point, [3, 6, 0]);
 });
 
+it('a move by someone else is in the file once after the element was deleted and brought back (#14949)', async () => {
+  await share();
+  const peer = other();
+  peer.move([1, 0, 0]); peer.send();
+  assert.ok(state().removeEntity(WALL_MODEL, WALL));
+  state().undo(WALL_MODEL);
+  near((await saved()).point, [3, 1, 0]);
+  peer.take(); peer.move([0, 2, 0]); peer.send();
+  near((await saved()).point, [3, 3, 0]);
+  near(peer.at(), [1, 2, 0]);
+});
+
 it('typed coordinates and an undo before a move by someone else (#14949)', async () => {
   await share();
   const peer = other();

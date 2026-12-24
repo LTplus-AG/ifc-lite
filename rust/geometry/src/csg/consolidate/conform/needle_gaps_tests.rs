@@ -212,6 +212,66 @@ fn a_needle_the_rounding_to_metres_would_spoil_stays_out() {
     assert!(worse.is_empty(), "open edges without and with the needles: {worse:?}");
 }
 
+/// Three needles side by side between the rim points `y` and `far`, and their faces.
+fn row_to(y: [f64; 4], far: f64) -> (Vec<Needle>, Vec<[[f64; 3]; 3]>) {
+    let ([p, q, r, s], far, d) = (y.map(|y| [0.0, y, 0.0]), [0.0, 0.0, far], [-0.25, 0.0, 0.0]);
+    (
+        vec![needle([p, far, q]), needle([q, far, r]), needle([r, far, s])],
+        vec![[p, q, d], [q, r, d], [r, s, d], [s, far, d], [far, p, d]],
+    )
+}
+
+/// Open edges on both grids of `signed_boundary_worse`, and exactly.
+fn open_three_ways(mesh: &Mesh) -> [usize; 3] {
+    let [exact, _] = open_both_ways(mesh);
+    [count_open_boundary_edges_at(mesh, 1.0e3), count_open_boundary_edges_at(mesh, 1.0e4), exact]
+}
+
+/// What the steps after a consolidation do to a needle: placement, a mapped item's
+/// own scale per axis, a second item with the same face, and the coarse grids. In
+/// metres. None may leave more open edges than the mesh has without its needles.
+#[test]
+fn a_needle_the_steps_after_it_would_spoil_stays_out() {
+    let loose = [[5.0, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]];
+    let (u, e) = (0.5f64.powi(15), 0.5f64.powi(21));
+    let placed = row_to([0.5 + e, 2.5 - e, 5.5 + e, 7.5 - e].map(|y| y * u), 99_999.75 * u);
+    let w = 1.0 / 8192.0;
+    let mapped = row_to([0.0, w, 3.0 * w, 4.0 * w], 4.0);
+    let (a, b, c, d) = ([0.0; 3], [0.0, 0.0001, 0.0], [0.0, 0.0, 4.0], [-0.25, 0.0, 0.0]);
+    let shared = (vec![needle([a, c, b])], vec![[a, b, d], [b, c, d], [c, a, d]]);
+    let gap = |x: f64, y: f64| [[x, 0.0, 0.0], [x, y, 0.0], [x, 0.0, 40.0]];
+    let ([a1, b1, c1], [a2, b2, c2]) = (gap(0.0, 0.00082), gap(0.00002, 0.00078));
+    let (d1, d2) = ([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let grids = (
+        vec![needle([a1, c1, b1]), needle([a2, b2, c2])],
+        vec![[a1, b1, d1], [b1, c1, d1], [c1, a1, d1], [b2, a2, d2], [c2, b2, d2], [a2, c2, d2]],
+    );
+    let mut worse = Vec::new();
+    for (case, (gaps, tris), scale, away, later) in [
+        ("placed", &placed, 1.0f32, 300.0f32, loose),
+        ("mapped", &mapped, 4.0, 0.0, loose),
+        ("shared", &shared, 1.0, 0.0, [a, c, b]),
+        ("grids", &grids, 1.0, 0.0, loose),
+    ] {
+        let [without, with] = [&[][..], &gaps[..]].map(|gaps| {
+            let mut output = mesh(tris);
+            close_needle_gaps(&mut output, gaps, 1.0);
+            output.merge(&mesh(&[later]));
+            for p in output.positions.chunks_exact_mut(3) {
+                p[2] *= scale;
+                p.iter_mut().for_each(|c| *c += away);
+            }
+            output.drop_degenerate_triangles_unless_closed();
+            open_three_ways(&output)
+        });
+        println!("CASE {case}: open edges at 1 mm, 0.1 mm, exact: {without:?} -> {with:?}");
+        if (0..3).any(|k| with[k] > without[k]) {
+            worse.push((case, without, with));
+        }
+    }
+    assert!(worse.is_empty(), "open edges without and with the needles: {worse:?}");
+}
+
 /// Beside a triangle that the last cleanup may drop or keep, a needle would be the
 /// third on its edge in one of the two cases.
 #[test]

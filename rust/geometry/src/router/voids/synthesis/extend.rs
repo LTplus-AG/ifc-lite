@@ -7,6 +7,10 @@ use super::super::flush::recess_face_tol;
 use crate::math::aabb::Aabb3;
 use crate::{Point3, Vector3};
 
+/// The widest skin an opening may leave on both faces of a lying plate and
+/// still count as authored short of a hole. Any more is cover over a cavity.
+const SKIN_MAX: f64 = 1.0e-3;
+
 /// Enumerate the same eight corners in X, Y, Z bit order for both boxes.
 /// Using opposite corners alone fails for axes with mixed signs.
 fn projected_span(
@@ -34,6 +38,11 @@ impl crate::program::openings::execute::Execution {
     /// passes both. Any other opening keeps its authored bounds: one that runs
     /// along the wall's height or length, one embedded in the wall, one that
     /// already passes a face, and a recess that starts on a face.
+    ///
+    /// So does one in a plate that `lies_flat`, if it has cover above or below:
+    /// a window that ends short of the wall faces is authored too short, but a
+    /// solid inside a floor is a void former, and extending it would open both
+    /// faces (#14976).
     pub(in super::super) fn extend_opening_along_direction(
         &self,
         open_min: Point3<f64>,
@@ -41,6 +50,7 @@ impl crate::program::openings::execute::Execution {
         wall_min: Point3<f64>,
         wall_max: Point3<f64>,
         extrusion_direction: Vector3<f64>, // World-space, normalized
+        lies_flat: impl FnOnce() -> bool,
     ) -> (Point3<f64>, Point3<f64>) {
         // Use opening center as reference point for projection
         let open_center = Point3::new(
@@ -119,6 +129,9 @@ impl crate::program::openings::execute::Execution {
 
         let extend_backward = (open_min_proj - wall_min_proj).max(0.0);
         let extend_forward = (wall_max_proj - open_max_proj).max(0.0);
+        if extend_backward.max(extend_forward) > SKIN_MAX && lies_flat() {
+            return (open_min, open_max);
+        }
 
         // #604. Push both faces past the wall to avoid coplanar slivers.
         // Even for sub-centimetre walls the floor must exceed the rectangular
@@ -159,3 +172,7 @@ fn extended_bounds(
 
     (new_min, new_max)
 }
+
+#[cfg(test)]
+#[path = "extend_tests.rs"]
+mod tests;

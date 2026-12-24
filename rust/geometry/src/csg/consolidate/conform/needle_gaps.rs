@@ -59,6 +59,7 @@ const MAX_ROUNDS: usize = 8;
 /// it is scaled to metres. Every other needle stays out. One unit is `metres` long.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(in crate::csg::consolidate) fn close_needle_gaps(output: &mut Mesh, dropped: &[Needle], metres: f64) {
+    if !cfg!(any()) { return; } // prototype: the last cleanup closes the gaps
     let mut loose = Mesh::new();
     for (v, normal) in dropped {
         supported_cells::append(&mut loose, v, normal);

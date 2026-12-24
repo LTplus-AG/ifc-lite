@@ -111,6 +111,90 @@ impl Mesh {
         if candidate && !crate::exact_topology::strict_closed_mesh(self) {
             self.drop_degenerate_triangles();
         }
+        self.close_thin_gaps();
+    }
+
+    /// Close each ring of open edges that is no wider than the needles consolidation
+    /// drops, whole or not at all, on the corners that are there.
+    fn close_thin_gaps(&mut self) {
+        use crate::math::v3;
+        use crate::mesh_check::{bits_zero_folded, Degenerate, EdgeLedger, Key3, VertexKey};
+        let ledger = EdgeLedger::build(self, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
+        // The missing side of an edge used once.
+        let mut next: rustc_hash::FxHashMap<Key3, Option<Key3>> = Default::default();
+        for (a, b, _) in ledger.unbalanced().filter(|&(a, b, _)| ledger.directed_uses(a, b) == (1, 0)) {
+            next.entry(b).and_modify(|n| *n = None).or_insert(Some(a));
+        }
+        if next.len() < 3 {
+            return;
+        }
+        let mut index: rustc_hash::FxHashMap<Key3, u32> = Default::default();
+        for &i in &self.indices {
+            let at = i as usize * 3;
+            let Some(p) = self.positions.get(at..at + 3) else { return };
+            let key = bits_zero_folded([p[0], p[1], p[2]]);
+            if next.contains_key(&key) {
+                index.entry(key).or_insert(i);
+            }
+        }
+        let mut starts: Vec<Key3> = next.keys().copied().collect();
+        starts.sort_unstable();
+        let mut done: rustc_hash::FxHashSet<Key3> = Default::default();
+        let mut added = Vec::new();
+        for start in starts {
+            if done.contains(&start) {
+                continue;
+            }
+            let (mut ring, mut at) = (Vec::new(), start);
+            let whole = loop {
+                if !done.insert(at) || ring.len() == 64 {
+                    break false;
+                }
+                ring.push(at);
+                match next.get(&at) {
+                    Some(Some(to)) if *to == start => break true,
+                    Some(Some(to)) => at = *to,
+                    _ => break false,
+                }
+            };
+            if !whole || ring.len() < 3 {
+                continue;
+            }
+            let ids: Vec<u32> = ring.iter().map(|key| index[key]).collect();
+            let p: Vec<[f64; 3]> = ids.iter().map(|&i| tjunction::pos_of(self, i)).collect();
+            let n = p.len();
+            let (mut far, mut length) = ((0, 0), 0.0);
+            for i in 0..n {
+                for j in i + 1..n {
+                    let d = v3::dist(p[i], p[j]);
+                    if d > length {
+                        (far, length) = ((i, j), d);
+                    }
+                }
+            }
+            let along: Vec<f64> = (0..n)
+                .map(|i| (0..3).map(|k| (p[i][k] - p[far.0][k]) * (p[far.1][k] - p[far.0][k])).sum::<f64>() / (length * length))
+                .collect();
+            let width = (0..n).map(|i| tjunction::height(p[far.0], p[far.1], p[i]).unwrap_or(0.0)).fold(0.0, f64::max);
+            if !(crate::kernel::mesh_bridge::SNAP_GRID..length / 8192.0).contains(&width) {
+                continue;
+            }
+            // Walk both sides from one end to the other and take the nearer corner.
+            let one: Vec<usize> = (far.0..=far.1).collect();
+            let two: Vec<usize> = (far.1..=far.0 + n).rev().map(|i| i % n).collect();
+            let (mut i, mut j) = (0, 0);
+            while i + 1 < one.len() || j + 1 < two.len() {
+                let first = j + 1 == two.len() || (i + 1 < one.len() && along[one[i + 1]] <= along[two[j + 1]]);
+                let t = if first { i += 1; [one[i - 1], one[i], two[j]] } else { j += 1; [one[i], two[j], two[j - 1]] };
+                if t[0] != t[1] && t[1] != t[2] && t[2] != t[0] {
+                    added.extend(t.map(|k| ids[k]));
+                }
+            }
+        }
+        if !added.is_empty() {
+            self.plane_tags = None;
+            self.indices.extend(added);
+        }
     }
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex

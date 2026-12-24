@@ -37,6 +37,8 @@ interface DemandOptions {
   signal: AbortSignal;
   onWarning: (error: Error) => void;
   onUpload: (tile: UnboundedTilePayload) => void;
+  /** The scan found no position at all, and this is the first tile that has one. */
+  onFirstPlace?: (tile: UnboundedTilePayload) => void;
 }
 
 /** Recompute the working set on view changes. At most two reads/meshes
@@ -257,9 +259,11 @@ export class TileDemand {
   /** The box of the whole tile grows with each part, so its other parts may deserve room now that was refused before. */
   private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
     const parts = this.parts.get(tile.tileId) ?? [tile];
+    const first = !this.places.known.length;
     this.places.set(tile, parts[0]!, payload);
     for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
     this.rankAgain();
+    if (first) this.options.onFirstPlace?.(payload);
   }
 
   /** The resident tiles this view needs less than `id`, the least important first. The preview stands in for all. */

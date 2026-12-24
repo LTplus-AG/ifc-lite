@@ -151,6 +151,17 @@
         "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
         "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.BANANA.,.RADIAN.);"
       ]
+    },
+    {
+      "name": "grad over a radian with an unknown prefix",
+      "radians": 0.015707963267948967,
+      "unknownPrefix": "BANANA",
+      "units": [
+        "#3=IFCCONVERSIONBASEDUNIT(#8,.PLANEANGLEUNIT.,'GRAD',#4);",
+        "#4=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.015707963267948967),#9);",
+        "#8=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);",
+        "#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,.BANANA.,.RADIAN.);"
+      ]
     }
   ]
 }

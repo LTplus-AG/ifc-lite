@@ -34,6 +34,7 @@ const { FieldLoadTrace } = await import('@/lib/perf/fieldLoadTrace.js');
 const { registerOpfsFastReopen } = await import('./opfsReopenBridge.js');
 const { tryOpfsFastReopen } = await import('./opfsReopen.js');
 const { setGlobalRendererRef } = await import('./useBCF.js');
+const { getToasts, dismiss, subscribeToasts } = await import('@/components/ui/toast-store.js');
 
 const options = { skip: harness.skip, timeout: 60_000 };
 const state = () => useViewerStore.getState();
@@ -200,6 +201,25 @@ for (const moment of ['before the data is read', 'while the model is finished'] 
     assert.deepEqual(disk.purged, []);
   });
 }
+
+for (const withdrawn of [false, true]) it(`a file with projects in different units is warned about once, ${withdrawn ? 'also when its stored scene is withdrawn and the file is read' : 'when the stored model is published'} (#14566, #14752)`, options, async (t) => {
+  const { file } = ifc('merged', 2);
+  const second = `#80001=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#80002=IFCUNITASSIGNMENT((#80001));\n#80003=IFCPROJECT('${'3'.repeat(22)}',$,'Second',$,$,$,$,$,#80002);\n`;
+  const text = (await file.text()).replace(/ENDSEC;(?=\s*END-ISO)/, `${second}ENDSEC;`);
+  assert.match(text, /#80003/);
+  const warnings = () => getToasts().filter(({ message }) => /projects in different length units/.test(message));
+  t.after(() => { for (const { id } of getToasts()) dismiss(id); });
+  const hadData: boolean[] = []; // at each change of the notices that shows the warning: equal ones are merged, so their number alone hides an early one
+  t.after(subscribeToasts(() => { if (warnings().length) hadData.push(Boolean(state().models.get('first')?.ifcDataStore)); }));
+  const outcome = await reopen(t, new File([text], 'merged.ifc'), 'while the model is finished', () => {
+    if (withdrawn) setGlobalRendererRef({ current: storedSceneRenderer([]).renderer });
+  });
+  const model = state().models.get('first');
+  assert.deepEqual([outcome, model?.loadPath, model?.loadState], withdrawn ? ['miss', 'wasm', 'complete'] : ['served', 'cache', 'complete']);
+  assert.deepEqual(hadData, [true], 'once, with the published model');
+  assert.equal(warnings().length, 1);
+  assert.deepEqual(model?.mixedProjectUnits?.map(({ kind, units }) => [kind, units]), [['length', ['m', 'mm']]]);
+});
 
 it('a stored copy that turns out damaged is deleted, though its renderer is lost as well', options, async (t) => {
   const first = ifc('first', 3);

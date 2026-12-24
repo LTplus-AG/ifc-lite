@@ -9,6 +9,7 @@
 
 import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
+import { quantityTypeOf } from './quantity-records.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
@@ -332,7 +333,8 @@ function convertPropertyValue(value: unknown): {
  * with (#1031): `Pset_*` members are properties no matter what they're
  * called (IFC psets legitimately hold `Length`/`Area`/… properties),
  * `Qto_*` members are quantities, and custom sets route typed records to
- * properties and raw numbers to quantities. Keys outside v5a keep the
+ * properties and raw numbers to quantities. A record that names a quantity
+ * type (`IfcQuantityLength`) is a quantity in any set. Keys outside v5a keep the
  * legacy quantity-like-name heuristic.
  */
 export function routesToQuantityTable(key: string, value: unknown): boolean {
@@ -341,6 +343,7 @@ export function routesToQuantityTable(key: string, value: unknown): boolean {
   if (typeof effective !== 'number') return false;
   const v5a = parseV5aKey(key);
   if (v5a) {
+    if (quantityTypeOf(value) !== undefined) return true;
     if (v5a.setName.startsWith('Pset_')) return false;
     if (v5a.setName.startsWith('Qto_')) return true;
     return !isTypedPropertyValue(value);

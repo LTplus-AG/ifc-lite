@@ -8,6 +8,7 @@
  */
 
 import { IfcTypeEnumToString, IfcTypeEnumFromString } from '@ifc-lite/data';
+import { normalizeIfcTypeName } from '@ifc-lite/parser';
 
 /**
  * Property names that have official IFC5 schema definitions in prop@v5a.ifcx.
@@ -65,11 +66,12 @@ export function collectRequiredImports(nodes: IfcxNodeOutputLike[]): { uri: stri
   for (const node of nodes) {
     if (!node.attributes) continue;
     for (const key of Object.keys(node.attributes)) {
-      // IFC core schemas: class, presentation, material, spaceBoundary
+      // IFC core schemas: class, presentation, material, system, spaceBoundary
       if (!needsIfcCore && (
         key === 'bsi::ifc::class' ||
         key.startsWith('bsi::ifc::presentation::') ||
         key === 'bsi::ifc::material' ||
+        key.startsWith('bsi::ifc::system::') ||
         key === 'bsi::ifc::spaceBoundary'
       )) {
         needsIfcCore = true;
@@ -111,7 +113,10 @@ export function stepTypeToClassName(stepType: string): string {
   const enumVal = IfcTypeEnumFromString(stepType);
   const name = IfcTypeEnumToString(enumVal);
   if (name !== 'Unknown') return name;
-  // Fallback for types not in the enum: simple prefix normalisation
+  // A class the enum lacks, such as IfcVirtualElement, has its spelling in the schemas
+  const known = normalizeIfcTypeName(stepType);
+  if (known !== stepType || stepType !== stepType.toUpperCase()) return known;
+  // Fallback for types in no schema: simple prefix normalisation
   const lower = stepType.toLowerCase();
   if (lower.startsWith('ifc')) {
     return 'Ifc' + lower.charAt(3).toUpperCase() + lower.slice(4);

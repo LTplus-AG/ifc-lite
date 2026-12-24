@@ -15,7 +15,7 @@ import { ATTR, type ComposedNode, type IfcxFile } from '../types.js';
 import { checkBakedNodes, outputFaultReader } from './baked-nodes.js';
 import { ownKeys } from './carrier.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition } from './embedded-definitions.js';
-import { danglingEdges, ignoredNodes, IFC_ATTRIBUTES, ROW, TYPE_NAME, unwrittenContent, type NodeRole } from './export-accounting.js';
+import { danglingEdges, ignoredNodes, IFC_ATTRIBUTES, layersOfNodes, ROW, TYPE_NAME, unwrittenContent, type NodeRole } from './export-accounting.js';
 import { addAuthoredMesh, addBakedMeshes, type Report } from './export-meshes.js';
 import type { ExportElement, ExportIssue, ExportMesh, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes } from './export-scene-types.js';
 import { inputsUnknown, instanceFault, pinnedDefinition } from './export-status.js';
@@ -268,6 +268,7 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
     }
   }
 
+  const holders = layersOfNodes(layers);
   // Every node is written, on the list of what needs no report, or named here.
   for (const node of inFileOrder) {
     const { path } = node;
@@ -284,7 +285,10 @@ export function readExportScene(layers: readonly IfcxFile[]): ExportScene {
       }
     }
     const role = roles.get(path) ?? accessoryRole(node);
-    if (!role) report(path, 'dropped')('notInProject', 'The node is not below the project, or belongs to nothing there');
+    if (!role) {
+      const from = holders.get(path)?.join(', ');
+      report(path, 'dropped')('notInProject', `The node${from ? ` of ${from}` : ''} is not below the project, or belongs to nothing there`);
+    }
     if (!role || role === 'named') continue;
     const typePath = role === 'element' ? typePathOf(node) : undefined;
     const sources = [typePath, node.inherits?.material].map(source => (source === undefined ? undefined : composed.get(source)));

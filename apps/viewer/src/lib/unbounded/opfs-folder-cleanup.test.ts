@@ -352,6 +352,9 @@ describe('stored folders of streamed files (#14767)', () => {
     client.dispose();
     opfs.onRemove = () => new Promise(() => {});
     t.mock.timers.enable({ apis: ['setTimeout'] });
+    opfs.onLock = name => { if (name.includes('cleanup')) throw new Error('not now'); };
+    await tab(opfs).makeRoom(NEW, HALF_GIB);
+    opfs.onLock = undefined;
     const waiting = tab(opfs);
     const loaded = waiting.makeRoom(NEW, HALF_GIB).then(() => reopen(waiting, NEW));
     await settled();
@@ -394,7 +397,8 @@ describe('stored folders of streamed files (#14767)', () => {
       for (const [name, date] of [[A, 10], [B, 20], [C, 30]] as const) opfs.seed(name, 0.6 * GIB, date);
       opfs.quota = opfs.usage() + (scan ? 10 : 0);
       const load = scan ? (name: string) => assert.rejects(indexStreamed(tab(opfs), 3, name), { message: 'QuotaExceededError' }) : (name: string) => check(opfs, name);
-      await Promise.all([load(D), load(NEW)]);
+      const results = await Promise.all([load(D), load(NEW)]);
+      if (!scan) assert.deepEqual(results, [true, true]);
       await settled();
       assert.deepEqual(opfs.keys().filter(name => name !== D && name !== NEW), [B, C].sort());
     });
@@ -491,6 +495,77 @@ describe('stored folders of streamed files (#14767)', () => {
       await tab(opfs).makeRoom(A, HALF_GIB);
       assert.ok(opfs.keys().includes(B), 'the files of A are locked, so it cannot open here');
       other.dispose();
+    }
+  });
+
+  it('stops when another tab opens the same file while room is made for it', async () => {
+    const opfs = new FolderOpfs();
+    opfs.seed(A, 0.3 * GIB, 10); opfs.seed(B, 0.3 * GIB, 20);
+    opfs.quota = opfs.usage();
+    let goOn = () => {};
+    opfs.onRemove = () => new Promise<void>(resolve => { goOn = resolve; });
+    const loading = check(opfs, NEW);
+    await settled();
+    await reopen(tab(opfs), NEW);
+    opfs.onRemove = undefined;
+    goOn();
+    assert.equal(await loading, 'insufficient-disk-quota');
+    assert.ok(opfs.keys().includes(B), 'its files are locked now, so this load cannot open them');
+    assert.ok(!opfs.keys().includes(A), 'A was begun');
+  });
+
+  for (const hidesQuota of [false, true]) {
+    it(`opens a file for which another tab has just made room${hidesQuota ? ', with a full storage' : ''}`, async () => {
+      const opfs = new FolderOpfs();
+      opfs.hidesQuota = hidesQuota;
+      opfs.seed(A, GIB, 10);
+      opfs.quota = opfs.usage();
+      opfs.onList = () => { opfs.folders.clear(); };
+      assert.equal(await check(opfs, NEW), true, 'removed before this tab looked');
+      opfs.onList = undefined;
+      opfs.seed(A, GIB, 10);
+      let goOn = () => {};
+      opfs.onRemove = () => new Promise<void>(resolve => { goOn = resolve; });
+      const first = check(opfs, D);
+      await settled();
+      const second = check(opfs, NEW);
+      await settled();
+      opfs.onRemove = undefined;
+      goOn();
+      assert.deepEqual(await Promise.all([first, second]), [true, true], 'still being removed when this tab looked');
+    });
+  }
+
+  it('undoes a scan in time when the browser never lists the stored folders', async t => {
+    const opfs = new FolderOpfs();
+    opfs.seed(A, GIB, 10);
+    opfs.quota = opfs.usage() + 10;
+    opfs.onList = () => new Promise(() => {});
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const client = tab(opfs);
+    await assert.rejects(indexStreamed(client, 3, NEW), { message: 'QuotaExceededError' });
+    const undone = client.invalidate(NEW, 10_000).then(() => 'undone', (error: Error) => error.name);
+    for (let i = 0; i < 2; i++) { await settled(); t.mock.timers.tick(5_000); }
+    assert.equal(await undone, 'undone');
+  });
+
+  it('begins no removal once the load has gone on, wherever it was looking then', async t => {
+    // Listed are all folders, A and B: for the plan, before the first removal, and A again under its lock.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (let stopAt = 1; stopAt <= 7; stopAt++) {
+      const opfs = new FolderOpfs();
+      opfs.seed(A, GIB, 10); opfs.seed(B, GIB, 20);
+      opfs.quota = opfs.usage();
+      let goOn: (() => void) | undefined, looks = 0;
+      opfs.onList = () => (++looks === stopAt ? new Promise<void>(resolve => { goOn = resolve; }) : undefined);
+      const loading = tab(opfs).makeRoom(NEW, HALF_GIB);
+      await settled();
+      t.mock.timers.tick(5_000);
+      await loading;
+      assert.ok(goOn, `look ${stopAt}`);
+      goOn();
+      await settled();
+      assert.deepEqual(opfs.keys(), [A, B].sort(), `look ${stopAt}`);
     }
   });
 

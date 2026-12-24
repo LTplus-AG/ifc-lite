@@ -25,6 +25,8 @@ export class FolderOpfs extends MemoryOpfs {
   noSyncFiles = false;
   /** Runs before each removal in the stored folders. Throw to refuse it, return a promise that never settles to hang. */
   onRemove?: (path: string) => Promise<void> | void;
+  /** Runs before the content of a stored folder, or of the folder with all of them, is listed. */
+  onList?: (path: string) => Promise<void> | void;
   readonly removed: string[] = [];
   /** Runs before a lock is given. Throw to refuse the request. */
   onLock?: (name: string, shared: boolean) => void;
@@ -68,6 +70,7 @@ export class FolderOpfs extends MemoryOpfs {
         const { mode, ifAvailable = false, signal } = typeof options === 'function' ? {} as LockOptions : options;
         const request: LockRequest = { owner, name, shared: mode === 'shared', ifAvailable, run: callback ?? options as LockRequest['run'], resolve, reject };
         if (this.silentLocks) return;
+        if (signal?.aborted) { reject(named('AbortError')); return; }
         try { this.onLock?.(name, request.shared); } catch (error) { reject(error); return; }
         this.queued.push(request);
         // As in the browser, this ends only the wait: a lock that was given stays.
@@ -128,6 +131,7 @@ export class FolderOpfs extends MemoryOpfs {
       tree.set(name, entry);
       return handle(name, entry);
     };
+    const listed = async () => { if (path.startsWith(UNBOUNDED_OPFS_ROOT_DIR)) await this.onList?.(path); };
     return {
       kind: 'directory', name: path.split('/').at(-2) ?? '',
       getDirectoryHandle: async (name: string, options?: { create?: boolean }) => get(name, options?.create, true),
@@ -142,7 +146,7 @@ export class FolderOpfs extends MemoryOpfs {
         tree.delete(name);
         this.removed.push(path + name);
       },
-      values: async function* () { for (const [name, entry] of [...tree]) yield handle(name, entry); },
+      values: async function* () { await listed(); for (const [name, entry] of [...tree]) yield handle(name, entry); },
     };
   }
 

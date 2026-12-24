@@ -17,9 +17,9 @@ import type { EntityRef } from './types.js';
 import { entityRefToString, stringToEntityRef } from './types.js';
 import type { ViewerState } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
-import { collectAggregatedDescendants, type AggregationRelationships } from '../utils/aggregation.js';
+import { collectAggregatedDescendants, getAggregatedChildren, type AggregationRelationships } from '../utils/aggregation.js';
 import { effectiveContextType } from '../components/viewer/EntityContextMenu.effective-selection.js';
-import { effectiveSpatialMembers, originalType } from '../lib/effective-spatial-members.js';
+import { effectiveSpatialMembers, effectiveSpatialMembersReader, originalType } from '../lib/effective-spatial-members.js';
 import { effectiveSpatialChildren, sessionSpatialStructure } from '../lib/effective-spatial-children.js';
 
 type ViewerStateSnapshot = ViewerState;
@@ -70,6 +70,8 @@ interface SpatialSubtreeRelationships extends AggregationRelationships {
   isLiveStorey?: (containerId: number) => boolean;
   /** A container the parsed tree lacks that has geometry of its own: a room, or a product retyped to a container. */
   hasOwnGeometry?: (containerId: number) => boolean;
+  /** The entity has a Representation in the file: a Site's terrain, or an assembly saved as a Building (#14614). */
+  hasRepresentation?: (expressId: number) => boolean;
   /** A container the session added to the parsed tree: created, retyped to one, or attached to the project. */
   isAddedContainer?: (containerId: number) => boolean;
 }
@@ -81,12 +83,15 @@ export function spatialSubtreeRelationships(
   store: IfcDataStore | null | undefined,
   view: MutablePropertyView | null | undefined,
 ): SpatialSubtreeRelationships | undefined {
-  const relationships = ownedAggregationRelationships(store, view);
-  if (!store || !relationships || !view?.hasPendingChanges()) return relationships;
+  const owned = ownedAggregationRelationships(store, view);
+  if (!store || !owned) return owned;
+  const relationships = { ...owned, hasRepresentation: (id: number) => store.entities?.hasGeometry?.(id) ?? false };
+  if (!view?.hasPendingChanges()) return relationships;
   const liveType = (id: number) => view.isDeleted(id) ? '' : effectiveContextType(store, view, id);
+  let members: ((containerId: number) => number[]) | undefined;
   return {
     ...relationships,
-    membersOf: id => effectiveSpatialMembers(store, view, id),
+    membersOf: id => (members ??= effectiveSpatialMembersReader(store, view))(id),
     childrenOf: effectiveSpatialChildren(store, view, relationships),
     isLiveStorey: id => liveType(id) === 'IfcBuildingStorey',
     hasOwnGeometry: id => isSpaceLikeSpatialTypeName(liveType(id)) || (liveType(id) !== '' && !isSpatialStructureTypeName(originalType(store, view, id))),
@@ -107,6 +112,24 @@ export function expandsToContents(store: IfcDataStore, view: MutablePropertyView
     .some(type => isSpatialStructureTypeName(type) && !isSpaceLikeSpatialTypeName(type));
 }
 
+/**
+ * What isolation and the basket take for an entity that `expandsToContents`
+ * rules out: the entity, and for a room also the elements it aggregates
+ * directly, with their parts (#14614). They make up the room, as the parts of
+ * an assembly retyped to one do; what it only contains, such as its furniture,
+ * stays out.
+ */
+export function entityWithRoomParts(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): number[] {
+  const isRoom = [originalType(store, view, expressId), effectiveContextType(store, view ?? null, expressId)].some(isSpaceLikeSpatialTypeName);
+  if (!isRoom) return [expressId];
+  const relationships = ownedAggregationRelationships(store, view);
+  const aggregated = new Set(getAggregatedChildren(relationships, expressId));
+  // Of those, the members: an element something else contains belongs there.
+  const parts = effectiveSpatialMembers(store, view, expressId).filter((id) => aggregated.has(id));
+  const seen = new Set<number>(); // shared: the parts can be parts of each other
+  return [...new Set([expressId, ...parts.flatMap((id) => [id, ...collectAggregatedDescendants(relationships, id, seen)])])];
+}
+
 export function expandRefToElements(state: ViewerStateSnapshot, ref: EntityRef): EntityRef[] {
   const dataStore = getDataStoreForModel(state, ref.modelId);
   if (!dataStore) return [ref];
@@ -122,7 +145,7 @@ export function expandRefToElements(state: ViewerStateSnapshot, ref: EntityRef):
     return ids.map((expressId) => ({ modelId: ref.modelId, expressId }));
   }
 
-  return [ref];
+  return entityWithRoomParts(dataStore, view, ref.expressId).map((expressId) => ({ modelId: ref.modelId, expressId }));
 }
 
 function toGlobalId(modelId: string, expressId: number, state: ViewerStateSnapshot): number {
@@ -288,6 +311,8 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     seen.add(id);
     combined.push(id);
   };
+  /** One set for the whole subtree: its members can be parts of each other. */
+  const walked = new Set<number>();
   const addMembers = (containerId: number, parsed: number[]) => {
     for (const elementId of relationships?.membersOf?.(containerId) ?? parsed) {
       add(elementId);
@@ -296,7 +321,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
       // storey assignment and storey isolation would drop the stair flights /
       // railings / landing slabs / virtual clearance volumes (#1133).
       if (relationships) {
-        for (const descId of collectAggregatedDescendants(relationships, elementId)) {
+        for (const descId of collectAggregatedDescendants(relationships, elementId, walked)) {
           add(descId);
         }
       }
@@ -311,7 +336,7 @@ export function collectSpatialSubtreeElementsWithIfcSpace(
     const [id, node] = stack.pop()!;
     if (visited.has(id)) continue;
     visited.add(id);
-    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) : relationships?.hasOwnGeometry?.(id))) add(id);
+    if (withContainers || (node ? isSpaceLikeSpatialType(node.type) || relationships?.hasRepresentation?.(id) : relationships?.hasOwnGeometry?.(id))) add(id);
     addMembers(id, node?.elements ?? []);
     const parsed = new Map((node?.children ?? []).map(child => [child.expressId, child]));
     for (const child of relationships?.childrenOf?.(id, [...parsed.keys()]) ?? parsed.keys()) {

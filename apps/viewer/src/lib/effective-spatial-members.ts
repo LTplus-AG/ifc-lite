@@ -2,13 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isSpatialStructureTypeName } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveSpatialMemberIds, normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
+import { effectiveSpatialMemberIds, effectiveSpatialMembersOf, normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { getAggregatedChildren } from '@/utils/aggregation';
-import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-ownership';
+import { entityOwnership } from '@/utils/entity-ownership';
 
 /** The class an entity was parsed or created with, whatever it was retyped to. */
 export function originalType(store: IfcDataStore, view: MutablePropertyView | null | undefined, expressId: number): string {
@@ -19,21 +17,26 @@ export function originalType(store: IfcDataStore, view: MutablePropertyView | nu
 
 /**
  * Direct members of a spatial container in one model's current session. An
- * assembly retyped to a container keeps its parts as members (#14577).
+ * assembly retyped to a container keeps the parts nothing else contains (#14577).
  */
 export function effectiveSpatialMembers(
   store: IfcDataStore,
   view: MutablePropertyView | null | undefined,
   containerId: number,
 ): number[] {
-  if (!view?.hasPendingChanges()) return effectiveSpatialMemberIds(store, containerId).filter(entityOwnership(store, view));
-  const isContainer = (id: number) => isSpatialStructureTypeName(effectiveContextType(store, view, id));
-  const contained = effectiveSpatialMemberIds(store, containerId, {
+  return effectiveSpatialMembersReader(store, view)(containerId);
+}
+
+/** `effectiveSpatialMembers` for many containers: the edits are read once. Make a new one after further edits. */
+export function effectiveSpatialMembersReader(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+): (containerId: number) => number[] {
+  const owns = entityOwnership(store, view);
+  const members = view?.hasPendingChanges() ? effectiveSpatialMembersOf(store, {
     relationships: effectiveMutationRelationships(store, view),
     isDeleted: (id: number) => view.isDeleted(id),
     typeName: (id: number) => effectiveContextType(store, view, id),
-  }).filter(entityOwnership(store, view));
-  if (!isContainer(containerId) || isSpatialStructureTypeName(originalType(store, view, containerId))) return contained;
-  const parts = getAggregatedChildren(ownedAggregationRelationships(store, view), containerId).filter((id) => !isContainer(id));
-  return [...new Set([...contained, ...parts])];
+  }) : (id: number) => effectiveSpatialMemberIds(store, id);
+  return (containerId) => members(containerId).filter(owns);
 }

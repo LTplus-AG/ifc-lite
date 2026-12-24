@@ -28,7 +28,7 @@ import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 import { computeCanonicalParent, computeReachableSpatialNodes } from './spatial-hierarchy-canonical-parent.js';
-import { claimThroughSpaces, claimsByContainment, type SpaceClaim } from './spatial-space-claims.js';
+import { StoreyClaims, claimsByContainment, type SpaceClaim } from './spatial-space-claims.js';
 import {
   type AttributeSource,
   extractLongName,
@@ -56,7 +56,7 @@ interface BuildContext {
   spaceClaims: SpaceClaim[];
   canonicalParent: Map<number, number>; // childId -> its one allowed builder (#4095)
   /** Spatial-structure nodes buildNode will actually visit from IfcProject
-   *  (see computeReachableSpatialNodes) - set once IfcProject is known, #4310. */
+   *  (see computeReachableSpatialNodes), #4310. */
   reachableSpatialNodes: Set<number>;
   attrSource?: AttributeSource;
   /** One extractor reused across the recursion so LongName reads don't re-allocate per node. */
@@ -100,24 +100,6 @@ export class SpatialHierarchyBuilder {
     attrSource: AttributeSource | undefined,
     throwOnNoProject: boolean
   ): SpatialHierarchy | undefined {
-    const ctx: BuildContext = {
-      entities,
-      relationships,
-      byStorey: new Map(),
-      byBuilding: new Map(),
-      bySite: new Map(),
-      bySpace: new Map(),
-      storeyElevations: new Map(),
-      elementToStorey: new Map(),
-      elementToContainer: new Map(),
-      visited: new Set(),
-      spaceClaims: [],
-      canonicalParent: computeCanonicalParent(entities, relationships),
-      reachableSpatialNodes: new Set(), // filled in below once IfcProject is known
-      attrSource,
-      attrExtractor: attrSource ? new EntityExtractor(attrSource.source) : undefined,
-    };
-
     // @raw-entity-enumeration-ok parse-time builder consumes the source entity table before any session overlay exists
     const projectIds = entities.getByType(IfcTypeEnum.IfcProject);
     if (projectIds.length === 0) {
@@ -131,10 +113,30 @@ export class SpatialHierarchyBuilder {
     // Which storeys buildNode will actually recurse into, computed up front
     // so ContainsElements resolution below never depends on this node's own
     // position in the traversal (#4310) - see computeReachableSpatialNodes.
-    ctx.reachableSpatialNodes = computeReachableSpatialNodes(projectIds[0], ctx.canonicalParent);
+    const canonicalParent = computeCanonicalParent(entities, relationships);
+    const reachableSpatialNodes = computeReachableSpatialNodes(projectIds[0], canonicalParent);
+    const elementToStorey = new Map<number, number>();
+    const ctx: BuildContext = {
+      entities,
+      relationships,
+      byStorey: new Map(),
+      byBuilding: new Map(),
+      bySite: new Map(),
+      bySpace: new Map(),
+      storeyElevations: new Map(),
+      elementToStorey,
+      elementToContainer: new Map(),
+      visited: new Set(),
+      spaceClaims: [],
+      storeyClaims: new StoreyClaims(entities, relationships, reachableSpatialNodes, canonicalParent, elementToStorey),
+      canonicalParent,
+      reachableSpatialNodes,
+      attrSource,
+      attrExtractor: attrSource ? new EntityExtractor(attrSource.source) : undefined,
+    };
 
     const projectNode = this.buildNode(projectIds[0], ctx);
-    claimThroughSpaces(ctx.spaceClaims, ctx.relationships, ctx.elementToStorey);
+    ctx.storeyClaims.claimThroughSpaces(ctx.spaceClaims);
 
     if (ctx.byStorey.size === 0) {
       console.warn('[SpatialHierarchyBuilder] No storeys found in spatial hierarchy');
@@ -143,8 +145,7 @@ export class SpatialHierarchyBuilder {
       console.warn('[SpatialHierarchyBuilder] No buildings found in spatial hierarchy');
     }
 
-    const { byStorey, byBuilding, bySite, bySpace, storeyElevations, elementToStorey, elementToContainer, reachableSpatialNodes } = ctx;
-
+    const { byStorey, byBuilding, bySite, bySpace, storeyElevations, elementToContainer } = ctx;
 
     return {
       project: projectNode,
@@ -224,7 +225,8 @@ export class SpatialHierarchyBuilder {
       }
     }
 
-    // Direct contained elements via IfcRelContainedInSpatialStructure.
+    // Elements the node holds: those contained via IfcRelContainedInSpatialStructure,
+    // then (below) those it aggregates directly and nothing contains.
     const rawContainedElements = relationships.getRelated(expressId, RelationshipType.ContainsElements, 'forward');
 
     // Split contained refs into real (non-spatial) elements vs spatial-structure
@@ -233,14 +235,14 @@ export class SpatialHierarchyBuilder {
     // false). A contained IfcSpace / IfcSpatialZone (what Revit Family + Dynamo
     // emit instead of IfcRelAggregates) is a tree NODE, not a product: promote it
     // below so it shows in the hierarchy instead of vanishing (#1075).
-    const containedElements: number[] = [];
+    const elements: number[] = [];
     const containedSpatialChildren: number[] = [];
     for (const id of rawContainedElements) {
       const childType = entities.getTypeEnum(id);
       if (isSpatialStructureType(childType) && childType !== IfcTypeEnum.IfcProject) {
         containedSpatialChildren.push(id);
       } else {
-        containedElements.push(id);
+        elements.push(id);
       }
     }
 
@@ -260,23 +262,33 @@ export class SpatialHierarchyBuilder {
         childNodes.push(this.buildNode(childId, ctx));
       }
     };
-    for (const childId of aggregatedChildren) addSpatialChild(childId);
+    for (const childId of aggregatedChildren) {
+      if (isSpatialStructureType(entities.getTypeEnum(childId))) {
+        addSpatialChild(childId);
+      } else if (ctx.canonicalParent.get(childId) === expressId
+        && relationships.inverse.getEdges(childId, RelationshipType.ContainsElements).length === 0) {
+        // An element the node aggregates directly, such as a part of an assembly
+        // whose class was changed to a room, is held like a contained one (#14614).
+        // Containment wins and there is one aggregating parent, so it is listed once.
+        elements.push(childId);
+      }
+    }
     for (const childId of containedSpatialChildren) addSpatialChild(childId);
 
-    // Roll contained elements up to the appropriate map.
+    // Roll the node's elements up to the appropriate map.
     if (isStoreyLikeSpatialType(typeEnum)) {
-      ctx.byStorey.set(expressId, containedElements);
+      ctx.byStorey.set(expressId, elements);
     } else if (isBuildingLikeSpatialType(typeEnum)) {
-      ctx.byBuilding.set(expressId, containedElements);
+      ctx.byBuilding.set(expressId, elements);
     } else if (typeEnum === IfcTypeEnum.IfcSite) {
-      ctx.bySite.set(expressId, containedElements);
+      ctx.bySite.set(expressId, elements);
     } else if (isSpaceLikeSpatialType(typeEnum)) {
-      // IfcSpace and IfcSpatialZone both roll up their contained elements here.
-      ctx.bySpace.set(expressId, containedElements);
+      // IfcSpace and IfcSpatialZone both roll up their elements here.
+      ctx.bySpace.set(expressId, elements);
     }
 
     if (isStoreyLikeSpatialType(typeEnum)) {
-      for (const elementId of containedElements) {
+      for (const elementId of elements) {
         // First-declared wins on duplicate containment, matching containedIn()
         // (#4248) - but only among storeys buildNode actually visits. A
         // first-declared edge naming an unreachable storey (no path back to
@@ -289,39 +301,20 @@ export class SpatialHierarchyBuilder {
         // declared first is not a storey answer, and letting it win here
         // would leave the element with no elementToStorey entry at all
         // (spaces never run this branch).
-        const containerEdges = relationships.inverse.getEdges(elementId, RelationshipType.ContainsElements);
-        const firstViableContainer = containerEdges.find((edge) =>
-          ctx.reachableSpatialNodes.has(edge.target) && isStoreyLikeSpatialType(entities.getTypeEnum(edge.target)));
         // expressId is always reachable here (buildNode only runs on reachable
-        // nodes) and always has an edge to elementId (elementId came from THIS
-        // storey's own containedElements), so firstViableContainer is always
-        // defined - it can never fall through to the pre-#4310 "assign
-        // unconditionally" behavior by surprise.
-        if (firstViableContainer && firstViableContainer.target !== expressId) continue; // a viable earlier-declared storey wins instead
-        ctx.elementToStorey.set(elementId, expressId);
-        // Propagate the storey assignment to aggregated descendants (e.g. an
-        // IfcBuildingElementPart child of an IfcWall). Without this, parts have no
-        // reverse-lookup entry even though the renderer emits them as standalone
-        // meshes. Direct storey containment wins (only set if not already mapped);
-        // `seen` guards against aggregate cycles.
-        const stack: number[] = [elementId];
-        const seen = new Set<number>([elementId]);
-        while (stack.length > 0) {
-          const current = stack.pop() as number;
-          const aggregatedKids = relationships.getRelated(current, RelationshipType.Aggregates, 'forward');
-          for (const kid of aggregatedKids) {
-            if (seen.has(kid)) continue;
-            seen.add(kid);
-            if (!ctx.elementToStorey.has(kid)) {
-              ctx.elementToStorey.set(kid, expressId);
-            }
-            stack.push(kid);
-          }
-        }
+        // nodes), so an element this storey contains always has such a storey.
+        // It is undefined only for an element the storey aggregates, which
+        // nothing contains and so no other storey claims.
+        const containingStorey = ctx.storeyClaims.containingStorey(elementId);
+        if (containingStorey !== undefined && containingStorey !== expressId) continue; // a viable earlier-declared storey wins instead
+        // With its aggregated parts (e.g. an IfcBuildingElementPart child of an
+        // IfcWall): without this, parts have no reverse-lookup entry even though
+        // the renderer emits them as standalone meshes.
+        ctx.storeyClaims.claim(elementId, expressId);
       }
       // Map the storey's spatial children (IfcSpace / IfcSpatialZone) to it too, so
       // a selected space resolves "which storey it's on" - the space is a child
-      // node, not in containedElements (#1075).
+      // node, not in elements (#1075).
       for (const childId of spatialChildIds) {
         if (!ctx.elementToStorey.has(childId)) {
           ctx.elementToStorey.set(childId, expressId);
@@ -329,7 +322,7 @@ export class SpatialHierarchyBuilder {
       }
       // A space nested in one of those spaces, and an element contained in any
       // of them, is on this storey as well; that claim runs after the whole
-      // traversal (see claimThroughSpaces).
+      // traversal (see StoreyClaims).
       ctx.spaceClaims.push({ storeyId: expressId, childNodes });
     }
 
@@ -342,19 +335,14 @@ export class SpatialHierarchyBuilder {
     // Recursion visits inner containers before their parent, so the nearest
     // (innermost) container claims a shared descendant first.
     if (typeEnum !== IfcTypeEnum.IfcProject) {
-      for (const elementId of containedElements) {
+      for (const elementId of elements) {
         ctx.elementToContainer.set(elementId, expressId);
         const stack: number[] = [elementId];
-        const seen = new Set<number>([elementId]);
         while (stack.length > 0) {
-          const current = stack.pop() as number;
-          const aggregatedKids = relationships.getRelated(current, RelationshipType.Aggregates, 'forward');
-          for (const kid of aggregatedKids) {
-            if (seen.has(kid)) continue;
-            seen.add(kid);
-            if (!ctx.elementToContainer.has(kid)) {
-              ctx.elementToContainer.set(kid, expressId);
-            }
+          for (const kid of relationships.getRelated(stack.pop() as number, RelationshipType.Aggregates, 'forward')) {
+            // One that has a container was walked from there, with its own parts.
+            if (ctx.elementToContainer.has(kid)) continue;
+            ctx.elementToContainer.set(kid, expressId);
             stack.push(kid);
           }
         }
@@ -364,6 +352,6 @@ export class SpatialHierarchyBuilder {
     // One by one: a building can hold more spaces than one call takes arguments.
     for (const claim of claimsByContainment({ type: typeEnum, children: childNodes }, entities, relationships, ctx.reachableSpatialNodes)) ctx.spaceClaims.push(claim);
 
-    return { expressId, type: typeEnum, name, longName, elevation, children: childNodes, elements: containedElements };
+    return { expressId, type: typeEnum, name, longName, elevation, children: childNodes, elements };
   }
 }

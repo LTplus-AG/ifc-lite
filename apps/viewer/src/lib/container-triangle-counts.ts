@@ -32,9 +32,10 @@ function containerContents(store: IfcDataStore, view: View, containerId: number)
   const relationships = spatialSubtreeRelationships(store, view);
   const ids = new Set([containerId]);
   // A partial source can keep a container out of the project tree; its direct members still count.
+  const walked = new Set<number>();
   for (const member of effectiveSpatialMembers(store, view, containerId)) {
     ids.add(member);
-    for (const part of collectAggregatedDescendants(relationships, member)) ids.add(part);
+    for (const part of collectAggregatedDescendants(relationships, member, walked)) ids.add(part);
   }
   const owns = entityOwnership(store, view);
   for (const id of collectSpatialSubtreeElementsWithIfcSpace(store.spatialHierarchy, containerId, relationships, true) ?? []) {

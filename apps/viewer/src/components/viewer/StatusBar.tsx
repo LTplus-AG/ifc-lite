@@ -152,9 +152,10 @@ export function StatusBar() {
   // `activeStorey` disambiguates a single row and `selectedEntities` preserves
   // every constituent of a unified row whose local ids collide.
   //
-  // `byStorey` is the raw `IfcRelContainedInSpatialStructure` membership — no
-  // schema filter and no geometry filter — so counting its length answered a
-  // different question from every other "objects" number in the app, and a
+  // `byStorey` is the raw relationship membership (contained elements, and
+  // those the storey aggregates that nothing contains) — no schema filter and
+  // no geometry filter — so counting its length answered a different question
+  // from every other "objects" number in the app, and a
   // storey holding a group-artifact proxy with `Representation = $` read one
   // higher than the trees (#4655).
   const visibleElements = useMemo(() => {

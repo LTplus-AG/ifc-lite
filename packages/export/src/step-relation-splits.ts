@@ -127,6 +127,12 @@ function splitGlobalIds(taken: () => Iterable<string | null>): (original: string
   };
 }
 
+/** The text an authored value is written as: a plain string, or one marked as literal text (`stepString`). */
+function textOf(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  return value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : null;
+}
+
 /**
  * {@link splitGlobalIds} beside the GlobalId of every rooted record of the
  * model (#14648) and those this export already minted. A record this export
@@ -136,8 +142,8 @@ function splitGlobalIds(taken: () => Iterable<string | null>): (original: string
  */
 export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (relId: number, part: DefinedRelation) => string {
   const globalIdOf = (id: number): string | null => {
-    const created = ctx.mutationView?.getNewEntity?.(id)?.attributes[0];
-    if (typeof created === 'string') return created;
+    const created = textOf(ctx.mutationView?.getNewEntity?.(id)?.attributes[0]);
+    if (created !== null) return created;
     const text = entityLineText(ctx, id);
     return text === null ? null : readLeadingGuid(text);
   };
@@ -145,7 +151,10 @@ export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (re
     if (!pass.effective.isOverlayCreated(id) && pass.effective.hasSourceMutation?.(id) === false) return;
     const positional = ctx.mutationView?.getPositionalMutationsForEntity?.(id)?.get(0);
     const named = ctx.mutationView?.getAttributeMutationsForEntity?.(id)?.find(({ name }) => name === 'GlobalId')?.value;
-    for (const value of [positional, named]) if (typeof value === 'string') yield value;
+    for (const value of [positional, named]) {
+      const text = textOf(value);
+      if (text !== null) yield text;
+    }
   };
   const mint = splitGlobalIds(function* () {
     for (const [type, ids] of pass.effective.byType) if (isRootedType(type)) for (const id of ids) {

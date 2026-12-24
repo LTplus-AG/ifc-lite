@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcParser, deterministicGlobalId, extractPropertiesOnDemand } from '@ifc-lite/parser';
+import { stepString } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
@@ -69,10 +70,12 @@ describe('#14648 the GlobalId of a relation a split adds', () => {
 
   it('passes over the one of a record created in the session', async () => {
     expect(await nameOfTheSplit(source(), editor => editor.addEntity('IfcGroup', [DERIVED, null, null, null, null]))).toBe(NEXT);
+    expect(await nameOfTheSplit(source(), editor => editor.addEntity('IfcGroup', [stepString(DERIVED), null, null, null, null]))).toBe(NEXT);
   });
 
   it.each<[string, (editor: StoreEditor) => void]>([
     ['by position', editor => editor.setPositionalAttribute(2, 0, DERIVED)],
+    ['by position as literal text', editor => editor.setPositionalAttribute(2, 0, stepString(DERIVED))],
     ['by name', editor => editor.getMutationView().setAttribute(2, 'GlobalId', DERIVED)],
     ['on a record created in the session', editor => {
       const group = editor.addEntity('IfcGroup', ['1FFFFFFFFFFFFFFFFFFF50', null, null, null, null]);

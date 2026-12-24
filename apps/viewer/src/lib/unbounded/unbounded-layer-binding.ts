@@ -10,6 +10,7 @@ import { isStorageLost } from './opfs-storage-error.js';
 import { decodeTilePayload } from './tile-codec.js';
 import type { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
+import { bindProductBounds } from './unbounded-product-bounds.js';
 import type { attachStreamingProbe } from './unbounded-probe.js';
 import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
@@ -144,11 +145,12 @@ export function uploadPreviewTile(layer: UnboundedTileLayer, buffer: ArrayBuffer
   return !!payload && payload.tileId === 0 && !!(payload.flatTriangles || payload.instanceCount) && layer.uploadTile(payload);
 }
 
-/** Attach HLOD boxes, TileDemand, probe handle, and camera-frame demand scheduling onto `layer`. */
+/** Attach HLOD boxes, TileDemand, element bounds, probe handle, and camera-frame demand scheduling onto `layer`. */
 export function bindTileLayerIndex(args: {
   layer: UnboundedTileLayer;
   renderer: Renderer;
   isActiveLayer: () => boolean;
+  store: UnboundedDataStore;
   tiles: ScanCompletePayload['tiles'];
   boundsMinYup: Point3;
   boundsMaxYup: Point3;
@@ -160,13 +162,14 @@ export function bindTileLayerIndex(args: {
   onStorageLost: (error: Error) => void;
   indexProbe?: ReturnType<typeof attachStreamingProbe>;
 }): void {
-  const { layer, renderer, isActiveLayer, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, indexProbe } = args;
+  const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, indexProbe } = args;
   layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
   const demand = new TileDemand(tiles, {
     layer, meshers, cache: opfs, signal,
     onWarning: error => (isStorageLost(error) ? onStorageLost : onWarning)(error),
     onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
   });
+  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost);
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

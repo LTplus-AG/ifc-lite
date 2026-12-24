@@ -92,6 +92,7 @@ const FAILURES: Record<string, () => void> = {
   // Vite wraps `import(glue).then(start)` whole, so this is how the live page heard of its missing engine.
   'an engine binary started right after its lazy import': () => preloadError(new Error(WASM_404)),
   'a lazy chunk': () => preloadError(new TypeError('Failed to fetch dynamically imported module: /assets/x.js')),
+  'a lazy chunk answered with a web page, in Safari': () => preloadError(new TypeError("'text/html' is not a valid JavaScript MIME type for module script '/assets/x.js'.")),
 };
 const fail = async (how: string) => {
   act(() => FAILURES[how]());
@@ -286,6 +287,25 @@ it('#14702 a stylesheet that only missed its preload is still prevented at once,
   await settle();
   assert.equal(notice(ui), null);
   assert.equal(reload.mock.callCount(), 0);
+});
+
+describe('#14702 code that loaded and then failed is not a missing file', () => {
+  for (const error of [
+    new ReferenceError('setup is not defined'),
+    new TypeError("Cannot read properties of undefined (reading 'x')"),
+    new SyntaxError("The requested module './ok.js' does not provide an export named 'q'"),
+    new Error('Module load rejected'),
+  ]) {
+    it(`${error.name}: ${error.message}`, async () => {
+      newer();
+      const ui = render(<StaleDeploymentNotice />);
+      preloadError(error);
+      await settle();
+      assert.equal(requests.length, 0);
+      assert.equal(reload.mock.callCount(), 0);
+      assert.equal(notice(ui), null);
+    });
+  }
 });
 
 it('#14702 the page this app is served from is recognized as the viewer', async () => {

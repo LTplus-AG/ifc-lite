@@ -72,7 +72,7 @@
 import { reloadKeepingOpenModels } from './reload-resume.js';
 import { isCssPreloadFailure } from './chunk-load-error.js';
 import { recoverMissingFile } from './missing-file.js';
-import { reportOfflineChunkFailure, reportStaleDeployment } from './stale-deployment.js';
+import { isStaleDeploymentError, reportOfflineChunkFailure, reportStaleDeployment } from './stale-deployment.js';
 
 /**
  * sessionStorage key holding the epoch-ms of the last chunk-skew reload.
@@ -357,6 +357,8 @@ export function installChunkVersionSkewRecovery(): void {
     const css = isCssPreloadFailure(failure.payload);
     // Now, not after the check below: Vite reads it as soon as this returns.
     if (css) event.preventDefault();
+    // Vite reports every import that rejects, also a module that arrived and then threw. That is a bug, not a missing file.
+    if (!isStaleDeploymentError(failure.payload)) return;
     const recover = () => decideReload(failure.payload, !css, () => { handlePreloadError(failure); });
     if (optionalImports && !css) {
       // Vite dispatches before rejecting the import. Give the optional caller's

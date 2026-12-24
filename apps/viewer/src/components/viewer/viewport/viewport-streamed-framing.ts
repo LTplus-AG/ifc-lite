@@ -11,37 +11,12 @@ import type { BoundingBox3D } from '../../../utils/viewportUtils.js';
 
 /** A box that takes longer than this gets a notice that it is being looked for. */
 const NOTICE_AFTER_MS = 1000;
-/** About a frame: a move already running ends in one frame, and the pose it ends in is the one to compare with. */
-const WATCH_EVERY_MS = 16;
+/** How soon a request that was overtaken ends. The box is checked again when it arrives. */
+const WATCH_EVERY_MS = 50;
 
-type Point = { x: number; y: number; z: number };
 export interface FramedCamera {
-  getPosition(): Point;
-  getTarget(): Point;
-  getUp(): Point;
-  getFOV(): number;
-  getOrthoSize(): number;
-  getProjectionMode(): string;
-  isTweening(): boolean;
-}
-
-/** The pose alone. The aspect ratio is left out: opening a panel is not a move. */
-const poseOf = (camera: FramedCamera): string => JSON.stringify([
-  camera.getPosition(), camera.getTarget(), camera.getUp(), camera.getFOV(), camera.getOrthoSize(), camera.getProjectionMode(),
-]);
-
-/**
- * Tells whether the camera has moved since now. Reading the pose covers every
- * input (mouse, wheel, touch, keys, walk mode, toolbar) without a hook in each.
- * A move still running, such as Home just before, is waited for and does not count.
- */
-function watchMoves(camera: FramedCamera): () => boolean {
-  let start = camera.isTweening() ? null : poseOf(camera);
-  return () => {
-    if (start !== null) return camera.isTweening() || poseOf(camera) !== start;
-    if (!camera.isTweening()) start = poseOf(camera);
-    return false;
-  };
+  /** Rises with every move of the camera, but not while an earlier one, such as Home just before, runs out. */
+  getMoveCount(): number;
 }
 
 /** The streamed model's store and the Express IDs among `ids` that belong to it. */
@@ -83,9 +58,9 @@ export function createStreamedFraming(camera: FramedCamera, isViewOpen: () => bo
       return false;
     }
     const { signal } = request;
-    const moved = watchMoves(camera);
+    const moves = camera.getMoveCount();
     const overtaken = () => {
-      if (!signal.aborted && (!isViewOpen() || moved() || !isWanted() || store.productBounds !== source)) request.abort();
+      if (!signal.aborted && (!isViewOpen() || camera.getMoveCount() !== moves || !isWanted() || store.productBounds !== source)) request.abort();
       return signal.aborted;
     };
     const watch = setInterval(overtaken, WATCH_EVERY_MS);

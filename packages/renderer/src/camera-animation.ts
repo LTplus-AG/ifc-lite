@@ -48,6 +48,7 @@ export class CameraAnimator {
 
   // Animation system
   private animationStartTime = 0;
+  private tweenCount = 0;
   private animationDuration = 0;
   private animationStartPos: Vec3 | null = null;
   private animationStartTarget: Vec3 | null = null;
@@ -111,6 +112,9 @@ export class CameraAnimator {
   isTweening(): boolean {
     return this.animationStartTime !== 0 && this.animationDuration > 0;
   }
+
+  /** How many tweens have been started so far. */
+  getTweenCount(): number { return this.tweenCount; }
 
   /** Update camera animation and inertia; returns true while the camera is still animating. */
   update(deltaTime: number): boolean {
@@ -300,6 +304,7 @@ export class CameraAnimator {
   /** Animate camera to position and target. */
   async animateTo(endPos: Vec3, endTarget: Vec3, duration = 500, endOrthoSize?: number): Promise<void> {
     if (duration <= 0) { this.reset(); applyImmediateCameraPose(this.state, endPos, endTarget, null, endOrthoSize, this.updateMatrices); return; }
+    this.tweenCount++;
     this.animationStartPos = { ...this.state.camera.position };
     this.animationStartTarget = { ...this.state.camera.target };
     this.animationEndPos = endPos;
@@ -320,6 +325,7 @@ export class CameraAnimator {
     // Clear all velocities to prevent inertia from interfering with animation
     this.stopInertia();
 
+    this.tweenCount++;
     this.animationStartPos = { ...this.state.camera.position };
     this.animationStartTarget = { ...this.state.camera.target };
     this.animationStartUp = { ...this.state.camera.up };

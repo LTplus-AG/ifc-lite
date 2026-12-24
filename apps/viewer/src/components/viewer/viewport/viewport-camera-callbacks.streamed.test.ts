@@ -351,23 +351,44 @@ it('a Frame that never gets an answer ends at its deadline and frees the reader 
   assert.deepEqual(view.settledTarget(), [302, 2, 50]);
 });
 
-it('a pan just after Home has ended wins over a Frame that is still being read (#14750)', async () => {
-  mock.timers.enable({ apis: ['setInterval'] });
+// A frozen interval: nothing may depend on a check that happens to run between the end of Home and the next move.
+const afterHome: [string, (view: ReturnType<typeof setup>) => void][] = [
+  ['a pan just after Home has ended', (view) => { view.settledTarget(); view.camera.pan(30, 0); }],
+  ['a pan during Home', ({ camera }) => camera.pan(30, 0)],
+  ['another view started during Home', ({ callbacks }) => callbacks.setPresetView?.('top')],
+];
+for (const [name, move] of afterHome) {
+  it(`${name} wins over a Frame that is still being read (#14750)`, async () => {
+    mock.timers.enable({ apis: ['setInterval'] });
+    const { held, mesh } = waitingMesh();
+    const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
+    view.callbacks.home?.();
+    view.callbacks.frameSelection?.();
+    await settle();
+    move(view);
+    held.release();
+    await settle();
+    view.settledTarget();
+    mock.timers.reset();
+    const alone = streamedModel({ id: 448, ids: new Set() });
+    alone.callbacks.home?.();
+    move(alone);
+    alone.settledTarget();
+    assert.deepEqual(poseOf(view.camera), poseOf(alone.camera));
+  });
+}
+
+it('setting the same selection again does not stop a Frame that is still being read (#14750)', async () => {
   const { held, mesh } = waitingMesh();
-  const view = streamedModel({ id: 448, ids: new Set() }, { mesh });
-  view.callbacks.home?.();
+  const selected = { id: 448, ids: new Set([448, 900]) };
+  const view = streamedModel(selected, { mesh });
   view.callbacks.frameSelection?.();
   await settle();
-  mock.timers.tick(50);
-  view.settledTarget();
-  mock.timers.tick(20);
-  view.camera.pan(30, 0);
-  const panned = poseOf(view.camera);
+  selected.ids = new Set([448, 900]);
+  await wait(100);
   held.release();
   await settle();
-  view.settledTarget();
-  mock.timers.reset();
-  assert.deepEqual(poseOf(view.camera), panned);
+  assert.deepEqual(view.settledTarget(), [202, 2, 50]);
 });
 
 it('what was measured before the deadline counts, also within a part that had to be halved (#14750)', async () => {

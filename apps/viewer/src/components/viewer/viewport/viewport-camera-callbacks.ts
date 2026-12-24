@@ -239,8 +239,14 @@ export function createViewportCameraCallbacks(
     frameSelection: (durationMs = 300) => {
       if (deferSelectionFrameWhileHeld(durationMs)) return false;
       const ids = idsToFrame();
+      const selection = () => [selectedEntityIdsRef.current, selectedEntityIdRef.current, clashHighlightColorsRef.current];
+      let checked = selection();
+      // Asked many times a second: the elements are compared only when the selection has been set again.
       const isStillSelected = () => {
+        const current = selection();
+        if (current.every((part, i) => part === checked[i])) return true;
         const now = idsToFrame();
+        checked = current;
         return now.length === ids.length && now.every((id, i) => id === ids[i]);
       };
       const streamedFrame = streamed.frame(ids, ({ min, max }) => {

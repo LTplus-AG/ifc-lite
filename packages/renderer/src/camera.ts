@@ -16,6 +16,7 @@ import { CameraAnimator } from './camera-animation.js';
 import { CameraProjection } from './camera-projection.js';
 import { FirstPersonNavigator } from './camera-first-person.js';
 import { activeLensShift, updateCameraMatrices, updateCameraRelativeFrame } from './camera-matrices.js';
+import { CameraMoveCount } from './camera-move-count.js';
 import { CameraOrientation } from './camera-orientation.js';
 import type { Bounds3, FitPolicy } from './camera-fit-policy.js';
 import { areFiniteNumbers, isUsableBounds } from './camera-guards.js';
@@ -49,6 +50,9 @@ export class Camera {
   private projection: CameraProjection;
   private firstPerson: FirstPersonNavigator;
   private orientation: CameraOrientation;
+  private readonly moveCount: CameraMoveCount;
+  /** Inside `update()`, which carries out moves instead of making new ones. */
+  private updating = false;
   /** The sole renderer camera frame used by all RTE-capable consumers. */
   private readonly relativeToEyeFrame = new RelativeToEyeFrame();
   /** Mirror of the controls' gate, for the surface zoom below (#5393). */
@@ -57,6 +61,7 @@ export class Camera {
 
   constructor() {
     this.state = createInitialCameraState();
+    this.moveCount = new CameraMoveCount(this.state);
 
     // All pose writers publish the ordinary and relative frames together.
     const updateMatrices = () => this.updateMatrices();
@@ -72,6 +77,7 @@ export class Camera {
   private updateMatrices(): void {
     updateCameraMatrices(this.state);
     updateCameraRelativeFrame(this.state, this.relativeToEyeFrame);
+    this.moveCount.note(!this.updating);
   }
 
   /** Set camera aspect ratio (keeps the last usable ratio on invalid input). */
@@ -153,13 +159,31 @@ export class Camera {
   }
 
   /** Update camera animation and inertia; returns true if camera is still animating. */
-  update(deltaTime: number): boolean { return this.animator.update(deltaTime); }
+  update(deltaTime: number): boolean {
+    this.updating = true;
+    try {
+      return this.animator.update(deltaTime);
+    } finally {
+      this.updating = false;
+    }
+  }
 
   /** Time timed tweens by `now` rather than the wall clock (#12438). */
   setAnimationClock(now: () => number): void { this.animator.setClock(now); }
 
   /** Whether a timed pose tween has started and has not yet been applied by `update()`. */
   isTweening(): boolean { return this.animator.isTweening(); }
+
+  /**
+   * Counts the moves of the camera; two equal readings mean nobody has moved it in between.
+   *
+   * Raised by a call that changes position, target, up vector, field of view,
+   * orthographic size or projection mode, and by every start of an animation.
+   * Not raised while `update()` plays out an animation or inertia (the call that
+   * started it was counted), by a call that leaves all of these as they are, or by
+   * aspect ratio, lens shift, scene bounds, orbit centre, `reset()` and `stopInertia()`.
+   */
+  getMoveCount(): number { return this.moveCount.value + this.animator.getTweenCount(); }
 
   /** Frame/center view on a point while keeping current distance and direction. */
   async framePoint(point: Vec3, duration = 300): Promise<void> { return this.animator.framePoint(point, duration); }

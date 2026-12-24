@@ -16,6 +16,7 @@ import {
   assertBoundInPlace, assertModelShapesComplete, bindStoredModels, drawsStoredMeshes, keepsFlatMeshesStored, ModelShapesChangedError,
   readStoredModels, shapeEdits, withStoredFlatMeshes, type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { viewerEntityStore, viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { hasOpfsFlatEntity } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -29,6 +30,15 @@ import { photorealPresetKey } from './photoreal-viewer-lookups.js';
 type Scene = ReturnType<Renderer['getScene']>;
 
 const reopenedModels = (): FederatedModel[] => [...getViewerState().models.values()].filter(keepsFlatMeshesStored);
+
+/**
+ * Waits for the data of a model that is drawn before it is read (#14752): until then its instanced shapes are all that
+ * is known of it. A drawing that is withdrawn ends the wait for that model alone. Undefined when no model waits, so that
+ * nobody yields for nothing.
+ */
+export function drawnModelsRead(signal: AbortSignal): Promise<unknown> | undefined {
+  return storedSceneRead(signal)?.catch(() => { signal.throwIfAborted(); }).then(() => drawnModelsRead(signal));
+}
 
 /**
  * Everything the picture shows, in the place where it shows it. Reads the stored copies of the visible reopened

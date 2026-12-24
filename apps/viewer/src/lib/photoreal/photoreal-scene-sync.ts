@@ -8,7 +8,7 @@ import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-mesh
 import {
   collectPhotorealSceneAsync, photorealSceneSignatureAsync, type PhotorealCollectOptions, type PhotorealSceneData, type PhotorealVisibility,
 } from './photoreal-scene.js';
-import { isStoredPhotorealEntity, readDrawnShapes, storedShapesKey } from './photoreal-stored-shapes.js';
+import { drawnModelsRead, isStoredPhotorealEntity, readDrawnShapes, storedShapesKey } from './photoreal-stored-shapes.js';
 import { photorealCollectVisibility } from './photoreal-clip.js';
 import { loadPhotorealOptics, lookupPhotorealOptics } from './photoreal-optics.js';
 import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
@@ -95,6 +95,8 @@ export class PhotorealSceneSync {
 
   private collect(frame: RenderOptions, visibility: PhotorealVisibility, options: PhotorealCollectOptions & { signal: AbortSignal }): Promise<PhotorealSceneData | null> {
     const scene = this.host.options.renderer.getScene();
+    const unread = drawnModelsRead(options.signal);
+    if (unread) return unread.then(() => this.collect(frame, visibility, options));
     return storedShapesKey(scene) ? this.collectReopened(frame, visibility, options) : collectPhotorealSceneAsync(scene, visibility, options);
   }
 

@@ -5,6 +5,7 @@
 /** Reads an IFC file and makes its triangles, off the page's thread, with the engine the npm packages ship. */
 import type { IfcAPI } from '@ifc-lite/wasm';
 import { workerScope } from '../worker-scope.js';
+import { download, heard } from './download.js';
 import { measure, type Measured } from './measure.js';
 
 /** A small file the engine reads first, unmeasured: its first run also pays for starting up. */
@@ -33,34 +34,15 @@ async function load(): Promise<IfcAPI> {
   // Not bundled: the engine is fetched when it is asked for, and only then.
   const url = `${location.origin}/wasm/ifc-lite.js`;
   const module = (await import(/* @vite-ignore */ url)) as Engine;
-  await module.default({ module_or_path: await download('/wasm/ifc-lite_bg.wasm') });
+  await module.default({ module_or_path: await download('/wasm/ifc-lite_bg.wasm', alive) });
   const api = new module.IfcAPI();
   measure(api, await bytesOf({ url: WARM_UP, name: WARM_UP }), WARM_UP);
   return api;
 }
 
 async function bytesOf(request: Request): Promise<Uint8Array> {
-  const response = 'file' in request ? heard(new Response(request.file)) : await download(request.url);
+  const response = 'file' in request ? heard(new Response(request.file), alive) : await download(request.url, alive);
   return new Uint8Array(await response.arrayBuffer());
-}
-
-async function download(url: string): Promise<Response> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  return heard(response);
-}
-
-/** The same response, with a sign of life for every piece that comes. */
-function heard(response: Response): Response {
-  if (!response.body) return response;
-  const pieces = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
-    transform(piece, into) {
-      alive();
-      into.enqueue(piece);
-    },
-  });
-  // The engine is compiled while it comes, if the type says what it is.
-  return new Response(response.body.pipeThrough(pieces), { headers: { 'content-type': response.headers.get('content-type') ?? '' } });
 }
 
 scope.addEventListener('message', ({ data }) => {

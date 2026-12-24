@@ -45,7 +45,7 @@ export function setUpDemo(picture: () => World | undefined): () => boolean {
     button.disabled = on;
     input.disabled = on;
   };
-  const ask = (request: Request, into: HTMLElement): void => {
+  const ask = (request: Request, into: HTMLElement, onFail?: () => void): void => {
     busy(true);
     engine.ask(request, (reply) => {
       if (reply.kind === 'step') {
@@ -53,8 +53,12 @@ export function setUpDemo(picture: () => World | undefined): () => boolean {
         return;
       }
       busy(false);
-      if (reply.kind === 'done') into.replaceChildren(...result(reply, into === out));
-      else into.textContent = `That did not work: ${reply.reason}`;
+      if (reply.kind === 'done') {
+        into.replaceChildren(...result(reply, into === out));
+        return;
+      }
+      into.textContent = `That did not work: ${reply.reason}`;
+      onFail?.();
     });
   };
 
@@ -67,7 +71,7 @@ export function setUpDemo(picture: () => World | undefined): () => boolean {
     input.value = '';
     if (!file) return;
     const world = picture();
-    if (world) void own.open(file, { out, picker: input, world, mesh: (chosen, target) => ask({ file: chosen }, target) });
+    if (world) void own.open(file, { out, picker: input, world, mesh: (chosen, target, onFail) => ask({ file: chosen }, target, onFail) });
     else if (file.size > MESHABLE) out.replaceChildren(tooLarge(file));
     else ask({ file }, out);
   });

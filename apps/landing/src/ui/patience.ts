@@ -10,8 +10,9 @@ export interface Page {
 }
 
 /**
- * How long a visitor waits for the first picture. It runs out when nothing new came for `limit` milliseconds. Time does
- * not count while nobody waits: in a hidden tab, where browsers draw nothing, or while the index covers the picture.
+ * How long a visitor waits for something, such as the first picture or an answer from the engine. It runs out when
+ * nothing new came for `limit` milliseconds. Time does not count while nobody waits: in a hidden tab, or for another
+ * reason that `hold` names, such as the index over the picture.
  */
 export class Patience {
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -54,7 +55,7 @@ export class Patience {
     }, this.limit);
   }
 
-  /** The picture is there, or will not come. */
+  /** What was waited for is there, or will not come. */
   end(): void {
     this.ended = true;
     clearTimeout(this.timer);

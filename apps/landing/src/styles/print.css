@@ -35,6 +35,7 @@
 /* The index lies closed in the page. Whoever prints while it is open wants it alone. */
 dialog.sheet-index { display: block; position: static; width: auto; height: auto; overflow: visible; }
 .sheet-index .index-head { position: static; }
+.index-side section { break-inside: avoid; }
 .index-foot { break-before: avoid; margin-top: 20px; }
 body:has(dialog.sheet-index[open]) :is(#track, .block) { display: none; }
 .scroll { overflow: visible; }

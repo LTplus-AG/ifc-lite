@@ -9,8 +9,9 @@ import { Address } from './address.ts';
 
 /** The page as a visitor has it: a sheet, a depth that is open on all of them, and an address bar. */
 function page(hash = '', stop = 0) {
-  const now = { hash, depth: '', busy: false, written: 0 };
-  const address = new Address(stop, (at) => `#${STOPS[at].id}${now.depth && `-${now.depth}`}`, () => now.busy, {
+  const now = { hash, stop, depth: '', busy: false, written: 0 };
+  const reading = { stop: () => now.stop, addressOf: (at: number) => `#${STOPS[at].id}${now.depth && `-${now.depth}`}`, busy: () => now.busy };
+  const address = new Address(reading, {
     hash: () => now.hash,
     replace: (next) => {
       now.hash = next;
@@ -22,11 +23,16 @@ function page(hash = '', stop = 0) {
     address.changed();
     mock.timers.tick(400);
   };
-  const go = (to: number): void => {
+  /** With a picture: every frame tells the sheet. */
+  const frame = (to: number): void => {
+    now.stop = to;
     address.at(to);
+  };
+  const go = (to: number): void => {
+    frame(to);
     mock.timers.tick(400);
   };
-  return { now, address, press, go };
+  return { now, address, press, frame, go };
 }
 
 beforeEach(() => {
@@ -72,26 +78,59 @@ test('an anchor of the page before this one stays until something else is read',
 });
 
 test('sheets that only fly past, and quick presses, are not written one by one', () => {
-  const { now, address } = page('#site', 0);
+  const { now, frame } = page('#site', 0);
   for (const stop of [1, 2, 3]) {
-    address.at(stop);
+    frame(stop);
     mock.timers.tick(100);
   }
   mock.timers.tick(400);
   assert.deepEqual([now.hash, now.written], ['#storey', 1]);
 });
 
-test('a link that opens a depth on the way keeps its address during the flight', () => {
+/** A flight that ends when the test says so. */
+function flight() {
+  let end = (_arrived: boolean): void => {};
+  const under = new Promise<boolean>((resolve) => { end = resolve; });
+  return { under, end };
+}
+
+test('a link that opens a depth on the way keeps its address during the flight', async () => {
   const { now, address, press, go } = page('#storey-how', 0);
-  now.busy = true;
+  const { under, end } = flight();
+  const landed = address.during(under);
   press('how');
   go(2);
   assert.equal(now.written, 0);
   go(3);
-  now.busy = false;
-  address.changed();
+  end(true);
+  assert.equal(await landed, true);
   mock.timers.tick(400);
   assert.deepEqual([now.hash, now.written], ['#storey-how', 0]);
+});
+
+test('a flight that ends because the next one began does not let go of the address', async () => {
+  const { now, address, go } = page('#bolt', 0);
+  const [first, second] = [flight(), flight()];
+  const [one, two] = [address.during(first.under), address.during(second.under)];
+  first.end(false);
+  await one;
+  go(2);
+  assert.equal(now.written, 0);
+  second.end(true);
+  await two;
+  go(6);
+  assert.deepEqual([now.hash, now.written], ['#bolt', 0]);
+});
+
+test('a link followed before the first picture keeps its address, though no frame has told the sheet', async () => {
+  const { now, address } = page('#bolt', 0);
+  const { under, end } = flight();
+  const landed = address.during(under);
+  now.stop = 6;
+  end(true);
+  await landed;
+  mock.timers.tick(400);
+  assert.deepEqual([now.hash, now.written], ['#bolt', 0]);
 });
 
 test('closing the index puts back the address of the sheet behind it, at once', () => {

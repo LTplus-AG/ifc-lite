@@ -40,8 +40,6 @@ const release = new Release();
 const lost = new Set<number>();
 /** The stop a key press is on its way to, so that three quick presses go three stops. */
 let heading: number | undefined;
-/** Flights that have not ended. A new one ends the one before a moment later. */
-let flights = 0;
 let patience: Patience | undefined;
 
 const index = new IndexSheet((covered) => {
@@ -84,12 +82,10 @@ function goTo(place: Place): void {
 }
 
 async function fly(stop: number, way: 'near' | 'deeper' | 'back' = 'near'): Promise<void> {
+  if (!world || !address) return;
   heading = stop;
-  flights += 1;
-  const arrived = await world?.flyTo(stop, { way });
-  flights -= 1;
+  const arrived = await address.during(world.flyTo(stop, { way }));
   if (arrived && heading === stop) heading = undefined;
-  address?.changed();
 }
 
 function travel(steps: number): void {
@@ -147,7 +143,12 @@ async function open(): Promise<void> {
 
   sheets.close();
   if (place && 'stop' in place && place.depth) sheets.open(place.depth);
-  address = new Address(start, (stop) => sheets.addressOf(stop), () => !isWorld() || index.isOpen || flights > 0);
+  address = new Address({
+    // The world moves before it has a picture to show, and tells `onFrame` nothing until then.
+    stop: () => world?.state.stop ?? start,
+    addressOf: (stop) => sheets.addressOf(stop),
+    busy: () => !isWorld() || index.isOpen,
+  });
   index.lift();
   // The instruments read true from the first second, before there is a picture.
   const read = (state: Reading): void => {

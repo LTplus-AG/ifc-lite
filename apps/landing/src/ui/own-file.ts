@@ -14,8 +14,8 @@ interface Hosts {
   /** The file picker, where the keyboard goes back to when a button it stood on is gone. */
   picker: HTMLElement;
   world: World;
-  /** Makes the triangles as well and writes the timing into an element. */
-  mesh(file: File, into: HTMLElement): void;
+  /** Makes the triangles as well and writes the timing into an element, or why there is none. */
+  mesh(file: File, into: HTMLElement, onFail: () => void): void;
 }
 
 /** The visitor's own file in the picture: its lines at stop `point`, its bytes at stop `bits`. */
@@ -80,8 +80,11 @@ export class OwnFile {
       if (facts.bytes < MESHABLE) {
         const more = make('button', 'btn', 'Make the triangles too');
         const timing = make('div', 'out');
-        more.addEventListener('click', () => { more.remove(); mesh(file, timing); });
         const row = get('.more', out);
+        more.addEventListener('click', () => {
+          more.remove();
+          mesh(file, timing, () => row.prepend(more));
+        });
         row.before(timing);
         row.prepend(more);
       }

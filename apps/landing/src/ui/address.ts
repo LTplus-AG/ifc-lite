@@ -19,33 +19,50 @@ const browser: Bar = {
   replace: (address) => history.replaceState(null, '', address.startsWith('#') ? address : location.pathname),
 };
 
+/** What this needs of the page. */
+interface Reading {
+  /** The sheet that is being read, also while there is no picture yet and nobody has called `at`. */
+  stop(): number;
+  /** The address of a sheet, with the depth that is open. */
+  addressOf(stop: number): string;
+  /** Behind the index, or without the picture, the address stays. Whoever ends that says so with `uncovered`. */
+  busy(): boolean;
+}
+
 /** The address names the sheet and the depth that are being read, so a copied link or a reload leads back to them. */
 export class Address {
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private shown: number;
+  /** Flights that have not ended. A new one ends the one before a moment later. */
+  private flights = 0;
 
-  /**
-   * `addressOf` a sheet as it is read now. While it is `busy`, under way or behind the index, the address stays: whoever
-   * ends that says so with `changed` or `uncovered`.
-   */
-  constructor(
-    private stop: number,
-    private readonly addressOf: (stop: number) => string,
-    private readonly busy: () => boolean,
-    private readonly bar: Bar = browser,
-  ) {}
+  constructor(private readonly reading: Reading, private readonly bar: Bar = browser) {
+    this.shown = reading.stop();
+  }
 
   /** The sheet in the picture, every frame. */
   at(stop: number): void {
-    if (stop === this.stop) return;
-    this.stop = stop;
+    if (stop === this.shown) return;
+    this.shown = stop;
     this.changed();
+  }
+
+  /** Under way the address stays: a link has set it to where the flight goes. */
+  async during(flight: Promise<boolean>): Promise<boolean> {
+    this.flights += 1;
+    try {
+      return await flight;
+    } finally {
+      this.flights -= 1;
+      this.changed();
+    }
   }
 
   /** A depth was opened or closed, or a flight has ended. */
   changed(): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      if (!this.busy()) this.follow();
+      if (!this.flights && !this.reading.busy()) this.follow();
     }, PAUSE);
   }
 
@@ -57,7 +74,7 @@ export class Address {
   }
 
   private follow(): void {
-    const wanted = this.addressOf(this.stop);
+    const wanted = this.reading.addressOf(this.reading.stop());
     const [here, there] = [placeOf(this.bar.hash()), placeOf(wanted)];
     // Another name for the same place stays, such as an anchor of the page before this one.
     if (here && there && 'stop' in here && 'stop' in there && here.stop === there.stop && here.depth === there.depth) return;

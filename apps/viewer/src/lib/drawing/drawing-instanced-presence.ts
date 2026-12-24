@@ -21,6 +21,7 @@ import {
 } from '@/store/gpuParametricQueue';
 import { subscribeGlobalRenderer } from '@/hooks/useBCF';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
+import { drawsStoredMeshes } from '@/lib/geometry-backing/stored-flat-meshes';
 
 /** Instanced shards of the drawn models are queued but not yet in the scene; a drain retriggers the drawing. */
 export class DrawingGeometryPendingError extends Error {
@@ -47,9 +48,11 @@ function presence(state: PresenceState, renderer: Pick<Renderer, 'getScene'> | n
   return { queued, present: queued || scene || visible.some((id) => hasInstancedShards(id) || hasRetainedGpuParametricBlobs(id)) };
 }
 
-/** Flat meshes or instanced geometry: anything a drawing of these models could cut. */
+/** Flat meshes, stored OPFS flat meshes, or instanced geometry: anything a drawing of these models could cut. */
 export function drawingHasGeometry(flatCount: number, state: PresenceState, renderer: Pick<Renderer, 'getScene'> | null): boolean {
-  return flatCount > 0 || presence(state, renderer).present;
+  if (flatCount > 0 || presence(state, renderer).present) return true;
+  for (const model of state.models.values()) if (drawsStoredMeshes(model)) return true;
+  return false;
 }
 
 /**

@@ -1,0 +1,90 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A move by someone else in a shared room takes along what the file places
+ * relative to the moved element, in the picture as in the file (#14992).
+ * The other person is a second copy of the room's document.
+ */
+
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, it } from 'node:test';
+import * as collab from '@ifc-lite/collab';
+import { IfcParser } from '@ifc-lite/parser';
+import { pathForEntity } from '@/lib/collab/entity-paths';
+import { liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { composeWorldPlacement } from '@/lib/compare/worldPlacement';
+import { exportModelStep } from '@/lib/export/model-step-export';
+import { useViewerStore } from '@/store';
+import { roomYjs, type RoomDoc } from '@/test/collab-room-harness';
+import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
+import { NAMES, ON_WALL, WALL, WINDOW, HANDLE, withHostedElements } from '@/test/hosted-on-wall-fixture';
+
+type Vec3 = [number, number, number];
+const state = () => useViewerStore.getState();
+const model = () => state().models.get(WALL_MODEL)!;
+const room = () => liveCollabAttempt()!.session!.doc as RoomDoc;
+const pathOf = (id: number) => pathForEntity(model().ifcDataStore!, id)!;
+
+beforeEach(async () => {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1, withHostedElements(1));
+  const { ifcDataStore: store, geometryResult, idOffset } = model();
+  await state().startCollab({ roomId: `dependents-${crypto.randomUUID()}`, role: 'admin', seed: { models: [{
+    modelId: WALL_MODEL, name: 'wall.ifc', store: store!, isIfcx: false, meshes: geometryResult!.meshes, idOffset, schemaVersion: 'IFC4' }] } });
+  state().clearPendingMeshTranslations();
+});
+afterEach(() => { state().stopCollab(); state().clearPendingMeshTranslations(); });
+
+/** Someone who joined moves an element in the room, metres along the axes of the model. */
+function otherMoves(id: number, by: Vec3): void {
+  const doc = collab.createCollabDoc();
+  roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room()));
+  const { location } = collab.getEntityPlacement(doc, pathOf(id)) ?? { location: [0, 0, 0] };
+  collab.setEntityPlacement(doc, pathOf(id), { location: location.map((value, i) => value + by[i]) as Vec3 });
+  roomYjs.applyUpdate(room(), roomYjs.encodeStateAsUpdate(doc));
+}
+
+const round = (values: number[]) => values.map((value) => Math.round(value * 1e6) / 1e6 + 0);
+async function bothShow(moves: ReadonlyMap<number, Vec3>): Promise<void> {
+  const original = model().ifcDataStore!;
+  const { content } = await exportModelStep({ modelId: WALL_MODEL, dataStore: original, mutationView: state().mutationViews.get(WALL_MODEL),
+    options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never, scheduleState: null });
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content);
+  const saved = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const file: Record<string, number[]> = {}, picture: Record<string, number[]> = {}, expected: Record<string, number[]> = {};
+  for (const [id, name] of NAMES) {
+    const now = composeWorldPlacement(saved, id)!, was = composeWorldPlacement(original, id)!;
+    file[name] = round([3, 7, 11].map((i) => now[i] - was[i]));
+    const [x, y, z] = state().pendingMeshTranslations?.get(model().idOffset + id) ?? [0, 0, 0]; // check-ok: the test's own expectation
+    picture[name] = round([x, -z, y]);
+    expected[name] = moves.get(id) ?? [0, 0, 0];
+  }
+  assert.deepEqual(file, expected, 'the saved file');
+  assert.deepEqual(picture, file, 'the picture against the saved file');
+}
+
+it('a wall moved by someone else takes along what stands on it (#14992)', async () => {
+  otherMoves(WALL, [1, 2, 0]);
+  await bothShow(new Map([WALL, ...ON_WALL].map((id) => [id, [1, 2, 0] as Vec3])));
+});
+
+it('a window that someone else moves after its wall is moved once by each (#14992)', async () => {
+  otherMoves(WALL, [1, 0, 0]);
+  otherMoves(WINDOW, [0, 0, 0.5]);
+  await bothShow(new Map([WALL, ...ON_WALL].map((id) => [id, [1, 0, id === WINDOW || id === HANDLE ? 0.5 : 0] as Vec3])));
+});
+
+it('own moves and moves by others add up for what stands on the wall (#14992)', async () => {
+  assert.ok(state().translateEntity(WALL_MODEL, WALL, [0, 3, 0]).ok);
+  otherMoves(WALL, [1, 0, 0]);
+  await bothShow(new Map([WALL, ...ON_WALL].map((id) => [id, [1, 3, 0] as Vec3])));
+});
+
+it('the room holds the move of the moved element only, so no file counts it twice (#14992)', () => {
+  assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+  assert.deepEqual(collab.getEntityPlacement(room(), pathOf(WALL))?.location, [1, 0, 0]);
+  for (const id of ON_WALL) assert.deepEqual(collab.getEntityPlacement(room(), pathOf(id))?.location ?? [0, 0, 0], [0, 0, 0], NAMES.get(id));
+});

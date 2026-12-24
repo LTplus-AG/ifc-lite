@@ -199,3 +199,32 @@ it('undo still restores a unit an edit named or removed, and leaves a quantity w
   bare.replay(edit, 'undo');
   expect(bare.read()).toEqual({ name: 'Length', type: QuantityType.Length, value: 30, unit: undefined });
 });
+
+describe('the exported journal after an undo that gives the unit of the file back (#14640)', () => {
+  const imported = (view: MutablePropertyView) => {
+    const fresh = open(NAMED);
+    fresh.view.importMutations(view.exportMutations());
+    return fresh.read();
+  };
+
+  it('leaves out an edit that changed only the unit, undone without naming it', () => {
+    const { view, set, read } = open(NAMED);
+    set(30, QuantityType.Length, 'cm');
+    expect(imported(view).unit).toBe('cm');
+    view.setQuantityInFileUnit(1, SET, 'Length', 30, QuantityType.Length, 'mm', true);
+    expect(read()).toEqual({ ...NAMED, unit: undefined });
+    expect(view.getMutations().map(row => row.undone)).toEqual([true]);
+    expect(imported(view)).toEqual(read());
+  });
+
+  it('has an earlier edit in the unit of the file again when a later one is undone', () => {
+    const { view, set, replay, read } = open(NAMED);
+    const first = set(31), second = set(40, QuantityType.Length, 'cm');
+    replay(first, 'undo');
+    replay(second, 'redo');
+    expect(imported(view)).toEqual(read());
+    replay(second, 'undo'); // Its record says 31 in the unit of the file, which is the first edit.
+    expect(read()).toMatchObject({ value: 31, explicitUnit: 'mm' });
+    expect(imported(view)).toEqual(read());
+  });
+});

@@ -132,6 +132,34 @@ describe('the IfcxParam_Values set', () => {
     }
   });
 
+  describe('#14963 with a stored deletion of an ordinary set of the name', () => {
+    const install = (v: MutablePropertyView, ...globalIds: string[]) => v.setOnDemandExtractor(() => globalIds.map(globalId =>
+      ({ name: PARAMETER_VALUES_SET, globalId, properties: [{ name: 'length', type: PropertyValueType.Real, value: 2 }] })));
+    const recorded = () => {
+      const v = new MutablePropertyView(null, 'm');
+      install(v, 'own-gid');
+      v.deletePropertySet(1, PARAMETER_VALUES_SET);
+      return v;
+    };
+    const options = { sourceContentHash: 'sha256:' + 'a'.repeat(64) };
+    const loads: Record<string, (v: MutablePropertyView) => void> = {
+      'replayed before the extractor is installed': v => { v.importMutations(recorded().exportMutations()); },
+      'restored from a snapshot': v => { restoreOverlay(v, snapshotOverlay(recorded(), options), options); },
+    };
+    for (const [how, load] of Object.entries(loads)) {
+      it(`keeps the derived set and hides the ordinary one when ${how}`, () => {
+        const v = new MutablePropertyView(null, 'm');
+        load(v);
+        install(v, 'own-gid');
+        expect([v.getForEntity(1), v.getPropertyValue(1, PARAMETER_VALUES_SET, 'length')]).toEqual([[], null]);
+        install(v, PARAMETER_VALUES_SET, 'own-gid');
+        expect(v.getForEntity(1).map(set => set.globalId)).toEqual([PARAMETER_VALUES_SET]);
+        expect(v.getPropertyValue(1, PARAMETER_VALUES_SET, 'length')).toBe(2);
+        expect(() => v.setProperty(1, PARAMETER_VALUES_SET, 'length', 3, PropertyValueType.Real)).toThrow(REFUSED);
+      });
+    }
+  });
+
   it('leaves the other sets of the object editable', () => {
     const v = view();
     v.setProperty(1, 'Pset_Own', 'Width', 3, PropertyValueType.Real);

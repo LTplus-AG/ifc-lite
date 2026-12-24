@@ -11,7 +11,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import { replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation } from '@ifc-lite/mutations';
+import { replayPropertyMutation, replayQuantityMutation, type MutablePropertyView, type IfcAttributeValue, type Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { authoredDataStore, syncAuthoredTreeEntry } from './authoredTreeEntry.js';
 import { mirrorCreateEntityRedo, mirrorSourceEntityRestore } from './mutation-cost-undo.js';
@@ -86,42 +86,17 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
     set({ collabGeometryNotice: 'An element was removed by a collaborator. Its local history was skipped.' });
     return;
   }
+  // Named for the view's journal, which then need not find out what is undone or redone (#14640).
+  view.replayRecord(mutation, 'undo', () => writeUndo(get, set, modelId, view, mutation));
+  mirrorHistoryStep(get, set, modelId, mutation, 'undo');
+}
+
+function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.setOverlay) {
     // A whole-set edit carries its set's overlay rows from right before (#5965).
     view.restoreSetOverlay(mutation.setOverlay.before);
-  } else if (mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'CREATE_PROPERTY') {
-    // Decide by mutation TYPE, not by `oldValue === null`: a property can have
-    // a null (unset) value yet still have existed before the edit (an unset
-    // Boolean). Undoing a CREATE removes the property; undoing an UPDATE
-    // restores its prior value — which may legitimately be null/unset (#1107).
-    if (mutation.type === 'CREATE_PROPERTY' && mutation.psetName && mutation.propName) {
-      view.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName, true);
-    } else if (mutation.psetName && mutation.propName && mutation.oldValue !== undefined) {
-      view.setProperty(
-        mutation.entityId,
-        mutation.psetName,
-        mutation.propName,
-        mutation.oldValue,
-        mutation.valueType,
-        undefined,
-        true, // skipHistory
-        mutation.oldDataType,
-      );
-    }
-  } else if (mutation.type === 'DELETE_PROPERTY') {
-    if (mutation.psetName && mutation.propName && mutation.oldValue !== undefined) {
-      // The delete recorded the row's types and unit, so the property returns as it was, not as text.
-      view.setProperty(
-        mutation.entityId,
-        mutation.psetName,
-        mutation.propName,
-        mutation.oldValue,
-        mutation.valueType,
-        mutation.unit,
-        true, // skipHistory
-        mutation.dataType,
-      );
-    }
+  } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
+    replayPropertyMutation(view, mutation, 'undo', true);
   } else if (mutation.type === 'CREATE_QUANTITY') {
     // Undo creation: remove the quantity mutation
     view.removeQuantityMutation(mutation.entityId, mutation.psetName!, mutation.propName);
@@ -204,10 +179,9 @@ export function applyUndoToView(get: Get, set: Set, modelId: string, view: Mutab
       view.removeTypeMutation(mutation.entityId);
     }
     syncTypeOverride(get, modelId, mutation.entityId);
-  } else {
+  } else if (mutation.type !== 'SESSION_EDIT') {
     reportUnreplayable('undo', mutation.type, mutation.entityId);
   }
-  mirrorHistoryStep(get, set, modelId, mutation, 'undo');
 }
 
 /** Re-apply `mutation` to `view` (one redo step, stacks untouched). */
@@ -218,26 +192,17 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
     set({ collabGeometryNotice: 'An element was removed by a collaborator. Its local history was skipped.' });
     return;
   }
+  // Named for the view's journal, which then need not find out what is undone or redone (#14640).
+  view.replayRecord(mutation, 'redo', () => writeRedo(get, set, modelId, view, mutation));
+  mirrorHistoryStep(get, set, modelId, mutation, 'redo');
+}
+
+function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyView, mutation: Mutation): void {
   if (mutation.setOverlay) {
     // ...and from right after, so redo lands the edit exactly again (#5965).
     view.restoreSetOverlay(mutation.setOverlay.after);
-  } else if (mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'CREATE_PROPERTY') {
-    if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-      view.setProperty(
-        mutation.entityId,
-        mutation.psetName,
-        mutation.propName,
-        mutation.newValue,
-        mutation.valueType,
-        undefined,
-        true, // skipHistory
-        mutation.dataType,
-      );
-    }
-  } else if (mutation.type === 'DELETE_PROPERTY') {
-    if (mutation.psetName && mutation.propName) {
-      view.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName, true);
-    }
+  } else if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY') {
+    replayPropertyMutation(view, mutation, 'redo', true);
   } else if (mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY') {
     replayQuantityMutation(view, mutation, 'redo', true);
   } else if (mutation.type === 'UPDATE_ATTRIBUTE') {
@@ -302,8 +267,7 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
       view.setEntityType(mutation.entityId, newType, mutation.predefinedType ?? undefined, undefined, true);
     }
     syncTypeOverride(get, modelId, mutation.entityId);
-  } else {
+  } else if (mutation.type !== 'SESSION_EDIT') {
     reportUnreplayable('redo', mutation.type, mutation.entityId);
   }
-  mirrorHistoryStep(get, set, modelId, mutation, 'redo');
 }

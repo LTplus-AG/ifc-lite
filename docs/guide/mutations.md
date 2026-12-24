@@ -180,14 +180,18 @@ view.clear();
 
 > **Note:** Undo/redo is handled by the viewer's store (mutationSlice), not directly on MutablePropertyView. In the viewer, use Ctrl+Z / Ctrl+Shift+Z.
 
+To undo or redo a recorded edit yourself, name its record: `view.replayRecord(record, 'undo', () => { … })` runs your unrecorded writes and marks this record. `replayPropertyMutation` and `replayQuantityMutation` do so by themselves. After an unrecorded write that names no record, the view compares the values to find out which edit it undid or redid, which can be ambiguous.
+
+An undone edit stays in `getMutations()` with `undone: true` until it is redone. `exportMutations()` leaves it out and `applyMutations()` skips it, so a replayed journal gives the model the session shows. To filter records yourself, use `recordsInEffect(records)`: a rename has two records per element, and it is undone on that element only when both are. If your code takes back only one of the two without recording it, that record has the mark in `getMutations()`, but the export and a replay still contain the whole rename, whatever the session shows in between.
+
 Headless hosts that manage their own undo history can pass
 `{ recordPropertyUndo: true }` as the third argument to `createHeadlessMutateAdapter`.
 This lets `undoRecordedMutationOperations` restore a property's previous value,
 IFC type and unit after a `setProperty` call. Recording defaults to off.
-The extra history lives in memory and does not survive serialization (after
-serialization, raw replay cannot distinguish `IFCLOGICAL(.U.)` from an absent
-`$` value across a type change because both record `oldValue: null`).
+The extra history lives in memory and does not survive serialization.
 The adapter's own `undo()` and `redo()` still return `false`.
+
+Single-property edits record what an undo needs beside the old value: `oldFromFile: true` when the file's own property was edited or deleted for the first time, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. For a property, `oldUnit: null` says that no edit had set a unit. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(entityId, psetName, propName)`, which drops the session's edit so that the file's own property shows and is saved again. Older history entries do not have these fields: their old value comes back with the type of the edit.
 
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. `oldUnitFromFile: true` records that no edit had named or removed a unit and the quantity had its own from the file, with its symbol in `oldUnit` (`null` if it cannot be read); Undo gives the quantity that unit again. `unitFromFile: true` and `unit` say the same about the quantity after the edit. Either flag is `'unused'` while an edit gives the quantity another kind, which the file's unit does not fit. `setQuantityInFileUnit(entityId, setName, quantityName, value, type, symbol)` writes a value in the file's unit; `symbol` is the recorded one, `null` if it cannot be read and `undefined` if the kind does not use it. If a record is replayed on another file that states no such unit there, the recorded symbol is written as a named unit, and a record without a symbol throws before anything is written. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback.
 

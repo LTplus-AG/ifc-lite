@@ -2,9 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Types for IFC mutation tracking
- */
+/** Types for IFC mutation tracking */
 
 import type { MutationType } from './mutation-type.js';
 import type { Property, PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
@@ -45,9 +43,10 @@ export interface Mutation {
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination
-   * write: the paths it moved between, so a replay repeats the rename and
-   * keeps the source record's provenance. */
+   * write: the paths it moved between, so a replay repeats the rename and keeps the source record's provenance. */
   renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
+  /** Both overlay rows of a rename, or of an edit of a renamed property, for undo and redo; not in an exported journal. */
+  rows?: Record<'before' | 'after', PropertyMutation | null>;
   /** Property set or quantity set name */
   psetName?: string;
   setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).
@@ -63,32 +62,32 @@ export interface Mutation {
   valueType?: PropertyValueType;
   /** Explicit IFC value/measure dataType (e.g. `"IfcText"`, `"IFCLENGTHMEASURE"`) declared on a property edit or preserved on DELETE_PROPERTY for undo */
   dataType?: string;
+  /** The property was the file's own, without an earlier edit: an undo lets it show again. */
+  oldFromFile?: true;
+  /** The property's value type before an UPDATE_PROPERTY, for undo; absent in older histories. */
+  oldValueType?: PropertyValueType;
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent only in older history entries. */
   oldQuantityType?: number;
-  /** Previous unit; null records an explicitly absent unit. */
+  /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
   /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
   oldUnitFromFile?: true | 'unused';
   unitFromFile?: true | 'unused';
   /** Unit (for quantities) */
   unit?: string;
-  /** Explicitly removed unit in a quantity edit; absent in older histories. */
+  /** Explicitly removed unit in a quantity or property edit; absent in older histories. */
   unitRemoved?: boolean;
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
   attributeName?: string;
-
-  // Entity-type (retype) specific fields
   /** New IFC class keyword for UPDATE_ENTITY_TYPE (canonical PascalCase, e.g. "IfcColumn"). */
   entityType?: string;
-  /**
-   * Optional PredefinedType to set on the retyped entity. Validated against the
+  /** Optional PredefinedType to set on the retyped entity. Validated against the
    * target class's enum domain at export; an unknown value falls back to
-   * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class).
-   */
+   * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class). */
   predefinedType?: string | null;
 
   /**
@@ -101,6 +100,7 @@ export interface Mutation {
    * content keeps both sides as first recorded, for a further replay (#14584).
    */
   setOverlay?: Record<'before' | 'after', SetOverlaySnapshot> & { recorded?: Record<'before' | 'after', SetOverlaySnapshot> };
+  undone?: true; // Undone and not redone, or the deletion of an added element (#14640): left out of an exported journal and a replay.
 }
 
 /**

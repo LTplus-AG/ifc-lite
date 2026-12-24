@@ -10,6 +10,8 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
+  replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
   /** Sets the value in the unit the file states, `symbol`: `null` if it cannot be read, `undefined` if this kind does not use it. */
   setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, symbol: string | null | undefined, skipHistory?: boolean): unknown;
@@ -24,7 +26,13 @@ export function replayQuantityMutation(
 ): void {
   const { entityId, psetName, propName } = mutation, undo = direction === 'undo';
   const value = undo ? mutation.oldValue : mutation.newValue;
-  if (!psetName || !propName || value === undefined || (undo && value === null)) return;
+  if (!psetName || !propName || value === undefined) return;
+  const replay = (write: () => void) => skipHistory && target.replayRecord ? target.replayRecord(mutation, direction, write) : write();
+  if (undo && value === null) {
+    // Only a deleted quantity has no old value. An early history, which names no old unit, may just not know it.
+    if (mutation.oldUnit !== undefined && target.deleteQuantity) replay(() => target.deleteQuantity?.(entityId, psetName, propName, skipHistory));
+    return;
+  }
   const needsCurrent = undo
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;
@@ -38,8 +46,8 @@ export function replayQuantityMutation(
   const fromFile = undo ? mutation.oldUnitFromFile : mutation.unitFromFile;
   if (fromFile) {
     if (target.setQuantityInFileUnit) {
-      target.setQuantityInFileUnit(entityId, psetName, propName, Number(value), type, fromFile === 'unused' ? undefined : recorded ?? null, skipHistory);
-      return;
+      const symbol = fromFile === 'unused' ? undefined : recorded ?? null;
+      return replay(() => target.setQuantityInFileUnit?.(entityId, psetName, propName, Number(value), type, symbol, skipHistory));
     }
     // Its symbol means the file's unit as well. Without one, a plain write would keep the edit's unit without a word.
     if (fromFile !== 'unused' && typeof recorded !== 'string') {
@@ -49,5 +57,5 @@ export function replayQuantityMutation(
   const unit = fromFile === 'unused' ? null : undo
     ? recorded === null ? null : recorded ?? current?.unit
     : mutation.unitRemoved ? null : mutation.quantityType === undefined ? recorded ?? current?.unit : recorded;
-  target.setQuantity(entityId, psetName, propName, Number(value), type, unit, skipHistory);
+  replay(() => target.setQuantity(entityId, psetName, propName, Number(value), type, unit, skipHistory));
 }

@@ -5,7 +5,7 @@
 import { resolve as translate } from '../../i18n/registry.js';
 import { isMissingWorkerScript, recoverMissingFile } from '../missing-file.js';
 import { estimateRequiredOpfsBytes } from './opfs-quota-guard.js';
-import { OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
+import { MissingWorkerScriptError, OpfsRequestError, OpfsSilenceError, workerLost } from './opfs-storage-error.js';
 import { SHORT_LIMIT_MS, STEP_LIMIT_MS, type AppendScanPayload, type FinalizeColdPayload, type WarmCheckResult } from './opfs-storage-host.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
 import type { OpfsWorkerRequest } from './opfs-worker-dispatch.js';
@@ -119,7 +119,7 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
     worker.onerror = event => {
       if (!isMissingWorkerScript(event)) { this.crashed(event.message || 'OPFS worker failed'); return; }
       void recoverMissingFile({ shownByCaller: true });
-      this.fail(new Error(translate('viewerShell.missingFile.message')));
+      this.fail(new MissingWorkerScriptError(translate('viewerShell.missingFile.message')));
     };
     worker.onmessageerror = () => this.crashed('Could not deserialize OPFS worker reply');
   }

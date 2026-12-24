@@ -2,11 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { resolve as translate } from '@/i18n/registry';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import type { ModelPlacement } from '@/lib/model-placement/state';
+import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
 
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
@@ -42,14 +43,15 @@ export function useModelPlacementPersistence(): void {
       }
       const restored = restoreWorkspacePlacements(localStorage, state, loading.current);
       if (restored.size === 0 && revoked.size === 0) {
-        if (identityCompleted) saveWorkspacePlacements(localStorage, state, loading.current);
+        if (identityCompleted) saveWorkspacePlacements(localStorage, state);
         return;
       }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
       for (const id of revoked) placements.delete(id);
       for (const [id, placement] of restored) automatic.current.set(id, placement);
       const preview = state.modelPlacement.preview;
-      const cancelPreview = preview && (preview.modelIds.some((id) => revoked.has(id)) ||
+      // Nor may a move that was begun before the record was found replace a heading that cannot be changed yet.
+      const cancelPreview = preview && (preview.modelIds.some((id) => revoked.has(id) || restored.get(id)?.unread) ||
         (preview.target && revoked.has(preview.target.modelId)));
       restoring.current = true;
       try {
@@ -60,30 +62,37 @@ export function useModelPlacementPersistence(): void {
           placements, preview: cancelPreview ? null : preview,
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
-      if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState(), loading.current);
+      if (identityCompleted) saveWorkspacePlacements(localStorage, useViewerStore.getState());
     } catch (error) {
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
     }
   }, [models, anchor]);
 
+  /** Keeps the headings of loading models where they belong. Whether one is to be saved, see `followLoadingPivots`. */
+  const follow = useCallback((ended?: string): boolean => {
+    const state = useViewerStore.getState();
+    const { modelPlacement, save } = followLoadingPivots(loading.current, state, ended);
+    if (modelPlacement === state.modelPlacement) return save;
+    for (const [id, placement] of automatic.current) {
+      const now = modelPlacement.placements.get(id);
+      if (now && state.modelPlacement.placements.get(id) === placement) automatic.current.set(id, now);
+    }
+    restoring.current = true;
+    try { useViewerStore.setState({ modelPlacement }); } finally { restoring.current = false; }
+    return save;
+  }, []);
+
+  // A load that ends without a word on the model, such as a refused one, must not leave its place unchangeable.
+  useEffect(() => subscribeModelLoadEnded((id) => { if (loading.current.has(id)) follow(id); }), [follow]);
+
   useEffect(() => useViewerStore.subscribe((changed, previous) => {
     // Restoration must not rewrite the saved source record (especially while
     // duplicate instances make automatic binding ambiguous).
     if (restoring.current) return;
     // Before anything is saved, and in the same step as the load that made a model's frame known.
-    let state = changed;
-    const { modelPlacement: followed, save: heldBack } = loading.current.size > 0 && state.models !== previous.models
-      ? followLoadingPivots(loading.current, state) : { modelPlacement: state.modelPlacement, save: false };
-    if (followed !== state.modelPlacement) {
-      for (const [id, placement] of automatic.current) {
-        const now = followed.placements.get(id);
-        if (now && state.modelPlacement.placements.get(id) === placement) automatic.current.set(id, now);
-      }
-      restoring.current = true;
-      try { useViewerStore.setState({ modelPlacement: followed }); } finally { restoring.current = false; }
-      state = useViewerStore.getState();
-    }
+    const readElsewhere = loading.current.size > 0 && changed.models !== previous.models && follow();
+    const state = useViewerStore.getState();
     for (const [id, placement] of automatic.current) {
       if (state.modelPlacement.placements.get(id) !== placement) automatic.current.delete(id);
     }
@@ -97,15 +106,15 @@ export function useModelPlacementPersistence(): void {
     const frame = placementFrameKey(state);
     const frameChanged = frame !== lastFrameKey.current;
     lastFrameKey.current = frame;
-    if (!heldBack && (frameChanged
+    if (!readElsewhere && (frameChanged
       ? !state.modelPlacement.placements.size && state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey
       : state.models !== previous.models ||
         (state.modelPlacement.placements === previous.modelPlacement.placements &&
           state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
-    try { saveWorkspacePlacements(localStorage, state, loading.current); }
+    try { saveWorkspacePlacements(localStorage, state); }
     catch (error) {
       console.warn('[Reposition] Placement persistence failed:', error);
       toast.error(translate('notices.placement.notSaved'));
     }
-  }), []);
+  }), [follow]);
 }

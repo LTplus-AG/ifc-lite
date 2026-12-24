@@ -160,6 +160,7 @@ export const noticesIt = {
   'notices.placement.notRestored': 'Impossibile ripristinare i posizionamenti salvati dei modelli. Puoi importare un manifesto di posizionamento.',
   'notices.placement.notSaved': 'Il posizionamento del modello è attivo ma non è stato salvato. Esporta un manifesto di posizionamento per conservarlo.',
   'notices.placement.notStarted': 'Impossibile avviare il riposizionamento.',
+  'notices.placement.stillLoading': 'Questo modello è ancora in fase di caricamento. Potrai spostarlo, ruotarlo o bloccarlo una volta caricato.',
   'notices.federation.unknownCrs': 'SR sconosciuto',
   'notices.federation.reprojected': '"{file}" riproiettato da {source} a {target} per l’allineamento della federazione.',
   'notices.federation.notAligned': 'Impossibile allineare "{file}" all’ancoraggio della federazione: {reason}. Il modello è mostrato nel proprio sistema locale e può apparire in una posizione reale errata.',

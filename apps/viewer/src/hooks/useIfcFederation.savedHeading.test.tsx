@@ -19,17 +19,23 @@ import { makePlacementManifest, parsePlacementManifest, type PlacementManifest, 
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import type { ModelRotation } from '@/lib/model-placement/rotation';
-import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
+import { beginPlacement, emptyPlacementState, placementFor } from '@/lib/model-placement/state';
+import type { TwoPointAlignment } from '@/lib/model-placement/two-point-align';
+import { replayWorkspaceHistory } from '@/lib/model-placement/history';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { noteInstancedShardModel } from '@/store/instancedShardModels';
 import { cleanup, render } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
+import { markModelLoadEnded } from './modelLoadEnd';
 import { useIfcFederation } from './useIfcFederation';
 
 const FAR = { x: 2_600_000.123, y: 1_200_000.456, z: 431.7 }, ZERO = { x: 0, y: 0, z: 0 };
 /** The point the house is turned about, in the frame of the far model. */
 const PIVOT: [number, number, number] = [4.1 - FAR.x, 0.3 - FAR.y, 0.2 - FAR.z];
 const QUARTER = Math.PI / 2;
+const STILL_LOADING = translate('notices.placement.stillLoading');
 const state = () => useViewerStore.getState();
 const wait = (ms = 30) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -82,7 +88,7 @@ function Probe() { useModelPlacementPersistence(); useModelRotationSync(); feder
 
 const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }, kept = react.IS_REACT_ACT_ENVIRONMENT;
 beforeEach(() => { localStorage.clear(); beforeConverged = undefined; mapped = undefined; meshless = false; shift = 0; });
-afterEach(() => { react.IS_REACT_ACT_ENVIRONMENT = kept; cleanup(); localStorage.clear(); });
+afterEach(() => { react.IS_REACT_ACT_ENVIRONMENT = kept; cleanup(); localStorage.clear(); for (const { id } of getToasts()) dismiss(id); });
 
 /** Open one model in a fresh session, and add the other. React runs as in the browser: its effects follow each store change at once. */
 async function open(...ids: string[]) {
@@ -350,33 +356,43 @@ for (const field of [false, true]) {
   it(`#14889 a house that is loading alone keeps the heading of its own place when a room brings in the far model, saved ${field ? 'with' : 'by an earlier viewer without'} its offset`, async () => {
     await open('house');
     await turn(QUARTER, [4.1, 0.3, 0.2]);
-    const turned = corners();
+    const turned = corners(), alone = key();
     if (!field) rewrite({ pivotOffset: undefined });
+    const record = localStorage.getItem(alone);
     await open();
     state().addModel({ ...model('house', 1, null), loadState: 'streaming-geometry' });
     await wait();
     assert.deepEqual(corners(), turned);
+    if (!field) assert.throws(() => state().setModelPositionLocked('house', true), { message: STILL_LOADING });
     state().addModel(roomModel());
     await wait();
     assert.deepEqual([corners(), heading().pivot], [turned, [4.1, 0.3, 0.2]], 'when the room is there');
     state().updateModel('house', { loadState: 'complete' });
+    await wait();
+    assert.deepEqual([localStorage.getItem(alone), savedHouse()?.pivotOffset], [record, [0, 0, 0]], 'the record stays, and there is one for the shared frame');
     await add('more', 3);
     assert.deepEqual([corners(), heading()], [turned, { angle: QUARTER, pivot: PIVOT }], 'on the shared frame');
+    for (const order of [['house'], ['far', 'house'], ['house', 'far']]) {
+      await open(...order);
+      assert.deepEqual(corners(), turned, order.join(', '));
+    }
   });
 }
 
-const OWN: ModelRotation['pivot'] = [4.1, 0.3, 0.2], MINE: ModelRotation['pivot'] = [1, 1, 0];
+const OWN: ModelRotation['pivot'] = [4.1, 0.3, 0.2], TURNED = [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]];
 const rounded = ({ angle, pivot }: ModelRotation) => ({ angle, pivot: pivot.map((value) => Math.round(value * 1e6) / 1e6) });
-/** `id` is loading beside the room model, and an earlier viewer saved its heading about a point in its own frame, because it could not be moved. */
-async function openOldRecord(id: string, drawn: boolean, pivot = OWN) {
+const manifestOf = (id: string, rotation: ModelRotation) => makePlacementManifest(new Map([...state().models].filter(([one]) => one === id)), new Map([[id, { translation: [0, 0, 0], rotation, locked: false }]]), placementFrameKey(state()));
+/** `id` is loading beside the room model, and an earlier viewer saved its heading about a point in its own frame, because it could not be moved. Returns what is stored. */
+async function openOldRecord(id: string, drawn = true) {
   await open('far', id);
-  const manifest = makePlacementManifest(state().models, new Map([[id, { translation: [0, 0, 0], rotation: { angle: QUARTER, pivot }, locked: false }]]), placementFrameKey(state()));
-  localStorage.setItem(key(), JSON.stringify({ ...manifest, models: manifest.models.map((one) => ({ ...one, pivotOffset: undefined })) }));
+  const manifest = manifestOf(id, { angle: QUARTER, pivot: OWN }), stored = JSON.stringify({ ...manifest, models: manifest.models.map((one) => ({ ...one, pivotOffset: undefined })) });
+  localStorage.setItem(key(), stored);
   await open();
   state().addModel({ ...model(id, 1, null), loadState: 'streaming-geometry', ...(drawn ? {} : { geometryResult: null }) });
   state().addModel(roomModel());
   await wait();
   assert.equal(heading(id).angle, QUARTER);
+  return stored;
 }
 /** The part arrives that says that `id` cannot be moved, and the model is complete. */
 async function finishUnmovable(id: string) {
@@ -384,61 +400,124 @@ async function finishUnmovable(id: string) {
   state().updateModel(id, { loadState: 'complete', geometryResult: state().models.get(id)?.geometryResult ?? model(id, 1, null).geometryResult });
   await wait();
 }
-/** `id` stands the same when it is opened from what is saved, in either order. */
-async function staysWhenReopened(id: string, locked = false) {
-  const stood = corners(id);
+/** `id` stands where it was turned when it is opened from what is saved, in either order. */
+async function standsWhenReopened(id: string, locked = false) {
   for (const order of [['far', id], [id, 'far']]) {
     await open(...order);
-    assert.deepEqual([corners(id), placementFor(state().modelPlacement, id).locked], [stood, locked], order.join(', '));
+    assert.deepEqual([corners(id), placementFor(state().modelPlacement, id).locked], [TURNED, locked], order.join(', '));
   }
 }
 
-const UNDO = () => state().undoModelTranslation(), REDO = () => state().redoModelTranslation();
-for (const [name, id, meanwhile, after, expected] of [
-  ['stays', 'block', () => {}, () => {}, { angle: 1, pivot: MINE }],
-  ['is there again after undo and redo', 'slab', () => {}, () => { UNDO(); REDO(); }, { angle: 1, pivot: MINE }],
-  ['is there again when it was undone meanwhile', 'plate', UNDO, REDO, { angle: 1, pivot: MINE }],
-  ['can be undone to the saved one', 'beam', () => {}, UNDO, { angle: QUARTER, pivot: OWN }],
-] as Array<[string, string, () => void, () => void, ModelRotation]>) {
-  it(`#14889 a heading the user gives a loading model with an old record, before it is known that it cannot be moved, ${name}`, async () => {
-    await openOldRecord(id, true);
-    state().setModelRotation([id], { angle: 1, pivot: MINE });
-    meanwhile();
-    await wait();
-    await finishUnmovable(id);
-    after();
-    await wait();
-    assert.deepEqual(rounded(heading(id)), rounded(expected));
-    await staysWhenReopened(id);
-  });
-}
-
-it('#14889 a heading whose angle alone the user changes while the model loads keeps the point of its old record', async () => {
-  await openOldRecord('stair', true, [4.10004, 0.30003, 0.2]);
-  // As the panel does it: the shown point, rounded, and no height.
-  const [x, y] = heading('stair').pivot.map((value) => Number(value.toFixed(4)));
-  assert.notDeepEqual([x, y], heading('stair').pivot.slice(0, 2));
-  state().setModelRotation(['stair'], { angle: 1, pivot: [x, y, 0] });
+const ALIGNMENT = { pivot: [0, 0, 0], delta: [1, 0, 0], movingPlanLength: 3, check: {} } as unknown as TwoPointAlignment;
+/** Every command that changes the place of a model. */
+const COMMANDS: Array<[string, (id: string) => void]> = [
+  ['move', (id) => state().openReposition([id])],
+  ['move with another', (id) => state().openReposition(['far', id])],
+  ['apply a move', (id) => { useViewerStore.setState({ modelPlacement: beginPlacement(state().modelPlacement, [id], new Set([id])) }); try { state().applyModelTranslation(); } finally { state().closeReposition(); } }],
+  ['turn', (id) => state().setModelRotation([id], { angle: 1, pivot: [1, 1, 0] })],
+  ['turn half a millimetre beside its point', (id) => state().setModelRotation([id], { angle: 1, pivot: [heading(id).pivot[0] + 5e-4, heading(id).pivot[1], 0] })],
+  ['turn with another', (id) => state().setModelRotation(['far', id], { angle: 1, pivot: [1, 1, 0] })],
+  ['align', (id) => state().alignModels([id], { ...ALIGNMENT, heading: 0.5 })],
+  ['align without a turn', (id) => state().alignModels([id], { ...ALIGNMENT, heading: 0 })],
+  ['lock', (id) => state().setModelPositionLocked(id, true)],
+  ['reset', (id) => state().resetModelTranslations([id])],
+  ['import', (id) => state().importModelPlacements(manifestOf(id, { angle: 1, pivot: heading(id).pivot }))],
+];
+it('#14889 the place of a loading model with an old record cannot be changed in any way before that can be read, and can afterwards', async () => {
+  const stored = await openOldRecord('block'), before = placementFor(state().modelPlacement, 'block');
+  for (const [name, run] of COMMANDS) {
+    assert.throws(() => run('block'), { message: STILL_LOADING }, name);
+    assert.equal(placementFor(state().modelPlacement, 'block'), before, name);
+  }
+  const command = { id: 1, timestamp: 1, before: new Map([['block', before]]), after: new Map([['block', before]]) };
+  useViewerStore.setState({ modelPlacement: { ...state().modelPlacement, undo: [command], redo: [command] } });
+  for (const replay of [() => state().undoModelTranslation(), () => state().redoModelTranslation()]) assert.throws(replay, { message: STILL_LOADING });
+  for (const direction of ['undo', 'redo'] as const) replayWorkspaceHistory(state(), direction);
+  await federation.realignFederation();
+  assert.deepEqual(getToasts().map(({ message, count }) => [message, count]), [[STILL_LOADING, 3]]);
+  useViewerStore.setState({ modelPlacement: { ...state().modelPlacement, undo: [], redo: [] } });
+  state().setModelPositionLocked('far', true); // another model stays free, and saving it leaves the record
   await wait();
-  await finishUnmovable('stair');
-  assert.deepEqual([heading('stair').angle, ...heading('stair').pivot.slice(0, 2).map((value) => Number(value.toFixed(3)))], [1, OWN[0], OWN[1]]);
-  await staysWhenReopened('stair');
+  assert.equal(localStorage.getItem(key()), stored);
+
+  await finishUnmovable('block');
+  assert.deepEqual([rounded(heading('block')), corners('block')], [{ angle: QUARTER, pivot: OWN }, TURNED]);
+  assert.equal(localStorage.getItem(key()), stored, 'reading it changes nothing');
+  await standsWhenReopened('block');
+  for (const [name, run] of COMMANDS) {
+    await open('far', 'block');
+    assert.doesNotThrow(() => run('block'), name);
+    state().closeReposition();
+  }
 });
 
 for (const [id, drawn] of [['post', false], ['wall', true]] as const) {
-  it(`#14889 a model with an old record that is locked while it loads, and cannot be moved, is turned about the same point the next time (${drawn ? 'drawn already' : 'not drawn yet'})`, async () => {
+  it(`#14889 a model with an old record that is locked as soon as it has loaded, and cannot be moved, is saved about the same point (${drawn ? 'drawn before' : 'not drawn before'})`, async () => {
     await openOldRecord(id, drawn);
-    const old = saved(id);
+    await finishUnmovable(id);
     state().setModelPositionLocked(id, true);
     await wait();
-    assert.deepEqual([old?.rotation?.pivot, saved(id)], [OWN, old], 'the record stays until it can be read');
-    await finishUnmovable(id);
-    assert.deepEqual(rounded(heading(id)), { angle: QUARTER, pivot: [...OWN] });
-    assert.deepEqual([saved(id)?.locked, saved(id)?.pivotOffset], [true, [0, 0, 0]]);
-    assert.deepEqual(corners(id), [[4.4, -3.8], [4.4, -0.8], [3.4, -0.8]]);
-    await staysWhenReopened(id, true);
+    assert.deepEqual([rounded(saved(id)!.rotation!), saved(id)?.locked, saved(id)?.pivotOffset], [{ angle: QUARTER, pivot: OWN }, true, [0, 0, 0]]);
+    await standsWhenReopened(id, true);
   });
 }
+
+for (const [name, id, end, stays] of [
+  ['fails before its frame is known', 'slab', () => state().updateModel('slab', { loadState: 'error', loadError: 'broken' }), true],
+  ['ends without a word', 'plate', () => markModelLoadEnded('plate'), true],
+  ['is cancelled', 'beam', () => { state().resetViewerState(); state().clearAllModels(); }, false],
+] as Array<[string, string, () => void, boolean]>) {
+  it(`#14889 an old record stays as it is when the load of its model ${name}`, async () => {
+    const stored = await openOldRecord(id, id === 'plate'), frame = key();
+    end();
+    await wait();
+    if (stays) { // it is not refused for good, and what is changed now is not saved
+      for (const change of [() => state().setModelPositionLocked(id, true), () => state().setModelPositionLocked(id, false), () => state().setModelRotation([id], { angle: 1, pivot: [1, 1, 0] }), () => state().resetModelTranslations([id])]) {
+        change();
+        await wait();
+        assert.equal(localStorage.getItem(frame), stored);
+      }
+      assert.deepEqual(makePlacementManifest(state().models, state().modelPlacement.placements, frame).models.map((one) => one.instanceId), ['far'], 'nor is it written to a file');
+    }
+    assert.equal(localStorage.getItem(frame), stored);
+    noteInstancedShardModel(id);
+    await standsWhenReopened(id);
+  });
+}
+
+it('#14889 a move begun before the old record of a loading model was found does not replace its heading', async () => {
+  const stored = await openOldRecord('stair'), found = state().models.get('stair')!;
+  await open();
+  state().addModel({ ...found, sourceContentHash: undefined });
+  state().addModel(roomModel());
+  await wait();
+  state().openReposition(['stair']);
+  state().previewModelTranslation([7, 0, 0]);
+  state().updateModel('stair', { sourceContentHash: 'stair' });
+  await wait();
+  assert.deepEqual([state().modelPlacement.preview, state().repositionOpen, heading('stair').angle], [null, false, QUARTER]);
+  await finishUnmovable('stair');
+  assert.deepEqual([corners('stair'), localStorage.getItem(key())], [TURNED, stored]);
+});
+
+it('#14889 a loading model without a saved place, or with one that was only moved, can be changed as before', async () => {
+  for (const moved of [false, true]) for (const [name, run] of COMMANDS) {
+    localStorage.clear();
+    if (moved) {
+      await open('far', 'house');
+      state().openReposition(['house']); state().previewModelTranslation([7, 0, 0]); state().applyModelTranslation();
+      await wait();
+      assert.deepEqual([savedHouse()?.translation, savedHouse()?.pivotOffset], [[7, 0, 0], undefined]);
+    }
+    await open();
+    state().addModel({ ...model('house', 1, null), loadState: 'streaming-geometry' });
+    state().addModel(roomModel());
+    await wait();
+    assert.equal(state().modelPlacement.placements.get('house')?.translation[0], moved ? 7 : undefined);
+    assert.doesNotThrow(() => run('house'), name);
+    state().closeReposition();
+  }
+});
 
 // Last: a model id that ever had instanced shapes counts as having them for good.
 it('#14889 a house that cannot be moved onto the shared frame keeps its heading, in either order and in a file', async () => {

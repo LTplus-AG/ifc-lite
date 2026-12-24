@@ -6,7 +6,7 @@
  * Moves that are recorded in the store but have not reached the shapes yet (#14803). The viewport applies them to
  * everything in its scene, ordinary meshes and GPU instances alike, so a clash run adds them to both. Instances read
  * back from storage are where the scene has them now and move with it (#14895). Released ordinary meshes are left out:
- * the scene cannot move them any more.
+ * the scene cannot move them any more, and they are read back at the recorded storey lift already (#14942).
  */
 
 import type { MeshData } from '@ifc-lite/geometry';

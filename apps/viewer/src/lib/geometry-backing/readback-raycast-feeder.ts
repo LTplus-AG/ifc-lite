@@ -25,7 +25,8 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneContents } from '@ifc-lite/renderer';
-import type { MeshLease } from './backing-reader';
+import { recordIndexOf, type MeshLease } from './backing-reader';
+import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import { type BackingSource, GeometryUnavailableError } from './geometry-readback';
 import { type GeometryOwnerScene, modelInstancesReleased } from './geometry-owner-residency';
 import { readInstancedOccurrences } from './instanced-readback';
@@ -139,6 +140,7 @@ export class ReadbackRaycastFeeder {
       if (placementRotated(scene, modelIndex)) {
         throw new GeometryUnavailableError(`Model ${modelId} is rotated; readback of rotated placements is not available yet`);
       }
+      const lifts = this.source()?.flatLifts?.(modelId);
       const leases: MeshLease[] = [];
       let instanced: MeshData[] = [];
       try {
@@ -170,7 +172,9 @@ export class ReadbackRaycastFeeder {
           // The hit is in the placed scene frame; directory bounds are model-local sources.
           const [dx, dy, dz] = modelOffset(scene, modelIndex);
           const lx = p.x - dx, ly = p.y - dy, lz = p.z - dz;
-          const chunks = backing.directory.chunksIntersecting([lx - r, ly - r, lz - r], [lx + r, ly + r, lz + r]);
+          // They are also at the storey lift the records were stored with: look below each lift since (#14942).
+          const chunks = [...new Set([...lifts?.values ?? [0]].flatMap((dy) =>
+            backing.directory.chunksIntersecting([lx - r, ly - dy - r, lz - r], [lx + r, ly - dy + r, lz + r])))].sort((a, b) => a - b);
           // Greedy within the budget: a chunk that does not fit is skipped, never charged.
           let bytes = 0;
           const within = chunks.filter((index) => {
@@ -209,7 +213,7 @@ export class ReadbackRaycastFeeder {
           if ((mesh.geometryClass ?? 0) === 2 || scene.getEntityBoundingBox(mesh.expressId) === null) continue;
           // Nor an overlay the resident raycast never tests (an annotation or grid the re-pick saw through), as for instanced neighbours.
           if (mesh.expressId !== hit.expressId && (skipped.has(mesh.expressId) || !this.raycastable(mesh.expressId))) continue;
-          meshes.push(place(scene, mesh));
+          meshes.push(place(scene, translatedMesh(mesh, [0, lifts?.at(recordIndexOf(mesh) ?? -1) ?? 0, 0])));
         }
         // Occurrences are model-local like flat sources; the same placement applies.
         for (const mesh of instanced) meshes.push(place(scene, mesh));

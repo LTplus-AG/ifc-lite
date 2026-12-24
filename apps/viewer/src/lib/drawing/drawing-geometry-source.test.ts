@@ -139,7 +139,7 @@ function residentScene(w: World): InstancedScene {
 function deps(w: World, overrides: Partial<DrawingGeometryDeps> = {}): DrawingGeometryDeps {
   return {
     modelOf, visibleModels: ['a', 'b'], modelIndexOf: (id) => MODELS[id as 'a' | 'b'].index,
-    translationFor: (id) => PLACEMENT[id], typeOf: (id) => TYPES.get(id), scene: residentScene(w),
+    liftSinceStored: () => 0, translationFor: (id) => PLACEMENT[id], typeOf: (id) => TYPES.get(id), scene: residentScene(w),
     instancedReleased: false, hasInstanced: () => true, backing: (id) => w.backings.get(id), isCurrent: () => true, ...overrides,
   };
 }
@@ -233,6 +233,23 @@ describe('drawing geometry source over released geometry', () => {
       await w.registry.close();
     });
   }
+
+  it('draws a released model at its storey lift, and a shape still in memory where it is there (#14942)', async () => {
+    const w = await world();
+    const [first] = w.merged, inMemory: MeshData = { ...first, positions: first.positions.map((v, i) => (i % 3 === 1 ? v + 3 : v)), indices: first.indices.slice(), normals: first.normals.slice() };
+    release(w);
+    const lifted = w.merged[1].expressId;
+    const geometry = new DrawingGeometry([inMemory, ...w.merged.slice(1)], deps(w, { scene: null, instancedReleased: true,
+      liftSinceStored: (mesh) => (mesh.expressId === lifted || mesh === inMemory ? 7 : 0) }));
+    const base = new Map<number, number>();
+    for await (const meshes of geometry.source(keepAll, { instanced: false }).pass('geometry')) {
+      for (const m of meshes) base.set(m.expressId, Math.min(...Array.from(m.positions).filter((_, i) => i % 3 === 1)) + (m.origin?.[1] ?? 0));
+    }
+    assert.equal(base.get(inMemory.expressId), 3, 'moved in memory, not lifted again');
+    assert.equal(base.get(lifted), 7);
+    assert.equal(base.get(w.merged[2].expressId), 0);
+    await w.registry.close();
+  });
 
   it('refuses a released model without a complete current backing', async () => {
     const w = await world();

@@ -50,6 +50,10 @@ export interface MeshLease {
   release(): void;
 }
 
+const recordIndices = new WeakMap<MeshData, number>();
+/** Which of the model's flat records a mesh was read from. */
+export function recordIndexOf(mesh: MeshData): number | undefined { return recordIndices.get(mesh); }
+
 export interface ReadOptions { signal?: AbortSignal }
 
 interface Decoded { index: number; meshes: MeshData[]; bytes: number; leases: number }
@@ -142,6 +146,9 @@ export class BackingReader {
       bitmap: (textureId: number) => this.bitmaps.get(textureId),
     };
     const meshes = record.meshes.map((mesh) => decodeMeshRecord(mesh, context));
+    let at = 0;
+    for (let before = 0; before < index; before++) at += this.directory.chunks[before].meshCount;
+    for (const mesh of meshes) recordIndices.set(mesh, at++);
     let bytes = 0;
     for (const mesh of record.meshes) bytes += recordArrayBytes(mesh);
     for (const indices of pinned.values()) bytes += indices.byteLength;

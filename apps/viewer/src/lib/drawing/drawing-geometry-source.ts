@@ -26,7 +26,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import type { DrawingMeshFilter } from './drawing-mesh-filter';
-import { placedMesh } from '@/lib/model-placement/placed-geometry';
+import { placedMesh, translatedMesh } from '@/lib/model-placement/placed-geometry';
 import type { Translation } from '@/lib/model-placement/translation';
 import { GeometryUnavailableError, meshIsResident } from '@/lib/geometry-backing/geometry-readback';
 import { meshGeometryCounts } from '@/lib/released-mesh-provenance';
@@ -47,6 +47,8 @@ export interface DrawingGeometryDeps {
   modelIndexOf(modelId: string): number;
   /** The model's displayed placement, applied to its read-back geometry. */
   translationFor(modelId: string): Translation;
+  /** How far a released flat mesh stands above its stored copy now (`liftSinceStored`, #14942). */
+  liftSinceStored(mesh: MeshData): number;
   /** IFC class of an instanced occurrence's entity, which its pieces do not carry. */
   typeOf(globalId: number): string | undefined;
   /** Resident occurrences; null when the scene has none or released them. */
@@ -234,8 +236,8 @@ export class DrawingGeometry {
   }
 
   private async *backedFlat(modelId: string, modelIndex: number, keep: DrawingMeshFilter): AsyncGenerator<readonly MeshData[]> {
-    const backing = usableBacking(this.pinned.get(modelId), modelId);
-    const translation = this.deps.translationFor(modelId);
+    const { deps } = this, backing = usableBacking(this.pinned.get(modelId), modelId);
+    const translation = deps.translationFor(modelId);
     const expected = this.modelMeshes.get(modelId) ?? [];
     let read = 0;
     for await (const chunk of backing.reader.meshes({ signal: this.fence() })) {
@@ -252,7 +254,9 @@ export class DrawingGeometry {
           throw new GeometryUnavailableError(`Model ${modelId}'s backed mesh ${read - 1} (#${mesh.expressId}) is not its current mesh${current ? ` #${current.expressId}` : ''}`);
         }
         if (!keep(mesh)) continue;
-        kept.push(placedMesh(withIndex(mesh, modelIndex), translation));
+        // One still in memory (made in the session) may have moved since it was stored, and is placed already.
+        if (meshIsResident(current)) kept.push(current);
+        else kept.push(translatedMesh(placedMesh(withIndex(mesh, modelIndex), translation), [0, deps.liftSinceStored(current), 0]));
       }
       if (kept.length > 0) yield kept;
     }

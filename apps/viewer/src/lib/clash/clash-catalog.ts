@@ -332,7 +332,7 @@ async function buildClashCatalogInner(
     survivingKeysByLocalRef.clear();
   }
   rememberPlacementSnapshot(federationIdentity, state, federationIdentity.keys());
-  rememberDetectedLift(federationIdentity, state, releasedContext?.prepared?.flat.keys());
+  rememberDetectedLift(federationIdentity, state);
   const catalog = await finalizeCatalog(cols, modelIdList, modelNameList, prototypes, exclusions, federationIdentity, signal);
   checkFrameCurrent();
   return catalog;

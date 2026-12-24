@@ -53,7 +53,6 @@ function applyLift(y: number): void {
 }
 
 for (const source of ['memory', 'storage', 'storage, released in Exploded'] as const) {
-  const storedAt = source === 'storage' ? 0 : LIFT;
   it(`a run in Exploded over geometry read from ${source} is placed where it is shown`, async () => {
     await seedCoincidentWalls(1);
     const meshes = useViewerStore.getState().models.get('A')!.geometryResult!.meshes;
@@ -82,7 +81,7 @@ for (const source of ['memory', 'storage', 'storage, released in Exploded'] as c
     const catalog = await buildClashCatalog();
     const row = catalog.refs.indexOf(1);
     const found = catalog.aabbs[row * 6 + 1];
-    assert.ok(Math.abs(found - storedAt) < 1e-3, `setup: the catalog found wall 1 at ${found}`);
+    assert.ok(Math.abs(found - LIFT) < 1e-3, `read where it is shown (#14942), found at ${found}`);
 
     const result = {};
     carryDetectedLift(catalog.federationIdentity, result);

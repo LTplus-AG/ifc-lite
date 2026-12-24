@@ -9,13 +9,14 @@ import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/i
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
 import type { ResupplyState } from './instanced-resupply';
-import type { Move, ShapeMoveListener } from './moved-shapes';
+import type { AppliedLifts, Move, ShapeMoveListener } from './moved-shapes';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 
 /** The store fields the tap reads. */
 export interface TapState {
-  models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
+  models: ReadonlyMap<string, { ifcDataStore?: unknown; geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
   geometryContentVersion: number;
+  appliedEntityLevelOffsets?: AppliedLifts['appliedEntityLevelOffsets'];
 }
 
 export interface Tracked extends ResupplyState {

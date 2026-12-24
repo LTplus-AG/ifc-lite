@@ -10,6 +10,8 @@
  * generation. An optional slab limits the read to chunks meeting it, for
  * consumers that only use geometry there (a cut, a projection band).
  *
+ * The answer stands at the storey lift that is applied now, not at the one it was stored with (#14942).
+ *
  * Fail closed: a released mesh whose model has no current, complete backing,
  * or whose backing no longer holds exactly the store list, is an error, never
  * a silently shorter result.
@@ -18,6 +20,9 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { MeshLease, ReadOptions } from './backing-reader';
 import type { Vec3 } from './backing-directory';
+import { translatedMesh } from '@/lib/model-placement/placed-geometry';
+import { peekViewerStore } from '@/store/viewerStoreHandle';
+import { liftSinceStored, type AppliedLifts } from './moved-shapes';
 import { releasedAncestry } from '@/lib/released-mesh-provenance';
 import { type BackingSource, GeometryUnavailableError, meshIsResident } from './geometry-readback';
 
@@ -69,7 +74,10 @@ export function canonicalStoreMesh<T>(mesh: MeshData, known: ReadonlyMap<MeshDat
 /** The read-back answer for a released store mesh or any copy of one, under the copy's scalars. */
 export function releasedCopyFrom(readBack: ReadonlyMap<MeshData, MeshData>, mesh: MeshData): MeshData | undefined {
   const found = canonicalStoreMesh(mesh, readBack);
-  return found ? mergeReleased(mesh, found.at) : undefined;
+  if (!found) return undefined;
+  // The copy's own origin knows nothing of the lift since the release, which the answer for its source carries (#14942).
+  const lift = (found.at.origin?.[1] ?? 0) - (found.source.origin?.[1] ?? 0);
+  return translatedMesh(mergeReleased(mesh, found.at), [0, lift, 0]);
 }
 
 export const DEFAULT_STORE_READBACK_BYTES = 256 * 1024 * 1024;
@@ -82,9 +90,12 @@ export const DEFAULT_STORE_READBACK_BYTES = 256 * 1024 * 1024;
  */
 export async function leaseStoreMeshes(
   source: BackingSource | undefined, models: Iterable<StoreModelMeshes>, wanted: readonly MeshData[],
-  options: ReadOptions & { slab?: Slab; budgetBytes?: number } = {},
+  options: ReadOptions & { slab?: Slab; budgetBytes?: number; lifts?: AppliedLifts } = {},
 ): Promise<MeshLease> {
   if (wanted.every(meshIsResident)) return { meshes: wanted, release: () => undefined };
+  // Taken once: every shape of one answer has the lift of the same moment.
+  const applied = options.lifts ?? peekViewerStore()?.getState();
+  const liftOf = (mesh: MeshData) => (applied ? liftSinceStored(mesh, applied) : 0);
   const owner = new Map<MeshData, { modelId: string; index: number }>();
   const lists = new Map<string, readonly MeshData[]>();
   for (const model of models) {
@@ -105,9 +116,9 @@ export async function leaseStoreMeshes(
       const byIndex = needed.get(modelId) ?? new Map<number, MeshData[]>();
       byIndex.set(index, [...(byIndex.get(index) ?? []), mesh]);
       needed.set(modelId, byIndex);
-      // A placed copy's frame differs from the backed (store) frame by its origin shift.
+      // A placed copy's frame differs from the backed (store) frame by its origin shift, and by its lift since.
       const o = mesh.origin ?? [0, 0, 0], so = found.source.origin ?? [0, 0, 0];
-      offsets.set(mesh, [o[0] - so[0], o[1] - so[1], o[2] - so[2]]);
+      offsets.set(mesh, [o[0] - so[0], o[1] - so[1] + liftOf(mesh), o[2] - so[2]]);
     }
     const budget = options.budgetBytes ?? DEFAULT_STORE_READBACK_BYTES;
     let leasedBytes = 0;
@@ -147,7 +158,7 @@ export async function leaseStoreMeshes(
           const lease = await backing.reader.leaseChunks([chunk.index], options);
           leases.push(lease);
           lease.meshes.forEach((record, offset) => {
-            for (const copy of byIndex.get(start + offset) ?? []) answered.set(copy, mergeReleased(copy, record));
+            for (const copy of byIndex.get(start + offset) ?? []) answered.set(copy, translatedMesh(mergeReleased(copy, record), [0, liftOf(copy), 0]));
           });
         }
         start = end;

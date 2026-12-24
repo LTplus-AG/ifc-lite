@@ -11,11 +11,12 @@
  * - A GPU instance is moved in the scene alone, before and after a release. Its shard is stored as it came, and the
  *   moves are kept beside it (`Tracked.instanceMoves`) and applied when it is read.
  *
- * A released mesh that is drawn again gets the current storey lift (`placedReleasedBatches`), so the lift that is
- * already in its stored arrays is remembered here and taken off first.
+ * A released mesh that is drawn again or read back gets the current storey lift, so the lift that is already in its
+ * stored arrays is remembered here and taken off first. A switch of Exploded draws it again (`released-redraw.ts`).
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { heldLift } from '@/lib/held-lift';
 import { translatedMesh } from '@/lib/model-placement/placed-geometry';
 import { releasedAncestry } from '@/lib/released-mesh-provenance';
@@ -117,6 +118,26 @@ export function releasedLiftOf(mesh: MeshData): number {
     if (y !== undefined) return y;
   }
   return 0;
+}
+
+/** The part of the store that says which storey lift each element has now. */
+export interface AppliedLifts {
+  models: ReadonlyMap<string, { ifcDataStore?: unknown }>;
+  appliedEntityLevelOffsets?: ReadonlyMap<string, { store: unknown; offsets: ReadonlyMap<number, number> }>;
+}
+
+/**
+ * How far the released `mesh` stands above its stored copy: the storey lift applied now, less the one stored with it
+ * (#14942). Like a mesh in memory, one that carries other elements too is never lifted.
+ */
+export function liftSinceStored(mesh: MeshData, { models, appliedEntityLevelOffsets }: AppliedLifts): number {
+  if (hostsOtherEntities(mesh)) return 0;
+  let lift = 0;
+  for (const [modelId, { store, offsets }] of appliedEntityLevelOffsets ?? []) {
+    if (models.get(modelId)?.ifcDataStore === store) lift = offsets.get(mesh.expressId) ?? lift;
+  }
+  const dy = lift - releasedLiftOf(mesh);
+  return Math.abs(dy) < 1e-6 ? 0 : dy; // rounding between two sums, not a lift
 }
 
 /** `readBack`, the stored shape of the released `mesh`, without the storey lift that was stored with it. */

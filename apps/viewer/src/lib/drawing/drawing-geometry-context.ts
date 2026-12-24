@@ -16,6 +16,7 @@ import { federationRegistry } from '@ifc-lite/renderer';
 import { useViewerStore, type EntityRef, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { liftSinceStored } from '@/lib/geometry-backing/moved-shapes';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { modelInstancesReleased } from '@/lib/geometry-backing/geometry-owner-residency';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
@@ -111,6 +112,7 @@ export async function liveDrawingGeometry(meshes: readonly MeshData[], isCurrent
     modelOf: (globalId) => drawingModelOf(state, globalId),
     visibleModels,
     modelIndexOf: (modelId) => indices.get(modelId) ?? 0,
+    liftSinceStored: (mesh) => liftSinceStored(mesh, state),
     translationFor: (modelId) => displayedTranslation(state.modelPlacement, modelId),
     typeOf: (globalId) => {
       const ref = drawingEntityOf(state, globalId);

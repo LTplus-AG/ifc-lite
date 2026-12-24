@@ -16,6 +16,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshLease, ReadOptions } from './backing-reader';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
+import type { FlatLifts } from './flat-lifts';
 
 export class GeometryUnavailableError extends Error {
   /** `modelId`: the one model whose geometry could not be read, where that is known. */
@@ -32,6 +33,8 @@ export interface BackingSource {
    * record is whole and durable. Flat-only readers may use it where no instanced occurrence can be.
    */
   flatComplete?(modelId: string): boolean;
+  /** How far the model's released flat shapes stand above their records now (#14942). */
+  flatLifts?(modelId: string): FlatLifts | undefined;
 }
 
 /** False exactly for a mesh whose arrays a CPU release replaced (release bookkeeping, not array shape). */

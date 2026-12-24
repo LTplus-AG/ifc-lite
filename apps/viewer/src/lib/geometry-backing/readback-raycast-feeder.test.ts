@@ -80,6 +80,20 @@ describe('released geometry readback for tools', () => {
     await registry.close();
   });
 
+  it('feeds a shape lifted since it was stored, and its neighbours, where they stand now (#14942)', async () => {
+    const { registry, backing } = await backed([mesh(1, 0), mesh(2, 0.5), mesh(3, 0.2)]);
+    // 1 and 2 stand 7 m above their records; 3 was not lifted and is out of reach.
+    const flatLifts = () => ({ at: (index: number) => (index < 2 ? 7 : 0), values: new Set([0, 7]) });
+    const h = host({ released: true, hit: { expressId: 1, worldXYZ: { x: 100.2, y: 7.2, z: 5 } } });
+    const feeder = new ReadbackRaycastFeeder(h.value, () => ({ backing: () => backing, flatLifts }), () => 'm');
+    assert.equal(await feeder.prepare(10, 10), 'fed');
+    const y = new Map(h.fed.at(-1)!.map((m) => [m.expressId, m.positions[1] + (m.origin?.[1] ?? 0)]));
+    assert.equal(y.get(1), 7);
+    assert.equal(y.get(2), 7);
+    assert.ok(y.get(3) === undefined || y.get(3) === 0, 'an unlifted shape is not raised with its neighbours');
+    await registry.close();
+  });
+
   it('a placement that throws releases the leases it took and feeds nothing', async () => {
     const { registry, backing } = await backed([mesh(1, 0), mesh(2, 0.5)]);
     const h = host({ released: true, hit: { expressId: 1, worldXYZ: { x: 100.2, y: 0.2, z: 5 } } });

@@ -9,6 +9,7 @@ import { getViewerStoreApi, settledStoreOf } from '@/store';
 import { moveShapes } from '@/lib/geometry-backing/moved-shapes';
 import { bringToLevel, heldLift, noteHeldLift } from '@/lib/held-lift';
 import { currentLevelYForModels, sceneLevelY } from '@/lib/level-arrival';
+import { redrawReleasedShapes } from '@/lib/geometry-backing/released-redraw';
 import { runGpuUpload } from './gpu-upload-guard.js';
 
 type Scene = ReturnType<Renderer['getScene']>;
@@ -47,6 +48,7 @@ function translateMeshes(scene: Scene, pending: Map<number, [number, number, num
   }
   const moved = cancelled.length + scene.translateMeshesForEntities(pending, note);
   for (const { geometryResult } of state.models.values()) if (geometryResult) bringToLevel(geometryResult.meshes, now, beforeWrite);
+  redrawReleasedShapes([...state.models.values()].map((model) => model.geometryResult?.meshes ?? []), (id) => liftOf(id) !== 0);
   return moved;
 }
 

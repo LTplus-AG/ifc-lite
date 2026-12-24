@@ -23,7 +23,7 @@ import { appendMembers, backingStatusRow, blankGeneration, flatRecordsComplete, 
 import { acceptStatement, admitShard, statementVoided, supplyPoint, type SupplyPoint } from './instanced-resupply';
 import { notifyReleasedGeometryMetadataChanged, setReleasedGeometryMetadata } from './released-geometry-metadata';
 import { type PreviousGeneration, replayStoreList } from './generation-replay';
-import { subscribeShapeMoves } from './moved-shapes';
+import { subscribeShapeMoves } from './moved-shapes'; import { flatLiftsOf, liftedBounds, type FlatLifts } from './flat-lifts';
 import { carryBackedShards } from './carry-shards';
 import { GeometryBackingRegistry, type ModelBackingOptions, type ModelGeometryBacking } from './geometry-backing-registry';
 import type { BackingDatabaseOptions } from './backing-database';
@@ -78,18 +78,18 @@ export class StoreGeometryBackingTap {
     tap.stops.push(subscribeShapeMoves(trackShapeMoves(tap.tracked, () => store.getState().models)));
     tap.sync(store.getState());
     // Only a complete, current generation answers; anything else is unavailable.
-    setReleasedGeometryMetadata({ bounds: (modelId, id) => tap.completeBacking(modelId)?.directory.summary(id)?.bounds,
+    setReleasedGeometryMetadata({ bounds: (modelId, id) => liftedBounds(tap.completeBacking(modelId)?.directory, tap.tracked.get(modelId)?.members, id, store.getState()),
       area: (modelId, id) => (tap.completeBacking(modelId) ? tap.tracked.get(modelId)?.areas.get(id) : undefined) });
     return tap;
   }
 
   get registryHandle(): GeometryBackingRegistry { return this.registry; }
-
   private completeBacking(modelId: string): ModelGeometryBacking | undefined {
     const tracked = this.tracked.get(modelId), backing = tracked?.backing;
     return backing && !tracked.failure && !tracked.stale && backing.isCurrent && backing.isComplete ? backing : undefined;
   }
 
+  flatLifts(modelId: string): FlatLifts | undefined { const t = this.tracked.get(modelId); return t && flatLiftsOf(t.members, this.store.getState()); }
   /** The model's current backing generation, for readback consumers. */
   backing(modelId: string): ModelGeometryBacking | undefined {
     const tracked = this.tracked.get(modelId);

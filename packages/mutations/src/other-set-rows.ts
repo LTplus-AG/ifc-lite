@@ -11,7 +11,7 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import type { QuantityMutation, SetOverlaySnapshot } from './types.js';
+import type { Mutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
 interface QuantityRows {
   quantityTargets: ReadonlyMap<string, readonly [string, string]>;
@@ -20,7 +20,9 @@ interface QuantityRows {
 }
 
 /** The keys that start like the rows of `setName` and certainly belong to another set: they were
- * last written for it, and no set of this name in the file, the session or the snapshot has such a member. */
+ * last written for it, and no set of this name in the file, the session or the snapshot has such a member.
+ * A saved session forgets whose a removed row was. Then the mark of the snapshot counts for a row that a
+ * set with a longer name can have. */
 export function rowsOfOtherSets(
   { quantityTargets, quantityKeysByEntity, newQsets }: QuantityRows,
   { kind, entityId, setName, otherSets = [], created }: Pick<SetOverlaySnapshot, 'kind' | 'entityId' | 'setName'> & Partial<Pick<SetOverlaySnapshot, 'otherSets' | 'created'>>,
@@ -28,8 +30,11 @@ export function rowsOfOtherSets(
 ): Set<string> {
   if (kind === 'property') return new Set(); // Property rows are found by the set they were written for.
   const prefix = `${entityId}:${setName}:`;
-  const others = new Set([...(quantityKeysByEntity.get(entityId) ?? []), ...otherSets.map(([key]) => key)]
-    .filter(key => key.startsWith(prefix) && (quantityTargets.get(key)?.[0] ?? setName) !== setName));
+  const marked = new Set(otherSets.map(([key]) => key));
+  const others = new Set([...(quantityKeysByEntity.get(entityId) ?? []), ...marked]
+    .filter(key => key.startsWith(prefix) && (quantityTargets.has(key)
+      ? quantityTargets.get(key)![0] !== setName
+      : marked.has(key) && key.includes(':', prefix.length))));
   if (!others.size) return others;
   for (const set of [...fileSets(), newQsets.get(entityId)?.get(setName), created]) {
     if (set && set.name === setName && 'quantities' in set) for (const { name } of set.quantities) others.delete(prefix + name);
@@ -37,9 +42,17 @@ export function rowsOfOtherSets(
   return others;
 }
 
-/** Whether the snapshot found this row at another set. One that a host has changed since is a row of its own. */
-export function isOtherSetRow({ otherSets }: SetOverlaySnapshot, key: string, row: QuantityMutation): boolean {
-  return otherSets?.some(([other, found]) => other === key && sameOverlayValue(found, row)) ?? false;
+/** Tells whether the snapshot found a row at another set. One that a host has changed since is a row of its own. */
+export function otherSetRowsOf({ otherSets }: SetOverlaySnapshot): (key: string, row: unknown) => boolean {
+  const found = new Map(otherSets);
+  return (key, row) => found.has(key) && sameOverlayValue(found.get(key), row);
+}
+
+/** Both sides of an edit. Only the rows that it left with the other set stay marked: undo brings back one that it took. */
+export function recordedSides({ otherSets, ...before }: SetOverlaySnapshot, after: SetOverlaySnapshot): NonNullable<Mutation['setOverlay']> {
+  const left = new Set(after.otherSets?.map(([key]) => key));
+  const kept = otherSets?.filter(([key]) => left.has(key)) ?? [];
+  return { before: { ...before, ...(kept.length > 0 && { otherSets: kept }) } as SetOverlaySnapshot, after };
 }
 
 /** Whether another set can have the row key of `member` of `setName`: any further colon can be the one that parts them (#14841). */

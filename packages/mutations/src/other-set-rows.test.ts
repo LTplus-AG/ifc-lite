@@ -47,6 +47,31 @@ describe('rows of a set whose name starts with the edited one', () => {
     view.restoreSetOverlay(before);
     expect(listed(view)).toEqual({ 'Q:X': { A: 2 } });
   });
+
+  it.each(['before', 'after'] as const)('stay reset in a saved session that is opened again: %s', side => {
+    const file = { 'Q:X': { A: 2 } }, session = open(file), reopened = open(file);
+    session.setQuantity(1, 'Q:X', 'A', 9);
+    create(session, { B: 5 });
+    session.removeQuantityMutation(1, 'Q:X', 'A');
+    restoreOverlay(reopened, snapshotOverlay(session, options), options);
+    reopened.restoreSetOverlay(reopened.getMutations().at(-1)!.setOverlay![side]);
+    expect(listed(reopened)).toEqual({ 'Q:X': { A: 2 }, ...(side === 'after' && { Q: { B: 5 } }) });
+  });
+
+  it('do not make undo slow when there are thousands of them', () => {
+    const view = open({});
+    for (let i = 0; i < 10_000; i++) view.setQuantity(1, 'Q:X', `A${i}`, i, quantityType, undefined, true);
+    const { before } = create(view, { B: 5 });
+    expect(before.otherSets).toHaveLength(10_000);
+    // Against the same undo without marks, so that a busy machine slows both.
+    const fastest = (side: SetOverlaySnapshot) => Math.min(...[1, 2, 3].map(() => {
+      const start = performance.now();
+      view.restoreSetOverlay(side);
+      return performance.now() - start;
+    }));
+    const marked = fastest(before);
+    expect(marked).toBeLessThan(10 * fastest(asBefore(before)));
+  });
 });
 
 describe('a key that two sets share', () => {
@@ -57,10 +82,25 @@ describe('a key that two sets share', () => {
     const added = open({ 'Q:X': { A: 2 } });
     added.setQuantity(1, 'Q:X', 'A', 9);
     const { before, after } = create(added, { 'X:A': 5 });
-    expect([before.otherSets?.map(([key]) => key), after.otherSets]).toEqual([[quantityKey(1, 'Q:X', 'A')], undefined]);
-    // The creation took the row, so undo gives it back.
-    added.restoreSetOverlay(before);
-    expect(listed(added)).toEqual({ 'Q:X': { A: 9 } });
+    expect([before.otherSets, after.otherSets]).toEqual([undefined, undefined]);
+    // The creation took the row, so undo gives it back, also after the row was removed and the session opened again.
+    added.removeQuantityMutation(1, 'Q', 'X:A');
+    const reopened = open({ 'Q:X': { A: 2 } });
+    restoreOverlay(reopened, snapshotOverlay(added, options), options);
+    for (const view of [added, reopened]) {
+      view.restoreSetOverlay(before);
+      expect(listed(view)).toEqual({ 'Q:X': { A: 9 } });
+    }
+  });
+
+  it('comes back in a saved session for the set with the shorter name when it was removed under the longer one', () => {
+    const file = { Q: { 'X:A': 1 } }, session = open(file), reopened = open(file);
+    session.setQuantity(1, 'Q', 'X:A', 9);
+    session.createQuantitySet(1, 'Q:X', [{ name: 'B', value: 5, quantityType }]);
+    session.removeQuantityMutation(1, 'Q:X', 'A');
+    restoreOverlay(reopened, snapshotOverlay(session, options), options);
+    reopened.restoreSetOverlay(reopened.getMutations().at(-1)!.setOverlay!.before);
+    expect(listed(reopened).Q).toEqual({ 'X:A': 9 });
   });
 
   it.each(['in place', 'as a new row'])('takes the value that a host writes into the recorded state %s', how => {

@@ -11,7 +11,7 @@
 import { QuantityType } from '@ifc-lite/data';
 import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { canShareRow, isOtherSetRow } from './other-set-rows.js';
+import { canShareRow, otherSetRowsOf } from './other-set-rows.js';
 import { overlayProperty } from './property-overlay-ops.js';
 import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
@@ -113,6 +113,7 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
   const given: Array<{ name?: unknown } | null> = Array.isArray(mutation.newValue) ? mutation.newValue : [];
   let certain = ![...given, ...(created ?? [])].some(member => canShareRow(setName, String(member?.name)))
     && !canShareRow(setName, '') && before.entries.every(([key]) => stays.has(key) || !canShareRow(setName, key.slice(from.length)));
+  const isOther = otherSetRowsOf(after);
   // The target's own rows first, then the recorded ones in their order.
   for (const [key] of [...before.entries, ...after.entries]) rows.delete(rekey(key));
   for (const [key, row] of after.entries) {
@@ -126,7 +127,7 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
     // One that is only carried along counts too: the record that wrote it was replayed plainly.
-    certain &&= !canShareRow(setName, member) || (leftAlone && isOtherSetRow(after, key, row as QuantityMutation));
+    certain &&= !canShareRow(setName, member) || (leftAlone && isOther(key, row));
   }
   const next = !certain ? live.after : structuredClone({
     ...live.after,

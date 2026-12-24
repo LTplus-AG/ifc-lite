@@ -10,7 +10,7 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
-import { isOtherSetRow, rowsOfOtherSets } from './other-set-rows.js';
+import { otherSetRowsOf, recordedSides, rowsOfOtherSets } from './other-set-rows.js';
 import { setPropertyMutations, targetsSet } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -294,7 +294,7 @@ export class MutableOverlayState {
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
     const { entityId, setName } = copy;
-    const others = this.otherQuantityRows(copy); // before anything changes
+    const others = this.otherQuantityRows(copy), isOther = otherSetRowsOf(copy); // before anything changes
     restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId);
     const maskKey = `${entityId}:${setName}`, prefix = `${maskKey}:`;
@@ -317,14 +317,14 @@ export class MutableOverlayState {
       for (const key of this.quantityKeysByEntity.get(entityId) ?? []) {
         if (key.startsWith(prefix) && !others.has(key)) this.deleteQuantityMutation(entityId, key);
       }
-      for (const [key, row] of copy.entries) if (!others.has(key) || !isOtherSetRow(copy, key, row)) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
+      for (const [key, row] of copy.entries) if (!others.has(key) || !isOther(key, row)) this.setQuantityMutation(entityId, key, row, [setName, key.slice(prefix.length)]);
     }
   }
 
   /** Capture both sides for undo / redo (#5965). */
   protected stampSetOverlay(mutation: Mutation, before: SetOverlaySnapshot): void {
     this.markOverlayChanged(mutation.entityId);
-    mutation.setOverlay = { before, after: this.captureSetOverlay(before.kind, before.entityId, before.setName) };
+    mutation.setOverlay = recordedSides(before, this.captureSetOverlay(before.kind, before.entityId, before.setName));
   }
 
   /** Whether a base property set is masked by a whole-set deletion. */

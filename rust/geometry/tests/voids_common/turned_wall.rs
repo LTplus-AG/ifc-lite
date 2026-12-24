@@ -74,19 +74,24 @@ impl TurnedWall {
         step_file("IFC4", &lines)
     }
 
-    /// The wall as production cuts it, in world coordinates (m). `local_frame`
-    /// stores it relative to its own origin, as the browser does.
+    /// The wall as production cuts it, in world coordinates (m).
     pub fn cut(&self, local_frame: bool) -> Mesh {
+        let mut mesh = self.cut_as_stored(local_frame);
+        fold_origin(&mut mesh);
+        mesh
+    }
+
+    /// The wall as production stores it (m): with `local_frame` relative to its
+    /// own origin, as in the browser.
+    pub fn cut_as_stored(&self, local_frame: bool) -> Mesh {
         let content = self.ifc();
         let voids = build_void_index_like_production(&content);
         assert_eq!(voids.get(&WALL).map(Vec::len), Some(self.openings.len()));
         let mut decoder = EntityDecoder::with_index(&content, build_entity_index(&content));
         let wall = decoder.decode_by_id(WALL).expect("decode the wall");
-        let mut mesh = GeometryRouter::with_scale_and_local_frame(0.001, local_frame)
+        GeometryRouter::with_scale_and_local_frame(0.001, local_frame)
             .process_element_with_voids(&wall, &mut decoder, &voids)
-            .expect("cut the wall");
-        fold_origin(&mut mesh);
-        mesh
+            .expect("cut the wall")
     }
 
     /// The authored volume (m³), for openings that do not overlap.
@@ -97,6 +102,25 @@ impl TurnedWall {
             .map(|o| (0..3).map(|k| o[2 * k + 1].min(self.size[k]) - o[2 * k].max(0.0)).map(|d| d.max(0.0)).product::<f64>())
             .sum();
         (self.size.iter().product::<f64>() - removed) / 1.0e9
+    }
+
+    /// How often a ray through the thickness at `x` along the run and height
+    /// `z` (mm) meets `mesh`: twice for a wall, never for an opening.
+    #[allow(dead_code)]
+    pub fn hits(&self, mesh: &Mesh, x: f64, z: f64) -> usize {
+        let ([dx, dy], [ax, ay]) = (self.run, self.at);
+        let seen = |i: u32| {
+            let p = [0, 1, 2].map(|k| (f64::from(mesh.positions[i as usize * 3 + k]) + mesh.origin[k]) * 1.0e3);
+            ((p[0] - ax) * dx + (p[1] - ay) * dy - x, p[2] - z)
+        };
+        let left = |a: (f64, f64), b: (f64, f64)| a.0 * b.1 - a.1 * b.0 > 0.0;
+        mesh.indices
+            .chunks_exact(3)
+            .filter(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(seen);
+                left(a, b) == left(b, c) && left(b, c) == left(c, a)
+            })
+            .count()
     }
 
     /// Assert the cut is closed and has the authored volume to within 0.05%,

@@ -66,6 +66,7 @@ mod strategy;
 #[cfg(test)]
 mod execution_tests_adapter;
 mod synthesis;
+mod touching_pairs;
 pub use bool2d_path::take_bool2d_stats;
 pub use prism_cut::{take_prism_defers, take_prism_stats};
 #[cfg(test)]
@@ -187,7 +188,7 @@ impl Execution {
         let origin = mesh.origin;
         if origin == [0.0, 0.0, 0.0] && ctx.all_cutters_world_framed() {
             // Legacy/world frame on host AND cutters: no relativization needed.
-            return self.cut_in_frame(mesh, ctx, element_id, host_world_bounds, true);
+            return self.cut_in_frame(mesh, ctx, element_id, host_world_bounds, Some([0.0; 3]));
         }
         // Work entirely in the host's local frame (origin 0 on every operand).
         // `relativized_by` folds each cutter's OWN origin and subtracts the host
@@ -196,8 +197,12 @@ impl Execution {
         // openings did not (origin == 0 but cutters are local-framed).
         mesh.origin = [0.0, 0.0, 0.0];
         let local_ctx = ctx.relativized_by(origin);
+        // Openings within 1 km are stored in the world frame, also where the host
+        // is not (`place_probe_parts`): that is where f32 rounded them. Those
+        // further out were rounded near an origin of their own.
+        let openings_from = if ctx.all_cutters_world_framed() { origin } else { [0.0; 3] };
         let mut result =
-            self.cut_in_frame(mesh, &local_ctx, element_id, host_world_bounds, true);
+            self.cut_in_frame(mesh, &local_ctx, element_id, host_world_bounds, Some(openings_from));
         // Keep an inner local-frame cut's translation when restoring this frame.
         result.origin = std::array::from_fn(|i| result.origin[i] + origin[i]);
         result

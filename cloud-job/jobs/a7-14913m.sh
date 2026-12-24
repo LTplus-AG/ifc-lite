@@ -11,4 +11,5 @@ old $S/mutationSlice.duplicate.ts $S/mutationSlice.geometryTypes.ts; T oldcopy $
 old src/lib/remesh/remesh-service.ts; T oldmesh $A src/lib/remesh/remesh-service.test.ts; back
 old $S/data-mesh-replace.ts; T oldqueue $A $S/data-mesh-replace.test.ts; back
 old $S/mutation-room-history.ts; T oldhistory $S/mutation-room-history.publish-move.test.ts; back
+old src/hooks/ingest/modelFinalize.ts; T oldloading $A; back
 echo "MUT end: $(git status --short | wc -l) files changed"

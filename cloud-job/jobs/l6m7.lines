@@ -5,3 +5,4 @@ pnpm --filter @ifc-lite/sdk test
 pnpm --filter @ifc-lite/mcp test
 pnpm --filter @ifc-lite/cli test
 VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='store/slices/mutation|sdk/adapters/store-adapter|lib/actions/model-authoring|export-changes|register-overlay-view' pnpm --filter @ifc-lite/viewer test
+bash ~/runner/cloud-job/red-m7.sh | tee ~/red-m7.txt

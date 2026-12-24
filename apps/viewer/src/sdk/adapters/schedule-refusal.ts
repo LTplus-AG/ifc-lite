@@ -12,7 +12,7 @@
 
 import { resolve as translate } from '@/i18n/registry';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 
 /** Text keys, so that the reason and what the person reads cannot differ. */
 export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.export.scheduleDatesFromIfc2x3' | 'notices.export.scheduleNotInMerged';
@@ -21,8 +21,15 @@ export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.ex
 export type ExportView = MutablePropertyView | null | undefined;
 
 /** Whether the exported model has a record of one of these types. */
-export const hasRecordOf = (types: readonly string[], source: Pick<IfcDataStore, 'entityIndex'>, view: ExportView): boolean =>
+const hasRecordOf = (types: readonly string[], source: Pick<IfcDataStore, 'entityIndex'>, view: ExportView): boolean =>
   !iterateEffectiveEntityIds(source, view, types).next().done;
+
+/** `source` and `view` are the model the schedule belongs to; without them an edit always counts. */
+export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean, source?: Pick<IfcDataStore, 'entityIndex'> | null, view?: ExportView): boolean {
+  // Without tasks an edit can only have deleted some: those of the model, or new ones that it never had.
+  if (edited && source && !schedule?.tasks.length) return hasRecordOf(['IFCTASK'], source, view);
+  return edited || schedule?.tasks.some((task) => !task.expressId || task.expressId <= 0) === true;
+}
 
 const SCHEDULE_TYPES = ['IFCTASK', 'IFCWORKSCHEDULE', 'IFCWORKPLAN'];
 

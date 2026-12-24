@@ -46,11 +46,13 @@ import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-mesh
 import {
   assertNoDisplacedStoredModels,
   assertNoUnreadStoredModels,
+  awaitZoneSceneReady,
   readZoneStoredPieces,
   resolveZoneMeshPieces,
   verifyZoneStoredPieces,
   type ZoneStoredPieces,
 } from '@/lib/zones/zone-stored-meshes';
+import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync';
 
 /**
  * The kernel's proved volumes, and the elements whose stored volume federation
@@ -236,6 +238,7 @@ function assertApportionmentSnapshotCurrent(
 
 /** Read any OPFS-stored flat meshes first, then apportion every straddler of `zoneSet`. */
 export async function computeZoneApportionmentAsync(zoneSet: ZoneSet): Promise<ZoneApportionmentEntry> {
+  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
   const snapshot = captureApportionmentSnapshot(zoneSet);
   const ids = straddlerIdsFor(zoneSet.id);
   const loaded = await readZoneStoredPieces(ids);
@@ -289,6 +292,7 @@ export async function computeZoneApportionmentForElementAsync(
   zoneSet: ZoneSet,
   globalId: number,
 ): Promise<ApportionOneResult> {
+  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
   const snapshot = captureApportionmentSnapshot(zoneSet);
   const loaded = await readZoneStoredPieces([globalId]);
   const liveSet = assertApportionmentSnapshotCurrent(zoneSet, snapshot);

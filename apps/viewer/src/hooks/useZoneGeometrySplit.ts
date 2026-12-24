@@ -40,7 +40,8 @@ import * as IfcWasm from '@ifc-lite/wasm';
 import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
-import { assertNoDisplacedStoredModels, readZoneStoredPieces, resolveZoneMeshPieces, verifyZoneStoredPieces } from '@/lib/zones/zone-stored-meshes';
+import { assertNoDisplacedStoredModels, awaitZoneSceneReady, readZoneStoredPieces, resolveZoneMeshPieces, verifyZoneStoredPieces } from '@/lib/zones/zone-stored-meshes';
+import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { type SplitMeshByZonesFn } from '@/lib/zones/split.js';
 import {
@@ -223,7 +224,7 @@ async function runExport(
   zoneIndex: number,
   { customPieces, meshPieces, emit, batch, onProgress }: ResolvedDeps,
 ): Promise<ZoneGeometryExportResult> {
-
+  if (!customPieces) await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
   const t0 = performance.now();
   const state = useViewerStore.getState();
   const touchedIds: number[] = [];

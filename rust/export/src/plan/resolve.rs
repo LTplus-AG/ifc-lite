@@ -278,12 +278,13 @@ fn split_dispositions<'p>(
 }
 
 /// What the delete cascade must keep even when its last referrer goes, and,
-/// second, the subset that also keeps an opening or projection whose host
-/// goes. A patched object (not also deleted: delete wins) survives pruning by
-/// construction, since a copy-on-write patch can give it a relationship the
-/// source never had, which the reference count cannot see. So does what an
-/// Add names (its container, nesting host, placement parent, type, opening
-/// host, and the owner history): deleting a type's last occurrence must not take the type an Add
+/// second, the subset that also keeps a feature (an opening, projection or
+/// surface feature) whose host goes. A patched object (not also deleted:
+/// delete wins) survives pruning by construction, since a copy-on-write
+/// patch can give it a relationship the source never had, which the
+/// reference count cannot see. So does what an Add names (its container,
+/// nesting host, placement parent, type, opening host, and the owner
+/// history): deleting a type's last occurrence must not take the type an Add
 /// in the same plan is typed by. Only what an Add names keeps a hostless
 /// feature: a patch cannot make an opening without a host valid IFC, so it
 /// is refused instead.
@@ -340,11 +341,11 @@ fn appended_names(
 }
 
 /// Why a patch on `id`, which the plan's deletes take, is refused: an
-/// opening or projection the plan did not delete itself goes because it
-/// lost its host relationship.
+/// opening, projection or surface feature the plan did not delete itself goes
+/// because it lost its host relationship.
 fn deleted_patch_reason(id: u32, unhosted: &HashSet<u32>, requested: &HashSet<u32>) -> &'static str {
     if unhosted.contains(&id) && !requested.contains(&id) {
-        "opening or projection has no host relationship left after this plan's deletes: IFC ties it to exactly one element, so it goes; delete wins"
+        "opening, projection or surface feature has no host relationship left after this plan's deletes: IFC ties it to exactly one element, so it goes; delete wins"
     } else {
         "object is also deleted by this plan; delete wins"
     }
@@ -361,8 +362,8 @@ fn lost_writes(edited: HashSet<(u32, u32)>, removed: &HashSet<u32>) -> Vec<Refus
 }
 
 /// A refusal for each Preserve the plan's removals override: reported, not
-/// dropped. An opening or projection in `unhosted` that the plan did not
-/// itself delete (`requested`) says why it went.
+/// dropped. A feature in `unhosted` that the plan did not itself delete
+/// (`requested`) says why it went.
 fn overridden_preserves(resolved: &[(u32, &Disposition)], removed: &HashSet<u32>, unhosted: &HashSet<u32>, requested: &HashSet<u32>) -> Vec<Refusal> {
     let mut overridden: Vec<u32> =
         resolved.iter().filter(|&&(id, d)| matches!(d, Disposition::Preserve) && removed.contains(&id)).map(|&(id, _)| id).collect();
@@ -372,7 +373,7 @@ fn overridden_preserves(resolved: &[(u32, &Disposition)], removed: &HashSet<u32>
         .into_iter()
         .map(|id| {
             let reason = if unhosted.contains(&id) && !requested.contains(&id) {
-                "opening or projection has no host relationship left after this plan's deletes: IFC ties it to exactly one element; it cannot be preserved"
+                "opening, projection or surface feature has no host relationship left after this plan's deletes: IFC ties it to exactly one element; it cannot be preserved"
             } else {
                 "object is removed by this plan; it cannot be preserved"
             };

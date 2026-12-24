@@ -160,11 +160,11 @@ pub enum Disposition {
     /// (placements, geometry, property sets) are pruned. Objects and types
     /// the plan does not delete are never pruned: a port nested on a deleted
     /// host stays as a free product, a type whose occurrences are all deleted
-    /// stays declared. The exception is an opening or projection, which IFC
-    /// ties to exactly one element: it goes once no voids or projects
-    /// relationship naming it is left (its host or that relationship
-    /// deleted), whatever else still names it, unless an Add names it; a
-    /// patch on it is refused. A record that names a deleted one through a
+    /// stays declared. The exception is an opening, projection or surface
+    /// feature, which IFC ties to exactly one element: it goes once no
+    /// voids, projects or adheres-to relationship naming it is left (its host
+    /// or that relationship deleted), whatever else still names it, unless an
+    /// Add names it; a patch on it is refused. A record that names a deleted one through a
     /// single-valued attribute (a placement relative to a deleted placement,
     /// an object on that placement) goes too, since it cannot be written
     /// without a dangling reference.

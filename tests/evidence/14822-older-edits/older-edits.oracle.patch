@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/collab/src/snapshot/older-attribute-edits.ts b/packages/collab/src/snapshot/older-attribute-edits.ts
+--- a/packages/collab/src/snapshot/older-attribute-edits.ts
++++ b/packages/collab/src/snapshot/older-attribute-edits.ts
+@@ -45,7 +45,7 @@ export function withOlderAttributeEdits(attributes: Record<string, unknown>): Re
+   if (!attributes['bsi::ifc::class']) return attributes;
+   const edits = Object.keys(attributes).filter((name) => {
+     const value = attributes[name];
+-    return typeof value === 'string' && ATTRIBUTE_NAME.test(name);
++    return typeof value === 'string' && ATTRIBUTE_NAME.test(name) && !isForeignRecord(attributes, name, value);
+   });
+   if (edits.length === 0) return attributes;
+   const current = { ...attributes };

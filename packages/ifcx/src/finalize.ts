@@ -55,7 +55,7 @@ export async function finalizeIfcx(
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
   const strings = new StringTable();
-  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types);
+  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types, options.knownIds);
   options.onProgress?.({ phase: 'entities', percent: 100 });
 
   // Phase 4: Extract properties

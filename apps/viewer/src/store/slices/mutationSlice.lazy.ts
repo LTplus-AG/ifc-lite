@@ -18,6 +18,7 @@ import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_I
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
+import { forgetGoneElements } from './mutation-room-gone.js';
 
 type MutationModule = typeof import('./mutationSlice.js');
 type MutationViewModule = typeof import('@/sdk/adapters/mutation-view');
@@ -127,6 +128,14 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       void ensureMutationAuthoringRuntime().catch((error: unknown) => {
         console.warn('[mutationSlice] Failed to load authoring runtime on view registration:', error);
       });
+    },
+
+    // Without the authoring runtime nothing can have been edited.
+    rebuildRoomModel: (modelId, install) => {
+      get().clearMutationView(modelId, { keepGeoref: true });
+      install();
+      forgetGoneElements(api, modelId);
+      return [];
     },
 
     clearMutationView: (modelIds, options) => {

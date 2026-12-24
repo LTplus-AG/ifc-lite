@@ -26,12 +26,12 @@ import {
   roomMutationViewFor,
   roomStoreFor,
 } from '@/lib/collab/room-model-target';
+import { noteSent, noteTheirs, type SentPart } from '@/lib/collab/sent-edits';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
-import {
-  beginCollabAttempt,
-  liveCollabAttempt,
-  type CollabAttempt,
-} from '@/lib/collab/session-attempt';
+import { beginCollabAttempt, liveCollabAttempt, type CollabAttempt } from '@/lib/collab/session-attempt';
+import { resolve as translate } from '@/i18n/registry';
+import { toast } from '@/components/ui/toast';
+import { watchUnsentEdits } from './unsent-edit-watch.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
 import type { CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
@@ -43,6 +43,7 @@ import {
   roleCanComment,
   roleCanEdit,
   runMirrorEntityCreate,
+  runMirrorEntityRestore,
   runMirrorEntityGeometry,
 } from './collabSlice.mirrors.js';
 import {
@@ -68,6 +69,8 @@ export type {
 export { roleCanEdit } from './collabSlice.mirrors.js';
 
 let collabSessionRuntime: CollabSessionRuntime | null = null;
+const took = (get: () => ViewerState, modelId: string, store: IfcDataStore, entityId: number, part: SentPart): void =>
+  noteSent(() => get().getMutationView(modelId), store, entityId, part);
 
 /**
  * Move an entity's rendered mesh to reflect `placement`, pushing only the
@@ -166,7 +169,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         bootstrapped, attempt, roomId, token, isCurrent: current, get, set,
         loadParseIfcx: async () => {
           const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
-          return (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false });
+          return (buffer, knownIds) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false, knownIds });
         },
         reconcile: (modelId, store, entityId, placement) => {
           reconcilePlacementMesh(attempt, get, modelId, store, session.doc, entityId, placement);
@@ -180,14 +183,13 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       set({ collabGeometryNotice: `A collaborative edit could not be applied: ${rejected}` });
     };
     const { attachRemoteApply } = rt;
-    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), {
+    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
-        if (view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes,
-          rejectRemoteWrite, sourceExpressId))
-          set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+        const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
+        return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
       },
       onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
         const view = roomMutationViewFor(get(), modelId);
@@ -234,10 +236,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-    });
+    }));
 
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
-    attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); });
+    const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
+    attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
     attachCollabAnnotations(attempt, session, apis, rt, get);
 
     set({
@@ -273,19 +276,26 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   mirrorPropertyEdit: (modelId, entityId, psetName, propName, value, valueType, dataType) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType);
+    if (rt.mirrorProperty(docApi, session, store, entityId, psetName, propName, value, valueType, dataType)) took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
   },
 
   mirrorPropertyDelete: (modelId, entityId, psetName, propName) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    rt.mirrorPropertyDelete(docApi, session, store, entityId, psetName, propName);
+    if (rt.mirrorPropertyDelete(docApi, session, store, entityId, psetName, propName)) took(get, modelId, store, entityId, { kind: 'property', set: psetName, name: propName });
+  },
+
+  mirrorPropertySet: (modelId, entityId, psetName) => {
+    const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
+    if (!session || !store || !docApi || !rt) return;
+    const sets = get().getMutationView(modelId)?.getForEntity(entityId).filter(({ name }) => name === psetName);
+    if (sets && rt.mirrorPropertySet(docApi, session, store, entityId, psetName, sets)) took(get, modelId, store, entityId, { kind: 'property-set', set: psetName });
   },
 
   mirrorAttributeEdit: (modelId, entityId, attrName, value) => {
     const session = get().collabSession, store = roomStoreFor(get(), modelId), docApi = liveCollabAttempt()?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !docApi || !rt) return;
-    rt.mirrorAttribute(docApi, session, store, entityId, attrName, value);
+    if (rt.mirrorAttribute(docApi, session, store, entityId, attrName, value)) took(get, modelId, store, entityId, { kind: 'attribute', name: attrName });
   },
 
   mirrorPlacementEdit: (modelId, entityId, deltaIfc, deltaYaw = 0) => {
@@ -294,8 +304,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const attempt = liveCollabAttempt();
     const apis = attempt?.apis;
     const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return;
-    applyMirroredPlacementEdit({ session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc, deltaYaw });
+    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
+    return applyMirroredPlacementEdit({ session, store, attempt, apis, rt, models: get().models, modelId, entityId, deltaIfc, deltaYaw });
   },
 
   readCollabPlacement: (modelId, entityId) => {
@@ -307,11 +317,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   collabTranslateEntity: (modelId, entityId, deltaIfc) => {
-    const session = get().collabSession;
-    const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const apis = attempt?.apis;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, store = roomStoreFor(get(), modelId);
+    const attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
     return applyCollabTranslateEntity({
       session, store, apis, rt, entityId, deltaIfc,
@@ -320,11 +327,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   collabRotateEntity: (modelId, entityId, deltaYaw) => {
-    const session = get().collabSession;
-    const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const apis = attempt?.apis;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, store = roomStoreFor(get(), modelId);
+    const attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
     return applyCollabRotateEntity({
       session, store, apis, rt, entityId, deltaYaw,
@@ -333,16 +337,23 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   mirrorEntityRemove: (modelId, entityId) => {
-    const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
-    const attempt = liveCollabAttempt();
-    const docApi = attempt?.apis?.doc;
-    const rt = collabSessionRuntime;
+    const session = get().collabSession, attempt = liveCollabAttempt(), docApi = attempt?.apis?.doc, rt = collabSessionRuntime;
     if (!session || !store || !attempt || !docApi || !rt || !get().canCollabEdit()) return;
     rt.mirrorEntityDelete(docApi, session, store, entityId);
+    // The room holds this deletion, or it never had the record: either way nothing is left to send.
+    took(get, modelId, store, entityId, { kind: 'record' });
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
     attempt.placementAppliedLoc.delete(globalId);
     attempt.placementAppliedYaw.delete(globalId);
+  },
+
+  mirrorEntityRestore: (modelId, entityId) => {
+    const session = get().collabSession, store = roomStoreFor(get(), modelId), attempt = liveCollabAttempt(), apis = attempt?.apis, rt = collabSessionRuntime;
+    if (!session || !store || !attempt || !apis || !rt || !get().canCollabEdit()) return false;
+    if (!runMirrorEntityRestore({ session, store, attempt, apis, rt, models: get().models, modelId, entityId })) return false;
+    took(get, modelId, store, entityId, { kind: 'record' });
+    return true;
   },
 
   mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId) => {
@@ -356,6 +367,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
       entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,
     });
+    if (pathForEntity(store, entityId)) took(get, modelId, store, entityId, { kind: 'record' });
   },
 
   mirrorEntityGeometry: (modelId, entityId, meshes) => {

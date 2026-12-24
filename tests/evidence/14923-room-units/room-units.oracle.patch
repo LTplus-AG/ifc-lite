@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/lib/collab/room-units.ts b/apps/viewer/src/lib/collab/room-units.ts
+--- a/apps/viewer/src/lib/collab/room-units.ts
++++ b/apps/viewer/src/lib/collab/room-units.ts
+@@ -70,7 +70,7 @@ export const quantityInRoom = (roomStore: IfcDataStore, quantity: Quantity, unit
+  */
+ export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
+   const file = roomSymbolicSource(store)?.dataStore;
+-  const units = file && roomUnitsOf(file);
++  const units = slot.units ?? (file && roomUnitsOf(file));
+   if (!units && slot.schemaVersion === 'IFC5') return;
+   if (slot.units) seededInFileUnits.add(store);
+   declareProjectUnits(store.entityIndex, new Map(Object.entries(units ?? {})));

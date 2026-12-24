@@ -527,6 +527,26 @@ stored inputs win. The IFCX exporters (`Ifc5Exporter` with
 these values under a `user::` prefix, so their file reopens with an ordinary,
 editable `User IfcxParam_Values` set.
 
+Express ids are given in document order, so an entity can get another id when
+the document changes. An application that reads a changing document again and
+holds selections or meshes by id passes the ids given so far as `knownIds`:
+
+```typescript
+import { parseIfcx } from '@ifc-lite/ifcx';
+
+const knownIds = new Map<string, number>();
+async function read(buffer: ArrayBuffer) {
+  const result = await parseIfcx(buffer, { knownIds });
+  for (const [path, id] of result.pathToId) knownIds.set(path, id);
+  return result;
+}
+```
+
+A known path keeps its id, and every other entity gets a number above all of
+them, so the id of a deleted entity is not given out again. The parser throws a
+`RangeError` for an id that is given twice or is not a whole number from 1 to
+2147483647. `parseFederatedIfcx` takes the same option.
+
 To refresh stale parametric bodies in a browser, pass an evaluator to
 `parseIfcx`, `parseFederatedIfcx`, or `addIfcxOverlay`:
 
@@ -1364,6 +1384,15 @@ If an explicit native unit is present but cannot be resolved, the collected
 quantity retains `explicitUnitUnresolved: true`; its scale is unavailable
 (`NaN`), rather than silently inheriting a project scale. Consumers must not
 publish that raw value as a physical SI measurement.
+
+The same holds for the project's own unit. `ProjectUnits` tells two cases
+apart: a kind the file leaves out (`isOmitted`) may be taken as SI, or as the
+square and cube of the length unit, while a kind it declares in a way that
+cannot be read (`isUnreadable`) has no scale. `projectUnitSiScale` and
+`quantitySiScale` then answer `NaN`. To compare two files, `scaledPropertyValue`
+and `scaledQuantityValue` answer such a number as text together with how the
+file writes the unit, so that it equals neither the same number in metres nor
+one in another unknown unit.
 
 Structural reads via `extractStructuralOnDemand` preserve IFC2X3 action
 references (`CausedBy`, `VaryingAppliedLoadLocation`, ordered

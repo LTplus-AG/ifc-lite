@@ -21,9 +21,7 @@ export interface PropertyPath { psetName: string; propName?: string }
 
 export type { MutationType } from './mutation-type.js';
 
-/**
- * A single mutation operation
- */
+/** A single mutation operation */
 export interface Mutation {
   /** Unique identifier for this mutation */
   id: string;
@@ -65,6 +63,7 @@ export interface Mutation {
   dataType?: string;
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
+  oldValueCleared?: true; // The positional slot had been cleared: its `oldValue` null is a value, not "never edited".
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent only in older history entries. */

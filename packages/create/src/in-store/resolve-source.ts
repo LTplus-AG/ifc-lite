@@ -20,7 +20,7 @@ import { asRef, createStyleEntityReader, refList } from './style-entity-reader.j
 import type { SourceAttributes, SourceAssociation, Vec3 } from './duplicate.js';
 import { deletedDefinitions } from './deleted-definitions.js';
 import { sourceAssociationCandidates, sourceSpatialContext } from './source-relationships.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { writableLengthUnitScale } from './project-measure-scales.js';
 
 /**
  * Rel types whose `RelatedObjects` list is replayed against a
@@ -174,8 +174,9 @@ export function resolveDuplicateSource(
 
   // Metres per native unit (0.001 for a millimetre file) — lets the
   // duplicate flow convert its metre offset onto the native-unit
-  // sourceLocation. Falls back to 1 (metres) on extraction failure.
-  const lengthUnitScale = safeLengthUnitScale(store.source, store.entityIndex, 'resolveDuplicateSource') ?? 1.0;
+  // sourceLocation. Falls back to 1 (metres) on extraction failure, except
+  // in a shared model that says its unit is not known.
+  const lengthUnitScale = writableLengthUnitScale(store, 'resolveDuplicateSource');
 
   // Canonical PascalCase, or the raw STEP type as parsed (#4933).
   const type = resolvedTypeName(store.entities, sourceExpressId) ?? sourceEntity.type;

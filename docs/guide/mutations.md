@@ -533,6 +533,28 @@ With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
+### Reserving express IDs
+
+A new entity gets the next number above every id in the store. When the store replaces an earlier version of the same model, ids of entities deleted since are missing from it and would be given out again, although a selection may still hold them. Call `reserveExpressIds(store, highest)` before creating the first editor of the new store:
+
+```typescript
+import { MutablePropertyView, reserveExpressIds, StoreEditor } from '@ifc-lite/mutations';
+
+reserveExpressIds(nextStore, highestIdEverUsed);
+const editor = new StoreEditor(nextStore, new MutablePropertyView(propertyTable, modelId));
+editor.addEntity('IfcWall', []).expressId; // above highestIdEverUsed
+```
+
+Where several models share one range of numbers, tell the view which ids its model owns. Creating an entity past the last of them throws `ExpressIdsExhaustedError` and changes nothing:
+
+```typescript
+view.configureExpressIdAllocator(() => 1, undefined, {
+  mayGive: id => id <= lastIdOfThisModel,
+  message: () => 'No ids left in this model', // the text of the error
+  onDraftRefused: () => log('refused'),       // an edit in runAtomic needed one more
+});
+```
+
 ### Atomic overlay edits
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.
@@ -560,7 +582,7 @@ console.log(editor.hasEntity(colour.expressId)); // true after publication
 
 Use `editor.getMutationView()` when an in-store read must include the same live overlay that the editor writes to. For example, space generation passes it to `resolveSpatialAnchor` so deleted or replaced storey placements cannot be reused.
 
-For commands coordinating IFC with another synchronous subsystem, `view.prepareAtomic(callback)` returns `{ result, validate, commit, rollback }`. Preparation runs the callback without publishing. Validate all external resources before calling `commit`; it rejects intervening overlay edits, including edits that skip history. Repeated successful commits are harmless and never replay an old snapshot over newer edits. After a successful commit, `rollback` restores the original overlay, history and allocator only if no subsequent edit occurred; otherwise it throws and preserves those newer edits. Repeated rollback is harmless, and a rolled-back transaction cannot be committed again. Rollback before commit is a no-op.
+For commands coordinating IFC with another synchronous subsystem, `view.prepareAtomic(callback)` returns `{ result, validate, commit, rollback }`. Preparation runs the callback without publishing. Pass `'edit'` as the second argument where the result is going to be committed: without it the draft is a trial, and `onDraftRefused` is not called. Validate all external resources before calling `commit`; it rejects intervening overlay edits, including edits that skip history. Repeated successful commits are harmless and never replay an old snapshot over newer edits. After a successful commit, `rollback` restores the original overlay, history and allocator only if no subsequent edit occurred; otherwise it throws and preserves those newer edits. Repeated rollback is harmless, and a rolled-back transaction cannot be committed again. Rollback before commit is a no-op.
 
 These transactions publish IFC overlay state only. They do not group application undo stacks or roll back renderer, file or network effects. The caller must coordinate those effects and handle rollback refusal explicitly. Preparation copies the existing overlay and checks it for changes, so batch related edits in one transaction rather than opening a transaction for every entity.
 

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { expect, it } from 'vitest';
+import { ExpressIdsExhaustedError, highestExistingExpressId, reserveExpressIds } from './express-id-watermark.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { StoreEditor } from './store-editor.js';
 
@@ -137,4 +138,43 @@ it('clear() resets history before it notifies allocator observers (#10139)', () 
   view.configureExpressIdAllocator(() => 1, () => seen.push(view.getMutationCount()));
   view.clear();
   expect(seen).toEqual([0]);
+});
+
+it('gives no id up to a reserved one, whichever index the store has (#14699)', () => {
+  const ref = { expressId: 5, type: 'IFCWALL', byteOffset: 0, byteLength: 0, lineNumber: 0 };
+  for (const byId of [new Map([[5, ref]]), Object.assign(new Map([[5, ref]]), { maxExpressId: 5 })]) {
+    const store = { entityIndex: { byId } };
+    expect(highestExistingExpressId(store)).toBe(5);
+    reserveExpressIds(store, 9);
+    reserveExpressIds(store, 7);
+    expect(new StoreEditor(store, new MutablePropertyView(null, 'model')).addEntity('IfcMaterial', ['New']).expressId).toBe(10);
+    reserveExpressIds({ entityIndex: { byId } }, 100);
+    expect(highestExistingExpressId(store)).toBe(9);
+  }
+});
+
+it('gives no id the model may not have, from any editor or draft, and says so (#14699)', () => {
+  const store = { entityIndex: { byId: new Map([[1, {}]]) } } as never as ConstructorParameters<typeof StoreEditor>[0];
+  reserveExpressIds(store, 5);
+  const view = new MutablePropertyView(null, 'm'), editor = new StoreEditor(store, view);
+  let told = 0;
+  view.configureExpressIdAllocator(() => 1, undefined, { mayGive: (id) => id <= 7, onDraftRefused: () => { told++; } });
+  expect([editor.addEntity('IfcWall', []).expressId, editor.addEntity('IfcWall', []).expressId]).toEqual([6, 7]);
+  expect(() => editor.addEntity('IfcWall', [])).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.createEntity('IfcWall', [])).toThrow(ExpressIdsExhaustedError);
+  expect(told).toBe(0);
+  expect(() => editor.runAtomic((draft) => draft.addEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.runAtomic((draft) => draft.createEntity('IfcWall', []))).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.prepareAtomic((draft) => draft.createEntity('IfcWall', []), 'edit')).toThrow(ExpressIdsExhaustedError);
+  expect(told).toBe(3);
+  expect(() => view.runAtomic((draft) => draft.runAtomic((inner) => inner.createEntity('IfcWall', [])))).toThrow(ExpressIdsExhaustedError);
+  expect(told).toBe(4);
+  // A trial is refused the same and tells nobody, whatever runs inside it.
+  const inside = (draft: MutablePropertyView) => draft.runAtomic((inner) => inner.createEntity('IfcWall', []));
+  expect(() => view.prepareAtomic(inside)).toThrow(ExpressIdsExhaustedError);
+  expect(() => view.runAtomic(inside, 'trial')).toThrow(ExpressIdsExhaustedError);
+  expect(() => inside(view.prepareAtomic((draft) => draft).result)).toThrow(ExpressIdsExhaustedError);
+  expect(told).toBe(4);
+  expect(view.getNewEntityCount()).toBe(2);
+  expect(view.peekNextExpressId()).toBe(8);
 });

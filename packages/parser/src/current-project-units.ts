@@ -5,6 +5,7 @@
 import { iterateEffectiveEntities } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { declaredProjectUnits } from './project-unit-set.js';
 import { extractProjectUnits, ProjectUnits, ProjectUnitReadError, type UnitEntityReader } from './project-units.js';
 
 export const MAX_PROJECTS = 256;
@@ -29,6 +30,8 @@ export interface CurrentProjectUnitResult {
 export function readCurrentProjectUnits(
     store: IfcDataStore, view?: MetadataReadView, projectId?: number, types?: ReadonlySet<string>,
 ): CurrentProjectUnitResult {
+    const stated = declaredProjectUnits(store.entityIndex);
+    if (stated) return { status: 'available', reason: null, value: stated };
     if (!view && !store.source?.length) {
         return { status: 'unavailable', reason: 'Native project units require source or a surviving mutation view', value: null };
     }

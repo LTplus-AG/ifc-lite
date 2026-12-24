@@ -209,9 +209,9 @@ export const pack13En = {
     other:
       '{count} elements sit in a model federation alignment rescaled; their proved volume no longer describes the geometry on screen and is withheld.',
   },
-  'measure.quantities.unreadableUnit': {
-    one: '{count} authored quantity names its own unit, which cannot be read; it is not in the totals.',
-    other: '{count} authored quantities name their own unit, which cannot be read; they are not in the totals.',
+  'measure.quantities.unknownUnits': {
+    one: "{count} element has quantities in a unit that is not known. They are not in the totals.",
+    other: "{count} elements have quantities in a unit that is not known. They are not in the totals.",
   },
   'measure.quantities.unresolvedElements': {
     one: '{count} selected element could not be resolved to a loaded model.',

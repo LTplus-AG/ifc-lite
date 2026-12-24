@@ -39,6 +39,7 @@
 
 import type * as Y from 'yjs';
 import { modelsMap, metaMap } from './schema.js';
+import { readSlotUnits, type SlotUnits } from './slot-units.js';
 
 /** The two things a path needs to know about a slot. */
 export interface ModelSlotRef {
@@ -69,6 +70,8 @@ export interface ModelSlotRecord {
   stepSourceFormat?: 'step' | 'ifczip';
   /** Optional immutable spatial metadata; interpreted by the model consumer. */
   spatialContext?: Record<string, unknown>;
+  /** The file's units. Empty: it has none that are clear. Absent: shared by a version that did not say. */
+  units?: SlotUnits;
 }
 
 export interface ModelSlot extends ModelSlotRef, ModelSlotRecord {
@@ -144,6 +147,7 @@ export function createModelSlot(doc: Y.Doc, slotId: string, record: ModelSlotRec
   if (record.stepSourceBlobHash !== undefined) stored.stepSourceBlobHash = record.stepSourceBlobHash;
   if (record.stepSourceFormat !== undefined) stored.stepSourceFormat = record.stepSourceFormat;
   if (record.spatialContext !== undefined) stored.spatialContext = record.spatialContext;
+  if (record.units !== undefined) stored.units = record.units;
   models.set(slotId, stored);
   return { ...ref, ...stored, legacy: false };
 }
@@ -171,7 +175,10 @@ export function listModelSlots(doc: Y.Doc): ModelSlot[] {
   if (out.length === 0) {
     const header = metaMap(doc).get('stepHeader') as { fileName?: unknown } | undefined;
     const fileName = typeof header?.fileName === 'string' && header.fileName ? header.fileName : undefined;
-    return [legacyModelSlot(fileName)];
+    const slot = legacyModelSlot(fileName);
+    // Only the IFCX seed records the file's own header.
+    if (!header && metaMap(doc).get('header')) slot.schemaVersion = 'IFC5';
+    return [slot];
   }
   out.sort((a, b) => a.order - b.order || (a.slotId < b.slotId ? -1 : 1));
   return out;
@@ -194,5 +201,7 @@ function readRecord(raw: unknown): ModelSlotRecord | null {
   if (r.spatialContext && typeof r.spatialContext === 'object' && !Array.isArray(r.spatialContext)) {
     record.spatialContext = r.spatialContext as Record<string, unknown>;
   }
+  const units = readSlotUnits(r.units);
+  if (units) record.units = units;
   return record;
 }

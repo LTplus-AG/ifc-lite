@@ -16,7 +16,10 @@ import { Viewport } from '@/components/viewer/Viewport.js';
 import { sceneSnapshotKey } from '@/components/viewer/sceneSnapshotOwnership.js';
 import { TypeHiddenIndex } from '@/components/viewer/type-hidden-index.js';
 import { getGlobalRenderer, setGlobalRendererRef } from '@/lib/renderer-ref.js';
+import { whenUnused } from '@/lib/storage/in-use-lock.js';
+import { storedModelLock } from '@/services/stored-model-lock.js';
 import { useViewerStore } from '@/store/index.js';
+import { FolderOpfs } from '@/test/folder-opfs.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 import { disk, file, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture.js';
 import { fixtureModels } from '@/test/store-fixture.js';
@@ -165,6 +168,30 @@ it('#14639 a stored copy that cannot be read does not hold up the load for a ren
     assert.ok(ms < 1_000, `it does not wait for the renderer without ${part} (${Math.round(ms)} ms)`);
     assert.deepEqual(touched, []);
   }
+});
+
+it('#14851 the copies of the file stay locked during the whole wait, and without that lock there is no wait', async t => {
+  mock.method(console, 'warn', () => {});
+  const opfs = new FolderOpfs(), page = opfs.env({}), others = Object.getOwnPropertyDescriptor(navigator, 'locks')!;
+  t.after(() => { Object.defineProperty(navigator, 'locks', others); });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: page.locks });
+  await firstOpening();
+  const name = storedModelLock(Object.keys(disk.entries)[0]!);
+  setGlobalRendererRef({ current: startingRenderer() });
+  let replaced = false;
+  const waiting = openAgain(() => replaced);
+  await pause(150);
+  assert.equal(await whenUnused(opfs.env({}).locks, [name], async () => 'cleared'), null, 'no tab can clear or evict it');
+  replaced = true;
+  assert.equal(await waiting.outcome, 'stale');
+  await pause(0);
+  assert.equal(await whenUnused(opfs.env({}).locks, [name], async () => 'cleared'), 'cleared', 'the lock is free again');
+
+  opfs.onLock = lock => { if (lock === name) throw new Error('refused'); };
+  const { result, ms } = await timed(openAgain(() => false).outcome);
+  assert.equal(result, 'miss');
+  assert.ok(ms < 1_000, `it does not wait for the renderer (${Math.round(ms)} ms)`);
+  assert.equal(Object.keys(disk.entries).length, 1, 'the copy is good and stays');
 });
 
 it('#14639 another file opened during the wait: the first one ends at once and shows nothing', async () => {

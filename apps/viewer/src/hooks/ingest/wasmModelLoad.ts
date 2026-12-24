@@ -193,7 +193,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     // The streamed finalize (ingest/streamedModelFinalize.ts): publish, then the cache write.
     const finalizeStreamed = (outcome: GeometryStreamOutcome) => finalizeStreamedModel({
       file, modelId, target, trace, isStale, isCurrent, describeSession, session: () => session.currentSession, dataStorePromise, scanOutcome, facts, live,
-      cachePlan, cacheKeyFor, saveToCache, sourceBuffer: () => source.buffer, placementIdentity: () => identity.placementIdentity,
+      cachePlan, copyHeld, cacheKeyFor, saveToCache, sourceBuffer: () => source.buffer, placementIdentity: () => identity.placementIdentity,
       sampledFingerprint: sourceKeyFingerprint.hex, headBuf, mergeLayers: mergeLayersAtLoad, loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       opfsWriteEligible, opfsCapturedScene: () => opfsCapturedScene, coldCaptureMod, coldSceneCapture, noteCacheTier: (tier) => { resolvedCacheTier = tier; },
       finalize: finalizeModel, compactSourceAfterLoad, updateModel, showLoadError, activity, modelCompletion: b.modelCompletion, appearanceLoad: b.appearanceLoad,

@@ -21,7 +21,11 @@ import { gatherClashElements } from '../lib/clash/gather-elements.js';
 import { geometryWithAppearance } from '../lib/appearance/command-geometry.js';
 import { useViewerStore } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
-import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import { heldLocks } from '../lib/storage/in-use-lock.js';
+import { storedModelLock } from '../services/stored-model-lock.js';
+import { FolderOpfs } from '../test/folder-opfs.js';
+import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, tryReopen, wall } from '../test/reopened-model-fixture.js';
+import { fixtureModels } from '../test/store-fixture.js';
 
 /** Everything clash detection computes from, per shape. */
 async function clashInput() {
@@ -152,4 +156,26 @@ it('#14760 an active appearance preview refuses the run and says so; applied, un
     assert.deepEqual(await shapesOf(), [], 'deleted');
     useViewerStore.setState({ mutationViews: new Map() });
   }
+});
+
+it('#14851 no tab can clear any copy of the file from before it is shown until it is closed, and a reopen that fails lets go', async t => {
+  const opfs = new FolderOpfs(), page = opfs.env({});
+  const others = Object.getOwnPropertyDescriptor(navigator, 'locks')!;
+  t.after(() => { Object.defineProperty(navigator, 'locks', others); });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: page.locks });
+  await firstOpening();
+  const [key] = Object.keys(disk.entries) as [string];
+  const isHeld = async () => {
+    await new Promise(resolve => setTimeout(resolve));
+    return (await heldLocks(page.locks)).has(storedModelLock(key));
+  };
+  const during: boolean[] = [];
+  const { outcome } = await tryReopen(async () => { during.push(await isHeld()); });
+  assert.deepEqual([outcome, during, await isHeld()], ['served', [true], true]);
+  useViewerStore.setState(fixtureModels());
+  assert.equal(await isHeld(), false, 'closed');
+
+  disk.files.delete('meta.bin');
+  assert.equal((await tryReopen()).outcome, 'miss');
+  assert.equal(await isHeld(), false, 'not opened');
 });

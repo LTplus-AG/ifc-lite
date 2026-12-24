@@ -166,22 +166,27 @@ END-ISO-10303-21;`;
 
 /** Open the same file again: served from the stored copy, into an empty scene. */
 export async function reopen(): Promise<Scene> {
+  const { scene, outcome, geometry } = await tryReopen();
+  assert.equal(outcome, 'served', 'the stored copy was used');
+  assert.equal(geometry?.meshes.length, 0, 'no mesh was read back at opening');
+  return scene;
+}
+/** {@link reopen} that may also miss; `whileFinalizing` runs just before the model is in the store. */
+export async function tryReopen(whileFinalizing?: () => Promise<void>) {
   const scene = newScene();
   show(scene);
   federationRegistry.clear();
   useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
-  let geometry: GeometryResult | null = null;
+  let geometry = null as GeometryResult | null;
   const outcome = await tryOpfsFastReopen({
     file, fileSizeMB: file.size / 1024 ** 2, target: { kind: 'primary' }, modelId: MODEL, totalStartTime: 0,
     wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false, trace: NOOP_LOAD_TRACE,
     preflightReplacement: () => true, beginLoad() {}, setProgress() {}, setGeometryResult: g => { geometry = g; }, updateModel() {},
-    finalizeModel: async (store, result) => { assert.ok(store && result); publish(store, result); },
+    finalizeModel: async (store, result) => { assert.ok(store && result); await whileFinalizing?.(); publish(store, result); },
     settleLoadUi() {}, revalidateServedCacheHit: async () => {},
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
-  assert.equal(outcome, 'served', 'the stored copy was used');
-  assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no mesh was read back at opening');
-  return scene;
+  return { scene, outcome, geometry };
 }
 
 const undo: Array<() => void> = [];

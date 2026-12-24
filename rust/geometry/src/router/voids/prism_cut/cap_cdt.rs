@@ -8,7 +8,7 @@
 //! CDT-admissible by splitting crossing constraints and constraints through
 //! pooled points, and the tolerance-merging 2D point pool.
 
-use super::extension::point_inside;
+use super::coplanar::CoplanarHost;
 use super::face::Seam;
 use super::frame::PrismFrame;
 use super::kit::{add, dot, scale, V2, V3};
@@ -43,11 +43,12 @@ pub(super) fn cap_cdt(
     desired: V3,
     flip: bool,
     region: impl Fn(V2) -> bool,
+    coplanar: &CoplanarHost<'_>,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
 ) -> bool {
-    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, host, aabbs, caps, |q| {
+    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, coplanar, host, aabbs, caps, |q| {
         region(q).then_some((desired, flip))
     })
 }
@@ -65,6 +66,7 @@ pub(super) fn cap_cdt_xor(
     inject: &[(V2, V3)],
     in_lower: impl Fn(V2) -> bool,
     in_upper: impl Fn(V2) -> bool,
+    coplanar: &CoplanarHost<'_>,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
@@ -73,7 +75,7 @@ pub(super) fn cap_cdt_xor(
     // Cap-plane `(u, v)` points lift at the plane depth of ring3[0] along d.
     let wdepth = dot(ring3[0], d);
     let lift3 = move |q: V2| pf.lift(q[0], q[1], wdepth);
-    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, host, aabbs, caps, move |q| {
+    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, coplanar, host, aabbs, caps, move |q| {
         let lo = in_lower(q);
         let up = in_upper(q);
         if lo == up {
@@ -104,6 +106,7 @@ pub(super) fn cap_cdt_impl(
     seams: &[Seam],
     inject: &[(V2, V3)],
     lift3: impl Fn(V2) -> V3,
+    coplanar: &CoplanarHost<'_>,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
@@ -213,7 +216,7 @@ pub(super) fn cap_cdt_impl(
             add(add(pool.pts3[a], pool.pts3[b]), pool.pts3[c]),
             1.0 / 3.0,
         );
-        if point_inside(host, aabbs, c3) {
+        if coplanar.cap_point_inside(c3, desired, host, aabbs) {
             let (pa, pb, pc) = (pool.pts3[a], pool.pts3[b], pool.pts3[c]);
             emit_cap(caps, pa, pb, pc, desired, flip);
         }

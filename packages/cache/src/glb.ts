@@ -140,7 +140,8 @@ export function extractGLBMapping(gltf: GLTFDocument): GLBMapping {
   return { expressIdToNode, expressIdToMesh, nodeToExpressId };
 }
 
-import { type Mat4, MAT4_IDENTITY, mat4Mul, nodeLocalMat4, linearIsIdentity, normalMatrix, mirrored } from './glb-transform.js';
+import { type Mat4, MAT4_IDENTITY, mat4Mul, nodeLocalMat4, linearIsIdentity, linearOf, nodeNormalMap } from './glb-transform.js';
+import { linearDeterminant, transformNormals } from '@ifc-lite/geometry/linear-map';
 /**
  * Parse GLB geometry into MeshData format
  *
@@ -297,6 +298,7 @@ export function parseGLBToMeshData(gltf: GLTFDocument, bin: Uint8Array): MeshDat
       // the imported geometry, which stays f32-precise because the vertices are local.
       const m = nodeWorldM.get(nodeIdx) ?? MAT4_IDENTITY;
       const t: [number, number, number] = [m[12], m[13], m[14]];
+      const linear = linearOf(m);
       let outPositions = positions;
       let outNormals = normals;
       if (!linearIsIdentity(m)) {
@@ -307,20 +309,10 @@ export function parseGLBToMeshData(gltf: GLTFDocument, bin: Uint8Array): MeshDat
           outPositions[i + 1] = m[1] * x + m[5] * y + m[9] * z;
           outPositions[i + 2] = m[2] * x + m[6] * y + m[10] * z;
         }
-        const n = normalMatrix(m);
         outNormals = new Float32Array(normals.length);
-        for (let i = 0; i + 2 < normals.length; i += 3) {
-          const x = normals[i], y = normals[i + 1], z = normals[i + 2];
-          const nx = n[0] * x + n[3] * y + n[6] * z;
-          const ny = n[1] * x + n[4] * y + n[7] * z;
-          const nz = n[2] * x + n[5] * y + n[8] * z;
-          const len = Math.hypot(nx, ny, nz) || 1;
-          outNormals[i] = nx / len;
-          outNormals[i + 1] = ny / len;
-          outNormals[i + 2] = nz / len;
-        }
+        transformNormals(nodeNormalMap(linear), normals, outNormals);
       }
-      if (mirrored(m)) {
+      if (linearDeterminant(linear) < 0) {
         for (let i=0;i<indices.length;i+=3) [indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
       }
       const origin: [number, number, number] | undefined =

@@ -23,6 +23,7 @@ import { tellPartMissing } from '@/components/viewer/tell-part-missing';
 import { createCopcLodSink } from '@/hooks/ingest/copc/copcLodSink';
 import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
+import { analysisStampOf, isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { analyticsDeviationOperations } from '@/lib/agent-tools/operations/analytics-deviation';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
@@ -598,60 +599,145 @@ it('#14770 a superseded or ModelShapesChangedError failure never clears a newer 
   assert.equal(state().pointCloudColorMode, 'deviation');
 });
 
-it('#14770/#14752 deviation started during storedSceneRead waits for publish and computes full triangles (not instanced-only)', async () => {
+it('#14770/#14752 pointclouds.computeDeviation and DeviationPanel wait during storedSceneRead and stamp the published state', async () => {
   await firstOpening();
   const reopenedScene = await reopen();
   const harness = installDeviationRenderer(reopenedScene);
   const reopenedModel = state().models.get(MODEL)!;
+  const computeOp = analyticsDeviationOperations.find((op) => op.id === 'pointclouds.computeDeviation')!;
+  const opCtx = {
+    signal: new AbortController().signal,
+    commitAsync: <T,>(fn: () => Promise<T>) => fn(),
+  } as unknown as OperationExecutionContext;
 
+  // 1. Operation path: publish bumps geometryContentVersion and applies a translation placement.
   useViewerStore.setState({
     models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
     ifcDataStore: null,
     geometryResult: null,
   });
-  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const endOpRead = storedSceneDrawn({ id: MODEL, name: MODEL });
   try {
     let settled = false;
-    const pending = computeNativeDeviation(harness.renderer, 1.0).then((res) => { settled = true; return res; });
+    const pending = computeOp.execute({ tolerance_metres: 0.05 }, opCtx).then((res) => { settled = true; return res; });
     await advance(15);
-    assert.equal(settled, false, 'deviation waits instead of computing only the 36 drawn instanced triangles');
+    assert.equal(settled, false, 'computeDeviation operation waits while storedSceneRead is active');
     assert.equal(harness.bvhUploads, 0);
 
-    useViewerStore.setState({
+    const movedPlacement = importPlacements(emptyPlacementState(), { [MODEL]: { translation: [0.5, 0, 0] } });
+    useViewerStore.setState((s) => ({
       models: new Map([[MODEL, reopenedModel]]),
       ifcDataStore: reopenedModel.ifcDataStore,
       geometryResult: reopenedModel.geometryResult,
-    });
-    endRead(true);
+      geometryContentVersion: s.geometryContentVersion + 1,
+      modelPlacement: movedPlacement,
+    }));
+    endOpRead(true);
 
-    const out = await pending;
-    assert.equal(out.result.bvhTriangles, 72, 'computed full 72 triangles (flat + instanced) once storedSceneRead published');
+    const report = await pending as { revision: number; overall: { count: number } };
+    assert.ok(report.overall.count > 0, 'operation returns its report instead of stale');
     assert.equal(state().pointCloudDeviationComputed, true);
+    const saved = state().pointCloudDeviationStatistics;
+    assert.ok(saved);
+    assert.equal(isAnalysisStale(analysisStampOf(saved), state()), false, 'operation report is stamped with post-publish state');
   } finally {
-    endRead(true);
+    endOpRead(true);
+  }
+
+  // 2. Panel path: running during wait (ignores second click), publish moves contentVersion + placement, stats are not outdated.
+  useViewerStore.setState({
+    pointCloudDeviationComputed: false,
+    pointCloudDeviationStatistics: null,
+    pointCloudColorMode: 'rgb',
+    models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+    ifcDataStore: null,
+    geometryResult: null,
+  });
+  const panelHarness = installDeviationRenderer(reopenedScene);
+  const endPanelRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    render(<DeviationPanel triangleCount={36} />);
+    const btn = () => [...document.querySelectorAll('button')].find((b) => /Compute deviation|Computing…|Recompute/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+    assert.ok(btn());
+    click(btn()!);
+    assert.equal(btn()?.disabled, true, 'panel is running while waiting on storedSceneRead');
+    assert.match(btn()?.textContent ?? '', /Computing…/);
+    click(btn()!); // second click while waiting must start nothing
+    await advance(15);
+    assert.equal(panelHarness.bvhUploads, 0);
+
+    const nextPlacement = importPlacements(state().modelPlacement, { [MODEL]: { translation: [1.0, 0, 0] } });
+    useViewerStore.setState((s) => ({
+      models: new Map([[MODEL, reopenedModel]]),
+      ifcDataStore: reopenedModel.ifcDataStore,
+      geometryResult: reopenedModel.geometryResult,
+      geometryContentVersion: s.geometryContentVersion + 1,
+      modelPlacement: nextPlacement,
+    }));
+    endPanelRead(true);
+
+    for (let i = 0; i < 60 && !state().pointCloudDeviationStatistics; i++) await advance(10);
+    assert.equal(panelHarness.bvhUploads, 1, 'second click during wait did not trigger a second run');
+    assert.match(document.body.textContent ?? '', /72 tris/);
+    const panelStats = state().pointCloudDeviationStatistics;
+    assert.ok(panelStats, 'panel derived deviation statistics');
+    assert.equal(isAnalysisStale(analysisStampOf(panelStats), state()), false, 'panel statistics are not outdated after publish');
+    assert.equal(btn()?.disabled, false);
+  } finally {
+    endPanelRead(true);
+    cleanup();
   }
 });
 
-it('#14770/#14752 deviation refuses without dispatching GPU work when storedSceneRead is withdrawn', async () => {
+it('#14770/#14752 pointclouds.computeDeviation answers stale and DeviationPanel shows error and stops running on withdrawn storedSceneRead', async () => {
   await firstOpening();
   const reopenedScene = await reopen();
   const harness = installDeviationRenderer(reopenedScene);
   const reopenedModel = state().models.get(MODEL)!;
+  const computeOp = analyticsDeviationOperations.find((op) => op.id === 'pointclouds.computeDeviation')!;
+  const opCtx = {
+    signal: new AbortController().signal,
+    commitAsync: <T,>(fn: () => Promise<T>) => fn(),
+  } as unknown as OperationExecutionContext;
 
+  // 1. Operation path: withdrawn scene answers stale with 0 BVH uploads.
   useViewerStore.setState({
     models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
     ifcDataStore: null,
     geometryResult: null,
   });
-  const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  const endOpRead = storedSceneDrawn({ id: MODEL, name: MODEL });
   try {
-    const pending = computeNativeDeviation(harness.renderer, 1.0);
-    endRead(false);
-
-    await assert.rejects(pending, ModelShapesChangedError);
-    assert.equal(harness.bvhUploads, 0, 'withdrawn stored scene dispatches no partial BVH');
+    const pending = computeOp.execute({ tolerance_metres: 0.05 }, opCtx);
+    endOpRead(false);
+    await assert.rejects(
+      pending,
+      (err: unknown) => err instanceof ToolExecutionError && err.code === ToolErrorCode.STALE_STATE,
+    );
+    assert.equal(harness.bvhUploads, 0);
     assert.equal(state().pointCloudDeviationComputed, false);
   } finally {
-    endRead(false);
+    endOpRead(false);
+  }
+
+  // 2. Panel path: withdrawn scene shows error, clears running state, and dispatches no BVH.
+  const panelHarness = installDeviationRenderer(reopenedScene);
+  const endPanelRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+  try {
+    render(<DeviationPanel triangleCount={36} />);
+    const btn = () => [...document.querySelectorAll('button')].find((b) => /Compute deviation|Computing…|Recompute/.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+    assert.ok(btn());
+    click(btn()!);
+    assert.equal(btn()?.disabled, true);
+    endPanelRead(false);
+
+    for (let i = 0; i < 40 && btn()?.disabled; i++) await advance(10);
+    assert.equal(btn()?.disabled, false, 'panel stops running after withdrawn storedSceneRead');
+    assert.match(document.body.textContent ?? '', /changed while its shapes were read/);
+    assert.equal(panelHarness.bvhUploads, 0);
+    assert.equal(state().pointCloudDeviationComputed, false);
+  } finally {
+    endPanelRead(false);
+    cleanup();
   }
 });

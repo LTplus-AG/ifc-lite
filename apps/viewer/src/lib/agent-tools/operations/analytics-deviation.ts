@@ -4,12 +4,12 @@
 import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { captureAnalysisStamp, stampAnalysisReport, isAnalysisStale, analysisStampOf } from '@/hooks/useAnalysisStaleness';
+import { stampAnalysisReport, isAnalysisStale, analysisStampOf } from '@/hooks/useAnalysisStaleness';
 import { computeNativeDeviation } from '@/lib/point-cloud/compute-native-deviation';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { summarizeDeviationRun, countDeviationWithinTolerance, withToleranceShare, type PointCloudDeviationStatistics } from '@/lib/point-cloud/deviation-run-statistics';
 import { captureDeviationSource, recordDeviationSource, deviationSourceOf } from '@/lib/point-cloud/deviation-source';
-import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
+import { placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { buildDeviationCsvReport } from '@/lib/analysis/export-csv';
 import { operation, emptySchema } from './contract';
 import { metadata, artifactSchema, checkpoint } from './analytics-common';
@@ -26,7 +26,7 @@ export const analyticsDeviationOperations = [
   } satisfies JSONSchemaType<{ tolerance_metres: number }>, async (i, c) => {
     const renderer = getGlobalRenderer(); if (!renderer) throw unavailable('The native GPU renderer is not available.');
     if (!useViewerStore.getState().pointCloudAssetCount) throw unavailable('Load a native point-cloud asset first.');
-    const stamp = captureAnalysisStamp(true); const placement = placementSnapshot(useViewerStore.getState()); checkpoint(c);
+    checkpoint(c);
     return c.commitAsync(async () => {
       c.progress?.({ phase: 'GPU deviation', done: 0, total: 3 });
       let computed: Awaited<ReturnType<typeof computeNativeDeviation>>;
@@ -37,7 +37,7 @@ export const analyticsDeviationOperations = [
         if (err instanceof ModelShapesUnreadableError) throw unavailable(err.message);
         throw err;
       }
-      const { read, revision } = computed;
+      const { read, revision, stamp, placement } = computed;
       const source = captureDeviationSource(read.assets, stamp);
       c.progress?.({ phase: 'Readback statistics', done: 1, total: 3 });
       const summary = await summarizeDeviationRun(read, { clipRange: 1 });

@@ -304,6 +304,24 @@ END-ISO-10303-21;`);
   });
 
   describe('IFC4 <-> IFC5 (IFCX) conversion', () => {
+    it('writes elements that hang nowhere, and names the openings it leaves out (#14869)', async () => {
+      captureStdout();
+      captureStderr();
+      const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-convert-elements-'));
+      tempDirs.push(dir);
+      const src = join(dir, 'loose.ifc'), out = join(dir, 'loose.ifcx');
+      const guid = (n: number) => String(n).padStart(22, '0');
+      const openings = Array.from({ length: 12 }, (_, i) => `#${60 + i}=IFCOPENINGELEMENT('${guid(60 + i)}',$,${i === 0 ? '$' : `'Hole ${i}'`},$,$,$,$,$,$);`);
+      await writeFile(src, MODEL.replace('IFC2X3', 'IFC4')
+        .replace('ENDSEC;\nEND-ISO', `#50=IFCWALL('${guid(50)}',$,'Loose wall',$,$,$,$,$,$);\n${openings.join('\n')}\nENDSEC;\nEND-ISO`));
+      await convertCommand([src, '--schema', 'IFC5', '--out', out, '--json']);
+      const written = JSON.parse(await readFile(out, 'utf8')) as { data: Array<{ attributes?: Record<string, unknown> }> };
+      expect(written.data.map((node) => node.attributes?.['bsi::ifc::prop::Name']).filter(Boolean)).toEqual(['Proj', 'Loose wall']);
+      expect(JSON.parse(stdoutBuf).warnings).toEqual([
+        expect.stringMatching(/^12 openings are not written as elements, .*: #60, "Hole 1" \(#61\), .*"Hole 9" \(#69\) and 2 more\.$/),
+      ]);
+    });
+
     it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
       const { dir } = await makeInput();
       const ifc4Src = join(dir, 'in-ifc4.ifc');

@@ -181,7 +181,7 @@ function buildRelationships(
     const parentId = pathToId.get(node.path);
     if (parentId === undefined) continue;
 
-    for (const child of node.children.values()) {
+    for (const child of nearestEntities(node, pathToId)) {
       const childId = pathToId.get(child.path);
       // No container holds a type, wherever the file lists its node.
       if (childId !== undefined && !types.has(child.path)) {
@@ -221,6 +221,23 @@ function buildRelationships(
   }
 
   return builder.build();
+}
+
+/** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
+function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  const found = new Set<ComposedNode>();
+  const visited = new Set<string>([node.path]);
+  const pending = [node.children.values()];
+  while (pending.length > 0) {
+    const next = pending[pending.length - 1].next();
+    if (next.done) { pending.pop(); continue; }
+    const child = next.value;
+    if (visited.has(child.path)) continue;
+    visited.add(child.path);
+    if (pathToId.has(child.path)) found.add(child);
+    else pending.push(child.children.values());
+  }
+  return found;
 }
 
 /**

@@ -107,10 +107,10 @@ export function ClashDetectionControls({
         icon={<Crosshair className="h-4 w-4" aria-hidden="true" />}
         {...tourAnchor(TOUR_ANCHORS.clashRun)}
       />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
-          className="flex-1 h-7 text-xs"
+          className="h-auto min-h-7 flex-auto whitespace-normal py-1 text-xs"
           disabled={running || shapeOnly}
           onClick={() => void onRunDuplicates()}
           title={shapeOnlyReason ?? t('clashPanel.findDuplicatesTooltip')}
@@ -120,7 +120,7 @@ export function ClashDetectionControls({
         </Button>
         <Button
           variant="outline"
-          className="flex-1 h-7 text-xs"
+          className="h-auto min-h-7 flex-auto whitespace-normal py-1 text-xs"
           disabled={running || shapeOnly}
           onClick={() => void onRunMatrix()}
           title={shapeOnlyReason ?? t('clashPanel.disciplineMatrixTooltip')}

@@ -6,6 +6,7 @@
  * A docked panel can be closed with its own Close button at a common window
  * size and at its narrowest. In German the longer labels pushed the button
  * out of these four headers, where it was clipped. Found in the panel audit for #14517.
+ * At the narrowest width, no other control of a sidebar panel may be out of reach either (#15044).
  */
 import { expect, test } from '@playwright/test';
 import { WORKSPACE_PANELS, type WorkspacePanelId } from '../../apps/viewer/src/lib/panels/registry';
@@ -69,15 +70,47 @@ const NO_CLOSE: readonly WorkspacePanelId[] = [
   'properties', 'appearance', 'assistant', 'collab', 'idsStudio', 'influx', 'layers', 'semantic',
 ];
 
+/**
+ * Counts a panel's controls and names those the mouse can't reach: less than 12 px shows and nothing
+ * around them scrolls sideways (#15044).
+ */
+function readControls(): { count: number; hidden: string[] } {
+  const root = [...document.querySelectorAll('[data-detach-root]')].filter((el) => el.getBoundingClientRect().width > 0).at(-1);
+  if (!root) return { count: 0, hidden: [] };
+  const hidden: string[] = [];
+  let count = 0;
+  for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [role=switch], [role=tab], [role=combobox]')) {
+    const box = el.getBoundingClientRect();
+    if (box.width < 4 || box.height < 4 || getComputedStyle(el).visibility === 'hidden' || el.closest('.sr-only, [aria-hidden=true]')) continue;
+    count++;
+    let { left, right } = root.getBoundingClientRect();
+    let scrolls = false;
+    for (let parent = el.parentElement; parent && root.contains(parent) && !scrolls; parent = parent.parentElement) {
+      const overflow = getComputedStyle(parent).overflowX;
+      if (overflow === 'visible') continue;
+      const clip = parent.getBoundingClientRect();
+      // Scrolling reaches what lies past the end, never what lies before the start.
+      scrolls = (overflow === 'auto' || overflow === 'scroll') && box.left - clip.left + parent.scrollLeft >= -1
+        && parent.scrollWidth > parent.clientWidth + 1;
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    const shown = Math.min(box.right, right) - Math.max(box.left, left);
+    if (!scrolls && shown < Math.min(12, box.width - 2)) hidden.push(el.getAttribute('aria-label') || el.innerText.trim() || el.tagName);
+  }
+  return { count, hidden };
+}
+
 test.describe('narrowest sidebar', () => {
   test.use({ viewport: { width: 900, height: 800 } });
   for (const locale of ['en', 'de', 'fr', 'it', 'ru']) {
-    test(`every sidebar panel keeps its Close button in reach, ${locale} (#14795)`, async ({ page }) => {
+    test(`every sidebar panel keeps Close and its other controls in reach, ${locale} (#14795, #15044)`, async ({ page }) => {
       await page.addInitScript((language) => {
         localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
         localStorage.setItem('ifc-lite:locale', language);
       }, locale);
-      await page.goto('/?model=/samples/hello-wall.ifc');
+      // Georeferenced, so Properties shows its location buttons.
+      await page.goto('/?model=/samples/building-architecture.ifc');
       await page.waitForFunction(() => {
         const state = globalThis.__ifc_lite_viewer_store__?.getState();
         return Boolean(state && state.models.size > 0 && !state.loading);
@@ -105,6 +138,16 @@ test.describe('narrowest sidebar', () => {
           await page.waitForTimeout(300);
         }
         if (state !== wanted) problems.push(`${id}: ${state}`);
+
+        // Two equal readings here as well: some rows arrive after the header.
+        let controls = await page.evaluate(readControls);
+        for (let i = 0; i < 20; i++) {
+          const before = JSON.stringify(controls);
+          await page.waitForTimeout(300);
+          controls = await page.evaluate(readControls);
+          if (controls.count > 0 && JSON.stringify(controls) === before) break;
+        }
+        if (controls.hidden.length > 0) problems.push(`${id}: out of reach: ${controls.hidden.join(', ')}`);
       }
       expect(problems).toEqual([]);
     });

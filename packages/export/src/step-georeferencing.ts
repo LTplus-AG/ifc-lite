@@ -189,17 +189,14 @@ export function applyGeoreferencingMutations(
     // FactorX/Y/Z exist only on IFC4X3's IfcMapConversionScaled. Editing them
     // on a plain IfcMapConversion would need a class change this branch does
     // not make, so it is refused rather than silently dropped.
-    const factors = requestedFactors(mc, pass.warnings);
-    if (factors) {
-      if (pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId)) {
-        // Raw values, like the six attributes above (and the Rust twin).
-        attrMap.set('FactorX', String(mc.factorX));
-        attrMap.set('FactorY', String(mc.factorY));
-        attrMap.set('FactorZ', String(mc.factorZ));
-        changed = true;
-      } else {
-        reportGeorefWarning(pass.warnings, FACTORS_ON_UNSCALED_WARNING);
-      }
+    // The record states the factors an edit leaves out, so a part of the three is written and the rest is kept (#14852).
+    const scaled = pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId) === true;
+    const factors = requestedFactors(mc, pass.warnings, scaled);
+    if (factors && !scaled) reportGeorefWarning(pass.warnings, FACTORS_ON_UNSCALED_WARNING);
+    else if (factors) {
+      // Raw values, like the six attributes above (and the Rust twin).
+      (['FactorX', 'FactorY', 'FactorZ'] as const).forEach((name, i) => { if (factors[i] !== null) attrMap.set(name, String([mc.factorX, mc.factorY, mc.factorZ][i])); });
+      changed = true;
     }
     if (changed) {
       pass.modifiedEntities.add(entityId);
@@ -265,7 +262,7 @@ function scaledUndeclaredWarning(fileSchema: string): string {
   return `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${fileSchema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`;
 }
 
-/** A partial factor triple: IfcMapConversionScaled declares all three as mandatory. */
+/** A factor that is not a number, or a partial triple for a new record: IfcMapConversionScaled declares all three as mandatory. */
 const PARTIAL_FACTORS_WARNING =
   'Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.';
 
@@ -298,19 +295,24 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
 }
 
 /**
- * The requested FactorX/Y/Z, or `null` when none was asked for. A partial
- * triple is reported and treated as none: IfcMapConversionScaled has no
- * optional factor, and filling the gap with 1.0 would be a guessed scale.
+ * The requested FactorX/Y/Z, or `null` when none was asked for. A record that
+ * is `scaled` already states all three, so an edit may give some of them (the
+ * others come back as null and stay as they are). Otherwise a partial triple
+ * is reported and treated as none: IfcMapConversionScaled has no optional
+ * factor, and filling the gap with 1.0 would be a guessed scale. A factor that
+ * is not a finite number refuses all of them, in both cases.
  */
-function requestedFactors(mc: MapConversionRequest, warnings?: string[]): [number, number, number] | null {
+function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled: boolean): (number | null)[] | null;
+function requestedFactors(mc: MapConversionRequest, warnings: string[]): number[] | null;
+function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled = false): (number | null)[] | null {
   const given = [mc.factorX, mc.factorY, mc.factorZ];
   // A null is a factor nobody gave (`Number(null)` is 0, a mandatory FactorX of 0).
   if (given.every((f) => f == null)) return null;
-  if (given.some((f) => f == null || !Number.isFinite(Number(f)))) {
-    if (warnings) reportGeorefWarning(warnings, PARTIAL_FACTORS_WARNING);
+  if (given.some((f) => (f == null ? !scaled : !Number.isFinite(Number(f))))) {
+    reportGeorefWarning(warnings, PARTIAL_FACTORS_WARNING);
     return null;
   }
-  return given.map(Number) as [number, number, number];
+  return given.map((f) => (f == null ? null : Number(f)));
 }
 
 /**

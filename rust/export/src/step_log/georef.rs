@@ -128,9 +128,10 @@ fn scaled_undeclared_warning(file_schema: &str) -> String {
     format!("Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA {file_schema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.")
 }
 
-/// `requestedFactors`: the FactorX/Y/Z triple, `None` when none was asked
-/// for. A partial triple is reported and treated as none (all three are
-/// mandatory on `IfcMapConversionScaled`; 1.0 for a gap would be a guess).
+/// `requestedFactors` for a new record: the FactorX/Y/Z triple, `None` when
+/// none was asked for. A partial triple is reported and treated as none (all
+/// three are mandatory on `IfcMapConversionScaled`; 1.0 for a gap would be a
+/// guess).
 fn requested_factors<'a>(mc: &'a Map<String, Value>, warnings: &mut Vec<String>) -> Option<[&'a Value; 3]> {
     // A null is a factor nobody gave, as in the TypeScript writer.
     match ["factorX", "factorY", "factorZ"].map(|k| mc.get(k).filter(|v| !v.is_null())) {
@@ -141,6 +142,20 @@ fn requested_factors<'a>(mc: &'a Map<String, Value>, warnings: &mut Vec<String>)
             None
         }
     }
+}
+
+/// `requestedFactors` for a record that is already `IfcMapConversionScaled`:
+/// it states all three, so a part of them is written and the rest is kept
+/// (#14852). A factor that is not a finite number refuses all of them.
+fn factor_edits(mc: &Map<String, Value>, warnings: &mut Vec<String>) -> Vec<(String, String)> {
+    let mut given = mc.clone();
+    given.retain(|_, v| !v.is_null());
+    let factors = [("factorX", "FactorX"), ("factorY", "FactorY"), ("factorZ", "FactorZ")];
+    if factors.iter().filter_map(|(key, _)| given.get(*key)).any(|v| !js_to_number(v).is_finite()) {
+        warnings.push(PARTIAL_FACTORS.to_string());
+        return Vec::new();
+    }
+    named_edits(&given, &factors)
 }
 
 /// `mapConversionLine`: `IFCMAPCONVERSIONSCALED` when all three factors
@@ -308,12 +323,10 @@ pub(crate) fn apply(pass: &mut Pass<'_, '_>, g: &GeorefMutations, file_schema: &
                 ("scale", "Scale"),
             ],
         );
-        if requested_factors(mc, &mut pass.warnings).is_some() {
-            if first_is_scaled {
-                edits.extend(named_edits(mc, &[("factorX", "FactorX"), ("factorY", "FactorY"), ("factorZ", "FactorZ")]));
-            } else {
-                pass.warnings.push(FACTORS_ON_UNSCALED.to_string());
-            }
+        if first_is_scaled {
+            edits.extend(factor_edits(mc, &mut pass.warnings));
+        } else if requested_factors(mc, &mut pass.warnings).is_some() {
+            pass.warnings.push(FACTORS_ON_UNSCALED.to_string());
         }
         edit_existing(pass, id, edits);
     }

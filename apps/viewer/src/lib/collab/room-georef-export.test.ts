@@ -8,12 +8,13 @@ import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as collab from '@ifc-lite/collab';
-import { Ifc5Exporter } from '@ifc-lite/export';
+import { Ifc5Exporter, resolveIfc5Georeference } from '@ifc-lite/export';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { createStore } from 'zustand/vanilla';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef.js';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef.js';
-import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-changes.js';
+import { editsGeoreferencing } from '@/lib/geo/georef-changes.js';
+import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file.js';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
 import type { FederatedModel } from '@/store/types.js';
 import { roomSlotRef } from './model-slot-ref.js';
@@ -163,6 +164,20 @@ describe('an edit of a collaborator in the export of the owner (#14805)', () => 
       assert.deepEqual(exported(store, { mapConversion: position }).reasons, ['incomplete'], 'the old reference system does not come back');
       assert.equal(exported(store, await receive({ mapConversion: { eastings: 7 } })).value?.IfcMapConversion.Eastings, 7);
     } finally { leave(); }
+  });
+
+  it('counts as a change when the room cleared it, exactly where the file is told so', async () => {
+    const cases: Array<[text: string, counts: boolean]> = [
+      [step(CRS + CONVERSION), true], [step(CRS), true], [step(''), false], [step('', '(47,22,0),(8,32,0),400.'), false], // the position of the site is no map conversion
+    ];
+    for (const [text, counts] of cases) {
+      const { store, receive, leave } = await inRoom(text);
+      try {
+        const edits = await receive(null);
+        assert.equal(editsGeoreferencing('IFC5', store, edits, null), counts, text);
+        assert.equal(resolveIfc5Georeference({ dataStore: store, georefMutations: edits, changesOnly: true }).cleared ?? false, counts, text);
+      } finally { leave(); }
+    }
   });
 
   it('is what the room shows, also after the owner discarded the pending edits or typed one back', async () => {

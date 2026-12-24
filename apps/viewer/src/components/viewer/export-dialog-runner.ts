@@ -23,7 +23,8 @@ import { stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
-import { ifcxGeorefEdits, pendingGeoreferencing, writesGeoreferencing } from '@/lib/geo/georef-changes';
+import { writesGeoreferencing } from '@/lib/geo/georef-changes';
+import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
@@ -86,9 +87,8 @@ export interface CountExportModificationsParams {
 /** Count property, georeferencing, and schedule edits included in the selected export scope. */
 export function countExportModifications(p: CountExportModificationsParams): number {
   void p.mutationVersion;
-  // A single-model export writes only the selected model, so the pending
-  // changes banner and the "N modifications" file header must reflect that
-  // one model's count — not every loaded model's (getModifiedEntityCount).
+  // A single-model export writes only the selected model, so the pending changes banner and the "N modifications"
+  // file header must reflect that one model's count, not every loaded model's (getModifiedEntityCount).
   // A merged export writes all models, so it keeps the aggregate count.
   // The JSON delta is always one model's, and its count follows its own records.
   const isJson = p.changesOnly && p.schema !== 'IFC5';

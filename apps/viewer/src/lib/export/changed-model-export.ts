@@ -20,7 +20,7 @@ import type { Ifc5ElementRef, Ifc5ExportResult, Ifc5LeftOutQuantity } from '@ifc
 import { getLocale, localeCount, type TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';
 import { viewerDrawingAnnotations } from '@/lib/export/viewer-drawing-annotations';
-import { ifcxGeorefEdits, ifcxGeorefNotes } from '@/lib/geo/georef-changes';
+import { ifcxGeorefEdits, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { packagePortableIfcAsync } from './portable-ifc.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -34,7 +34,7 @@ import type {
   IfcxExportInvocation,
   SkippedModel,
   StepExportInvocation,
-} from './model-changes.js';
+} from './changed-artifacts.js';
 
 /**
  * Export one model to STEP with its property/quantity/attribute/georef edits

@@ -14,7 +14,7 @@ import { omittedCaptureCount } from '@/lib/export/capture-export';
 import { operation, viewerOperation, emptySchema } from './contract';
 import { exportCheckpoint, exportMetadata } from './exports-common';
 import { exportGuard } from './export-native-runtime';
-import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-changes';
+import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { invalidInput, unavailable } from './refusals';
 export const ifcxExportOperations = [

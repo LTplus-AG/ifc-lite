@@ -56,7 +56,7 @@ import {
   type SchemaVersion,
   type UnitReconciliationMode,
 } from './export-dialog-runner';
-import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-changes';
+import { ifcxGeoreferencing, ifcxGeorefNotes } from '@/lib/geo/georef-in-file';
 
 interface ExportDialogProps {
   surface: ExportSurface; trigger?: React.ReactNode;

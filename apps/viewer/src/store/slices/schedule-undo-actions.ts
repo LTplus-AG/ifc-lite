@@ -158,7 +158,7 @@ function captureInverseSnapshot(
   };
 }
 
-function syncScheduleDirtyModels(state: ScheduleStoreState, isEdited: boolean): Set<string> {
+export function syncScheduleDirtyModels(state: ScheduleStoreState, isEdited: boolean): Set<string> {
   const newDirty = new Set(state.dirtyModels);
   const sourceModelId = state.scheduleSourceModelId;
   if (sourceModelId) {

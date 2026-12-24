@@ -1182,7 +1182,8 @@ function startViewer(container: HTMLElement, firstModel: ProcessedModelRequest) 
 
 The `processedModel` option opens the first model at mount and takes precedence
 over a start model in the deployment configuration. The handle opens a later
-model in the same viewer. The host's model takes precedence over
+model in the same viewer. It replaces the open models without a question, and
+their unexported edits are lost. The host's model takes precedence over
 `?processed=` and `?model=` in the page URL. A collaboration link (`?room=`)
 also yields. If the page has started joining its room, the viewer leaves it
 before opening the host's model. A room the user joined independently keeps

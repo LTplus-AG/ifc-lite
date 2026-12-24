@@ -67,7 +67,7 @@ export interface PropertySetContext {
     attributeMutations: Map<string, string> | undefined,
     sourceSchema: IfcSchemaVersion,
     overlayActive: boolean,
-    onRejected?: (attrName: string, value: string) => void,
+    onRejected?: (attrName: string, reason: string) => void,
   ) => SourceLineMutations;
 }
 

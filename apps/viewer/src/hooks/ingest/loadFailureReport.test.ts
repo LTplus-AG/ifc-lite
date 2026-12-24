@@ -5,6 +5,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import '@/components/StaleDeploymentNotice'; // the app has the notice that announces a missing file; one without it gets the card (#14899)
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import type { FederatedModel } from '@/store/types';

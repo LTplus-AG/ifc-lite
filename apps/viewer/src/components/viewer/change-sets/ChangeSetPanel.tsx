@@ -10,10 +10,11 @@
  */
 
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { ChevronDown, ChevronRight, Download, GitBranch, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, GitBranch, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { confirmDialog, promptDialog } from '@/components/ui/confirm-dialog';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
@@ -26,9 +27,10 @@ import {
   activateChangeSet, createChangeSet, discardChangeSet, exportChangeSet, importChangeSet, renameChangeSet,
 } from '@/lib/change-sets/change-set-actions';
 import { ChangeSetContents } from './ChangeSetContents';
-import { AssistantAction } from '../assistant/AssistantAction';
+import { useAssistantAction } from '../assistant/AssistantAction';
 
 export function ChangeSetPanel({ onClose }: { onClose?: () => void }) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const changeSets = useViewerStore((s) => s.changeSets);
   const activeId = useViewerStore((s) => s.activeChangeSetId);
@@ -61,13 +63,17 @@ export function ChangeSetPanel({ onClose }: { onClose?: () => void }) {
 
   return (
     <div data-change-set-panel className="flex h-full min-h-0 flex-col" aria-label={t('changeSets.panel.title')}>
-      <div className="flex items-center gap-2 border-b p-3">
-        <GitBranch className="h-4 w-4" aria-hidden="true" />
-        <h2 className="flex-1 text-sm font-medium">{t('changeSets.panel.title')}</h2>
-        <span className="text-xs text-muted-foreground">{t('changeSets.panel.count', { count: rows.length })}</span>
-        <AssistantAction />
-        {onClose && <IconButton label={t('changeSets.panel.close')} className="h-6 w-6" onClick={onClose}><X className="h-3.5 w-3.5" /></IconButton>}
-      </div>
+      <PanelHeader
+        icon={<GitBranch />}
+        title={t('changeSets.panel.title')}
+        meta={<span className="text-xs text-muted-foreground">
+          <span aria-hidden="true">({rows.length})</span>
+          <span className="sr-only">{t('changeSets.panel.count', { count: rows.length })}</span>
+        </span>}
+        actions={[assistantAction]}
+        onClose={onClose}
+        closeLabel={t('changeSets.panel.close')}
+      />
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <Button type="button" size="sm" onClick={() => void create()}>
           <Plus className="h-3 w-3" aria-hidden="true" />{t('common.new')}

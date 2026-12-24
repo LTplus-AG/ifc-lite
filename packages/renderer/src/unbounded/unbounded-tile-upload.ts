@@ -8,7 +8,7 @@
  */
 
 import { type VisibilityFilterState } from './unbounded-clip.js';
-import { pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
+import { GPU_PAGE_BYTES, pageRoundedBytes, type GpuPageSlice, type UnboundedGpuPagePool } from './unbounded-gpu-pool.js';
 import { expandBoundsForInstancedGroup } from './unbounded-hlod-projection.js';
 import {
   UNBOUNDED_INSTANCE_STRIDE,
@@ -16,6 +16,7 @@ import {
 } from './unbounded-pipelines.js';
 import { hashPairKey, type UnboundedPrototypeRegistry } from './unbounded-proto-registry.js';
 import { buildInstanceFlags, buildProductTable } from './unbounded-tile-residency.js';
+import type { TileNeed } from './unbounded-tile-room.js';
 import type {
   ResidentFlatPageGpu,
   ResidentInstancedGroupGpu,
@@ -35,6 +36,8 @@ export interface TileUploadContext {
   productBudgetBytes: number;
   defaultModelIndex: number;
   validateFederatedIds?: (modelIndex: number, activeGroups: ReadonlyArray<{ bytes: Uint8Array; count: number }>) => void;
+  /** Makes room for the whole tile before anything is allocated. `false` when the upload can't go on now. */
+  makeRoom?: (need: TileNeed) => boolean;
   requestEviction: (neededPoolBytes: number, neededProductBytes: number, protectTileId: number) => void;
 }
 
@@ -147,27 +150,27 @@ function resolvePreflightProtos(
   return { pinnedExisting: Array.from(pinnedExisting), groupTargets };
 }
 
-function estimateTilePoolBytes(
+/** The pages of each buffer the tile takes from the pool for tiles, in the order in which they are allocated. `null` when one is longer than a slab. */
+function tilePoolSlices(
   payload: UnboundedTilePayload,
   activeGroups: ReadonlyArray<ActiveInstancedGroup>,
   slabCapBytes: number,
-  budgetBytes: number,
-): number | null {
-  let total = 0;
+): number[] | null {
+  const slices: number[] = [];
   for (const pg of [...payload.opaquePages, ...payload.transparentPages]) {
     if (pg.vertices.byteLength === 0) continue;
     const vb = pageRoundedBytes(pg.vertices.byteLength);
     const ib = pageRoundedBytes(pg.indices.byteLength);
     if (vb > slabCapBytes || ib > slabCapBytes) return null;
-    total += vb + ib;
+    slices.push(vb / GPU_PAGE_BYTES, ib / GPU_PAGE_BYTES);
   }
   for (const { bytes, count } of activeGroups) {
     const ib = pageRoundedBytes(bytes.byteLength);
     const fl = pageRoundedBytes(count * 4);
     if (ib > slabCapBytes || fl > slabCapBytes) return null;
-    total += ib + fl;
+    slices.push(ib / GPU_PAGE_BYTES, fl / GPU_PAGE_BYTES);
   }
-  return total <= budgetBytes ? total : null;
+  return slices;
 }
 
 function createVerifiedProductBuffer(
@@ -231,24 +234,26 @@ export function uploadTileToGpu(
   ctx.validateFederatedIds?.(tileModelIndex, activeGroups);
 
   // Phase 0b: Impossible-size rejection (no eviction) + residency budget check.
-  const neededProdBytes = payload.productIds.length > 0
-    ? Math.max(UNBOUNDED_PRODUCT_ENTRY_BYTES, payload.productIds.length * UNBOUNDED_PRODUCT_ENTRY_BYTES)
-    : 0;
+  const neededProdBytes = payload.productIds.length * UNBOUNDED_PRODUCT_ENTRY_BYTES;
   if (neededProdBytes > ctx.productBudgetBytes) return null;
-  const neededPoolBytes = estimateTilePoolBytes(
-    payload, activeGroups, ctx.tilePool.slabCapBytes, ctx.tilePool.budgetBytes,
-  );
-  if (neededPoolBytes === null) return null;
+  const tileSlices = tilePoolSlices(payload, activeGroups, ctx.tilePool.slabCapBytes);
+  if (!tileSlices) return null;
+  const neededPoolBytes = tileSlices.reduce((sum, pages) => sum + pages, 0) * GPU_PAGE_BYTES;
+  if (neededPoolBytes > ctx.tilePool.budgetBytes) return null;
+
+  // Phase 0c: Resolve exact prototype identities for every active instance group BEFORE evicting or committing.
+  const preflight = resolvePreflightProtos(payload, activeGroups, ctx.protos);
+  if (!preflight) return null;
+  if (ctx.makeRoom && !ctx.makeRoom({
+    tileId: payload.tileId, tileSlices, productBytes: neededProdBytes,
+    shapes: payload.prototypes, residentShapes: preflight.pinnedExisting,
+  })) return null;
   if (neededProdBytes > 0 && ctx.currentProductBytes + neededProdBytes > ctx.productBudgetBytes) {
     ctx.requestEviction(0, neededProdBytes, payload.tileId);
     return null;
   }
 
-  // Phase 1a: Resolve exact prototype identities for every active instance group BEFORE committing.
-  const preflight = resolvePreflightProtos(payload, activeGroups, ctx.protos);
-  if (!preflight) return null;
-
-  // Phase 1b: Reserve ALL tile GPU page slices atomically BEFORE any prototype registration or GPU writes.
+  // Phase 1a: Reserve ALL tile GPU page slices atomically BEFORE any prototype registration or GPU writes.
   const claimed: GpuPageSlice[] = [];
   const alloc = (bytes: number): GpuPageSlice | null => {
     const slice = ctx.tilePool.allocate(bytes);
@@ -296,8 +301,8 @@ export function uploadTileToGpu(
     plannedInst.push({ grp, bytes, transparent, target: preflight.groupTargets[i]!, count, ibSlice, instFlagsSlice });
   }
 
-  // Phase 1c: Pin referenced resident prototypes, then reserve protoPool slices.
-  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek, ctx.frameCounter);
+  // Phase 1b: Pin referenced resident prototypes, then reserve protoPool slices.
+  for (const ek of preflight.pinnedExisting) ctx.protos.addRef(ek);
   let pinnedProtoKeys: number[] = [];
   try {
     const plannedProtos = ctx.protos.planRegisterBatch(payload.prototypes);
@@ -324,7 +329,7 @@ export function uploadTileToGpu(
     }
 
     // Phase 2: Commit prototypes, GPU writes, and bound instance groups.
-    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos, ctx.frameCounter);
+    pinnedProtoKeys = ctx.protos.commitPlannedBatch(plannedProtos);
     const commitPages = (planned: PlannedFlatPage[]): ResidentFlatPageGpu[] => planned.map((p) => {
       ctx.tilePool.upload(p.vb, p.vertices);
       ctx.tilePool.upload(p.ib, p.idxBytes);
@@ -352,7 +357,7 @@ export function uploadTileToGpu(
       const flags = buildInstanceFlags(expressIds, ctx.vis);
       ctx.tilePool.upload(ibSlice, bytes);
       ctx.tilePool.upload(instFlagsSlice, new Uint8Array(flags.buffer, flags.byteOffset, flags.byteLength));
-      ctx.protos.addRef(protoKey, ctx.frameCounter);
+      ctx.protos.addRef(protoKey);
       instancedGroups.push({ protoKey, ibSlice, instFlagsSlice, expressIds, instanceCount: count, transparent });
       instTriangles += count * proto.triangles;
     }

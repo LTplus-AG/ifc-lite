@@ -6,6 +6,8 @@ import { EntityExtractor, type IfcEntity } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import type { RoundedSlots } from './rounded-records.js';
+import type { SourceLineMutations } from './step-export-types.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { serializeEntityArgs } from './attribute-real-slots.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
@@ -14,15 +16,22 @@ import { stepString } from './schema-converter-structural-source.js';
 
 export function nativeSetLine(ctx: PropertySetContext, id: number, sourceSchema: IfcSchemaVersion,
   attributeMutations?: Map<string, string>, warnings: string[] = []): string {
+  return nativeSetRecord(ctx, id, sourceSchema, attributeMutations, warnings).text;
+}
+
+/** {@link nativeSetLine} with the class it is written as and the values that were rounded in it. */
+function nativeSetRecord(ctx: PropertySetContext, id: number, sourceSchema: IfcSchemaVersion,
+  attributeMutations?: Map<string, string>, warnings: string[] = []): Pick<SourceLineMutations, 'text' | 'rounded'> {
+  const rounded: RoundedSlots = new Map();
   const created = ctx.mutationView?.getNewEntity?.(id);
   const original = created
-    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema)});`
+    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded)});`
     : entityLineText(ctx, id);
   if (original === null) throw new Error(`Type quantity source #${id} is unreadable`);
   // @raw-entity-enumeration-ok original source type for canonical mutation serialization; created records use their authored type above
   return applySourceLineMutationsReported(ctx.applySourceLineMutations, warnings, id,
     original, created?.type ?? ctx.dataStore.entityIndex.byId.get(id)?.type ?? '', attributeMutations,
-    sourceSchema, ctx.mutationView !== null).text;
+    sourceSchema, ctx.mutationView !== null, rounded);
 }
 
 export function decodeNativeSetLine(line: string, id: number): IfcEntity {
@@ -95,13 +104,18 @@ function thirdLiteral(line: string, type: SetClass): string | null {
 
 /** The current raw set may have been authored, renamed or retyped during this session (#9352). */
 export function currentSetLine(ctx: PropertySetContext, id: number): string | null {
+  return currentSetRecord(ctx, id)?.text ?? null;
+}
+
+/** {@link currentSetLine} with the values that were rounded in it. */
+export function currentSetRecord(ctx: PropertySetContext, id: number): Pick<SourceLineMutations, 'text' | 'rounded'> | null {
   const view = ctx.mutationView;
   const attributes = view?.getAttributeMutationsForEntity?.(id) ?? [];
   const edited = view?.getNewEntity?.(id) || view?.getPositionalMutationsForEntity?.(id)?.size || attributes.length;
   if (!edited) {
     const line = entityLineText(ctx, id);
     // A retype alone still goes through the overlay; an unreadable source stays null.
-    if (line === null || !view?.getEntityTypeMutation?.(id)) return line;
+    if (line === null || !view?.getEntityTypeMutation?.(id)) return line === null ? null : { text: line };
   }
-  return nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])));
+  return nativeSetRecord(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, new Map(attributes.map(m => [m.name, m.value])));
 }

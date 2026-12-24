@@ -18,6 +18,8 @@ export interface CompositionReplacement {
   requireIdle?: boolean;
   /** Called only after this primary load has cleared the previous scene. */
   onPrimaryReset?: () => void;
+  /** What Retry on the error card does, when the caller decides again instead of repeating the load. */
+  retry?: () => Promise<unknown>;
 }
 
 export interface IfcxOverlayAddOptions extends CompositionReplacement {

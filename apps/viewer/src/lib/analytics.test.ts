@@ -2392,10 +2392,10 @@ describe('scrubEvent — handled WebGL degradation (#2354)', () => {
 });
 
 // ── before_send wiring ──────────────────────────────────────────────────────
-// The two skew gates are unit-tested in isolation (chunk-version-skew.test.ts,
-// wasm-skew-noise.test.ts). What only a test of `beforeSend` itself can catch is
-// the gate being DISCONNECTED from the pipeline: delete the call in analytics.ts
-// and every isolated test still passes while the noise silently returns.
+// The skew gate is unit-tested in isolation (chunk-version-skew.test.ts). What
+// only a test of `beforeSend` itself can catch is the gate being DISCONNECTED
+// from the pipeline: delete the call in analytics.ts and every
+// isolated test still passes while the noise silently returns.
 describe('beforeSend - chunk-skew gate wiring', () => {
   it('drops an exception captured while a chunk-skew reload is in flight', () => {
     __setChunkReloadPendingForTests(Date.now());

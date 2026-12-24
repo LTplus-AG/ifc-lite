@@ -13,9 +13,9 @@
  */
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
-import { Move3d, X } from 'lucide-react';
-import { IconButton } from '@/components/ui/icon-button';
-import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { Move3d } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
+import { useAssistantAction } from '@/components/viewer/assistant/AssistantAction';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -28,6 +28,7 @@ interface PlacementPanelProps {
 }
 
 export function PlacementPanel({ onClose }: PlacementPanelProps) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const repositionOpen = useViewerStore((s) => s.repositionOpen);
   const cesiumPlacementEditMode = useViewerStore((s) => s.cesiumPlacementEditMode);
@@ -46,16 +47,13 @@ export function PlacementPanel({ onClose }: PlacementPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b p-3">
-        <Move3d className="h-4 w-4 text-muted-foreground" />
-        <span className="flex-1 text-sm font-medium">{t('placementPanel.title')}</span>
-        <AssistantAction />
-        {onClose && (
-          <IconButton variant="ghost" size="icon" className="h-6 w-6" onClick={onClose} label={t('placementPanel.headerCloseTitle')}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<Move3d />}
+        title={t('placementPanel.title')}
+        actions={[assistantAction]}
+        onClose={onClose}
+        closeLabel={t('placementPanel.headerCloseTitle')}
+      />
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as 'local' | 'georeference')} className="flex flex-1 flex-col overflow-hidden">
         <div className="px-2 pt-2">

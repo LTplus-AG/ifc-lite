@@ -2,6 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isSeededSnapshot } from '@/lib/object-count';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { peekViewerStore } from '@/store/viewerStoreHandle';
+
 /** What is asked for its scene: the renderer, or a part of it. */
 type SceneHost = { getScene?: () => object | null | undefined };
 
@@ -23,4 +27,22 @@ export function sceneHoldsReleasedShapes(renderer: SceneHost): boolean {
   if (sceneGeometryReleased(renderer)) return true;
   const scene = renderer.getScene?.() as { getReleasedInstanceModelIndices?: () => number[] } | null | undefined;
   return (scene?.getReleasedInstanceModelIndices?.().length ?? 0) > 0;
+}
+
+/** Whether any visible model keeps its flat meshes in a browser-stored copy (#14770). */
+export function hasVisibleStoredFlatModels(): boolean {
+  const state = peekViewerStore()?.getState();
+  if (!state) return false;
+  for (const model of state.models.values()) {
+    if (model.visible === false || !model.geometryResult) continue;
+    if ((model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore)) || isSeededSnapshot(model.geometryResult)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether measuring and snapping must read shapes back asynchronously (released or reopened stored copy). */
+export function sceneNeedsMeasureReadback(renderer: SceneHost): boolean {
+  return sceneHoldsReleasedShapes(renderer) || hasVisibleStoredFlatModels();
 }

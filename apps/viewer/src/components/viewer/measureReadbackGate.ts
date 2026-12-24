@@ -20,7 +20,7 @@
  */
 
 import type { Renderer } from '@ifc-lite/renderer';
-import { sceneHoldsReleasedShapes } from '@/lib/geometry-backing/scene-released';
+import { sceneNeedsMeasureReadback } from '@/lib/geometry-backing/scene-released';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import type { ReadbackKind } from './measureReadback.js';
 
@@ -46,7 +46,7 @@ export const answered = (outcome: string): boolean => outcome === 'fed' || outco
 /** Run `action` now (resident), or after reading (x, y) back. Returns true if deferred. */
 export function runWithReadback(renderer: Renderer, x: number, y: number, visibility: Visibility, action: () => void,
   stillValid: () => boolean = () => true, kind: 'preview' | 'placement' = 'preview', skipped: () => void = () => {}): boolean {
-  if (!sceneHoldsReleasedShapes(renderer)) { action(); return false; }
+  if (!sceneNeedsMeasureReadback(renderer)) { action(); return false; }
   const mine = epoch;
   const valid = () => (kind === 'placement' || mine === epoch) && stillValid();
   chain = chain.then(async () => {
@@ -70,7 +70,7 @@ export function runWithReadback(renderer: Renderer, x: number, y: number, visibi
  */
 export function hoverWithReadback(renderer: Renderer, x: number, y: number, visibility: Visibility, run: () => void,
   stillValid: () => boolean, clear: () => void): void {
-  if (!sceneHoldsReleasedShapes(renderer)) { run(); return; }
+  if (!sceneNeedsMeasureReadback(renderer)) { run(); return; }
   const mine = ++hoverRead;
   void feed(renderer, x, y, visibility).then((outcome) => {
     if (mine !== hoverRead || !stillValid()) return;
@@ -83,7 +83,7 @@ export function hoverWithReadback(renderer: Renderer, x: number, y: number, visi
  * double-click finish must see the points of the clicks before it, which a released scene places later.
  */
 export function afterPlacements(renderer: Renderer, action: () => void, stillValid: () => boolean): void {
-  if (!sceneHoldsReleasedShapes(renderer)) { action(); return; }
+  if (!sceneNeedsMeasureReadback(renderer)) { action(); return; }
   chain = chain.then(() => { if (stillValid()) action(); }).catch((error: unknown) => console.error('[Measure] Finish failed', error));
 }
 

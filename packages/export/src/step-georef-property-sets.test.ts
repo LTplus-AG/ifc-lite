@@ -147,6 +147,37 @@ describe('georeferencing property sets beside written records (#14603)', () => {
     expect(stats.warnings.join('\n')).toContain('(ePSet_RigidOperation) were not updated');
   });
 
+  it('takes no property from a comment in the list of a set', async () => {
+    const commented = CONVERSION.replace('(#50,#51,', '(#50,/* was #999, #98 */#51,');
+    const { text, stats } = await write(`${commented}\n${CRS}\n#98=IFCPROPERTYSINGLEVALUE('Removed',$,IFCLABEL('x'),$);`, METRE_EDIT);
+    const [{ line, values }] = sets(text, 'ePSet_MapConversion');
+    expect(Object.keys(values).sort()).toEqual(['Eastings', 'Northings', 'OrthogonalHeight', 'Scale', 'Surveyor']);
+    expect(line).not.toMatch(/#(98|999)\b/);
+    expect(stats.warnings.join('\n')).not.toContain(NOT_UPDATED);
+  });
+
+  for (const [what, records] of [
+    ['a list of values', CONVERSION.replace("IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(1000.),$)", "IFCPROPERTYLISTVALUE('Eastings','measured',(IFCLENGTHMEASURE(1000.),IFCLENGTHMEASURE(1001.)),$)")],
+    ['a property that is not in the file', CONVERSION.replace(/#50=.*\n/, '')],
+    ['a list that is no list of references', CONVERSION.replace('(#50,#51,#52,#53)', "(#50,'x')")],
+  ]) {
+    it(`leaves every set as it is, with a warning, beside ${what}`, async () => {
+      const source = `${records}\n${CRS}`;
+      const { text, stats } = await write(source, METRE_EDIT);
+      for (const line of source.split('\n')) expect(text).toContain(line);
+      expect(text).toContain('IFCMAPCONVERSION(');
+      expect(stats.warnings.filter((warning) => warning.includes(NOT_UPDATED) && warning.includes('other than an IfcPropertySingleValue'))).toHaveLength(1);
+    });
+  }
+
+  it('still updates a set whose other property holds a list of values', async () => {
+    const records = CONVERSION.replace("IFCPROPERTYSINGLEVALUE('Surveyor',$,IFCLABEL('J. Doe'),$)", "IFCPROPERTYLISTVALUE('Surveyor',$,(IFCLABEL('J. Doe'),IFCLABEL('R. Roe')),$)");
+    const { text, stats } = await write(`${records}\n${CRS}`, METRE_EDIT);
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('Eastings','measured',IFCLENGTHMEASURE(5.),$)");
+    expect(text).toContain("#53=IFCPROPERTYLISTVALUE('Surveyor',$,(IFCLABEL('J. Doe'),IFCLABEL('R. Roe')),$);");
+    expect(stats.warnings.join('\n')).not.toContain(NOT_UPDATED);
+  });
+
   it('leaves the sets when the unit of the records has no name to state', async () => {
     const records = `${CONVERSION}\n${CRS}
 #90=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);

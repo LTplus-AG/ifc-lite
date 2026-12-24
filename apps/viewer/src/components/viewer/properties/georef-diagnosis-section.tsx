@@ -186,7 +186,8 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     const batch = newMutationBatchId();
     const { projectedCRS, mapConversion, site } = item.fix.writes;
     const refused = projectedCRS.length || mapConversion.length
-      ? georefEditRefusal(useViewerStore.getState().models.get(modelId)?.ifcDataStore, projectedCRS) : null;
+      ? georefEditRefusal(useViewerStore.getState().models.get(modelId)?.ifcDataStore, projectedCRS,
+        useViewerStore.getState().georefMutations.get(modelId)?.mapConversion) : null;
     if (refused) {
       toast.error(shownRefusal(refused, t));
       return;

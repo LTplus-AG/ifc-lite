@@ -41,6 +41,7 @@ pub(crate) use retype::predefined_type_members;
 mod extract;
 mod generate;
 mod georef;
+mod georef_set_members;
 mod georef_set_units;
 mod georef_sets;
 mod jsval;

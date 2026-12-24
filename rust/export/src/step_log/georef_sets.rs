@@ -19,16 +19,15 @@ use std::borrow::Cow;
 use ifc_lite_core::slot;
 
 use crate::schema_ifc2x3_records::num;
-use crate::schema_structural_links::{slot_ref, slot_unset};
-use crate::schema_structural_values::step_string;
+use crate::schema_structural_links::slot_ref;
 use crate::step_text::quoted;
 
+use super::georef_set_members::{inner_text, nominal, read_members, said, Member};
 use super::georef_set_units::{length_unit, project_length_unit, written_unit};
 use super::jsval::{json_to_js_string, to_step_real};
 use super::lines::{read_slots, replace_argument};
 use super::live_members::{current_line, current_set_name};
 use super::pass::Pass;
-use super::readers::hash_ids;
 use super::values::Unwritable;
 use super::wire::GeorefMutations;
 
@@ -41,6 +40,7 @@ const CRS_TEXTS: [&str; 6] = ["Name", "Description", "GeodeticDatum", "VerticalD
 const SESSION_EDITED: &str = "they were edited in this session and are written as edited.";
 const NOT_THE_SAME_KIND: &str = "they describe a rigid operation or a geographic coordinate reference system, which cannot hold a map conversion.";
 const NO_UNIT: &str = "the length unit of the map coordinates cannot be named or read.";
+const NOT_REWRITABLE: &str = "one of their properties cannot be read, or states its value as something other than an IfcPropertySingleValue.";
 const OTHER_COPIES: &str = "another set of the same name states another georeference.";
 
 /// `GEOREF_PSET_NAMES`, matched in any casing.
@@ -71,13 +71,6 @@ impl Key {
     }
 }
 
-struct Member {
-    id: u32,
-    slots: Option<Vec<String>>,
-    /// The Name between its quotes, as written.
-    name: Option<String>,
-}
-
 struct SetRecord {
     id: u32,
     key: Key,
@@ -88,6 +81,15 @@ struct SetRecord {
 impl SetRecord {
     fn has(&self, name: &str) -> bool {
         self.members.iter().any(|m| m.name.as_deref() == Some(name))
+    }
+
+    /// `canTake`: whether every member can be read, and each one `wanted` names is the single value a rewrite writes.
+    fn can_take(&self, wanted: &[(&'static str, String)]) -> bool {
+        self.members.iter().all(|m| match (&m.ty, &m.name) {
+            (None, _) => false,
+            (Some(ty), Some(name)) => ty == "IFCPROPERTYSINGLEVALUE" || !wanted.iter().any(|(n, _)| n == name),
+            (Some(_), None) => true,
+        })
     }
 }
 
@@ -120,6 +122,7 @@ pub(crate) fn update(pass: &mut Pass<'_, '_>, g: &GeorefMutations, regenerated: 
         push_new(&mut edited, name.clone());
     }
     let mut sets: Vec<SetRecord> = Vec::new();
+    let mut unreadable: Vec<String> = Vec::new();
     for id in pass.of_type("IFCPROPERTYSET") {
         if pass.skip.contains(&id) {
             continue;
@@ -130,9 +133,12 @@ pub(crate) fn update(pass: &mut Pass<'_, '_>, g: &GeorefMutations, regenerated: 
             push_new(&mut edited, name);
             continue;
         }
-        let Some(line) = current_line(pass, id)?.map(Cow::into_owned) else { continue };
-        let Some(members) = read_members(pass, &line)? else { continue };
-        sets.push(SetRecord { id, key, line, members });
+        let line = current_line(pass, id)?.map(Cow::into_owned);
+        let members = line.as_deref().map(|line| read_members(pass, line)).transpose()?.flatten();
+        match (line, members) {
+            (Some(line), Some(members)) => sets.push(SetRecord { id, key, line, members }),
+            _ => push_new(&mut unreadable, key.name().to_string()),
+        }
     }
     let mut present: Vec<String> = Vec::new();
     for set in &sets {
@@ -143,6 +149,13 @@ pub(crate) fn update(pass: &mut Pass<'_, '_>, g: &GeorefMutations, regenerated: 
             push_new(&mut edited, name);
         }
         leave(pass, &edited, SESSION_EDITED);
+        return Ok(());
+    }
+    if !unreadable.is_empty() {
+        for name in unreadable {
+            push_new(&mut present, name);
+        }
+        leave(pass, &present, NOT_REWRITABLE);
         return Ok(());
     }
     if sets.is_empty() {
@@ -201,13 +214,22 @@ pub(crate) fn update(pass: &mut Pass<'_, '_>, g: &GeorefMutations, regenerated: 
     let label = unit.and_then(|u| u.label).map_or_else(|| "$".to_string(), |label| format!("IFCLABEL({})", quoted(&label)));
     reference.push(("MapUnit", label));
 
-    // The set that takes a value neither operation set has yet: the plain one, which readers prefer.
-    let home = operation.last().copied();
-    let stated = |name: &str| operation.iter().filter_map(|&key| first(key)).any(|at| sets[at].has(name));
     let mut naming = placement.clone();
     if projected {
         naming.push(target);
     }
+    // Before anything is rewritten: a value in another form (IfcPropertyListValue, ...) holds more than one value could keep.
+    if sets.iter().any(|set| match set.key {
+        Key::Projected => !set.can_take(&reference),
+        key => operation.contains(&key) && !set.can_take(&naming),
+    }) {
+        leave(pass, &present, NOT_REWRITABLE);
+        return Ok(());
+    }
+
+    // The set that takes a value neither operation set has yet: the plain one, which readers prefer.
+    let home = operation.last().copied();
+    let stated = |name: &str| operation.iter().filter_map(|&key| first(key)).any(|at| sets[at].has(name));
     let mut others = false;
     for (at, set) in sets.iter().enumerate() {
         if set.key != Key::Projected && !operation.contains(&set.key) {
@@ -267,23 +289,6 @@ fn final_line(pass: &Pass<'_, '_>, id: u32) -> Result<Option<String>, Unwritable
     Ok(Some(pass.mutated_line(id, &line, &mut Vec::new())?.0))
 }
 
-fn read_members(pass: &Pass<'_, '_>, line: &str) -> Result<Option<Vec<Member>>, Unwritable> {
-    let Some((_, slots)) = read_slots(line) else { return Ok(None) };
-    let Some(list) = slots.get(slot::IfcPropertySet::HAS_PROPERTIES.index()) else { return Ok(None) };
-    let mut members = Vec::new();
-    for id in hash_ids(list) {
-        let slots = current_line(pass, id)?.and_then(|line| read_slots(&line)).map(|(_, slots)| slots);
-        let name = slots.as_ref().and_then(|s| inner_text(s.first()?)).map(str::to_string);
-        members.push(Member { id, slots, name });
-    }
-    Ok(Some(members))
-}
-
-/// `stepString`: the text of a STEP string token between its quotes, as written.
-fn inner_text(token: &str) -> Option<&str> {
-    step_string(token)?.strip_prefix('\'')?.strip_suffix('\'')
-}
-
 /// A string slot as a property value.
 fn text(token: Option<&String>, name: &str) -> String {
     match token.and_then(|t| inner_text(t)).filter(|value| !value.is_empty()) {
@@ -317,40 +322,6 @@ fn conversion_values(slots: &[String], factor: f64) -> Result<Wanted, Unwritable
         out.push((*name, token));
     }
     Ok(out)
-}
-
-/// What a NominalValue says, without its measure type.
-#[derive(PartialEq)]
-enum Said<'a> {
-    Nothing,
-    Number(f64),
-    Text(&'a str),
-    Other(&'a str),
-}
-
-fn said(token: Option<&String>) -> Said<'_> {
-    let Some(token) = token.filter(|t| !slot_unset(t)) else { return Said::Nothing };
-    let trimmed = token.trim();
-    let inner = trimmed
-        .split_once('(')
-        .filter(|(ty, _)| {
-            let ty = ty.trim();
-            !ty.is_empty() && ty.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
-        .and_then(|(_, rest)| rest.strip_suffix(')'))
-        .unwrap_or(token);
-    match inner_text(inner) {
-        Some("") => Said::Nothing,
-        Some(value) => Said::Text(value),
-        None => match num(inner).filter(|n| n.is_finite()) {
-            Some(n) => Said::Number(n),
-            None => Said::Other(inner),
-        },
-    }
-}
-
-fn nominal(member: &Member) -> Option<&String> {
-    member.slots.as_ref()?.get(slot::IfcPropertySingleValue::NOMINAL_VALUE.index())
 }
 
 fn same_values(a: &SetRecord, b: &SetRecord) -> bool {

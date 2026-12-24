@@ -118,6 +118,7 @@ export const pack19En = {
   'properties.georef.unknownInFile': 'The georeferencing in this model\'s file could not be read, so an edit could overwrite its coordinates. Open the IFC file itself to edit it.',
   'properties.georef.unknownMapUnit': 'The map unit "{unit}" cannot be written to an IFC file. Choose another unit.',
   'properties.georef.axisNeedsPair': 'XAxisAbscissa and XAxisOrdinate describe the rotation only together, and this file states neither or only one. Set the model rotation as an angle instead.',
+  'properties.georef.positionFirst': 'This file names its coordinate reference system but no position, so this value cannot be saved on its own. Enter the position of the model first.',
   'properties.georef.noProjectedCrs': 'No projected CRS',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'This model is georeferenced twice. IFClite corrected it.',

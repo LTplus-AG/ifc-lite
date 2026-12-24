@@ -10,6 +10,7 @@
  */
 import { extractGeoreferencingOnDemand, inferMapUnitScaleFromLabel, normalizeMapUnitName, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
 import { refusal, type Refusal } from '@/lib/refusal';
+import { CRS_FIELDS, declaresOnlyCrsInSets } from './complete-position';
 
 /** Without its STEP source (or a pre-extracted result, `null` for none) a store cannot say whether it is georeferenced. */
 export function georeferenceKnowable(store: IfcDataStore | null | undefined): store is IfcDataStore {
@@ -28,6 +29,11 @@ export function georefEditRefusal(
   const turns = edited('xAxisAbscissa') !== undefined || edited('xAxisOrdinate') !== undefined;
   // One component alone is no direction (`mapAxisPair`), and the other one is not ours to make up (#14849).
   if (turns && (stated('xAxisAbscissa') === undefined || stated('xAxisOrdinate') === undefined)) return refusal('properties.georef.axisNeedsPair');
+  // The changed CRS is written as a new record with a position, and this file states none: a 0 would be ours. Another CRS
+  // (a new name) starts a new georeference, as in a file without one, at the 0 the panel then shows.
+  const placed = (['eastings', 'northings', 'orthogonalHeight'] as const).every((field) => pending?.[field] !== undefined);
+  if (!placed && edited('name') === undefined && fields.some(({ field }) => CRS_FIELDS.some((name) => name === field))
+    && declaresOnlyCrsInSets(store, extractGeoreferencingOnDemand(store))) return refusal('properties.georef.positionFirst');
   const unit = edited('mapUnit');
   if (unit === undefined || String(unit).trim() === '') return null;
   // The names the reader resolves are the names the export writes; any other leaves MapUnit empty, which is the project unit.

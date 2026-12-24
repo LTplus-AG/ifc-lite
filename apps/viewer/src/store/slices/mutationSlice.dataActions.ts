@@ -14,7 +14,7 @@ import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
-import { georefCompletion, type GeorefCompletion } from '@/lib/geo/complete-position.js';
+import { declaresOnlyCrsInSets, georefCompletion, type GeorefCompletion } from '@/lib/geo/complete-position.js';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal.js';
 import { followMapUnit, stateMapUnit } from '@/lib/geo/map-unit-change.js';
 import { isFilledGeorefValue, noteGeorefEdit } from './georef-edit-notes.js';
@@ -94,8 +94,8 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
         propName: entry.field,
         psetName: entry.entity,
       }));
-      const source = dataStore ? extractGeoreferencingOnDemand(dataStore)?.source : undefined;
-      const noRecord = source === 'ePSetMapConversion' || source === 'siteLocation';
+      const stated = dataStore ? extractGeoreferencingOnDemand(dataStore) : null;
+      const noRecord = stated?.source === 'ePSetMapConversion' || stated?.source === 'siteLocation' || declaresOnlyCrsInSets(dataStore, stated);
       nextMutations.forEach((mutation, i) => noteGeorefEdit(mutation, {
         filled: written[i].filled === true,
         undoClears: noRecord && wasPending(written[i].entity, written[i].field) === undefined,

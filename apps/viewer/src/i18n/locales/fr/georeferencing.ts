@@ -53,6 +53,7 @@ export const georeferencingFr = {
   'properties.georef.unknownInFile': 'Le géoréférencement du fichier de ce modèle n’a pas pu être lu : une modification pourrait écraser ses coordonnées. Ouvrez le fichier IFC lui-même pour le modifier.',
   'properties.georef.unknownMapUnit': 'L’unité de carte « {unit} » ne peut pas être écrite dans un fichier IFC. Choisissez une autre unité.',
   'properties.georef.axisNeedsPair': 'XAxisAbscissa et XAxisOrdinate ne décrivent la rotation qu’ensemble, et ce fichier n’en indique aucun ou un seul. Saisissez plutôt la rotation du modèle sous forme d’angle.',
+  'properties.georef.positionFirst': 'Ce fichier indique son système de coordonnées de référence mais aucune position : cette valeur ne peut pas être enregistrée seule. Saisissez d’abord la position du modèle.',
   'properties.georef.noProjectedCrs': 'Aucun SRC projeté',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'Ce modèle est géoréférencé deux fois. IFClite l’a corrigé.',

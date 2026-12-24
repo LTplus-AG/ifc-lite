@@ -285,3 +285,41 @@ it('#14849 one axis component alone is refused, and either one can be edited onc
     assert.equal(set('eastings', 2600100), undefined, 'the lone component does not block another field');
   }, PLACED.replace('430.,0.,1.,$', '430.,$,$,$'));
 });
+
+/** The CRS in a property set, no position anywhere; the project is in millimetres, the map in metres. */
+const EPSET_CRS_ONLY = EPSET_PLACED.replace(/#5[2-5]=.*\n/g, '').replace("#51=", "#56=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);\n#51=")
+  .replace('(#50));', '(#50,#56));').replace('.LENGTHUNIT.,$,.METRE.', '.LENGTHUNIT.,.MILLI.,.METRE.');
+
+it('#14603 a CRS detail is refused when the file names its CRS in a property set and no position', async () => {
+  await withModel(async (dataStore) => {
+    const stated = extractGeoreferencingOnDemand(dataStore);
+    assert.deepEqual([stated?.projectedCRS?.name, stated?.mapConversion], ['EPSG:2056', undefined], 'the fixture');
+    const datum = () => useViewerStore.getState().setGeorefField('m', 'projectedCRS', 'verticalDatum', 'EPSG:5728')?.message?.labelKey;
+    assert.equal(datum(), 'properties.georef.positionFirst');
+    assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
+    assert.equal(useViewerStore.getState().undoStacks.get('m'), undefined);
+
+    // With a position the declared CRS goes along, and the datum can be set.
+    const s = useViewerStore.getState();
+    assert.equal(s.setGeorefFields('m', 'mapConversion', [{ field: 'eastings', value: 2600000 }, { field: 'northings', value: 1200000 }]), null);
+    assert.equal(datum(), undefined);
+    const geo = await exported(dataStore, useViewerStore.getState().georefMutations.get('m'));
+    assert.equal(geo?.source, 'mapConversion');
+    assert.deepEqual([geo?.projectedCRS?.name, geo?.projectedCRS?.mapUnitScale, geo?.projectedCRS?.verticalDatum], ['EPSG:2056', 1, 'EPSG:5728']);
+    assert.deepEqual([geo?.mapConversion?.eastings, geo?.mapConversion?.northings, geo?.mapConversion?.scale], [2600000, 1200000, 0.001]);
+    useViewerStore.getState().undo('m');
+    useViewerStore.getState().undo('m');
+    assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
+  }, EPSET_CRS_ONLY);
+});
+
+it('#14603 undoing another CRS picked for such a file leaves nothing pending, so the file still exports', async () => {
+  await withModel(async (dataStore) => {
+    assert.equal(useViewerStore.getState().setGeorefField('m', 'projectedCRS', 'name', 'EPSG:21781', 'EPSG:2056'), null);
+    const picked = useViewerStore.getState().georefMutations.get('m');
+    assert.deepEqual([picked?.projectedCRS?.name, picked?.projectedCRS?.mapUnit, picked?.mapConversion?.eastings], ['EPSG:21781', 'METRE', 0]);
+    useViewerStore.getState().undo('m');
+    assert.equal(useViewerStore.getState().georefMutations.get('m'), undefined);
+    assert.equal((await exported(dataStore, undefined))?.projectedCRS?.name, 'EPSG:2056');
+  }, EPSET_CRS_ONLY);
+});

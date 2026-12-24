@@ -18,7 +18,7 @@
  */
 
 import { coverageReason, type QuantityCoverage } from './properties/quantity-coverage';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Scissors, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
@@ -127,8 +127,11 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
   // the second one's Split button — a dead control with an explanation for
   // somebody else's element.
   const identity = `${globalId}|${zoneSetRevision(zoneSet)}`;
-  const [local, setLocal] = useState<{ key: string; refusal: string | null }>({ key: identity, refusal: null });
+  const [local, setLocal] = useState<{ key: string; refusal: string | null; error: string | null }>({ key: identity, refusal: null, error: null });
+  const runningRef = useRef(false);
+  const [running, setRunning] = useState(false);
   const refusal = local.key === identity ? local.refusal : null;
+  const errorMessage = local.key === identity ? local.error : null;
   const volume = useVolumeFormatter(projectUnits, unitDisplayOverrides);
 
   const entry = validEntry(cache, zoneSet);
@@ -183,14 +186,32 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
             {t('zonesPanel.volumeBreakdown.unknownReasonMessage', { reason })}
           </p>
         )}
+        {errorMessage && (
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <TriangleAlert className="h-3.5 w-3.5" />
+            {errorMessage}
+          </p>
+        )}
         {!reason && (
           <Button
             size="sm"
             variant="outline"
             className="h-7 text-xs"
+            disabled={running}
             onClick={() => {
-              const result = computeElement(zoneSet, globalId);
-              setLocal({ key: identity, refusal: result.refusal });
+              if (runningRef.current) return;
+              runningRef.current = true;
+              setRunning(true);
+              void computeElement(zoneSet, globalId).then(
+                (result) => { setLocal({ key: identity, refusal: result.refusal, error: null }); },
+                (error: unknown) => {
+                  console.error('[zones] element apportionment failed', error);
+                  setLocal({ key: identity, refusal: null, error: error instanceof Error ? error.message : String(error) });
+                },
+              ).finally(() => {
+                runningRef.current = false;
+                setRunning(false);
+              });
             }}
           >
             <Scissors className="h-3.5 w-3.5 mr-1.5" /> {t('zonesPanel.volumeBreakdown.splitButton')}

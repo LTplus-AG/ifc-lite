@@ -40,6 +40,7 @@ import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.j
 import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { decideCacheHit } from './cacheTier.js';
+import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import {
@@ -357,6 +358,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       () => supersession?.stop(),
     );
     if (useViewerStore.getState().models.get(modelId)?.ifcDataStore === dataStore) {
+      void holdStoredModel(adoptedEntry.key, modelId); // its entry in the other store stays too (#14851)
       const release = stream.release;
       const unsubscribe = useViewerStore.subscribe(state => {
         if (state.models.get(modelId)?.ifcDataStore === dataStore) return;

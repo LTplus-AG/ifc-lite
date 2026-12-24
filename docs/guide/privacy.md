@@ -23,6 +23,9 @@ All four live in your browser's IndexedDB. None of it is sent off-device unless 
 | `ifc-lite:has-loaded-model` | localStorage | One flag hides the first-use tips after a model loads. Existing recent files count as prior use when no flag exists. No file details are stored in this flag. | Until site data is cleared |
 | `ifc-lite-file-cache` | IndexedDB (plus names, sizes and times in localStorage) | The model files you opened recently, so the recent files list can reopen them without the file picker | Up to five recent files, each at most 150 MiB |
 | `ifc-lite-cache` | IndexedDB | Parsed data and geometry for eligible local IFC loads of 10 MiB or more, keyed by a source fingerprint, for faster reopening | Oldest entries are evicted when space is needed |
+| `ifc-lite-opfs` | Browser file storage | A second copy of the parsed data, geometry and file content of models of the same kind, for opening them again at once | Oldest copies are removed when space is needed |
+| `ifc-lite-unbounded-v1` | Browser file storage | The index and geometry of very large files that are streamed from disk | Data of the files opened longest ago is removed above about 10 GiB, or when a new file needs the space |
+| `ifc-lite:stored-model-lock:…` | localStorage | For each entry of `ifc-lite-cache`, the time it was stored, so the viewer knows it can tell whether a tab uses it | Until the entry is cleared or site data is cleared |
 
 The action and audit logs are held in an in-memory ring buffer and mirrored to IndexedDB, so they survive a reload (both are hydrated from IDB on startup). Clearing a log wipes both the in-memory copy and its persisted copy.
 
@@ -31,6 +34,18 @@ The action and audit logs are held in an in-memory ring buffer and mirrored to I
 Open **Settings → Privacy** to control product analytics and inspect or clear local data. The hosted viewer sends anonymous, coarse usage and error events unless you opt out. The switch is stored in this browser and stops both explicit event calls and PostHog automatic capture. A self-hosted viewer without a PostHog key sends no product analytics.
 
 The page also contains these local-data controls:
+
+### Stored models
+
+The viewer keeps prepared data of the models you open, so that they open faster the next time. This section shows how much space that takes and how much of it can be cleared now. **Clear stored models** asks first, with the space it will free, and then shows what was freed.
+
+It deletes entries of `ifc-lite-cache`, `ifc-lite-opfs` and `ifc-lite-unbounded-v1`, and nothing else. Your IFC files, unsaved edits, the recent files list, settings, reviews, layers, flows and extensions stay. A cleared model is prepared again when you next open its file.
+
+Some entries stay:
+
+- The model is open or loading, in this tab or another one. Close it and clear again.
+- It could not be checked whether another tab uses the entry. This is the case for entries of `ifc-lite-cache` that an older version of the viewer stored. Open the model once and close it, then it can be cleared.
+- The browser refused to delete it, for example because a tab with an older version of the viewer has it open. The other entries are deleted anyway.
 
 ### What we store locally
 
@@ -172,6 +187,7 @@ The customisation system itself does not make network calls. The default local-f
 | Goal | How |
 |------|-----|
 | Audit what's stored | Settings → Privacy → **Export JSON** on the action log; Extensions → Audit → **Export** on the audit log |
+| Free the space of stored models | Settings → Privacy → **Clear stored models** |
 | Wipe pattern suggestions | Settings → Privacy → **Clear** the action log |
 | Stop the assistant from "remembering" preferences | Settings → Privacy → clear the textarea + Save overlay |
 | Stop product analytics (PostHog) | Settings → Privacy → **Opt out of product analytics**. Vercel page-view analytics keep running; a deployment turns them off with `privacy.vercel-analytics` (see above) |

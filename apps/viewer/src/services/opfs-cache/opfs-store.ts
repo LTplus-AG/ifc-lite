@@ -386,6 +386,12 @@ export function deleteOpfsSnapshotEntry(key: string, expectedDirName: string): P
   return client.deleteEntry(key, expectedDirName);
 }
 
+/** Forget copies whose folders are gone (#14851). A lookup that comes before this finds no files, which is a miss. */
+export async function forgetOpfsSnapshots(dirNames: ReadonlySet<string>): Promise<void> {
+  const manifest = await client.ensureManifest();
+  for (const { key, dirName } of Object.values(manifest?.entries ?? {})) if (dirNames.has(dirName)) await client.deleteEntry(key, dirName);
+}
+
 export function clearOpfsSnapshotCache(): Promise<void> {
   return client.clearAll();
 }

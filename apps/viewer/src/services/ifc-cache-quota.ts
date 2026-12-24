@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { heldLocks } from '../lib/storage/in-use-lock.js';
 import { STORE_NAME } from './ifc-cache-connection.js';
+import { storedModelLock } from './stored-model-lock.js';
 
 export interface CacheEntry {
   key: string;
@@ -81,7 +83,8 @@ export async function availableQuotaBytes(): Promise<number> {
 
 /**
  * Free at least `targetBytes` by evicting least-recently-created entries (oldest
- * `createdAt` first), skipping `keepKey` (the entry we're about to (over)write).
+ * `createdAt` first), skipping `keepKey` (the entry we're about to (over)write)
+ * and the entries of models that are open in any tab.
  *
  * NON-DESTRUCTIVE ON FAILURE: it first walks the eligible entries oldest-first
  * and only deletes them if their combined size actually reaches `targetBytes`.
@@ -91,7 +94,9 @@ export async function availableQuotaBytes(): Promise<number> {
  * to make room for a write that can't fit anyway — a pure loss. Returns whether
  * enough room was freed (all deletions commit in one transaction).
  */
-export function evictToFree(db: IDBDatabase, targetBytes: number, keepKey: string): Promise<boolean> {
+export async function evictToFree(db: IDBDatabase, targetBytes: number, keepKey: string): Promise<boolean> {
+  const locks = globalThis.navigator?.locks;
+  const held = locks && await heldLocks(locks);
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
@@ -104,7 +109,7 @@ export function evictToFree(db: IDBDatabase, targetBytes: number, keepKey: strin
       const cursor = cursorReq.result;
       if (cursor && cumulative < targetBytes) {
         const entry = cursor.value as CacheEntry;
-        if (entry.key !== keepKey) {
+        if (entry.key !== keepKey && !held?.has(storedModelLock(entry.key))) {
           cumulative += entryBytes(entry.buffer, entry.sourceBuffer, entry.sceneSnapshot);
           victims.push(cursor.primaryKey);
         }

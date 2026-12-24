@@ -1,0 +1,64 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Shows every tab which stored copies belong to a model that is open or loading (#14851): the entries of
+ * `ifc-lite-cache`, and the folders of `ifc-lite-opfs` beside the lock of their own that a reopened model holds.
+ *
+ * A viewer from before this lock may still be open in another tab and shows nothing. So this version notes each entry
+ * it wrote or read while it held the lock. An entry without that note stays.
+ */
+
+import { holdShared } from '../lib/storage/in-use-lock.js';
+
+const NOTE_PREFIX = 'ifc-lite:stored-model-lock:';
+/** The part of a cache key that names the file. All copies of one file, whatever the load options, have one lock. */
+const FILE_OF_KEY = /^ifc-\d+-[0-9a-f]+(?=-)/;
+const held = new Map<string, number>();
+
+export const storedModelLock = (key: string): string => `ifc-lite:stored-model:${FILE_OF_KEY.exec(key)?.[0] ?? key}`;
+
+/** Hold the lock of a file's copies until the returned function is called. Null: do not read a copy now. */
+export async function takeStoredModel(locks: LockManager, key: string): Promise<(() => void) | null> {
+  const name = storedModelLock(key);
+  const release = await holdShared(locks, name);
+  if (!release) return null;
+  held.set(name, (held.get(name) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const others = held.get(name)! - 1;
+    if (others) held.set(name, others); else held.delete(name);
+    release();
+  };
+}
+
+/** Note that this version has written or read the entry while it held its lock. */
+export function noteLockedUse(key: string, createdAt: number): void {
+  if (!held.has(storedModelLock(key))) return;
+  try {
+    localStorage.setItem(NOTE_PREFIX + key, String(createdAt));
+  } catch (error) {
+    console.debug('[storage] use of a stored model not noted; it is not cleared later:', error);
+  }
+}
+
+/** Whether everybody who uses this entry holds its lock, as far as can be known. */
+export function isLockKnown(key: string, createdAt: number): boolean {
+  try {
+    return localStorage.getItem(NOTE_PREFIX + key) === String(createdAt);
+  } catch (error) {
+    console.debug('[storage] notes on stored models cannot be read:', error);
+    return false;
+  }
+}
+
+export function forgetLockedUse(key: string): void {
+  try {
+    localStorage.removeItem(NOTE_PREFIX + key);
+  } catch (error) {
+    console.debug('[storage] note on a stored model not removed:', error);
+  }
+}

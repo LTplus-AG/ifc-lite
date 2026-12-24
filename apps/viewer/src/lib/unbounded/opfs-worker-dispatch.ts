@@ -74,7 +74,7 @@ export function createSerializedOpfsDispatcher(
       else if (msg.kind === 'close') { controller.close(); post({ id, ok: true }); }
       else throw new Error(`opfs-storage: unknown command ${String((msg as { kind?: unknown }).kind)}`);
     } catch (err) {
-      post({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
+      post({ id, ok: false, error: err instanceof Error ? err.message : String(err), name: (err as { name?: unknown } | null)?.name });
     }
   };
   return (msg) => {

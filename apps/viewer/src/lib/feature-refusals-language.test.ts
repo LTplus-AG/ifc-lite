@@ -172,17 +172,17 @@ it('#14777 a document exported by a workflow or a script keeps the English reaso
   const { prepareDocument } = await import('@/lib/document/prepare-document');
   const { prepareDocumentCharts } = await import('@/lib/document/prepare-charts');
   const { chartElementFilterKey, readChartFilter } = await import('@/lib/charts/source-filter');
+  const { ELEMENT_COLUMNS, elementsDataset } = await import('@ifc-lite/charts');
   setLocale('de');
   const filter = { selector: 'material=NULL' };
-  const chart = { id: 'c', source: 'elements', type: 'bar', title: 'C', dimension: 'type', measure: { agg: 'count' }, filter };
+  const chart = { id: 'c', source: 'elements', type: 'bar', title: 'C', dimension: ELEMENT_COLUMNS.ifcType, measure: { agg: 'count' }, filter };
   const document = { version: 1, id: 'd', name: 'D', page: { size: 'A4', orientation: 'portrait' }, blocks: [{ kind: 'chart', id: 'b', chart }] } as never;
   const reading = readChartFilter(filter.selector);
   assert.ok(!reading.ok);
   const exported = await prepareDocument(document, { ...useViewerStore.getState(), models: new Map(), activeModelId: null });
   assert.equal(exported.chartMessages.get('b'), reading.refusal.reason);
   assert.match(reading.refusal.reason, /^Nothing in this selector maps to a filter rule: /);
-  const rows = { source: 'elements', columns: [{ id: 'type', label: 'Type', type: 'string' }], rows: [] };
-  const panel = prepareDocumentCharts(document, { elements: rows } as never, new Map([[chartElementFilterKey(filter)!, { status: 'error' as const, refusal: reading.refusal }]]));
+  const panel = prepareDocumentCharts(document, { elements: elementsDataset([]) } as never, new Map([[chartElementFilterKey(filter)!, { status: 'error' as const, refusal: reading.refusal }]]));
   assert.match(panel.chartMessages.get('b')!, /^Kein Teil dieses Selektors entspricht einer Filterregel: /);
 });
 

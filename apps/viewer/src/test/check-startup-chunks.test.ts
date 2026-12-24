@@ -59,7 +59,7 @@ test('#14777 the refusal catalogues may load on demand, not at startup', async (
   assert.deepEqual((await checkRefusalsLazy(dist(t, chunks, ['boot.js']))).lazy, ['assets/refusals.js']);
   await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'boot.js': feature }, ['boot.js'])),
     /Startup chunk assets\/boot\.js contains Add at least one object filter/);
-  const own = 'const w=[`Invalid or expired workflow ${k} resource`,`A workflow is already running or finishing cancellation`,`Workflow exceeds the 500 KB import limit. Use external file slots for large definitions.`,`PLY header is truncated or exceeds the 64 KiB admission limit.`,`Wall joins are authored in IFC2X3, IFC4 and IFC4X3 models only`];';
+  const own = 'const w=[`Invalid or expired workflow document resource`,`A workflow is already running or finishing cancellation`,`Workflow exceeds the 500 KB import limit. Use external file slots for large definitions.`,`PLY header is truncated or exceeds the 64 KiB admission limit.`,`Wall joins are authored in IFC2X3, IFC4 and IFC4X3 models only`];';
   assert.equal((await checkRefusalsLazy(dist(t, { ...chunks, 'boot.js': own }, ['boot.js']))).eager.length, 2, 'startup code may word a refusal itself');
   await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'boot.js': own + others }, ['boot.js'])), /Startup chunk assets\/boot\.js contains/);
   await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'refusals.js': edit + others }, ['boot.js'])), /carries feature-refusals code, so this check proves nothing/);

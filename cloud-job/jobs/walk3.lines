@@ -1,0 +1,3 @@
+node --test --test-reporter=tap tools/ifc-history/walk.test.mjs
+node --test --test-reporter=tap tools/ifc-history/walk.test.mjs
+node --test --test-reporter=tap tools/ifc-history/walk.test.mjs

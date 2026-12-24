@@ -27,8 +27,8 @@ function keptElements(kept: readonly number[], all: number): string {
  * It stays when it is about the whole file, or when none of its records was in
  * the file before the cut, as the cut says nothing about those.
  *
- * A unit warning can be about many elements and names only the first few. When
- * the cut removed some of them, the line also says which elements are left.
+ * A line can be about a group of elements and name only the first few. When the
+ * cut removed some of them, it also says which elements are left.
  *
  * `cropped` is the direct output of `exportSectionedStep`: the cut keeps the ids
  * of the records it keeps, and numbers new geometry above all ids of `content`.
@@ -51,14 +51,14 @@ export function statsAfterSectionCut<S extends StepExportResult['stats']>(stats:
   const ids = new Set([...recordsByLine.values()].flatMap((records) => [...records]));
   const before = recordsIn(content, ids);
   const after = recordsIn(cropped, before);
-  const unitLines = new Set(stats.unitWarnings);
+  const groupLines = new Set(stats.recordWarnings?.flatMap(({ message, elementGroup }) => elementGroup ? [message] : []));
   /** Each line about records → how it reads after the cut, or `null` when it no longer applies. */
   const lines = new Map<string, string | null>();
   for (const [message, records] of recordsByLine) {
     const all = [...records].filter((id) => before.has(id));
     const kept = all.filter((id) => after.has(id));
     if (all.length > 0 && kept.length === 0) lines.set(message, null);
-    else if (unitLines.has(message) && kept.length < all.length) lines.set(message, `${message} ${keptElements(kept, all.length)}`);
+    else if (groupLines.has(message) && kept.length < all.length) lines.set(message, `${message} ${keptElements(kept, all.length)}`);
   }
   const textsAfter = (messages: readonly string[]) => messages.flatMap((message) => {
     const line = lines.get(message);

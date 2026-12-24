@@ -22,7 +22,8 @@ export interface MergedRelation {
 const NAMED_ELEMENTS = 10;
 
 /**
- * One warning for each name that two swapped sets of an element share. `home`
+ * One warning for each name that two swapped sets of an element share, with
+ * all elements it is about. `home`
  * is the relation that names a set after the merge; one that is not in it stays
  * with the relation that names it. `all` is only called when a set has moved,
  * and gives every relation written, in file order.
@@ -32,7 +33,7 @@ export function swappedSetWarnings(
   merged: readonly MergedRelation[],
   home: ReadonlyMap<number, { readonly relId: number; readonly part: number }>,
   all: () => Iterable<MergedRelation>,
-): string[] {
+): { message: string; elements: readonly number[] }[] {
   const affected = new Set<number>();
   for (const { relId, groups } of merged) {
     for (const { related, setIds } of groups) {
@@ -91,7 +92,8 @@ export function swappedSetWarnings(
   return Array.from(swapped, ([name, elements]) => {
     const more = elements.length - NAMED_ELEMENTS;
     const list = elements.slice(0, NAMED_ELEMENTS).map(id => `#${id}`).join(', ') + (more > 0 ? ` and ${more} more` : '');
-    return `IFC2X3 lets only one relation name a set, so the ${name} changed places on ${list}. All of them were written, but an edit by that name can now reach a different one.`;
+    const message = `IFC2X3 lets only one relation name a set, so the ${name} changed places on ${list}. All of them were written, but an edit by that name can now reach a different one.`;
+    return { message, elements };
   });
 }
 

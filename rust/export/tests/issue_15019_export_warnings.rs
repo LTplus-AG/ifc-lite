@@ -27,8 +27,9 @@ fn layers(value: Value) -> MutationLog {
     log(json!({ "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 20, "attributeName": "@2", "newValue": typed("IfcInteger", value) }), json!([]))
 }
 
+/// IFC2X3 has no `IfcPositiveInteger`, so a conversion drops the cells.
 fn table_row() -> MutationLog {
-    let cells = json!([typed("IfcInteger", json!(2.5)), typed("IfcCountMeasure", json!(2.5))]);
+    let cells = json!([typed("IfcInteger", json!(2.5)), typed("IfcPositiveInteger", json!(4))]);
     log(Value::Null, json!([{ "expressId": 50, "type": "IfcTableRow", "attributes": [cells, false] }]))
 }
 
@@ -66,10 +67,10 @@ fn a_changed_decimal_text_is_named_15019() {
 #[test]
 fn a_value_that_the_conversion_drops_is_not_named_15019() {
     let (text, warnings) = export("IFC4", "IFC4", &table_row());
-    assert!(text.contains("IFCTABLEROW((IFCINTEGER(3),IFCCOUNTMEASURE(2.5)),.F.)"), "{text}");
+    assert!(text.contains("IFCTABLEROW((IFCINTEGER(3),IFCPOSITIVEINTEGER(4)),.F.)"), "{text}");
     assert_eq!(about(&warnings, "was written as 3").len(), 1, "{warnings:#?}");
 
-    let (text, warnings) = export("IFC4", "IFC4X3", &table_row());
+    let (text, warnings) = export("IFC4", "IFC2X3", &table_row());
     assert!(text.contains("IFCTABLEROW($,.F.)"), "{text}");
     assert_eq!(about(&warnings, "was written as"), Vec::<&String>::new());
     // One that stays is named.
@@ -100,7 +101,7 @@ fn a_merge_names_only_the_values_it_holds_15019() {
         assert_eq!(text.contains("IFCINTEGER(3)"), held, "{text}");
         assert_eq!(about(&warnings, "was written as"), if held { vec![&message] } else { vec![] });
     }
-    let (text, warnings) = merge("IFC4X3", [None, Some(&table_row())], None);
+    let (text, warnings) = merge("IFC2X3", [None, Some(&table_row())], None);
     assert!(text.contains("IFCTABLEROW($,.F.)"), "{text}");
     assert_eq!(about(&warnings, "was written as"), Vec::<&String>::new());
 }

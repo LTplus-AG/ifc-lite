@@ -15,7 +15,7 @@ use super::lines::split_args;
 use crate::step_record_frame::{opens_record, record_frame, RecordFrame};
 use crate::step_text::quoted;
 
-use super::counts::{integer_digits, whole_slot, Whole};
+use super::counts::{integer_digits, whole_slot, Whole, WriteAs};
 use super::jsval::{format_step_real, integral_token, step_integer, to_step_real};
 use super::rounded::{note, Notes, Rounded};
 
@@ -212,15 +212,15 @@ fn attribute_value(value: &str, current_token: &str, notes: &mut Notes) -> Strin
 /// `serializeNamedAttribute`. `None` is a refusal: a REAL slot handed text
 /// that is not a number. An error is a number no whole one can be written for.
 /// `name` is the attribute that was set: `index` can be the place of another one
-/// in `schema`, and that one is not rounded.
-pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str, current: &str, schema: &str, notes: &mut Notes) -> Result<Option<String>, super::values::Unwritable> {
+/// in its schema, and that one is not rounded.
+pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str, current: &str, to: WriteAs, notes: &mut Notes) -> Result<Option<String>, super::values::Unwritable> {
     if is_enum_slot(upper, index) {
         return Ok(Some(enum_token(value)));
     }
     if is_string_slot(upper, index) {
         return Ok(Some(string_slot(value)));
     }
-    if is_real_slot(upper, index, schema) {
+    if is_real_slot(upper, index, to.schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Ok(Some("$".to_string()));
@@ -228,7 +228,7 @@ pub(crate) fn named_attribute(upper: &str, name: &str, index: usize, value: &str
         let n = super::jsval::js_to_number(&Value::String(trimmed.to_string()));
         return Ok(to_step_real(n).ok());
     }
-    if whole_slot(upper, index, schema) == Some(Whole::Scalar) && is_step_number(value.trim()) && attr_index(upper, name, schema) == Some(index) {
+    if whole_slot(upper, index, to) == Some(Whole::Scalar) && is_step_number(value.trim()) && attr_index(upper, name, to.schema) == Some(index) {
         let digits = integer_digits(&Value::from(value.trim()))?;
         note(notes, &Value::from(value), &digits);
         return Ok(Some(digits));
@@ -260,13 +260,13 @@ pub(crate) fn apply_named(
     text: &str,
     upper: &str,
     edits: &[(String, String)],
-    schema: &str,
+    to: WriteAs,
     is_text: &dyn Fn(&str) -> bool,
     rounded: &mut Rounded,
 ) -> Result<(String, Vec<(String, String)>), super::values::Unwritable> {
     let Some((frame, mut args)) = split_record(text) else { return Ok((text.to_string(), Vec::new())) };
-    let lookup_schema = match schema {
-        "IFC2X3" | "IFC4" | "IFC4X3" => schema,
+    let lookup_schema = match to.schema {
+        "IFC2X3" | "IFC4" | "IFC4X3" => to.schema,
         _ => "",
     };
     let mut changed = false;
@@ -278,7 +278,7 @@ pub(crate) fn apply_named(
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
         let mut notes = Notes::new();
-        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, name, index, value, &args[index], schema, &mut notes)? } {
+        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, name, index, value, &args[index], to, &mut notes)? } {
             Some(serialized) => {
                 args[index] = serialized;
                 rounded.set(index, notes);
@@ -299,7 +299,7 @@ pub(crate) fn apply_positional(
     text: &str,
     upper: &str,
     positionals: &[(usize, Value)],
-    schema: &str,
+    to: WriteAs,
     rounded: &mut Rounded,
 ) -> Result<String, super::values::Unwritable> {
     let Some((frame, mut args)) = split_record(text) else { return Ok(text.to_string()) };
@@ -309,7 +309,7 @@ pub(crate) fn apply_positional(
             continue;
         }
         let mut notes = Notes::new();
-        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], schema, &mut notes)?;
+        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], to, &mut notes)?;
         rounded.set(*index, notes);
         changed = true;
     }

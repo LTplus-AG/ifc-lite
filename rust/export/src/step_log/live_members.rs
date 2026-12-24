@@ -61,7 +61,7 @@ pub(crate) fn current_line<'a>(pass: &Pass<'_, 'a>, id: u32) -> Result<Option<Co
         return Ok(pass.src.line(id));
     }
     let line = if let Some(e) = pass.overlay.created(id) {
-        Cow::Owned(e.authored_line(pass.schema)?)
+        Cow::Owned(e.authored_line(pass.write_as())?)
     } else if let Some(line) = pass.src.line(id) {
         line
     } else {

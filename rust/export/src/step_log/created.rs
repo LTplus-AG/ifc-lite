@@ -44,7 +44,7 @@ fn overrides(
     for (index, value, text) in named {
         let name = names[index];
         let mut notes = Notes::new();
-        match if text { Some(quoted(&value)) } else { named_attribute(upper, name, index, &value, &args[index], pass.schema, &mut notes)? } {
+        match if text { Some(quoted(&value)) } else { named_attribute(upper, name, index, &value, &args[index], pass.write_as(), &mut notes)? } {
             Some(s) => {
                 args[index] = s;
                 rounded.set(index, notes);
@@ -58,7 +58,7 @@ fn overrides(
     for (index, value) in positionals {
         if *index < args.len() {
             let mut notes = Notes::new();
-            args[*index] = positional_override(upper, *index, value, &args[*index], pass.schema, &mut notes)?;
+            args[*index] = positional_override(upper, *index, value, &args[*index], pass.write_as(), &mut notes)?;
             rounded.set(*index, notes);
         }
     }
@@ -91,7 +91,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         let mut tokens = Vec::with_capacity(entity.attributes.len());
         for (index, value) in entity.attributes.iter().enumerate() {
             let mut notes = Notes::new();
-            tokens.push(attribute_slot(&record_upper, index, value, pass.schema, &mut notes)?);
+            tokens.push(attribute_slot(&record_upper, index, value, pass.write_as(), &mut notes)?);
             rounded.set(index, notes);
         }
         if let Some((new_type, predefined)) = &retype {

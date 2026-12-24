@@ -289,6 +289,11 @@ impl<'s, 'a> Pass<'s, 'a> {
         mutated
     }
 
+    /// How this export writes a record.
+    pub(crate) fn write_as(&self) -> super::counts::WriteAs {
+        super::counts::WriteAs { schema: self.schema, whole_counts: self.whole_counts }
+    }
+
     /// [`Self::mutate_line`] without the pass: its warnings go to `warnings`.
     /// A created record's edits apply against its authored class (`nativeSetLine`).
     pub(crate) fn mutated_line(&self, id: u32, text: &str, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
@@ -299,7 +304,7 @@ impl<'s, 'a> Pass<'s, 'a> {
             positionals: self.overlay.positionals(id),
         };
         let text_edit = |name: &str| self.text_edits.contains(&(id, name.to_string()));
-        apply_record_edits(id, text, &record_type, edits, self.schema, &text_edit, warnings)
+        apply_record_edits(id, text, &record_type, edits, self.write_as(), &text_edit, warnings)
     }
 }
 
@@ -320,7 +325,7 @@ pub(crate) fn apply_record_edits(
     text: &str,
     record_type: &str,
     edits: RecordEdits<'_>,
-    schema: &'static str,
+    to: super::counts::WriteAs,
     text_edit: &dyn Fn(&str) -> bool,
     warnings: &mut Vec<String>,
 ) -> Result<(String, Delivery), super::values::Unwritable> {
@@ -329,13 +334,13 @@ pub(crate) fn apply_record_edits(
     let mut delivery = Delivery::default();
     let mut working = record_type.to_string();
     if let Some((new_type, predefined)) = retype {
-        let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), schema);
+        let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), to.schema);
         delivery.retyped = retyped != out;
         out = retyped;
         working = new_type.to_uppercase();
     }
     if !named.is_empty() {
-        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit, &mut delivery.rounded)?;
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded)?;
         for (attr, value) in rejected {
             warnings.push(format!(
                 "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
@@ -346,7 +351,7 @@ pub(crate) fn apply_record_edits(
         out = edited;
     }
     if !positionals.is_empty() {
-        let edited = super::attrs::apply_positional(&out, &working, positionals, schema, &mut delivery.rounded)?;
+        let edited = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded)?;
         delivery.positional = edited != out;
         out = edited;
     }

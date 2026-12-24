@@ -7,7 +7,7 @@ import { resolveExportVisibility } from '@/store/exportVisibility';
 import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel } from '@/store/unboundedStreaming';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
-import { buildChangesJson, activeChangesJsonMutations } from '@/components/viewer/export-changes-json';
+import { buildChangesJson, activeChangesJsonMutations, changedEntityIds } from '@/components/viewer/export-changes-json';
 import { listExportModels, resolveExportModel } from '@/components/viewer/export-model-selection';
 import { omittedCaptureCount } from '@/lib/export/capture-export';
 import { operation, viewerOperation, emptySchema } from './contract';
@@ -32,7 +32,8 @@ export const ifcxExportOperations = [
     if (model?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) throw unavailable('Model export is unavailable in read-only unbounded streaming mode.');
     if (i.include_geometry && !i.changes_only && model && hasRetainedShapeOnlyModel(new Map([[model.id, model]]))) throw unavailable('Native retained geometry is incomplete or shape-only for IFCX export.');
     // A changes-only file must not fall back to the full model, nor publish an empty one, when nothing is pending.
-    if (i.changes_only && !view?.getMutations().length) throw unavailable('This model has no pending changes to export.');
+    const changedIds = i.changes_only ? changedEntityIds(id, view, useViewerStore) : undefined;
+    if (changedIds?.size === 0) throw unavailable('This model has no pending changes to export.');
     const visibility = resolveExportVisibility(state, id);
     const { exportModelIfcx } = await import('@/lib/export/model-ifcx-export');
     const result = await exportModelIfcx({ modelId: id, dataStore: c.model.store, mutationView: view ?? undefined,
@@ -42,8 +43,8 @@ export const ifcxExportOperations = [
         applyMutations: i.changes_only || i.apply_mutations,
         visibleOnly: i.changes_only || i.visible_only,
         hiddenEntityIds: !i.changes_only && i.visible_only ? visibility.hiddenLocalIds : undefined,
-        isolatedEntityIds: i.changes_only ? new Set(view!.getMutations().map(mutation => mutation.entityId))
-          : i.visible_only ? visibility.isolatedLocalIds ?? undefined : undefined,
+        isolatedEntityIds: changedIds
+          ?? (i.visible_only ? visibility.isolatedLocalIds ?? undefined : undefined),
         onlyKnownProperties: i.only_known_properties, author: 'ifc-lite', stripPathPrefix: roomExportPathPrefix(state, id) },
     });
     current();

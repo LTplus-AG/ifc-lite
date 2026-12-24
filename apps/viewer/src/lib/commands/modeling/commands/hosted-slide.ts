@@ -15,6 +15,7 @@
  * `wall.moveEndpoint` from an end handle.
  */
 
+import { RefusalError } from '@/lib/refusal';
 import { placedBodyExtent, readHostedFill } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import type { ViewerState } from '@/store';
@@ -110,7 +111,7 @@ export const HOSTED_SLIDE: ModelingCommand<HostedSlideGesture> = {
     if (!g.target || g.offset === null) throw new Error('Nothing to slide');
     const { modelId, expressId } = g.target;
     const moved = moveHostedFillIn(useViewerStore, modelId, expressId, { offset: g.offset });
-    if (!moved.ok) throw new Error(moved.reason);
+    if (!moved.ok) throw new RefusalError(moved);
     return { modelId, created: [], deleted: [], remesh: [...moved.remesh], select: [expressId] };
   },
   afterCommit: () => ({ exit: true }),

@@ -7,6 +7,9 @@ import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { toast } from '../../components/ui/toast.js';
 import { resolve } from '../../i18n/registry.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
+import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
+import { captureCameraPose } from '../../lib/unbounded/unbounded-layer-binding.js';
+import { formatSize } from '../../lib/unbounded/opfs-quota-guard.js';
 import { UnboundedPreAdmissionError, UnboundedSessionCoordinator } from '../../lib/unbounded/unbounded-coordinator.js';
 import { useViewerStore } from '../../store/index.js';
 import { waitRendererReady } from '../sceneSnapshotLoad.js';
@@ -75,6 +78,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
   let admitted = false;
   let published = false;
   let warned = false;
+  /** The pose the loader chose. Once it differs, the view belongs to the user. */
+  let fittedPose: string | undefined;
+  const readPose = () => {
+    const pose = captureCameraPose(session.getRenderer());
+    if (!pose) return undefined;
+    // A remount restores orthoSize only in orthographic mode; in perspective it has no effect on the view.
+    return JSON.stringify(pose.projectionMode === 'orthographic' ? pose : { ...pose, orthoSize: undefined });
+  };
   const owns = () => useViewerStore.getState().models.get(modelId)?.isUnboundedStreaming === true;
   const session = new UnboundedSessionCoordinator(
     file,
@@ -99,6 +110,15 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     unsubscribe?.();
     signal.removeEventListener('abort', dispose);
     session.dispose();
+  };
+  const fail = (error: Error) => {
+    const storage = storageFailure(error);
+    const message = storage ? resolve(storage.key) : error.message;
+    if (owns()) {
+      useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: message,
+        interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
+    }
+    args.onError(message, storage?.code ?? 'unbounded_error');
   };
   signal.addEventListener('abort', dispose, { once: true });
   try {
@@ -131,6 +151,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           interactiveReady: hasPreview, cacheState: warmHit ? 'hit' : 'none',
         });
         activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+        fittedPose = readPose();
         activeRenderer.requestRender();
         if (!published) {
           published = true;
@@ -150,11 +171,14 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           state.updateCoordinateInfo(coordinateInfo);
           state.updateModel(modelId, { geometryResult, metadataLoadState: 'lazy',
             interactiveReady: true, geometryLoadState: 'interactive' });
-          if (!current.interactiveReady) activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+          // The preview only covers the start of the file. Show the whole model unless the user has moved.
+          // A preview without any size leaves no pose at all: the camera sits on its target.
+          if (!current.interactiveReady || readPose() === fittedPose) {
+            activeRenderer.getCamera().fitToBounds(xyz(boundsMinYup), xyz(boundsMaxYup));
+          }
         }
         if (oversizedIdCount || truncatedRecordCount) {
-          toast.info('Partial IFC index. ' + oversizedIdCount + ' oversized IDs and ' +
-            truncatedRecordCount + ' places with missing or incomplete records.');
+          toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
         activeRenderer.requestRender();
       },
@@ -164,11 +188,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         warned = true;
       },
       onError(error) {
-        if (owns()) {
-          useViewerStore.getState().updateModel(modelId, { loadState: 'error', loadError: error.message,
-            interactiveReady: false, geometryLoadState: 'error', metadataLoadState: 'error' });
-          args.onError(error.message, 'unbounded_error');
-        }
+        if (owns()) fail(error);
         dispose();
       },
     });
@@ -178,6 +198,20 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
     if (!admitted && args.fallbackAllowed && error instanceof UnboundedPreAdmissionError) {
       console.warn('[useIfc] Local streaming prerequisites unavailable before admission; falling back to standard loader:', error.message);
       return 'fallback';
+    }
+    if (!isCurrent() || signal.aborted) throw error;
+    if (error instanceof Error && storageFailure(error)) {
+      fail(error);
+      args.settle();
+      return 'handled';
+    }
+    if (error instanceof UnboundedPreAdmissionError && error.storage?.reason) {
+      const { reason, requiredBytes, availableBytes } = error.storage;
+      const { key, code, retry } = storageRefusal(reason);
+      const message = resolve(key, { needed: formatSize(requiredBytes), available: formatSize(availableBytes ?? 0) });
+      args.onError(message, code, retry ? undefined : null);
+      args.settle();
+      return 'handled';
     }
     throw error;
   }

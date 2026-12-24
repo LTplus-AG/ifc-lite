@@ -125,37 +125,35 @@ pub(super) fn is_far(mesh: &Mesh) -> bool {
 }
 
 /// `mesh` moved by `map`, or `None` (the copy is then cut afresh) when a vertex
-/// is not finite or an absolute mesh would land beyond the RTC distance at
-/// which the router stores a mesh in a local frame.
+/// is not finite.
 ///
 /// Under a local-frame router an absolute representative only means its
 /// snapped AABB centre fell on the RTC origin; the moved copy is re-framed on
 /// its own snapped AABB centre, as `transform_mesh_world` frames a fresh one,
-/// rather than stored as absolute f32 wherever it lands.
+/// rather than stored as absolute f32 wherever it lands. Any other router
+/// frames it only when that centre is [`FAR_RTC_FRAME_M`] or more out.
 pub(super) fn move_mesh(mesh: &Mesh, map: &RigidMap) -> Option<Mesh> {
     let r = &map.rotation;
     let absolute = mesh.origin == [0.0; 3];
     // Each moved vertex is `R·p + offset`, stored relative to `origin`.
-    let (origin, offset) = if absolute && map.local_frame {
+    let (origin, offset) = if absolute {
         // An empty mesh (a don't-bake placeholder) stays absolute; a
         // non-finite vertex is refused below.
         let origin = aabb_centre(mesh.positions.chunks_exact(3).map(|p| {
             r * Vector3::new(p[0] as f64, p[1] as f64, p[2] as f64) + map.translation
         }))
+        .filter(|c| map.local_frame || c.amax() >= FAR_RTC_FRAME_M)
         .map_or([0.0; 3], |c| [snap(c.x), snap(c.y), snap(c.z)]);
         (origin, map.translation - Vector3::new(origin[0], origin[1], origin[2]))
-    } else if absolute {
-        ([0.0; 3], map.translation)
     } else {
         let moved = map.point(Vector3::new(mesh.origin[0], mesh.origin[1], mesh.origin[2]));
         let origin = [snap(moved.x), snap(moved.y), snap(moved.z)];
         (origin, moved - Vector3::new(origin[0], origin[1], origin[2]))
     };
-    let stored_absolute = origin == [0.0; 3];
     let mut positions = Vec::with_capacity(mesh.positions.len());
     for p in mesh.positions.chunks_exact(3) {
         let q = r * Vector3::new(p[0] as f64, p[1] as f64, p[2] as f64) + offset;
-        if !q.iter().all(|v| v.is_finite() && (!stored_absolute || v.abs() < FAR_RTC_FRAME_M)) {
+        if !q.iter().all(|v| v.is_finite()) {
             return None;
         }
         positions.extend([q.x as f32, q.y as f32, q.z as f32]);
@@ -247,8 +245,9 @@ pub(super) fn record_refs(bytes: &[u8]) -> Vec<u32> {
             }
             b'#' => {
                 let digits = bytes[i + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
-                if let Some(id) = parse_express_id(&bytes[i + 1..i + 1 + digits]) {
-                    refs.push(id);
+                // A bare `#` names nothing, as in `key::runs`.
+                if digits > 0 {
+                    refs.extend(parse_express_id(&bytes[i + 1..i + 1 + digits]));
                 }
                 i += 1 + digits;
             }

@@ -22,7 +22,7 @@ import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '../store/index.js';
-import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelEpoch, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
+import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import { getCached, setCached, deleteCached, writeOfHit, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
@@ -119,7 +119,7 @@ export function useIfcCache() {
   ): Promise<CacheLoadResult> => {
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
-    const supplyMoved = (): CacheLoadResult | null => (instancedShardModelEpoch(modelId) === shardGeneration.epoch ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
+    const supplyMoved = (): CacheLoadResult | null => (!instancedShardModelRemoved(modelId, shardGeneration) ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
     const [runtime, snapMod] = await Promise.all([
       loadCacheRuntime(),
       importOptionalChunk(() => import('./sceneSnapshotLoad.js'), error => console.warn('[useIfcCache] snapshot loader unavailable:', error)),

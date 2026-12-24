@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Reading the outer radius as the bore makes every tube a solid rod and destroys the annular area ratio (#13373).",
+  "key": "rust/geometry/src/processors/swept/disk_parameters.rs",
+  "mutation": "tests/evidence/cleanup-p01-sweep-slots/bore.oracle.patch",
+  "test": "rust/geometry/tests/swept_disk_winding_and_bore.rs"
+}

@@ -20,7 +20,7 @@
  */
 
 import type { RetypedAssignmentFilter } from './step-retype-type-link.js';
-import type { StyleFlatten } from './schema-style-flatten.js';
+import type { StyleFlatten } from './schema-style-flatten.js'; import type { RelationSplit } from './step-relation-splits.js';
 import type { IfcAttributeValue, IfcSourceHeader } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet, StepTargetIdentifier } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
@@ -368,7 +368,7 @@ export interface ExportPass {
   readonly overlayTypeOwnedPsets: Map<number, IfcAttributeValue>;
   readonly skipPropertySetIds: Set<number>;
   readonly skipRelationshipIds: Set<number>;
-  readonly detachedRelatedObjects: Map<number, Set<number>>; // shared rel → elements copied on write off it (#5794)
+  readonly relationSplits: Map<number, RelationSplit>; // shared rel → how it is written without the elements copied on write off its sets (#5794, #14583)
   readonly newGeorefLines: string[];
   readonly warnings: string[];
   readonly georeferencingWarnings: string[]; // the `warnings` the georef phase added (stats.georeferencingWarnings)

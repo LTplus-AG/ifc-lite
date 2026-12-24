@@ -9,7 +9,7 @@ export const sitePlanRu = {
   "siteContext.plan.coverage": "Сведения о покрытии",
   "siteContext.plan.description": "Только положение в плане, без измеренных высот и без теней.",
   "siteContext.plan.label": "{layer} · {count}",
-  "siteContext.plan.load": "Загрузить план участка",
+  "siteContext.plan.load": "План участка",
   "siteContext.plan.loadFailed": "Не удалось загрузить план участка.",
   "siteContext.plan.partial": "{layer} · {count} · Частичное покрытие",
   "siteContext.plan.road": "Дороги",

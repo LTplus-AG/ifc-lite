@@ -88,7 +88,7 @@ export function simplifyIndicesByClustering(
   //
   // A TYPED ARRAY, not a Map, because V8 caps a Map at 2^24 - 1 entries and
   // this is keyed per vertex. A single batch can exceed that: bucket size is
-  // bounded in BYTES against the GPU's `maxBufferSize` (`scene.ts`
+  // bounded in BYTES against the GPU's `maxBufferSize` (`scene-geometry-layer.ts`
   // `resolveActiveBucket`), and that limit is deliberately requested at the
   // adapter maximum so multi-GB models render, which on a 2 GiB adapter allows
   // roughly 69M vertices per bucket at 28 B each. Buckets also group by

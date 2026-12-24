@@ -9,9 +9,12 @@ import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
 } from './unbounded-demand-scheduler.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
+import type { TileTask } from './unbounded-sparse-tile.js';
 
 type Point = readonly [number, number, number];
-interface ProductBounds { min: Point; max: Point }
+export interface ProductBounds { min: Point; max: Point }
+/** `box` is null when none of the elements read has geometry. */
+export interface MeasuredBounds { box: ProductBounds | null; unread: number }
 interface ProbeJob {
   signal: AbortSignal;
   run(): Promise<void>;
@@ -30,7 +33,7 @@ export function completeTile(result: EncodedTile): boolean {
 
 const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
 
-function isPermanentTileBudgetError(error: unknown): boolean {
+export function isPermanentTileBudgetError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return PERMANENT_TILE_BUDGET_PATTERN.test(message);
 }
@@ -128,10 +131,35 @@ export class TileDemand {
   /** Mesh only the requested product to recover its bounds. It shares the
    * tile worker limit and never uploads or caches this diagnostic mesh. */
   probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
+    const task = { tileId: tile.tileId, originYup: center(tile.min, tile.max), productIds: Uint32Array.of(id) };
+    return this.queueProbe(task, signal, result => {
+      const payload = decodeTilePayload(result.buffer);
+      if (!payload || payload.tileId !== tile.tileId || !hasProductGeometry(payload, id)) {
+        throw new Error('Streaming product ' + id + ' has no mesh bounds');
+      }
+      return { min: payload.boundsMin, max: payload.boundsMax };
+    });
+  }
+
+  /** The box around several products, and how many of them could not be read. Works before their
+   * tiles are loaded, and like the probe above it leaves tiles and cache alone (#14750). */
+  meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> {
+    const task = { tileId: 0, originYup: [...originYup] as [number, number, number], productIds };
+    return this.queueProbe(task, signal, result => {
+      const payload = decodeTilePayload(result.buffer);
+      if (!payload) throw new Error('Invalid IFC mesh response for product bounds');
+      // With a reference to a record the file does not have, any of them can lack a part or all of its geometry.
+      const unread = result.missingDependencies ? productIds.length : result.missingProducts.length + result.failedProducts.length;
+      const hasGeometry = payload.flatTriangles > 0 || payload.instanceCount > 0;
+      return { box: hasGeometry ? { min: payload.boundsMin, max: payload.boundsMax } : null, unread };
+    });
+  }
+
+  private queueProbe<T>(task: TileTask, signal: AbortSignal, read: (result: EncodedTile) => T): Promise<T> {
     const { meshers, signal: session } = this.options;
     const abort = AbortSignal.any([signal, session]);
     if (abort.aborted) return Promise.reject(abort.reason);
-    if (this.queuedProbe || this.probing) return Promise.reject(new Error('A streaming bounds probe is active'));
+    if (this.queuedProbe) return Promise.reject(new Error('A streaming bounds probe is waiting'));
     return new Promise((resolve, reject) => {
       const job: ProbeJob = {
         signal: abort,
@@ -141,14 +169,7 @@ export class TileDemand {
         },
         run: async () => {
           try {
-            const result = await meshers.mesh({
-              tileId: tile.tileId, originYup: center(tile.min, tile.max), productIds: Uint32Array.of(id),
-            }, abort);
-            const payload = decodeTilePayload(result.buffer);
-            if (!payload || payload.tileId !== tile.tileId || !hasProductGeometry(payload, id)) {
-              throw new Error('Streaming product ' + id + ' has no mesh bounds');
-            }
-            resolve({ min: payload.boundsMin, max: payload.boundsMax });
+            resolve(read(await meshers.mesh(task, abort)));
           } catch (error) {
             reject(error);
           }
@@ -185,7 +206,7 @@ export class TileDemand {
     const { layer, signal, onWarning } = this.options;
     if (signal.aborted) return;
     const probe = this.queuedProbe;
-    if (probe && this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) {
+    if (probe && !this.probing && this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) {
       this.queuedProbe = undefined;
       probe.signal.removeEventListener('abort', probe.cancel);
       this.probing = true;

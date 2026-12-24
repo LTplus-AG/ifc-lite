@@ -19,7 +19,7 @@ import type { TranslationValue } from '../types';
 export const propertiesEn = {
   "properties.georef.projectedOnly": "Choose a projected coordinate system with linear units, such as a local UTM zone.",
   'properties.georef.locationContext': 'Location & context',
-  'properties.georef.searchCity': 'Search cities, countries or EPSG codes',
+  'properties.georef.searchCity': 'Search countries, regions or EPSG codes',
   'properties.georef.placeModel': 'Place model',
   'properties.georef.placeHelp': 'Choose a city to preview its map, or search for a coordinate system.',
   'properties.georef.placeAt': 'Place at {city} pin',
@@ -165,7 +165,7 @@ export const propertiesEn = {
   'properties.epsgLookup.description': 'Search by code, name, country, or datum',
   'properties.epsgLookup.searchPlaceholder': 'e.g. 2056, UTM, Switzerland, Tokyo...',
   'properties.epsgLookup.searchInputLabel': 'Search coordinate reference systems',
-  'properties.epsgLookup.noResults': 'No coordinate reference systems found',
+  'properties.epsgLookup.noResults': 'No coordinate reference systems found. Try a country name in English or an EPSG code.',
   'properties.epsgLookup.searchUnavailable': 'Search unavailable',
 
   // MaterialTotalsPanel
@@ -193,6 +193,7 @@ export const propertiesEn = {
   'properties.rawStepRow.saveTooltip': 'Save (Enter)',
   'properties.rawStepRow.cancelTooltip': 'Cancel (Esc)',
   'properties.rawStepRow.editTooltip': 'Edit',
+  'properties.rawStepRow.listOrTyped': 'Lists and typed values must be edited from the script panel',
 
   // PrecisionGridBadge
   'properties.precisionGrid.loadedBadge': 'grid',

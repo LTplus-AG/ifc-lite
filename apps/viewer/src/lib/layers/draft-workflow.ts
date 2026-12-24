@@ -9,16 +9,35 @@ import { pendingCompositionMutations } from './pending';
 import type { NativeCompositionHost } from '@/services/coordination-loader';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
+import { publishClosesModels } from '@/lib/layers/publish-scope';
+import { asLayerNotLoaded, LayerNotLoaded } from '@/lib/layers/layer-not-loaded';
 type Host = Pick<NativeCompositionHost, 'addIfcxOverlays'>;
+const CLOSES_MODELS = 'Publishing reloads the layer stack and would close the other open models. Export the changes to keep in them, then close them.';
+/** Publishing cannot start as the viewer is now, and no layer was written. */
+export class PublishUnavailable extends Error {}
+/** Runs once the layer is written, right before it is loaded. */
+function refuseToCloseModels() {
+  if (publishClosesModels(useViewerStore.getState())) throw new LayerNotLoaded();
+}
+function refuseToStart() {
+  const state = useViewerStore.getState();
+  if (publishClosesModels(state)) throw new PublishUnavailable(CLOSES_MODELS);
+  if (state.loading) throw new PublishUnavailable('A model is still loading. Wait until it has loaded before you publish.');
+}
+// The guard runs again before the scene is replaced: a model may have been added while the layer was written.
+// `requireIdle` covers one whose load began meanwhile: it is not open yet, and the reload would drop it.
+const RECOMPOSE = { offerRetry: false, requireIdle: true, beforePrimaryReset: refuseToCloseModels };
 /** Native local draft publication and re-composition, shared by the panel and operation. */
 export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent: string, author: string, host: Host) {
   // The recomposition below refuses while a workflow runs (#12217); refuse before any edits are cleared.
   assertWorkflowOwner();
   const state = useViewerStore.getState(), trimmedIntent = intent.trim(), principal = author.trim() || 'viewer-user';
   if (!trimmedIntent || state.layerStack.length === 0) throw new Error('A loaded IFCX layer stack and nonempty intent are required.');
+  refuseToStart();
   const mutations = pendingCompositionMutations(), store = await getBrowserLayerStore();
   const live = useViewerStore.getState(); if (live.models !== state.models || live.layerStack !== state.layerStack || live.mutationVersion !== state.mutationVersion) throw new Error('Composition changed during native draft preparation.');
   assertWorkflowOwner(); // again before the layer is written: a workflow may have started during the await
+  refuseToStart(); // and so may the load of another model
   window.localStorage.setItem('ifc-lite:layer-author', principal);
   // An edit made while the layer recomposes would be in no layer and lost with the scene reset, so edits wait (#12340).
   return whileLayerPublishes(useViewerStore, () => publishCaptured({ mode, host, state, mutations, store, trimmedIntent, principal }));
@@ -33,7 +52,7 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
     const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'layer'}.ifcx`;
     // Clear the pending edits only once the layer holding them is loaded, as FlowPublishButton does:
     // a recomposition refused before its scene reset (#12217) then leaves them in place.
-    if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { offerRetry: false }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
     useViewerStore.getState().clearAllMutations();
     return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
   }
@@ -45,7 +64,17 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
   // CRDT edits, and a peer's edit during the load belongs to the next draft.
   useViewerStore.getState().resetCollabDraftBaseline();
   const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'session-layer'}.ifcx`;
-  if (await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { offerRetry: false }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
+  let sceneReplaced = false;
+  // A reload refused or failed before it replaced the scene leaves it without the layer, so the edits stay part of the draft.
+  const putDraftBack = () => {
+    const now = useViewerStore.getState();
+    if (!sceneReplaced && now.collabSession === state.collabSession) useViewerStore.setState({ collabDraftBaseline: state.collabDraftBaseline, collabPeersSinceBaseline: state.collabPeersSinceBaseline || now.collabPeersSinceBaseline });
+  };
+  const load = await host.addIfcxOverlays([new File([JSON.stringify(result.file)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw asLayerNotLoaded(refusal); });
+  if (load !== 'loaded') {
+    putDraftBack();
+    throw new Error('The layer is in the native local store, but re-composition did not load it.');
+  }
   // The pending edits clear only once the layer holding them loaded: a recomposition refused at
   // loadFile's commit (#12217) leaves them in place. A session swapped in keeps its own, as above.
   if (useViewerStore.getState().collabSession === state.collabSession) useViewerStore.getState().clearAllMutations();

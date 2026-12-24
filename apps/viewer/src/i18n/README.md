@@ -705,7 +705,7 @@ and `placement/GeoreferenceTab.tsx` (delta readouts, the map-absolute guard
 warning, the nudge/height/rotate control clusters, and the apply/reset
 actions), which replaced the floating `CesiumPlacementEditor` in #5505,
 `CustomBasemapEditor.tsx` and `CustomTilesetEditor.tsx` (the custom XYZ-tile
-and 3D-Tiles input surfaces under the Sun & Sky panel's Base map selector,
+and 3D-Tiles input surfaces under the Site panel's Base map selector,
 including their third-party-privacy disclosures), `CesiumOverlay.tsx` (the
 globe's own loading/error/basemap-warning banners), and `AxisHelper.tsx`
 (the 3D axis-triad labels). `Eastings`, `Northings`, and `OrthogonalHeight`
@@ -825,6 +825,17 @@ short symbol/unit clusters (`⌘Z`, `m²`) — and ratchets a per-file count in
 `scripts/i18n-literals-baseline.json` (wired into `pnpm lint` and CI's
 node-tests job): a file's count may never rise above its baseline row,
 and a fall also fails until `node scripts/check-i18n-literals.mjs --update` re-records it (a ratchet in both directions).
+
+The same script also scans every non-test `.ts`/`.tsx` file under
+`apps/viewer/src` for English messages passed to `toast.*` (the message and its
+action label), including those that arrive through a variable or helper in the
+same file or through a helper listed in `NOTICE_HELPERS`, and for `reason: '…'` refusals in the terrain-image and element-editing code (the areas in
+`REFUSAL_RE`). Put such texts in `catalogues/notices.en.ts` (terrain-image reasons in
+`site-layers.en.ts`, reasons of the editing tools in `edit-refusals.en.ts`) and, outside
+React, read them with `resolve` from `@/i18n/registry` when the message is shown.
+A refusal that scripts or the assistant also read keeps its English `reason` and carries
+the catalogue key beside it (`lib/refusal.ts`); show it with `shownRefusal`. The scan does not follow text
+across files, into the parameters of a translation, or into `error.message`.
 
 ## Italian glossary and maintenance
 

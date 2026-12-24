@@ -38,21 +38,30 @@ pub(crate) fn round_i32(x: f32) -> i32 {
     }
 }
 
-/// [`round_i32`] for `f64` into `i64`: `x.round() as i64`, exact below 2^52.
+/// [`round_i32`] for f64 into i64. At and above 2^52 in magnitude the
+/// input is already integral. Only a non-finite or out-of-range value
+/// loses its grid key. The upper bound is exclusive: i64::MAX rounds to
+/// 2^63 as f64, while -2^63 is exactly representable.
 #[inline(always)]
-pub(crate) fn round_i64(x: f64) -> i64 {
+pub(crate) fn round_i64_exact(x: f64, exact: &mut bool) -> i64 {
     let truncated = x as i64;
     if x.abs() < 4_503_599_627_370_496.0 {
         let fraction = x - truncated as f64;
         truncated + i64::from(fraction >= 0.5) - i64::from(fraction <= -0.5)
     } else {
+        const LIMIT: f64 = -(i64::MIN as f64);
+        *exact &= (-LIMIT..LIMIT).contains(&x);
         truncated
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{round_i32, round_i64};
+    use super::{round_i32, round_i64_exact};
+
+    fn round_i64(x: f64) -> i64 {
+        round_i64_exact(x, &mut true)
+    }
 
     const EDGES_F32: [f32; 16] = [0.0, -0.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.499_999_97, -0.499_999_97,
         8_388_607.5, -8_388_607.5, 8_388_608.0, 2.147_483_6e9, f32::MAX, f32::MIN_POSITIVE];
@@ -93,6 +102,25 @@ mod tests {
                 (state as i64 as f64) / (1u64 << (state % 40)) as f64 / 65_536.0
             };
             assert_eq!(round_i64(x), x.round() as i64, "{:#x}", x.to_bits());
+        }
+    }
+
+    #[test]
+    fn exact_grid_keys_cover_the_signed_range_14122() {
+        let limit = 2.0_f64.powi(63);
+        let integral = 2.0_f64.powi(52);
+        for x in [0.0, -0.0, 2.5, -2.5, integral.next_down(), -integral.next_down(),
+            integral, -integral, -limit, limit.next_down()] {
+            let mut exact = true;
+            assert_eq!(round_i64_exact(x, &mut exact), x.round() as i64, "{x:e}");
+            assert!(exact, "{x:e}");
+        }
+        for x in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, limit, (-limit).next_down()] {
+            let mut exact = true;
+            assert_eq!(round_i64_exact(x, &mut exact), x.round() as i64, "{x:e}");
+            assert!(!exact, "{x:e}");
+            round_i64_exact(integral, &mut exact);
+            assert!(!exact, "a later valid corner cannot restore the verdict");
         }
     }
 }

@@ -5,6 +5,7 @@ import { extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { propertyKey, quantityKey, type Mutation, type EffectiveChange, type MutablePropertyView, type StoreEditor } from '@ifc-lite/mutations';
 import { readFileRecord } from '../step-record-attrs.js';
+import { carryDetachedSets } from '../deleted-definitions.js';
 
 /** #7251: virtual and edited source sets have effective values that raw
  * relationship sharing cannot carry. Use the same overlay API after memberships,
@@ -48,7 +49,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
     + quantities.reduce((sum, set) => sum + 1 + set.members.length, 0)
-    + changes.filter(change => change.deleted).length);
+    + changes.filter(change => change.deleted || change.setGlobalId !== undefined).length);
   const total = (writesByEditor.get(editor) ?? 0) + writes;
   if (total > MAX_EFFECTIVE_METADATA_WRITES) throw new Error('Effective metadata cloning exceeds 10000 writes in one operation; no metadata is silently omitted');
   writesByEditor.set(editor, total);
@@ -72,8 +73,9 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
     }
     // The source hides a saved set that the copy was not linked to. Once a host
     // reads the copy through its source, only this mask keeps the set away.
-    for (const { kind, setName } of changes) {
-      if (setName === undefined) continue;
+    carryDetachedSets(store, editor, target, changes);
+    for (const { kind, setName, setGlobalId } of changes) {
+      if (setName === undefined || setGlobalId !== undefined) continue;
       if (kind === 'pset-deleted' && !existingProperties.has(setName)) retainDeletedSet(view, view.deletePropertySet(target, setName));
       if (kind === 'qset-deleted' && !existingQuantities.has(setName)) retainDeletedSet(view, view.deleteQuantitySet(target, setName));
     }

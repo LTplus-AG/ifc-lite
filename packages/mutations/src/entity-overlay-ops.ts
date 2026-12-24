@@ -11,14 +11,15 @@
 
 import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import { purgeEntityHistory } from './indexed-mutation-history.js';
+import { entityHistoryAnchors, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
 import type { ForgottenEntityOverlay } from './mutable-overlay-state.js';
 import type { NewEntityMap } from './new-entity-map.js';
+import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
   generateMutationId,
   type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
-  type Mutation, type PropertyMutation, type PropertyValue, type QuantityMutation,
+  type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 
 export interface EntityOverlayStateRefs {
@@ -39,12 +40,14 @@ export interface EntityOverlayStateRefs {
   positionalAttrMutations: Map<number, Map<number, IfcAttributeValue>>;
   typeMutations: Map<number, EntityTypeMutation>;
   newEntities: NewEntityMap;
+  creationPositions: Map<number, number>;
   overriddenEntities: NewEntityMap;
   overriddenSourceIds: Set<number>;
   tombstones: Set<number>;
   forgottenCreatedEntities: Set<number>;
   forgottenEntityOverlay: Map<number, ForgottenEntityOverlay>;
   entityAliases: Map<number, number>;
+  nextAllocatedId: number;
   mutationHistory: Mutation[];
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;
@@ -52,10 +55,13 @@ export interface EntityOverlayStateRefs {
   deleteQuantityMutation: (entityId: number, key: string) => void;
   setAttributeMutation: (entityId: number, key: string, mutation: AttributeMutation) => void;
   deleteAttributeMutation: (entityId: number, key: string) => void;
-  markOverlayChanged: (entityId?: number) => void;
+  markOverlayChanged: (entityId?: number, shapeless?: ShapelessEdit) => void;
+  markAttributeChanged: (entityId: number, attribute: string | number) => void;
   indexAttributeOverride: (entityId: number) => void;
   replaceHistory: (next: Mutation[]) => void;
   resetExpressIdAllocator: () => void;
+  /** Use up one express id as a place after every record the overlay ever had. */
+  allocateCreationPosition: () => number;
 }
 
 /** Set a positional STEP argument override on an entity by zero-based index. */
@@ -78,7 +84,7 @@ export function writePositionalAttributeOverlay(
   const oldValue = entityMap.has(index) ? entityMap.get(index)! : null;
   entityMap.set(index, stored);
   ctx.indexAttributeOverride(entityId);
-  ctx.markOverlayChanged(entityId);
+  ctx.markAttributeChanged(entityId, index);
 
   const id = generateMutationId();
   const timestamp = Date.now();
@@ -213,26 +219,34 @@ function stashAndPurgeEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     ctx.deletedQsets.delete(key);
   }
 
+  stash.historyAnchors = entityHistoryAnchors(ctx.mutationHistory, expressId);
   stash.historyEntries = purgeEntityHistory(ctx.mutationHistory, expressId);
 
-  const hasStashedData =
-    stash.propertyEntries.length > 0 ||
-    stash.quantityEntries.length > 0 ||
-    stash.attributeEntries.length > 0 ||
-    stash.positionalAttrs !== null ||
-    stash.typeMutation !== null ||
-    stash.newPsets !== null ||
-    stash.newQsets !== null ||
-    stash.detachedSets !== undefined ||
-    stash.deletedPsetKeys.length > 0 ||
-    stash.deletedQsetKeys.length > 0 ||
-    stash.historyEntries.length > 0;
-  if (hasStashedData) ctx.forgottenEntityOverlay.set(expressId, stash);
+  ctx.forgottenEntityOverlay.set(expressId, stash);
   ctx.indexAttributeOverride(expressId);
 }
 
+/** Put an added record into the overlay. One that this overlay deleted returns to its
+ * old position with its edits (#14449); any other record goes to the end. */
+export function restoreEntityRecord(ctx: EntityOverlayStateRefs, entity: NewEntity): void {
+  const { expressId } = entity;
+  if (!ctx.newEntities.has(expressId) && !ctx.forgottenCreatedEntities.has(expressId) && !isAfterEveryRecord(ctx, expressId)) {
+    ctx.creationPositions.set(expressId, ctx.allocateCreationPosition());
+  }
+  ctx.newEntities.set(expressId, entity, ctx.creationPositions.get(expressId) ?? expressId);
+  ctx.tombstones.delete(expressId);
+  ctx.forgottenCreatedEntities.delete(expressId);
+  unstashEntityOverlay(ctx, expressId);
+}
+
+/** Whether the express id of a record new to the view already places it last, also after deleted records that may return. */
+function isAfterEveryRecord(ctx: EntityOverlayStateRefs, expressId: number): boolean {
+  return expressId > ctx.nextAllocatedId
+    || (ctx.forgottenCreatedEntities.size === 0 && expressId > ctx.newEntities.creationOrderEnd());
+}
+
 /** Restore stashed overlay entries when undoing deletion of a created entity. */
-export function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
+function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: number): void {
   const stash = ctx.forgottenEntityOverlay.get(expressId);
   if (!stash) return;
   ctx.forgottenEntityOverlay.delete(expressId);
@@ -248,11 +262,7 @@ export function unstashEntityOverlay(ctx: EntityOverlayStateRefs, expressId: num
   for (const key of stash.deletedPsetKeys) ctx.deletedPsets.add(key);
   for (const key of stash.deletedQsetKeys) ctx.deletedQsets.add(key);
 
-  const filtered = ctx.mutationHistory.filter(
-    m => !(m.entityId === expressId && m.type === 'DELETE_ENTITY'),
-  );
-  if (stash.historyEntries.length > 0) filtered.push(...stash.historyEntries);
-  ctx.replaceHistory(filtered);
+  restoreEntityHistory(ctx.mutationHistory, expressId, stash.historyEntries);
 }
 
 /** Check whether a specific entity currently carries any live overlay change. */
@@ -300,6 +310,7 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.positionalAttrMutations.clear();
   ctx.typeMutations.clear();
   ctx.newEntities.clear();
+  ctx.creationPositions.clear();
   ctx.overriddenEntities.clear();
   ctx.overriddenSourceIds.clear();
   ctx.tombstones.clear();
@@ -338,6 +349,11 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
     entityId: expressId,
   });
   return true;
+}
+
+/** Leaves out the deletion of a restored element: a replay would delete it again (#14584). */
+export function withoutRestoredDeletions(rows: Mutation[], tombstones: ReadonlySet<number>): Mutation[] {
+  return rows.filter(row => row.type !== 'DELETE_ENTITY' || tombstones.has(row.entityId));
 }
 
 /** Read current attribute overrides for one entity. */

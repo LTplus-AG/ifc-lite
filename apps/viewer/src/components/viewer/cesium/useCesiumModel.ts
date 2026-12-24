@@ -23,14 +23,15 @@
  * to the not-ready branch, or to the viewer teardown itself via `invalidate`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { useViewerStore } from '@/store';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { VisibilityEpochTracker } from '@ifc-lite/renderer';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
 import { ghostExemptSelection } from '@/lib/ghost-selection';
-import { cesiumPlacementKey } from '@/lib/geo/cesium-model-glb';
+import { appearancePreviewEnds, subscribeAppearancePreviewEnds } from '@/lib/appearance/preview-end';
+import { cesiumPlacementKey, storedModelsKey, type CesiumModelGLBInput } from '@/lib/geo/cesium-model-glb';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
 import { getCesiumModule } from './cesium-module';
 import type { CesiumModelPrimitive } from './cesium-model-renderable';
@@ -53,6 +54,8 @@ export interface UseCesiumModelParams {
   viewerLifetimeRef: RefObject<CesiumViewerLifetime | null>;
   bridgeRef: RefObject<CesiumBridge | null>;
   geometryResult?: GeometryResult | null;
+  /** What the class toggles hide of it. */
+  typeHidden?: CesiumModelGLBInput['typeHidden'];
   coordinateInfo?: CoordinateInfo;
   mapConversion?: MapConversion;
   projectedCRS?: ProjectedCRS;
@@ -85,6 +88,7 @@ export function useCesiumModel({
   viewerLifetimeRef,
   bridgeRef,
   geometryResult,
+  typeHidden,
   coordinateInfo,
   mapConversion,
   projectedCRS,
@@ -97,6 +101,10 @@ export function useCesiumModel({
   const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const placement = useViewerStore((s) => s.modelPlacement);
   const placementKey = useMemo(() => cesiumPlacementKey(placement), [placement]);
+  // A reopened model's flat shapes are not in `geometryResult`: showing, hiding or turning it changes only this (#14770).
+  const storedModels = useViewerStore(storedModelsKey);
+  // A build during an appearance preview is refused, and cancelling the preview changes nothing else here (#14770).
+  const previewEnds = useSyncExternalStore(subscribeAppearancePreviewEnds, appearancePreviewEnds);
   // Hide/isolate, resolved the way Viewport resolves what it hands the
   // renderer, so the map draws the elements the viewport draws (#2578).
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
@@ -170,7 +178,7 @@ export function useCesiumModel({
   // ─── Effect 2c: Load GLB into Cesium (only when geometry changes) ───────
   // This is the heavy operation — only re-runs when geometry actually changes.
   useEffect(() => {
-    if (status !== 'ready' || !geometryResult?.meshes?.length) {
+    if (status !== 'ready' || !geometryResult || (!geometryResult.meshes?.length && !storedModels)) {
       // The model must not outlive its geometry. The effect cleanup no longer
       // evicts it (#2583), so a session that unloads its model, or a viewer
       // that leaves 'ready', is torn down here instead.
@@ -199,10 +207,14 @@ export function useCesiumModel({
       void loadCesiumModel({
         Cesium, viewer, lifetime, bridge, coordinateInfo, glbCacheRef,
         modelRef: cesiumModelRef, loadedKey: loadedKeyRef.current, isSuperseded: superseded,
-        glbInput: { geometryResult, geometryContentVersion, placementKey,
+        glbInput: { geometryResult, typeHidden, geometryContentVersion, placementKey,
           hiddenIds: visibilityRef.current.hiddenIds, isolatedIds: visibilityRef.current.isolatedIds,
           visibilityVersion, ghostExceptIds: visibilityRef.current.ghostExceptIds,
           selectedIds: visibilityRef.current.selectedIds, ghostVersion },
+        onRemoved: () => {
+          loadedKeyRef.current = null;
+          setCesiumGlbLoaded(false);
+        },
         onInstalled: (_model, key, baked) => {
           loadedKeyRef.current = key;
           loadedBakedRef.current = baked;
@@ -226,7 +238,7 @@ export function useCesiumModel({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coordinateInfo reaches the globe through the bridge: useCesiumBridge rebuilds on it and bumps bridgeVersion, and exporting before that would pair the new coordinates with the old bridge.
   }, [status, bridgeVersion, geometryResult, geometryContentVersion, placementKey, visibilityVersion, ghostVersion,
-    viewerRef, viewerLifetimeRef, bridgeRef, setCesiumGlbLoaded]);
+    typeHidden?.version, storedModels, previewEnds, viewerRef, viewerLifetimeRef, bridgeRef, setCesiumGlbLoaded]);
 
   // ─── Effect 2d: Update model matrix (instant, no reload) ────────────────
   // When terrain placement or georef changes, just update the

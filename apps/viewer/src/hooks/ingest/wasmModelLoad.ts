@@ -35,6 +35,7 @@ import { createStreamWatchdogState } from './geometryStreamWatchdog.js';
 import { loadFromLocalCache } from './localCacheLoad.js';
 import type { LoadBranchContext } from './modelFinalize.js';
 import { createModelLoadCompletion } from './modelLoadCompletion.js';
+import { sharedRtcOffsetForAdd } from './pendingPrimarySession.js';
 import { headIsZip } from './sourceBuffers.js';
 import { startStepDataModelParse } from './stepDataModelParse.js';
 import { createStepScanOutcome } from './stepScanOutcome.js';
@@ -98,6 +99,8 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     if (!b.serverAttempted && await tryServer({ byteLength: b.loadedBufferByteLength })) return;
   }
   if (b.format === 'ifc' && !await localAdmission.admit(b.loadedBufferByteLength)) return;
+  const shared = target.kind === 'federated' ? await sharedRtcOffsetForAdd(() => useViewerStore.getState().models.values(), metadataAbort.signal) : {};
+  if (!shared || isStale()) return;
   setProgress({ phase: 'Starting geometry streaming', percent: 10 });
   let opfsCapturedScene: import('../sceneSnapshotWrite.js').CapturedScene | null = null;
   let resolvedCacheTier: string = cachePlan.tier;
@@ -119,7 +122,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
 
   // The load's geometry engine (ingest/geometryEngineSetup.ts): configured from the cache key's snapshot.
   const engine = await setUpGeometryEngine({ targetKind: target.kind, fileSizeMB, loadedBufferByteLength: b.loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad,
-    mergeLayersAtLoad, retry: isResourceRetryLoad || options?.tierOverride !== undefined, compactSizeForLoad, onDisposer: (handle) => { b.geometryHandle = handle; }, setStage: (stage) => { b.loadStage = stage; } });
+    mergeLayersAtLoad, compactSizeForLoad, onDisposer: (handle) => { b.geometryHandle = handle; }, setStage: (stage) => { b.loadStage = stage; } });
   if (!engine || isStale()) return; // a newer load may supersede this one between the engine's own stale check and here
   const { geometryProcessor, parserBrowser, globalPlanArmed, willUseWorkerPool } = engine;
 
@@ -193,11 +196,11 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
     }, outcome);
     await runGeometryStream({
       ...streamCtx, target, isCurrent, describeSession, geometryKernel, loadedBufferByteLength: b.loadedBufferByteLength, parserEntityIndexHandoff, oocSession: b.oocSession, geometryHandle: b.geometryHandle,
-      dataStorePromise, streamWatchdog, facts, setGeometryStreamingActive, triggerOocParserFallback, finalizeStreamed,
+      dataStorePromise, streamWatchdog, facts, setGeometryStreamingActive, triggerOocParserFallback, finalizeStreamed, announceFrame: ctx.announceFrame,
       onStreamOpened: (abort) => { b.abortGeometry = abort; },
       request: () => ({
         processor: geometryProcessor, view: geometryView, fileSizeMB, stallPhaseHandle,
-        existingSab: sharedSource ?? undefined, sharedRtcOffset: target.kind === 'federated' ? target.sharedRtcOffset : undefined,
+        existingSab: sharedSource ?? undefined, sharedRtcOffset: shared.rtcOffset,
         onEntityIndex: parserEntityIndexHandoff,
         sourceFingerprint, trace, modelId, activity, fastRun,
         ...(streamingFileOoc ? { file, onBlockedSource: handleBlockedSource } : {}),

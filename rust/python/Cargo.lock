@@ -342,7 +342,7 @@ checksum = "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
 
 [[package]]
 name = "ifc-lite-core"
-version = "36.0.0"
+version = "38.0.1"
 dependencies = [
  "bytemuck",
  "fast-float2",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-export"
-version = "36.0.0"
+version = "38.0.1"
 dependencies = [
  "bytemuck",
  "geometry-predicates",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-geometry"
-version = "36.0.0"
+version = "38.0.1"
 dependencies = [
  "bnum",
  "earcutr",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-processing"
-version = "36.0.0"
+version = "38.0.1"
 dependencies = [
  "ifc-lite-core",
  "ifc-lite-geometry",

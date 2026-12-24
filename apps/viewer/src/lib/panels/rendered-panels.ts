@@ -29,9 +29,9 @@ export function sidebarPaneDrawn(mode: SidebarMode, foldedForStart: boolean): bo
 
 /**
  * `SidebarPanelHost`: the panel the pane shows (the active one, or Properties
- * when that one is detached, or nothing when Properties is detached too), and
- * the split's lower half: set, inline, distinct from the one shown, and only
- * beside a shown panel.
+ * when that one is detached), and the split's lower half: set, inline and
+ * distinct from the one shown. With both of the upper choices detached the
+ * lower panel has the pane to itself (#14731); with none left it is empty.
  */
 export function sidebarPaneContent(
   activePanel: WorkspacePanelId,
@@ -41,10 +41,10 @@ export function sidebarPaneContent(
   let shown: WorkspacePanelId | null = activePanel;
   if (detached(shown)) shown = 'properties';
   if (shown === 'properties' && detached('properties')) shown = null;
-  const secondary = shown !== null && secondaryPanel !== null && secondaryPanel !== shown && !detached(secondaryPanel)
+  const secondary = secondaryPanel !== null && secondaryPanel !== shown && !detached(secondaryPanel)
     ? secondaryPanel
     : null;
-  return { shown, secondary };
+  return shown === null ? { shown: secondary, secondary: null } : { shown, secondary };
 }
 
 /** `ViewerLayout`: the strip docks the flags' first panel in table order, unless that one is detached. */

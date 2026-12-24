@@ -32,7 +32,7 @@ import { loadCesium } from './cesium/cesium-module';
 import { addDataSourceLayer } from './cesium/addDataSourceLayer';
 import { configureCesiumScene, createCesiumViewer, setupCesiumDataSource } from './cesium/initCesiumViewer';
 import { useCesiumBridge } from './cesium/useCesiumBridge';
-import { useCesiumModel } from './cesium/useCesiumModel';
+import { useCesiumModel, type UseCesiumModelParams } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
 import { useCesiumCameraSync } from './cesium/useCesiumCameraSync';
 import { bindGroundXray } from './cesium/bindGroundXray';
@@ -43,6 +43,7 @@ export interface CesiumOverlayProps {
   projectedCRS?: ProjectedCRS;
   coordinateInfo?: CoordinateInfo;
   geometryResult?: GeometryResult | null;
+  typeHidden?: UseCesiumModelParams['typeHidden'];
   /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1. */
   lengthUnitScale?: number;
   /** IfcBuildingStorey elevations (express id → metres, viewer-Y aligned).
@@ -61,6 +62,7 @@ export function CesiumOverlay({
   projectedCRS,
   coordinateInfo,
   geometryResult,
+  typeHidden,
   lengthUnitScale = 1,
   storeyElevations,
   computedIsolatedIds,
@@ -246,6 +248,7 @@ export function CesiumOverlay({
     viewerLifetimeRef,
     bridgeRef,
     geometryResult,
+    typeHidden,
     coordinateInfo,
     mapConversion,
     projectedCRS,

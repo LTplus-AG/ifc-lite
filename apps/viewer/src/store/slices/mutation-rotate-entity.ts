@@ -13,6 +13,7 @@
  * the `$` record and drops the new IfcDirection.
  */
 
+import type { Refused } from '@/lib/refusal';
 import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import { getEntityCenter } from '@/utils/viewportUtils';
@@ -24,7 +25,7 @@ import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { recordModellingCommit, type ModellingStore } from './mutation-modelling-records.js';
 
 type Get = () => ViewerState;
-type RotateOutcome = { ok: true; newYawZ: number } | { ok: false; reason: string };
+type RotateOutcome = { ok: true; newYawZ: number } | Refused;
 
 /** Rotate an entity with an implicit RefDirection as one undo step. */
 export function rotateImplicitRefEntity(

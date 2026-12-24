@@ -14,7 +14,7 @@
  * so two independent calls to this hook stay in lock-step for free.
  */
 import { isFeatureEnabled } from '@/lib/features';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import { usePlacementProjectionKind } from '@/lib/geo/use-placement-projection-kind';
@@ -25,7 +25,7 @@ import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { useViewerStore, type CesiumPlacementDraft } from '@/store';
 import { canMutate } from '@/store/mutation-permission';
 import type { Vec3 } from '@ifc-lite/geometry';
-import { placementDraftConversion } from '@/lib/geo/placement-draft';
+import { placementDraftConversion, placementTransformOf, samePlacementTransform } from '@/lib/geo/placement-draft';
 import { placementPivotWorld, rotatePlacementAboutPivot } from '@/lib/geo/placement-rotation';
 import { axisAngleDegrees, normalizeDegrees, round2 } from './cesium-placement-math';
 
@@ -68,10 +68,21 @@ export function useCesiumPlacementController({
   // Bootstrap a real draft in the store as soon as editing starts. Without
   // this, the gizmo and Georeference tab can disagree on the baseline.
   // Both callers run this effect, which is idempotent per model (#5505).
+  // A draft without changes follows its saved base, so that undoing an applied
+  // move does not leave that move behind as a pending one.
+  const draftBase = useRef<MapConversion | null>(null);
   useEffect(() => {
     if (!editMode || !canEdit) return;
-    if (draftModelId !== modelId || !draft) beginDraft(modelId, baseMapConversion);
-  }, [baseMapConversion, beginDraft, canEdit, draft, draftModelId, editMode, modelId]);
+    const previousBase = draftBase.current;
+    draftBase.current = baseMapConversion;
+    if (draftModelId !== modelId || !draft) {
+      beginDraft(modelId, baseMapConversion);
+    } else if (previousBase && previousBase !== baseMapConversion
+      && samePlacementTransform(draft, placementTransformOf(previousBase))
+      && !samePlacementTransform(draft, placementTransformOf(baseMapConversion))) {
+      updateStoredDraft(placementTransformOf(baseMapConversion));
+    }
+  }, [baseMapConversion, beginDraft, canEdit, draft, draftModelId, editMode, modelId, updateStoredDraft]);
 
   const activeDraft = useMemo<CesiumPlacementDraft>(() => draftModelId === modelId && draft
     ? draft
@@ -123,11 +134,10 @@ export function useCesiumPlacementController({
       { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings },
       { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings },
       { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight },
-      // MapConversion's cos/sin pair is optional in the IFC schema; fall back
-      // to the identity (1, 0) so the diff against an un-rotated source picks
-      // up the new explicit rotation rather than skipping the field entirely.
-      { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa ?? 1 },
-      { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate ?? 0 },
+      // MapConversion's cos/sin pair is optional in the IFC schema. A value the file does not state is recorded as
+      // missing, so that undo removes it and leaves no axis value behind that the file does not state (#14814).
+      { field: 'xAxisAbscissa', value: activeDraft.xAxisAbscissa, oldValue: baseMapConversion.xAxisAbscissa },
+      { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate },
     ]);
     resetDraft();
     toast.success(t('cesiumGeo.placement.toastApplied'));

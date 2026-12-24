@@ -61,5 +61,12 @@
       "path": "//a/b",
       "scope": "other"
     }
-  ]
+  ],
+  "digest": {
+    "rows": {
+      "rust/geometry/src/rect_fast.rs": 807,
+      "rust/core/src/big.rs": 500
+    },
+    "fnv1a64": "3599356844803238091"
+  }
 }

@@ -57,7 +57,7 @@ const ALLOWLIST: &str = include_str!("module_size_allowlist.txt");
 /// explicitly NOT guaranteed stable across Rust releases - a toolchain bump
 /// would rewrite the digest and fail CI for no reason.
 const ALLOWLIST_DIGESTS: &[(&str, u64)] = &[
-    ("rust/geometry", 3483481029156604121),
+    ("rust/geometry", 9607513030154833581),
 ];
 
 /// Lower bound on how many non-exempt `.rs` files the walk must reach before
@@ -346,6 +346,34 @@ fn allowlist_digest_is_pinned() {
         drifted.join("\n"),
         orphaned
     );
+}
+
+/// An empty allowlist exempts nothing: the first line past the limit fails.
+#[test]
+fn an_empty_allowlist_still_rejects_a_new_oversized_file() {
+    let empty = parse_allowlist_text("# no rows left\n");
+    assert!(empty.is_empty());
+    let files = [("rust/core/src/at.rs".to_string(), LIMIT), ("rust/core/src/over.rs".to_string(), LIMIT + 1)];
+    let (new_offenders, grew) = evaluate(&files, &empty);
+    assert_eq!(new_offenders.len(), 1, "{new_offenders:?}");
+    assert!(new_offenders[0].contains("rust/core/src/over.rs"));
+    assert!(grew.is_empty());
+}
+
+/// The allowlist may become empty, and the live digest check then compares nothing.
+/// Hold the hash to a fixed vector that the JS twin checks too.
+#[test]
+fn digest_matches_the_shared_vector() {
+    let raw = include_str!("fixtures/module_size_scope_vectors.json");
+    let doc: serde_json::Value = serde_json::from_str(raw).expect("fixture is valid JSON");
+    let rows: BTreeMap<String, usize> = doc["digest"]["rows"]
+        .as_object()
+        .expect("digest.rows is an object")
+        .iter()
+        .map(|(path, budget)| (path.clone(), budget.as_u64().expect("budget") as usize))
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(digest_rows(&rows).to_string(), doc["digest"]["fnv1a64"].as_str().expect("fnv1a64"));
 }
 
 #[test]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/router/mapped_item/source.rs b/rust/geometry/src/router/mapped_item/source.rs
+--- a/rust/geometry/src/router/mapped_item/source.rs
++++ b/rust/geometry/src/router/mapped_item/source.rs
+@@ -25,5 +25,5 @@
+ ) -> Result<DecodedEntity> {
+     let representation = source
+-        .attr(slot::IfcRepresentationMap::MAPPING_ORIGIN.index())
++        .attr(slot::IfcRepresentationMap::MAPPED_REPRESENTATION.index())
+         .ok_or_else(|| {
+             Error::geometry("RepresentationMap missing MappedRepresentation".to_string())

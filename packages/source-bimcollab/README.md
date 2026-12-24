@@ -54,11 +54,42 @@ registers it on top of its saved BIMcollab BCF connection
 (handler `server/sources/bimcollab-relay.ts`).
 
 Relay requests carry bearer authorization, omit cookies, reject redirects and
-forward abort signals. `docs/<spaceGuid>/…` serves the public Documents API;
+forward abort signals. `docs/<spaceGuid>/…` serves the public Documents API in
+the EU and `docs/uk/<spaceGuid>/…` in the UK;
 `space/<label>/index?locationId=N` and `space/<label>/download/<versionId>` serve
 the legacy workaround. SAS downloads use `ctx.fetchPublic`, without bearer
 headers; the host must enforce credential omission and the public-network
 allowlist. Progress reports actual bytes through `DownloadOptions.onProgress`.
+
+BIMcollab serves Documents from two regions, `api.eu.bimcollab.com` and
+`api.uk.bimcollab.com`. Both transports and the relay reach only these two.
+**UK support is built in but not yet confirmed on a real space**; it has only been
+tested against fake servers.
+
+No token claim or URL seen so far names a space's region, so a transport asks EU
+first and then goes by EU's answer about the space itself (`project-structure`):
+
+| EU answers | What the transport does |
+| --- | --- |
+| success | Stays with EU. |
+| 404 | Asks UK, and reports UK's answer. |
+| 403 | Asks UK once per space. Switches only if UK serves the space, otherwise reports the 403 and stays with EU. |
+| 401, server error, network failure | Reports it. UK is not asked. |
+
+Parallel requests share one question to UK. The region is remembered per space for
+the life of the transport, so keep one transport per session. If the first request
+is about a document and fails with 403 or 404, the space is checked the same way;
+a failure of that check never replaces the answer about the document. UK spaces
+need a relay with the `docs/uk/` route.
+
+This has two consequences:
+
+- The user's access token and space ID can reach a BIMcollab host outside the
+  space's region: EU first for every UK space, and UK for an EU space after a 404
+  or 403 from EU. `DirectBimcollabTransport` avoids it when given an origin.
+- If EU answers 401 for a UK space, the user is told to sign in again although
+  that does not help, and the space cannot be opened through the relay. What EU
+  really answers for a UK space is not known yet.
 
 Locations × projects map to projects with `locationId` and `locationName` metadata.
 Every project offers a `root` container (documents attached to the project itself), then one leaf container per phase.
@@ -85,9 +116,10 @@ a 401 surfaces as re-authentication, and any other index failure aborts the
 fallback. The fallback is on unless
 `legacyDownloadFallback` is `false`; set that once BIMcollab fixes its public endpoint.
 
-For Node/CLI, inject `new DirectBimcollabTransport(fetchFn)` (optional second
-argument: regional HTTPS origin). This supports public API downloads without a
-relay. Legacy web-app downloads require the relay transport.
+For Node/CLI, inject `new DirectBimcollabTransport(fetchFn)`. The optional second
+argument pins a region by its origin, `https://api.eu.bimcollab.com` or
+`https://api.uk.bimcollab.com`; any other origin throws. This supports public API
+downloads without a relay. Legacy web-app downloads require the relay transport.
 
 `watchRevisions` is omitted: `newVersionSinceDateTime` reports new versions but
 cannot establish deletions or reconcile an initial tracked-ref baseline. The

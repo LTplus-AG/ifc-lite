@@ -84,7 +84,10 @@ export function LocalTab() {
   const hidden = useViewerStore((s) => s.hiddenEntities);
   const isolated = useViewerStore((s) => s.isolatedEntities);
   const repositionOpen = useViewerStore((s) => s.repositionOpen);
+  const contextModels = useViewerStore((s) => s.siteContextModels);
   const runtime = useRepositionRuntime();
+  // Surroundings are what a model is placed against: listed only when one was already chosen to move.
+  const movable = [...models].filter(([id]) => !contextModels.has(id) || runtime?.selected.includes(id));
   const [pending, setPending] = useState<readonly string[]>([]);
   // Memoised so hover re-renders do not rescan every model's entity ids; `t`
   // keeps its identity across locale switches, so `revision` keys the locale.
@@ -110,7 +113,7 @@ export function LocalTab() {
         <p className="text-2xs uppercase tracking-wider text-muted-foreground">{t('placementPanel.local.emptyTitle')}</p>
         <p className="text-2xs leading-snug text-muted-foreground">{t('placementPanel.local.emptyHint')}</p>
         <div className="space-y-1">
-          {[...models].map(([id, model]) => (
+          {movable.map(([id, model]) => (
             <label key={id} className="flex items-center justify-between gap-2">
               <span className="truncate">{model.name}</span>
               <Switch
@@ -142,7 +145,7 @@ export function LocalTab() {
 
       <fieldset className="space-y-1">
         <legend className="font-medium">{t('repositionPanel.movingModelsLegend')}</legend>
-        {[...models].map(([id, model]) => (
+        {movable.map(([id, model]) => (
           <div className="flex gap-2 items-center" key={id}>
             <span className="flex-1 truncate">{model.name}</span>
             <Switch

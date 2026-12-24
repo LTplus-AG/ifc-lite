@@ -29,23 +29,34 @@ import type * as Y from 'yjs';
 import { ATTR, IFCX_APPEARANCE, type IfcxFile, type IfcxHeader, type IfcxNode, type ImportNode } from '@ifc-lite/ifcx';
 import { prefixPathForSlot, type ModelSlotRef } from '../doc/model-slot.js';
 
+type Qualify = (slot: ModelSlotRef, value: unknown) => unknown;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** `{ ref: <path> }` with the path under the slot; anything else as it is. */
+const qualifyRef: Qualify = (slot, value) =>
+  isRecord(value) && typeof value.ref === 'string' ? { ...value, ref: prefixPathForSlot(slot, value.ref) } : value;
+
+/** An object with a `{ ref: <path> }` under these names. */
+const qualifyFields = (...names: string[]): Qualify => (slot, value) => {
+  if (!isRecord(value)) return value;
+  const out = { ...value };
+  for (const name of names) if (Object.hasOwn(out, name)) out[name] = qualifyRef(slot, out[name]);
+  return out;
+};
+
 /**
  * The attributes that name other nodes, as `{ ref: <path> }`, and that our
  * readers follow (#14951): the image of a texture, the elements at a space
- * boundary, and the systems an element is part of.
+ * boundary, and the systems an element is part of (one, or a list). Only the
+ * places the readers look at are visited; the rest of a value is a file's own.
  */
-const REFERENCE_ATTRIBUTES: ReadonlySet<string> = new Set([IFCX_APPEARANCE, ATTR.SPACE_BOUNDARY, ATTR.PART_OF_SYSTEM]);
-
-/** `value` with the path of every `{ ref: <path> }` in it under the slot. */
-function qualifyValue(slot: ModelSlotRef, value: unknown): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
-    // Texture coordinates are long lists of plain numbers.
-    return value.some((item) => typeof item === 'object') ? value.map((item) => qualifyValue(slot, item)) : value;
-  }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-    [key, key === 'ref' && typeof item === 'string' ? prefixPathForSlot(slot, item) : qualifyValue(slot, item)]));
-}
+const REFERENCE_ATTRIBUTES: ReadonlyMap<string, Qualify> = new Map<string, Qualify>([
+  [IFCX_APPEARANCE, qualifyFields('image')],
+  [ATTR.SPACE_BOUNDARY, qualifyFields('relatedelement', 'relatingspace')],
+  [ATTR.PART_OF_SYSTEM, (slot, value) => Array.isArray(value) ? value.map((item) => qualifyRef(slot, item)) : qualifyRef(slot, value)],
+]);
 
 /**
  * Re-home a node under a slot: its own path, every path-valued `children` /
@@ -62,15 +73,12 @@ export function qualifyNode(slot: ModelSlotRef, node: IfcxNode): IfcxNode {
   const raw = node as { path?: string; children?: Record<string, unknown>; inherits?: Record<string, unknown> };
   if (!raw.path) return node;
   const qualifyRefs = (refs: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
-    if (!refs) return refs;
-    const out: Record<string, unknown> = {};
-    for (const [role, target] of Object.entries(refs)) {
-      out[role] = typeof target === 'string' ? prefixPathForSlot(slot, target) : target;
-    }
-    return out;
+    // `fromEntries` keeps a child that is called `__proto__`.
+    return refs && Object.fromEntries(Object.entries(refs).map(([role, target]) =>
+      [role, typeof target === 'string' ? prefixPathForSlot(slot, target) : target]));
   };
   const attributes = node.attributes && Object.fromEntries(Object.entries(node.attributes).map(([key, value]) =>
-    [key, REFERENCE_ATTRIBUTES.has(key) ? qualifyValue(slot, value) : value]));
+    [key, REFERENCE_ATTRIBUTES.get(key)?.(slot, value) ?? value]));
   return {
     ...node,
     ...(attributes ? { attributes } : {}),

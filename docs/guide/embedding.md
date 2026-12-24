@@ -64,7 +64,7 @@ All options except `container`, `origin`, `token` and `timeout` go into the ifra
 
 | Method | Effect |
 |---|---|
-| `loadModel(url)` | Replaces the scene with the model at `url`. Resolves to `{ entities, triangles, vertices }`. A fetch failure rejects. A file that fails to parse can still resolve, so check the counts. Rejects when another load replaces it before it has finished. |
+| `loadModel(url)` | Replaces the scene with the model at `url`. Resolves to `{ entities, triangles, vertices }`. A fetch failure rejects. Rejects with the viewer's error message when the file leaves no model at all, and rejects when another load replaces it before it has finished. A file that fails to parse can still leave a model and resolve, so check the counts. |
 | `loadModelBuffer(buffer)` | Same, from an `ArrayBuffer`. The buffer is transferred, not copied. The viewer refuses buffers over 500 MB. |
 | `addModel(url, name?)` | Adds a model next to the loaded ones. Resolves to the stats plus `modelId`. |
 | `removeModel(modelId)` | Removes a model. Rejects with `NOT_FOUND` for an unknown id. |

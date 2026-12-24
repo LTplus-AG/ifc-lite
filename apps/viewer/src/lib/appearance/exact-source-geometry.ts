@@ -28,7 +28,6 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hydrateStoredModelMeshes, wasHydratedFromStored } from '@/lib/geometry-backing/hydrate-stored-model';
-import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import { requestRemesh, type RemeshOutcome } from '@/lib/remesh/remesh-service';
 
 /** How long the viewport may take to swap the re-meshed geometry in. */
@@ -94,15 +93,10 @@ async function sceneHasExactGeometry(expected: ReadonlyMap<number, number>, sign
  */
 export async function ensureExactSourceGeometry(modelId: string, productIds: readonly number[], signal: AbortSignal): Promise<void> {
   if (productIds.length === 0) return;
-  let state = useViewerStore.getState();
-  const initialModel = state.models.get(modelId);
-  let hydrated = false;
-  if (initialModel && keepsFlatMeshesStored(initialModel)) {
-    signal.throwIfAborted();
-    hydrated = await hydrateStoredModelMeshes(modelId);
-    signal.throwIfAborted();
-    state = useViewerStore.getState();
-  }
+  signal.throwIfAborted();
+  const hydrated = await hydrateStoredModelMeshes(modelId, signal);
+  signal.throwIfAborted();
+  const state = useViewerStore.getState();
   // An empty store still checks the scene: an earlier re-mesh may have removed a product it still draws from records.
   const meshes = state.models.get(modelId)?.geometryResult?.meshes ?? [];
   const byGlobalId = new Map(productIds.map((id) => [state.toGlobalId(modelId, id), id]));

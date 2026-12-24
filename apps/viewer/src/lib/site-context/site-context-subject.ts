@@ -26,9 +26,11 @@ import {
   bindStoredModels,
   keepsFlatMeshesStored,
   mergeStoredFlatMeshes,
+  ModelShapesChangedError,
   readStoredFlatMeshes,
   whileBound,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 
 /** Types whose meshes are not the building's own envelope. */
 const NOT_THE_BUILDING = new Set([
@@ -130,13 +132,17 @@ function readStoredFlatMeshesShared(model: FederatedModel): Promise<MeshData[] |
 }
 
 async function buildingMeshesForFootprint(model: FederatedModel): Promise<readonly MeshData[]> {
-  const resident = model.geometryResult?.meshes ?? [];
-  if (!keepsFlatMeshesStored(model)) return resident;
-  const bound = bindStoredModels([model.id]);
+  const unread = storedSceneRead();
+  if (unread) await unread;
+  const current = useViewerStore.getState().models.get(model.id);
+  if (!current) throw new ModelShapesChangedError(model);
+  const resident = current.geometryResult?.meshes ?? [];
+  if (!keepsFlatMeshesStored(current)) return resident;
+  const bound = bindStoredModels([current.id]);
   return whileBound(bound, async () => {
-    const stored = await readStoredFlatMeshesShared(model);
+    const stored = await readStoredFlatMeshesShared(current);
     assertBoundInPlace(bound);
-    return stored ? mergeStoredFlatMeshes(useViewerStore.getState(), model.id, stored, resident) : resident;
+    return stored ? mergeStoredFlatMeshes(useViewerStore.getState(), current.id, stored, resident) : resident;
   });
 }
 

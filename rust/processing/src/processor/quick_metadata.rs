@@ -29,6 +29,8 @@ pub(super) struct QuickSpatialNodeEntry {
     /// to child nodes (#1075). Kept apart from `children`: they are not
     /// aggregate edges, and an aggregate that places the same node wins.
     pub(super) contained: Vec<u32>,
+    /// Products the node contains, aggregates with nothing containing them
+    /// (#14614), or references.
     pub(super) elements: Vec<u32>,
     /// Some aggregate or spatial containment edge lists this node as a child.
     /// Read only to pick a root when the file has no `IfcProject`.

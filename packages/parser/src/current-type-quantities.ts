@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { liveProjectIds } from './current-project-units.js';
 import { QuantityType } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { hasDanglingDefinedTarget } from './defined-set-order.js';
@@ -10,16 +9,15 @@ import { EntityExtractor } from './entity-extractor.js';
 import { effectiveMetadataRecord, hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import type { EffectiveEntityRecord } from './effective-entity-record.js';
 import { createScopedMetadataReader, isQuantityOrUnreadable, nativeChildRefs, warnTypeQuantityReadFailure } from './current-type-quantity-helpers.js';
-import { getInheritanceChain, getAttributeNamesForSchema, getAttributeTypeForSchema } from './ifc-schema.js';
+import { getInheritanceChain } from './ifc-schema.js';
 import { CurrentQuantityRefusal, currentTypeRelationships, refIds, type CurrentTypeRelationships } from './current-type-relationships.js';
 import { QUANTITY_TYPE_MAP } from './columnar-parser-indexes.js';
-import { resolveUnitByRef, measureUnit, type UnitEntityReader } from './project-units.js';
-import { MAX_QUANTITY_REFERENCES, readQuantitySetRecord, type CollectedQuantity, type ComplexSource, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
-import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, journalRows, type QuantityJournalView } from './quantity-journal-match.js';
+import { resolveUnitByRef, type UnitEntityReader } from './project-units.js';
+import { MAX_QUANTITY_REFERENCES, readQuantitySetRecord, type ComplexSource, type ComplexVisitor, type GroupReader, type QuantityEntityReader } from './quantity-collect.js';
+import { createQuantityJournalIndex, deletedQuantitySets, editsInSets, journalRows, type QuantityJournalView } from './quantity-journal-match.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
-import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
-import { standardUnit } from './named-units.js';
+import { editedTypeQuantity, namedUnitReader, type NamedUnitReader } from './current-type-quantity-edit.js';
 import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
 
 const MAX_TYPE_DEFINITIONS = 256;
@@ -48,6 +46,8 @@ interface CurrentInventory {
     /** Reads that visit complex groups admit them. complexRefusal marks a refused
      * visiting read whose simple members, kept as result, may still stand. */
     visited: Map<number, { result: CurrentTypeQuantityResult; groups?: Parameters<ComplexVisitor>[]; complexRefusal?: string }>;
+    /** Made when the first edit names a unit. */
+    readNamedUnit?: NamedUnitReader;
 }
 const inventories = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, CurrentInventory>>();
 
@@ -210,7 +210,6 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
     }
     if (definitions.length + relatedDefinitions.length > MAX_TYPE_DEFINITIONS) return unavailable('Native type quantity definitions exceed the read limit');
     const ownSetIds = new Set(definitions);
-    const explicitUnitTypes = new WeakMap<CollectedQuantity, string>();
     let quantityReferences = 0;
     const charge = (refs: unknown[]) => {
         quantityReferences += refs.length;
@@ -283,18 +282,6 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         if (!set && !ownSetIds.has(id) && typeof name === 'string' && names.has(name) && typeof globalId === 'string') {
             emptyRelated.set(setIdentityKey({ name, globalId }), { name, globalId, quantities: [] });
         }
-        if (set) {
-            let index = 0;
-            for (const ref of attributes[5] as number[]) {
-                const quantity = readEntity(ref);
-                if (!quantity || quantity.type.toUpperCase() === 'IFCPHYSICALCOMPLEXQUANTITY') continue;
-                const collected = set.quantities[index++];
-                if (collected && typeof quantity.attributes[2] === 'number') {
-                    const unit = resolveCurrentUnit(quantity.attributes[2]);
-                    if (unit?.unitType) explicitUnitTypes.set(collected, unit.unitType);
-                }
-            }
-        }
         // Complete native inventory can retain member-specific unit refusals.
         // Physical consumers reject that member without erasing valid siblings (#7376).
         return set ? [set] : [];
@@ -310,6 +297,7 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
         for (const set of base) emptyRelated.delete(setIdentityKey(set));
         base.push(...emptyRelated.values());
         const projected = journal.getQuantitiesForEntity(typeId, () => base);
+        const editOf = editsInSets(journal, typeId, projected);
         const ownedKeys = new Set(ownQuantities.map(setIdentityKey));
         for (const set of base) {
             if (ownedKeys.has(setIdentityKey(set)) || !names.has(set.name)) continue;
@@ -332,32 +320,8 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                 if (!Number.isFinite(q.value) || (q.value < 0 && q.type !== QuantityType.Number)) throw new CurrentQuantityRefusal('Current quantity journal measure is unavailable');
                 const ifcType = Object.entries(QUANTITY_TYPE_MAP).find(([, kind]) => kind === q.type)?.[0];
                 if (!ifcType) throw new CurrentQuantityRefusal('Current quantity journal kind is unsupported');
-                const original = nextOriginal(q);
-                if (q.unit !== original?.explicitUnit && q.unit !== undefined) {
-                    const attribute = getAttributeNamesForSchema(ifcType, store.schemaVersion)[3];
-                    const measure = attribute ? getAttributeTypeForSchema(ifcType, attribute, store.schemaVersion) : undefined;
-                    const expected = measure ? measureUnit(measure) : undefined;
-                    if (expected?.kind !== 'typed') throw new CurrentQuantityRefusal('Current quantity journal unit is unresolved');
-                    // The export writes a standard unit where the file has none of that size (#14672).
-                    const standard = standardUnit(q.unit, expected.unitType);
-                    if (standard) return { name: q.name, type: q.type, value: q.value, explicitUnit: standard.symbol, explicitUnitSiScale: standard.siScale };
-                    if (expected.unitType !== 'LENGTHUNIT') throw new CurrentQuantityRefusal('Current quantity journal unit is unresolved');
-                    const projectIds = liveProjectIds(store, view);
-                    const unitId = findSourceProjectLengthUnit(normalizeMapUnitName(q.unit), store, projectIds, id => view.isDeleted(id));
-                    const resolved = unitId === null ? null : resolveCurrentUnit(unitId);
-                    if (resolved?.unitType === 'LENGTHUNIT') return { name: q.name, type: q.type, value: q.value,
-                        explicitUnit: resolved.resolved.symbol, explicitUnitSiScale: resolved.resolved.siScale };
-                    throw new CurrentQuantityRefusal('Current quantity journal native unit is unavailable');
-                }
-                if (original?.explicitUnit && q.unit === original.explicitUnit) {
-                    const attribute = getAttributeNamesForSchema(ifcType, store.schemaVersion)[3];
-                    const measure = attribute ? getAttributeTypeForSchema(ifcType, attribute, store.schemaVersion) : undefined;
-                    const expected = measure ? measureUnit(measure) : undefined;
-                    if (!expected || expected.kind !== 'typed' || expected.unitType !== explicitUnitTypes.get(original)) throw new CurrentQuantityRefusal('Current quantity journal unit dimension is incompatible');
-                }
-                const edited = applyQuantityEdit(original, q, journal, typeId, set.name);
-                if (!edited) throw new CurrentQuantityRefusal('Current quantity unit removal is unconfirmed');
-                return edited;
+                return editedTypeQuantity(nextOriginal(q), q, ifcType, editOf(set, q.name), journal.getQuantityMutation !== undefined,
+                    (name, type) => (current.readNamedUnit ??= namedUnitReader(store, view))(name, type));
             }) };
         });
         const replacements = new Map(updated.filter(set => set.globalId).map(set => [set.globalId, set]));

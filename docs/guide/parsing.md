@@ -1231,7 +1231,11 @@ quantity classes or unreadable values also produce unavailable coverage. Explici
 quantity units use the same canonical resolver with current native records,
 including newly allocated unit entities. Unreadable/deleted/unsupported units,
 cycles, or more than 512 unit dependency reads refuse current coverage instead
-of falling back to an obsolete scale or default SI. Source-only reads retain
+of falling back to an obsolete scale or default SI. That concerns the units of
+the records. A unit that an edit of the type's own quantity names is read as STEP
+export writes it: the file's unit of that kind and size, or a standard unit. If
+the export cannot write it, only that quantity has `explicitUnitUnresolved`: its
+value is shown, but must not be used in a calculation. Source-only reads retain
 their existing unit conventions.
 
 ```typescript

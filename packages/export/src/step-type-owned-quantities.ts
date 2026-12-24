@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, type IfcEntity } from '@ifc-lite/parser';
+import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
 import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
@@ -11,7 +11,6 @@ import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
 import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
-import { editsInSets, type EditInSet } from './step-unit-reference.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
 import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
 
@@ -24,7 +23,7 @@ export interface TypeQuantitySource {
   readonly quantities?: readonly Quantity[];
   readonly unitSymbols?: ReadonlyMap<string, string | undefined>;
   /** The session's edit of a member of this set, not of another one of its name. */
-  readonly edit?: (name: string) => ReturnType<EditInSet>;
+  readonly edit?: (name: string) => QuantityUnitEdit | undefined;
 }
 
 /** Use canonical full-base claims; only unchanged relationship-owned siblings can pass through. */
@@ -192,16 +191,14 @@ export function generateTypeQuantityCopy(
     }
     const symbol = source.unitSymbols?.get(quantity.name);
     const sameKind = entity.type.toUpperCase() === targetType;
-    // An edit that repeats the symbol of the quantity's own unit means that unit.
-    const named = mutation?.unit !== undefined && !(sameKind && mutation.unit === symbol) ? mutation.unit : undefined;
+    const unit = editedQuantityUnit(mutation, sameKind, symbol);
     const use = { subject: `${qset.name}.${quantity.name}`, entityId };
     let copy = replaced(line, 3, toStepReal(quantity.value));
-    if (mutation?.unitRemoved) copy = replaced(copy, 2, '$');
-    else if (named !== undefined) {
-      const unitId = quantityUnitReference(ctx, named, targetType, pass.effective, use);
+    if (unit === 'removed') copy = replaced(copy, 2, '$');
+    else if (typeof unit === 'object') {
+      const unitId = quantityUnitReference(ctx, unit.named, targetType, pass.effective, use);
       copy = replaced(copy, 2, unitId === null ? '$' : `#${unitId}`);
-    // While the quantity keeps its kind, it keeps the native unit as it stands, also one that cannot be read.
-    } else if (!sameKind && nativeUnit !== null) {
+    } else if (unit === 'dropped' && nativeUnit !== null) {
       ctx.units?.reportDropped(typeof nativeUnit === 'number' ? nativeUnit : null, use);
       copy = replaced(copy, 2, '$');
     }

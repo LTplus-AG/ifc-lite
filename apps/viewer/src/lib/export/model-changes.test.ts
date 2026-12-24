@@ -12,12 +12,10 @@ import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import {
   collectChangedModels,
   totalChangeCount,
-  buildChangedArtifacts,
   LEGACY_MODEL_ID,
   type ChangesExportState,
-  type BuildArtifactsDeps,
-  type ChangesExportArtifact,
 } from './model-changes.js';
+import { buildChangedArtifacts, type BuildArtifactsDeps, type ChangesExportArtifact } from './changed-artifacts.js';
 
 // ── test builders ────────────────────────────────────────────────────────────
 

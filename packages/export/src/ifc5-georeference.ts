@@ -157,7 +157,7 @@ export function resolveIfc5Georeference(input: Ifc5GeoreferenceInput): Ifc5Geore
   const { georeferencing, sourceGeoreferencing } = input.dataStore;
   if (input.applyMutations === false || georeferencing !== null || sourceGeoreferencing === undefined) return resolve(input, source);
   const result = resolve(input, null);
-  return source && !result.value ? { ...result, cleared: true } : result;
+  return (source?.mapConversion || source?.projectedCRS) && !result.value ? { ...result, cleared: true } : result;
 }
 
 function resolve({ dataStore, mutationView, georefMutations, changesOnly }: Ifc5GeoreferenceInput, source: GeoreferenceInfo | null): Ifc5Georeference {

@@ -38,7 +38,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { resolve } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import { exportableChangeCount, type ChangedModelsResult } from '@/lib/export/model-changes';
+import { exportableChangeCount, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import { ExportDialogShell } from './ExportDialogShell';
 
 export interface EntityRowGroup {
@@ -108,7 +108,7 @@ function hasValuePair(kind: EffectiveChange['kind']): boolean {
 
 export function buildReviewGroups(
   mutationViews: ReadonlyMap<string, MutablePropertyView>,
-  changed: ChangedModelsResult,
+  changed: ExportableModelsResult,
 ): ModelReviewGroup[] {
   return changed.models.map((entry) => {
     const view = mutationViews.get(entry.id);

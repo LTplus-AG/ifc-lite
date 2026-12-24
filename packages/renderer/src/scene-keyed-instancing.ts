@@ -48,7 +48,7 @@ import type { InstancedTemplateGPU } from './scene-instance-types.js';
 interface KeyedSlot {
   templateIndex: number;
   /** The defining record's geometry; a later record whose geometry differs uploads on its own. */
-  def: { positions: Float32Array; normals: Float32Array; indices: Uint32Array };
+  def: { positions: Float32Array; normals: Float32Array; indices: Uint32Array; ownOrder?: boolean };
   capacity: number;
   anchors: Float64Array;
   matrixTranslations: Float32Array;
@@ -89,9 +89,10 @@ function within(a: Float32Array, b: Float32Array, tolerance: number): boolean {
  * LOCAL positions agree, whatever the origins. The engine verifies each occurrence
  * against its own batch's template, not across batches, so comparing the buffers
  * themselves is the join's check: records with equal counts and bounds but different
- * geometry never share a template.
+ * geometry never share a template. Nor do records that read their triangle order differently.
  */
 function sameGeometry(def: KeyedSlot['def'], chunk: InstancedRenderTemplate): boolean {
+  if (!def.ownOrder !== !chunk.ownOrder) return false;
   if (def.indices.length !== chunk.indices.length || def.positions.length !== chunk.positions.length) return false;
   for (let i = 0; i < def.indices.length; i++) if (def.indices[i] !== chunk.indices[i]) return false;
   return within(def.positions, chunk.positions, VERTEX_TOLERANCE_M) && within(def.normals, chunk.normals, NORMAL_TOLERANCE);
@@ -223,12 +224,12 @@ export class KeyedInstancing {
       bounds: null, maxOccRadius: 0, selectedCount: 0,
     };
     host.instancedTemplateCpu[templateIndex] = {
-      modelIndex, positions: def.positions, normals: def.normals, indices: def.indices,
+      modelIndex, positions: def.positions, normals: def.normals, indices: def.indices, ownOrder: def.ownOrder,
       instanceData: new ArrayBuffer(capacity * INSTANCE_STRIDE_BYTES),
       canonicalAnchors: anchors.subarray(0, 0), canonicalMatrixTranslations: matrixTranslations.subarray(0, 0),
       localMin: box.min, localMax: box.max,
     };
-    const slot: KeyedSlot = { templateIndex, def: { positions: def.positions, normals: def.normals, indices: def.indices }, capacity, anchors, matrixTranslations };
+    const slot: KeyedSlot = { templateIndex, def: { positions: def.positions, normals: def.normals, indices: def.indices, ownOrder: def.ownOrder }, capacity, anchors, matrixTranslations };
     this.slots.set(slotKey, slot);
     return slot;
   }

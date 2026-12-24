@@ -89,6 +89,7 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
       } else {
         expect(reports.join()).not.toContain('Unrecognized SI prefix');
       }
+      expect(unit.unusableFactor).toBe(c.unusableFactor === undefined ? undefined : true);
     });
   }
 });

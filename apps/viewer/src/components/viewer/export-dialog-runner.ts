@@ -23,7 +23,7 @@ import { stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
 import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
-import { changesGeoreferencing, writesGeoreferencing } from '@/lib/geo/georef-changes';
+import { ifcxGeorefEdits, pendingGeoreferencing, writesGeoreferencing } from '@/lib/geo/georef-changes';
 import type { UseTranslationResult } from '@/i18n';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
@@ -95,8 +95,8 @@ export function countExportModifications(p: CountExportModificationsParams): num
   if (p.exportScope === 'single' || isJson) {
     const view = p.getMutationView(p.selectedModelId);
     let count = isJson ? changesJsonCount(p.selectedModelId, view, useViewerStore) : view?.getModifiedEntityCount() ?? 0;
-    // A STEP export also writes the model's georeferencing edits (+1). An IFCX file does not (#14719); the dialog says so.
-    if (!isJson && p.schema !== 'IFC5' && writesGeoreferencing(p.selectedDataStore, p.georefMutations.get(p.selectedModelId), view)) count += 1;
+    // The model's georeferencing edits, when the file gets any of them (+1). What it does not get the dialog says (#14805).
+    if (!isJson && pendingGeoreferencing(p.schema, p.selectedDataStore, p.georefMutations.get(p.selectedModelId), view).written) count += 1;
     if (hasScheduleChangesForModel(p.selectedModelId, { scheduleData: p.scheduleData, scheduleIsEdited: p.scheduleIsEdited, scheduleSourceModelId: p.scheduleSourceModelId, loadedModelCount: p.models.size })) {
       const generated = countGeneratedTasks(p.scheduleData);
       count += generated > 0 ? generated : 1;
@@ -285,8 +285,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       if (includeGeometry && !changesOnly && federatedModel && hasRetainedShapeOnlyModel(new Map([[selectedModelId, federatedModel]]))) {
         return { success: false, message: t(RETAINED_SHAPE_ONLY_REASON) };
       }
-      const idOffset = federatedModel?.idOffset ?? 0;
-      const georefNote = changesGeoreferencing(selectedModel.ifcDataStore, useViewerStore.getState().georefMutations.get(selectedModelId)) ? t('exportDialog.ifcxGeorefNote') : '';
+      const idOffset = federatedModel?.idOffset ?? 0, georefEdits = useViewerStore.getState().georefMutations.get(selectedModelId);
 
       // When changesOnly, restrict to mutated entities and force applyMutations
       let localHidden: Set<number> | undefined;
@@ -295,10 +294,11 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       let effectiveApplyMutations = applyMutations;
 
       if (changesOnly) {
-        // isolatedEntityIds is the allowlist: only the elements with an edit still in effect. Without any there is nothing to write.
+        // isolatedEntityIds is the allowlist: only the elements with an edit still in effect. Edited georeferencing needs none.
         localIsolated = changedEntityIds(selectedModelId, mutationView, useViewerStore);
-        if (localIsolated.size === 0) {
-          const message = [t('exportChangesReviewDialog.noPendingChanges'), georefNote].filter(Boolean).join(' ');
+        const georef = pendingGeoreferencing('IFC5', selectedModel.ifcDataStore, georefEdits, mutationView);
+        if (localIsolated.size === 0 && !georef.written) {
+          const message = t('exportChangesReviewDialog.noPendingChanges') + (georef.leftOut ? ` ${t(georef.leftOut)}` : '');
           toast.error(message);
           return { success: false, message };
         }
@@ -317,7 +317,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         idOffset, maxExpressId: federatedModel ? federatedModel.maxExpressId ?? 0 : undefined, models: useViewerStore.getState().models, options: {
           includeGeometry: changesOnly ? false : includeGeometry,
           includeProperties: true,
-          applyMutations: effectiveApplyMutations,
+          applyMutations: effectiveApplyMutations, georefMutations: ifcxGeorefEdits(selectedModel.ifcDataStore, georefEdits),
           visibleOnly: effectiveVisibleOnly, changesOnly,
           hiddenEntityIds: localHidden,
           isolatedEntityIds: localIsolated,
@@ -335,7 +335,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       const { nodeCount: nodes, meshCount: meshes, propertyCount: properties } = result.stats;
       const ifcxMsg = t('notices.export.ifcx', { nodes, meshes, properties }) + losses;
       exportedFormat = 'ifcx';
-      const notes = [...ifcxElementNotes(result.stats, changesOnly), ...(georefNote ? [georefNote] : [])];
+      const notes = ifcxElementNotes(result.stats, changesOnly);
       if (notes.length) return stepExportResult(ifcxMsg, notes, t);
       toast[losses ? 'info' : 'success'](ifcxMsg); // #5201, #5376: not a plain success
       return { success: true, message: ifcxMsg };

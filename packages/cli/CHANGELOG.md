@@ -1,5 +1,55 @@
 # @ifc-lite/cli
 
+## 0.56.0
+
+### Minor Changes
+
+- [#14885](https://github.com/LTplus-AG/ifc-lite/pull/14885) [`c3cd210`](https://github.com/LTplus-AG/ifc-lite/commit/c3cd210a18dff47eeaac6f8780b0cbaa08e19000) Thanks [@louistrue](https://github.com/louistrue)! - Write a quantity count with a fraction as the IFC version allows, when creating IFC files.
+  
+  `addIfcElementQuantity` no longer rounds an `IfcQuantityCount`. IFC2X3 and IFC4 allow a fraction, so `2.5` is now written as `2.5` instead of `3`. This also applies to `ifc-lite create --qset`, which writes IFC4.
+  
+  Breaking are these refusals, which now throw:
+  
+  - A count with a fraction in IFC4X3, which allows whole numbers only: `2.5` was written as `3`.
+  - A `Kind` that is not a quantity class of the IFC version. Such text was written into the file as it was. Upper and lower case and outer blanks do not matter.
+
+- [#14780](https://github.com/LTplus-AG/ifc-lite/pull/14780) [`0709363`](https://github.com/LTplus-AG/ifc-lite/commit/0709363622ed58c60469de554cf2586c5e3680eb) Thanks [@louistrue](https://github.com/louistrue)! - Write text under a numeric property type as a number when creating IFC files.
+  
+  `addIfcPropertySet` and `ifc-lite create --pset` wrote the text `"12.5"` declared as `IfcReal` as `IFCREAL('12.5')`, which is not valid IFC. It is now `IFCREAL(12.5)`, blank text is written as no value (`$`), and any other text, a fraction such as `"2.5"` under `IfcInteger` included, is refused with an error that names the property and its type. A whole number given as text keeps every digit under an integer type, and also under `IfcCountMeasure` and `IfcNumericMeasure`. A refused value leaves nothing of its property set in the file. A number under another integer type than `IfcInteger`, for example `IfcPositiveInteger`, is now written without a decimal point. Very small property values, given as text or as a number, are no longer written as zero: `1e-11` was written as `IFCREAL(0.0)` and is now `IFCREAL(1.E-11)`.
+  
+  Breaking is the refusal: under a numeric type, text that is no number now throws. Under an integer type, so do text with a fraction, NaN (real types refused it already), and numbers or text with an exponent from 1e21; a whole number written out in plain digits may be longer. `ifc-lite create --pset` then ends with exit code 1 and writes no file.
+
+- [#14836](https://github.com/LTplus-AG/ifc-lite/pull/14836) [`b83225c`](https://github.com/LTplus-AG/ifc-lite/commit/b83225c82750bd37ad829754ae5c6ccdeefecd6d) Thanks [@louistrue](https://github.com/louistrue)! - Write element quantities whole or not at all, and refuse numbers that cannot be written as declared, when creating IFC files.
+  
+  A quantity that `addIfcElementQuantity` refuses no longer leaves the quantities before it in the file. Small lengths, areas, volumes, weights and times (below 0.000001) keep their value: `1e-11` was written as `0.0` and is now `1.E-11`.
+  
+  Breaking are these refusals, which now throw:
+  
+  - A quantity count that is not a finite number, like the other quantities. `NaN` was written as `NaN`, which is not valid IFC, `null` was written as `0`, and a count given as text (`"5"`) was accepted.
+  - A quantity count from 1e21, which cannot be written as a whole number here.
+  - A number with a fraction under an integer type in a property set: `2.5` as `IfcInteger` was written as `IFCINTEGER(3)`. A whole number such as `2.0` is still written, and `IfcCountMeasure` and `IfcNumericMeasure` keep their fraction.
+  
+  `ifc-lite create` with such a value in `--qset` or `--pset` then ends with exit code 1 and writes no file.
+
+### Patch Changes
+
+- [#14710](https://github.com/LTplus-AG/ifc-lite/pull/14710) [`baf8747`](https://github.com/LTplus-AG/ifc-lite/commit/baf8747b57b9ddd3bdc294f2fae25e9933adc929) Thanks [@louistrue](https://github.com/louistrue)! - Nothing changes for users: `ifc-lite --help` and the help of every command print the same text as before. Internally, the help text is now split into smaller files.
+- Updated dependencies [[`c60805f`](https://github.com/LTplus-AG/ifc-lite/commit/c60805f608389bcb040bac2029cb7afd0cc7fd6e), [`c3cd210`](https://github.com/LTplus-AG/ifc-lite/commit/c3cd210a18dff47eeaac6f8780b0cbaa08e19000), [`0709363`](https://github.com/LTplus-AG/ifc-lite/commit/0709363622ed58c60469de554cf2586c5e3680eb), [`b83225c`](https://github.com/LTplus-AG/ifc-lite/commit/b83225c82750bd37ad829754ae5c6ccdeefecd6d), [`6c895bc`](https://github.com/LTplus-AG/ifc-lite/commit/6c895bcc2fe2f4e817d0d2f389a3c417dc5002de), [`0d25913`](https://github.com/LTplus-AG/ifc-lite/commit/0d25913e29930a8403dae6febfbb195e8c14d41d), [`3323af9`](https://github.com/LTplus-AG/ifc-lite/commit/3323af9283564b8355b33d81c4c63366fc873886), [`848a551`](https://github.com/LTplus-AG/ifc-lite/commit/848a551853995e747e9df92df6fe4df7645acb65), [`b851dac`](https://github.com/LTplus-AG/ifc-lite/commit/b851dac810a39147b296e44e4494057799ebd0b1), [`1f31fe9`](https://github.com/LTplus-AG/ifc-lite/commit/1f31fe977fe2b3ed5e3cff4c19de0148e4de2dff), [`0dcf3fb`](https://github.com/LTplus-AG/ifc-lite/commit/0dcf3fb5310375f1f0309543cab599305fe72667), [`72406e2`](https://github.com/LTplus-AG/ifc-lite/commit/72406e20ced15ef280a66a0f99b562ca656c6237), [`c7e8937`](https://github.com/LTplus-AG/ifc-lite/commit/c7e8937f3d954f5d0f9db2a9b6603bf7fb7e9eb0), [`9d42934`](https://github.com/LTplus-AG/ifc-lite/commit/9d42934790783609e063fc4eb2f67469bcf31950), [`baf8747`](https://github.com/LTplus-AG/ifc-lite/commit/baf8747b57b9ddd3bdc294f2fae25e9933adc929), [`050c929`](https://github.com/LTplus-AG/ifc-lite/commit/050c929e7366487f6e65f4e73194ffe37eab2b8f), [`a8a673c`](https://github.com/LTplus-AG/ifc-lite/commit/a8a673cb53dd0650ff84532d005e98ad7e90729b)]:
+  - @ifc-lite/create@9.0.0
+  - @ifc-lite/data@7.4.2
+  - @ifc-lite/wasm@19.0.1
+  - @ifc-lite/georef-check@0.5.0
+  - @ifc-lite/sdk@13.1.0
+  - @ifc-lite/geometry@12.0.1
+  - @ifc-lite/mutations@5.4.0
+  - @ifc-lite/parser@11.7.0
+  - @ifc-lite/export@10.0.1
+  - @ifc-lite/mcp@0.42.1
+  - @ifc-lite/ids@5.0.3
+  - @ifc-lite/ids-authoring@0.4.5
+  - @ifc-lite/rules@0.8.20
+  - @ifc-lite/diff@0.13.17
+
 ## 0.55.0
 
 ### Minor Changes

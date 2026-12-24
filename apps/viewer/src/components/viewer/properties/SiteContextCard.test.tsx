@@ -65,7 +65,7 @@ test('the card offers the image again when ground has lost it, without a change 
       coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false } },
   }]]) }));
   show([piece(1, true)]);
-  const attribution = { datasetId: 'a', text: 'swisstopo', licence: 'x', termsUrl: 'https://example.org' };
+  const attribution = { datasetId: 'a', text: 'swisstopo', licence: 'x', termsUrl: 'https://example.org', restrictions: [], termsVerifiedOn: '2026-01-01' };
   useViewerStore.getState().registerSiteContextModel('terrain', {
     kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0], planBox: [0, 0, 1, 1],
     imagery: { attribution, groundSampleDistance: 0.25 },

@@ -32,11 +32,19 @@ function translateMeshes(scene: Scene, pending: Map<number, [number, number, num
   const state = getViewerStoreApi().getState();
   if (state.levelOffsetsBeforePending === null) return scene.translateMeshesForEntities(pending, preserve); // moves by hand alone
   const before = sceneLevelY(state), now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
-  const moved = scene.translateMeshesForEntities(pending, (mesh) => {
+  const liftOf = (id: number) => (now.get(id) ?? 0) - (before.get(id) ?? 0);
+  const note = (mesh: MeshData) => {
     preserve(mesh);
-    const lifted = (now.get(mesh.expressId) ?? 0) - (before.get(mesh.expressId) ?? 0);
+    const lifted = liftOf(mesh.expressId);
     if (lifted !== 0) noteHeldLift(mesh.positions, heldLift(mesh) + lifted);
-  });
+  };
+  // The scene skips a sum of zero. If a move by hand cancels a lift, the arrays hold another lift all the same: both are made one by one.
+  const cancelled = [...pending].filter(([id, [x, y, z]]) => x === 0 && y === 0 && z === 0 && liftOf(id) !== 0).map(([id]) => id);
+  if (cancelled.length > 0) {
+    scene.translateMeshesForEntities(new Map(cancelled.map((id) => [id, [0, liftOf(id), 0]])), note);
+    scene.translateMeshesForEntities(new Map(cancelled.map((id) => [id, [0, -liftOf(id), 0]])), preserve);
+  }
+  const moved = cancelled.length + scene.translateMeshesForEntities(pending, note);
   for (const { geometryResult } of state.models.values()) if (geometryResult) bringToLevel(geometryResult.meshes, now, preserve);
   return moved;
 }

@@ -18,6 +18,8 @@ import { compactDecodedArrays, materializeCompactMesh } from '@ifc-lite/geometry
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 
 const held = new WeakMap<Float32Array, number>();
+/** How often a lift was recorded; `atOneHeight` sees by it that one was written meanwhile. */
+let liftWrites = 0;
 /** Below a micrometre: rounding between two sums, not a lift. */
 const NO_LIFT_M = 1e-6;
 
@@ -35,6 +37,7 @@ export function heldLift(mesh: MeshData): number {
 
 /** Record that `positions` hold `lift`. */
 export function noteHeldLift(positions: Float32Array, lift: number): void {
+  liftWrites++;
   if (Math.abs(lift) < NO_LIFT_M) held.delete(positions);
   else if (positions.length > 0) held.set(positions, lift); // the arrays of released meshes are shared and empty
 }
@@ -85,4 +88,17 @@ export function atLoadedHeight(mesh: MeshData): MeshData {
   const positions = new Float32Array(mesh.positions);
   for (let i = 1; i < positions.length; i += 3) positions[i] -= lift;
   return { ...mesh, positions };
+}
+
+/**
+ * What `read` returns, read while no array changed its lift. For a reader that pauses between the meshes: a switch of
+ * Exploded meanwhile would leave some at another height, so it reads again. Copying all arrays first would take too much
+ * memory. Throws if that never ends.
+ */
+export async function atOneHeight<T>(read: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const before = liftWrites, result = await read();
+    if (liftWrites === before) return result;
+  }
+  throw new Error('Exploded was switched during every attempt to read the shapes');
 }

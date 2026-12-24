@@ -14,7 +14,7 @@
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { compactBounds, compactRow, compactStep, meshTriangleCount } from '@ifc-lite/geometry/compact';
 import { absorbCompactExactBounds } from '@ifc-lite/geometry/compact-shell';
-import { getInheritanceChainAcrossSchemas, isIfcTypeLikeEntity, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { localIdInParseRange } from '@/store/globalId';
 import { getGlobalRenderer } from '@/hooks/useBCF';
@@ -43,29 +43,11 @@ import {
   type TemplateLike,
 } from './clash-interval-bounds';
 import { CatalogColumnBuilder } from './clash-catalog-columns';
+import { isNonClashableTag } from './clash-non-clashable';
 import { yieldSlice, type ClashCatalog, type FlatPartRef, type PrototypeEntry } from './clash-catalog-geom';
 export { yieldSlice };
 
 const SLICE_BUDGET_MS = 2;
-const NON_CLASHABLE_TAGS: ReadonlySet<string> = new Set([
-  'IfcVirtualElement', 'IfcGrid', 'IfcGridAxis', 'IfcAnnotation',
-  'IfcMaterial', 'IfcMaterialConstituent', 'IfcMaterialLayer',
-]);
-const nonClashableCache = new Map<string, boolean>();
-
-function isNonClashableTag(tag: string): boolean {
-  const cached = nonClashableCache.get(tag);
-  if (cached !== undefined) return cached;
-  let skip = NON_CLASHABLE_TAGS.has(tag) || isIfcTypeLikeEntity(tag.toUpperCase());
-  if (!skip) {
-    const chain = getInheritanceChainAcrossSchemas(tag);
-    skip = chain.includes('IfcFeatureElementSubtraction')
-      || chain.includes('IfcSpatialElement')
-      || chain.includes('IfcSpatialStructureElement');
-  }
-  nonClashableCache.set(tag, skip);
-  return skip;
-}
 
 function syntheticKey(modelId: string, expressId: number): string {
   return `expressid:${encodeURIComponent(modelId)}:${expressId}`;

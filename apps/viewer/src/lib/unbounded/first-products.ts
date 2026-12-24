@@ -18,7 +18,7 @@ export class FirstProducts {
   /** One bit for each number seen, in pages by the upper half of the number. */
   private readonly pages = new Map<number, Uint32Array>();
 
-  constructor(private readonly maxPages = MAX_PAGES) {}
+  constructor(private maxPages = MAX_PAGES, private readonly newPage = () => new Uint32Array(PAGE_WORDS)) {}
 
   /** The rows with a number seen for the first time. Beyond the limit it cannot be told, and every row counts. */
   rows(ids: Uint32Array): number[] {
@@ -26,7 +26,7 @@ export class FirstProducts {
     for (let row = 0; row < ids.length; row++) {
       const id = ids[row]!, key = id >>> PAGE_BITS;
       let page = this.pages.get(key);
-      if (!page && this.pages.size < this.maxPages) this.pages.set(key, page = new Uint32Array(PAGE_WORDS));
+      if (!page && this.pages.size < this.maxPages) page = this.addPage(key);
       if (page) {
         const word = (id >>> 5) & (PAGE_WORDS - 1), bit = 1 << (id & 31);
         if (page[word]! & bit) continue;
@@ -35,5 +35,17 @@ export class FirstProducts {
       rows.push(row);
     }
     return rows;
+  }
+
+  private addPage(key: number): Uint32Array | undefined {
+    try {
+      const page = this.newPage();
+      this.pages.set(key, page);
+      return page;
+    } catch {
+      // swallow-ok: without memory for more, the limit is what there is. A number shown twice is no reason to end the scan.
+      this.maxPages = this.pages.size;
+      return undefined;
+    }
   }
 }

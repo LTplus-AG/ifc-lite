@@ -18,11 +18,13 @@ export async function checkStorageAndMakeRoom(
   const env = browserStorageProbeEnv(async () => (await opfs.probeSyncAccessHandle()).supported);
   const first = await checkUnboundedStorageSupport(fileBytes, env);
   const full = first.reason === 'storage-full';
-  if (!full && first.reason !== 'insufficient-disk-quota') return first;
+  // Without Web Locks no tab removes anything.
+  if (!navigator.locks || (!full && first.reason !== 'insufficient-disk-quota')) return first;
   const canHelp = await canMakeRoom(navigator, UNBOUNDED_OPFS_ROOT_DIR, folderOf(key), required, full).catch((error: unknown) => {
     console.debug('[opfs-storage] stored folders not looked at:', error);
-    return false;
+    return undefined;
   });
+  if (canHelp === undefined) return first;
   // Another tab may have made room since.
   if (!canHelp) return checkUnboundedStorageSupport(fileBytes, env);
   if (!full) {

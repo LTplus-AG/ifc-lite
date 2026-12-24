@@ -5,10 +5,10 @@
 //! The prism cut: subtract a stepped solid from the host triangle list, or
 //! return the defer reason that sends the opening to the exact kernel.
 
-use super::caps::{build_face_cap, cap_plane_breakpoints};
+use super::caps::{build_face_cap_mode, cap_plane_breakpoints};
 use super::checks::{has_measurable_region, partition_consistent};
 use super::coplanar::{
-    coplanar_band, host_tri_inside_cutter, tri_coplanar_with_plane, tri_unit_normal,
+    coplanar_band, host_tri_inside_cutter, tri_unit_normal, COPLANAR_NORMAL_COS,
 };
 use super::decompose::decompose_tri;
 use super::face::{cached_crossing, face_plane, CrossCache, Seam};
@@ -24,6 +24,17 @@ use super::ptri::PTri;
 pub(super) fn cut_prism(
     tris: &[PTri], pf: &PrismFrame, existing_floors: ExistingFloors,
 ) -> Result<Vec<PTri>, usize> {
+    cut_prism_mode(tris, pf, existing_floors, false, &mut false)
+}
+
+#[inline(never)]
+pub(super) fn cut_prism_mode(
+    tris: &[PTri],
+    pf: &PrismFrame,
+    existing_floors: ExistingFloors,
+    extended: bool,
+    used_ext: &mut bool,
+) -> Result<Vec<PTri>, usize> {
     let faces = stack_faces(pf);
     if faces.len() > u16::MAX as usize {
         return Err(7);
@@ -34,13 +45,15 @@ pub(super) fn cut_prism(
     }
 
     let aabbs: Vec<(V3, V3)> = tris.iter().map(PTri::aabb).collect();
-    let host_normals: Vec<Option<V3>> = tris.iter().map(tri_unit_normal).collect();
     let band = coplanar_band(pf);
+    let pad = if extended { band } else { 0.0 };
     let mut cache: CrossCache = CrossCache::default();
 
     let mut out: Vec<PTri> = Vec::with_capacity(tris.len() + 16);
     let mut inside: Vec<PTri> = Vec::new();
     let mut seams: Vec<Vec<Seam>> = (0..faces.len()).map(|_| Vec::new()).collect();
+    let mut coplanar_hits: Vec<(usize, usize)> = Vec::new();
+    let mut coplanar_faces: Vec<Face> = Vec::new();
     let mut any_cut = false;
 
     for (index, t) in tris.iter().enumerate() {
@@ -52,7 +65,7 @@ pub(super) fn cut_prism(
         let w0 = dot(t.p[0], pf.d);
         let w1 = dot(t.p[1], pf.d);
         let w2 = dot(t.p[2], pf.d);
-        if w0.max(w1).max(w2) < pf.d0() || w0.min(w1).min(w2) > pf.d1() {
+        if w0.max(w1).max(w2) < pf.d0() - pad || w0.min(w1).min(w2) > pf.d1() + pad {
             out.push(t.clone());
             continue;
         }
@@ -62,10 +75,10 @@ pub(super) fn cut_prism(
             let q2 = pf.to2(t.p[2]);
             let lo = [q0[0].min(q1[0]).min(q2[0]), q0[1].min(q1[1]).min(q2[1])];
             let hi = [q0[0].max(q1[0]).max(q2[0]), q0[1].max(q1[1]).max(q2[1])];
-            if hi[0] < pf.bb.0[0]
-                || lo[0] > pf.bb.1[0]
-                || hi[1] < pf.bb.0[1]
-                || lo[1] > pf.bb.1[1]
+            if hi[0] < pf.bb.0[0] - pad
+                || lo[0] > pf.bb.1[0] + pad
+                || hi[1] < pf.bb.0[1] - pad
+                || lo[1] > pf.bb.1[1] + pad
             {
                 out.push(t.clone());
                 continue;
@@ -75,15 +88,11 @@ pub(super) fn cut_prism(
         // Gather T ∩ ∂solid seam sub-segments + T-edge subdivision points.
         let mut segs: Vec<(usize, V3, V3)> = Vec::new(); // (face idx, a3, b3)
         let mut edge_pts: [Vec<V3>; 3] = Default::default();
-        let tri_n = host_normals[index];
-        let mut coplanar_faces: Vec<Face> = Vec::new();
+        let mut tri_n: Option<Option<V3>> = None;
+        if !coplanar_faces.is_empty() {
+            coplanar_faces.clear();
+        }
         for (fi, (&face, &(m, c))) in faces.iter().zip(&planes).enumerate() {
-            if let Some(tn) = tri_n {
-                if tri_coplanar_with_plane(t, tn, m, c, band) {
-                    coplanar_faces.push(face);
-                    continue;
-                }
-            }
             // Chord of T with this face plane (strict >0 side test — symmetric
             // and vertex-exact, so neighbours agree bit-for-bit).
             let dist = [
@@ -91,6 +100,20 @@ pub(super) fn cut_prism(
                 dot(t.p[1], m) - c,
                 dot(t.p[2], m) - c,
             ];
+            if extended
+                && dist[0].abs() <= band
+                && dist[1].abs() <= band
+                && dist[2].abs() <= band
+            {
+                if let Some(tn) = *tri_n.get_or_insert_with(|| tri_unit_normal(t)) {
+                    if dot(tn, m) > COPLANAR_NORMAL_COS {
+                        coplanar_faces.push(face);
+                        coplanar_hits.push((fi, index));
+                        *used_ext = true;
+                        continue;
+                    }
+                }
+            }
             let mut chord: Vec<(V3, usize)> = Vec::new(); // (point, tri edge)
             for e in 0..3 {
                 let (da, db) = (dist[e], dist[(e + 1) % 3]);
@@ -111,11 +134,12 @@ pub(super) fn cut_prism(
             }
         }
 
+        let resolved_n = tri_n.flatten();
         if segs.is_empty() && edge_pts.iter().all(|v| v.is_empty()) {
             // No boundary reaches this triangle: it is wholly inside or wholly
             // outside the (open) solid.
             let centroid = scale(add(add(t.p[0], t.p[1]), t.p[2]), 1.0 / 3.0);
-            if host_tri_inside_cutter(pf, centroid, tri_n, &coplanar_faces, band) {
+            if host_tri_inside_cutter(pf, centroid, resolved_n, &coplanar_faces, band) {
                 inside.push(t.clone());
                 any_cut = true;
             } else {
@@ -131,7 +155,7 @@ pub(super) fn cut_prism(
             &faces,
             &segs,
             &edge_pts,
-            tri_n,
+            resolved_n,
             &coplanar_faces,
             band,
             &mut out,
@@ -152,10 +176,11 @@ pub(super) fn cut_prism(
         &faces,
         &seams,
         tris,
-        &host_normals,
         &aabbs,
+        &coplanar_hits,
         band,
         existing_floors,
+        used_ext,
     )?;
 
     if !partition_consistent(tris, &out, &inside, &aabbs) {
@@ -291,10 +316,11 @@ fn reconstruct_caps(
     faces: &[Face],
     seams: &[Vec<Seam>],
     tris: &[PTri],
-    host_normals: &[Option<V3>],
     aabbs: &[(V3, V3)],
+    coplanar_hits: &[(usize, usize)],
     band: f64,
     existing_floors: ExistingFloors,
+    used_ext: &mut bool,
 ) -> Result<Vec<PTri>, usize> {
     // Canonical per-cap-plane breakpoints: the vertices of both adjacent
     // profiles plus every proper crossing between their ring edges. Injected
@@ -321,15 +347,17 @@ fn reconstruct_caps(
         if matches!(face, Face::Cap { j } if retained(j)) {
             continue;
         }
-        if !build_face_cap(
+        if !build_face_cap_mode(
             pf,
+            fi,
             face,
             &seams[fi],
             &plane_pts,
             tris,
-            host_normals,
             aabbs,
+            coplanar_hits,
             band,
+            used_ext,
             &mut caps,
         ) {
             return Err(7);

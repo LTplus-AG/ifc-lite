@@ -13,7 +13,9 @@
 
 use std::sync::Mutex;
 
-use ifc_lite_geometry::{local_frame_set_enabled_override, take_prism_stats};
+use ifc_lite_geometry::local_frame_set_enabled_override;
+#[cfg(any(feature = "observability", feature = "csg-capture"))]
+use ifc_lite_geometry::take_prism_stats;
 use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_processing::{process, ProcessingRequest};
 use ifc_lite_testkit::mesh::signed_volume;
@@ -64,13 +66,17 @@ fn assert_closed_with_exact_measure(
     expected_area: f64,
 ) {
     in_both_frames(|local| {
+        #[cfg(any(feature = "observability", feature = "csg-capture"))]
         let _ = take_prism_stats();
         let result = process(ifc, &ProcessingRequest::full_pass(), &mut ());
-        let (prism_hosts, _, _) = take_prism_stats();
-        assert!(
-            prism_hosts >= 1,
-            "{label} (local={local}): expected prism_cut to handle the opening"
-        );
+        #[cfg(any(feature = "observability", feature = "csg-capture"))]
+        {
+            let (prism_hosts, _, _) = take_prism_stats();
+            assert!(
+                prism_hosts >= 1,
+                "{label} (local={local}): expected prism_cut to handle the opening"
+            );
+        }
         let mesh = result
             .meshes
             .iter()

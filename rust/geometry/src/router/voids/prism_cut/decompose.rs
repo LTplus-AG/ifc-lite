@@ -119,7 +119,7 @@ pub(super) fn decompose_tri(
     let existing_points = pool.nrm.len();
     resolve_crossings(
         &mut pool,
-        |q| add(t0, add(scale(u, q[0]), scale(v, q[1]))),
+        &|q| add(t0, add(scale(u, q[0]), scale(v, q[1]))),
         &mut segments,
     );
     for n in pool.nrm.iter_mut().skip(existing_points) {

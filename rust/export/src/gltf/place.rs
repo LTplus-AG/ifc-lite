@@ -5,7 +5,7 @@
 //! coordinates. No copy serves as a template for the others, so hiding one
 //! changes nothing for the rest.
 
-use ifc_lite_geometry::math::{frame, mat4};
+use ifc_lite_geometry::math::{frame, mat4, tol};
 use ifc_lite_geometry::InstanceMeta;
 use ifc_lite_processing::MeshCoordinateSpace;
 
@@ -22,6 +22,9 @@ pub(super) struct Placement {
     pub(super) matrix: [f64; 16],
     /// Applied to the shape itself. Exactly 1 for a copy at its own size.
     pub(super) scale: f32,
+    /// How far the item's mapping moves the vertices before the product's
+    /// placement does, in metres: meshing rounds to f32 there once more.
+    pub(super) via: f64,
 }
 
 /// A mesh as the pipeline hands it out: IFC axes, positions relative to `origin`.
@@ -44,7 +47,13 @@ impl BakedFrame {
         if !meta.instanceable || meta.canonical_transform.is_some() {
             return None;
         }
-        self.placement_of(&compose_world_meta(meta))
+        let mut placement = self.placement_of(&compose_world_meta(meta))?;
+        if let Some(mapping) = &meta.local_transform {
+            let far = [3, 7, 11].iter().fold(0.0, |a: f64, &k| a.max(mapping[k].abs()));
+            // A longer move is kept in the mesh's f64 origin and rounds nothing.
+            placement.via = if far < MAPPED_IN_F32_M { far } else { 0.0 };
+        }
+        Some(placement)
     }
 
     /// [`Self::placement`] from a composed world placement (native, row-major).
@@ -52,7 +61,7 @@ impl BakedFrame {
         let mut matrix = mat4::mul(&mat4::mul(&self.0, world), &frame::YUP_TO_ZUP);
         let scale = even_scale(&matrix)?;
         if (scale - 1.0).abs() <= SCALE_TOL {
-            return Some(Placement { matrix, scale: 1.0 });
+            return Some(Placement { matrix, scale: 1.0, via: 0.0 });
         }
         // Turning leaves noise in the last f64 digits; f32 gives equal scales
         // one key. What the rounding drops stays in the matrix.
@@ -62,11 +71,15 @@ impl BakedFrame {
                 matrix[row * 4 + column] /= scale as f64;
             }
         }
-        Some(Placement { matrix, scale })
+        Some(Placement { matrix, scale, via: 0.0 })
     }
 }
 
 const SCALE_TOL: f64 = 1e-6;
+
+/// The router keeps mapped moves from this length on in the f64 origin
+/// (`LARGE_MAPPED_ORIGIN_M` in the geometry crate).
+const MAPPED_IN_F32_M: f64 = 1000.0;
 
 /// The one length of three columns at right angles; a mirror passes.
 fn even_scale(m: &[f64; 16]) -> Option<f64> {
@@ -83,18 +96,15 @@ fn even_scale(m: &[f64; 16]) -> Option<f64> {
 /// Whether `placed` is `source` scaled and moved by `placement`, corner for corner.
 ///
 /// Two copies of one mapped item can differ (one of them clipped, say), and
-/// then sharing would show the wrong shape. The comparison is by triangle
-/// corner, so a different weld of the same triangles still counts as equal.
-/// Allowed distance: what storing both sides in f32 can lose.
+/// then sharing would show the wrong shape. Every corner of every triangle is
+/// compared in order, position and normal, so a triangle that is missing, out of
+/// order or turned over fails, and a different joining of equal vertices passes.
+/// Positions use the bound of the #3666 gate in `instancing::verify`.
 pub(super) fn is_copy(source: Triangles<'_>, placed: Triangles<'_>, placement: &Placement) -> bool {
     if source.indices.len() != placed.indices.len() {
         return false;
     }
     let (matrix, scale) = (&placement.matrix, placement.scale as f64);
-    let reach = |t: Triangles<'_>| t.positions.iter().fold(0.0f32, |a, p| a.max(p.abs())) as f64;
-    // Half a step per stored coordinate, twice over for the three axes and for
-    // meshing steps that already worked in f32.
-    let tol = 4.0 * f32::EPSILON as f64 * (reach(source) * scale + reach(placed)).max(1e-3);
     // Placing a mirrored copy swaps the second and third corner of a triangle;
     // a glTF reader does the same for a node that mirrors.
     let swap = if mirrors(matrix) { [0, 2, 1] } else { [0, 1, 2] };
@@ -109,12 +119,23 @@ pub(super) fn is_copy(source: Triangles<'_>, placed: Triangles<'_>, placement: &
         let (a, na) = (corner(source, source.positions, j)?, corner(source, source.normals, j)?);
         let (b, nb) = (corner(placed, placed.positions, i)?, corner(placed, placed.normals, i)?);
         let moved = mat4::transform_point(matrix, std::array::from_fn(|k| (a[k] + from[k]) * scale));
+        let distance = length(std::array::from_fn(|k| moved[k] - (b[k] + to[k])));
         let turned = mat4::transform_vector(matrix, na);
-        Some((0..3).all(|k| {
-            (moved[k] - (b[k] + to[k])).abs() <= tol && (turned[k] - nb[k]).abs() <= 1e-3
-        }))
+        let bend = length(std::array::from_fn(|k| turned[k] - nb[k]));
+        let stored = (0..3).fold(0.0, |m: f64, k| m.max(a[k].abs() * scale).max(b[k].abs()));
+        let limit = (stored * tol::F32_ULP_8).max(1e-6) + placement.via * tol::F32_ULP_REL;
+        // Written so that a NaN on either side fails.
+        Some(stored.is_finite() && distance <= limit && bend <= NORMAL_TOL)
     };
     (0..source.indices.len()).all(|i| same(i) == Some(true))
+}
+
+/// Joining equal vertices keeps the first of two normals up to a thousandth
+/// apart per axis; a turned-over triangle is 2 away.
+const NORMAL_TOL: f64 = 2e-3;
+
+fn length(v: [f64; 3]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
 fn mirrors(m: &[f64; 16]) -> bool {

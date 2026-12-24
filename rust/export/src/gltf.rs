@@ -7,8 +7,7 @@
 
 use std::sync::Arc;
 
-// Only the test module uses std's SipHash-keyed `HashMap` (its own scratch maps); the
-// exporter's own dedup/material maps are all `FxHashMap`.
+// The exporter's own maps are all `FxHashMap`.
 #[cfg(test)]
 use std::collections::HashMap;
 
@@ -37,12 +36,14 @@ use ifc_lite_processing::TessellationQuality;
 use serde_json::Value;
 
 // Child modules, so they reach this module's private assembler internals via `super`.
-// The one writer (see `scene`); the routes move to it one by one.
+// `scene` is the one writer; the routes move to it one by one.
 mod container;
 mod pack;
 #[cfg_attr(not(test), expect(dead_code))]
 mod place;
 mod scene;
+#[cfg_attr(not(test), expect(dead_code))]
+mod shared;
 mod bounded_emit;
 mod bounded_plan;
 mod bounded_write;
@@ -64,7 +65,6 @@ mod matrix;
 mod finish;
 use finish::CollectFinishes;
 use ifc_lite_processing::style::SpecularMaterial;
-
 mod material;
 mod nodes;
 mod options;

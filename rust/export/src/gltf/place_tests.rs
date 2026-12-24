@@ -92,3 +92,16 @@ fn a_scale_goes_to_the_shape_and_never_into_the_matrix() {
         assert!(!check(scaled(m, 0.3), [0.0; 3], |p| p[4] += 1e-4));
     }
 }
+
+#[test]
+fn a_mapping_far_from_the_product_may_round_once_more() {
+    let frame = BakedFrame::new(MeshCoordinateSpace::RawIfc, [0.0; 3], None);
+    let mapped = |x: f64| {
+        let mut m = mat4::IDENTITY;
+        m[3] = x;
+        frame.placement(&InstanceMeta { local_transform: Some(m), ..meta(TURNED) }).unwrap().via
+    };
+    assert_eq!((mapped(-80.0), mapped(999.0)), (80.0, 999.0));
+    // From 1 km on the move is kept in f64 and allows nothing extra.
+    assert_eq!((mapped(1000.0), mapped(5e6)), (0.0, 0.0));
+}

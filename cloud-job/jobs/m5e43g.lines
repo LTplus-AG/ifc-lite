@@ -1,0 +1,4 @@
+pnpm lint
+r=0; n=0; while IFS= read -r c; do n=$((n+1)); case "$c" in *check-source-text-assertions.mjs) c="$c --base 2fff915d7893a23af1095e08771d37c694f38d53";; esac; o=$(bash -c "$c" 2>&1 </dev/null) || { r=1; echo "RED $c"; echo "$o" | tail -15; }; done < <(python3 -c 'import re;t=open(".github/workflows/test.yml").read().split("\n");s=t.index("  node-guards:");e=next(i for i in range(s+1,len(t)) if re.match(r"  \S.*:$",t[i]));[print(m.group(1)) for l in t[s:e] for m in [re.search(r"(?:run:\s*|^\s+)((?:node|pnpm|python3|bash)\s+.*)$",l)] if m and not l.strip().startswith("#") and "pnpm install" not in l]' | grep -vE '^pnpm (fixtures|fixtures:check|test:packed)$'); echo "guards run: $n"; exit $r
+pnpm docs:check-samples
+node scripts/check-changesets.mjs

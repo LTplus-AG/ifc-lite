@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { MeshData } from '@ifc-lite/geometry';
 import { createRoomCommandBackend, type createModellingStoreBackend, type PreparedRoomCommand, type RoomCommand } from '@ifc-lite/sdk';
 import { SpacePlateHandle } from '@ifc-lite/wasm';
 import type { StoreApi } from './types.js';
@@ -83,7 +84,7 @@ function createNativeRoomService(store: StoreApi) {
     if ('refused' in plane) return {walls:[],factory:SpacePlateHandle,unavailable:plane.refused.reason};
     if (JSON.stringify([[0,0,0],[1,0,0],[0,1,0],[0,0,1]].map(point=>plane.localToRender(point as [number,number,number])))!==frameBefore) throw new Error('The native storey/model frame changed during Room preparation');
     let storedGeometry: StoredRoomGeometry | undefined;
-    let roomMeshes = state.models.get(model.modelId)?.geometryResult?.meshes;
+    let roomMeshes: readonly MeshData[] | undefined = state.models.get(model.modelId)?.geometryResult?.meshes;
     if (storedModel) {
       const bound = bindStoredModels([model.modelId]);
       try {

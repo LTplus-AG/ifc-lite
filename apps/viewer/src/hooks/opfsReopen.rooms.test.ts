@@ -31,7 +31,7 @@ import { emptyPlacementState, importPlacements } from '../lib/model-placement/st
 import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
 import { clearModelLayouts } from '../lib/rooms/room-layout.js';
 import { ensureSpaceWasm } from '../lib/rooms/space-wasm.js';
-import { clearStoreyRoomsCache, storeyRoomGeometryIds, storeyRooms } from '../lib/rooms/storey-rooms.js';
+import { clearStoreyRoomsCache, storeyRoomGeometryIds, storeyRooms, type StoreyRooms } from '../lib/rooms/storey-rooms.js';
 import { prepareNativeRoomCommand } from '../sdk/adapters/store-adapter-room.js';
 import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
 import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
@@ -150,7 +150,7 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as const;
 let file: File;
 function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult, editEnabled = true): void {
   useViewerStore.setState({
-    ...fixtureModels({ ...fixtureModel(MODEL, { name: 'rooms-reopen' }), ifcDataStore, maxExpressId: 25, geometryResult }),
+    ...fixtureModels({ ...fixtureModel(MODEL), ifcDataStore, maxExpressId: 25, geometryResult }),
     geometryResult, editEnabled, collabRoomId: null, canCollabEdit: () => true,
     mutationViews: new Map(), storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
     modelPlacement: emptyPlacementState(),
@@ -321,7 +321,7 @@ it('#14770 interactive storeyRooms reads reopened walls on demand and reports lo
 
   const initial = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
   assert.equal(initial.status, 'loading');
-  let ready = initial;
+  let ready: StoreyRooms = initial;
   for (let i = 0; i < 40 && ready.status === 'loading'; i++) {
     await new Promise((resolve) => setTimeout(resolve, 5));
     ready = storeyRooms(useViewerStore.getState(), MODEL, STOREY, planeReopened);
@@ -375,9 +375,9 @@ it('#14770 unchanged hover over a reopened storey does zero extra OPFS reads or 
   const scene = getGlobalRenderer()!.getScene();
   let materializeCalls = 0;
   const orig = scene.getInstancedMeshDataPieces.bind(scene);
-  scene.getInstancedMeshDataPieces = (id: number, exclude?: ReadonlySet<number> | null) => {
+  scene.getInstancedMeshDataPieces = (id: number) => {
     materializeCalls += 1;
-    return orig(id, exclude);
+    return orig(id);
   };
   try {
     // Prime wallsCache once, then verify repeated hover calls do zero mesh/instancing work.

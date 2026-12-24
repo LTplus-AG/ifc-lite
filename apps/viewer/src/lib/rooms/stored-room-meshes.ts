@@ -58,8 +58,8 @@ export function instancedRoomMeshes(
   const ownerIndex = range.rendererModelIndex ?? modelIndices(state.models).get(modelId);
   const singleModel = state.models.size <= 1;
   const view = state.mutationViews.get(modelId) ?? null;
-  const shift = toRenderTranslation(displayedTranslation(state.modelPlacement, modelId));
-  const hasShift = shift.x !== 0 || shift.y !== 0 || shift.z !== 0;
+  const [sx, sy, sz] = toRenderTranslation(displayedTranslation(state.modelPlacement, modelId));
+  const hasShift = sx !== 0 || sy !== 0 || sz !== 0;
   const out: MeshData[] = [];
   for (const globalId of scene.getInstancedEntityIds()) {
     if (skipGlobalIds?.has(globalId)) continue;
@@ -76,7 +76,7 @@ export function instancedRoomMeshes(
       copy.ifcType = ifcType;
       if (hasShift) {
         const o = piece.origin ?? [0, 0, 0];
-        copy.origin = [o[0] - shift.x, o[1] - shift.y, o[2] - shift.z];
+        copy.origin = [o[0] - sx, o[1] - sy, o[2] - sz];
       }
       out.push(copy);
     }

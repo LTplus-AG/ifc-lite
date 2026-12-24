@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { splitStepTopLevel } from '@ifc-lite/encoding';
+import { PropertyValueType } from '@ifc-lite/data';
 import { parseStep } from '@ifc-lite/export';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
@@ -371,16 +372,35 @@ describe('model_extract', () => {
     expect(sub.bim.storeys().map((s) => s.name)).toEqual(['Level 1']);
   });
 
-  it('passes on what the extract says about a damaged IFC2X3 file (#15018)', async () => {
+  /** Loads, as the only model, an IFC2X3 file with a relation whose OwnerHistory it does not define. */
+  async function loadDamagedModel() {
     const damaged = model('O', 'Level 1', "#90= IFCELEMENTASSEMBLY('000000000000000000AS1O',$,'Assembly',$,$,#50,$,$,$,$);\n#91= IFCRELAGGREGATES('000000000000000000RL1O',#888,$,$,#90,(#73));\n")
       .replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))");
     expect(damaged).toContain("'IFC2X3'");
     await writeFile(join(tmp, 'damaged.ifc'), damaged, 'utf-8');
+    const loaded = await loadIfcModel(join(tmp, 'damaged.ifc'), { modelId: 'o' });
     ctx.registry.remove('a');
-    ctx.registry.add(await loadIfcModel(join(tmp, 'damaged.ifc'), { modelId: 'o' }));
+    ctx.registry.add(loaded);
+    return loaded;
+  }
+
+  it('passes on what the extract says about a damaged IFC2X3 file (#15018)', async () => {
+    await loadDamagedModel();
     const res = await call('model_extract', { express_ids: [90], file_path: join(tmp, 'extract-damaged.ifc') });
     expectMatchesOutputSchema('model_extract', res.structuredContent);
     expect(res.structuredContent.warnings).toEqual([expect.stringMatching(/not valid IFC2X3/)]);
+  });
+
+  it('reports a lost unit and a damaged relation of the same extract, each once (#14672, #15018)', async () => {
+    const { backend } = await loadDamagedModel();
+    backend.mutate.setProperty({ modelId: 'o', expressId: 90 }, 'Pset_New', 'B', 'text');
+    backend.getMutationView()!.setProperty(90, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+    const res = await call('model_extract', { global_ids: ['000000000000000000AS1O'], file_path: join(tmp, 'extract-both.ifc') });
+    expectMatchesOutputSchema('model_extract', res.structuredContent);
+    const warnings = res.structuredContent.warnings as string[];
+    expect(warnings).toEqual([expect.stringMatching(/"furlong" could not be written/), expect.stringMatching(/not valid IFC2X3/)]);
+    const text = res.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
+    for (const warning of warnings) expect(text.split(warning)).toHaveLength(2);
   });
 
   it('unions selectors: a type plus an express id', async () => {

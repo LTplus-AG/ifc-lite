@@ -290,10 +290,10 @@ export function detectUnitsFromHeadTail(
       const args = splitStepArgs(rec.body);
       const kind = stripEnumDots(args[1]);
       const unitName = stripEnumDots(args[3]);
-      const resolved = resolveExplicitUnit(rec.expressId, unitRecs);
-      if (!resolved || resolved.siScale === undefined) continue;
-      if (kind === 'LENGTHUNIT' && unitName === 'METRE' && lengthScale === null) lengthScale = resolved.siScale;
-      else if (kind === 'PLANEANGLEUNIT' && unitName === 'RADIAN' && angleScale === null) angleScale = resolved.siScale;
+      // A metre or radian is unresolved only for an unknown prefix, which the native reader leaves out too.
+      const scale = resolveExplicitUnit(rec.expressId, unitRecs)?.siScale ?? 1;
+      if (kind === 'LENGTHUNIT' && unitName === 'METRE' && lengthScale === null) lengthScale = scale;
+      else if (kind === 'PLANEANGLEUNIT' && unitName === 'RADIAN' && angleScale === null) angleScale = scale;
     } else if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
       const args = splitStepArgs(rec.body);
       const kind = stripEnumDots(args[1]);

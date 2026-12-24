@@ -88,6 +88,7 @@ export type { EntityTable, IfcSourceHeader, IfcStoreBase, SpatialHierarchy } fro
 export { parseSourceHeader } from './source-header.js';
 export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
 export type { ExtractedProperty } from './property-value-parser.js';
+export { singleValueIntegerDigits } from './current-property-record.js';
 export { ComplexPropertyBudget, COMPLEX_PROPERTY_BUDGET_MARKER } from './property-complex-value.js';
 export { complexPropertyCuts } from './complex-property-store.js';
 export { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
@@ -292,6 +293,7 @@ export async function parseAuto(
 }
 
 export { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+export { findFileUnit, readFileUnits, standardUnit, unitNameStatesScale, type FileUnit, type StandardUnit, type UnitRequest } from './named-units.js';
 export { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError, assertWasmSourceSize } from './wasm-source-limit.js';
 
 export { buildTabularDataStore, type TabularStoreMeta, type TabularStoreTables } from './tabular-data-store.js';

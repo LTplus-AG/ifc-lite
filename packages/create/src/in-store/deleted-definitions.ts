@@ -10,18 +10,18 @@ import { createStyleEntityReader } from './style-entity-reader.js';
  * The property and quantity set records `source` no longer has, although its
  * relationships still list them until export. A deletion by name hides every set
  * of that name; one by GlobalId hides only that set, so a derived element must
- * still get its namesakes (#14560). `sourceChanges` is the source's change list where the
- * caller has it: making it reads every quantity of the source from the file (#14881).
+ * still get its namesakes (#14560). Neither applies to a predefined set, which
+ * export keeps as well (#14584, #14924). `sourceChanges` is the source's change list
+ * where the caller has it: making it reads every quantity of the source from the file (#14881).
  */
 export function deletedDefinitions(view: MutablePropertyView | null, source: number, sourceChanges?: readonly EffectiveChange[]): (id: number, type: string | null | undefined, attributes: readonly unknown[]) => boolean {
   const changes = (sourceChanges ?? view?.getEffectiveChanges(source) ?? []).filter(change => change.entityId === source
     && (change.kind === 'pset-deleted' || change.kind === 'qset-deleted'));
   return (id, type, [globalId, , name]) => {
     const definition = type?.toUpperCase();
+    if (definition !== 'IFCPROPERTYSET' && definition !== 'IFCELEMENTQUANTITY') return false;
     const kind = definition === 'IFCELEMENTQUANTITY' ? 'qset-deleted' : 'pset-deleted';
-    // A detach never applies to a predefined set, and export ignores it there as well (#14584).
-    const detachable = definition === 'IFCPROPERTYSET' || definition === 'IFCELEMENTQUANTITY';
-    return changes.some(change => change.kind === kind && (detachable || change.setGlobalId === undefined) && (change.setExpressId !== undefined
+    return changes.some(change => change.kind === kind && (change.setExpressId !== undefined
       ? change.setExpressId === id
       : typeof name === 'string' && change.setName === name
         && (change.setGlobalId === undefined || change.setGlobalId === globalId)));

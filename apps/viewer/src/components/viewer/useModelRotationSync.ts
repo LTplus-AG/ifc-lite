@@ -7,10 +7,15 @@ import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
 import { placementFor } from '@/lib/model-placement/state';
 import { equalRotation } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
+import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
+import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
+import { sceneLevelY } from '@/lib/level-arrival';
+import { liftArrivals } from './lift-arrivals';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { syncInstanceFrames } from '@/lib/geo/instance-alignment';
 
 /**
  * Make each model's geometry agree with the heading its placement declares.
@@ -51,13 +56,17 @@ let suspended = 0;
 export function syncModelRotationsToRenderer(
   renderer: Renderer, state: ViewerState, indices: ReadonlyMap<string, number>, previous?: ViewerState,
 ): void {
+  // The frame comes first: a heading turns the model where the alignment put it (#14862).
+  if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
   for (const modelId of state.models.keys()) {
     const index = indices.get(modelId);
     if (index === undefined) continue;
     const rotation = placementFor(state.modelPlacement, modelId).rotation;
     if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
+    settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
     const pivot = toRenderTranslation(rotation.pivot);
     renderer.setModelRotation(index, rotation.angle, pivot);
+    turnQueuedMoves(modelId);
   }
 }
 
@@ -73,6 +82,7 @@ function clearRendererRotations(renderer: Renderer, indices: ReadonlyMap<string,
 }
 
 export function reconcileModelRotations(state: ViewerState, previous?: ViewerState): string[] {
+  dropMovesOfClosedModels(state.models); // at once: the same id may be back before the pass ends
   // The bump below re-enters this through the subscription. The second pass
   // would find nothing to do, but re-entering a geometry rewrite is not a thing
   // to leave to luck.
@@ -90,7 +100,7 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
   for (const [modelId, model] of state.models) {
     targets.set(modelId, { geometry: (model as FederatedModel).geometryResult, rotation: placementFor(state.modelPlacement, modelId).rotation });
   }
-  const moved = modelRotationBaker.reconcile(targets);
+  const moved = modelRotationBaker.reconcile(targets, settleQueuedMoves);
   // Instanced occurrences never pass through `modelRotationBaker` — they have
   // no vertices to bake — so the renderer's own transforms are pushed
   // separately, every pass, BEFORE the content-version bump. The placement
@@ -98,7 +108,10 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
   const renderer = getGlobalRenderer();
   if (renderer) syncModelRotationsToRenderer(renderer, state, modelIndices(state.models), previous);
   if (moved.length === 0) return moved;
-  state.bumpGeometryContentVersion();
+  // The bake puts arrays back that may hold an older storey lift. Only what is drawn is lifted on its upload (#14952).
+  const level = sceneLevelY(state);
+  for (const modelId of moved) liftArrivals(state.models.get(modelId)?.geometryResult?.meshes ?? [], level);
+  state.bumpGeometryContentVersion(true);
   const next = useViewerStore.getState();
   for (const modelId of moved) {
     const model = next.models.get(modelId) as FederatedModel | undefined;
@@ -121,12 +134,16 @@ function bake(state: ViewerState, previous?: ViewerState): string[] {
  * middle would re-rotate models the operation has not reached yet — which it
  * would then snapshot as their "pre-alignment" state, baking a heading into the
  * snapshot that the next re-align restores and rotates again.
+ *
+ * Elements moved meanwhile are shown at the end, on the finished geometry.
  */
 export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promise<T> {
   suspended += 1;
+  holdElementMoves();
   try {
     const state = useViewerStore.getState();
-    modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
+    for (const modelId of state.models.keys()) settleQueuedMoves(modelId);
+    const unbaked = modelRotationBaker.unbake((modelId) => (state.models.get(modelId) as FederatedModel | undefined)?.geometryResult);
     // Flat vertices are un-baked above for the whole re-align; clear the
     // renderer's instanced-occurrence rotation too, or an instanced model
     // stays turned there while its flat meshes sit unrotated underneath —
@@ -134,13 +151,23 @@ export async function withModelRotationsUnbaked<T>(run: () => Promise<T>): Promi
     // halves together once the operation has finished writing.
     const renderer = getGlobalRenderer();
     if (renderer) clearRendererRotations(renderer, modelIndices(state.models));
+    for (const modelId of state.models.keys()) turnQueuedMoves(modelId, false);
+    // A stored copy that is being written would get these vertices under the old heading (#14908): it starts again.
+    if (unbaked.length > 0) state.bumpGeometryContentVersion(true);
     return await run();
   } finally {
     suspended -= 1;
     // Once, after the operation has written everything, so the headings land
     // on its final geometry. Also on a throw: the models must not be left
     // un-rotated under a placement that still declares a heading.
-    if (suspended === 0) reconcileModelRotations(useViewerStore.getState());
+    if (suspended === 0) {
+      try {
+        reconcileModelRotations(useViewerStore.getState());
+      } finally {
+        releaseElementMoves(useViewerStore.getState);
+        for (const modelId of useViewerStore.getState().models.keys()) settleQueuedMoves(modelId); // the caller has the scene built anew
+      }
+    }
   }
 }
 

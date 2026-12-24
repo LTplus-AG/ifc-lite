@@ -53,4 +53,57 @@ describe('headless authored base quantities (#9296)', () => {
       } finally { session.close(); }
     });
   }
+
+  it('reads the edited record of a quantity, not the value of the file (#15039)', async () => {
+    const creator = new IfcCreator({ Schema: 'IFC4' });
+    const storey = creator.addIfcBuildingStorey({ Name: 'Ground', Elevation: 0 });
+    const wall = creator.addIfcWall(storey, { Start: [0, 0, 0], End: [5, 0, 0], Height: 3, Thickness: 0.2 });
+    creator.addIfcElementQuantity(wall, { Name: 'Mine', Quantities: [{ Name: 'Span', Value: 5, Kind: 'IfcQuantityLength' }] });
+    const { content } = creator.toIfc();
+    const record = Number(/#(\d+)=IFCQUANTITYLENGTH\('Span'/.exec(content)![1]);
+    const session = await openModel(new TextEncoder().encode(content), { disableWorkerScan: true });
+    try {
+      const { bim } = session;
+      const modelId = bim.model.activeId()!;
+      const span = () => bim.quantities({ modelId, expressId: wall }).find(set => set.name === 'Mine')?.quantities[0].value;
+      expect(span()).toBe(5);
+      bim.store.setPositionalAttribute({ modelId, expressId: record }, 3, 7);
+      expect(span()).toBe(7);
+    } finally { session.close(); }
+  });
+
+  it('reads the edited records of a set that a type names itself (#15039)', async () => {
+    const text = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('q','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#6=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);
+#30=IFCQUANTITYLENGTH('Length',$,$,2.7,$);
+#31=IFCQUANTITYLENGTH('Width',$,#6,57.,$);
+#35=IFCELEMENTQUANTITY('0000000000000000000035',$,'Own',$,$,(#30,#31));
+#40=IFCQUANTITYLENGTH('Height',$,$,3.,$);
+#41=IFCELEMENTQUANTITY('0000000000000000000041',$,'Related',$,$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000042',$,$,$,(#50),#41);
+#50=IFCWALLTYPE('0000000000000000000050',$,'type',$,$,(#35),$,$,$,.NOTDEFINED.);
+ENDSEC;
+END-ISO-10303-21;`;
+    const session = await openModel(new TextEncoder().encode(text), { disableWorkerScan: true });
+    try {
+      const { bim } = session;
+      const modelId = bim.model.activeId()!;
+      const read = () => bim.quantities({ modelId, expressId: 50 }).map(({ name, quantities }) => [name, ...quantities.map(({ value }) => value)]);
+      // Without any edit `bim.quantities` reads the store, which has only the related set of a type.
+      bim.store.setPositionalAttribute({ modelId, expressId: 1 }, 3, 'an edit of another record');
+      expect(read()).toEqual([['Own', 2.7, 57], ['Related', 3]]);
+      bim.store.setPositionalAttribute({ modelId, expressId: 30 }, 3, 5);
+      bim.store.setPositionalAttribute({ modelId, expressId: 40 }, 3, 4);
+      expect(read()).toEqual([['Own', 5, 57], ['Related', 4]]);
+    } finally { session.close(); }
+  });
 });

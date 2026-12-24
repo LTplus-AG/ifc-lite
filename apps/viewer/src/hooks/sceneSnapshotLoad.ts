@@ -10,16 +10,17 @@
  */
 
 import { BufferReader, readInstancedShards, SectionType, type openGeometryChunksV13 } from '@ifc-lite/cache';
-import { decodeSceneSnapshot, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
+import { decodeSceneSnapshot, OPAQUE_ALPHA_CUTOFF, type Renderer, type SceneContents } from '@ifc-lite/renderer/core';
 import { decodeInstancedShard, type CoordinateInfo, type DecodedInstancedShard, type MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { StoreApi } from 'zustand';
 import { useViewerStore } from '../store/index.js';
-import { noteInstancedShardModel } from '../store/instancedShardModels.js';
+import { instancedShardRevision, noteInstancedShardModel, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { announceAdoptedInstancedShards, completeInstancedShardSupply, enqueueInstancedShards, instancedShardModelRemoved, instancedShardSupplyCurrent, instancedShardSupplyToken, noteStoredOccurrences, unattestInstancedShards } from '../store/instancedShardQueue.js';
 import { tellPartMissing } from '../components/viewer/tell-part-missing.js';
 import { fitCameraToSnapshot, type SnapshotCameraFit, setPendingSceneSnapshot, withdrawPendingSceneSnapshot } from '../components/viewer/sceneSnapshotOwnership.js';
 import { userMovedCamera } from '../components/viewer/streamingBounds.js';
+import { assertCachedInOwnFrame } from './ingest/cachedModelFrame.js';
 import { peekAuthoritativeScoutFit } from './ingest/earlyScoutSlot.js';
 import { tapSceneSnapshot } from '../lib/perf/sceneIdentityTap.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
@@ -60,6 +61,8 @@ export interface AdoptedSceneSnapshot {
   supply: ReturnType<typeof instancedShardSupplyToken>;
   /** Every shard reached the scene; a failed upload means nothing may attest the set (#10264). */
   shardsUploaded: boolean;
+  /** The model's shard revision after this upload, until the scene keeps the shards or lets go of them. */
+  uploaded?: { modelId: string; revision: number };
   fit: SnapshotCameraFit;
   /** This load's snapshot type index (snapshot-type-index.ts), cleared once its meshes are published. */
   typeToken: object;
@@ -129,14 +132,18 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, tr
 export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: readonly DecodedInstancedShard[]): boolean {
   if (shards.length > 0) noteInstancedShardModel(modelId);
   let all = true;
-  for (const shard of shards) {
+  // The whole set is known, so the scene can pick its instancing path before the first upload.
+  const occurrences = shards.map(({ instances }) => instances.reduce((n, { color }) => n + (color[3] >= OPAQUE_ALPHA_CUTOFF ? 1 : 0), 0));
+  let upcoming = occurrences.reduce((sum, n) => sum + n, 0);
+  shards.forEach((shard, i) => {
+    upcoming -= occurrences[i];
     try {
-      scene.addInstancedShard(device, shard, 0);
+      scene.addInstancedShard(device, shard, 0, upcoming);
     } catch (err) {
       all = false;
       console.warn('[useIfcCache] snapshot shard upload failed (device lost?), skipping:', err);
     }
-  }
+  });
   // Partly drawn (or not at all): the scene's set is no longer any backing's, even before commit.
   if (!all) unattestInstancedShards(modelId);
   return all;
@@ -159,8 +166,10 @@ export function commitOpfsSceneSnapshot(
   let shardsUploaded = false;
   let committed = false;
   try {
-    shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
-    if (shardsUploaded) committed = scene.commitDirectSnapshot?.(adoption, 0) === true;
+    // Separate spans: on instanced-heavy reopens this window sat untraced between adoption and the first frame.
+    shardsUploaded = trace.span('scene.shardUpload', () => uploadSnapshotShards(scene, device, modelId, decodedShards),
+      { shards: decodedShards.length });
+    if (shardsUploaded) committed = trace.span('scene.commitDirect', () => scene.commitDirectSnapshot?.(adoption, 0) === true);
     if (committed) {
       try {
         noteStoredOccurrences(modelId, decodedShards, (id) => scene.isInstancedEntity(id));
@@ -177,6 +186,7 @@ export function commitOpfsSceneSnapshot(
       if (decodedShards.length) {
         scene.removeInstancedTemplatesForModel(0);
         if (shardsUploaded) unattestInstancedShards(modelId);
+        noteInstancedShardsWithdrawn(modelId); // last: nothing of the scene is left to attest
       }
       scene.abandonSceneSnapshot(adoption);
       renderer.clearCaches();
@@ -213,7 +223,7 @@ export function attestAdoptedShards(modelId: string, adopted: Pick<AdoptedSceneS
 
 /**
  * Draw the entry's finished scene, or return null so the hit streams. Throws, with nothing
- * drawn, when the entry holds a shard that cannot be read: the caller drops the entry and
+ * drawn, when the entry holds a shard that cannot be read or sits at a distant model's offset: the caller drops the entry and
  * the file is read again, instead of showing the model without that part.
  */
 export async function adoptCachedSceneSnapshot(
@@ -242,6 +252,7 @@ export async function adoptCachedSceneSnapshot(
   // The last awaits: a reset or discard of the model since adoption began supersedes the snapshot itself,
   // whatever the optional isStale says. Nothing is adopted or uploaded; the hit streams instead.
   if (isStale?.() || !instancedShardSupplyCurrent(modelId, supply)) return null;
+  assertCachedInOwnFrame(cacheResult, shards);
   const decodedShards = shards.map((bytes) => decodeInstancedShard(new Uint8Array(bytes)));
   // The viewport hides the stored type index's ids under the current toggles before the first frame.
   const typeToken = {};
@@ -253,12 +264,13 @@ export async function adoptCachedSceneSnapshot(
   trace.milestone('scene.snapshotAdopted');
   tapSceneSnapshot('adopted', snapshot);
   const shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedShards);
+  const uploaded = decodedShards.length > 0 ? { modelId, revision: instancedShardRevision(modelId) } : undefined;
   const preserveNavigation = userMovedCamera(renderer, peekAuthoritativeScoutFit()?.cameraSnapshot ?? null);
   if (!preserveNavigation) renderer.getCamera().reset();
   fitCameraToSnapshot(renderer, host, preserveNavigation);
   renderer.clearCaches();
   renderer.requestRender();
-  return { adoption, shards, supply, shardsUploaded, fit: host, typeToken, firstVisible: recordFirstVisible(trace, trace.milestone('geometry.firstAppend')) };
+  return { adoption, shards, supply, shardsUploaded, uploaded, fit: host, typeToken, firstVisible: recordFirstVisible(trace, trace.milestone('geometry.firstAppend')) };
 }
 
 /**
@@ -304,10 +316,11 @@ export async function publishAdoptedSceneMeshes(
   }
   const meshes = chunks.flat();
   setPendingSceneSnapshot(adopted.adoption, () => {
+    withdrawAdoptedShards(adopted); // the scene dropped them; the requeued ones count anew
     enqueueInstancedShards(modelId, adopted.shards, shardGeneration);
     completeInstancedShardSupply(modelId, adopted.shards.length, shardGeneration);
     forgetRefusedSnapshot(cacheResult, cacheKey);
-  }, adopted.fit, trace, () => attestAdoptedShards(modelId, adopted, shardGeneration));
+  }, adopted.fit, trace, () => { adopted.uploaded = undefined; attestAdoptedShards(modelId, adopted, shardGeneration); });
   append(modelId, meshes, open.coordinateInfo);
   // The published meshes carry the same ids; the stored index stops answering in the same render.
   clearSnapshotTypeIndex(adopted.typeToken);
@@ -328,6 +341,14 @@ export function abandonAdoptedSceneSnapshot(adopted: AdoptedSceneSnapshot | null
   clearSnapshotTypeIndex(adopted.typeToken);
   withdrawPendingSceneSnapshot(adopted.adoption);
   getGlobalRenderer()?.getScene().abandonSceneSnapshot(adopted.adoption);
+  withdrawAdoptedShards(adopted);
+}
+
+/** The scene let go of the adopted shards: they no longer count as the model's. Nothing to do once the scene has kept them. */
+function withdrawAdoptedShards(adopted: AdoptedSceneSnapshot): void {
+  const { uploaded } = adopted;
+  adopted.uploaded = undefined;
+  if (uploaded) noteInstancedShardsWithdrawn(uploaded.modelId, uploaded.revision);
 }
 
 /** Store the scene this hit is about to finalize, once it has. Resolves true when the load was superseded while it waited. */

@@ -11,10 +11,11 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { GeometryResult, MeshData, TessellationQuality } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData, TessellationQuality, Vec3 } from '@ifc-lite/geometry';
 import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { type ViewerState, useViewerStore } from '@/store';
+import { loadedModelData } from './modelDataWriters.js';
 import { completeInstancedShardSupply } from '@/store/instancedShardQueue';
 import { instancedShardsReadable } from '@/lib/instanced-shards-readable';
 import { whenSceneSettled } from '@/lib/scene-settled';
@@ -33,6 +34,7 @@ import type { createStepScanOutcome } from './stepScanOutcome.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { getMaxExpressId, getViewerSchemaVersion } from './viewerModelIngest.js';
 import type { FinalizeModel, LiveLoadFacts } from './modelFinalize.js';
+import { beyondInstanceReach } from './cachedModelFrame.js';
 import type { GeometryStreamOutcome } from './geometryStreamLoop.js';
 import type { StreamFacts } from './geometryStreamState.js';
 
@@ -51,6 +53,8 @@ export interface StreamedFinalizeContext {
   scanOutcome: ReturnType<typeof createStepScanOutcome>;
   facts: Readonly<StreamFacts>;
   live: Pick<LiveLoadFacts, 'shardGeneration'>;
+  /** Another model's offset this one was meshed against (`sharedRtcOffsetForAdd`), if any. */
+  sharedRtcOffset: Vec3 | undefined;
   cachePlan: { tier: string; shouldCache: boolean };
   cacheKeyFor(compactRecords: boolean): string;
   saveToCache: ReturnType<typeof useIfcCache>['saveToCache'];
@@ -94,7 +98,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
       console.warn(`[useIfc] finalize ABORTED: stale session (${describeSession()}) — model will blank`);
       return;
     }
-    console.log(`[useIfc] finalizing: session=${ctx.session()} meshes=${useViewerStore.getState().geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
+    console.log(`[useIfc] finalizing: session=${ctx.session()} meshes=${loadedModelData(modelId).geometryResult?.meshes?.length ?? 0} dataStore=${!!dataStore}`);
 
     // Neither cache format carries surface textures (#1781) or generated IFGP batches (#13182).
     // Incomplete loads must reprocess so their recovery notices are preserved (#4884, #8341).
@@ -117,11 +121,14 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     }, ctx.sourceBuffer(), file.name, {
       // mtime guard plus the load's identity as the full-content
       // validation hash (#7022: no second pass in the write).
-      lastModified: file.lastModified, fullSourceHash: ctx.placementIdentity(),
+      lastModified: file.lastModified, fullSourceHash: ctx.placementIdentity(), ownFrame: !ctx.sharedRtcOffset,
     }));
     // A load with a part that cannot be read is not stored: the next open would miss it again. Asked of the bytes the
     // write would store, not of the drain: a model removed or reset first may never have had its parts decoded.
     const partsReadable = () => instancedShardsReadable(allInstancedShards);
+    // Far from another model's offset the instanced positions are too coarse to serve the model alone (#14592).
+    // It decodes every part, so only after `partsReadable`: it throws on one that cannot be read.
+    const withinReach = () => !ctx.sharedRtcOffset || !beyondInstanceReach(allInstancedShards);
     if (target.kind === 'federated') {
       // Build the model's geometryResult from the accumulated meshes —
       // federated never streamed into the active slot — and hand it to
@@ -153,7 +160,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
         loadState: 'complete', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards, allGpuParametricBlobs));
       // Background, like the primary write; compaction waits so the write keeps the raw length.
-      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
+      if (cacheMeshes && !isStale()) void whenSceneSettled(isCurrent).then((settled) => settled && partsReadable() && withinReach() ? writeCache(cacheMeshes) : undefined).finally(() => compactSourceAfterLoad(dataStore));
       else compactSourceAfterLoad(dataStore);
       return;
     }
@@ -163,7 +170,7 @@ export function finalizeStreamedModel(ctx: StreamedFinalizeContext, outcome: Geo
     const setCacheTier = (tier: string) => { ctx.noteCacheTier(tier); trace.setAttrs({ cacheTier: tier }); };
     ctx.noteCacheTier(opfsCacheable ? 'opfs' : cacheable ? cachePlan.tier : 'none');
     try {
-      await trace.span('load.finalize', () => finalizeModel(dataStore, useViewerStore.getState().geometryResult, getViewerSchemaVersion(dataStore), {
+      await trace.span('load.finalize', () => finalizeModel(dataStore, loadedModelData(modelId).geometryResult, getViewerSchemaVersion(dataStore), {
         loadState: 'complete',
         cacheState: (opfsCacheable || cacheable) ? 'writing' : 'none', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
       }, allInstancedShards));

@@ -30,12 +30,12 @@
 
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { ExportPass, StepExportOptions } from './step-export-types.js';
-import { readLeadingGuid } from './merged-guid.js';
+import { isRootedType, readLeadingGuid } from './merged-guid.js';
 import { entityLineText, type PropertySetContext } from './step-property-set-readers.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-line-filter.js';
 import { writtenRelationLine } from './step-property-set-index.js';
-import { droppedRelationEditWarning, swappedSetWarnings, type MergedRelation } from './step-relation-set-order.js';
+import { droppedRelationEditWarning, settleSetOrder, type MergedRelation } from './step-relation-set-order.js';
 import { typedPropertyDefinitions, withPropertyDefinitions } from './step-reference-list-slot.js';
 
 const RELATED_OBJECTS = 4;
@@ -133,7 +133,7 @@ export function splitRelation(
 /**
  * GlobalIds for the relations a split adds. Each is named from the original's
  * GlobalId and what the relation holds, so exporting the same model twice
- * writes the same one; a name `taken` by a relation of the file, which can be
+ * writes the same one; a name `taken` by a record of the file, which can be
  * the result of an earlier split, is passed over.
  */
 function splitGlobalIds(taken: () => Iterable<string | null>): (original: string, part: DefinedRelation) => string {
@@ -148,22 +148,42 @@ function splitGlobalIds(taken: () => Iterable<string | null>): (original: string
   };
 }
 
-/** {@link splitGlobalIds} for the parts of `relations`, beside the ids this export already minted. */
-export function splitRelationIds(
-  pass: ExportPass,
-  ctx: PropertySetContext,
-  relations: ReadonlyMap<number, DefinedRelation>,
-): (relId: number, part: DefinedRelation) => string {
+/** The text an authored value is written as: a plain string, or one marked as literal text (`stepString`). */
+function textOf(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  return value !== null && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : null;
+}
+
+/**
+ * {@link splitGlobalIds} beside the GlobalId of every rooted record of the
+ * model (#14648) and those this export already minted. A record this export
+ * withholds counts too: the set or relation that replaces it can keep its
+ * GlobalId. So does a GlobalId the session gave a record, beside the one it
+ * had. Reading them waits for the first relation a split adds.
+ */
+export function splitRelationIds(pass: ExportPass, ctx: PropertySetContext): (relId: number, part: DefinedRelation) => string {
   const globalIdOf = (id: number): string | null => {
-    const created = ctx.mutationView?.getNewEntity?.(id)?.attributes[0];
-    if (typeof created === 'string') return created;
+    const created = textOf(ctx.mutationView?.getNewEntity?.(id)?.attributes[0]);
+    if (created !== null) return created;
     const text = entityLineText(ctx, id);
     return text === null ? null : readLeadingGuid(text);
   };
-  const mint = splitGlobalIds(() => [
-    ...Array.from(relations.keys(), globalIdOf),
-    ...[...pass.relationSplits.values()].flatMap(({ parts }) => parts.map(({ globalId }) => globalId)),
-  ]);
+  const editedGlobalIds = function* (id: number): Generator<string> {
+    if (!pass.effective.isOverlayCreated(id) && pass.effective.hasSourceMutation?.(id) === false) return;
+    const positional = ctx.mutationView?.getPositionalMutationsForEntity?.(id)?.get(0);
+    const named = ctx.mutationView?.getAttributeMutationsForEntity?.(id)?.find(({ name }) => name === 'GlobalId')?.value;
+    for (const value of [positional, named]) {
+      const text = textOf(value);
+      if (text !== null) yield text;
+    }
+  };
+  const mint = splitGlobalIds(function* () {
+    for (const [type, ids] of pass.effective.byType) if (isRootedType(type)) for (const id of ids) {
+      yield globalIdOf(id);
+      yield* editedGlobalIds(id);
+    }
+    for (const { parts } of pass.relationSplits.values()) for (const { globalId } of parts) yield globalId;
+  });
   return (relId, part) => mint(globalIdOf(relId) ?? `#${relId}`, part);
 }
 
@@ -173,14 +193,16 @@ export function splitRelationIds(
  * (#14635). Runs after the edits are settled: an element taken off a set is
  * already out of the relation it left, so it does not come back here.
  *
- * Which relation names a set is fixed: in the order of the file, each relation
+ * Which relation names a set follows one rule: in the order of the file, each relation
  * takes the first of its sets that no earlier one took, and keeps its record
  * and GlobalId for it. Those the session created follow by number. A reader
  * takes an element's sets in that same order (#14588). A relation left without
  * a set is not written. A set left without a relation gets a new one beside the
- * first that named it. An element's sets can still change places, when an
- * earlier relation takes one over: elements that carry two sets in opposite
- * orders cannot all keep theirs with one relation for each set.
+ * first that named it. An element's sets can change places, when an
+ * earlier relation takes one over. Where two of them have the same name, their
+ * sets go to later relations that keep the order, if the file has them (#14834):
+ * elements that carry two sets in opposite orders cannot all keep theirs with one
+ * relation for each set.
  *
  * Only relations this export rewrites take part. One that no edit and no
  * conversion touches stays as the file has it, and a delta writes no source
@@ -204,10 +226,6 @@ export function splitRelationsForIfc2x3(
   const involved = rewritten
     .filter(([, { related, setIds }]) => setIds.length > 1 || setIds.some(id => shared.has(id)) || new Set(related).size < related.length);
 
-  /** Set → the elements that carry it, and the first relation naming it. */
-  const carried = new Map<number, { readonly related: Set<number>; readonly first: number }>();
-  /** Relation → the set its own line names; and every set so named. */
-  const setOf = new Map<number, number>(), takenSets = new Set<number>();
   const settled: Array<[number, DefinedRelation]> = [], merged: MergedRelation[] = [];
   for (const { relId, relation } of inFileOrder(pass, involved)) {
     // Nothing to write, or a line the output filter withholds for another reason, such as a deleted
@@ -222,34 +240,17 @@ export function splitRelationsForIfc2x3(
     pass.relationSplits.delete(relId);
     settled.push([relId, relation]);
     merged.push({ relId, groups });
-    for (const { related, setIds: [setId] } of groups) {
-      let carriers = carried.get(setId);
-      if (!carriers) carried.set(setId, carriers = { related: new Set(), first: relId });
-      for (const id of related) carriers.related.add(id);
-      if (setOf.has(relId) || takenSets.has(setId)) continue;
-      setOf.set(relId, setId);
-      takenSets.add(setId);
-    }
   }
 
-  const added = new Map<number, DefinedRelation[]>();
-  for (const [setId, { related, first }] of carried) {
-    if (takenSets.has(setId)) continue;
-    const part = { related: [...related], setIds: [setId] };
-    const parts = added.get(first);
-    if (parts) parts.push(part);
-    else added.set(first, [part]);
-  }
-  const home = new Map(Array.from(setOf, ([relId, setId]) => [setId, { relId, part: 0 }]));
-  for (const [relId, parts] of added) parts.forEach(({ setIds: [setId] }, i) => home.set(setId, { relId, part: i + 1 }));
-  pass.warnings.push(...swappedSetWarnings(ctx, merged, home, () => {
+  const { settled: { carried, setOf, added }, warnings } = settleSetOrder(ctx, merged, () => {
     const before = new Map(merged.map(relation => [relation.relId, relation]));
     const written = [...relations].filter(([relId]) => before.has(relId) || (!pass.skipRelationshipIds.has(relId) && survives(relId)
       && (options.deltaOnly !== true || pass.isOverlayCreated(relId))));
     return inFileOrder(pass, written).map(({ relId, relation }) => before.get(relId) ?? { relId, groups: [relation] });
-  }));
+  }, wanted => assignSets(merged, wanted));
+  pass.warnings.push(...warnings);
 
-  const mint = splitRelationIds(pass, ctx, relations);
+  const mint = splitRelationIds(pass, ctx);
   for (const [relId, relation] of settled) {
     const setId = setOf.get(relId);
     const carriers = setId === undefined ? undefined : carried.get(setId)?.related;
@@ -268,6 +269,41 @@ export function splitRelationsForIfc2x3(
       parts: (added.get(relId) ?? []).map(part => ({ ...part, globalId: mint(relId, part) })),
     });
   }
+}
+
+/** Which relation of `merged` names which set, by the rule of {@link splitRelationsForIfc2x3}; a set in `wanted` goes to that relation. */
+function assignSets(merged: readonly MergedRelation[], wanted: ReadonlyMap<number, number>) {
+  /** Set → the elements that carry it, and the first relation naming it. */
+  const carried = new Map<number, { readonly related: Set<number>; readonly first: number }>();
+  /** Relation → the set its own line names; and every set so named. */
+  const setOf = new Map<number, number>(), takenSets = new Set<number>();
+  for (const { relId, groups } of merged) {
+    for (const { related, setIds: [setId] } of groups) {
+      let carriers = carried.get(setId);
+      if (!carriers) carried.set(setId, carriers = { related: new Set(), first: wanted.get(setId) ?? relId });
+      for (const id of related) carriers.related.add(id);
+      if (setOf.has(relId) || takenSets.has(setId) || (wanted.get(setId) ?? relId) !== relId) continue;
+      setOf.set(relId, setId);
+      takenSets.add(setId);
+    }
+  }
+  /** Relation → the relations written beside it, for the sets no relation has left to name. */
+  const added = new Map<number, DefinedRelation[]>();
+  for (const [setId, { related, first }] of carried) {
+    if (takenSets.has(setId)) continue;
+    const part = { related: [...related], setIds: [setId] };
+    const parts = added.get(first);
+    if (parts) parts.push(part);
+    else added.set(first, [part]);
+  }
+  if (wanted.size > 0) for (const { relId, groups } of merged) {
+    // The sets that have to go to one relation stay in the order it names them.
+    const at = new Map(groups.map(({ setIds: [setId] }, i) => [setId, i]));
+    added.get(relId)?.sort((a, b) => (at.get(a.setIds[0]) ?? 0) - (at.get(b.setIds[0]) ?? 0));
+  }
+  const home = new Map(Array.from(setOf, ([relId, setId]) => [setId, { relId, part: 0 }]));
+  for (const [relId, parts] of added) parts.forEach(({ setIds: [setId] }, i) => home.set(setId, { relId, part: i + 1 }));
+  return { carried, setOf, added, home };
 }
 
 /** `relations` as a reader of the output meets them: those of the file where they stand, then the created ones by number. */

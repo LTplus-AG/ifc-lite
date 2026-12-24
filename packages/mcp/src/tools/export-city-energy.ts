@@ -27,7 +27,10 @@ async function writeArtifact(
 ) {
   const model = resolveModel(ctx, input.model_id as string | undefined);
   const filePath = await resolveSafePath(input.file_path, ctx, 'write');
-  const { text, warnings } = await withIfcBytes(model, (bytes) => produce(bytes, model.name));
+  const { text, warnings } = await withIfcBytes(model, async (source, lost) => {
+    const artifact = await produce(source, model.name);
+    return { text: artifact.text, warnings: [...lost, ...artifact.warnings] };
+  });
   const data = Buffer.from(text, 'utf-8');
   const bytes = data.length;
   await writeTransformOutput(ctx, [model], await resolveSafePath(filePath, ctx, 'write'), data);

@@ -5,6 +5,7 @@
 /** The backing tap's per-model state and its status rows (#10264), kept apart from the tap's ingestion logic. */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import type { ModelTurn } from '@/lib/model-placement/rotation-bake';
 import { hasPendingInstancedShards, type PendingInstancedShard } from '@/store/instancedShardQueue';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import type { MeshAreas } from './released-mesh-areas';
@@ -17,6 +18,21 @@ import type { ModelGeometryBacking } from './geometry-backing-registry';
 export interface TapState {
   models: ReadonlyMap<string, { geometryResult: { meshes: MeshData[] } | null; idOffset?: number; maxExpressId?: number }>;
   geometryContentVersion: number;
+  /** How many of its bumps only turned models. */
+  geometryTurns?: number;
+}
+
+/**
+ * Compares the content of each state with the last one. After a bump that only turned models (`onlyTurned`) the stored
+ * shards still count: they hold no heading, and the moves beside them are in the model's own frame (#14908).
+ */
+export function contentWatch(first: TapState): (state: TapState) => { versionChanged: boolean; onlyTurned: boolean } {
+  let version = first.geometryContentVersion, turns = first.geometryTurns ?? 0;
+  return (state) => {
+    const bumps = state.geometryContentVersion - version, turned = (state.geometryTurns ?? 0) - turns;
+    version += bumps; turns += turned;
+    return { versionChanged: bumps !== 0, onlyTurned: bumps !== 0 && bumps === turned };
+  };
 }
 
 export interface Tracked extends ResupplyState {
@@ -40,6 +56,8 @@ export interface Tracked extends ResupplyState {
   occurrences: number;
   /** The store list changed after a CPU release: this generation is kept durable but no longer answers. */
   stale?: Error;
+  /** The turn its flat records hold: they are stored as they stand in memory (#14908). */
+  turn?: ModelTurn | null;
   areas: MeshAreas; // per-entity mesh area of this generation, summed as one pass over the whole list would
   flatSealed?: boolean; // instancing lost, every flat record flushed by a seal and nothing written since (`flatComplete`)
   /** Replaced (or removed) before its generation began: superseded as soon as it does (#10876). */
@@ -80,6 +98,13 @@ export function blankGeneration(
     retained: previous ? [...previous.retained, previous.key] : [], registered: previous?.registered, revision };
 }
 
+/** The store replaced this generation's geometry: not current for consumers from now on, even before its
+ * successor begins (#10876). Its records stay durable for the tap's own replay and carry until retired. */
+export function supersede(tracked: Tracked | undefined): void {
+  if (!tracked) return;
+  if (tracked.backing) tracked.backing.supersede(); else tracked.replaced = true;
+}
+
 /** One model's status row; `missedShards`: shards were enqueued before the tap started. */
 export function backingStatusRow(modelId: string, tracked: Tracked, missedShards: boolean): ModelBackingStatus {
   const backing = tracked.backing;
@@ -93,6 +118,9 @@ export function backingStatusRow(modelId: string, tracked: Tracked, missedShards
     instancedLost, ...(error ? { error: `${error.name}: ${error.message}` } : {}),
   };
 }
+
+/** This generation backs, awaits or has lost instanced occurrences of the model. */
+export function holdsInstancing(tracked: Tracked): boolean { return tracked.occurrences > 0 || tracked.instancedLost || !!tracked.carrying; }
 
 /** Instancing lost but every flat record durable: flat-only readback may answer (`flatComplete`). */
 export function flatRecordsComplete(tracked: Tracked | undefined): boolean {
@@ -123,6 +151,7 @@ export function releaseCandidateOf(modelId: string, tracked: Tracked | undefined
  * Writes what the scene moves into the tracked models it belongs to (#14895). A flat mesh is found by the array that was
  * written, so elements made in the session, whose ids lie above the file's, count too. Repeated shapes come from the file
  * alone (every `enqueueInstancedShards` is a loader's), so the file's id range finds them; ids two models share count for both.
+ * A moved instance is kept in its model's own frame: `moveShapes` takes the heading and the alignment off (#14908, #14862).
  */
 export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: () => TapState['models']): ShapeMoveListener {
   let last: Move = [0, 0, 0];
@@ -156,7 +185,16 @@ export function trackShapeMoves(tracked: ReadonlyMap<string, Tracked>, models: (
     // An element that has moved already stands at its lift: a later part of it joins it there.
     instancesLifted(modelId, lifts) {
       const placement = tracked.get(modelId)?.placement;
-      if (placement) for (const [id, y] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(0, y, 0)); placement.revision++; }
+      if (placement) for (const [id, [x, y, z]] of lifts) if (!placement.instanceMoves.has(id)) { placement.instanceMoves.set(id, shared(x, y, z)); placement.revision++; }
+    },
+    instancesRemoved(ids) {
+      const now = models();
+      for (const [modelId, { placement }] of tracked) {
+        const model = now.get(modelId);
+        if (!model) continue;
+        const from = model.idOffset ?? 0, to = model.maxExpressId ? from + model.maxExpressId : Infinity;
+        for (const id of ids) if (id >= from && id <= to) { placement.removedInstances.add(id); placement.revision++; }
+      }
     },
     movesOf: (modelId) => tracked.get(modelId)?.placement.instanceMoves,
   };

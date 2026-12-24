@@ -164,9 +164,7 @@ function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number
     bounds.min[2] = Math.min(bounds.min[2], wz); bounds.max[2] = Math.max(bounds.max[2], wz);
   }
   const normals = mesh.normals;
-  // Normals ARE rotated. `alignGeometryAcrossCrs` skips them because a
-  // cross-CRS convergence is sub-degree; a user-chosen heading is not, and an
-  // unrotated normal set lights the model from the wrong side.
+  // An unrotated normal set lights the model from the wrong side.
   if (normals) {
     for (let i = 0; i < normals.length; i += 3) {
       const nx = normals[i], nz = normals[i + 2];
@@ -178,6 +176,20 @@ function rotateMesh(mesh: MeshData, yaw: Yaw, boxYaw: Yaw, bounds: { min: number
   if (mesh.localToWorld && mesh.localToWorld.length >= 12) {
     mesh.localToWorld = rotatedLocalToWorld(mesh.localToWorld, yaw);
   }
+}
+
+/** A model's heading in the renderer's frame, as `Scene.getModelRotation` gives it. */
+export interface ModelHeading { angle: number; px: number; pz: number }
+
+/**
+ * Turn `mesh`, whose arrays are the caller's own, by the heading the scene draws its model's repeated shapes at
+ * (`Scene.getModelRotation`). For shapes read back from storage, which hold them as the file places them (#14908).
+ */
+export function turnOwnMesh(mesh: MeshData, heading: ModelHeading | null | undefined): MeshData {
+  if (!heading) return mesh;
+  const yaw: Yaw = { cos: Math.cos(heading.angle), sin: Math.sin(heading.angle), px: heading.px, pz: heading.pz };
+  rotateMesh(mesh, yaw, yaw, { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+  return mesh;
 }
 
 /**

@@ -246,7 +246,7 @@ export function uploadTileToGpu(
   if (!preflight) return null;
   if (ctx.makeRoom && !ctx.makeRoom({
     tileId: payload.tileId, tileSlices, productBytes: neededProdBytes,
-    shapes: payload.prototypes, residentShapes: preflight.pinnedExisting,
+    shapes: payload.prototypes, residentShapes: preflight.pinnedExisting, byHash: activeGroups.every(({ grp }) => grp.hashLo !== undefined && grp.hashHi !== undefined),
   })) return null;
   if (neededProdBytes > 0 && ctx.currentProductBytes + neededProdBytes > ctx.productBudgetBytes) {
     ctx.requestEviction(0, neededProdBytes, payload.tileId);

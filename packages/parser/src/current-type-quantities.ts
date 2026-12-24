@@ -19,6 +19,7 @@ import { applyQuantityEdit, createQuantityJournalIndex, deletedQuantitySets, jou
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { findSourceProjectLengthUnit, normalizeMapUnitName } from './source-project-length-unit.js';
+import { standardUnit } from './named-units.js';
 import { typeQuantityMemberRefusal } from './type-quantity-member-check.js';
 
 const MAX_TYPE_DEFINITIONS = 256;
@@ -336,7 +337,11 @@ function readTypeQuantities(store: IfcDataStore, typeId: number, view: MetadataR
                     const attribute = getAttributeNamesForSchema(ifcType, store.schemaVersion)[3];
                     const measure = attribute ? getAttributeTypeForSchema(ifcType, attribute, store.schemaVersion) : undefined;
                     const expected = measure ? measureUnit(measure) : undefined;
-                    if (expected?.kind !== 'typed' || expected.unitType !== 'LENGTHUNIT') throw new CurrentQuantityRefusal('Current quantity journal unit is unresolved');
+                    if (expected?.kind !== 'typed') throw new CurrentQuantityRefusal('Current quantity journal unit is unresolved');
+                    // The export writes a standard unit where the file has none of that size (#14672).
+                    const standard = standardUnit(q.unit, expected.unitType);
+                    if (standard) return { name: q.name, type: q.type, value: q.value, explicitUnit: standard.symbol, explicitUnitSiScale: standard.siScale };
+                    if (expected.unitType !== 'LENGTHUNIT') throw new CurrentQuantityRefusal('Current quantity journal unit is unresolved');
                     const projectIds = liveProjectIds(store, view);
                     const unitId = findSourceProjectLengthUnit(normalizeMapUnitName(q.unit), store, projectIds, id => view.isDeleted(id));
                     const resolved = unitId === null ? null : resolveCurrentUnit(unitId);

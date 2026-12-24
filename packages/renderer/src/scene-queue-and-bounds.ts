@@ -156,6 +156,6 @@ export function getEntityBoundingBoxInScene(
   expressId: number,
 ): BoundingBox | null {
   const cpu = scene.instanceSuppression.has(expressId) && !scene.meshDataMap.has(expressId)
-    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes);
+    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes, scene.flatBoundsUnfolded);
   return bridge.gpuBatches(scene).mergeEntityBounds(expressId, cpu);
 }

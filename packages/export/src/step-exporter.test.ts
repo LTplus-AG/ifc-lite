@@ -1403,6 +1403,45 @@ describe('StepExporter', () => {
     expect(content).toContain("#2=IFCBOUNDARYNODECONDITION('bc',IFCBOOLEAN(.T.),IFCLINEARSTIFFNESSMEASURE(2000.),$,$,$,$);");
   });
 
+  // (#14981) In IFC2X3 the four boundary-condition classes declare plain REAL
+  // measures (not SELECTs), so STEP forbids a typed-parameter wrapper there.
+  it('writes plain numbers as bare REALs on all four boundary-condition classes in IFC2X3 (#14981)', () => {
+    const dataStore = buildMockDataStore([
+      [1, 'IFCBOUNDARYNODECONDITION', "#1=IFCBOUNDARYNODECONDITION('n',100.,$,$,$,$,$);"],
+      [2, 'IFCBOUNDARYNODECONDITIONWARPING', "#2=IFCBOUNDARYNODECONDITIONWARPING('w',100.,$,$,$,$,$,$);"],
+      [3, 'IFCBOUNDARYEDGECONDITION', "#3=IFCBOUNDARYEDGECONDITION('e',100.,$,$,$,$,$);"],
+      [4, 'IFCBOUNDARYFACECONDITION', "#4=IFCBOUNDARYFACECONDITION('f',100.,$,$);"],
+    ]);
+    Object.assign(dataStore, { schemaVersion: 'IFC2X3' });
+    const view = new LiveMutablePropertyView(null, 'm1');
+    view.setExpressIdWatermark(4);
+
+    // Positional edits on existing IFC2X3 records
+    view.setPositionalAttribute(1, 1, 2000);
+    view.setPositionalAttribute(1, 4, 300);
+    view.setPositionalAttribute(2, 7, 450);
+    view.setPositionalAttribute(3, 1, 500);
+    view.setPositionalAttribute(3, 4, 600);
+    view.setPositionalAttribute(4, 1, 700);
+
+    // Overlay-created IFC2X3 records
+    view.createEntity('IFCBOUNDARYNODECONDITION', ['n2', 2000, null, null, 300, null, null]);
+    view.createEntity('IFCBOUNDARYNODECONDITIONWARPING', ['w2', 2000, null, null, null, null, null, 450]);
+    view.createEntity('IFCBOUNDARYEDGECONDITION', ['e2', 500, null, null, 600, null, null]);
+    view.createEntity('IFCBOUNDARYFACECONDITION', ['f2', 700, null, null]);
+
+    const content = decode(new StepExporter(dataStore, view).export({ schema: 'IFC2X3', applyMutations: true }).content);
+    expect(content).toContain("#1=IFCBOUNDARYNODECONDITION('n',2000.,$,$,300.,$,$);");
+    expect(content).toContain("#2=IFCBOUNDARYNODECONDITIONWARPING('w',100.,$,$,$,$,$,450.);");
+    expect(content).toContain("#3=IFCBOUNDARYEDGECONDITION('e',500.,$,$,600.,$,$);");
+    expect(content).toContain("#4=IFCBOUNDARYFACECONDITION('f',700.,$,$);");
+    expect(content).toContain("#5=IFCBOUNDARYNODECONDITION('n2',2000.,$,$,300.,$,$);");
+    expect(content).toContain("#6=IFCBOUNDARYNODECONDITIONWARPING('w2',2000.,$,$,$,$,$,450.);");
+    expect(content).toContain("#7=IFCBOUNDARYEDGECONDITION('e2',500.,$,$,600.,$,$);");
+    expect(content).toContain("#8=IFCBOUNDARYFACECONDITION('f2',700.,$,$);");
+    expect(content).not.toMatch(/IFC(?:LINEARSTIFFNESS|ROTATIONALSTIFFNESS|WARPINGMOMENT|MODULUSOF(?:LINEAR|ROTATIONAL)?SUBGRADEREACTION)MEASURE\(/);
+  });
+
   // The emitted qualified token round-trips: ifc-lite's parser reads it back with
   // the member type preserved (a bare `.T.` would parse as the untyped string).
   it('emits SELECT qualification that the parser reads back with its type', () => {

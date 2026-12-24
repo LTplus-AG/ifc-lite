@@ -133,8 +133,8 @@ describe("undo of an edit of a type's own quantity (#15006)", () => {
     assert.deepEqual(await saved(), { name: 'Width', type: Length, value: 30, explicitUnitUnresolved: true });
   });
 
-  test('a set without a GlobalId can be read and saved again once the edit is undone', async () => {
-    const { store, view } = await open({ guid: '$' });
+  for (const [title, unit] of [['with its own unit', '#25'], ['without one', '$']]) test(`a set without a GlobalId can be read and saved again once the edit of a quantity ${title} is undone`, async () => {
+    const { store, view } = await open({ guid: '$', width: unit });
     const before = await width(store);
     edit(35);
     assert.equal(readCurrentTypeQuantities(store, WALL, view).reason, 'Native quantity definition identity is missing');

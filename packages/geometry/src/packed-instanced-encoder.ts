@@ -16,10 +16,13 @@
  * and stride rules match the Rust encoder: a base-record shard is v1 (stride
  * word 0), a shard with any item id is v2 (stride 92), and a shard with any
  * authored finish is v3 (stride 100, item id included). An `IFNL` key trailer
- * is appended when any template names a key.
+ * is appended when any template names a key, and the `IFNO` own-order mark
+ * when the caller vouches for it.
  */
 
-import { INSTANCED_KEY_TRAILER_MAGIC, INSTANCED_SHARD_MAGIC } from './packed-instanced-decoder.js';
+import {
+  INSTANCED_KEY_TRAILER_MAGIC, INSTANCED_OWN_ORDER_MAGIC, INSTANCED_OWN_ORDER_VERSION, INSTANCED_SHARD_MAGIC,
+} from './packed-instanced-decoder.js';
 
 const HEADER_WORDS = 8;
 const TEMPLATE_RECORD_BYTES = 48;
@@ -53,10 +56,15 @@ export interface InstancedShardInstanceInput {
   roughness?: number;
 }
 
-/** Encode templates and occurrences into IFNS bytes that `decodeInstancedShard` reads back. */
+/**
+ * Encode templates and occurrences into IFNS bytes that `decodeInstancedShard` reads back.
+ * `ownOrder` marks every template as listing its triangles in the order of the shape itself
+ * (`DecodedInstancedShard.ownOrder`); hand on the flag of a shard that is written again.
+ */
 export function encodeInstancedShard(
   templates: readonly InstancedShardTemplateInput[],
   instances: readonly InstancedShardInstanceInput[],
+  { ownOrder = false }: { ownOrder?: boolean } = {},
 ): ArrayBuffer {
   const carriesStyle = instances.some((i) => !!i.appearanceStyleId);
   const carriesFinish = carriesStyle || instances.some((i) => i.metallic !== undefined || i.roughness !== undefined);
@@ -78,7 +86,8 @@ export function encodeInstancedShard(
   const instanceTable = templateTable + templates.length * TEMPLATE_RECORD_BYTES;
   const data = instanceTable + instances.length * stride;
   const poolsEnd = data + (positionsLen + normalsLen + indicesLen) * 4;
-  const total = poolsEnd + (keyed ? 8 + templates.length * 8 : 0);
+  const keysEnd = poolsEnd + (keyed ? 8 + templates.length * 8 : 0);
+  const total = keysEnd + (ownOrder ? 8 : 0);
   const buffer = new ArrayBuffer(total);
   const view = new DataView(buffer);
 
@@ -128,6 +137,10 @@ export function encodeInstancedShard(
       view.setUint32(poolsEnd + 8 + i * 8, t.key?.[0] ?? 0, true);
       view.setUint32(poolsEnd + 12 + i * 8, t.key?.[1] ?? 0, true);
     });
+  }
+  if (ownOrder) {
+    view.setUint32(keysEnd, INSTANCED_OWN_ORDER_MAGIC, true);
+    view.setUint32(keysEnd + 4, INSTANCED_OWN_ORDER_VERSION, true);
   }
   return buffer;
 }

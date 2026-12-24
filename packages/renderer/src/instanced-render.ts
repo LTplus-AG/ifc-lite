@@ -159,6 +159,8 @@ export interface InstancedRenderTemplate {
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
+  /** Whether `indices` are in the order of the shape itself (`DecodedInstancedShard.ownOrder`). */
+  ownOrder?: boolean;
   /** Template local origin (f64), folded into each instance matrix. */
   origin: [number, number, number];
   /** Interleaved instance data: per occurrence mat4(64B) + entityId(4B) + rgba(16B) + flags(4B). */
@@ -270,6 +272,7 @@ export function prepareInstancedRender(shard: DecodedInstancedShard): InstancedR
       positions: tmpl.positions,
       normals: tmpl.normals,
       indices: tmpl.indices,
+      ownOrder: shard.ownOrder,
       origin: tmpl.origin,
       instanceBuffer: buffer,
       instanceCount: insts.length,

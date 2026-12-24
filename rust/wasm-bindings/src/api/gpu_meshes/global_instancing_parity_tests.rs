@@ -144,9 +144,11 @@ fn fold_flat(run: &mut Run, collection: &crate::zero_copy::MeshCollection) {
 }
 
 fn key_trailer(bytes: &[u8], templates: usize) -> Vec<u64> {
-    let at = bytes.len() - 8 - templates * 8;
+    let mark = bytes.len() - 8;
+    let at = mark - 8 - templates * 8;
     let w = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
     assert_eq!(w(at), KEY_TRAILER_MAGIC, "every global shard carries the key trailer");
+    assert_eq!(w(mark), ifc_lite_geometry::OWN_ORDER_MAGIC, "and then the own-order mark");
     (0..templates).map(|i| ((w(at + 8 + i * 8) as u64) << 32) | w(at + 12 + i * 8) as u64).collect()
 }
 

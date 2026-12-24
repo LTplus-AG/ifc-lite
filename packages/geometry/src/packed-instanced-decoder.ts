@@ -31,6 +31,9 @@
  *         indices stay local to each template's vertex range (0-based).
  *         The encoders give each template its own range in each pool; the reader
  *         only checks that all templates together read no more than a pool holds.
+ *   Trailers, each optional, in this order; a reader that does not know them
+ *         stops at the end of the pools: the `IFNL` template keys, then the
+ *         `IFNO` own-order mark (magic, version).
  *
  * VERSIONING: APPEND-ONLY FIELDS AND A STRIDE THE READER READS.
  *
@@ -149,10 +152,19 @@ export interface DecodedInstancedShard {
    *  has no trailer. Records of one model sharing a key are one template: a
    *  consumer may draw them as one (the renderer's keyed slots). */
   templateKeys?: string[];
+  /** Every template lists its triangles in the order of the shape itself (the
+   *  `IFNO` mark), so an occurrence whose transform mirrors has them reversed.
+   *  Undefined on a shard without the mark: which order its mirrored
+   *  occurrences need is unknown, and they keep the template's. */
+  ownOrder?: true;
 }
 
 /** `"IFNL"` little-endian: the template-key trailer magic (u64 keys). */
 export const INSTANCED_KEY_TRAILER_MAGIC = 0x4946_4e4c;
+/** `"IFNO"` little-endian: the own-order mark; must match `OWN_ORDER_MAGIC` in wire.rs. */
+export const INSTANCED_OWN_ORDER_MAGIC = 0x4946_4e4f;
+/** The rule the mark states; another version is another rule and reads as unmarked. */
+export const INSTANCED_OWN_ORDER_VERSION = 1;
 
 /** Whether a payload's leading magic marks it as an instanced ("IFNS") shard. */
 export function isInstancedShard(payload: unknown): boolean {
@@ -334,6 +346,7 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
 
   // Optional key trailer after the pools; readers that predate it stop above.
   let templateKeys: string[] | undefined;
+  let trailersEnd = expectedBytes;
   const trailerBytes = 8 + templateCount * 8;
   if (buffer.byteLength >= expectedBytes + trailerBytes
     && view.getUint32(expectedBytes, true) === INSTANCED_KEY_TRAILER_MAGIC
@@ -344,7 +357,12 @@ export function decodeInstancedShard(payload: unknown): DecodedInstancedShard {
       const lo = view.getUint32(expectedBytes + 12 + t * 8, true);
       templateKeys[t] = hi === 0 && lo === 0 ? '' : `${hi}:${lo}`;
     }
+    trailersEnd += trailerBytes;
   }
 
-  return { templates, instances, carriesItemIds, carriesFinishes, ...(templateKeys ? { templateKeys } : {}) };
+  const ownOrder = buffer.byteLength >= trailersEnd + 8
+    && view.getUint32(trailersEnd, true) === INSTANCED_OWN_ORDER_MAGIC
+    && view.getUint32(trailersEnd + 4, true) === INSTANCED_OWN_ORDER_VERSION;
+
+  return { templates, instances, carriesItemIds, carriesFinishes, ...(templateKeys ? { templateKeys } : {}), ...(ownOrder ? { ownOrder } : {}) };
 }

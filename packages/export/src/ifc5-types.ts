@@ -44,8 +44,10 @@ export interface Ifc5ExportOptions {
    * A namespace prefix to remove from GlobalId-derived node paths (#4444). A
    * store reconstructed from a shared room keys its entities by room path,
    * `/<slotId>/<GlobalId>`; the slot is the room's namespace, not the
-   * model's, so the exported file carries `/<GlobalId>` — the same paths a
-   * single-model room exports. GlobalIds outside the prefix are untouched.
+   * model's. `/m1` leaves the slash after it (`/<GlobalId>`, the paths a
+   * single-model room exports), `/m1/` takes it as well (`<GlobalId>`, the
+   * path in the original file, #14966). GlobalIds outside the prefix are
+   * untouched.
    */
   stripPathPrefix?: string;
   /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */

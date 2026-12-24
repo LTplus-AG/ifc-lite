@@ -200,7 +200,7 @@ function slotHasGeometry(deps: OwnerSeedDeps, slot: ModelSlotRef): boolean {
 async function seedModel(
   deps: OwnerSeedDeps,
   model: CollabSeedModel,
-  slot: ModelSlotRef,
+  ref: ModelSlotRef,
   order: number,
   count: number,
   blobs: () => Promise<BlobStore>,
@@ -209,10 +209,12 @@ async function seedModel(
   const doc = session.doc;
   const store = model.store;
   let wrote = false;
-  registerLiveSeedStore(model.liveStore, store, slot);
+  registerLiveSeedStore(model.liveStore, store, ref);
 
   // ── Structure: once per slot. ──
-  if (!collab.getModelSlot(doc, slot.slotId)) {
+  // A slot the room has says itself how it spells the paths of its file (#14966).
+  let slot: ModelSlotRef | undefined = collab.getModelSlot(doc, ref.slotId);
+  if (!slot) {
     deps.onPhase('structure');
     wrote = true;
     let stepSourceBlobHash: string | undefined;
@@ -224,18 +226,17 @@ async function seedModel(
       assertPortableSourceHash(stepSourceBlobHash);
       if (!deps.isCurrent()) return { report: null, wrote: false };
     }
-    session.transact(() => {
-      collab.createModelSlot(doc, slot.slotId, {
-        name: model.name,
-        fileName: model.fileName,
-        schemaVersion: model.schemaVersion,
-        order,
-        sourceFingerprint: model.sourceFingerprint,
-        spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
-        stepSourceBlobHash,
-        stepSourceFormat: model.portableStepSourceFormat,
-      });
-    });
+    slot = session.transact(() => collab.createModelSlot(doc, ref.slotId, {
+      name: model.name,
+      fileName: model.fileName,
+      schemaVersion: model.schemaVersion,
+      order,
+      sourceFingerprint: model.sourceFingerprint,
+      paths: 'verbatim',
+      spatialContext: model.spatialContext ?? createRoomSpatialContext(store),
+      stepSourceBlobHash,
+      stepSourceFormat: model.portableStepSourceFormat,
+    }));
     if (model.isIfcx) {
       // IFC5: seed natively from the model's own IFCX bytes. The STEP path
       // (buildStepSeedSource) can't read an IFCX-origin store (no

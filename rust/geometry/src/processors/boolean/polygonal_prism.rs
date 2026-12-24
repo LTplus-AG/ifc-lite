@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::BooleanClippingProcessor;
+use crate::exact_topology::kernel_grid;
 use crate::{ClippingProcessor, GroupCut, GroupReject, Mesh, Point3, Vector3};
 
 impl BooleanClippingProcessor {
@@ -21,8 +22,9 @@ impl BooleanClippingProcessor {
 
     /// [`Self::subtract_checked`], but a cut that leaves nothing of `base` is
     /// an empty mesh, so the caller can tell it from a cut that failed. One to
-    /// three triangles enclose nothing either: a cut that did run leaves them on
-    /// the top of a tilted host that a cutter covers up to f32 rounding.
+    /// three triangles of a closed host enclose nothing either: a cut that did
+    /// run leaves them on the top of a tilted host that a cutter covers up to f32
+    /// rounding. Of an open sheet they can be what is right.
     pub(super) fn subtract_or_empty(
         clipper: &ClippingProcessor,
         base: &Mesh,
@@ -30,7 +32,9 @@ impl BooleanClippingProcessor {
     ) -> Option<Mesh> {
         let m = match clipper.subtract_operand(base, cutter) {
             GroupCut::Rejected(GroupReject::GateRejected) => return None,
-            GroupCut::Cut(left) if left.triangle_count() < 4 => return Some(Mesh::new()),
+            GroupCut::Cut(left) if left.triangle_count() < 4 && kernel_grid::is_closed(base) => {
+                return Some(Mesh::new());
+            }
             outcome => outcome.into_mesh(),
         };
         let checked = m.as_ref().unwrap_or(base);

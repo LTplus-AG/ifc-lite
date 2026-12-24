@@ -6,8 +6,6 @@ need() { git cat-file -e $1^{commit} 2>/dev/null || git fetch -q --depth=1 origi
 on() { need $1; need $2; git diff $1 $2 -- apps/viewer | git apply && echo "applied $2" || echo "NOT APPLIED $2"; }
 clean() { git checkout -q HEAD -- apps/viewer; git clean -fdq apps/viewer/src; }
 
-echo "RESULT types $(cd apps/viewer && node ../../scripts/tsc7.mjs --noEmit > "$TMPDIR/ty.log" 2>&1; echo exit=$?)"; grep 'error TS' "$TMPDIR/ty.log" | cut -c1-200 | head -8
-
 echo "RESULT main 4ac5bb01bd $(T $F)"; red > "$TMPDIR/main.red"; cat "$TMPDIR/main.red"
 echo "--- what main shows"; grep -oE 'SEEN .*' "$TMPDIR/t.log" | sort | uniq -c | sort -rn | cut -c1-420 | head -12
 echo "--- first errors"; grep -E "^ *(error|stack):|Error:" "$TMPDIR/t.log" | sort | uniq -c | sort -rn | cut -c1-260 | head -6

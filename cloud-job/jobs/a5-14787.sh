@@ -1,16 +1,13 @@
-# 14787: types, every test the change can reach, then each deliberate break. Runs in the repo root on Linux, packages are built.
+# 14787: the changed tests with the fix, then each deliberate break. Lint, types and the wide test list run in ci:full.
 T() { ( cd apps/viewer && node --import tsx --import ./src/test/vite-module-hooks.mjs --test --test-timeout=120000 --test-concurrency=2 --test-reporter=tap "$@" ) > "$TMPDIR/t.log" 2>&1; local rc=$?; echo "exit=$rc $(grep -E '^# (tests|pass|fail|skipped) ' "$TMPDIR/t.log" | tr '\n' ' ')"; grep -E '^ *not ok ' "$TMPDIR/t.log" | cut -c1-150 | head -${N:-6}; }
 BASE=532bfe340be1f59fb346d69af7f1d705ff427516; OLD=4db85f1b04a7b424ff5b45b7a36822c355d53eed
 for c in $BASE $OLD; do git cat-file -e $c^{commit} 2>/dev/null || git fetch -q --depth=1 origin $c; done
 V=apps/viewer/src
-echo "RESULT lint $(pnpm lint > "$TMPDIR/li.log" 2>&1; echo exit=$?)"; grep -iE "error|✖|fail" "$TMPDIR/li.log" | cut -c1-200 | head -8
-echo "RESULT types $(cd apps/viewer && node ../../scripts/tsc7.mjs --noEmit > "$TMPDIR/ty.log" 2>&1; echo exit=$?)"; grep 'error TS' "$TMPDIR/ty.log" | cut -c1-200 | head -40
-L=$(cd apps/viewer && { grep -rlE 'reopened-model-fixture|modelPlacement|realign|convergeFed|stored-?[fF]lat|opfsReopen|savedFrames' --include='*.test.ts' --include='*.test.tsx' src; ls src/lib/clash/*.test.* src/lib/collab/room*.test.* src/lib/solar-analysis/*.test.* src/lib/geo/cesium*.test.* src/hooks/useIfcFederation*.test.* src/lib/same-opening.test.ts src/hooks/ids/*.test.* src/lib/export/report/*.test.* src/sdk/adapters/*.test.* src/lib/geometry-backing/*.test.* src/lib/model-placement/*.test.* src/components/viewer/reposition/*.test.* src/lib/agent-tools/operations/*.test.*; } | sort -u)
+L=$(git diff --name-only $BASE HEAD -- apps/viewer | grep -E '\.test\.tsx?$' | sed 's#^apps/viewer/##')
 echo "RESULT files $(echo "$L" | wc -l)"
 echo "$L" | split -n l/4 - "$TMPDIR/part."
-for p in "$TMPDIR"/part.*; do echo "RESULT tests ${p##*.} $(N=40 T $(cat "$p"))"; done
-echo "RESULT renderer $(cd packages/renderer && npx vitest run src/scene-snapshot 2>&1 | grep -E 'FAIL|Tests|Test Files' | cut -c1-160 | head -12)"
-echo "RESULT sizes $(node scripts/check-module-size.mjs 2>&1 | tail -1 | cut -c1-160)"
+for p in "$TMPDIR"/part.*; do echo "RESULT tests ${p##*.} $(N=40 T $(cat "$p"))"; grep -A22 -E '^ *not ok ' "$TMPDIR/t.log" | grep -E 'not ok|error:|expected:|actual:|location:' | cut -c1-240 | head -60; done
+echo "RESULT renderer $(cd packages/renderer && npx vitest run src/scene-snapshot-compact 2>&1 | grep -E 'FAIL|Tests|Test Files' | cut -c1-160 | head -12)"
 # breaks: each must be red
 P=src/components/viewer/useModelPlacementPersistence.reopened.test.tsx F=src/hooks/useIfcFederation.reopened.test.tsx
 M() { local n=$1 f=$2 e=$3; shift 3; sed -i "$e" $V/$f; git diff --quiet && echo "MUT $n NOT APPLIED"; echo "MUT $n: $(N=3 T "$@")"; git checkout -q HEAD -- $V; }

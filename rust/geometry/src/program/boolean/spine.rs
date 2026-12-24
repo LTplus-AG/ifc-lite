@@ -99,11 +99,9 @@ impl BooleanMachine {
     }
 
     /// The plane clip. Reads no source.
-    pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan,
-        recorder: &BooleanClippingProcessor) -> Result<()> {
+    pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan) -> Result<()> {
         let clipped = plan.clip(&host)?;
-        let kept = recorder.guard_against_full_host_removal(host, clipped, plan.point, plan.normal);
-        self.applied(steps, (kept, false))
+        self.applied(steps, (clipped, false))
     }
 
     /// A host that never reaches the removed side loses nothing; otherwise
@@ -138,23 +136,29 @@ impl BooleanMachine {
         prism: Option<BoundedPrismPlan>, length_unit_scale: f64, recorder: &BooleanClippingProcessor)
         -> Result<()> {
         let (point, normal, agreement) = plane;
+        let mut covered = false;
         if let Some(Ok(bound)) = prism.map(|prism| prism.build_mesh(&host, plane)) {
             // `single_cutter_gate.rs`: the #3919/#3923 gate and `solo_step`.
             match recorder.resolve_single_cutter_subtract(&host, &bound, steps.solo_step, length_unit_scale) {
-                SingleCutterSubtract::Clipped(clipped) => {
-                    let kept = recorder.guard_against_full_host_removal(host, clipped, point, normal);
-                    return self.applied(steps, (kept, false));
-                }
+                SingleCutterSubtract::Clipped(clipped) => return self.applied(steps, (clipped, false)),
                 SingleCutterSubtract::KeepUncut => return self.applied(steps, (host, false)),
-                SingleCutterSubtract::FallThrough => {}
+                SingleCutterSubtract::FallThrough { emptied } => covered = emptied,
             }
+        }
+        let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
+        // A host that only reaches up to the plane is left as a flat sheet.
+        let all_removed = clipped.is_empty() || host_stays_on_kept_side(&host, point, normal, !agreement);
+        if covered && all_removed {
+            // The bounded cut and the plane agree that nothing is left.
+            return self.applied(steps, (Mesh::new(), false));
         }
         // The bounded prism subtract (or its build) failed. The unbounded
         // plane clip IS applied, but it is a strict superset of the bounded
         // cut: the polygonal boundary is silently dropped. Flag the loss.
         recorder.record_failure(BoolOp::Difference, BoolFailureReason::PolygonalBoundedHalfSpaceFallback);
-        let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
-        let kept = recorder.guard_against_full_host_removal(host, clipped, point, normal);
+        // Without a bounded result nothing says the cut covers the whole
+        // host, so the stand-in may trim it but not delete it (#821).
+        let kept = if all_removed { host } else { clipped };
         self.applied(steps, (kept, false))
     }
 

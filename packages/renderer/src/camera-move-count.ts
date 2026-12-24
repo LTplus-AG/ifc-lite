@@ -11,6 +11,8 @@ const poseOf = ({ camera, orthoSize, projectionMode }: CameraInternalState): rea
   camera.fov, orthoSize, projectionMode === 'orthographic' ? 1 : 0,
 ];
 
+const isSame = (a: number, b: number): boolean => a === b || (Number.isNaN(a) && Number.isNaN(b));
+
 /**
  * Counts the changes of the view that a caller made. The frames of a running
  * tween and of inertia change the pose too, but they carry out a move that has
@@ -24,10 +26,10 @@ export class CameraMoveCount {
 
   get value(): number { return this.moves; }
 
-  /** After every write to the camera state. */
+  /** After every write to the camera state. An unusable (NaN) value set again is no move. */
   note(byCaller: boolean): void {
     const pose = poseOf(this.state);
-    if (byCaller && pose.some((value, i) => !Object.is(value, this.pose[i]))) this.moves++;
+    if (byCaller && pose.some((value, i) => !isSame(value, this.pose[i]))) this.moves++;
     this.pose = pose;
   }
 }

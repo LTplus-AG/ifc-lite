@@ -28,7 +28,7 @@ import {
   type FramingBounds,
 } from './camera-framing.js';
 import { presetDirectionTarget, presetViewTarget, resolvePresetBounds } from './camera-preset-view.js';
-import { applyImmediateCameraPose } from './camera-animation-immediate.js';
+import { applyImmediateCameraPose, isAnimatedOver } from './camera-animation-immediate.js';
 import { inertiaStep } from './camera-inertia.js';
 import { interpolateCameraFrame } from './camera-orbit-frame.js';
 import { clonePanOptions, type PanOptions } from './camera-pan.js';
@@ -303,7 +303,7 @@ export class CameraAnimator {
 
   /** Animate camera to position and target. */
   async animateTo(endPos: Vec3, endTarget: Vec3, duration = 500, endOrthoSize?: number): Promise<void> {
-    if (duration <= 0) { this.reset(); applyImmediateCameraPose(this.state, endPos, endTarget, null, endOrthoSize, this.updateMatrices); return; }
+    if (!isAnimatedOver(duration)) { this.reset(); applyImmediateCameraPose(this.state, endPos, endTarget, null, endOrthoSize, this.updateMatrices); return; }
     this.tweenCount++;
     this.animationStartPos = { ...this.state.camera.position };
     this.animationStartTarget = { ...this.state.camera.target };
@@ -321,7 +321,7 @@ export class CameraAnimator {
 
   /** Animate camera to position, target, and up vector (for orthogonal preset views). */
   async animateToWithUp(endPos: Vec3, endTarget: Vec3, endUp: Vec3, duration = 500, endOrthoSize?: number): Promise<void> {
-    if (duration <= 0) { this.reset(); applyImmediateCameraPose(this.state, endPos, endTarget, endUp, endOrthoSize, this.updateMatrices); return; }
+    if (!isAnimatedOver(duration)) { this.reset(); applyImmediateCameraPose(this.state, endPos, endTarget, endUp, endOrthoSize, this.updateMatrices); return; }
     // Clear all velocities to prevent inertia from interfering with animation
     this.stopInertia();
 

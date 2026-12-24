@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { Camera } from './camera.js';
 
 const MIN = { x: -5, y: 0, z: -5 }, MAX = { x: 5, y: 10, z: 5 };
@@ -116,6 +117,39 @@ describe('Camera.getMoveCount (#14750)', () => {
     finish();
     assert.notDeepEqual(camera.getPosition(), before, 'inertia has moved the camera');
     assert.equal(camera.getMoveCount(), turned);
+  });
+
+  for (const duration of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    it(`applies the pose at once and counts it once for a duration of ${duration}`, async (t) => {
+      for (const move of [
+        (c: Camera) => c.animateTo(POSE.position, POSE.target, duration),
+        (c: Camera) => c.animateToWithUp(POSE.position, POSE.target, POSE.up, duration),
+      ]) {
+        const { camera } = setup(t);
+        const before = camera.getMoveCount();
+        let done = false;
+        void move(camera).then(() => { done = true; });
+        await setImmediate();
+        assert.equal(done, true, 'it does not wait for an animation that never runs');
+        assert.equal(camera.isTweening(), false);
+        assert.deepEqual([camera.getPosition(), camera.getTarget()], [POSE.position, POSE.target]);
+        assert.equal(camera.getMoveCount(), before + 1);
+        void move(camera);
+        assert.equal(camera.getMoveCount(), before + 1, 'the same pose again is no move');
+      }
+    });
+  }
+
+  it('takes 0 and -0, and an unusable value set again, for the same', (t) => {
+    const { camera } = setup(t);
+    camera.setTarget(0, 1, 0);
+    const before = camera.getMoveCount();
+    camera.setTarget(-0, 1, -0);
+    assert.equal(camera.getMoveCount(), before);
+    camera.setTarget(Number.NaN, 1, 0);
+    assert.equal(camera.getMoveCount(), before + 1);
+    camera.setTarget(Number.NaN, 1, 0);
+    assert.equal(camera.getMoveCount(), before + 1);
   });
 
   it('does not rise when the view stays the same', (t) => {

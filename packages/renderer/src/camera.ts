@@ -175,7 +175,8 @@ export class Camera {
   isTweening(): boolean { return this.animator.isTweening(); }
 
   /**
-   * Counts the moves of the camera; two equal readings mean nobody has moved it in between.
+   * Counts the moves somebody makes with the camera. Two equal readings mean that no new
+   * move was made in between; a running animation or inertia may still have moved the view.
    *
    * Raised by a call that changes position, target, up vector, field of view,
    * orthographic size or projection mode, and by every start of an animation.

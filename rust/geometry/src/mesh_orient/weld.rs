@@ -26,17 +26,17 @@ fn grid_key(v: f32, exact: &mut bool) -> i64 {
     crate::grid::round_i64_exact(v as f64 * WELD_SCALE, exact)
 }
 
-/// Map each triangle to its three welded vertex IDs in source winding, and
+/// Populate `corner` and `vpos` with welded vertex IDs in source order, and
 /// report whether every referenced position keyed exactly (see [`grid_key`]).
-/// The caller has checked all indices against the position buffer. The
-/// lookup borrows the index and corner buffers until winding is finalized.
-pub(super) fn triangle_vertices<'a>(
-    mesh: &'a Mesh,
+/// Returning `bool` drops the `&mut` borrow on `corner` immediately so callers
+/// can keep one shared read-only triangle lookup across Stage 1 and Stage 2.
+pub(super) fn build_corners(
+    mesh: &Mesh,
     vertex_count: usize,
     vid_of: &mut FxHashMap<(i64, i64, i64), u32>,
     vpos: &mut Vec<[f64; 3]>,
-    corner: &'a mut Vec<u32>,
-) -> (impl Fn(usize) -> [u32; 3] + Copy + 'a, bool) {
+    corner: &mut Vec<u32>,
+) -> bool {
     // #3988: indexed corners repeatedly use the SAME source vertex. Reuse its
     // welded id, keeping the original first-corner insertion order. Sparse meshes
     // use corner slots instead, so scratch never exceeds the old corner budget.
@@ -85,14 +85,5 @@ pub(super) fn triangle_vertices<'a>(
             corner.push(vid);
         }
     }
-    let corner = corner.as_slice();
-    // Each lookup reads one complete triangle. Indexed meshes keep a
-    // vertex-to-weld map, while soup already stores one ID per corner.
-    let source = if indexed { mesh.indices.as_slice() } else { corner };
-    let triangles = source.as_chunks::<3>().0;
-    let lookup = move |t: usize| {
-        let ids = triangles[t];
-        if indexed { ids.map(|i| corner[i as usize]) } else { ids }
-    };
-    (lookup, exact)
+    exact
 }

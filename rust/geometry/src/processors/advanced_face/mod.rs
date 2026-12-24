@@ -27,6 +27,8 @@ mod bspline_span;
 mod bspline_trim;
 mod bspline_trim_mesh;
 mod conics;
+mod curve_breaks;
+mod curve_refine;
 mod curves;
 pub(super) mod edge_loop;
 mod extrusion;
@@ -35,6 +37,7 @@ mod pcurve_bounds;
 mod plan;
 mod planar_slab;
 mod polyline;
+mod profile_curve;
 mod revolution;
 mod surfaces;
 mod swept_basis;
@@ -49,6 +52,7 @@ pub(super) use plan::{lower_bounded_item, lower_face, lower_planar_regions, Face
 // report a capped B-spline curve edge (#4901); see `bspline_budget.rs`.
 pub(crate) use bspline_budget::take_curve_capped;
 pub(crate) use bounds::take_face_refused;
+pub(crate) use profile_curve::sample_bspline_profile_curve;
 pub(super) use bounds::note_face_refused;
 
 /// A point on a swept surface (linear extrusion or revolution) at

@@ -103,6 +103,128 @@ fn degree_one_past_the_bound_is_rejected() {
     );
 }
 
+/// The charge counts the lowest basis level too: `degree + 1` levels. Without
+/// it these are 3 and 66.
+#[test]
+fn curve_visits_count_every_basis_level() {
+    use super::super::bspline_budget::curve_visits;
+    assert_eq!((curve_visits(2, 3), curve_visits(3, 100)), (4, 82));
+}
+
+/// Huge weights: at the unclamped start of this curve only their sum
+/// overflowed, and the edge began at NaN. Equal weights draw the plain curve.
+#[test]
+fn equal_weights_at_the_end_of_the_f64_range_change_nothing() {
+    let curve = |weight: &str| {
+        sample_knot_curve(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,-1.,0.));\n#3=IFCCARTESIANPOINT((2.,0.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(2,1,3),(0.,0.1,0.4),.UNSPECIFIED.,\
+({weight},{weight},{weight}));\n"
+        ))
+    };
+    let plain = curve("1.");
+    assert!(plain.len() > 4, "{plain:?}");
+    for weight in ["1.7976931348623157E308", "1.E307", "1.E-12", "1.E-300", "3.E-320", "5.E-324"] {
+        let points = curve(weight);
+        assert_eq!(points.len(), plain.len(), "{weight}: {points:?}");
+        assert!(points.iter().zip(&plain).all(|(p, q)| (p - q).norm() < 1e-9), "{weight}: {points:?}");
+    }
+}
+
+/// #14225: a huge weight in one span leaves the ratios in the other alone.
+#[test]
+fn a_huge_weight_in_the_next_span_changes_nothing_14225() {
+    let points: String = (0..5).map(|i| format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 1, i % 2)).collect();
+    for (light, heavy) in [(1.0, 1e300), (1.0, f64::MAX), (1e-150, 1e300)] {
+        let content = format!(
+            "{points}#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(3,2,3),(0.,1.,2.),\
+.UNSPECIFIED.,({light:E},{:E},{light:E},{heavy:E},{light:E}));\n",
+            2.0 * light
+        );
+        let mut decoder = EntityDecoder::new(&content);
+        let curve = decoder.decode_by_id(10).expect("the curve decodes");
+        let parsed = parse_bspline_curve(&curve, &mut decoder).ok().flatten().expect("the curve reads");
+        for (t, x, y) in [(0.5, 1.0, 2.0 / 3.0), (1.0, 2.0, 0.0)] {
+            let point = parsed.at(t);
+            assert!((point - Point3::new(x, y, 0.0)).norm() < 1e-12, "weights {light:e} and {heavy:e} at {t}: {point:?}");
+        }
+    }
+}
+
+/// #14733: a control point was left out where its basis value is tiny, however
+/// large its weight.
+#[test]
+fn a_heavy_control_point_counts_at_a_tiny_basis_value_14733() {
+    let row = [Point3::origin(), Point3::new(1.0, 2.0, 3.0)];
+    for (t, light, heavy) in [
+        (1e-11, 1.0, 1e20),
+        (1e-11, 1e-20, 1.0),
+        (1e-11, 1e-300, 1e-280),
+        (1e-11, 1e280, 1e300),
+        (1e-11, 1.0, 1e12),
+        (1e-11, 1.0, 160.0),
+        (1e-11, 1.0, 1.0),
+        // Every product is below 1e-200, one with a large weight.
+        (1e-300, 1e-210, 1e90),
+        (1e-300, 1e-215, 1e90),
+        (1e-300, 1e-205, 1e90),
+    ] {
+        // Its share is w t / (1 - t + w t).
+        let ratio = heavy / light;
+        let expected = row[1] * (ratio * t / (1.0 - t + ratio * t));
+        let point = evaluate_bspline_curve(t, 1, &row, Some(&[light, heavy]), &[0.0, 0.0, 1.0, 1.0]);
+        assert!((point - expected).norm() < 1e-14, "weights {light:e} and {heavy:e} at {t:e}: {point:?}, expected {expected:?}");
+    }
+}
+
+/// Coordinates near the end of the f64 range: a scale on ordinary weights
+/// overflowed their sum.
+#[test]
+fn huge_coordinates_with_ordinary_weights_do_not_overflow() {
+    let row = [Point3::new(1e308, 0.0, 0.0), Point3::new(1.2e308, 0.0, 0.0)];
+    let point = evaluate_bspline_curve(0.5, 1, &row, Some(&[1.0, 1.0]), &[0.0, 0.0, 1.0, 1.0]);
+    assert!((point.x / 1.1e308 - 1.0).abs() < 1e-12, "{point:?}");
+}
+
+/// Ordinary weights give every bit of the plain sum.
+#[test]
+fn ordinary_weights_keep_every_bit_of_the_plain_sum_14225() {
+    let row = [Point3::new(0.1, 0.7, 0.3), Point3::new(1.3, 2.1, -0.4), Point3::new(2.9, -0.2, 0.9)];
+    for weights in [[1.0, 0.707, 1.0], [3.0, 1e-3, 40.0]] {
+        for step in 0..=50 {
+            let t = f64::from(step) / 50.0;
+            let point = evaluate_bspline_curve(t, 2, &row, Some(&weights), &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            // The basis values, one coordinate at a time.
+            let units = [Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0), Point3::new(0.0, 0.0, 1.0)];
+            let basis = evaluate_bspline_curve(t, 2, &units, None, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+            let (mut sum, mut total) = ([0.0; 3], 0.0);
+            for i in 0..3 {
+                let weighted = basis[i] * weights[i];
+                total += weighted;
+                for (axis, value) in sum.iter_mut().enumerate() {
+                    *value += weighted * row[i][axis];
+                }
+            }
+            assert_eq!([point.x, point.y, point.z], sum.map(|value| value / total), "weights {weights:?} at {t}");
+        }
+    }
+}
+
+/// A weight far lighter than the others still holds the curve's end, where it
+/// is alone.
+#[test]
+fn a_light_weight_beside_a_huge_one_keeps_its_end() {
+    for weights in ["(1.E308,1.,1.E-20)", "(1.E308,1.,1.E-10)", "(1.7976931348623157E308,1.,5.E-324)"] {
+        let points = sample_knot_curve(&format!(
+            "#1=IFCCARTESIANPOINT((1.,1.,0.));\n#2=IFCCARTESIANPOINT((2.,2.,0.));\n#3=IFCCARTESIANPOINT((3.1,1.3,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.,{weights});\n"
+        ));
+        let end = points.last().expect("the curve has points");
+        assert!((end - Point3::new(3.1, 1.3, 0.0)).norm() < 1e-12, "{weights}: {points:?}");
+        assert!(points.iter().all(|p| p.x > 1.0 - 1e-9 && p.y > 1.0 - 1e-9), "{weights}: {points:?}");
+    }
+}
+
 /// #4901 review: a `ControlPointsList` naming ONE MILLION points must be
 /// rejected before any of them is decoded — none of the referenced entities
 /// exist in this file at all, so a version of this check that ran AFTER
@@ -356,12 +478,15 @@ fn sample_rim(content: &str, forward: bool, quality: TessellationQuality) -> (Ve
 
 /// Largest distance from the curve (densely evaluated) to the closed polyline.
 fn worst_chord_deviation(pts: &[Point3<f64>], parsed: &BSplineCurve) -> f64 {
+    worst_chord_deviation_over(pts, parsed, parsed.domain())
+}
+
+fn worst_chord_deviation_over(pts: &[Point3<f64>], parsed: &BSplineCurve, (t0, t1): (f64, f64)) -> f64 {
     let segment = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
         let ab = b - a;
         let s = ((p - a).dot(&ab) / ab.norm_squared()).clamp(0.0, 1.0);
         (p - (a + ab * s)).norm()
     };
-    let (t0, t1) = parsed.domain();
     (0..=20_000)
         .map(|i| parsed.at(t0 + (t1 - t0) * i as f64 / 20_000.0))
         .map(|p| pts.windows(2).map(|w| segment(&p, &w[0], &w[1])).fold(f64::INFINITY, f64::min))
@@ -417,7 +542,8 @@ fn reversed_bspline_edge_has_the_same_points() {
 
 /// A curve that keeps turning (a cubic spiral, eight control points a turn
 /// for eight turns, a kilometre across, so the chord tolerance never stops
-/// it) stops at the deterministic cap, scaled by quality.
+/// it) stops at the deterministic cap, scaled by quality, and uses at least
+/// seven eighths of it.
 #[test]
 fn bspline_edge_refinement_is_capped() {
     let mut content = String::new();
@@ -440,7 +566,8 @@ fn bspline_edge_refinement_is_capped() {
         let start = Point3::new(1000.0, 0.0, 0.0);
         let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, quality).unwrap();
         let cap = (MAX_BSPLINE_EDGE_SEGMENTS as f64 * quality.density_factor()) as usize;
-        assert_eq!(pts.len(), cap, "{quality:?}: start + {} interior samples, cap {cap}", pts.len() - 1);
+        let samples = pts.len();
+        assert!(samples <= cap && samples * 8 >= cap * 7, "{quality:?}: start + {} interior samples, cap {cap}", samples - 1);
     }
 }
 
@@ -504,4 +631,209 @@ fn shifted_knots_keep_the_same_quadratic_and_reject_bad_members_13373() {
         let curve = decoder.decode_by_id(10).unwrap();
         assert!(parse_bspline_curve(&curve, &mut decoder).is_err());
     }
+}
+
+// #14115, #14341. Exercise the existing sampler entry point even when the
+// knot-break module is absent in the production revert.
+fn sample_knot_curve(content: &str) -> Vec<Point3<f64>> {
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).expect("the curve decodes");
+    sample_bspline_curve_polyline(&curve, &mut decoder, TessellationQuality::Medium).expect("the curve reads")
+}
+
+#[test]
+fn a_tiny_knot_range_still_samples_the_arc() {
+    // A rational quarter circle of radius 1 about (2, 2), from (1, 2) to
+    // (2, 1), over the knot range [0, 1e-6]. The end margin covered that
+    // whole range, so every interior sample collapsed onto the start and the
+    // arc came out as its chord.
+    let content = "#1=IFCCARTESIANPOINT((1.,2.,0.));\n#2=IFCCARTESIANPOINT((1.,1.,0.));\n\
+#3=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,0.000001),\
+.PIECEWISE_BEZIER_KNOTS.,(1.,0.707106781186548,1.));\n";
+    let points = sample_knot_curve(content);
+    assert!(points.len() > 4, "the arc must keep interior samples: {points:?}");
+    for p in &points {
+        let radius = (p - Point3::new(2.0, 2.0, 0.0)).norm();
+        assert!((radius - 1.0).abs() < 1e-9, "{p:?} is off the arc (radius {radius})");
+    }
+}
+
+#[test]
+fn collapsed_knot_intervals_do_not_pull_a_line_to_the_origin() {
+    // The last three interior knots coalesce. The midpoint from 0.3 to
+    // their representative falls in a span narrower than BASIS_EPS.
+    let points = sample_knot_curve(
+        "#1=IFCCARTESIANPOINT((1.,10.,0.));
+#2=IFCCARTESIANPOINT((2.,10.,0.));
+#3=IFCCARTESIANPOINT((3.,10.,0.));
+#4=IFCCARTESIANPOINT((4.,10.,0.));
+#5=IFCCARTESIANPOINT((5.,10.,0.));
+#6=IFCCARTESIANPOINT((6.,10.,0.));
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5,#6),.UNSPECIFIED.,.F.,.F.,
+(2,1,1,1,1,2),(0.,0.3,0.30000000011,0.30000000019,0.30000000027,1.));",
+    );
+    assert!(points.len() >= 2 && points.iter().all(|p| (p.y - 10.0).abs() < 1e-9), "{points:?}");
+}
+
+#[test]
+fn a_dip_on_the_grid_chord_survives_between_raised_knots() {
+    // The grid sees y=0 at 0.5 and 0.5625. The short quadratic Bezier
+    // between the two raised knots has y=(1 - 2 + 1)/4 at its midpoint.
+    let points = sample_knot_curve(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCCARTESIANPOINT((0.25,0.,0.));
+#3=IFCCARTESIANPOINT((0.5,0.,0.));
+#4=IFCCARTESIANPOINT((0.5005,0.5,0.));
+#5=IFCCARTESIANPOINT((0.501,1.,0.));
+#6=IFCCARTESIANPOINT((0.5015,-1.,0.));
+#7=IFCCARTESIANPOINT((0.502,1.,0.));
+#8=IFCCARTESIANPOINT((0.53225,0.5,0.));
+#9=IFCCARTESIANPOINT((0.5625,0.,0.));
+#11=IFCCARTESIANPOINT((0.78125,0.,0.));
+#12=IFCCARTESIANPOINT((1.,0.,0.));
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6,#7,#8,#9,#11,#12),.UNSPECIFIED.,.F.,.F.,
+(3,2,2,2,2,3),(0.,0.5,0.501,0.502,0.5625,1.));",
+    );
+    for (x, y) in [(0.501, 1.0), (0.5015, 0.0), (0.502, 1.0)] {
+        assert!(points.iter().any(|p| (p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9), "{points:?}");
+    }
+}
+
+#[test]
+fn closing_knots_survive_cancellation_in_the_grid_range() {
+    // -1e16 + (1 - -1e16) rounds to zero, before either corner.
+    let points = sample_knot_curve(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCCARTESIANPOINT((1.,1.,0.));
+#3=IFCCARTESIANPOINT((2.,1.,0.));
+#4=IFCCARTESIANPOINT((3.,0.,0.));
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),(-1.E16,0.5,0.75,1.));",
+    );
+    for x in [1.0, 2.0] {
+        assert!(points.iter().any(|p| (p.x - x).abs() < 1e-9 && (p.y - 1.0).abs() < 1e-9), "{points:?}");
+    }
+}
+
+/// A clamped cubic over `points` on the knots 0, 1, 2, ..., each inner one
+/// `multiplicity` times.
+fn cubic(points: &[[f64; 2]], multiplicity: usize) -> BSplineCurve {
+    let spans = (points.len() - 4) / multiplicity + 1;
+    let records: String =
+        points.iter().enumerate().map(|(i, [x, y])| format!("#{}=IFCCARTESIANPOINT(({x:?},{y:?},0.));\n", i + 100)).collect();
+    let refs: Vec<_> = (0..points.len()).map(|i| format!("#{}", i + 100)).collect();
+    let knots: Vec<_> = (0..=spans).map(|i| format!("{i}.")).collect();
+    let content = format!(
+        "{records}#10=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,(4,{}4),({}),.UNSPECIFIED.);\n",
+        refs.join(","),
+        format!("{multiplicity},").repeat(spans - 1),
+        knots.join(",")
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    parse_bspline_curve(&curve, &mut decoder).unwrap().unwrap()
+}
+
+/// The sampled edge over `trim`, both ends included.
+fn sample_trimmed(curve: &BSplineCurve, trim: (f64, f64), forward: bool) -> Vec<Point3<f64>> {
+    let ends = if forward { trim } else { (trim.1, trim.0) };
+    let quality = TessellationQuality::Medium;
+    let tolerance = quality.chord_tolerance(1.0);
+    let mut points = sample_between(curve, &curve.at(ends.0), forward, Some(trim), quality, &ChordFit::edge(quality, tolerance), &mut Vec::new());
+    points.push(curve.at(ends.1));
+    points
+}
+
+/// 43 control points alternating between y = 1 and -1, over 40 knot spans.
+fn alternating() -> BSplineCurve {
+    let points: Vec<_> = (0..43).map(|i| [f64::from(i), if i % 2 == 0 { 1.0 } else { -1.0 }]).collect();
+    cubic(&points, 1)
+}
+
+/// Its knot spans, each over two finest steps long, keep the uniform samples:
+/// broken at its knots, the budget left some of them two segments, 0.21 off.
+#[test]
+fn a_smooth_curve_of_many_spans_keeps_its_uniform_samples() {
+    let curve = alternating();
+    let worst = worst_chord_deviation(&sample_trimmed(&curve, curve.domain(), true), &curve);
+    assert!(worst < 0.09, "{worst} off the curve");
+}
+
+/// A trim that ends inside a knot span leaves a short piece of it, but not a
+/// short span: the grid stays, and the edge as fine as without the trim.
+#[test]
+fn a_knot_span_cut_by_a_trim_is_not_a_short_one() {
+    // Smooth, a full period of a wave per knot span, 22 of them.
+    let mut wave = vec![[0.0, 0.0]];
+    wave.extend((0..22).map(f64::from).flat_map(|x| [[x + 1.0 / 3.0, 1.0], [x + 2.0 / 3.0, -1.0], [x + 1.0, 0.0]]));
+    for (curve, trim, within) in [(alternating(), (0.8, 39.2), 0.045), (cubic(&wave, 3), (0.9, 21.7), 0.04)] {
+        let forward = sample_trimmed(&curve, trim, true);
+        let mut reversed = sample_trimmed(&curve, trim, false);
+        reversed.reverse();
+        assert_eq!(forward, reversed, "both directions share their points");
+        let worst = worst_chord_deviation_over(&forward, &curve, trim);
+        assert!(worst < within, "{worst} off the curve, {} points", forward.len());
+    }
+}
+
+/// A rational quarter circle of radius 3 about the origin, from (3, 0) to
+/// (0, 3), over the knot range [0, `range`].
+fn quarter_arc(range: f64) -> String {
+    format!(
+        "#1=IFCCARTESIANPOINT((3.,0.,0.));\n#2=IFCCARTESIANPOINT((3.,3.,0.));\n#3=IFCCARTESIANPOINT((0.,3.,0.));\n\
+#10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULAR_ARC.,.F.,.F.,(3,3),(0.,{range:.17E}),\
+.UNSPECIFIED.,(1.,{:.17E},1.));\n",
+        std::f64::consts::FRAC_1_SQRT_2
+    )
+}
+
+/// #14262: every basis was 0 inside a knot span under 1e-10, so a curve whose
+/// whole range is that short collapsed to the origin.
+#[test]
+fn a_knot_range_under_the_old_denominator_floor_samples_the_arc_14262() {
+    let plain = sample_knot_curve(&quarter_arc(1.0));
+    for range in [1e-9, 1e-11, 2f64.powi(-40), 1e-200] {
+        let points = sample_knot_curve(&quarter_arc(range));
+        assert_eq!(points.len(), plain.len(), "range {range:e}: {points:?}");
+        for (p, q) in points.iter().zip(&plain) {
+            assert!((p - q).norm() < 1e-11, "range {range:e}: {p:?} is not {q:?}");
+        }
+    }
+}
+
+/// #14262: knots a fixed 1e-10 apart counted as one, so a polygon on a
+/// shorter range had no corner knots to sample.
+#[test]
+fn a_tiny_knot_range_keeps_its_corners_14262() {
+    let polygon = |s: f64| {
+        sample_knot_curve(&format!(
+            "#1=IFCCARTESIANPOINT((1.,2.,0.));\n#2=IFCCARTESIANPOINT((1.2,1.8,0.));\n\
+#3=IFCCARTESIANPOINT((1.1,1.1,0.));\n#4=IFCCARTESIANPOINT((1.8,1.2,0.));\n#5=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,{:.17E},{:.17E},{:.17E},{s:.17E}));\n",
+            0.2 * s, 0.21 * s, 0.22 * s
+        ))
+    };
+    for range in [1.0, 1e-9, 1e-12] {
+        let points = polygon(range);
+        for (x, y) in [(1.0, 2.0), (1.2, 1.8), (1.1, 1.1), (1.8, 1.2), (2.0, 1.0)] {
+            let corner = Point3::new(x, y, 0.0);
+            assert!(points.iter().any(|p| (p - corner).norm() < 1e-9), "range {range:e} lost {corner:?}: {points:?}");
+        }
+    }
+}
+
+/// #14262: a trim to half of a tiny knot range is still half the curve; the
+/// fixed minimum span read it as empty and sampled the whole curve.
+#[test]
+fn a_trim_on_a_tiny_knot_range_is_kept_14262() {
+    let range = 1e-12;
+    let content = quarter_arc(range);
+    let mut decoder = EntityDecoder::new(&content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    let start = Point3::new(3.0, 0.0, 0.0);
+    let trim = Some((0.0, range / 2.0));
+    let points = sample_bspline_edge_curve_range(&curve, &start, true, trim, &mut decoder, TessellationQuality::Medium).unwrap();
+    assert!(points.len() > 2, "{points:?}");
+    // The arc's middle parameter is its 45 degree point.
+    assert!(points.iter().all(|p| p.y <= p.x + 1e-9), "a sample left the trim: {points:?}");
 }

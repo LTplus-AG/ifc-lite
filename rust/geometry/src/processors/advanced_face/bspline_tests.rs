@@ -27,7 +27,9 @@ fn bspline_basis_matches_known_quadratic_partition() {
         }
     }
 }
-/// Evaluate a B-spline surface at parameter (u, v).
+/// Evaluate a B-spline surface at parameter (u, v) as before #14341: its basis
+/// table, its cutoff and its weights as the file gives them. A surface with
+/// knot ranges from 1 up and no span below 1e-10 keeps every bit.
 /// When `weights` is `None` this is a standard (non-rational) evaluation.
 /// When `weights` is `Some`, rational (NURBS) normalization is applied.
 fn dense_surface(
@@ -48,8 +50,8 @@ fn dense_surface(
     // still gets a valid value for every `j` a row actually has.
     let n_u = control_points.len();
     let n_v = control_points.iter().map(Vec::len).max().unwrap_or(0);
-    let u_table = bspline_basis_table(u_degree, u, u_knots, n_u);
-    let v_table = bspline_basis_table(v_degree, v, v_knots, n_v);
+    let u_table = two_buffer_basis_table(u_degree, u, u_knots, n_u);
+    let v_table = two_buffer_basis_table(v_degree, v, v_knots, n_v);
 
     for (i, row) in control_points.iter().enumerate() {
         let n_i = u_table.get(i).copied().unwrap_or(0.0);
@@ -414,10 +416,13 @@ fn two_buffer_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) ->
 }
 
 /// #14048: the in-place build gives every cell the bits the two-buffer build
-/// did, on clamped, unclamped, non-monotone, NaN and short knot tables.
+/// did, on clamped, unclamped, non-monotone, NaN, long and short
+/// knot tables. Sorted finite tables build only the cells over `u`'s span.
 #[test]
 fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
+    let long: Vec<f64> = clamped_knots(40, 5).iter().map(|k| k / 10.0).collect();
     let cases: &[(usize, &[f64], usize)] = &[
+        (5, &long, 40),
         (3, &[0., 0., 0., 0., 0.3, 0.7, 1., 1., 1., 1.], 6),
         (2, &[0., 1., 2., 3., 4., 5., 6.], 4),
         (3, &[0., 0.5, 0.2, 1., 0.9, 1.5, 2., 0.1, 3.], 5),
@@ -433,6 +438,41 @@ fn in_place_basis_table_is_bit_identical_to_the_two_buffer_build_14048() {
             let want = two_buffer_basis_table(degree, u, knots, count);
             let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
             assert_eq!(bits(&got), bits(&want), "degree {degree} knots {knots:?} u {u}");
+        }
+    }
+}
+
+/// Knot spans shorter than the old 1e-10 denominator floor still partition
+/// unity (#14262): on a short range, inside a sliver between ordinary knots,
+/// and beside a subnormal span, whose far ratios overflow.
+#[test]
+fn short_knot_spans_keep_partition_of_unity_14262() {
+    let tiny = 2f64.powi(-40);
+    for (degree, u, knots) in [
+        (2, 0.5 * tiny, vec![0.0, 0.0, 0.0, tiny, tiny, tiny]),
+        (1, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0]),
+        (2, 0.5 + 0.5 * tiny, vec![0.0, 0.0, 0.0, 0.5, 0.5 + tiny, 1.0, 1.0, 1.0]),
+        (2, 0.5, vec![0.0, 0.0, 0.0, 1e-310, 1e-310, 1.0, 1.0, 1.0]),
+    ] {
+        let table = bspline_basis_table(degree, u, &knots, knots.len() - degree - 1);
+        let sum: f64 = table.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-12, "degree {degree} at {u:e} on {knots:?}: {table:?}");
+    }
+}
+
+/// #14262: the fixed 1e-6 end margin moved every sample of a shorter range
+/// onto its start.
+#[test]
+fn a_tiny_knot_range_tessellates_the_same_surface_14262() {
+    let cps = grid(5, 6);
+    let mesh = |scale: f64| {
+        let knots = |count: usize| clamped_knots(count, 2).iter().map(|k| k / (count - 2) as f64 * scale).collect::<Vec<_>>();
+        tessellate_bspline_surface(2, 2, &cps, &knots(5), &knots(6), None, 9, 11).expect("valid knots").0
+    };
+    let plain = mesh(1.0);
+    for scale in [1e-3, 1e-7, 2f64.powi(-40)] {
+        for (k, (a, b)) in mesh(scale).iter().zip(&plain).enumerate() {
+            assert!((a - b).abs() < 1e-5, "scale {scale:e}, value {k}: {a} is not {b}");
         }
     }
 }

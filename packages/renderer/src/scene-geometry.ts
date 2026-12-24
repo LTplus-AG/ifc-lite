@@ -15,6 +15,7 @@ import { perfTally } from '@ifc-lite/load-trace';
 import { BATCH_CONSTANTS } from './constants.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { worldBounds } from './scene-precision.js';
+import { mergedIndices } from './entity-index-order.js';
 export { topologySafeBatchOrigin } from './scene-precision.js';
 
 /** The subset of `MeshData` a world-space AABB needs. */
@@ -253,6 +254,8 @@ export function mergeGeometry(
   // the batch's own world bbox centre is used and returned so the caller can
   // pin it as the shared origin for all subsequent batches.
   forcedOrigin?: [number, number, number],
+  /** Write the indices in this order of the meshes (`entityIndexOrder`); the vertices keep theirs. */
+  order: Uint32Array | null = null,
 ): {
   vertexData: Float32Array;
   indices: Uint32Array;
@@ -276,8 +279,6 @@ export function mergeGeometry(
   const vertexBufferRaw = new ArrayBuffer(totalVertices * 7 * 4);
   const vertexData = new Float32Array(vertexBufferRaw); // position + normal
   const vertexDataU32 = new Uint32Array(vertexBufferRaw); // entityId lane
-  const indices = new Uint32Array(totalIndices);
-
   // Pre-pass: WORLD bounding box of the batch (world = mesh.origin + position).
   // batchOrigin = bbox centre; storing vertices relative to it keeps the f32
   // magnitudes small (≈ half the batch's spatial spread) regardless of the
@@ -291,26 +292,12 @@ export function mergeGeometry(
       ? [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2]
       : [0, 0, 0]);
 
-  let indexOffset = 0;
   let vertexBase = 0;
-
-  for (const mesh of meshDataArray) {
-    const vertexCount = writeMergedRecords(mesh, batchOrigin, vertexData, vertexDataU32, vertexBase);
-
-    // Copy indices with vertex base offset
-    const meshIndices = mesh.indices;
-    const indexCount = meshIndices.length;
-    for (let i = 0; i < indexCount; i++) {
-      indices[indexOffset + i] = meshIndices[i] + vertexBase;
-    }
-
-    vertexBase += vertexCount;
-    indexOffset += indexCount;
-  }
+  for (const mesh of meshDataArray) vertexBase += writeMergedRecords(mesh, batchOrigin, vertexData, vertexDataU32, vertexBase);
 
   return {
     vertexData,
-    indices,
+    indices: mergedIndices(meshDataArray, totalIndices, order),
     // WORLD-space bounds (from the pre-pass) so raycast/fit/section stay world.
     bounds: {
       min: [minX, minY, minZ],

@@ -76,7 +76,7 @@ function buildSchemaMaps(): Record<IfcSchemaVersion, Map<string, RetypeEntityInf
  * Falls back to the IFC4 registry for vendor extensions absent from the
  * requested schema's bundle, then to `null` for genuinely unknown classes.
  */
-function lookupEntityInfo(schema: IfcSchemaVersion, name: string): RetypeEntityInfo | null {
+export function lookupEntityInfo(schema: IfcSchemaVersion, name: string): RetypeEntityInfo | null {
   const upper = name.toUpperCase();
   const maps = getSchemaMaps();
   return maps[schema]?.get(upper) ?? maps.IFC4.get(upper) ?? null;

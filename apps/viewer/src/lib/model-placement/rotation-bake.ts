@@ -100,8 +100,10 @@ export class ModelRotationBaker {
    *
    * @returns the ids whose vertices this call actually moved — what the caller
    *   must bump the content version for and re-index.
+   * `beforeRebuild` runs for a model just before its vertices are captured or
+   *   rewritten, for what still has to go into them (`settle-moves.ts`).
    */
-  reconcile(targets: ReadonlyMap<string, RotationTarget>): string[] {
+  reconcile(targets: ReadonlyMap<string, RotationTarget>, beforeRebuild?: (modelId: string) => void): string[] {
     const moved: string[] = [];
     for (const [modelId, target] of targets) {
       const geometry = target.geometry;
@@ -120,6 +122,7 @@ export class ModelRotationBaker {
         // No baseline is captured for an unrotated model: that is the common
         // case and a baseline is a copy of the whole geometry.
         if (isZeroRotation(target.rotation)) continue;
+        beforeRebuild?.(modelId);
         entry = { geometry, baseline: captureRotationBaseline(geometry), applied: ZERO_ROTATION };
         this.entries.set(modelId, entry);
       } else {
@@ -135,6 +138,7 @@ export class ModelRotationBaker {
       // visited, whether or not the angle changed this pass.
       dropReleasedVertexBaselines(geometry, entry.baseline);
       if (!appended && equalRotation(entry.applied, target.rotation)) continue;
+      beforeRebuild?.(modelId);
       applyModelRotation(geometry, entry.baseline, target.rotation);
       moved.push(modelId);
       // Back at zero the geometry is the baseline, so holding the copy buys
@@ -144,6 +148,9 @@ export class ModelRotationBaker {
     }
     return moved;
   }
+
+  /** Whether copies of the unturned meshes of this model are held. */
+  holdsCopies(modelId: string): boolean { return this.entries.has(modelId); }
 
   /** Where `mesh` stands now. */
   placeOf(modelId: string, mesh: MeshData): MeshPlace {
@@ -194,6 +201,15 @@ export class ModelRotationBaker {
     }
     return { ...mesh, positions: copyLiftedPositions(mesh.positions),
       normals: mesh.normals ? new Float32Array(mesh.normals) : mesh.normals };
+  }
+
+  /** The unturned copy itself, for an edit that moves one element and must survive the next heading (#14907). */
+  storedCopy(mesh: MeshData) {
+    for (const { baseline } of this.entries.values()) {
+      const pristine = baseline.meshes.get(mesh);
+      if (pristine) return pristine;
+    }
+    return undefined;
   }
 
   /** Instanced-only authoring bounds in the same pristine frame as inModelFrame.

@@ -104,12 +104,12 @@ export function acquireStreamingRecoveryLease(host: SceneRecoveryHost) {
   const translations = host.modelTranslations, modelIndices = new Set<number>();
   for (const piece of sources) modelIndices.add(piece.modelIndex ?? 0);
   for (const template of templates) if (template) modelIndices.add(template.modelIndex);
-  const poses = [...modelIndices].map(index => ({ index, offset: [...translations.get(index)], yaw: translations.getYaw(index) }));
+  const poses = [...modelIndices].map(index => ({ index, offset: [...translations.get(index)], yaw: translations.getYaw(index), frame: translations.getInstanceFrame(index) }));
   // getYaw returns a fresh wrapper: compare its scalar pose, not wrapper refs.
-  const posesValid = () => host.modelTranslations === translations && poses.every(({ index, offset, yaw }) => {
+  const posesValid = () => host.modelTranslations === translations && poses.every(({ index, offset, yaw, frame }) => {
     const current = translations.get(index), currentYaw = translations.getYaw(index);
     return offset.every((value, axis) => Object.is(value, current[axis]))
-      && yaw?.angle === currentYaw?.angle && yaw?.px === currentYaw?.px && yaw?.pz === currentYaw?.pz;
+      && yaw?.angle === currentYaw?.angle && yaw?.px === currentYaw?.px && yaw?.pz === currentYaw?.pz && frame === translations.getInstanceFrame(index);
   });
   // Deduplicating witness checks does not deduplicate output or queue entries.
   const witnesses = [...sources].map(properties);

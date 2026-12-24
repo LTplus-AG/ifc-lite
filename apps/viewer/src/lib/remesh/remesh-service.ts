@@ -38,9 +38,10 @@ import type { PreAlignmentMeshBaseline } from '@/store/slices/data-mesh-prealign
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import type { TranslationKey } from '@/i18n';
+import { movesInFile } from '@/lib/model-placement/move-element';
 import { expandAffectedSet, type RemeshCause } from './affected-set';
 import { withAuthoredStyles } from './authored-style-wire';
-import { loadRtcFrame, toRenderFrame } from './render-frame';
+import { alignLoadFrame, applyLoadFrame, loadRtcFrame, sameAlignment, sameLoadFrame, sourceCoordinateInfo, type RenderFrameResult } from './render-frame';
 
 export type { RemeshCause } from './affected-set';
 type Get = () => ViewerState;
@@ -295,7 +296,7 @@ async function remeshHeld(
   const store = model?.ifcDataStore;
   if (!model || !store) return { status: 'stale' };
   if (!store.source || store.source.byteLength === 0 || isIfcxDataStore(store) || store.sourceKind === 'tabular') return refuse(modelId, 'noSource');
-  const frame = loadRtcFrame(model);
+  const frame = loadRtcFrame(model), madeIn = sourceCoordinateInfo(model);
   if (!frame) return refuse(modelId, 'noFrame');
   const view = state.mutationViews.get(modelId) ?? null;
   const fallbackIds = cause === 'gpu-fallback' ? new Set(expressIds) : undefined;
@@ -320,7 +321,7 @@ async function remeshHeld(
   const epoch = disposals;
 
   try {
-    const sub = serializeEntitySubgraph(store, view, { targets });
+    const dropMeshedMoves = movesInFile(get, modelId), sub = serializeEntitySubgraph(store, view, { targets });
     if (sub.unreadable.length > 0) return refuse(modelId, 'unreadable');
     const walked = performance.now();
     // Awaited only while the worker or the wire is still starting, so a warm
@@ -342,17 +343,26 @@ async function remeshHeld(
     });
     const meshed = performance.now();
     if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
-    const current = get().models.get(modelId)!;
-    const framed = await toRenderFrame(result.meshes, current, store, get().georefMutations.get(modelId));
+    // Moved onto another origin meanwhile: mesh again there, in the precision that origin gives (#14950).
+    const moved = () => !sameLoadFrame(madeIn, sourceCoordinateInfo(get().models.get(modelId)!));
+    if (moved()) return await remesh(get, modelId, expressIds, cause);
+    applyLoadFrame(result.meshes, get().models.get(modelId)!);
+    // The alignment may wait for a map projection. If the whole model was
+    // re-aligned meanwhile, the meshes go where the model stands now (#14950).
+    let framed: RenderFrameResult, current: FederatedModel;
+    do {
+      current = get().models.get(modelId)!;
+      framed = await alignLoadFrame(result.meshes, current, store, get().georefMutations.get(modelId));
+      if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
+      if (moved()) return await remesh(get, modelId, expressIds, cause);
+      if (cause === 'gpu-fallback' && !sameAlignment(get().models.get(modelId), current)) return { status: 'stale' };
+    } while (!sameAlignment(get().models.get(modelId), current));
     if (!framed.ok) return refuse(modelId, 'alignment');
-    if (!isCurrent(get, modelId, store, stamps, targets)) return { status: 'stale' };
-    const live = get().models.get(modelId);
-    if (cause === 'gpu-fallback' && (live?.federationAlignmentStatus !== current.federationAlignmentStatus
-      || live?.alignmentReference !== current.alignmentReference)) return { status: 'stale' };
     const byGlobalId = groupByGlobalId(globalIds, framed.meshes, framed.meshes);
     const preAligned = framed.preAligned
       ? groupByGlobalId<PreAlignmentMeshBaseline>(globalIds, framed.meshes, framed.preAligned)
       : undefined;
+    dropMeshedMoves(new Set(byGlobalId.keys()));
     get().replaceEntityMeshes(modelId, byGlobalId, preAligned);
     for (const id of targets) {
       const meshes = byGlobalId.get(toGlobalIdFromModels(get().models, modelId, id));

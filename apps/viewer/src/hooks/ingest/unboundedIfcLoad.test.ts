@@ -11,6 +11,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { getGlobalRenderer, markGlobalRendererConfigured, setGlobalRendererRef } from '@/lib/renderer-ref.js';
 import { ModelMetadataPanel } from '@/components/viewer/properties/ModelMetadataPanel.js';
 import { dismiss, getToasts } from '@/components/ui/toast-store.js';
+import { toast } from '@/components/ui/toast.js';
 import { resolve as translate } from '@/i18n/registry.js';
 import { __resetStaleDeploymentForTests } from '@/lib/stale-deployment.js';
 import { useViewerStore } from '@/store/index.js';
@@ -1392,6 +1393,41 @@ for (const [open, scanFails] of [['cold', false], ['cold', true], ['warm', false
   });
 }
 
+for (const open of ['cold', 'warm'] as const) {
+  it(`tells the user on a ${open} open for how many storeys the height could not be read (#14661)`, async (t) => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const { EntityBlockIndex, serializeBlocksToBuffer } = await import('../../lib/unbounded/entity-block-index.js');
+      const { file, warmPayload } = await makeWarmFixture(`scattered-${open}.ifc`, 33);
+      // So many places for each id that the viewer does not look at them all.
+      const count = 300_000, index = new EntityBlockIndex(count), all = (value: number) => new Uint32Array(count).fill(value);
+      index.appendBatch(all(1), Uint32Array.from({ length: count }, (_, i) => 100 + i), all(55), all(0), all(20));
+      const blocks = index.finalize(), nodes = [
+        { expressId: 1, kind: tree.SPATIAL_PROJECT, elevation: Number.NaN, name: 'Tower', parentId: 0, containedCount: 0 },
+        ...[10, 11].map((expressId) => ({ expressId, kind: tree.SPATIAL_STOREY, elevation: Number.NaN, name: 'Level', parentId: 1, containedCount: 0 })),
+      ];
+      serveStreamingIndex({ open, file, blocks, warmPayload: { ...warmPayload, blocksBuf: serializeBlocksToBuffer(blocks) }, lengthScale: 1, nodes, spatialTree: tree.serializeSpatialTree({ nodes }) });
+      const said: string[] = [];
+      t.mock.method(toast, 'info', (message: string) => { said.push(message); });
+      const { renderer } = makeStubRenderer(device);
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      try {
+        await loadUnboundedIfc({
+          file, modelId: 'scattered', signal: new AbortController().signal, isCurrent: () => true,
+          begin: () => addStreamingModel('scattered'), publish: () => {}, settle: () => {}, onError: (message) => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('scattered')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.equal(said.filter(message => message.startsWith('Storeys whose height could not be read: 2.')).length, 1, said.join(' | '));
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+    });
+  });
+}
+
 function addStreamingModel(id: string) {
   useViewerStore.getState().upsertModel({
     id, name: `${id}.ifc`, ifcDataStore: null, geometryResult: null,
@@ -1960,3 +1996,83 @@ it('drops the warning when a stale saved index is rebuilt from a file whose proj
     assert.deepEqual(warnings(), []);
   });
 });
+
+/** Serve an index with `tiles`, or the usual one with product 1 alone. The mesher finds every object far from the origin, and can't read `unreadable`. */
+async function serveUnreadable({ unreadable, tiles, ...index }: Parameters<typeof serveStreamingIndex>[0] & { unreadable: number; tiles?: readonly UnboundedTileMeta[] }) {
+  const { hashStripeSample } = await import('../../lib/unbounded/unbounded-stripe-hash.js');
+  const stripeHashes = [hashStripeSample(new Uint8Array(await index.file.arrayBuffer()))], { warmPayload } = index, total = tiles?.reduce((sum, tile) => sum + tile.productCount, 0);
+  serveStreamingIndex({ ...index, warmPayload: !tiles ? warmPayload : {
+    ...warmPayload, tilesMetaBuf: serializeTilesMeta(tiles), manifest: { ...warmPayload.manifest, stripeHashes, tileCount: tiles.length, totalProducts: total! },
+  } });
+  const far = 1_000_000, Base = globalThis.Worker;
+  Object.defineProperty(globalThis, 'Worker', { configurable: true, value: class extends Base {
+    override postMessage(msg: { id?: number; kind?: string; tileId?: number; task?: { tileId: number; productIds: Uint32Array } }) {
+      const reply = (data: object) => queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
+      if (msg.kind === 'readTileProducts') {
+        const { sampleProductId, productCount } = tiles?.[msg.tileId! - 1] ?? { sampleProductId: 1, productCount: 1 };
+        reply({ id: msg.id, ok: true, productIds: Uint32Array.from({ length: productCount }, (_, i) => sampleProductId + i) });
+      } else if (msg.kind === 'mesh') {
+        const { tileId, productIds } = msg.task!, drawn = productIds.filter(id => id !== unreadable);
+        reply({ kind: 'tile', heapBytes: 0, result: {
+          missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: productIds.filter(id => id === unreadable),
+          buffer: encodeTilePayload({
+            tileId, originYup: [0, 0, 0], boundsMin: [far, 0, 0], boundsMax: [far + 1, 1, 1],
+            productIds: drawn, productColors: new Uint32Array(drawn.length), opaquePages: [], transparentPages: [],
+            prototypes: [], instancedGroups: [], flatTriangles: drawn.length, instanceCount: 0,
+          }),
+        } });
+      } else super.postMessage(msg);
+    }
+  } });
+}
+
+for (const open of ['cold', 'warm'] as const) {
+  it(`says in the model info how many objects cannot be shown, on a ${open} open, and again after the GPU was lost (#14800)`, async () => {
+    withWebGPU();
+    await withFakeGpuGlobals(async (device) => {
+      const tree = await import('../../lib/unbounded/unbounded-spatial-tree.js');
+      const fixture = await makeWarmFixture(`unshown-${open}.ifc`, 100);
+      // The saved index has ten tiles without a position. The search for them rests after eight that are out of view.
+      const tiles = open === 'cold' ? undefined : Array.from({ length: 10 }, (_, i): UnboundedTileMeta => (
+        { tileId: i + 1, min: [0, 0, 0], max: [1, 1, 1], sampleProductId: 1 + 4 * i, productCount: 4, rgba8: 0, unplaced: true }));
+      await serveUnreadable({ ...fixture, open, lengthScale: 1, nodes: [], spatialTree: tree.serializeSpatialTree({ nodes: [] }), unreadable: 1, tiles });
+      const { renderer, layer, emitDeviceLost, setDevice } = makeStubRenderer(device);
+      markGlobalRendererConfigured(renderer);
+      setGlobalRendererRef({ current: renderer });
+      useViewerStore.getState().clearAllModels();
+      const panel = render(createElement(LoadedModelInfo));
+      const says = () => [...panel.querySelectorAll('[data-unshown-objects] p')].map(line => line.textContent!.split(/ of this file| is not known/)[0]);
+      let x = 0;
+      const look = async () => {
+        layer()!.onCameraFrame!([x++, 0, 0], 1, 800);
+        await new Promise(resolve => setTimeout(resolve, 150));
+      };
+      const unread = 'So far, 1 object', all = open === 'cold' ? [unread] : [unread, 'The position of 8 objects'];
+      try {
+        await loadUnboundedIfc({
+          file: fixture.file, modelId: 'info', signal: new AbortController().signal, isCurrent: () => true,
+          // The counts are left over from an index of the file before it changed.
+          begin: () => { addStreamingModel('info'); useViewerStore.getState().updateModel('info', { streamingUnshown: { undrawable: 7, unplaced: 7, uncertain: true } }); },
+          publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+        });
+        await waitFor(() => useViewerStore.getState().models.get('info')?.metadataLoadState === 'lazy', 'the index is installed');
+        assert.deepEqual(says(), []);
+        await look();
+        await waitFor(() => says().length === all.length, 'the notice appears');
+        assert.deepEqual(says(), all);
+        emitDeviceLost();
+        setDevice({ ...device, label: 'recovered' } as GPUDevice);
+        markGlobalRendererConfigured(renderer);
+        assert.ok(layer(), 'the new device has a layer');
+        await look();
+        assert.deepEqual(says(), all, 'the same objects are found again, and count once');
+        await look();
+        await waitFor(() => says().length === 1, 'the search finds the rest');
+        assert.deepEqual(says(), [unread]);
+      } finally {
+        useViewerStore.getState().clearAllModels();
+      }
+      await waitFor(() => panel.querySelector('[data-unshown-objects]') === null, 'it goes away with the model');
+    });
+  });
+}

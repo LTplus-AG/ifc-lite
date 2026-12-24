@@ -9,6 +9,7 @@
  * Uses xxhash64 of the source file as the cache key.
  */
 
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { STORE_NAME, beginTransaction, liveConnection } from './ifc-cache-connection.js';
 import {
   type CacheEntry,
@@ -41,6 +42,8 @@ export interface CacheResult {
   sourceContentKey?: string;
   /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
   ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
   /** When this entry was written; a scene snapshot only attaches to the same write. */
   createdAt?: number;
   sceneSnapshot?: Blob;
@@ -55,6 +58,8 @@ export interface CacheEntryMeta {
   sourceContentKey?: string;
   /** Meshed against its own offset, not another model's (#14592); absent on entries from before that was recorded. */
   ownFrame?: boolean;
+  /** What the load retained and skipped. Absent on an entry written before #14738: unknown, not "nothing skipped". */
+  dropCensus?: IfcDataStore['dropCensus'];
 }
 
 /**
@@ -81,6 +86,7 @@ export async function getCached(key: string): Promise<CacheResult | null> {
             fullSourceHash: entry.fullSourceHash,
             sourceContentKey: entry.sourceContentKey,
             ownFrame: entry.ownFrame,
+            dropCensus: entry.dropCensus,
             createdAt: entry.createdAt,
             sceneSnapshot: entry.sceneSnapshot,
             sceneSnapshotKey: entry.sceneSnapshotKey,
@@ -165,6 +171,7 @@ export async function setCached(
         fullSourceHash: meta?.fullSourceHash,
         sourceContentKey: meta?.sourceContentKey,
         ownFrame: meta?.ownFrame,
+        dropCensus: meta?.dropCensus,
       };
 
       tx.oncomplete = () => { noteLockedUse(key, createdAt); done(true); };

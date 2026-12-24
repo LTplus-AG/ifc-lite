@@ -15,23 +15,36 @@
 
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { changedValueMessage, isGivenValue, type ChangedValue } from './changed-integer-values.js';
+import { lookupEntityInfo } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { ExportPass } from './step-export-types.js';
 
-/** A given value and the whole number written for it. */
-export interface RoundedValue { given: unknown; digits: string }
-/** The rounded values of one record, by the slot they were written to. */
-export type RoundedSlots = Map<number, RoundedValue[]>;
-/** Told of each whole number the serializers write, with the value given for it. */
-export type NoteWhole = (given: unknown, digits: string) => void;
+/** A given value and the whole number written for it, or `null` if the slot was written without a value. */
+export interface RoundedValue { given: unknown; digits: string | null }
+/** The rounded values of one record, by the slot they were written to, or why the value set there cannot be written. */
+export type RoundedSlots = Map<number, RoundedValue[] | Error>;
+/** Told of each whole number the serializers write, with the value given for it, and (`null`) of a number that is not finite. */
+export type NoteWhole = (given: unknown, digits: string | null) => void;
 
-/** Writes one slot with `serialize` and keeps what it rounded, instead of what the slot held before. */
+/**
+ * Writes one slot with `serialize` and keeps what it rounded, instead of what
+ * the slot held before. A value that cannot be written is kept as its error,
+ * as a later edit may replace it (#15053): {@link refuseUnwritable} has the
+ * last word. Without `rounded` it is refused at once.
+ */
 export function noteSlot<T extends string | null>(rounded: RoundedSlots | undefined, index: number, serialize: (note: NoteWhole) => T): T {
   const values: RoundedValue[] = [];
-  const token = serialize((given, digits) => { if (!isGivenValue(given, digits)) values.push({ given, digits }); });
+  let token: T;
+  try {
+    token = serialize((given, digits) => { if (digits === null || !isGivenValue(given, digits)) values.push({ given, digits }); });
+  } catch (error) {
+    if (!rounded) throw error;
+    rounded.set(index, error instanceof Error ? error : new Error(String(error)));
+    return '*' as T; // never in a file: the record is refused unless the slot is written again
+  }
   // `null`: the edit was refused and the slot stays as it is.
   if (token !== null && rounded) {
     if (values.length > 0) rounded.set(index, values);
@@ -40,12 +53,19 @@ export function noteSlot<T extends string | null>(rounded: RoundedSlots | undefi
   return token;
 }
 
+/** Refuses a record that still holds a value that cannot be written once all its edits are applied. */
+export function refuseUnwritable(rounded: RoundedSlots | undefined): void {
+  for (const values of rounded?.values() ?? []) if (values instanceof Error) throw values;
+}
+
 /** The one whole-number attribute with another name in IFC2X3: `IfcStairFlight.NumberOfRiser`. */
 const sameName = (name: string): string => (name === 'NumberOfRiser' ? 'NumberOfRisers' : name);
 
 /** `rounded` in the slots a retype moves its attributes to; one the new class lacks is dropped. */
 export function retypeRoundedSlots(rounded: RoundedSlots, from: string, to: string, schema: IfcSchemaVersion): RoundedSlots {
-  const [before, after] = [schemaAttributeNames(from, schema), schemaAttributeNames(to, schema)];
+  const [before, after] = [lookupEntityInfo(schema, from)?.attributes, lookupEntityInfo(schema, to)?.attributes];
+  // As in `retypeArgTokens`: without both layouts every argument stays in its slot.
+  if (!before || !after) return rounded;
   return new Map([...rounded].flatMap(([index, values]) => {
     const target = after.indexOf(before[index]);
     return target < 0 ? [] : [[target, values] as const];
@@ -57,6 +77,7 @@ export function noteRoundedRecord(pass: ExportPass, id: number, type: string, ro
   if (!rounded?.size) return;
   const names = schemaAttributeNames(type, pass.sourceSchema);
   for (const [index, values] of rounded) {
+    if (values instanceof Error) throw values;
     const attribute = names[index] ?? String(index);
     const where = `Attribute ${attribute} of #${id} (${IFC_ENTITY_NAMES[type.toUpperCase()] ?? type})`;
     for (const { given, digits } of values) {

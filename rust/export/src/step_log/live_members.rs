@@ -60,14 +60,15 @@ pub(crate) fn current_line<'a>(pass: &Pass<'_, 'a>, id: u32) -> Result<Option<Co
     if !pass.overlay.has_record_edits(id) {
         return Ok(pass.src.line(id));
     }
-    let line = if let Some(e) = pass.overlay.created(id) {
-        Cow::Owned(e.authored_line(pass.schema)?)
+    let (line, authored) = if let Some(e) = pass.overlay.created(id) {
+        let (line, authored) = e.authored_line(pass.write_as());
+        (Cow::Owned(line), authored)
     } else if let Some(line) = pass.src.line(id) {
-        line
+        (line, Default::default())
     } else {
         return Ok(None);
     };
-    Ok(Some(Cow::Owned(pass.mutated_line(id, &line, &mut Vec::new())?.0)))
+    Ok(Some(Cow::Owned(pass.mutated_line(id, &line, authored, &mut Vec::new())?.0)))
 }
 
 /// An unwritable member list must not hide the set from a deletion. Defer

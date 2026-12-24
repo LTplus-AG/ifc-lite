@@ -200,6 +200,8 @@ export function encodeExpandFlatIndices(
   dstBuffer: GPUBuffer,
   transientBuffers: GPUBuffer[],
   retiredBuffers: Array<() => void>,
+  /** The order to write the meshes in; null: as they stand. */
+  order: Uint32Array | null = null,
 ): boolean {
   if (!hasGpuCompute(device) || totalIndices < 24) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
@@ -214,13 +216,14 @@ export function encodeExpandFlatIndices(
   const planned: Array<{ wordOffset: number; dstEnd: number; dstOff: number; baseVertex: number }> = [];
 
   let dstOff = 0;
-  let baseVertex = 0;
-  for (let m = 0; m < meshes.length; m++) {
-    const mesh = meshes[m];
-    const indices = mesh.indices;
-    const vertCount = (mesh.positions.length / 3) | 0;
+  // Not from entity-index-order.ts: this chunk imports no eager module (gpu-codec-adapters.ts).
+  const bases = new Uint32Array(meshes.length);
+  for (let m = 1; m < meshes.length; m++) bases[m] = bases[m - 1] + ((meshes[m - 1].positions.length / 3) | 0);
+  for (let n = 0; n < meshes.length; n++) {
+    const m = order ? order[n]! : n;
+    const indices = meshes[m].indices, baseVertex = bases[m];
     const idxCount = indices.length;
-    if (idxCount === 0) { baseVertex += vertCount; continue; }
+    if (idxCount === 0) continue;
     if (!maxIndexWithinU16(indices)) return false;
 
     const key = topologyKey(indices);
@@ -250,7 +253,6 @@ export function encodeExpandFlatIndices(
     }
     planned.push({ wordOffset: foundWordOff, dstEnd: dstOff + idxCount, dstOff, baseVertex });
     dstOff += idxCount;
-    baseVertex += vertCount;
   }
 
   if (planned.length === 0 || dstOff !== totalIndices || planned.length * 16 > maxStorage) return false;

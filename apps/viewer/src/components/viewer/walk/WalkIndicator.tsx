@@ -16,13 +16,19 @@ import { walkStatusStore } from './walkStatusStore.js';
 import { walkStartStore } from './walkStart.js';
 
 export function WalkIndicator() {
-  const { active, physics, crouching } = useSyncExternalStore(walkStatusStore.subscribe, walkStatusStore.get);
+  const { active, physics, crouching, loading, error } = useSyncExternalStore(walkStatusStore.subscribe, walkStatusStore.get);
   const picking = useSyncExternalStore(walkStartStore.subscribe, walkStartStore.isArmed);
   const { t } = useTranslation();
   if (!active && !picking) return null;
   let state: string, hint: string | null;
   if (!active) {
     state = t('viewportLighting.walk.pickStart');
+    hint = null;
+  } else if (error) {
+    state = error;
+    hint = null;
+  } else if (loading) {
+    state = t('sheetsPdf.pdfView.releasedLoading');
     hint = null;
   } else if (!physics) {
     state = t('viewportLighting.walk.floating');

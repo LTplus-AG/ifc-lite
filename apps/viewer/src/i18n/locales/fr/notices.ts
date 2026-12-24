@@ -176,6 +176,7 @@ export const noticesFr = {
   'notices.load.storedShapeKept': 'La géométrie paramétrique a conservé sa forme enregistrée : {reason}',
   'notices.load.storedShapesKept': 'La géométrie paramétrique a conservé sa forme enregistrée : {reason} (autres : {more}, voir la console)',
   'notices.load.partialIndex': 'Index IFC partiel. Identifiants trop grands : {oversized}, emplacements aux enregistrements absents ou incomplets : {incomplete}.',
+  'notices.load.unreadStoreys': 'Étages dont la hauteur n’a pas pu être lue : {count}. Les identifiants de ce fichier indiquent trop mal l’emplacement d’un enregistrement.',
   'notices.load.rasterOrphans': '{files} : aucune image du même nom n’a été sélectionnée avec.',
   // DXF
   'notices.dxf.unreadable': 'Impossible de lire « {file} ».',
@@ -203,6 +204,10 @@ export const noticesFr = {
   'notices.federation.noModels': 'Aucun modèle chargé — rien à réaligner.',
   'notices.federation.noGeoreference': 'Réalignement impossible : aucun modèle n’a de géoréférencement valide.',
   'notices.federation.realigned': 'Fédération réalignée sur « {crs} » : {summary}.',
+  'notices.federation.notRealigned': 'La fédération n’a pas été réalignée : des modèles ont changé pendant le calcul, ou le modèle d’ancrage a été fermé. Tous les modèles restent à leur place, avec l’ancrage précédent.',
+  'notices.federation.lateModelNotAligned': 'Un modèle a fini de se charger pendant le réalignement de la fédération et n’a pas pu être aligné avec les autres. Il se trouve peut-être au mauvais endroit. Réalignez la fédération pour réessayer.',
+  'notices.federation.anchorChanged': 'La fédération n’a pas été réalignée : un autre ancrage a été choisi pendant le calcul. Tous les modèles restent à leur place.',
+  'notices.federation.anchorNotGeoreferenced': 'Réalignement impossible : l’ancrage choisi n’a pas de géoréférencement valide. Tous les modèles restent à leur place, avec l’ancrage précédent.',
   'notices.federation.count.aligned': 'alignés : {number}',
   'notices.federation.count.reprojected': 'reprojetés : {number}',
   'notices.federation.count.skipped': 'ignorés : {number}',

@@ -27,9 +27,10 @@ const buttonVariants = cva(
         link: 'text-primary underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-9 px-4 py-2',
-        sm: 'h-8 rounded-md px-3 text-xs',
-        lg: 'h-10 rounded-md px-8',
+        // `button-label` lets the text wrap in a very narrow panel (index.css).
+        default: 'button-label h-9 px-4 py-2',
+        sm: 'button-label h-8 rounded-md px-3 text-xs',
+        lg: 'button-label h-10 rounded-md px-8',
         // 36/32/28/24 px — all already at or above the WCAG 2.2 2.5.8 24x24 CSS
         // px minimum, so no hit-slop belongs HERE (#5826 review round): a
         // uniform pseudo-element on every icon button overlapped adjacent

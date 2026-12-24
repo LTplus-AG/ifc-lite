@@ -240,3 +240,7 @@ pub(super) fn point_inside(p: [f64; 3], tris: &[Tri], far_l: f64, aabb: Aabb) ->
     let far = sound_far(p, ray_dir(), far_l, aabb);
     tris.iter().filter(|t| exact_seg_hits_tri(p, far, t)).count() % 2 == 1
 }
+
+#[cfg(test)]
+#[path = "ray_parity_tests.rs"]
+mod tests;

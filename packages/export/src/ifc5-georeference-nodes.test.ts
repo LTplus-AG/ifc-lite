@@ -6,9 +6,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { IFCX_GEOREFERENCE, parseFederatedIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { buildIfcxDataStore, extractGeoreferencingOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import { buildIfcxDataStore, extractGeoreferencingOnDemand, extractPropertiesOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
 import { exportIfcxToStep, Ifc5Exporter } from './ifc5-exporter.js';
+import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import { writeIfc5Georeference } from './ifc5-georeference-nodes.js';
 import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
 
@@ -153,14 +155,18 @@ describe('a changes-only file (#14805)', () => {
     expect(await eastings(source, layer)).toBe(2600500);
     expect(await tree(source, layer)).toEqual(await tree(source));
   });
-  it('replaces the value in the file of a room, whose own paths have the slot of the model', async () => {
+  // A slot from before #14966 leaves a slash in front of each path, one that keeps the paths of its file does not.
+  it.each([['/m1', '/'], ['/m1/', '']])('replaces the value in the file of a room, whose own paths have the slot of the model: %s', async (stripPathPrefix, before) => {
     const inRoom = write(await fromStep(STEP.replace(/'(0(?:Project|Site|Wall)\d+)'/g, "'/m1/$1'"))).content;
-    const store = await fromIfcx(inRoom), stripPathPrefix = '/m1';
+    const store = await fromIfcx(inRoom);
+    const original = write(await fromStep(STEP.replace(/'(0(?:Project|Site|Wall)\d+)'/g, `'${before}$1'`))).content;
     expect(extractGeoreferencingOnDemand(store)?.ifcxPaths).toEqual([`/m1/${PROJECT}`]);
     const source = write(store, { stripPathPrefix }).content, layer = write(store, changes({ georefMutations, stripPathPrefix })).content;
-    expect([carriers(source), carriers(layer)]).toEqual([[`/${PROJECT}`], [`/${PROJECT}`]]);
-    expect(await eastings(source, layer)).toBe(2600500);
-    expect(await tree(source, layer)).toEqual(await tree(source));
+    expect([carriers(source), carriers(layer)]).toEqual([[before + PROJECT], [before + PROJECT]]);
+    for (const file of [source, original]) {
+      expect(await eastings(file, layer)).toBe(2600500);
+      expect(await tree(file, layer)).toEqual(await tree(file));
+    }
   });
   it('gives a source without georeferencing one', async () => {
     const store = await fromStep(UNPLACED);
@@ -290,5 +296,38 @@ describe('STEP provenance (#14805)', () => {
   it('a restored document has the deleted carrier when the edits are not applied', async () => {
     const { content, file } = await restore({ georefMutations, applyMutations: false }, SITE, [SITE]);
     expect(JSON.parse(content)).toEqual(file);
+  });
+
+  /** The digits of an integer beyond 2^53 (#14585) and the georeferencing, each with what is said about it. */
+  const BIG = '1234567890123456789', SET = 'Pset_Own';
+  const edits = { mapConversion: { eastings: 2600500 }, projectedCRS: { description: 'LV95' } };
+  const editSession = (store: IfcDataStore): MutablePropertyView => {
+    const view = new MutablePropertyView(store.properties, 'm');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    const wall = [...store.entities.expressId].find((id) => store.entities.getName(id) === 'Wall')!;
+    view.setProperty(wall, SET, 'Rounded', Number(BIG), PropertyValueType.Integer);
+    return view;
+  };
+  const expectBoth = async ({ content, stats }: ReturnType<typeof write>) => {
+    expect(content).toContain(`"bsi::ifc::prop::NumberOfStoreys": ${BIG}`); // a bare number, which JSON.stringify would round
+    expect(await eastings(content)).toBe(2600500);
+    expect(Object.keys((JSON.parse(content) as IfcxFile).schemas)).toContain(IFCX_GEOREFERENCE);
+    expect(stats.roundedIntegers).toContainEqual(expect.objectContaining({ psetName: SET, propertyName: 'Rounded', valueLost: true }));
+    expect(stats.georeferencingLeftOut).toEqual([{ reason: 'notCarried', attributes: ['Description'] }]);
+  };
+  const WITH_BIG = STEP.replace('#20=', `#6=IFCPROPERTYSINGLEVALUE('NumberOfStoreys',$,IFCINTEGER(${BIG}),$);
+#7=IFCPROPERTYSET('0Pset0000000000000007',$,'${SET}',$,(#6));
+#8=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000008',$,$,$,(#4),#7);
+#20=`);
+  it('a file has a large integer with all digits and the edited georeferencing', async () => {
+    const store = await fromStep(WITH_BIG);
+    await expectBoth(write(store, { onlyKnownProperties: false, georefMutations: edits }, editSession(store)));
+  });
+  it('a restored document has a large integer with all digits and the edited georeferencing', async () => {
+    const document = write(await fromStep(WITH_BIG), { onlyKnownProperties: false }).content;
+    const store = await fromStep(new TextDecoder().decode(exportIfcxToStep(document).content));
+    const restored = tryRestoreIfcxFromStep(store, editSession(store), { preserveStep: true, georefMutations: edits });
+    expect(restored).toBeDefined();
+    await expectBoth(restored!);
   });
 });

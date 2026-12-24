@@ -8,7 +8,7 @@
 
 use serde::Deserialize;
 
-use crate::step::{export_step, AttrMutation, PropMutation, StepOptions};
+use crate::step::{export_step_with_diagnostics, AttrMutation, PropMutation, StepOptions};
 use crate::step_log::{export_step_with_log, MutationLog};
 
 
@@ -67,6 +67,18 @@ pub fn export_step_json(
     included: Option<Vec<u32>>,
     mutations_json: &str,
 ) -> Result<String, String> {
+    export_step_json_with_warnings(content, schema, included, mutations_json).map(|(text, _)| text)
+}
+
+/// [`export_step_json`] with the warnings of the export: what the file holds
+/// otherwise than given, such as a fraction rounded for a whole-number
+/// property (#14870).
+pub fn export_step_json_with_warnings(
+    content: &[u8],
+    schema: Option<String>,
+    included: Option<Vec<u32>>,
+    mutations_json: &str,
+) -> Result<(String, Vec<String>), String> {
     if !mutations_json.trim().is_empty() {
         let value: serde_json::Value =
             serde_json::from_str(mutations_json).map_err(|e| format!("invalid mutations_json: {e}"))?;
@@ -79,7 +91,7 @@ pub fn export_step_json(
             let log: MutationLog =
                 serde_json::from_value(value).map_err(|e| format!("invalid mutations_json: {e}"))?;
             let opts = StepOptions { schema, included, ..StepOptions::default() };
-            return export_step_with_log(content, &opts, &log).map(|(s, _)| s).map_err(|e| e.to_string());
+            return export_step_with_log(content, &opts, &log).map(|(text, stats)| (text, stats.warnings)).map_err(|e| e.to_string());
         }
     }
     let muts: MutationsJson = if mutations_json.trim().is_empty() {
@@ -108,5 +120,5 @@ pub fn export_step_json(
             .collect(),
         ..StepOptions::default()
     };
-    export_step(content, &opts).map_err(|e| e.to_string())
+    export_step_with_diagnostics(content, &opts).map(|(text, _, warnings)| (text, warnings)).map_err(|e| e.to_string())
 }

@@ -46,7 +46,7 @@ function projectPath(dataStore: IfcDataStore, options: Ifc5ExportOptions, rows: 
   if (!project) return maps.rootPath;
   const path = maps.pathOf.get(project.expressId);
   if (path !== undefined || !options.changesOnly) return path ?? maps.rootPath;
-  const scope = { parentOf: new Map<number, number>(), spatialNodeNames: new Map<number, string>(), treeIds: new Set<number>(), placed: new Set<number>() };
+  const scope = { parentOf: new Map<number, number>(), spatialNodeNames: new Map<number, string>(), treeIds: new Set<number>(), placed: new Set<number>(), relationsOf: () => [] };
   const source = buildIfc5EntityMaps(before, () => true, scope, options.stripPathPrefix, () => false, sourcePaths(dataStore, ifcxSourceTree(dataStore)));
   return source.pathOf.get(project.expressId) ?? maps.rootPath;
 }

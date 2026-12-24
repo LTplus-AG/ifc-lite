@@ -68,6 +68,8 @@ export class StepExporter {
   private dataStore: IfcDataStore;
   private mutationView: MutablePropertyView | null;
   private nextExpressId = 1;
+  /** `ExportPass.countSchema` of the export that is running. */
+  private countSchema: IfcSchemaVersion | undefined;
   private entityExtractor: EntityExtractor | null;
   /**
    * The owner-history memos the property-set and quantity-set generators read.
@@ -188,6 +190,7 @@ export class StepExporter {
       sourceHeader,
       schemaToken,
     });
+    this.countSchema = pass.countSchema;
 
     // Visible-only closure, overlay mutation grouping, and georeferencing
     // edits — everything `pass` needs before the omission predicates below,
@@ -355,6 +358,7 @@ export class StepExporter {
       isReadableSourceRef: this.isReadableSourceRef,
       allocateExpressId: () => allocatedExpressId(this.nextExpressId++),
       ownerHistory: this.ownerHistory,
+      countSchema: this.countSchema,
       applySourceLineMutations: (...args) => applySourceLineMutations(this.mutationView, ...args),
     };
   }

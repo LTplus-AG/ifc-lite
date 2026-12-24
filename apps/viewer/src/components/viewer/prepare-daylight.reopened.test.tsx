@@ -12,6 +12,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
 import { act } from 'react';
+import { getGlobalRenderer } from '../../lib/renderer-ref.js';
 import { createRoot } from 'react-dom/client';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions, Renderer } from '@ifc-lite/renderer';
@@ -368,3 +369,21 @@ it('#14932 a running Trace ends with the reason when the copy can no longer be r
   assert.equal(session.sent.length, 0);
   session.sync.dispose();
 });
+
+for (const [light, collect] of [['the daylight', daylight], ['Trace', collected]] as const) {
+  it(`#14932 ${light} started while a reopened model is drawn but not read yet waits for all of its shapes`, async () => {
+    const first = await collect(await firstOpening());
+    assert.ok(first);
+    let early: Promise<PhotorealSceneData | undefined> | undefined;
+    await reopen({ inGap: async () => {
+      const scene = getGlobalRenderer()?.getScene();
+      assert.ok(scene);
+      early = collect(scene as unknown as Scene);
+      // Time enough to finish with what is drawn: it must not.
+      await Promise.race([early, new Promise((resolve) => { setTimeout(resolve, 300); })]);
+    } });
+    const again = await early;
+    assert.ok(again);
+    assert.deepEqual(triangles(again), triangles(first));
+  });
+}

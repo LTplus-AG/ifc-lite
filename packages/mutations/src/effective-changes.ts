@@ -47,6 +47,7 @@ export interface EffectiveChangesSnapshot {
   deletedQsets: ReadonlySet<string>;
   propertyKeysByEntity: ReadonlyMap<number, ReadonlySet<string>>;
   propertyMutations: ReadonlyMap<string, PropertyMutation>;
+  propertyTargets?: ReadonlyMap<string, readonly [psetName: string, propName: string]>;
   quantityKeysByEntity: ReadonlyMap<number, ReadonlySet<string>>;
   quantityMutations: ReadonlyMap<string, QuantityMutation>;
   newEntities: ReadonlyMap<number, NewEntity>;
@@ -74,6 +75,8 @@ export interface EffectiveChangesResolvers {
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
   /** `MutablePropertyView`'s private `getBaseQuantitiesForEntity`. */
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];
+  /** `MutablePropertyView.hasPropertyBase`. */
+  hasPropertyBase?: () => boolean;
   /** Whether a detach names a read-only set, which stays, so that nothing changed (#14584). */
   detachesNothing?: (entityId: number, row: DetachedSet) => boolean;
 }
@@ -251,6 +254,14 @@ function collectPropertyChanges(
           deleted: mutation.operation === 'DELETE' ? true : undefined,
         });
       }
+    }
+
+    // Without a property reader only the row itself tells that a property of the file is gone (#14977).
+    if (resolvers.hasPropertyBase?.() !== false) continue;
+    for (const key of entityPropKeys) {
+      const [setName, name] = snapshot.propertyTargets?.get(key) ?? [];
+      if (setName === undefined || snapshot.propertyMutations.get(key)?.operation !== 'DELETE' || snapshot.deletedPsets.has(`${entityId}:${setName}`)) continue;
+      changes.push({ entityId, kind: 'property', setName, name, deleted: true });
     }
   }
 }

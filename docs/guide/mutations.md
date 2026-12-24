@@ -549,7 +549,21 @@ With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `
 
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.
 
-A view created without a property table or on-demand extractor reports `hasPropertyBase() === false`. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+A view created without an on-demand extractor, and without a property table that has rows, reports `hasPropertyBase() === false`. The table of a store from `IfcParser` has no rows, because its properties are read on demand. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+
+Set the reader before the first edit. Without one the view sees only its own edits:
+
+```typescript
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
+
+view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+```
+
+The STEP, IFCX and Parquet exporters read the other properties of the model from their own store when the view has no reader, so none is lost, and leave the view as it is. Some edits still need the reader:
+
+- `deleteProperty` returns `null` and records nothing for a property the view cannot see. A property edited before in the same session, and a whole set, can be deleted. A deletion in an imported journal is always kept.
+- An export refuses the rename of a set or property that is in the file, and a rename to a name that the file already has. It also refuses the edit of a predefined set, which a view with a reader and `setPredefinedSetNames` refuses at once. An exporter of your own gets the same checks from `view.refuseBlindEdits(id, setsOfTheFile)`.
+- Undo and redo with `replayRecord` (or `replayPropertyMutation`), so that the view knows which edit is meant. Without a record, `deleteProperty(…, true)` can be the undo of a creation or the redo of a deletion. Where both fit, the view takes it as the undo, and an export keeps the property of the file.
 
 Use `MutablePropertyView.snapshotForInspection()` when a reader needs to retain the current overlay revision. It copies the overlay and shares the source tables and read configuration. Changes made to the copy are detached from the live view.
 

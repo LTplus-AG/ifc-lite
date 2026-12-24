@@ -19,6 +19,7 @@ pub(super) struct MaterialUnitContext {
 
 impl MaterialUnitContext {
     pub(super) fn new(
+        first_project_id: Option<u32>,
         project_ids: &[u32],
         relationships: &[Relationship],
         decoder: &mut EntityDecoder,
@@ -31,12 +32,30 @@ impl MaterialUnitContext {
         }
 
         for &project_id in project_ids {
-            let scale = if project_id == project_ids[0] {
+            let scale = if Some(project_id) == first_project_id {
                 default_scale
             } else {
-                ProjectUnits::resolve(decoder, project_id)
-                    .resolved_for_unit_type("LENGTHUNIT")
-                    .map_or(default_scale, |unit| unit.si_scale)
+                let units = ProjectUnits::resolve(decoder, project_id);
+                if let Some(record_id) = units.scales().length_unit_refused {
+                    tracing::warn!(
+                        project_id,
+                        length_unit_refused = record_id,
+                        "Project length unit cannot be read (Entity #{record_id}); lengths such as layer thicknesses are omitted"
+                    );
+                    f64::NAN
+                } else {
+                    // A valid project that declares no length unit inherits a usable
+                    // first-project scale, or falls back to metres when project 1 was
+                    // refused (#15025).
+                    let fallback = if default_scale.is_finite() && default_scale > 0.0 {
+                        default_scale
+                    } else {
+                        units.length_unit_scale()
+                    };
+                    units
+                        .resolved_for_unit_type("LENGTHUNIT")
+                        .map_or(fallback, |unit| unit.si_scale)
+                }
             };
             context.project_scales.insert(project_id, scale);
         }

@@ -125,7 +125,7 @@ impl ModelInfo {
                 types.entry(ty).or_insert_with(|| root_info(&mut decoder, ty, false));
             }
         }
-        let length_unit_scale = metadata.length_unit_scale.unwrap_or(1.0);
+        let length_unit_scale = metadata.length_unit_scale.unwrap_or(f64::NAN);
         let elevations = rows
             .values()
             .filter_map(|r| {

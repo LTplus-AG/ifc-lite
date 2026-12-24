@@ -71,7 +71,7 @@ impl QuickCollector {
         let quick_aggregate_links = self.aggregates.into_iter().filter_map(|key| rel_links(current(key)?, 4, 5));
         let quick_containment_links = self.containment.into_iter().filter_map(links);
         let quick_referenced_links = self.references.into_iter().filter_map(links);
-        // A refused unit has no metre scale; its elevation stays in file units.
+        // A refused unit has no metre scale (NaN); elevations are omitted (#15025).
         spatial_nodes.values_mut().for_each(|n| n.finish_elevation(length_unit_scale));
         // `(parent, element)` rows already written: an element named twice
         // under one structure, by one link or by containment and reference

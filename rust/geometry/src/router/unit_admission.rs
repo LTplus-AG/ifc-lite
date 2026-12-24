@@ -70,21 +70,21 @@ impl GeometryRouter {
     /// Resolve the first `IFCPROJECT`'s length-unit scale (e.g. `0.001` for
     /// millimetres → metres); `1.0` if none is found. The project comes from
     /// the decoder's cached locator, not a scan of `content`. An unusable
-    /// declared factor answers `NaN`, which [`Self::set_unit_scale`] refuses,
-    /// and a strict (geometry) decoder counts it.
+    /// declared factor or unreadable project/assignment/unit record answers
+    /// `NaN`, which [`Self::set_unit_scale`] refuses, and a strict (geometry)
+    /// decoder counts it (#7678, #15025).
     pub(super) fn project_unit_scale(decoder: &mut EntityDecoder) -> f64 {
         if let Some(id) = decoder.project_id() {
-            if let Ok(unit) = ifc_lite_core::resolve_length_unit(decoder, id) {
-                return match unit.unusable_factor {
-                    Some(factor) => {
-                        if decoder.strict_reals() {
-                            let _counted = decoder.refuse_record(factor);
-                        }
-                        f64::NAN
+            let scales = ifc_lite_core::UnitScales::resolve_complete(decoder, id);
+            return match scales.length_unit_refused {
+                Some(record) => {
+                    if decoder.strict_reals() {
+                        let _counted = decoder.refuse_record(record);
                     }
-                    None => unit.scale,
-                };
-            }
+                    f64::NAN
+                }
+                None => scales.length_unit_scale,
+            };
         }
         1.0
     }

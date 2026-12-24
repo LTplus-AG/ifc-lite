@@ -183,7 +183,7 @@ pub fn try_export_cityjson(content: &[u8], opts: &CityJsonOptions) -> Result<Cit
             storey: node.storey.and_then(|s| ids.get(&s)).map(String::as_str),
             site: node.containers.last().or(Some(&node.id)).and_then(|b| site_of.get(b)).copied(),
             measured_height,
-            length_metres: model.units.length_unit_scale,
+            length_metres: if model.units.length_unit_refused.is_some() { f64::NAN } else { model.units.length_unit_scale },
             vertical: &vertical,
         });
         if !conflicts.is_empty() {

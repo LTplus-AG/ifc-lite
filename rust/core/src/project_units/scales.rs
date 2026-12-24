@@ -12,7 +12,7 @@
 use super::ProjectUnits;
 use crate::decoder::EntityDecoder;
 use crate::units::{
-    extract_plane_angle_to_radians, resolve_length_unit, try_extract_length_unit_scale,
+    extract_plane_angle_to_radians, resolve_length_unit_or_refuse, try_extract_length_unit_scale,
     try_extract_plane_angle_to_radians, LengthUnit,
 };
 
@@ -25,7 +25,8 @@ pub struct UnitScales {
     pub plane_angle_to_radians: f64,
     /// The `IFCPROJECT` express id the scales were resolved from, when found.
     pub project_id: Option<u32>,
-    /// The unusable length-unit factor geometry must refuse (#7678); `length_unit_scale` is then data-only.
+    /// The record whose unusable factor or read error prevented length-unit
+    /// resolution (#7678, #15025); geometry refuses and scaled lengths are omitted.
     pub length_unit_refused: Option<u32>,
 }
 
@@ -42,11 +43,11 @@ impl UnitScales {
         LengthUnit { scale: self.length_unit_scale, unusable_factor: self.length_unit_refused }
     }
 
-    /// Resolve BOTH scales against a COMPLETE entity index, with the data
-    /// path's policy: an undecodable project or assignment leaves the metre
-    /// and radian defaults, and an unusable length factor keeps main's value
-    /// in `length_unit_scale` while flagging `length_unit_refused` (D13: data
-    /// never refuses, geometry does).
+    /// Resolve BOTH scales against a COMPLETE entity index: an unusable length
+    /// factor or an unreadable `IfcProject` / `IfcUnitAssignment` / assigned
+    /// unit record flags `length_unit_refused` instead of silently defaulting
+    /// to metres (#7678, #15025). A project that declares no length unit still
+    /// resolves to metres (`1.0`, `length_unit_refused: None`).
     pub fn resolve_complete(decoder: &mut EntityDecoder, project_id: u32) -> Self {
         // Data-path lossless real admission (#7678 D13): an overflowing
         // ConversionFactor (`1.E400`) must parse as `f64::INFINITY` so
@@ -56,12 +57,12 @@ impl UnitScales {
         // The plane angle keeps the decoder's own strictness, as
         // `EntityDecoder::plane_angle_to_radians` does.
         let prev_strict = decoder.replace_strict_reals(false);
-        let unit = resolve_length_unit(decoder, project_id).ok();
+        let unit = resolve_length_unit_or_refuse(decoder, project_id);
         decoder.replace_strict_reals(prev_strict);
         let plane_angle_to_radians = extract_plane_angle_to_radians(decoder, project_id).unwrap_or(1.0);
         Self {
-            length_unit_scale: unit.map_or(1.0, |unit| unit.scale),
-            length_unit_refused: unit.and_then(|unit| unit.unusable_factor),
+            length_unit_scale: unit.scale,
+            length_unit_refused: unit.unusable_factor,
             plane_angle_to_radians,
             project_id: Some(project_id),
         }
@@ -111,17 +112,30 @@ impl UnitScales {
         let full_index = crate::build_entity_index(content);
         let mut full_decoder = EntityDecoder::with_index(content, full_index);
         full_decoder.share_read_failures(decoder);
-        // The one unit policy (#7678): an unusable factor is a refusal, not metres.
+        // Without a scan hint, confirm the project against the full index so a
+        // string decoy cannot be mistaken for an unreadable IfcProject (#15025).
+        let pid = match project_id_hint {
+            Some(id) => id,
+            None => match full_decoder.project_id() {
+                Some(id) => id,
+                None => return Self::default(),
+            },
+        };
+        let same_project = Some(pid) == project_id;
+        // The one unit policy (#7678, #15025): an unusable factor or unreadable
+        // project/assignment is a refusal, not metres.
         let unit = length
+            .filter(|_| same_project)
             .map(|scale| LengthUnit { scale, unusable_factor: None })
-            .or_else(|| resolve_length_unit(&mut full_decoder, pid).ok());
+            .unwrap_or_else(|| resolve_length_unit_or_refuse(&mut full_decoder, pid));
         Self {
-            length_unit_scale: unit.map_or(1.0, |unit| unit.scale),
-            length_unit_refused: unit.and_then(|unit| unit.unusable_factor),
+            length_unit_scale: unit.scale,
+            length_unit_refused: unit.unusable_factor,
             plane_angle_to_radians: angle
+                .filter(|_| same_project)
                 .or_else(|| extract_plane_angle_to_radians(&mut full_decoder, pid).ok())
                 .unwrap_or(1.0),
-            project_id,
+            project_id: Some(pid),
         }
     }
 }
@@ -151,9 +165,10 @@ impl ProjectUnits {
 
     /// The length and plane-angle scalars of the resolved project.
     ///
-    /// They equal [`UnitScales::resolve`]'s on a complete index and carry the
-    /// data path's value: main's, never a refusal. Geometry follows
-    /// [`LengthUnit::for_geometry`] on [`Self::length_unit`].
+    /// They equal [`UnitScales::resolve`]'s on a complete index; callers must
+    /// check [`UnitScales::length_unit_refused`] before applying
+    /// [`Self::length_unit_scale`]. Geometry follows [`LengthUnit::for_geometry`]
+    /// on [`Self::length_unit`].
     pub fn scales(&self) -> UnitScales {
         self.scales
     }

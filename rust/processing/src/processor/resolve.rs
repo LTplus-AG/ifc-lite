@@ -137,13 +137,8 @@ pub(super) fn resolve<'c>(
         lookup_time, skipped_entity_ids, filtered_void_index, schema_version, unit_scales,
     } = cancellation::prepare(content, req, &mut scanned);
     if let Some(quick) = scanned.quick.take().filter(|_| !req.is_cancelled()) {
-        let length_unit_scale = unit_scales.geometry_length_scale();
-        sink.on_bootstrap(&quick.finish(
-            content, &scanned.entity_index,
-            length_unit_scale,
-            &schema_version,
-            scanned.total_entities,
-        ));
+        let scale = if unit_scales.length_unit_refused.is_some() { f64::NAN } else { unit_scales.length_unit_scale };
+        sink.on_bootstrap(&quick.finish(content, &scanned.entity_index, scale, &schema_version, scanned.total_entities));
     }
 
     let preprocess_start = mark(Mark::PreprocessStart, Clock::now());
@@ -387,14 +382,14 @@ fn filter_phase(
 fn unit_phase(content: &[u8], s: &mut Scanned<'_>) -> UnitScales {
     let unit_scales = tracing::debug_span!(target: "ifc_lite_processing::processor", "unit_scale")
         .in_scope(|| crate::prepass::resolve_unit_scales(content, s.project_id, &mut s.decoder));
-    tracing::debug!(target: "ifc_lite_processing::processor",
-        length_unit_scale = unit_scales.length_unit_scale,
-        plane_angle_to_radians = unit_scales.plane_angle_to_radians,
-        "Resolved unit scales"
-    );
-    s.decoder.seed_unit_scales(
-        unit_scales.geometry_length_scale(),
-        unit_scales.plane_angle_to_radians,
-    );
+    if let Some(record_id) = unit_scales.length_unit_refused {
+        tracing::warn!(target: "ifc_lite_processing::processor", length_unit_refused = record_id,
+            "Project length unit cannot be read (Entity #{record_id}); geometry is refused");
+    } else {
+        tracing::debug!(target: "ifc_lite_processing::processor",
+            length_unit_scale = unit_scales.length_unit_scale,
+            plane_angle_to_radians = unit_scales.plane_angle_to_radians, "Resolved unit scales");
+    }
+    s.decoder.seed_unit_scales(unit_scales.geometry_length_scale(), unit_scales.plane_angle_to_radians);
     unit_scales
 }

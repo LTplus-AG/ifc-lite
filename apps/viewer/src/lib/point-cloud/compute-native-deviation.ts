@@ -114,7 +114,7 @@ function assertBvhModelsCurrent(
   state: ViewerState,
 ): void {
   if (!bvhModelsCurrent(snapshot, pendingBefore, state)) {
-    throw new ModelShapesChangedError({ name: snapshot[0]?.name ?? '' });
+    throw new ModelShapesChangedError({ id: snapshot[0]?.id ?? '', name: snapshot[0]?.name ?? '' });
   }
 }
 
@@ -220,19 +220,19 @@ export async function computeNativeDeviation(
     result = await withReleasedExportGeometry(async (context) => {
       const current = useViewerStore.getState();
       assertBvhModelsCurrent(modelsSnapshot, pendingBefore, current);
-      if (current.geometryContentVersion !== contentBefore) throw new ModelShapesChangedError({ name: modelsSnapshot[0]?.name ?? '' });
+      if (current.geometryContentVersion !== contentBefore) throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
       const meshes = collectDeviationMeshes(current, context);
       noteDeviationWrite(renderer);
       return renderer.computeDeviations({ maxRange: clipRange, meshes, forceRebuild: sourceChanged });
     }, modelIds);
     const postRead = useViewerStore.getState();
     assertBvhModelsCurrent(modelsSnapshot, pendingBefore, postRead);
-    if (postRead.geometryContentVersion !== contentBefore) throw new ModelShapesChangedError({ name: modelsSnapshot[0]?.name ?? '' });
+    if (postRead.geometryContentVersion !== contentBefore) throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
   } else {
     noteDeviationWrite(renderer);
     result = await renderer.computeDeviations({ maxRange: clipRange, forceRebuild: sourceChanged });
     const postDispatch = useViewerStore.getState();
-    if (postDispatch.geometryContentVersion !== contentBefore) throw new ModelShapesChangedError({ name: modelsSnapshot[0]?.name ?? '' });
+    if (postDispatch.geometryContentVersion !== contentBefore) throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
   }
   if (!placementSnapshotIsCurrent(placement, useViewerStore.getState())) throw new NativeDeviationError('deviationPanel.positionsChangedError');
   if (result.bvhTriangles === 0) throw new NativeDeviationError('deviationPanel.noMeshError');
@@ -260,7 +260,7 @@ export async function computeNativeDeviation(
   if (after.pointCloudDeviationRevision !== revision) throw new NativeDeviationReadError(revision, new Error('The native deviation run was superseded.'));
   if (!bvhModelsCurrent(modelsSnapshot, pendingBefore, after) || after.geometryContentVersion !== contentBefore) {
     invalidateOwnedRun(renderer, revision, after);
-    throw new ModelShapesChangedError({ name: modelsSnapshot[0]?.name ?? '' });
+    throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
   }
   if (!placementSnapshotIsCurrent(placement, after) || !after.pointCloudDeviationComputed) {
     invalidateOwnedRun(renderer, revision, after);

@@ -340,16 +340,14 @@ describe('whole numbers in edited records of a STEP export (#14819)', () => {
     }
   });
 
-  it('rounds nothing in the attribute next to the one that was set', async () => {
-    // IFC2X3 has the attributes of IfcPixelTexture in another order: a created record takes `Width` in the slot of `Height`.
+  it('rounds and names the attribute that was set where IFC2X3 has another order', async () => {
     const { file, changed } = await exportEdited((view) => {
       const { expressId } = view.createEntity('IfcPixelTexture', [true, true, '.TEXTURE.', null, 4, 4, 3, null]);
       view.setAttribute(expressId, 'Width', '2.5');
     }, { schema: 'IFC2X3' }, SOURCE.replace("(('IFC4'))", "(('IFC2X3'))"));
 
-    expect(file).toContain('IFCPIXELTEXTURE(');
-    expect(file).not.toMatch(/IFCPIXELTEXTURE\([^)]*4,3,3/);
-    expect(changed).toEqual([]);
+    expect(file).toContain('IFCPIXELTEXTURE(.T.,.T.,.TEXTURE.,$,3,4,3,$)');
+    expect(changed).toEqual([expect.stringMatching(/^Attribute Width of #\d+ \(IfcPixelTexture\): "2\.5" was written as 3/)]);
   });
 
   it('keeps no list of rounded values for a record without edits', () => {

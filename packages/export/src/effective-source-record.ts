@@ -56,7 +56,7 @@ export function effectiveSourceRecord(
     named,
     (schemaVersion as IfcSchemaVersion | undefined) || 'IFC4',
     true,
-    (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
+    (name, reason, refused) => { if (refused !== undefined) notWritten.push(`${name} = ${reason}`); },
   );
   if (result.unreadable) notWritten.push('the record\'s argument list does not scan, so no pending edit can be placed');
   return { text: result.text, notWritten, unreadable: result.unreadable };
@@ -108,7 +108,7 @@ export function effectiveCreatedRecord(
   if (named.size > 0 || (positional && positional.size > 0)) {
     args = applyOverlayEntityOverrides(
       args, type, named, positional, schema,
-      (name, value) => notWritten.push(`${name} = ${JSON.stringify(value)} is not a number and the slot is REAL-typed`),
+      (name, reason, refused) => { if (refused !== undefined) notWritten.push(`${name} = ${reason}`); },
     );
   }
   const upper = type.toUpperCase();

@@ -92,7 +92,7 @@ export interface SourceIterationContext {
     attributeMutations: Map<string, string> | undefined,
     sourceSchema: IfcSchemaVersion,
     overlayActive: boolean,
-    onRejected?: (attrName: string, value: string) => void,
+    onRejected?: (attrName: string, reason: string, refused?: string) => void,
   ) => SourceLineMutations;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  the overlay-created-entities block. */

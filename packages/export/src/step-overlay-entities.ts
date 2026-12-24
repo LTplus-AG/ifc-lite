@@ -51,6 +51,7 @@ import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
+import type { OnRejected } from './step-attribute-serializers.js';
 import { noteRoundedRecord, noteSlot, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
@@ -70,7 +71,7 @@ export interface OverlayEntitiesContext {
     attributeOverrides: Map<string, string> | null,
     positionalOverrides: Map<number, IfcAttributeValue> | null,
     schemaVersion: ExportPass['sourceSchema'],
-    onRejected?: (attrName: string, value: string) => void,
+    onRejected?: OnRejected,
     rounded?: RoundedSlots,
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
@@ -194,15 +195,11 @@ export function writeOverlayCreatedEntities(
         attributeOverrides,
         positionalOverrides,
         pass.sourceSchema,
-        // Overlay-created entities report a rejected REAL edit exactly as
+        // Overlay-created entities report a rejected edit exactly as
         // source-backed ones do. Without this the slot was kept and NOTHING
         // was said - the silent discard this whole change exists to
         // prevent, surviving in the one path that had no test.
-        (attr, value) =>
-          pass.warnings.push(
-            `entity #${entity.expressId}: attribute ${attr} not written - ` +
-              `${JSON.stringify(value)} is not a number and the slot is REAL-typed`,
-          ),
+        (attr, reason) => pass.warnings.push(`entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
         rounded,
       );
     }

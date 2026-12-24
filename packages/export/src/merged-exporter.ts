@@ -11,10 +11,9 @@
  */
 
 import { changesInFile } from './rounded-records.js';
-import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
-import { asSourceBytes, parseSourceHeader } from '@ifc-lite/parser';
+import { asSourceBytes, parseSourceHeader, type IfcDataStore, type IfcSourceBytes } from '@ifc-lite/parser';
 import { buildMergedHeader, mergedEnums } from './merged-header.js';
-import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
+import { collectReferencedEntityIds, getVisibleEntityIds, hostedFeatureExcludedWarnings } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
 import { MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
@@ -25,7 +24,7 @@ import { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import { assembleStepBytes, assembleStepBlob } from './step-file-assembly.js';
 import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
 import { getCompleteEntityIndex, type CompleteEntityIndex } from './entity-iteration.js';
-import { bakeMutatedModels, needsBake } from './merged-bake.js';
+import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
 import { modelsToMerge } from './merged-repeated-ids.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
@@ -126,6 +125,7 @@ export class MergedExporter {
 
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
+      for (const w of hostedFeatureExcludedWarnings(visibility?.excludedHostedFeatureIds, model.dataStore)) normalizeWarnings.push(`${mergeWarningLabel(model, models)}: ${w}`);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
@@ -268,6 +268,7 @@ export class MergedExporter {
 
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
+      for (const w of hostedFeatureExcludedWarnings(visibility?.excludedHostedFeatureIds, model.dataStore)) normalizeWarnings.push(`${mergeWarningLabel(model, models)}: ${w}`);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
@@ -363,15 +364,14 @@ export class MergedExporter {
     source: IfcSourceBytes,
   ): ModelVisibility | null {
     if (!options.visibleOnly) return null;
-    const hiddenIds = options.hiddenEntityIdsByModel?.get(model.id) ?? new Set<number>();
-    const isolatedIds = options.isolatedEntityIdsByModel?.get(model.id) ?? null;
-    const { roots, hiddenProductIds } = getVisibleEntityIds(model.dataStore, hiddenIds, isolatedIds);
+    const hiddenIds = options.hiddenEntityIdsByModel?.get(model.id) ?? new Set<number>(), isolatedIds = options.isolatedEntityIdsByModel?.get(model.id) ?? null;
+    const { roots, hiddenProductIds, excludedHostedFeatureIds } = getVisibleEntityIds(model.dataStore, hiddenIds, isolatedIds);
     const included = collectReferencedEntityIds(roots, source, completeIndex, hiddenProductIds);
     // @raw-entity-enumeration-ok style rescue for included geometry reads the materialized merge input after overlay baking
     collectStyleEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
     // @raw-entity-enumeration-ok IFCMAPCONVERSION/IFCPROJECTEDCRS rescue reads the materialized merge input after overlay baking
     collectGeoreferencingEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
-    return { included, hiddenProductIds, selectedIds: isolatedIds };
+    return { included, hiddenProductIds, selectedIds: isolatedIds, excludedHostedFeatureIds };
   }
 
   private findInfrastructureEntities(dataStore: IfcDataStore): Map<string, number[]> {

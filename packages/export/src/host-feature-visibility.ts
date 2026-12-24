@@ -122,7 +122,15 @@ export function propagateOpeningVisibility(
   hiddenIds: Set<number>,
   isolatedIds: Set<number> | null,
   index?: EffectiveEntityIndex,
-): void {
+): Set<number> {
+  const excludedSelected = new Set<number>();
+  const dropFromRoots = (id: number): void => {
+    const wasRoot = roots.delete(id);
+    hiddenProductIds.add(id);
+    if (wasRoot && isolatedIds !== null && isolatedIds.has(id) && !hiddenIds.has(id)) {
+      excludedSelected.add(id);
+    }
+  };
   const source = dataStore.source;
   const sourceBytes = source && source.byteLength > 0 ? asSourceBytes(source) : null;
   // @raw-entity-enumeration-ok Step export supplies effective relationship buckets; MergeExporter reparses edits before this fallback
@@ -242,7 +250,7 @@ export function propagateOpeningVisibility(
     }
   }
 
-  if (edges.length === 0 && listedEdges.length === 0) return;
+  if (edges.length === 0 && listedEdges.length === 0) return excludedSelected;
 
   const { sccs, compOf } = computeSccs(nodes, outgoing);
   const compCount = sccs.length;
@@ -309,8 +317,7 @@ export function propagateOpeningVisibility(
     if (comp === undefined || activeComp[comp] === 0) continue;
     if (supported.has(featureId) || isUnconditionalRoot(featureId)) continue;
     if (!roots.has(featureId) && !hiddenProductIds.has(featureId)) continue;
-    hiddenProductIds.add(featureId);
-    roots.delete(featureId);
+    dropFromRoots(featureId);
   }
 
   if (listedEdges.length > 0) {
@@ -339,8 +346,7 @@ export function propagateOpeningVisibility(
         .filter((id) => validHosts.get(id)?.every((host) => hiddenProductIds.has(host)));
       for (const id of [...(listedOutgoing.get(hidden[head]) ?? []), ...orphaned]) {
         if (seen.has(id) || isUnconditionalRoot(id) || (!roots.has(id) && !hiddenProductIds.has(id))) continue;
-        hiddenProductIds.add(id);
-        roots.delete(id);
+        dropFromRoots(id);
         seen.add(id);
         hidden.push(id);
       }
@@ -354,4 +360,5 @@ export function propagateOpeningVisibility(
     if (!hiddenProductIds.has(hostId) && !hiddenProductIds.has(featureId)) visibleRelations.add(relId);
   }
   for (const { relId } of pairs) if (!visibleRelations.has(relId)) roots.delete(relId);
+  return excludedSelected;
 }

@@ -136,6 +136,8 @@ function streamedModel(selected: { id: number | null; ids: Set<number> }, option
     lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
   });
   const session = new AbortController(), lost: Error[] = [];
+  /** What the session does with its model when it ends, whatever the reason. */
+  const end = () => { session.abort(); store.endSession(); };
   if (options.indexed !== false) {
     store.updateIndex(new EntityBlockIndex(64), 1000, 1);
     bindTileLayerIndex({
@@ -143,11 +145,11 @@ function streamedModel(selected: { id: number | null; ids: Set<number> }, option
       isActiveLayer: () => true, store, tiles: [], boundsMinYup: CITY.min, boundsMaxYup: CITY.max, meshers, opfs: {},
       signal: session.signal, onWarning: assert.fail,
       // The real session ends a moment later too, not within this call.
-      onStorageLost: (error: Error) => { lost.push(error); void Promise.reject(error).catch(() => session.abort()); },
+      onStorageLost: (error: Error) => { lost.push(error); void Promise.reject(error).catch(end); },
     } as unknown as Parameters<typeof bindTileLayerIndex>[0]);
   }
   useViewerStore.getState().updateModel('large', { ifcDataStore: store });
-  return { ...view, meshed, session, lost };
+  return { ...view, meshed, session, lost, end };
 }
 
 function toasts() {
@@ -334,6 +336,19 @@ it('stored files that are gone end the session instead of blaming the selection 
   assert.equal(logged.mock.callCount(), 0);
   assert.deepEqual(view.settledTarget(), before);
 });
+
+for (const indexed of [true, false]) {
+  it(`Frame asks to load the file again once the session has ended ${indexed ? 'after' : 'during'} indexing (#14898)`, async () => {
+    const shown = toasts();
+    const view = streamedModel({ id: 448, ids: new Set() }, { indexed });
+    const before = view.settledTarget();
+    view.end();
+    assert.equal(await view.callbacks.frameSelection?.(), false);
+    assert.deepEqual(shown, ['This model can no longer be read. Load the file again to zoom to elements']);
+    assert.deepEqual(view.meshed, []);
+    assert.deepEqual(view.settledTarget(), before);
+  });
+}
 
 for (const end of ['the model or its 3D view goes away', 'something else is selected'] as const) {
   it(`Frame ends without a message when ${end} (#14750)`, async () => {

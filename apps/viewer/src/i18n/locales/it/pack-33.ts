@@ -86,6 +86,7 @@ export const pack33It = {
   "unboundedStreaming.frame.noGeometry": "La selezione non ha una geometria propria su cui eseguire lo zoom",
   "unboundedStreaming.frame.incomplete": "Non è stato possibile misurare tutti gli elementi selezionati: alcuni potrebbero trovarsi fuori dalla vista",
   "unboundedStreaming.frame.failed": "Impossibile determinare la posizione della selezione nel modello",
+  "unboundedStreaming.frame.ended": "Questo modello non può più essere letto. Carica di nuovo il file per eseguire lo zoom sugli elementi",
   "modelLoad.partUnreadable": "Una parte di “{model}” non è stata letta e manca nella vista 3D. Prova ad aprire di nuovo il file.",
   "modelLoad.shapesUnreadable": "Alcune forme di “{model}” non sono state lette, quindi non c’è un risultato completo. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file e ripeti la verifica.",
   "modelLoad.storeysKeptMoving": "I piani hanno continuato a spostarsi durante il controllo, quindi non c’è un risultato. Ripetilo quando sono fermi.",

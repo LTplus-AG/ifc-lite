@@ -88,6 +88,7 @@ export const pack27Fr = {
   "unboundedStreaming.frame.noGeometry": "La sélection n’a pas de géométrie propre sur laquelle zoomer",
   "unboundedStreaming.frame.incomplete": "Tous les éléments sélectionnés n’ont pas pu être mesurés ; certains peuvent se trouver hors de la vue",
   "unboundedStreaming.frame.failed": "Impossible de déterminer la position de la sélection dans le modèle",
+  "unboundedStreaming.frame.ended": "Ce modèle ne peut plus être lu. Chargez à nouveau le fichier pour zoomer sur des éléments",
   "modelLoad.partUnreadable": "Une partie de « {model} » n’a pas pu être lue et manque dans la vue 3D. Essayez de rouvrir le fichier.",
   "modelLoad.shapesUnreadable": "Certaines formes de « {model} » n’ont pas pu être lues, il n’y a donc pas de résultat complet. Si un aperçu d’apparence est ouvert, appliquez-le ou annulez-le d’abord. Sinon, rouvrez le fichier et relancez la vérification.",
   "modelLoad.storeysKeptMoving": "Les étages n’ont pas cessé de bouger pendant l’analyse, il n’y a donc pas de résultat. Relancez-la lorsqu’ils ne bougent plus.",

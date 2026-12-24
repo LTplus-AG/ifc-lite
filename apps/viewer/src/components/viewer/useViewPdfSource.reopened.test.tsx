@@ -52,3 +52,17 @@ it('#14770 a hidden model without a readable copy does not refuse the view PDF; 
   await settle();
   assert.equal(result.status, 'ready');
 });
+
+it('#14752 a view PDF opened between the drawn scene and its data loads until the shapes are there, and has no empty sheet', async (t) => {
+  const box = document.createElement('div'), root = createRoot(box);
+  t.after(() => act(async () => root.unmount()));
+  await firstOpening();
+  await reopen({ async inGap() {
+    await act(async () => root.render(<Dialog />));
+    assert.equal(useViewerStore.getState().models.get(MODEL)?.geometryResult, null, 'drawn, and nothing read yet');
+    assert.deepEqual([result.status, result.source], ['loading', null]);
+  } });
+  for (let i = 0; i < 200 && result.status === 'loading'; i++) await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 5); }));
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(drawn(), [1, 2, 3, 4, 5, 5]);
+});

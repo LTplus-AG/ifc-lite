@@ -28,6 +28,7 @@ import {
 } from '../components/viewer/sceneSnapshotOwnership.js';
 import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { runAfterModelSettled } from '../lib/perf/afterLoad.js';
@@ -116,6 +117,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let typeToken: object | null = null;
   let matchedEntry: OpfsManifestEntry | null = null;
   let retainedRead: RetainedOpfsRead | null = null;
+  let sceneRead: (() => void) | undefined; // ends the wait of whoever needs the drawn model's shapes
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
@@ -182,9 +184,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return 'miss';
     }
 
-    // An empty viewer has no open model to protect, so a stored scene its writer cleared of World View draws
-    // from gpu.bin alone and decodes the rest after its first frame. Everything else validates every section
-    // before it can replace what is open.
+    // An empty viewer has no open model to protect, so a stored scene its writer cleared of World View draws from gpu.bin
+    // alone and decodes the rest after its first frame. Everything else validates every section before it replaces what is open.
     const drawFirst = entry.worldView === false && !viewerHoldsModel();
     const stream = retainedRead ??= readOpfsSnapshotFiles(entry);
     const metadata = Promise.all([trace.span('cache.read', () => stream.meta), stream.source]);
@@ -295,6 +296,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const firstVisible = recordFirstVisible(trace, trace.milestone('geometry.firstAppend'));
 
     if (!sections) {
+      sceneRead = storedSceneDrawn(modelId);
       // The scene is complete: let it paint before any metadata work. A hidden tab paints nothing to wait for.
       if (document.visibilityState !== 'hidden') await firstVisible.then(yieldToTask);
       sections = await decodeMetadata();
@@ -317,8 +319,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const adoptedEntry = entry;
     backOpfsAnalysis(dataStore, sections, adoptedEntry);
 
-    // Geometry, metadata, registry and load end go out in one synchronous block, so React renders the
-    // finished model once instead of once per store write.
+    // Geometry, metadata, registry and load end go out in one synchronous block: React renders the finished model once.
     let totalMs: number | null = null;
     await trace.span('load.finalize', () => finalizeModel(
       dataStore,
@@ -391,7 +392,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     await cleanupOnMiss(true);
     return 'miss';
   } finally {
-    retainedRead?.release();
+    sceneRead?.(); retainedRead?.release();
   }
 }
 

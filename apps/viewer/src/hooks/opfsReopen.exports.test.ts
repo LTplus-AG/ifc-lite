@@ -108,9 +108,41 @@ it('#14770 every export writes the same shapes when the file is opened again', a
   const first = await outputs();
   assert.equal((first.shapes as { totalTriangles: number }).totalTriangles, 72, 'three ordinary boxes and three instanced ones');
   assert.deepEqual(['ifcx', 'glb', 'kmz', 'viewPdf'].map((name) => (first[name] as unknown[]).length), [5, 6, 6, 6], 'IFCX writes one shape per element');
-  await reopen();
-  assert.deepEqual(await outputs(), first);
-  assert.equal(model().geometryResult.meshes.length, 0, 'an export does not keep the shapes in memory');
+  for (const drawFirst of [true, false]) {
+    await reopen({ drawFirst });
+    assert.deepEqual(await outputs(), first);
+    assert.equal(model().geometryResult.meshes.length, 0, 'an export does not keep the shapes in memory');
+  }
+});
+
+/** What can be asked for while the model is drawn but still empty: an export of all that is visible. */
+const startInGap = () => {
+  const { models } = state();
+  assert.ok(models.get(MODEL) && !models.get(MODEL)?.geometryResult && !models.get(MODEL)?.ifcDataStore, 'on screen, and nothing read yet');
+  return Promise.allSettled([EXPORTS.shapes(), EXPORTS.viewPdf()]);
+};
+
+it('#14752 an export asked for between the drawn scene and its data has every shape, and so has one at the first moment of the data', async () => {
+  await firstOpening();
+  const first = await outputs();
+  let early: ReturnType<typeof startInGap> | undefined, atOnce: ReturnType<typeof outputs> | undefined;
+  await reopen({ inGap() {
+    early = startInGap();
+    const stop = useViewerStore.subscribe(({ models }) => { if (models.get(MODEL)?.geometryResult) { stop(); atOnce = outputs(); } });
+  } });
+  assert.deepEqual(await early, [first.shapes, first.viewPdf].map((value) => ({ status: 'fulfilled', value })));
+  assert.deepEqual(await atOnce, first);
+});
+
+it('#14752 an export asked for in between refuses when the copy cannot be read, and ends when the scene is taken away again', async () => {
+  await firstOpening();
+  let early: ReturnType<typeof startInGap> | undefined;
+  await reopen({ inGap() { disk.files.set('cpu.bin', new ArrayBuffer(64)); early = startInGap(); } });
+  for (const result of await early ?? []) assert.match(String(result.status === 'rejected' && result.reason), /“house” could not be read/);
+
+  await firstOpening();
+  await assert.rejects(reopen({ inGap() { disk.files.set('meta.bin', new ArrayBuffer(64)); early = startInGap(); } }), /the stored copy was used/);
+  assert.deepEqual((await early)?.[1], { status: 'fulfilled', value: [] }, 'nothing is drawn, so nothing is on the sheet');
 });
 
 it('#14770 an export refuses when the stored copy cannot be read, instead of writing the shapes it has', async () => {

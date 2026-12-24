@@ -25,6 +25,7 @@ import {
 import { readViewPdfSource, viewPdfModelIds } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { drawsStoredMeshes, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { geometryReleased, withReleasedExportGeometry } from '@/utils/instancedExport';
 
 type ViewPdfSource = ReturnType<typeof readViewPdfSource>;
@@ -42,7 +43,7 @@ export function useViewPdfSource(open: boolean, triggers: readonly unknown[]): V
   const hasGpuBatches = Boolean(getGlobalRenderer()?.getScene()?.hasGpuTessellatedBatches?.());
   const gpuPending = hasPendingGpuParametricBlobs();
   const hasGpuGeometry = hasGpuBatches || hasRetainedGpuParametricBlobs();
-  const needsAsyncReadback = geometryReleased() || hasGpuGeometry || [...useViewerStore.getState().models.values()].some(drawsStoredMeshes);
+  const needsAsyncReadback = geometryReleased() || hasGpuGeometry || storedSceneRead() !== undefined || [...useViewerStore.getState().models.values()].some(drawsStoredMeshes);
   const resident = useMemo(
     () => (open && !gpuPending && !needsAsyncReadback ? readViewPdfSource(useViewerStore.getState()) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- invalidation triggers, values read from getState().

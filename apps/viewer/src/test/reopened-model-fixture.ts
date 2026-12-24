@@ -71,8 +71,8 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
   occurrences.map(([entityId, x, alpha = 1]) => ({ templateIndex: 0, entityId, color: [0, 1, 0, alpha] as const, transform: [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
 );
 
-/** The stand-in disk the reopen's I/O worker reads. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>() };
+/** The stand-in disk the reopen's I/O worker reads; `meta.bin` and `source.bin` wait for `metadata`. */
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve() };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -81,8 +81,11 @@ class DiskWorker {
     const { id } = request;
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
     if (request.kind === 'readFiles') {
-      for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
-      send({ kind: 'done', id, ok: true });
+      const serve = (metadata: boolean) => {
+        for (const name of request.files) if ((name === 'meta.bin' || name === 'source.bin') === metadata) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
+      };
+      serve(false);
+      void disk.metadata.then(() => { serve(true); send({ kind: 'done', id, ok: true }); });
     } else if (request.kind === 'reclaimGeneration') {
       send({ kind: 'done', id, ok: true });
     } else if (!['init', 'touchEntry', 'deleteEntry'].includes(request.kind)) {
@@ -164,10 +167,24 @@ END-ISO-10303-21;`;
   return scene;
 }
 
-/** Open the same file again: served from the stored copy, into an empty scene. */
-export async function reopen(): Promise<Scene> {
+/**
+ * Open the same file again: served from the stored copy, into an empty scene. It draws before it reads the rest of the
+ * copy (#14752), unless `drawFirst` is false. `inGap` runs between the two, with the scene drawn and the model still empty.
+ */
+export async function reopen({ drawFirst = true, inGap }: { drawFirst?: boolean; inGap?: () => void | Promise<void> } = {}): Promise<Scene> {
   const scene = newScene();
   show(scene);
+  for (const entry of Object.values(disk.entries)) { if (drawFirst) entry.worldView = false; else delete entry.worldView; }
+  let gap: Promise<void> | undefined;
+  disk.metadata = inGap ? new Promise((read) => {
+    const draw = scene.commitDirectSnapshot.bind(scene);
+    scene.commitDirectSnapshot = (...args) => {
+      const drawn = draw(...args);
+      gap = new Promise((done) => { setTimeout(done, 20); }).then(inGap); // past the first frame
+      void gap.then(read, read);
+      return drawn;
+    };
+  }) : Promise.resolve();
   federationRegistry.clear();
   useViewerStore.setState({ ...fixtureModels(), geometryResult: null, ifcDataStore: null, modelPlacement: emptyPlacementState() });
   let geometry: GeometryResult | null = null;
@@ -183,6 +200,8 @@ export async function reopen(): Promise<Scene> {
     settleLoadUi() {}, revalidateServedCacheHit: async () => {},
     watchLoadSupersession: () => ({ signal: new AbortController().signal, stop() {} }),
   });
+  await gap; // its failure first
+  assert.equal(Boolean(gap), Boolean(inGap), 'the scene was drawn before the rest was read');
   assert.equal(outcome, 'served', 'the stored copy was used');
   assert.equal((geometry as GeometryResult | null)?.meshes.length, 0, 'no mesh was read back at opening');
   return scene;

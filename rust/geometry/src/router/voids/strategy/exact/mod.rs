@@ -8,6 +8,7 @@
 
 use crate::csg::ClippingProcessor;
 use crate::program::openings::execute::Execution;
+use crate::router::voids::strategy::inner::HostPose;
 use crate::router::voids::CutterKind;
 use crate::{Mesh, Point3};
 use rustc_hash::FxHashMap;
@@ -71,6 +72,7 @@ pub(in crate::router::voids) struct CutContext<'a> {
     /// The host's bounds before the exact passes (the extension reference).
     pub(in crate::router::voids) wall_min: Point3<f64>,
     pub(in crate::router::voids) wall_max: Point3<f64>,
+    pub(in crate::router::voids) pose: &'a HostPose<'a>,
 }
 
 /// How the per-opening loop continues after a sequential cut.

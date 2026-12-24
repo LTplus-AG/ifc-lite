@@ -10,6 +10,7 @@ mod exit_cap_far_field;
 mod extend;
 pub(super) mod host_vertices;
 mod membrane;
+pub(super) use exit_cap::BAND_FRACTION;
 
 use super::{CutterKind, GeometryRouter, NORMALIZE_EPSILON};
 use crate::math::aabb::Aabb3;

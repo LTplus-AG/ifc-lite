@@ -11,6 +11,9 @@ use crate::csg::ClippingProcessor;
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3};
 
+mod pose;
+pub(in crate::router::voids) use pose::HostPose;
+
 impl Execution {
     /// The frame-local chain: stage B (WallLocalFrame, facet weld, RectFast),
     /// then the exact tail (stage C) and its post passes (stage D), in the
@@ -73,9 +76,9 @@ impl Execution {
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
         // host and before the dense-host subdivision (see `rect_fast`). Only the
         // wall-frame call comes with `allow_local_frame` off: a turned wall.
-        let turned = !allow_local_frame;
+        let pose = HostPose::new(&mesh, !allow_local_frame);
         if let Some(fast) =
-            rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, turned)
+            rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, &pose)
         {
             return fast;
         }
@@ -111,7 +114,7 @@ impl Execution {
         // On the unified exact path every opening is a cheap box-vs-host cut, so
         // a budget-skipped opening is a correctness bug, not a perf guard.
 
-        let prepared = exact::prepare::cutters(self, ctx, wall_min, wall_max, &original_host);
+        let prepared = exact::prepare::cutters(self, ctx, (wall_min, wall_max), &original_host, &pose);
         let all_openings: Vec<&CutterKind> = prepared.ordered();
 
         // DISJOINT-CUTTER BATCHING: group cutters whose pad-inflated AABBs are
@@ -129,7 +132,7 @@ impl Execution {
         // loop below with its full #635 fallback / engulf / redundant-void machinery.
         let tail = ExactTail::new(result, all_openings);
         let (result, host_mutated) = tail.run(CutContext {
-            execution: self, clipper: &clipper, wall_min, wall_max,
+            execution: self, clipper: &clipper, wall_min, wall_max, pose: &pose,
             original_host: &original_host,
             #[cfg(feature = "csg_manifold_gate")]
             unextended_rectangles: &prepared.unextended_rectangles,

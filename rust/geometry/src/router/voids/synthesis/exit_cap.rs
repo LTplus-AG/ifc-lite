@@ -38,7 +38,7 @@ const CAP_PARALLEL_COS: f64 = 0.985;
 /// of extent the tolerance stops scaling and is a flat 1e-3, so the same
 /// geometry authored in metres and in millimetres does NOT get the same
 /// relative slack.
-const BAND_FRACTION: f64 = 1.0e-3;
+pub(in crate::router::voids) const BAND_FRACTION: f64 = 1.0e-3;
 
 /// Fraction of a cutter's own span occupied by the cap RING: the vertices near
 /// enough to a cap to be moved with it, in

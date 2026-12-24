@@ -30,7 +30,7 @@ impl ExactState {
     /// openings), cut the opening's axis-aligned bounding box instead, unless
     /// the engulf or redundant-void guard suppresses it.
     pub(super) fn fallback_635(&mut self, result: &mut Mesh, context: CutContext<'_>, fallback: Fallback<'_>) {
-        let CutContext { execution, clipper, wall_min, wall_max, .. } = context;
+        let CutContext { execution, clipper, wall_min, wall_max, pose, .. } = context;
         let Fallback { opening_mesh, open_min_pt, open_max_pt, extrusion_dir, tri_before, failures_before, csg_unchanged, .. } =
             fallback;
         // A tessellated cutter carries no direction, so the box takes the
@@ -55,7 +55,7 @@ impl ExactState {
             return;
         }
         let (final_min, final_max) =
-            execution.extend_opening_along_direction(open_min_pt, open_max_pt, wall_min, wall_max, dir);
+            execution.extend_opening_along_direction(open_min_pt, open_max_pt, wall_min, wall_max, dir, || pose.lies_flat());
         // Near-engulf guard. When CSG returned the host *unchanged*
         // (no cut) AND the opening's AABB covers the whole wall on
         // every axis, the rectangular fallback would cut that

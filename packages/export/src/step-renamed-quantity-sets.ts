@@ -17,8 +17,8 @@ import { entityLineText, getElementQuantityName, type PropertySetContext } from 
  * top. An extractor that reads the session gives nothing to bring together.
  *
  * `edited` holds the names the session edited. An edit made under the old name
- * counts for the renamed set, so its current name is added. A set deleted under
- * its new name is gone, whatever the extractor says.
+ * counts for the renamed set, so its current name is added. A set recorded as
+ * deleted under its new name is gone, whatever the extractor says.
  */
 export function withCurrentSetNames(
   ctx: PropertySetContext,
@@ -50,4 +50,29 @@ export function withCurrentSetNames(
       .map(set => set === stale ? { ...stale, name, quantities: [...quantities.values()] } : set);
   }
   return result;
+}
+
+/**
+ * Whether the session deleted the quantity set `setId` of an element. Its name
+ * now is `name`, and `sets` are the sets the element still has.
+ *
+ * A view that reads the file alone knows a renamed set by its old name, and
+ * records a deletion under that one (#14842). It counts when the view no longer
+ * gives the set: a view that reads the session gives it back under the new name.
+ */
+export function quantitySetDeleted(
+  ctx: PropertySetContext,
+  entityId: number,
+  setId: number,
+  name: string | null,
+  sets: readonly QuantitySet[],
+): boolean {
+  if (!name) return false;
+  const deleted = (setName: string) => ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName) === true;
+  if (deleted(name)) return true;
+  const line = entityLineText(ctx, setId);
+  const before = setNameOfLine(line, 'IFCELEMENTQUANTITY');
+  if (line === null || !before || before === name || !deleted(before)) return false;
+  const globalId = readLeadingGuid(line);
+  return !sets.some(set => globalId === null ? set.name === name : set.globalId === globalId);
 }

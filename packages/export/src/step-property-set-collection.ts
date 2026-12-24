@@ -18,7 +18,7 @@ import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySet
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { overlayPropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import type { DefinedRelation } from './step-relation-splits.js';
+import { overlayPropertyBase } from './step-overlay-property-base.js'; import { quantitySetDeleted, withCurrentSetNames } from './step-renamed-quantity-sets.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
@@ -336,8 +336,7 @@ export function collectPropertyAndQuantitySetMutations(
       for (const { relId, psetId: relatedPsetId } of rels) {
         // Empty set names are skipped upstream at step-collection.ts:135.
         const qsetName = getElementQuantityName(ctx, relatedPsetId);
-        const deleted = qsetName !== null && qsetName.length > 0
-          && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
+        const deleted = quantitySetDeleted(ctx, entityId, relatedPsetId, qsetName, allQsets);
         const regenerated = qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName);
         if (regenerated) {
           const noted = noteSourceSet(replaces, qsetName, relatedPsetId, relId);

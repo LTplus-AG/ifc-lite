@@ -106,8 +106,14 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#14842 a renamed quantity 
     it('a set deleted under its new name is gone', async () => {
       const s = await open(model(schema), extractor);
       s.view.setAttribute(QSET, 'Name', 'R');
-      s.view.deleteQuantitySet(1, 'R');
-      expect(quantities(await open(save(s, schema)))).toEqual([]);
+      // Only a view that reads the session finds the set as `R`; the others get the deletion from one that does.
+      const origin = extractor === 'live' ? s : await open(model(schema));
+      if (origin !== s) origin.view.setAttribute(QSET, 'Name', 'R');
+      const deletion = origin.view.deleteQuantitySet(1, 'R');
+      if (origin !== s) s.view.applyMutations([deletion]);
+      const file = await open(save(s, schema));
+      expect(quantities(file)).toEqual([]);
+      expect(properties(file)).toEqual(['P{Keep=kept,N=a}']);
     });
 
     it('a rename alone keeps the record of the file', async () => {
@@ -129,6 +135,24 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#14842 a renamed quantity 
       setLength(s, 'Q2', 7);
       expect(quantities(await open(save(s, schema)))).toEqual(['Q2{L=7}', 'R{L=5,Untouched=3}']);
     });
+  });
+
+  it('a set deleted under the old name, which a view of the file alone still gives, is gone', async () => {
+    const s = await open(model(schema), 'file');
+    s.view.setAttribute(QSET, 'Name', 'R');
+    expect(quantities(s)).toEqual(['Q{L=5,Untouched=3}']);
+    s.view.deleteQuantitySet(1, 'Q');
+    expect(quantities(s)).toEqual([]);
+    const file = await open(save(s, schema));
+    expect(quantities(file)).toEqual([]);
+    expect(properties(file)).toEqual(['P{Keep=kept,N=a}']);
+  });
+
+  it('a set renamed after its deletion is saved as the view shows it', async () => {
+    const s = await open(model(schema));
+    s.view.deleteQuantitySet(1, 'Q');
+    s.view.setAttribute(QSET, 'Name', 'R');
+    expect(quantities(await open(save(s, schema)))).toEqual(quantities(s));
   });
 
   it('a copy of the wall that shares the set keeps the untouched quantities', async () => {

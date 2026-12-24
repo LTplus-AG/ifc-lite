@@ -83,3 +83,74 @@ it('replays a record of an earlier version, which has no size', () => {
   replay(record, 'redo');
   expect(read()).toMatchObject({ value: 31, unit: 'ft' });
 });
+
+describe('a target of its own that cannot check a size', () => {
+  /** `shows`: what it reads there; left out, it can only write. */
+  function plain(shows?: Quantity) {
+    const written: unknown[] = [];
+    const target = {
+      setQuantity: (...args: unknown[]) => { written.push(args.slice(3, 6)); },
+      ...(shows && { getQuantitiesForEntity: () => [{ name: SET, quantities: [shows] }] }),
+    };
+    return { target, written };
+  }
+
+  it.each(records(ODD))('refuses %s, and writes nothing, where the symbol means another size', (_, record, direction) => {
+    for (const shows of [undefined, length(), FOOT]) {
+      const { target, written } = plain(shows);
+      expect(() => replayQuantityMutation(target, record, direction)).toThrow('the recorded "ft" is 0.3 in SI units');
+      expect(written).toEqual([]);
+    }
+  });
+
+  it('writes the symbol where it means the recorded size, and for a record without a size', () => {
+    const { unitSiScale: _, ...early } = open(ODD).set(31, 'ft');
+    for (const [record, shows] of [[open(ODD).set(31, 'ft'), ODD], [open(FOOT).set(31, 'ft'), undefined], [early, undefined]] as const) {
+      const { target, written } = plain(shows);
+      replayQuantityMutation(target, record);
+      expect(written).toEqual([[31, QuantityType.Length, 'ft']]);
+    }
+  });
+});
+
+// #15146: these two methods use different units after an edit. The reader
+// shows the overlay, but writing the file's symbol restores its original size.
+describe('a wrapper forwarding only the quantity reader and setter', () => {
+  function wrapped() {
+    const session = open(ODD);
+    const { view } = session;
+    const target = {
+      getQuantitiesForEntity: view.getQuantitiesForEntity.bind(view),
+      setQuantity: view.setQuantity.bind(view),
+    };
+    return { ...session, target };
+  }
+
+  it('undoes a change to cm in the native 0.3 m foot', () => {
+    const { set, read, target } = wrapped();
+    const edit = set(3, 'cm');
+    expect(read().unit).toBe('cm');
+    expect(read().explicitUnitSiScale).toBeUndefined();
+    replayQuantityMutation(target, edit, 'undo', true);
+    expect(read()).toMatchObject({ value: 30, explicitUnit: 'ft', explicitUnitSiScale: 0.3 });
+  });
+
+  it.each(records(FOOT))('refuses %s before writing when cm hides a different native foot', (_, record, direction) => {
+    const { set, read, view, target } = wrapped();
+    set(3, 'cm');
+    const before = read();
+    const history = view.getMutations().length;
+    expect(() => replayQuantityMutation(target, record, direction)).toThrow('the recorded "ft" is 0.3048 in SI units');
+    expect(read()).toEqual(before);
+    expect(view.getMutations()).toHaveLength(history);
+  });
+
+  it('resolves a deleted member against its source until its whole set is deleted', () => {
+    const { view, target } = wrapped();
+    const record = open(FOOT).set(31);
+    view.deleteQuantity(1, SET, 'Length');
+    expect(() => replayQuantityMutation(target, record)).toThrow('the recorded "ft" is 0.3048 in SI units');
+    view.deleteQuantitySet(1, SET);
+    expect(() => replayQuantityMutation(target, open(ODD).set(31))).toThrow('the recorded "ft" is 0.3 in SI units');
+  });
+});

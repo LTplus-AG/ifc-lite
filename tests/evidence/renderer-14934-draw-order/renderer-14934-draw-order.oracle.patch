@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/packages/renderer/src/draw-order.ts b/packages/renderer/src/draw-order.ts
+--- a/packages/renderer/src/draw-order.ts
++++ b/packages/renderer/src/draw-order.ts
+@@ -93,7 +93,7 @@ class OrderedList<T extends object> {
+     this.given = [...items]; // the scene changes its own list in place
+     this.stamps = this.given.map(this.stampOf);
+     // An unbounded batch's or an exact twin's place is the one it was given: the sort is stable.
+-    this.order = this.given.map((item, i) => this.placeFor(item, this.stamps[i]!)).map((place) => place.item);
++    this.order = this.given.map((item, i) => this.placeFor(item, this.stamps[i]!)).sort((a, b) => comparePlaces(a, b) || this.tie(a.item, b.item)).map((place) => place.item);
+     return this.order;
+   }
+ 

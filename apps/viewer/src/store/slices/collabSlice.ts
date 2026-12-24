@@ -33,6 +33,7 @@ import { resolve as translate } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 import { watchUnsentEdits } from './unsent-edit-watch.js';
 import { toGlobalIdFromModels } from '../globalId.js';
+import { movesInFile } from '@/lib/model-placement/move-element';
 import type { CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
 import {
   applyCollabRotateEntity,
@@ -338,9 +339,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
       models: get().models, modelId, entityId, meshes, point: placementPoints(get(), modelId)(entityId),
     });
-    // A mesh made from the file is without the moves the file could not take: draw them again.
+    // A mesh made from the file is without the moves the file could not take: draw all of them again, and none twice (#14913).
     const path = hasOwnFile(store) && pathForEntity(store, entityId), placement = path && attempt.apis?.placement.getEntityPlacement(session.doc, path);
-    if (placement) reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
+    if (!placement) return;
+    movesInFile(get, modelId)(new Set([toGlobalIdFromModels(get().models, modelId, entityId)]));
+    reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
   },
 
   mirrorAnnotationUpsert: (annotation) => {

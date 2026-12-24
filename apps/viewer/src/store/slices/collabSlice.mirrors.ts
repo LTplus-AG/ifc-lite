@@ -259,20 +259,20 @@ export function runMirrorEntityCreate(params: {
   apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
   if (point) apis.placement.setPlacementPoint(session.doc, path, point);
   if (mesh && attempt.hasBlobStore()) {
-    const geom = apis.geom;
+    const geom = apis.geom, superseded = attempt.sendShape(path);
     void (async () => {
       try {
         const blobStore = await attempt.blobStore();
         const rt = getRuntime();
         if (!attempt.live || !rt) return;
-        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
-        if (!attempt.live) return;
+        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path, { superseded });
+        if (!attempt.live || superseded()) return;
         if (report.seeded === 0) {
           console.error('[collab] mirror create geometry failed:', report);
           setGeometryNotice('The new element could not be shared with the room.');
         }
       } catch (err) {
-        if (!attempt.live) return;
+        if (!attempt.live || superseded()) return;
         console.error('[collab] mirror create geometry failed:', err);
         setGeometryNotice('The new element could not be shared with the room.');
       }
@@ -315,22 +315,23 @@ export function runMirrorEntityGeometry(params: {
     attempt.placementAppliedYaw.set(globalId, yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
+  const superseded = attempt.sendShape(path);
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
       const rt = getRuntime();
       if (!attempt.live || !rt) return;
       const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
-        replace: true,
+        replace: true, superseded,
         onReplace: () => { if (start) attempt.apis?.placement.setPlacementPoint(session.doc, path, start); },
       });
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       if (report.seeded === 0) {
         console.error('[collab] mirror resize geometry failed:', report);
         setGeometryNotice('The updated geometry could not be shared with the room.');
       }
     } catch (err) {
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       console.error('[collab] mirror resize geometry failed:', err);
       setGeometryNotice('The updated geometry could not be shared with the room.');
     }

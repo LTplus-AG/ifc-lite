@@ -49,4 +49,11 @@ export function dropElementMovesPatch(state: Queues, ids: Iterable<number>): Dro
     ...(queue.size > 0 ? {} : { levelOffsetsBeforePending: null }) };
 }
 
+/** Take the turns of these elements out of the queue. */
+export function dropTurnsPatch(state: Turns, ids: Iterable<number>): Turns {
+  const turns = new Map(state.pendingMeshRotations ?? []);
+  for (const id of ids) turns.delete(id);
+  return { pendingMeshRotations: turns.size > 0 ? turns : null };
+}
+
 const sum = (a: Delta | undefined, b: ElementEdit['move']): Delta => a ? [a[0] + b[0], a[1] + b[1], a[2] + b[2]] : [...b];

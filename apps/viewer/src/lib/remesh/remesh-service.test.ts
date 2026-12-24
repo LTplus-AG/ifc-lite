@@ -17,6 +17,7 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { RemeshRequest, RemeshResult, StyleWire } from '@ifc-lite/geometry/remesh';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { getToasts } from '@/components/ui/toast-store';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
@@ -399,6 +400,29 @@ describe('requestRemesh (#6232)', () => {
     await flush();
     assert.equal(sent(clients[0].calls[2]), turned);
     assert.equal(useViewerStore.getState().pendingMeshRotations, null, 'the drawn mesh is not turned as well');
+  });
+
+  for (const why of ['the element shares one mesh with others', 'the worker fails']) it(`keeps the drawn mesh and says so each time a turned element cannot be meshed again: ${why} (#14913)`, async () => {
+    const wall = await addWall(), [drawn] = wallMeshes(wall), before = [...drawn.positions];
+    const state = useViewerStore.getState, steps = () => state().undoStacks.get(MODEL_ID)?.length ?? 0, undoable = steps();
+    const merged = why !== 'the worker fails';
+    if (merged) { drawn.entityIds = new Uint32Array(before.length / 3).fill(wall); drawn.entityIds[0] = 999_999; }
+    const said = async (edit: () => void) => {
+      const last = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+      edit();
+      await flush();
+      if (!merged) { clients[0].calls.at(-1)!.reject(new Error('boom')); await flush(); }
+      return getToasts().filter(({ seq }) => seq > last).map(({ message }) => message); // the same one again only counts up
+    };
+    const turn = () => { assert.ok(state().rotateEntity(MODEL_ID, wall, 0.5).ok); };
+    for (const edit of [turn, turn, () => state().undo(MODEL_ID)]) {
+      const messages = await said(edit);
+      assert.equal(messages.length, 1); assert.match(messages[0], /The edit is kept/);
+    }
+    assert.deepEqual([...wallMeshes(wall)[0].positions], before);
+    assert.equal(state().pendingMeshRotations, null);
+    assert.equal(steps(), undoable + 1, 'the first turn is kept');
+    assert.deepEqual(await said(() => void requestRemesh(state, MODEL_ID, [wall], 'shape')), [], 'other edits say it once');
   });
 
   it('sends a shared room the turn at once and the new mesh when it is there (#14913)', async () => {

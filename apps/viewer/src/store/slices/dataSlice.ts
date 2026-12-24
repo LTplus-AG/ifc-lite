@@ -8,7 +8,7 @@ import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { noteEditWhileLoading } from '@/lib/remesh/edited-while-loading';
 import { pruneMeshesFromGeometry } from './data-mesh-prune.js';
 import { replaceEntityMeshesPatch, type PendingMeshEdits } from './data-mesh-replace.js';
-import { dropElementMovesPatch, queueTranslationsPatch, type ElementEdit } from './data-pending-translations.js';
+import { dropElementMovesPatch, dropTurnsPatch, queueTranslationsPatch, type ElementEdit } from './data-pending-translations.js';
 import type { PreAlignmentMeshBaseline } from './data-mesh-prealign.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult, CoordinateInfo, MeshData } from '@ifc-lite/geometry';
@@ -155,6 +155,8 @@ export interface DataSlice {
    */
   pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number] }> | null;
   setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>) => void;
+  /** Take the turns of these elements out of the queue: their new meshes have them. */
+  dropPendingMeshRotations: (ids: Iterable<number>) => void;
   clearPendingMeshRotations: () => void;
   /** Set pending color updates for the renderer without cloning mesh data.
    *  Use this for transient overlays (lens, IDS) where the source-of-truth
@@ -381,6 +383,7 @@ export const createDataSlice: StateCreator<DataSlice & DataCrossSliceState, [], 
     return { pendingMeshRotations: merged };
   }),
 
+  dropPendingMeshRotations: (ids) => set((state) => dropTurnsPatch(state, ids)),
   clearPendingMeshRotations: () => set({ pendingMeshRotations: null }),
 
   updateCoordinateInfo: (coordinateInfo) => set((state) => {

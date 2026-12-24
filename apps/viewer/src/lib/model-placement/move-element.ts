@@ -38,11 +38,11 @@ export function dropMovesOfClosedModels(models: ReadonlyMap<string, unknown>): v
 }
 
 /**
- * Ask when the file is read to mesh elements again. The answer forgets their moves that were waiting then: the new meshes
- * have them, and they would count twice. A move made since is not in the meshes, so it stays.
+ * Ask when the file is read to mesh elements again. The answer forgets their moves and turns that were waiting then: the
+ * new meshes have them, and they would count twice. One made since is not in the meshes, so it stays.
  */
-export function movesInFile(state: () => Pick<ViewerState, 'pendingElementMoves' | 'dropPendingElementMoves'>, modelId: string): (meshed: ReadonlySet<number>) => void {
-  const heldThen = new Set(held), queuedThen = new Set(state().pendingElementMoves?.values());
+export function movesInFile(state: () => Pick<ViewerState, 'pendingElementMoves' | 'dropPendingElementMoves' | 'pendingMeshRotations' | 'dropPendingMeshRotations'>, modelId: string): (meshed: ReadonlySet<number>) => void {
+  const heldThen = new Set(held), queuedThen = new Set(state().pendingElementMoves?.values()), turnedThen = state().pendingMeshRotations;
   return (meshed) => {
     held = held.filter((entry) => !heldThen.has(entry) || entry.modelId !== modelId || !meshed.has(entry.globalId));
     for (const { queued } of heldThen) if (queued) queuedThen.add(queued); // released since, and still to be drawn
@@ -51,6 +51,9 @@ export function movesInFile(state: () => Pick<ViewerState, 'pendingElementMoves'
       return move?.modelId === modelId && queuedThen.has(move);
     });
     if (queued.length > 0) now.dropPendingElementMoves(queued);
+    // By the angle: a move or a storey lift since then moves only the point of a waiting turn.
+    const turned = [...meshed].filter((id) => turnedThen?.has(id) && now.pendingMeshRotations?.get(id)?.angle === turnedThen.get(id)!.angle);
+    if (turned.length > 0) now.dropPendingMeshRotations(turned);
   };
 }
 

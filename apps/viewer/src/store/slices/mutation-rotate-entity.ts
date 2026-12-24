@@ -57,7 +57,7 @@ export function presentEntityRotation(
   if (mutation && !continuing?.remeshed && !remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, continuing?.batch)) {
     const batch = continuing?.batch ?? newMutationBatchId();
     if (!continuing) get().tagMutationBatch([mutation.id], batch);
-    remeshAfterCommit(get, modelId, batch, withHostedFillings(get(), modelId, [expressId]), 'hostsChanged');
+    remeshAfterCommit(get, modelId, batch, withHostedFillings(get(), modelId, [expressId]), 'turned');
   }
   // Mirror to peers as the entity's placement (`usd::xformop` refDirection).
   publishMove(get(), modelId, mutation, expressId, [0, 0, 0], deltaYaw);

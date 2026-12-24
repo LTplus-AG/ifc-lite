@@ -123,6 +123,8 @@ export class CollabAttempt {
   readonly placementInFile = new Map<number, { move: [number, number, number]; yaw: number }>();
   /** The names of the elements (same keys) whose placement by others is not in that file. */
   readonly placementLeftOut = new Map<number, string>();
+  /** How many shapes were sent for each entity path. Uploads can end in another order: only the newest is published. */
+  private readonly shapesSent = new Map<string, number>();
   apis: CollabAttemptApis | null = null;
   private sessionRef: CollabSession | null = null;
   private retired = false;
@@ -152,6 +154,13 @@ export class CollabAttempt {
     }
     this.sessionRef = session;
     return true;
+  }
+
+  /** Note that a shape is sent for `path`. The answer tells whether a newer one was sent since. */
+  sendShape(path: string): () => boolean {
+    const number = (this.shapesSent.get(path) ?? 0) + 1;
+    this.shapesSent.set(path, number);
+    return () => this.shapesSent.get(path) !== number;
   }
 
   /** Run `cleanup` when this attempt retires — at once if it already has. */

@@ -69,6 +69,7 @@ export const noticesFr = {
   'notices.export.models': { one: '{models} modèles exportés ({count} modification)', many: '{models} modèles exportés ({count} modifications)', other: '{models} modèles exportés ({count} modifications)' },
   'notices.export.emptySets': { one: '{count} jeu de propriétés vide omis (IFCX ne peut pas représenter un jeu vide)', many: '{count} jeux de propriétés vides omis (IFCX ne peut pas représenter un jeu vide)', other: '{count} jeux de propriétés vides omis (IFCX ne peut pas représenter un jeu vide)' },
   'notices.export.sharedNames': { one: '{count} propriété porte le même nom dans plusieurs jeux de propriétés ; une seule valeur a été conservée', many: '{count} propriétés portent le même nom dans plusieurs jeux de propriétés ; une seule valeur a été conservée pour chacune', other: '{count} propriétés portent le même nom dans plusieurs jeux de propriétés ; une seule valeur a été conservée pour chacune' },
+  'notices.export.lostLags': { one: '{count} dépendance a été exportée sans son décalage, illisible dans le fichier source', many: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source', other: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source' },
   'notices.export.ifcx': 'IFCX exporté. Nœuds : {nodes}, maillages : {meshes}, propriétés : {properties}',
   'notices.export.csv.entities': 'Entités exportées en CSV',
   'notices.export.csv.properties': 'Propriétés exportées en CSV',

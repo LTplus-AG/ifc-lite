@@ -97,13 +97,16 @@ pub(super) enum Frame {
     /// Leave the path scope opened by `enter_path`.
     ExitPath(u32),
     Walk(Walk),
-    /// The spine's base operand is meshed.
-    AfterBase(Walk),
+    /// The spine's base operand is meshed. `mark`: the failure log before it,
+    /// as on `AfterStep`.
+    AfterBase { walk: Walk, mark: usize },
     /// The base of a batched polygonal chain is meshed.
     AfterBatch { walk: Walk, cutters: Vec<DecodedEntity>, mark: usize },
     Steps(Steps),
-    /// A solid second operand is meshed: read the late unit scale.
-    AfterStep { steps: Steps, operator: BoolOp, host: Mesh },
+    /// A solid second operand is meshed: read the late unit scale. `mark`:
+    /// the failure log before that operand, which a dropped cutter rewinds
+    /// to (#14115).
+    AfterStep { steps: Steps, operator: BoolOp, host: Mesh, mark: usize },
     /// The solid/solid boolean over the meshed host and operand.
     Solid { steps: Steps, plan: SolidBooleanPlan, host: Mesh, second: Value },
     /// A DIFFERENCE by a plane half-space: the clip.
@@ -156,7 +159,7 @@ impl Frame {
     /// Pure control: settled after any step, reading no source.
     pub(super) fn is_control(&self) -> bool {
         match self {
-            Self::Boolean(..) | Self::ExitPath(_) | Self::AfterBase(_) | Self::AfterBatch { .. } => true,
+            Self::Boolean(..) | Self::ExitPath(_) | Self::AfterBase { .. } | Self::AfterBatch { .. } => true,
             Self::Operand { entity, .. } => Self::dispatches(entity),
             _ => false,
         }

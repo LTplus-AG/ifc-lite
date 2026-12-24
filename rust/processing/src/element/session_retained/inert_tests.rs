@@ -14,7 +14,7 @@ use std::{
 };
 
 #[derive(Clone)]
-struct Domain(Rc<Cell<bool>>);
+pub(super) struct Domain(pub(super) Rc<Cell<bool>>);
 impl ReceiptDomain for Domain {
     fn incarnation(&self) -> Option<u64> {
         self.0.get().then_some(1)
@@ -26,7 +26,7 @@ impl ReceiptDomain for Domain {
         Rc::ptr_eq(&self.0, &other.0)
     }
 }
-enum InertReceipt {}
+pub(super) enum InertReceipt {}
 impl NumericalReceipt for InertReceipt {
     type Object = ();
     type Domain = Domain;

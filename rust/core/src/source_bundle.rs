@@ -140,6 +140,17 @@ impl SourceBundle {
         decoder
     }
 
+    /// [`Self::decoder`] for the elements of one of the file's projects:
+    /// `units` are a group of the [`ProjectUnitMap`](crate::ProjectUnitMap) of
+    /// these bytes (#14634). They come from this source like the units a
+    /// decoder finds itself, so it keeps the factory authority that
+    /// `seed_unit_scales` takes away.
+    pub fn decoder_in_units(self: &Arc<Self>, units: &crate::UnitScales) -> EntityDecoder<'_> {
+        let mut decoder = self.decoder();
+        decoder.adopt_source_units(units);
+        decoder
+    }
+
     /// This compares private factory provenance, not caller-asserted identity,
     /// length, IDs or an arbitrary prebuilt index's allocation address.
     pub fn owns_decoder(self: &Arc<Self>, decoder: &EntityDecoder<'_>) -> bool {

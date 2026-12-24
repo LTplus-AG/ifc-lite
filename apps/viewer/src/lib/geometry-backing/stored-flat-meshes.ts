@@ -91,7 +91,8 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
 }
 
 /**
- * `stored` and the meshes in memory as one list in global ids. A re-mesh publishes all pieces
+ * `stored` and the meshes in memory as one list in global ids, with the model's index of now: a stored one has the
+ * index the model had when it was saved, which may be another model's by now (#14811). A re-mesh publishes all pieces
  * of an entity at once, so resident meshes replace that entity's stored ones as a group.
  * Every reader comes through here, so here a model whose stored meshes are out of place is refused.
  */
@@ -102,14 +103,15 @@ export function mergeStoredFlatMeshes(
   const model = state.models.get(modelId);
   if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const edited = new Set(resident.map((mesh) => mesh.expressId));
-  const edits = state.getMutationView(modelId);
+  const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
   const merged: MeshData[] = [];
   for (const mesh of stored) {
     const globalId = state.toGlobalId(modelId, mesh.expressId);
     if (edited.has(globalId) || edits?.isDeleted(mesh.expressId)) continue;
-    if (mesh.expressId === globalId) { merged.push(mesh); continue; }
+    if (mesh.expressId === globalId && (modelIndex === undefined || mesh.modelIndex === modelIndex)) { merged.push(mesh); continue; }
     const shell = copyMeshShell(mesh); // compact meshes decode on access: a spread would decode them all
     shell.expressId = globalId;
+    if (modelIndex !== undefined) shell.modelIndex = modelIndex;
     merged.push(shell);
   }
   for (const mesh of resident) merged.push(mesh);

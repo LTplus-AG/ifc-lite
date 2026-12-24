@@ -9,11 +9,13 @@ import type { CollectedQuantity, CollectedQuantitySet } from './quantity-collect
 /** What a session's edit says of a quantity's unit. */
 export interface QuantityUnitEdit { unit?: string; unitRemoved?: boolean }
 
+interface QuantityJournalRow { type: string; entityId: number; psetName?: string; propName?: string; setGlobalId?: string; setExpressId?: number; newValue?: unknown }
+
 // Existing concrete views expose canonical quantity claims; partial metadata
 // providers retain their native-only contract. Export nomination is history-led.
 export interface QuantityJournalView extends MetadataReadView {
-    getMutationsForEntity?(entityId: number): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
-    getMutations?(): readonly { type: string; entityId: number; psetName?: string; propName?: string }[];
+    getMutationsForEntity?(entityId: number): readonly QuantityJournalRow[];
+    getMutations?(): readonly QuantityJournalRow[];
     getQuantityMutation?(entityId: number, qsetName: string, quantityName: string): QuantityUnitEdit | undefined;
     isQuantitySetDeleted?(entityId: number, qsetName: string): boolean;
     getQuantitiesForEntity?(entityId: number, baseProvider: (id: number) => QuantitySet[], includeEmptyInstances?: boolean): QuantitySet[];
@@ -57,12 +59,35 @@ export function editsInSets(
 export const journalRows = (journal: QuantityJournalView, entityId: number) =>
     journal.getMutationsForEntity?.(entityId) ?? journal.getMutations?.() ?? [];
 
+/** The quantities a row edits. One that writes a whole set lists them as its value. */
+const editedNames = (row: QuantityJournalRow): string[] => row.propName !== undefined ? [row.propName]
+    : Array.isArray(row.newValue) ? row.newValue.map((member: { name?: unknown } | null) => member?.name).filter(name => typeof name === 'string') : [];
+
+/** Names of the sets the session edits. A row stays when its edit is undone, so the view has to confirm it. */
+export function editedQuantitySets(journal: QuantityJournalView, entityId: number, rows: readonly QuantityJournalRow[]): Set<string> {
+    const edited = new Set<string>();
+    for (const row of rows) {
+        const name = row.psetName;
+        if (row.entityId !== entityId || name === undefined || edited.has(name)
+            || !['CREATE_QUANTITY', 'UPDATE_QUANTITY', 'DELETE_QUANTITY', 'DELETE_QUANTITY_SET'].includes(row.type)) continue;
+        if (!journal.getQuantityMutation || journal.isQuantitySetDeleted?.(entityId, name)
+            || editedNames(row).some(member => journal.getQuantityMutation?.(entityId, name, member))) edited.add(name);
+    }
+    return edited;
+}
+
 export function deletedQuantitySets(
     journal: QuantityJournalView, entityId: number, rows = journalRows(journal, entityId),
 ): Set<string> {
     return new Set(rows.filter(row => row.entityId === entityId && row.type === 'DELETE_QUANTITY_SET'
         && typeof row.psetName === 'string' && (journal.isQuantitySetDeleted?.(entityId, row.psetName) ?? true))
         .map(row => row.psetName as string));
+}
+
+/** Whether the session took one set off the entity by its GlobalId. Other sets of its name stay. */
+export function detachedQuantitySets(entityId: number, rows: readonly QuantityJournalRow[]): (id: number, name: unknown, globalId: unknown) => boolean {
+    const detached = rows.filter(row => row.entityId === entityId && row.type === 'DETACH_QUANTITY_SET');
+    return (id, name, globalId) => detached.some(row => row.setExpressId !== undefined ? row.setExpressId === id : row.psetName === name && row.setGlobalId === globalId);
 }
 
 /** Match projected journal rows back to native collected quantities by identity first, then name order. */

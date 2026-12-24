@@ -112,6 +112,7 @@ export function useDataConnectorModel({
       selectedMutationView,
       dataStore.strings || null,
       () => isDraftCurrent() && canMutateData(useViewerStore.getState(), selectedModelId),
+      dataStore.schemaVersion,
     );
   }, [isDraftCurrent, selectedModel, selectedModelId, selectedMutationView]);
 

@@ -27,7 +27,7 @@
 
 import { ATTR, type ComposedNode, type IfcClass } from './types.js';
 import { isMaterialEdge, materialDefinitions } from './definitions.js';
-import { parsePath } from './path-resolver.js';
+import { nameStarts, slashNodes, type NameStart } from './child-names.js';
 import { isOccurrenceOf, typeNodes } from './param/type-node.js';
 
 export interface LostEdges {
@@ -129,7 +129,8 @@ export function noteLostAliases(nodes: ReadonlyMap<string, AuthoredNode>, lost: 
     }
   }
 
-  const parsed = new Map<string, ReturnType<typeof parsePath>>();
+  const slashed = slashNodes(nodes.keys());
+  const parsed = new Map<string, NameStart[]>();
   let work = 0;
   /** Every node the alias may have named, or nothing where that takes more than `limit`. */
   function namedBy(alias: string, limit: number): Set<string> | undefined {
@@ -140,12 +141,13 @@ export function noteLostAliases(nodes: ReadonlyMap<string, AuthoredNode>, lost: 
       if (rest.seen.has(at)) continue;
       rest.seen.add(at);
       if (at.includes('/') && !nodes.has(at)) {
-        let path = parsed.get(at);
-        if (!path) parsed.set(at, path = parsePath(at));
+        let starts = parsed.get(at);
+        if (!starts) parsed.set(at, starts = [...nameStarts(at, slashed)]);
         // Count before anything is stored: a short file can name long paths again and again.
-        if ((work += path.segments.length + 1) > limit) return undefined;
-        if (!path.segments.length) continue;
-        steps.push({ at: path.root, rest: path.segments.reduceRight<Rest>((next, name) => ({ name, next, seen: new Set() }), rest) });
+        for (const { root, segments } of starts) {
+          if ((work += segments.length + 1) > limit) return undefined;
+          if (segments.length) steps.push({ at: root, rest: segments.reduceRight<Rest>((next, name) => ({ name, next, seen: new Set() }), rest) });
+        }
       } else if (!rest.next) {
         named.add(at);
       } else {

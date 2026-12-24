@@ -17,6 +17,7 @@ import { checkMutationGuard, type MutationGuard } from './mutation-guard.js';
 import { PARSE_INVALID, parseValue } from './csv-parse-value.js';
 import { effectiveClass } from './bulk-attribute-action.js';
 import { buildMatchContext, matchRowAgainstContext, type CsvRow, type MatchStrategy, type MatchResult } from './csv-match.js';
+import type { ModelSchema } from './schema-attribute-names.js';
 import { autoDetectCsvMappings, parseCsv, resolveTargetPset, type CsvParseOptions, type PropertyMapping } from './csv-text.js';
 
 // The indexed matching engine (csv-match.ts, #5167 task 3.1) and CSV text
@@ -79,17 +80,21 @@ export class CsvConnector {
   private strings: { get(idx: number): string } | null;
   /** See mutation-guard.ts: consulted once by `generateMutations`, opt-in. */
   private canEdit: MutationGuard | undefined;
+  /** The model's declared schema, used to read overlay-created entity attributes. */
+  private schemaVersion: ModelSchema | undefined;
 
   constructor(
     entities: EntityTable,
     mutationView: MutablePropertyView,
     strings?: { get(idx: number): string } | null,
-    canEdit?: MutationGuard
+    canEdit?: MutationGuard,
+    schemaVersion?: ModelSchema,
   ) {
     this.entities = entities;
     this.mutationView = mutationView;
     this.strings = strings || null;
     this.canEdit = canEdit;
+    this.schemaVersion = schemaVersion;
   }
 
   /**
@@ -106,7 +111,7 @@ export class CsvConnector {
    * every row — the fix for #5167 task 3.1's O(rows × entities) linear scan.
    */
   match(rows: CsvRow[], mapping: DataMapping): MatchResult[] {
-    const context = buildMatchContext(this.entities, this.mutationView, this.strings, mapping.matchStrategy, rows);
+    const context = buildMatchContext(this.entities, this.mutationView, this.strings, mapping.matchStrategy, rows, this.schemaVersion);
     return rows.map((row, rowIndex) => matchRowAgainstContext(row, rowIndex, mapping.matchStrategy, context));
   }
 
@@ -273,7 +278,7 @@ export class CsvConnector {
       // Phase 2: Match in batches (0–60%). The index is built once, over the
       // full row set, before batching starts — not per batch — so batching
       // stays a progress-reporting slice, not an extra O(entities) rebuild.
-      const matchContext = buildMatchContext(this.entities, this.mutationView, this.strings, mapping.matchStrategy, rows);
+      const matchContext = buildMatchContext(this.entities, this.mutationView, this.strings, mapping.matchStrategy, rows, this.schemaVersion);
       const allMatches: MatchResult[] = [];
       for (let i = 0; i < rows.length; i += batchSize) {
         const batch = rows.slice(i, i + batchSize);

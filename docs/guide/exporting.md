@@ -1798,8 +1798,11 @@ const log = { ...JSON.parse(view.exportMutations()), newEntities: view.getNewEnt
 const savedWithCreations = gp.exportStep(bytes, '', undefined, JSON.stringify(log));
 ```
 
-Units differ as well: the Rust writer resolves only the project's length units by
-IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
+Units follow the same rules in both writers (#14673): an edited value keeps the
+unit it is stated in, a unit an edit names is taken from the file or added, and a
+warning names each unit that could not be written. One case differs: when the log
+deletes a unit record, a property nobody edited still refers to it in the Rust
+output, while `StepExporter` writes that property without a unit and warns.
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
 shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,

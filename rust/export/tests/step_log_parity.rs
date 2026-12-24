@@ -28,6 +28,9 @@ struct Case {
     expected: Vec<String>,
     #[serde(default, rename = "wholeWarnings")]
     whole_warnings: Vec<String>,
+    /// The messages about units that could not be written, in the order they are given (#14673).
+    #[serde(default, rename = "unitWarnings")]
+    unit_warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +121,12 @@ fn whole(warnings: &[String]) -> Vec<String> {
     found
 }
 
+/// The messages about units that could not be written (#14673).
+fn units(warnings: &[String]) -> Vec<String> {
+    let is_unit = |w: &&String| w.contains(" could not be written for ") && w.ends_with("project's unit.");
+    warnings.iter().filter(is_unit).cloned().collect()
+}
+
 fn max_id(source: &[String]) -> u32 {
     source
         .iter()
@@ -142,6 +151,7 @@ fn rust_writer_matches_typescript_step_exporter() {
         };
         let (out, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
         assert_eq!(whole(&stats.warnings), whole(&case.whole_warnings), "{}", case.name);
+        assert_eq!(units(&stats.warnings), case.unit_warnings, "{}", case.name);
         let got = normalise(&out, max_id(source), &guids_in(source));
         if got != case.expected {
             let first = got.iter().zip(&case.expected).position(|(a, b)| a != b).unwrap_or(got.len().min(case.expected.len()));

@@ -128,10 +128,9 @@ fn a_standard_name_means_the_standard_unit() {
     for name in ["ft", "FOOT", "feet"] {
         assert_eq!(find_file_unit(&units, name, UnitNeed::Any, None), FoundUnit::One(&foot), "{name}");
         assert_eq!(find_file_unit(&units[..1], name, UnitNeed::Typed("LENGTHUNIT"), None), FoundUnit::None, "{name}");
-        assert!(!unit_name_states_scale(name, SURVEY, None));
-        assert!(unit_name_states_scale(name, 0.3048 * (1.0 + 5e-8), None));
     }
-    assert!(unit_name_states_scale("SPAN", 0.2286, None));
+    assert!(!is_same_size(SURVEY, 0.3048), "2e-6 apart");
+    assert!(is_same_size(0.3048, 0.3048 * (1.0 + 5e-8)));
     assert_eq!(find_file_unit(&units, "ft", UnitNeed::Any, Some(SURVEY)), FoundUnit::One(&survey));
 }
 

@@ -143,6 +143,16 @@ pub struct LogMutation {
     pub quantity_type: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// The edit takes the unit away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_removed: Option<bool>,
+    /// `unit` is the one the file states, not one an edit names: `true`, or
+    /// `"unused"` while the quantity has a kind that does not use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_from_file: Option<Value>,
+    /// SI factor of `unit`, when that is the file's unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_si_scale: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +185,9 @@ impl LogMutation {
             data_type: None,
             quantity_type: None,
             unit: None,
+            unit_removed: None,
+            unit_from_file: None,
+            unit_si_scale: None,
             attribute_name: None,
             entity_type: None,
             predefined_type: None,

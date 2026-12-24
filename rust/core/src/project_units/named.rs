@@ -280,10 +280,9 @@ pub fn is_same_scale(a: f64, b: f64) -> bool {
 /// Files round a factor to about seven digits; the US survey foot is 2e-6 off the foot and is not one.
 const ROUNDED_FACTOR: f64 = 1e-7;
 
-/// Whether `name` alone leads back to a unit of `si_scale`. Not when it is the
-/// name of a standard unit of another size: a file may call 0.3048006 m a `FOOT`.
-pub fn unit_name_states_scale(name: &str, si_scale: f64, unit_type: Option<&str>) -> bool {
-    standard_unit(name, unit_type).is_none_or(|standard| same_scale(standard.si_scale, si_scale, ROUNDED_FACTOR))
+/// Whether two factors are of one unit, one of them as a file rounds it.
+pub fn is_same_size(a: f64, b: f64) -> bool {
+    same_scale(a, b, ROUNDED_FACTOR)
 }
 
 /// The unit of `units` that `name` stands for, of the kind `need`. The name of
@@ -314,7 +313,7 @@ pub fn find_file_unit<'u>(units: &'u [FileUnit], name: &str, need: UnitNeed<'_>,
         found.extend(eligible().filter(|unit| {
             unit.unit_type.as_deref() == Some(standard.unit_type)
                 && unit.si_offset.is_none()
-                && same_scale(unit.si_scale, standard.si_scale, ROUNDED_FACTOR)
+                && is_same_size(unit.si_scale, standard.si_scale)
                 // A kelvin and a degree Celsius have the same scale and are not the same unit.
                 && (standard.unit_type != "THERMODYNAMICTEMPERATUREUNIT" || symbol_key(&unit.symbol) == symbol_key(&standard.symbol))
         }));

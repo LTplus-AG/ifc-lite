@@ -128,6 +128,19 @@ pub fn conversion_unit_symbol(name: &str) -> String {
     }
 }
 
+/// Friendly currency symbol for a common ISO-4217 code; falls back to the code.
+pub fn currency_symbol(code: &str) -> String {
+    let c = code.trim().trim_matches('\'').trim_matches('.').trim();
+    match c.to_ascii_uppercase().as_str() {
+        "EUR" => "\u{20AC}".to_string(),
+        "USD" => "$".to_string(),
+        "GBP" => "\u{00A3}".to_string(),
+        "JPY" | "CNY" | "RMB" => "\u{00A5}".to_string(),
+        "" => "".to_string(),
+        _ => c.to_string(),
+    }
+}
+
 /// Compose a derived-unit display symbol from `(element_symbol, exponent)` pairs,
 /// e.g. `[("m", 3), ("s", -1)]` -> `m\u{00B3}/s`, `[("J",1),("kg",-1),("K",-1)]`
 /// -> `J/(kg\u{00B7}K)`. Elements with exponent 0 are dropped. Returns an empty

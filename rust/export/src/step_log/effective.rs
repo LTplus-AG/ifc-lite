@@ -53,6 +53,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
                     ty: m.value_type.unwrap_or(p.ty),
                     value: m.value.clone(),
                     unit: m.unit.clone().or_else(|| p.unit.clone()),
+                    unit_si_scale: p.unit_si_scale.filter(|_| m.unit.is_none() || m.unit == p.unit),
                     data_type: m.data_type.clone().or_else(|| p.data_type.clone()),
                 }),
                 None => members.push(p.clone()),
@@ -73,6 +74,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
                         ty: m.value_type.unwrap_or(pvt::STRING),
                         value: m.value.clone(),
                         unit: m.unit.clone(),
+                        unit_si_scale: None,
                         data_type: m.data_type.clone(),
                     });
                 }
@@ -109,11 +111,7 @@ pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
             }
             match o.quants.get(&(e, set.name.clone(), q.name.clone())) {
                 Some(m) if m.op == Op::Delete => {}
-                Some(m) => members.push(Quantity {
-                    name: q.name.clone(),
-                    ty: m.quantity_type.unwrap_or(q.ty),
-                    value: m.value.unwrap_or(q.value),
-                }),
+                Some(m) => members.push(q.edited(m)),
                 None => members.push(q.clone()),
             }
         }
@@ -131,6 +129,8 @@ pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
                         name: name.clone(),
                         ty: m.quantity_type.unwrap_or(qty::COUNT),
                         value: m.value.unwrap_or(0.0),
+                        unit: m.unit.clone(),
+                        own: None,
                     });
                 }
             }

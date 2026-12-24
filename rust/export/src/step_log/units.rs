@@ -1,20 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Unit-name normalisation and the project length-unit lookup
-//! (`step-map-unit.ts`), plus `conversionUnitSymbol` (`project-units-symbols.ts`).
-//!
-//! A regenerated property resolves an explicit unit from its symbol only when
-//! `findLengthUnitReference(normalizeMapUnitName(symbol))` names one of the
-//! project's length units; everything else is written `$`, except that an
-//! edited member whose edit named no unit keeps its source `Unit` reference
-//! (`read_source_members`). Ported as-is so the two writers agree.
+//! (`step-map-unit.ts`). `unit_writer` asks here first for a length unit an
+//! edit names; any other unit it finds or writes itself (#14673).
 
 use ifc_lite_core::slot;
 
 use super::jsval::JsVal;
 use super::pass::Pass;
-
-/// `conversionUnitSymbol`: the one implementation lives in core (EXPORT-STEP-20).
-pub(crate) use ifc_lite_core::project_units::symbols::conversion_unit_symbol;
 
 fn tokens(label: &str) -> Vec<String> {
     label

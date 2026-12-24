@@ -16,14 +16,15 @@ use super::collect::is_type_class;
 use super::cow::SharedSetDetachments;
 use super::effective::qsets_for;
 use super::extract::{extract_entity, is_unrepresentable_numeric};
-use super::generate::quantity_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::lines::read_slots;
 use super::live_members::{current_line, current_name, set_member_ids};
 use super::overlay::{Op, QuantMut};
 use super::pass::Pass;
+use super::quantity_units::{KeptUnit, SourceUnits};
 use super::readers::{element_quantity_name, property_ids_in_set};
+use super::unit_records::Record;
 use super::values::Unwritable;
 
 /// `IfcPhysicalQuantity.Name`, and the value of every simple quantity.
@@ -35,6 +36,14 @@ const VALUE_SLOT: usize = 3;
 pub(crate) struct QuantityMember {
     pub(crate) id: Option<u32>,
     pub(crate) row: Option<Quantity>,
+    /// The unit the row takes over from its source record.
+    pub(crate) unit: KeptUnit,
+}
+
+impl QuantityMember {
+    fn record(id: u32) -> Self {
+        QuantityMember { id: Some(id), row: None, unit: KeptUnit::None }
+    }
 }
 
 /// A quantity set to write, and the source set and relations it replaces.
@@ -147,23 +156,31 @@ fn pair(sets: &[QSet], sources: &[SourceSet]) -> Vec<Option<usize>> {
     pairs
 }
 
-/// `quantityRecord`: class and attributes of a simple quantity.
-fn quantity_record(line: Option<&str>) -> Option<(String, Vec<JsVal>)> {
-    let (_, ty, attrs) = extract_entity(line?)?;
-    (ty != "IFCPHYSICALCOMPLEXQUANTITY").then_some((ty, attrs))
+/// Class and attributes of a quantity, a complex one too.
+fn quantity_record(line: Option<&str>) -> Option<Record> {
+    extract_entity(line?).map(|(_, ty, attrs)| (ty, attrs))
 }
 
-fn current_record(pass: &Pass<'_, '_>, id: u32) -> Option<(String, Vec<JsVal>)> {
+/// `quantityRecord`: `None` for a complex one, whose parts no row can say.
+fn simple(record: Option<Record>) -> Option<Record> {
+    record.filter(|(ty, _)| ty != "IFCPHYSICALCOMPLEXQUANTITY")
+}
+
+fn any_record(pass: &Pass<'_, '_>, id: u32) -> Option<Record> {
     current_line(pass, id).ok().flatten().and_then(|line| quantity_record(Some(&line)))
 }
 
-fn name_of(record: Option<&(String, Vec<JsVal>)>) -> &str {
+fn current_record(pass: &Pass<'_, '_>, id: u32) -> Option<Record> {
+    simple(any_record(pass, id))
+}
+
+fn name_of(record: Option<&Record>) -> &str {
     record.and_then(|(_, attrs)| attrs.get(NAME_SLOT)?.as_str()).unwrap_or("")
 }
 
 /// `valueOf`: the number the base gives for the record, 0 where there is
 /// none, `None` for one it cannot use.
-fn value_of(record: Option<&(String, Vec<JsVal>)>) -> Option<f64> {
+fn value_of(record: Option<&Record>) -> Option<f64> {
     let value = record?.1.get(VALUE_SLOT);
     if value.is_some_and(is_unrepresentable_numeric) {
         return None;
@@ -202,18 +219,22 @@ fn members_of(
     };
     let in_file_set = pass.src.line(source.id).map(|line| property_ids_in_set(&line)).unwrap_or_default();
     let ids = set_member_ids(pass, source.id)?;
-    let names: HashSet<String> = ids.iter().map(|&id| name_of(current_record(pass, id).as_ref()).to_string()).collect();
+    let records: Vec<Option<Record>> = ids.iter().map(|&id| any_record(pass, id)).collect();
+    let units = SourceUnits::of(records.iter().flatten());
+    let simple_record = |record: &Option<Record>| simple(record.clone());
+    let names: HashSet<String> = records.iter().map(|record| name_of(simple_record(record).as_ref()).to_string()).collect();
+    let member = |id: Option<u32>, row: &Quantity| QuantityMember { id, unit: units.kept(row, edit_of(&row.name)), row: Some(row.clone()) };
     let mut members = Vec::new();
     let mut changed = false;
-    for &id in &ids {
-        let record = current_record(pass, id);
+    for (&id, record) in ids.iter().zip(&records) {
+        let record = simple_record(record);
         let name = name_of(record.as_ref());
-        let Some((ty, _)) = record.as_ref().filter(|_| !name.is_empty()) else {
-            members.push(QuantityMember { id: Some(id), row: None });
+        let Some(said) = record.as_ref().filter(|_| !name.is_empty()) else {
+            members.push(QuantityMember::record(id));
             continue;
         };
         // The base has the name and value of the file also for a member whose record the log edited.
-        let in_file = quantity_record(pass.src.line(id).as_deref());
+        let in_file = simple(quantity_record(pass.src.line(id).as_deref()));
         let value = value_of(record.as_ref());
         // It has no row for a member the log put into the set; one of that name is about a member taken out.
         let added = !in_file_set.contains(&id) && edit_of(name).is_none();
@@ -231,20 +252,20 @@ fn members_of(
             if (value.is_some() && !added) || edit_of(name).is_some_and(|m| m.op == Op::Delete) {
                 changed = true;
             } else {
-                members.push(QuantityMember { id: Some(id), row: None });
+                members.push(QuantityMember::record(id));
             }
             continue;
         };
         let untouched = match edit_of(&row.name) {
-            Some(edit) => !edit.names_unit && ty == quantity_entity(row.ty) && value == Some(row.value),
+            Some(_) => row.is_record(said, value),
             None => value == Some(row.value) || value_of(in_file.as_ref()) == Some(row.value),
         };
         changed |= !untouched;
-        members.push(QuantityMember { id: untouched.then_some(id), row: Some(row.clone()) });
+        members.push(member(untouched.then_some(id), row));
     }
     // The base also still has the rows of members the log took out of the set.
     for &id in in_file_set.iter().filter(|id| !ids.contains(id)) {
-        let record = quantity_record(pass.src.line(id).as_deref());
+        let record = simple(quantity_record(pass.src.line(id).as_deref()));
         let name = name_of(record.as_ref());
         if !name.is_empty() && edit_of(name).is_none() {
             take(&mut rows, name);
@@ -252,7 +273,7 @@ fn members_of(
     }
     for row in rows.into_iter().flatten() {
         changed = true;
-        members.push(QuantityMember { id: None, row: Some(row.clone()) });
+        members.push(member(None, row));
     }
     Ok((members, changed))
 }
@@ -265,7 +286,7 @@ fn set_text(pass: &Pass<'_, '_>, id: u32) -> Result<Option<String>, Unwritable> 
 }
 
 fn rows_alone(set: &QSet) -> Vec<QuantityMember> {
-    set.quantities.iter().map(|q| QuantityMember { id: None, row: Some(q.clone()) }).collect()
+    set.quantities.iter().map(|q| QuantityMember { id: None, row: Some(q.clone()), unit: KeptUnit::None }).collect()
 }
 
 /// `collectElementQuantitySets`: what is written for the quantity sets

@@ -8,17 +8,41 @@ use serde_json::Value;
 
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
-use super::overlay::{Op, Overlay, QuantMut};
+use super::effective::qsets_for;
+use super::overlay::{Overlay, QuantMut};
+use super::quantity_units::UnitRequest;
 use super::renamed_deletions::NAME_SLOT;
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
 use super::wire::{LogMutation, LogNewEntity, MutationKind};
 
+/// `findQuantityInBaseSets`: the quantity in the first set of that name that has it.
+fn find_quantity<'q>(sets: &'q [QSet], set: &str, name: &str) -> Option<&'q Quantity> {
+    sets.iter().filter(|q| q.name == set).find_map(|q| q.quantities.iter().find(|x| x.name == name))
+}
+
 impl Overlay {
-    /// `setQuantity`.
-    pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, quantity: Quantity, names_unit: bool) {
-        let in_base = base.qsets(self, e).iter().any(|q| q.name == set);
-        let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
+    /// `setQuantity`, and `setQuantityInFileUnit` for the unit of a record. `Err` for one this file cannot give back.
+    pub(crate) fn set_quantity(
+        &mut self,
+        base: &mut BaseSets<'_, '_>,
+        e: u32,
+        set: &str,
+        mut quantity: Quantity,
+        unit: UnitRequest<'_>,
+    ) -> Result<(), String> {
+        let base_sets = base.qsets(self, e);
+        let in_base = base_sets.iter().any(|q| q.name == set);
+        let authored = self.new_qsets.get(&e).and_then(|s| s.iter().find(|q| q.name == set));
+        let in_new = authored.is_some();
+        let own = find_quantity(&base_sets, set, &quantity.name).filter(|_| !self.deleted_qsets.contains(&(e, set.to_string())));
+        let before = match self.quants.get(&(e, set.to_string(), quantity.name.clone())) {
+            Some(prior) if prior.unit_removed => (None, true),
+            Some(QuantMut { unit: Some(unit), .. }) => (Some(unit.clone()), false),
+            _ => (authored.and_then(|q| q.quantities.iter().find(|x| x.name == quantity.name)).and_then(|x| x.unit.clone()), false),
+        };
+        let (unit, unit_removed) = unit.settle(own, quantity.ty, before, &|| format!("\"{set}.{}\" on #{e}", quantity.name))?;
+        quantity.unit = unit;
         if !in_base && !in_new {
             self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity.clone()] });
         } else if in_new {
@@ -28,8 +52,9 @@ impl Overlay {
                 None => qset.quantities.push(quantity.clone()),
             }
         }
-        self.set_quant(e, set, &quantity.name, QuantMut { op: Op::Set, value: Some(quantity.value), quantity_type: Some(quantity.ty), names_unit });
+        self.set_quant(e, set, &quantity.name, QuantMut::set(&quantity, unit_removed));
         self.touch(e, set, true);
+        Ok(())
     }
 
     /// `createQuantitySet`.
@@ -39,11 +64,12 @@ impl Overlay {
             let name = m.get("name").map(json_to_js_string).unwrap_or_else(|| "undefined".to_string());
             let value = m.get("value").map(js_to_number).unwrap_or(f64::NAN);
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
-            quantities.push(Quantity { name, ty, value });
+            let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
+            quantities.push(Quantity { name, ty, value, unit, own: None });
         }
         self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: quantities.clone() });
         for q in quantities {
-            self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty), names_unit: false });
+            self.set_quant(e, set, &q.name, QuantMut::set(&q, false));
         }
         self.touch(e, set, true);
     }
@@ -60,7 +86,7 @@ impl Overlay {
             .is_some_and(|q| q.quantities.iter().any(|x| x.name == name));
         if in_base || in_new {
             if in_base {
-                self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
+                self.set_quant(e, set, name, QuantMut::deleted());
             } else {
                 self.drop_quant(e, set, name);
             }
@@ -75,7 +101,7 @@ impl Overlay {
                 self.remove_new_qset(e, set);
             }
         }
-        self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
+        self.set_quant(e, set, name, QuantMut::deleted());
         self.touch(e, set, true);
     }
 
@@ -102,7 +128,7 @@ impl Overlay {
                 self.deleted_before_rename.insert((e, id));
             }
             for q in qset.quantities {
-                self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
+                self.set_quant(e, set, &q.name, QuantMut::deleted());
             }
         }
         self.deleted_qsets.insert((e, set.to_string()));
@@ -185,7 +211,7 @@ pub(crate) fn replay(
                 if let (Some(set), Some(name), Some(value)) = (set, name, m.new_value.as_ref()) {
                     let ty = m.value_type.map_or(pvt::STRING, |t| t as u8);
                     // `applyMutationsBatch` hands `mutation.unit` to `setProperty`.
-                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: m.unit.clone(), data_type: m.data_type.clone() };
+                    let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: m.unit.clone(), unit_si_scale: None, data_type: m.data_type.clone() };
                     o.set_property(base, e, set, prop).map_err(Unsupported)?;
                 }
             }
@@ -211,9 +237,12 @@ pub(crate) fn replay(
             }
             MutationKind::CreateQuantity | MutationKind::UpdateQuantity => match (set, name, m.new_value.as_ref()) {
                 (Some(set), Some(name), Some(value)) => {
-                    let ty = m.quantity_type.map_or(qty::COUNT, |t| t as u8);
-                    let quantity = Quantity { name: name.to_string(), ty, value: js_to_number(value) };
-                    o.set_quantity(base, e, set, quantity, m.unit.is_some());
+                    // An early log does not name the kind: the value keeps the one it has.
+                    let sets = if m.quantity_type.is_none() { qsets_for(&o, base, e) } else { Vec::new() };
+                    let current = find_quantity(&sets, set, name);
+                    let ty = m.quantity_type.map_or_else(|| current.map_or(qty::COUNT, |q| q.ty), |t| t as u8);
+                    let quantity = Quantity { name: name.to_string(), ty, value: js_to_number(value), unit: None, own: None };
+                    o.set_quantity(base, e, set, quantity, UnitRequest::of(m, current)).map_err(Unsupported)?;
                 }
                 (Some(set), _, Some(Value::Array(members))) if m.kind == MutationKind::CreateQuantity => {
                     o.create_quantity_set(e, set, members);

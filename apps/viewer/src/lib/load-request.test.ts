@@ -16,7 +16,7 @@ function listen(next: (event: Event) => void): void {
 afterEach(() => { if (listener) window.removeEventListener(EVENT, listener); listener = null; });
 
 describe('requestReplacingLoad (#14927)', () => {
-  it('rejects when the user keeps the open models, so a tour or a demo does not go on with them', async () => {
+  it('rejects when the open models stay, so a tour or a demo does not go on with them', async () => {
     listen(() => noteReplaceAnswer(Promise.resolve(false)));
     await assert.rejects(requestReplacingLoad(EVENT, new File([], 'demo.ifc')), OpenModelsKept);
   });
@@ -35,8 +35,9 @@ describe('requestReplacingLoad (#14927)', () => {
     assert.equal(started, true);
   });
 
-  it('does not wait when nothing was asked', async () => {
-    noteReplaceAnswer(Promise.resolve(false));
-    await requestReplacingLoad(EVENT, new File([], 'demo.ifc'));
+  it('rejects when the request was refused without a question, as while a workflow runs', async () => {
+    noteReplaceAnswer(Promise.resolve(true));
+    listen(() => {});
+    await assert.rejects(requestReplacingLoad(EVENT, new File([], 'demo.ifc')), OpenModelsKept);
   });
 });

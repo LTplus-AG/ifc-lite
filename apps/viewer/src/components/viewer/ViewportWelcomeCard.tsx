@@ -52,7 +52,7 @@ export interface ViewportWelcomeCardProps {
   /** Create an empty IFC and drop the user into the Model workspace's wall tool. */
   onStartBlank: () => void;
   recentFiles: RecentFileEntry[];
-  /** The canonical load path (`useIfcLoader.loadFile`) for a cached recent file. */
+  /** Opens a cached recent file or the sample; rejects with `OpenModelsKept` when it did not. */
   loadFile: (file: File) => Promise<void>;
 }
 
@@ -109,7 +109,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     markLoadIntent(); // read from the recent-file cache before the load starts
     const cached = await getCachedFile(file);
     if (cached) {
-      await loadFile(cached);
+      await loadFile(cached).catch((error: unknown) => { if (!(error instanceof OpenModelsKept)) throw error; });
       return;
     }
     onOpenClick();

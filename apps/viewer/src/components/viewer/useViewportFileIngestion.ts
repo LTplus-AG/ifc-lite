@@ -30,13 +30,15 @@ import { sanitizeModelFilename } from '@/lib/export/download';
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { markLoadIntent } from '@/lib/load-intent';
+import { OpenModelsKept } from '@/lib/load-request';
 import { toast } from '@/components/ui/toast';
 import { useWindowFileDrop } from './useWindowFileDrop';
 import { reloadActiveModelInPlace } from './reloadActiveModel';
+import { useOpenModels } from './toolbar/useOpenModels';
 
 type IfcLoaderApi = Pick<
   ReturnType<typeof useIfc>,
-  'loadFile' | 'clearAllModels' | 'loadFilesSequentially' | 'addModel'
+  'loadFile' | 'loadFilesSequentially' | 'loadFederatedIfcx' | 'addModel'
 >;
 
 type WebGpuOpenGuardApi = ReturnType<typeof useWebGpuOpenGuard>;
@@ -47,42 +49,20 @@ type WebGpuOpenGuardApi = ReturnType<typeof useWebGpuOpenGuard>;
  * resume, blank-model creation, and in-place geometry-setting reloads.
  */
 export function useViewportFileIngestion(
-  { loadFile, clearAllModels, loadFilesSequentially, addModel }: IfcLoaderApi,
+  { loadFile, loadFilesSequentially, loadFederatedIfcx, addModel }: IfcLoaderApi,
   { webgpu, guard: guardWebGpu }: WebGpuOpenGuardApi,
 ) {
   const { t } = useTranslation();
   const sourceHost = useOptionalSourceHost();
   const askBeforeReplacing = useAskBeforeReplacing();
-  const resetViewerState = useViewerStore((s) => s.resetViewerState);
   const viewerStoreApi = getViewerStoreApi();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const routeLoad = useCallback((
-    files: File[],
-    handles?: (FileSystemFileHandle | undefined)[],
-  ) => {
-    // Read the loaded state now, not at render: bundle preparation awaits
-    // before routing, and a model that arrived meanwhile must be added to,
-    // not replaced (#4476 review).
-    // Every branch's load is refused under a workflow lease; say so before any clear.
-    if (refuseWhileWorkflowBusy(t)) return;
-    const current = viewerStoreApi.getState();
-    const hasModelsLoaded = current.models.size > 0 || (current.geometryResult?.meshes?.length ?? 0) > 0;
-    if (hasModelsLoaded) {
-      void loadFilesSequentially(files, handles);
-    } else if (files.length === 1) {
-      void loadFile(files[0], { kind: 'primary' }, { sourceHandle: handles?.[0] });
-    } else {
-      resetViewerState();
-      clearAllModels();
-      void loadFilesSequentially(files, handles);
-    }
-  }, [loadFile, loadFilesSequentially, resetViewerState, clearAllModels, viewerStoreApi, t]);
-
-  const prepareAndRoute = usePreparedModelFileRoute(routeLoad);
+  const { openFile, openOrAdd, makeRoom } = useOpenModels({ loadFile, loadFilesSequentially, loadFederatedIfcx });
+  const prepareAndRoute = usePreparedModelFileRoute(openOrAdd);
   const loadWelcomeFile = useCallback(async (file: File) => {
-    if (!refuseWhileWorkflowBusy(t)) await loadFile(file);
-  }, [loadFile, t]);
+    if (!await openFile(file, false)) throw new OpenModelsKept('The welcome screen stays open');
+  }, [openFile]);
 
   // Cloud source providers (Dalux Build, etc.) download bytes outside the
   // viewer and hand them off via this event rather than calling addModel()
@@ -109,14 +89,8 @@ export function useViewportFileIngestion(
 
       void enqueueSourceLoad(async () => {
         try {
-          const store = useViewerStore.getState();
           if (refuseWhileWorkflowBusy(t)) return;
-          const anyLoaded =
-            store.models.size > 0 || (store.geometryResult?.meshes?.length ?? 0) > 0;
-          if (!anyLoaded) {
-            resetViewerState();
-            clearAllModels();
-          }
+          if (!await makeRoom(batch.flatMap((item) => item ? [{ name: sanitizeModelFilename(item.name) }] : []))) return;
 
           if (sourceHost) {
             await ensureBuiltInSourceProviders(sourceHost).catch((error: unknown) => {
@@ -162,7 +136,7 @@ export function useViewportFileIngestion(
 
     window.addEventListener(SOURCE_DOWNLOAD_EVENT, handleSourceDownload);
     return () => window.removeEventListener(SOURCE_DOWNLOAD_EVENT, handleSourceDownload);
-  }, [addModel, resetViewerState, clearAllModels, sourceHost, t]);
+  }, [addModel, makeRoom, sourceHost, t]);
 
   // Window drops on any viewer chrome route through the same guarded loader.
   // Unsupported WebGPU reports through the shared load-error card (#5851).
@@ -232,30 +206,28 @@ export function useViewportFileIngestion(
     prepareAndRoute(supported.map((o) => o.file), supported.map((o) => o.handle));
   }, [prepareAndRoute, guardWebGpu]);
 
-  useReloadResume(webgpu.supported && !webgpu.checking, routeLoad, () => { void handleOpenClick(); });
+  useReloadResume(webgpu.supported && !webgpu.checking, openOrAdd, () => { void handleOpenClick(); });
 
   const handleStartBlank = useCallback(async () => {
     markLoadIntent();
     if (!guardWebGpu(() => { void handleStartBlank(); }, { replay: 'on-retry' })) return;
-    try { await startBlankModel(loadFile); }
+    try { await startBlankModel(loadFile, askBeforeReplacing); }
     catch (error) {
       console.error('[ViewportContainer] Start blank failed', error);
       toast.error(error instanceof Error ? error.message : String(error));
     }
-  }, [guardWebGpu, loadFile]);
+  }, [guardWebGpu, loadFile, askBeforeReplacing]);
 
   const serverProcessedNotice = useCallback(() => toast.info(t('mergeLayersBanner.serverProcessed')), [t]);
   const handleGeometrySettingsReload = useCallback(() => {
+    const reload = (file: File) => askBeforeReplacing([file], (guard) => reloadActiveModelInPlace((source, onReplaced) => loadFile(source, { kind: 'primary' }, {
+      ...guard,
+      onPrimaryReset: () => { onReplaced(); guard.onPrimaryReset(); },
+      retryOperation: () => { void reload(file); },
+    }), serverProcessedNotice, file));
     const file = viewerStoreApi.getState().getActiveModel()?.sourceFile;
-    // Nothing is loaded in place of the model then: the page is, and it has a question of its own.
-    if (!file) { void reloadActiveModelInPlace(loadFile, serverProcessedNotice); return; }
-    const reload = (source: File, keepNewEdits: () => void): Promise<void> => loadFile(source, { kind: 'primary' }, {
-      beforePrimaryReset: keepNewEdits,
-      retryOperation: () => { void askBeforeReplacing([source], (keep) => { void reload(source, keep); }); },
-    });
-    void askBeforeReplacing([file], (keepNewEdits) => {
-      void reloadActiveModelInPlace((source) => reload(source, keepNewEdits), serverProcessedNotice);
-    });
+    // Without it nothing is loaded in place of the model: the page is, and it has a question of its own.
+    void (file ? reload(file) : reloadActiveModelInPlace(async () => {}, serverProcessedNotice));
   }, [askBeforeReplacing, loadFile, serverProcessedNotice, viewerStoreApi]);
 
   return {

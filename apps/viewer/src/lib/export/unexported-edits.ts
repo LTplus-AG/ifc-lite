@@ -13,7 +13,6 @@ export function unsavedChanges(): Map<string, number> {
   const { models, scheduleTargetModelId } = collectChangedModels(state);
   const counts = new Map(models.map(({ id, changeCount }) => [id, changeCount]));
   for (const id of state.models.keys()) {
-    if (!counts.has(id) && state.mutationViews.get(id)?.hasPendingChanges()) counts.set(id, 1);
     if (id !== scheduleTargetModelId && hasPendingScheduleEdits(state, id)) counts.set(id, (counts.get(id) ?? 0) + (countGeneratedTasks(state.scheduleData) || 1));
   }
   return counts;

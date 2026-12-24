@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Detector for `check-single-load-path.mjs` (#12216). Matches parser entry
- * points by name on the AST, so comments and strings never count. Not
+ * Detectors for `check-single-load-path.mjs` (#12216, #14927). Match parser entry
+ * points and replacing calls by name on the AST, so comments and strings never count. Not
  * followed: a renamed binding (`import { parseIfcx as p }`, `{ parseIfcx: p }`,
  * `const p = ifcx.parseIfcx`), `x['parseColumnar'](`, and `.call`/`.apply`.
  */
@@ -45,6 +45,39 @@ export function scanParserEntryCalls(path, text) {
   return hits;
 }
 
+const REPLACING_CALLS = new Set(['loadFile', 'loadFederatedIfcx', 'resetViewerState', 'clearAllModels']);
+const REPLACING_MENTIONS = new RegExp(`\\b(?:${[...REPLACING_CALLS].join('|')})\\b`);
+
+/** `loadFile(file, { kind: 'federated', ... })` joins the open models; any other target may replace them. */
+function joinsOpenModels(call) {
+  const target = call.arguments[1];
+  return target !== undefined && ts.isObjectLiteralExpression(target) && target.properties.some((property) =>
+    ts.isPropertyAssignment(property) && property.name.getText() === 'kind' && ts.isStringLiteral(property.initializer) && property.initializer.text === 'federated');
+}
+
+/**
+ * Calls that take the open models away, with the edits in them (#14927): a primary `loadFile`, `loadFederatedIfcx`,
+ * `resetViewerState` and `clearAllModels`. Not followed: one passed on as a value, and a call through a ref.
+ * @returns {{ line: number, call: string }[]}
+ */
+export function scanReplacingCalls(path, text) {
+  if (!REPLACING_MENTIONS.test(text)) return [];
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const hits = [];
+  const visit = (node) => {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const id = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
+      if (id && REPLACING_CALLS.has(id.text) && !(id.text === 'loadFile' && joinsOpenModels(node))) {
+        hits.push({ line: source.getLineAndCharacterOfPosition(id.getStart(source)).line + 1, call: `${id === callee ? '' : '.'}${id.text}(` });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return hits;
+}
+
 /**
  * Rows are `<count> <repo path>  # <reason>`; `#` lines are comments. A row
  * without a reason is rejected, since the reason is the review.
@@ -56,8 +89,8 @@ export function parseReviewedList(text) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const match = /^([1-9]\d*)\s+(\S+)\s+#\s*\S/.exec(line);
-    if (!match) throw new Error(`single-load-path reviewed list line ${index + 1}: expected "<count> <path>  # <reason>", got "${line}"`);
-    if (rows.has(match[2])) throw new Error(`single-load-path reviewed list: duplicate row ${match[2]}`);
+    if (!match) throw new Error(`reviewed list line ${index + 1}: expected "<count> <path>  # <reason>", got "${line}"`);
+    if (rows.has(match[2])) throw new Error(`reviewed list: duplicate row ${match[2]}`);
     rows.set(match[2], Number(match[1]));
   }
   return rows;

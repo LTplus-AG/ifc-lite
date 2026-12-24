@@ -4,14 +4,15 @@
 
 /**
  * The live set of models with pending, unexported changes: the one source the
- * Export modified IFC… badge counts and the unexported-edits guards read (#5604), so
- * a guard can never disagree with the number the user sees on the button.
+ * Export modified IFC… badge counts (#5604), and the guard that asks before the page
+ * with unexported edits is left.
  */
 
 import { useEffect, useMemo } from 'react';
 import { useViewerStore } from '@/store';
 import { useModelRoster } from './useModelRoster';
-import { collectChangedModels, totalChangeCount, type ChangedModelsResult } from '@/lib/export/model-changes';
+import { collectChangedModels, type ChangedModelsResult } from '@/lib/export/model-changes';
+import { unexportedEdits } from '@/lib/export/unexported-edits';
 
 /**
  * `collectChangedModels` over the live store, recomputed when anything that
@@ -44,7 +45,10 @@ export function useChangedModels(): ChangedModelsResult {
  * zero, so an unedited session keeps a clean unload (and its bfcache entry).
  */
 export function useUnexportedChangesGuard(): void {
-  const hasUnexportedChanges = totalChangeCount(useChangedModels()) > 0;
+  const changed = useChangedModels();
+  // Leaving also loses the work no export can write (#14927), so this counts more than the Export button.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `changed` is new whenever the state this reads has changed
+  const hasUnexportedChanges = useMemo(() => unexportedEdits().count > 0, [changed]);
   useEffect(() => {
     if (!hasUnexportedChanges) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {

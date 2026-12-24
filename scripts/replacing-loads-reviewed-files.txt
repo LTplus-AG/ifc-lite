@@ -1,0 +1,25 @@
+# #14927 viewer production files reviewed to call what takes the open models
+# away, with the unexported edits in them: a primary loadFile,
+# loadFederatedIfcx, resetViewerState or clearAllModels. Files are opened for
+# the user through useOpenModels, which asks first. Gate and rules:
+# scripts/check-single-load-path.mjs. Row: <count> <path>  # <reason>. The
+# reason says who asks before the call, or why no unexported edit can go.
+4 apps/viewer/src/components/viewer/toolbar/useOpenModels.ts  # the shared way in: asks before each of them
+1 apps/viewer/src/components/viewer/useViewportFileIngestion.ts  # loads the model again for a geometry setting, inside askBeforeReplacing
+1 apps/viewer/src/components/viewer/reloadActiveModel.ts  # calls the loader it is given, which the row above has guarded
+1 apps/viewer/src/components/viewer/ViewportWelcomeCard.tsx  # its loadFile property is loadWelcomeFile, which opens through useOpenModels
+1 apps/viewer/src/hooks/startBlankModel.ts  # inside askBeforeReplacing
+1 apps/viewer/src/components/sources/RegistrySource.tsx  # asks itself whenever a model is open, and stops when something was edited since
+1 apps/viewer/src/components/viewer/layers/useLoadMergedRef.ts  # asks itself, with the same count and the same check for later edits
+2 apps/viewer/src/components/viewer/toolbar/useFileCommands.tsx  # Refresh: reads the open models again from disk, does not ask yet (#14860)
+1 apps/viewer/src/components/viewer/ProductEditor.tsx  # puts the layers back after a failed installation, only while no model is open
+1 apps/viewer/src/lib/product/install.ts  # refuses while the scene has unsaved edits
+2 apps/viewer/src/components/viewer/toolbar/useAgentModelLoader.ts  # carries out the model tools below, with their guard
+1 apps/viewer/src/lib/agent-tools/model-open-tools.ts  # agent tool: refuses while there are unexported changes
+1 apps/viewer/src/lib/agent-tools/operations/coordination-final-controls.ts  # agent tool: refuses while there are unexported changes
+1 apps/viewer/src/lib/agent-tools/operations/coordination-layer-workflows.ts  # agent tool: refuses while there are unexported changes
+1 apps/viewer/src/lib/geo/realign-loaded-models.ts  # Re-align loads the same models again and keeps their edits, which live outside the model map
+2 apps/viewer/src/hooks/ingest/modelInitialize.ts  # loadFile's own reset, right after the caller's beforePrimaryReset
+2 apps/viewer/src/hooks/ingest/federatedIfcxActions.ts  # loadFile for a stack, with the caller's beforePrimaryReset
+1 apps/viewer/src/hooks/useIfcFederation.ts  # addModel: its target variable is always a federated one
+2 apps/viewer/src/hooks/modelLoadCanceller.ts  # Cancel after the load has replaced the models: only what it loaded so far goes

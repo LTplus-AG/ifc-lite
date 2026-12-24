@@ -68,6 +68,17 @@ describe('What a replaced model takes with it (#14927)', () => {
     assert.equal(unexportedEdits().count, 0);
   });
 
+  it('does not count an edit that was undone', () => {
+    open(model('a', 'IFC4'));
+    const view = new MutablePropertyView(null, 'a');
+    view.setAttribute(1, 'Name', 'Renamed', 'Wall');
+    useViewerStore.setState({ mutationViews: new Map([['a', view]]) });
+    assert.equal(unexportedEdits().count, 1);
+    view.setAttribute(1, 'Name', 'Wall', 'Wall');
+    assert.equal(view.hasPendingChanges(), true, 'the view keeps the value that was written back');
+    assert.equal(unexportedEdits().count, 0);
+  });
+
   it('notices such a schedule when it is edited after the question', () => {
     open(model('a', 'IFC5'));
     const agreed = unexportedEdits();

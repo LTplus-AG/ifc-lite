@@ -14,6 +14,7 @@ import { slowSample } from '@/test/slow-sample.js';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { useIfc } from '@/hooks/useIfc';
+import { useUnexportedChangesGuard } from '@/hooks/useUnexportedChanges';
 import { resolve } from '@/i18n/registry';
 import { collectChangedModels } from '@/lib/export/model-changes';
 import { unexportedEdits } from '@/lib/export/unexported-edits';
@@ -22,6 +23,7 @@ import { loadDemoProject } from '@/lib/tours/demo-kit';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
 import { LayersPanel } from '../layers/LayersPanel.js';
+import { ViewportLoadErrorCard } from '../ViewportLoadErrorCard.js';
 import { useViewportFileIngestion } from '../useViewportFileIngestion.js';
 import { useFileCommands } from './useFileCommands.js';
 
@@ -38,9 +40,10 @@ let reloadForSettings: () => void;
 function Ingestion() {
   const { handleGeometrySettingsReload } = useViewportFileIngestion(useIfc(), { webgpu: { supported: true, checking: false } as never, guard: () => true } as never);
   reloadForSettings = handleGeometrySettingsReload;
+  useUnexportedChangesGuard();
   return null;
 }
-const Host = () => <>{useFileCommands().fileInputs}<Ingestion /><LayersPanel onClose={() => {}} /><ConfirmDialogHost /></>;
+const Host = () => <>{useFileCommands().fileInputs}<Ingestion /><LayersPanel onClose={() => {}} /><ViewportLoadErrorCard /><ConfirmDialogHost /></>;
 
 /** The contents of the open model, which stay until the user has agreed. */
 let kept: ReturnType<typeof stores>[number];
@@ -127,8 +130,10 @@ for (const { way, files, start } of WAYS) {
       const container = await openViewer();
       start(container, files.map((name) => sample('hello-wall.ifcx', name)));
       await agree();
-      await waitFor(() => names().includes('wall.ifcx') && !state().loading, 'the files are open');
-      assert.equal(names().includes(OPEN), false);
+      const opened = () => state().layerStack.length > 0 ? state().layerStack.map(({ name }) => name) : names();
+      await waitFor(() => opened().length >= files.length && !opened().includes(OPEN) && !state().loading, 'the files are open');
+      await settle();
+      assert.deepEqual(opened().sort(), [...files].sort(), 'every file is loaded, and once');
       assert.equal(unexported(), 0);
     });
 
@@ -171,6 +176,31 @@ describe('Unexported edits and the buttons that load a sample (#14927)', () => {
   });
 });
 
+it('Open does not ask about an edit that was undone (#14927)', async () => {
+  const container = await openViewer();
+  const id = [...state().models.keys()][0];
+  act(() => state().undo(id));
+  const { entities } = state().models.get(id)!.ifcDataStore!;
+  const target = [...entities.expressId].find((entity) => entities.getName(entity))!;
+  act(() => { state().setAttribute(id, target, 'Name', 'Renamed', entities.getName(target)); });
+  assert.equal(unexported(), 1);
+  act(() => state().undo(id));
+  assert.equal(unexported(), 0);
+  choose(container, '#file-input-open', [sample('hello-wall.ifcx')]);
+  await waitFor(() => dialog() !== null || (names().join() === 'hello-wall.ifcx' && !state().loading), 'something happens');
+  assert.equal(dialog(), null);
+});
+
+it('Open drapes a georeferenced image without a question, and the edits stay (#14927)', async () => {
+  const container = await openViewer();
+  const before = stores();
+  choose(container, '#file-input-open', [new File(['no image'], 'ortho.tif'), new File(['1'], 'ortho.tfw')]);
+  await waitFor(() => dialog() !== null || messages().length > 0 || state().error !== null, 'something happens');
+  assert.equal(dialog(), null);
+  assert.deepEqual(stores(), before);
+  assert.equal(unexported(), 1);
+});
+
 it('Open also asks about an edited schedule that no export can write (#14927)', async () => {
   const container = await openViewer({ edited: false });
   act(() => {
@@ -183,6 +213,9 @@ it('Open also asks about an edited schedule that no export can write (#14927)', 
   await answer('Cancel');
   assert.deepEqual(names(), [OPEN]);
   assert.deepEqual(state().scheduleData?.tasks.map(({ name }) => name), ['Cast']);
+  const leaving = new window.Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(leaving);
+  assert.equal(leaving.defaultPrevented, true, 'and so does the browser when the page is left');
 });
 
 describe('Unexported edits and loading the model again for a geometry setting (#14927)', () => {
@@ -202,9 +235,35 @@ describe('Unexported edits and loading the model again for a geometry setting (#
     assert.equal(unexported(), 0);
     assert.equal(state().geometryModePendingReload, false);
   });
+
+  it('offers it again when an edit made meanwhile refuses the load', async () => {
+    await openViewer({ edited: false });
+    const before = stores();
+    act(() => useViewerStore.setState({ geometryModePendingReload: true, mergeLayersPendingReload: true }));
+    act(() => reloadForSettings());
+    edit('B');
+    await waitFor(() => state().error !== null || stores()[0] !== before[0], 'the load has ended');
+    await waitFor(() => state().geometryModePendingReload && state().mergeLayersPendingReload, 'both offers are back');
+    assert.deepEqual(stores(), before);
+    assert.equal(unexported(), 1);
+  });
 });
 
 describe('An edit nobody was asked about (#14927)', () => {
+  it('is kept when it is made while the question is open', async () => {
+    const container = await openViewer();
+    const before = stores();
+    choose(container, '#file-input-open', [sample('hello-wall.ifcx')]);
+    await waitFor(() => dialog() !== null || names().join() !== OPEN, 'something happens');
+    assert.ok(dialog(), 'the viewer asks');
+    act(() => { const [id, { ifcDataStore }] = [...state().models][0]; state().setProperty(id, ifcDataStore!.entities.expressId[0], 'Pset_Test', 'Rating', 'B'); });
+    await agree();
+    await waitFor(() => state().error !== null, 'the load has ended');
+    assert.ok(state().error!.includes(resolve('viewerShell.file.openEditedMeanwhile', { name: 'hello-wall.ifcx' })));
+    assert.deepEqual(stores(), before);
+    assert.equal(unexported(), 2);
+  });
+
   for (const files of [['hello-wall.ifcx'], ['hello-wall.ifcx', 'second.ifcx']]) {
     it(`is kept when it is made while ${files.length === 1 ? 'the file' : 'the stack'} is read`, async () => {
       const container = await openViewer({ edited: false });
@@ -222,25 +281,29 @@ describe('An edit nobody was asked about (#14927)', () => {
     });
   }
 
-  it('is asked about when Retry follows a failed load', async () => {
-    const container = await openViewer({ edited: false });
-    const before = stores(), whole = sample('hello-wall.ifcx');
-    const file = new File([(await whole.text()).slice(0, 20_000)], whole.name); // cut off, so it cannot be read
-    let retry: (() => void) | null = null;
-    const stop = useViewerStore.subscribe(({ lastLoadRetry }) => { retry ??= lastLoadRetry; }); // opening the old model again takes the card away
-    choose(container, '#file-input-open', [file]);
-    await waitFor(() => retry !== null && !state().loading && names().join() === OPEN && stores()[0] !== null && stores()[0] !== before[0], 'the load failed, and the old model is open again');
-    stop();
-    [kept] = stores();
-    for (const read of ['slice', 'arrayBuffer', 'stream', 'text'] as const) Object.defineProperty(file, read, { value: whole[read].bind(whole) });
-    Object.defineProperty(file, 'size', { value: whole.size });
-    edit('A');
-    act(() => { state().setError(null); retry!(); }); // as the error card does
-    await answer('Cancel');
-    assert.deepEqual(names(), [OPEN]);
-    assert.equal(unexported(), 1);
-    act(() => retry!());
-    await agree();
-    await waitFor(() => names().join() === 'hello-wall.ifcx' && !state().loading, 'the file is open');
-  });
+  for (const choice of ['Cancel', 'agree'] as const) {
+    it(`is asked about when Retry follows a failed load: ${choice}`, async () => {
+      const container = await openViewer({ edited: false });
+      const before = stores(), whole = sample('hello-wall.ifcx');
+      const file = new File([(await whole.text()).slice(0, 20_000)], whole.name); // cut off, so it cannot be read
+      const retry = () => [...container.querySelectorAll<HTMLButtonElement>('[data-viewport-load-error-card] button')]
+        .find((button) => button.textContent?.trim() === resolve('viewportLighting.container.loadErrorCard.retry'));
+      choose(container, '#file-input-open', [file]);
+      await waitFor(() => retry() !== undefined && !state().loading && names().join() === OPEN && stores()[0] !== null && stores()[0] !== before[0], 'the load failed, and the old model is open again');
+      [kept] = stores();
+      for (const read of ['slice', 'arrayBuffer', 'stream', 'text'] as const) Object.defineProperty(file, read, { value: whole[read].bind(whole) });
+      Object.defineProperty(file, 'size', { value: whole.size });
+      edit('A');
+      click(retry()!);
+      if (choice === 'Cancel') {
+        await answer('Cancel');
+        assert.deepEqual(stores(), [kept]);
+        assert.equal(unexported(), 1);
+        assert.equal(retry(), undefined, 'the offer was used up');
+        return;
+      }
+      await agree();
+      await waitFor(() => names().join() === 'hello-wall.ifcx' && !state().loading, 'the file is open');
+    });
+  }
 });

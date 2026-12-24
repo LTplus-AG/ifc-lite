@@ -26,6 +26,8 @@ use crate::{Mesh, Point3, Vector3};
 
 #[path = "exit_cap_local.rs"]
 mod local;
+#[path = "exit_cap_footprint.rs"]
+mod footprint;
 
 /// A facet counts as parallel to a cap at |n·d| ≥ this. 0.985 ≈ 10°: absorbs
 /// the ~0.1° facet scatter and a tilted roof's wobble without admitting a
@@ -277,7 +279,7 @@ impl ExitCaps {
 /// measured cancelling to exactly 0.0000 on the doubled skin an exploded-layer
 /// host produces, which is contradictory evidence being read as "not an exit".
 /// Parity counts crossings and does not care how the exporter wound its faces.
-pub(super) fn detect(host: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
+pub(super) fn detect(host: &Mesh, cutter: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
     let (omn, omx) = f.caps();
     let (d, band, flush) = (f.depth(), f.cap_band(), local::flush_band(f));
     let (mut min_has_surface, mut max_has_surface) = (false, false);
@@ -361,37 +363,65 @@ pub(super) fn detect(host: &Mesh, f: &CutterFrame, pad: f64) -> ExitCaps {
     // The weakest contact that makes a cap a jamb: any overlap where the deep
     // samples see host, a facet ON the cap where only the skin sample does.
     // `None`: nothing behind the cap, so it is an exit.
-    let jamb_needs = |from: f64, dir: f64| -> Option<local::Contact> {
-        let (cu, cv) = probe?;
-        // Sample ACROSS the swept interval, not at one offset. A pier thinner
-        // than a single probe offset reads empty at that one depth and then
-        // takes the full 30%-of-span push straight through it.
-        //
-        // A depth whose parity does not AGREE between two ray directions is not
-        // evidence and is skipped rather than counted either way: the surface
-        // there is not closed to a ray, and a coin flip must not remove a push.
-        let at = |t: f64| point_inside_mesh_agreed(host, f.point_at(cu, cv, from + dir * t)).unwrap_or(false);
+    // EXPERIMENT, never merged: FIX14980 = none | one | all.
+    let variant = std::env::var("FIX14980").unwrap_or_default();
+    let host_box = qualified
+        .then(|| project_aabb_in_frame(host, &[f.frame.cross_a, f.frame.cross_b, f.frame.depth], Vector3::zeros()))
+        .flatten();
+    let samples = |max_cap: bool| -> Vec<[f64; 2]> {
+        let (Some((cu, cv)), Some((lo, hi))) = (probe, host_box) else { return Vec::new() };
+        let cap = footprint::cap_triangles(f, cutter, max_cap);
+        let centre = [(lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5];
+        match variant.as_str() {
+            "one" | "all" if cap.is_empty() => vec![[cu, cv]],
+            "one" => footprint::one(&cap, centre, f.probe_offset()).into_iter().collect(),
+            "all" => {
+                let mut points: Vec<[f64; 2]> = footprint::one(&cap, centre, f.probe_offset()).into_iter().collect();
+                points.extend(footprint::spread(&cap, [lo.x, lo.y], [hi.x, hi.y]));
+                points
+            }
+            _ => vec![[cu, cv]],
+        }
+    };
+    let behind = |[u, v]: [f64; 2], from: f64, dir: f64| -> Option<local::Contact> {
+        let at = |t: f64| point_inside_mesh_agreed(host, f.point_at(u, v, from + dir * t)).unwrap_or(false);
         if [f.probe_offset(), pad * 0.5, pad].into_iter().any(at) {
             return Some(local::Contact::Band);
         }
-        // Then just past the flush band: a skin thinner than `probe_offset`
-        // (4 mm or more) behind the cap is host all the same.
         at(flush).then_some(local::Contact::On)
     };
-    // Probe ONLY a cap that qualified: `jamb_needs` casts up to four points
-    // and two rays each, and for a cap that is already `Free` every one of
-    // those traversals is discarded.
-    // A cap behind a skin, with no facet on its plane, is a blind end: pulling
-    // it in would cut the recess a millimetre short.
     let classify = |has_surface: bool, contact: local::Contact, from: f64, dir: f64, host_at: f64| {
         if !has_surface {
             return Cap::Free;
         }
-        match jamb_needs(from, dir) {
+        let points = samples(dir > 0.0);
+        let found: Vec<Option<local::Contact>> = points.iter().map(|p| behind(*p, from, dir)).collect();
+        // The first point is the nearest one; it lies in the footprint, but it
+        // can lie outside the host, where it says nothing.
+        let judged = if found.len() > 1 { &found[1..] } else { &found[..] };
+        let need = found.iter().flatten().min().copied();
+        let cap = match need {
             None => Cap::Exit(host_at),
+            Some(_) if judged.iter().any(Option::is_none) => Cap::Free,
             Some(need) if contact >= need => Cap::Jamb,
             Some(_) => Cap::Free,
+        };
+        if let Some(turn) = std::env::var("TRACE14980").ok().and_then(|t| t.parse::<f64>().ok()) {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let plan = |u: f64, v: f64| {
+                let p = f.point_at(u, v, from);
+                ((p.x * cos + p.y * sin) * 1.0e3, (p.y * cos - p.x * sin) * 1.0e3)
+            };
+            let (x, y) = plan((f.lo.x + f.hi.x) * 0.5, (f.lo.y + f.hi.y) * 0.5);
+            let rays: Vec<String> = points.iter().zip(&found).map(|([u, v], found)| {
+                let (x, y) = plan(*u, *v);
+                let deep = f.point_at(*u, *v, from + dir * pad);
+                format!("({x:.0},{y:.0}) {} rays@pad {:?}", if found.is_some() { "host" } else { "empty" }, point_inside_mesh_agreed(host, deep))
+            }).collect();
+            let what = match cap { Cap::Free => "Free", Cap::Exit(_) => "Exit", Cap::Jamb => "Jamb" };
+            eprintln!("TRACE opening ({x:.0},{y:.0}) cap {:.0} dir {dir:+} contact {contact:?} host_tris {} -> {what} pad {:.0} | {}", from * 1.0e3, host.indices.len() / 3, pad * 1.0e3, rays.join("; "));
         }
+        cap
     };
     paired::retain_floor(ExitCaps {
         min: classify(min_has_surface, min_local, omn, -1.0, host_at_min),

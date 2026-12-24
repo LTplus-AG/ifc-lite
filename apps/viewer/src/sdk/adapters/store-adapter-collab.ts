@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
@@ -179,5 +180,5 @@ export function ensureSourceRoomEntities(
     }
   };
   const session = store.getState().collabSession;
-  return session ? session.transact(publish) : publish();
+  return noteSentTogether(() => session ? session.transact(publish) : publish(), (published) => published);
 }

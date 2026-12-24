@@ -32,6 +32,7 @@ export const noticesDe = {
   'notices.edit.redoInUse': 'Diese Änderung konnte nicht wiederhergestellt werden: Das Bauteil wird noch anderswo verwendet. Es wurde nichts geändert.',
   'notices.edit.undoNotWhole': 'Diese Änderung konnte nicht rückgängig gemacht werden, und ein Teil davon ließ sich im geteilten Raum nicht zurücksetzen. Den Raum neu laden, um zu sehen, was die anderen sehen.',
   'notices.edit.redoNotWhole': 'Diese Änderung konnte nicht wiederhergestellt werden, und ein Teil davon ließ sich im geteilten Raum nicht zurücksetzen. Den Raum neu laden, um zu sehen, was die anderen sehen.',
+  'notices.collab.editsNotShared': 'Einige eigene Änderungen sind nur auf diesem Gerät und wurden nicht an den Raum gesendet.',
   'notices.edit.toolsLoading': 'Die Bearbeitungswerkzeuge werden noch geladen. Gleich erneut versuchen.',
   'notices.edit.noPlacementToCopy': 'Das ausgewählte Bauteil hat keine Platzierung, von der aus kopiert werden kann',
   'notices.edit.planeReprojected': 'Dieses Modell wurde in ein anderes KBS umprojiziert; stattdessen im Ankermodell zeichnen.',

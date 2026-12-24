@@ -83,15 +83,16 @@ export function mirrorProperty(
   value: unknown,
   valueType: PropertyValueType,
   dataType?: string,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   const scalar = toScalar(value);
   const type = dataType === undefined ? api.PROPERTY_TYPE_NAMES[valueType] ?? 'IfcLabel'
     : validatePropertyDataType(scalar, dataType).dataType;
   session.transact(() => {
     api.setPropertyValue(session.doc, path, pset, prop, { type, value: scalar, source: 'manual' });
   });
+  return true;
 }
 
 export function mirrorPropertyDelete(
@@ -101,12 +102,13 @@ export function mirrorPropertyDelete(
   entityId: number,
   pset: string,
   prop: string,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.deletePropertyValue(session.doc, path, pset, prop);
   });
+  return true;
 }
 
 export function mirrorAttribute(
@@ -116,12 +118,13 @@ export function mirrorAttribute(
   entityId: number,
   attrName: string,
   value: unknown,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.setAttribute(session.doc, path, attrName, encodeRoomAttributeEdit(store, entityId, attrName, value));
   });
+  return true;
 }
 
 /**
@@ -136,12 +139,13 @@ export function mirrorPlacement(
   store: IfcDataStore,
   entityId: number,
   placement: LocalPlacement,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.setEntityPlacement(session.doc, path, placement);
   });
+  return true;
 }
 
 /** Mirror an entity deletion (tombstone) to the CRDT. */
@@ -150,12 +154,13 @@ export function mirrorEntityDelete(
   session: CollabSession,
   store: IfcDataStore,
   entityId: number,
-): void {
+): boolean {
   const path = pathForEntity(store, entityId);
-  if (!path || !api.hasEntity(session.doc, path)) return;
+  if (!path || !api.hasEntity(session.doc, path)) return false;
   session.transact(() => {
     api.deleteEntity(session.doc, path);
   });
+  return true;
 }
 
 // ── inbound: remote CRDT change → local model ────────────────────────────────
@@ -378,14 +383,7 @@ export function attachRemoteApply(
           added?.forEach?.((v, prop) => {
             const pv = v as { type?: string; value?: ScalarValue } | undefined;
             if (!pv) return;
-            applyProperty(
-              modelId,
-              entityId,
-              psetName,
-              prop,
-              pv.value ?? null,
-              pv.type ?? 'IfcLabel',
-            );
+            applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
           });
         }
       }

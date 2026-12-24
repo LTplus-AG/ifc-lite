@@ -35,6 +35,13 @@ type DataActions = Pick<MutationSlice,
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
 
+/** Give the room a set that was made or removed as a whole, and let its undo and redo do the same. */
+function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation): void {
+  get().mirrorPropertySet(modelId, mutation.entityId, mutation.psetName!);
+  const session = mirroredSession(get(), modelId);
+  if (session) rememberPublishedEdit(mutation, session);
+}
+
 export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
   // Georeferencing Mutations
   setGeorefField: (modelId, entity, field, value, oldValue) => {
@@ -194,9 +201,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
   },
 
   createPropertySet: (modelId, entityId, psetName, properties) => {
-    // Shared mutation gate before the local commit — see setProperty. (Pset
-    // creation isn't mirrored yet, which is all the more reason a read-only
-    // role must not accumulate local-only psets in a shared session.)
+    // Shared mutation gate before the local commit — see setProperty.
     if (!canMutateData(get(), modelId)) return null;
     const view = get().getMutationView(modelId);
     if (!view) return null;
@@ -204,6 +209,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.createPropertySet(entityId, psetName, properties);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },
@@ -220,6 +226,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.deletePropertySet(entityId, psetName);
 
     set((state) => recordHistory(state, modelId, [mutation]));
+    sharePropertySet(get, modelId, mutation);
 
     return mutation;
   },

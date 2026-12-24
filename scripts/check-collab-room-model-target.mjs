@@ -306,6 +306,7 @@ const CALL_SITE_FLOOR = {
   'apps/viewer/src/store/slices/mutationSlice.dataActions.ts': {
     mirrorPropertyEdit: 1,
     mirrorPropertyDelete: 1,
+    mirrorPropertySet: 1, // a whole set made or removed (#14867)
     mirrorAttributeEdit: 1,
   },
   'apps/viewer/src/store/slices/mutationSlice.authoringActions.ts': {

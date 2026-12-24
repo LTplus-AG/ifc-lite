@@ -1,0 +1,144 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Which edits of a shared model the room document holds.
+ *
+ * Whether it holds an edit is noted where a send succeeds, never decided by the kind of edit: an edit without a note
+ * counts as not sent, so a kind nobody thought of, or a send that was refused, is told to its author and not passed over.
+ */
+
+import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { RemoteApplyHandlers } from './mutation-bridge';
+import { attributeNamesForStore } from './schema-attribute-names';
+
+/** What a send put into the document. */
+export type SentPart =
+  | { kind: 'property'; set: string; name: string }
+  | { kind: 'property-set'; set: string }
+  | { kind: 'quantity'; set: string; name: string }
+  | { kind: 'attribute'; name: string }
+  | { kind: 'record' };
+
+interface SentNote { view: () => MutablePropertyView | null; store: IfcDataStore; entityId: number; part: SentPart }
+export type EditOrigin = 'sent' | 'theirs';
+
+const origins = new WeakMap<MutablePropertyView, Map<string, EditOrigin>>();
+let collecting: SentNote[] | null = null;
+
+const PROPERTY = 'bsi::ifc::prop::';
+const plainName = (name: string): string => name.startsWith(PROPERTY) ? name.slice(PROPERTY.length) : name;
+
+/** The attribute an edit writes, by name: a raw edit gives its place in the record instead. */
+export function editedAttribute(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string | undefined {
+  const { attributeName, entityId } = mutation;
+  if (attributeName?.[0] !== '@') return attributeName === undefined ? undefined : plainName(attributeName);
+  const type = view.getNewEntityType(entityId) ?? store.entities.getTypeName(entityId);
+  return attributeNamesForStore(store, type)[Number(attributeName.slice(1))] ?? attributeName;
+}
+
+/** The members a whole-set edit wrote. */
+const membersOf = ({ newValue }: Mutation): string[] => Array.isArray(newValue)
+  ? newValue.flatMap((row) => { const name = (row as { name?: unknown } | null)?.name; return typeof name === 'string' ? [name] : []; }) : [];
+
+/** Whether what was sent of an element holds this edit of it. A new set is held once all its members were sent. */
+function covered(parts: readonly SentPart[], mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): boolean {
+  const { type, psetName: set, propName } = mutation;
+  const sent = (kind: 'property' | 'quantity', name: string | undefined): boolean =>
+    parts.some((part) => part.kind === kind && part.set === set && part.name === name);
+  switch (type) {
+    case 'CREATE_ENTITY': case 'DELETE_ENTITY': return parts.some(({ kind }) => kind === 'record');
+    case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY': return sent('property', propName);
+    case 'CREATE_PROPERTY_SET': case 'DELETE_PROPERTY_SET': {
+      if (parts.some((part) => part.kind === 'property-set' && part.set === set)) return true;
+      const members = membersOf(mutation);
+      return members.length > 0 && members.every((name) => sent('property', name));
+    }
+    case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY': case 'DELETE_QUANTITY': {
+      if (propName !== undefined) return sent('quantity', propName);
+      const members = membersOf(mutation);
+      return members.length > 0 && members.every((name) => sent('quantity', name));
+    }
+    case 'UPDATE_ATTRIBUTE': case 'UPDATE_POSITIONAL_ATTRIBUTE': {
+      const own = editedAttribute(mutation, view, store);
+      return parts.some((part) => part.kind === 'attribute' && plainName(part.name) === own);
+    }
+    default: return false; // Nobody sends it yet, so the document does not hold it.
+  }
+}
+
+/** Note where edits came from. An edit keeps its first note. */
+export function noteOrigin(view: MutablePropertyView, ids: Iterable<string>, origin: EditOrigin): void {
+  let notes = origins.get(view);
+  if (!notes) origins.set(view, notes = new Map());
+  for (const id of ids) if (!notes.has(id)) notes.set(id, origin);
+}
+
+function settle(notes: readonly SentNote[]): void {
+  const byEntity = new Map<number, SentNote[]>();
+  for (const note of notes) {
+    const group = byEntity.get(note.entityId);
+    if (group) group.push(note);
+    else byEntity.set(note.entityId, [note]);
+  }
+  for (const [entityId, group] of byEntity) {
+    const view = group[0].view();
+    if (!view) continue;
+    const parts = group.map(({ part }) => part), { store } = group[0];
+    const held = view.getMutationsForEntity(entityId).filter((mutation) => covered(parts, mutation, view, store));
+    noteOrigin(view, held.map(({ id }) => id), 'sent');
+  }
+}
+
+/** The document took `part` of `entityId`: note it for every edit made so far that wrote it. */
+export function noteSent(view: SentNote['view'], store: IfcDataStore, entityId: number, part: SentPart): void {
+  const note = { view, store, entityId, part };
+  if (collecting) collecting.push(note);
+  else settle([note]);
+}
+
+/**
+ * Note what `run` sends once it is through. Its edits may reach the model's view only at its end, and a send that fails
+ * takes back what went before it: then, or when `kept` refuses the result, nothing is noted.
+ */
+export function noteSentTogether<T>(run: () => T, kept: (result: T) => boolean = () => true): T {
+  const outer = collecting, mine: SentNote[] = [];
+  collecting = mine;
+  let result: T;
+  try { result = run(); }
+  finally { collecting = outer; }
+  if (!kept(result)) return result;
+  if (outer) outer.push(...mine);
+  else settle(mine);
+  return result;
+}
+
+/** Changes by others go into the same view as local edits. Note them as theirs. */
+export function noteTheirs(viewOf: (modelId: string) => MutablePropertyView | null, handlers: RemoteApplyHandlers): RemoteApplyHandlers {
+  const follow = <T>(modelId: string, run: () => T): T => {
+    const view = viewOf(modelId), from = view?.getMutationCount() ?? 0;
+    try { return run(); }
+    finally { if (view) noteOrigin(view, view.getMutations(from).map(({ id }) => id), 'theirs'); }
+  };
+  const { onPsetDelete, onEntityDelete, onEntityCreate } = handlers;
+  return {
+    ...handlers,
+    onProperty: (modelId, ...rest) => follow(modelId, () => handlers.onProperty(modelId, ...rest)),
+    onPropertyDelete: (modelId, ...rest) => follow(modelId, () => handlers.onPropertyDelete(modelId, ...rest)),
+    onAttribute: (modelId, ...rest) => follow(modelId, () => handlers.onAttribute(modelId, ...rest)),
+    onPsetDelete: onPsetDelete && ((modelId, ...rest) => follow(modelId, () => onPsetDelete(modelId, ...rest))),
+    onEntityDelete: onEntityDelete && ((modelId, ...rest) => follow(modelId, () => onEntityDelete(modelId, ...rest))),
+    onEntityCreate: onEntityCreate && ((target, ...rest) => {
+      const write = follow(target.modelId, () => onEntityCreate(target, ...rest));
+      return write && (() => follow(target.modelId, write));
+    }),
+  };
+}
+
+/** The edits in effect, from record `since` on, that the document does not hold. A Room layout step writes no IFC data. */
+export function unsentEdits(view: MutablePropertyView, reverted: ReadonlySet<string>, since = 0): Mutation[] {
+  const notes = origins.get(view);
+  return view.getMutations(since).filter(({ id, type }) => type !== 'SESSION_EDIT' && !notes?.has(id) && !reverted.has(id));
+}

@@ -74,22 +74,23 @@ export function applyMirroredPlacementEdit(params: {
   entityId: number;
   deltaIfc: [number, number, number];
   deltaYaw: number;
-}): void {
+}): boolean {
   const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
-  if (!path) return;
+  if (!path) return false;
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
   const prev =
     placementApi.getEntityPlacement(session.doc, path) ?? baseline ?? { location: [0, 0, 0] };
   const next = composePlacement(prev, deltaIfc, deltaYaw);
-  rt.mirrorPlacement(docApi, session, store, entityId, next);
+  const sent = rt.mirrorPlacement(docApi, session, store, entityId, next);
   // The local mesh was already moved/rotated by the edit path; record the
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
   attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
   attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
+  return sent;
 }
 
 /** The entity's live placement, else its baseline, else the origin. The result

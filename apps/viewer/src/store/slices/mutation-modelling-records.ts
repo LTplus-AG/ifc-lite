@@ -27,6 +27,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
+import { noteSentTogether } from '@/lib/collab/sent-edits';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
 import type { ViewerState } from '../index.js';
 
@@ -136,28 +137,33 @@ export function recordResolvedModellingCommit<T>(
     seen = new Set(view.getMutations().map(m => m.id));
     overlayBefore = new Map(view.getNewEntities().map(e => [e.expressId, e]));
   });
-  const prepared = room ? view.prepareAtomic(draft => {
-    const draftEditor = new StoreEditor(dataStore, draft);
-    const result = commit(draftEditor, dataStore);
-    if (publishCreated) {
-      // Room encoding reads the same staged records as the builder, without
-      // exposing them to live model readers before publication succeeds.
-      const stagedStore = { ...store, getState: () => {
-        const current = store.getState();
-        return { ...current, getMutationView: (id: string) => id === modelId ? draft : current.getMutationView(id) };
-      } };
-      mirrorStoreOverlayDelta(stagedStore, modelId, draftEditor, dataStore, room, 'modelling', () => publishCreated(result, draft));
+  const run = () => {
+    const prepared = room ? view.prepareAtomic(draft => {
+      const draftEditor = new StoreEditor(dataStore, draft);
+      const result = commit(draftEditor, dataStore);
+      if (publishCreated) {
+        // Room encoding reads the same staged records as the builder, without
+        // exposing them to live model readers before publication succeeds.
+        const stagedStore = { ...store, getState: () => {
+          const current = store.getState();
+          return { ...current, getMutationView: (id: string) => id === modelId ? draft : current.getMutationView(id) };
+        } };
+        mirrorStoreOverlayDelta(stagedStore, modelId, draftEditor, dataStore, room, 'modelling', () => publishCreated(result, draft));
+      }
+      return result;
+    }, 'edit') : null;
+    const result = prepared ? prepared.result : commit(editor, dataStore);
+    prepared?.commit();
+    try {
+      if (room && !publishCreated) mirrorStoreOverlayDelta(store, modelId, editor, dataStore, room, 'modelling');
+    } catch (error) {
+      prepared?.rollback();
+      throw error;
     }
     return result;
-  }, 'edit') : null;
-  const result = prepared ? prepared.result : commit(editor, dataStore);
-  prepared?.commit();
-  try {
-    if (room && !publishCreated) mirrorStoreOverlayDelta(store, modelId, editor, dataStore, room, 'modelling');
-  } catch (error) {
-    prepared?.rollback();
-    throw error;
-  }
+  };
+  // The room can get the edits before the view has them.
+  const result = noteSentTogether(run);
   const written = seen === null ? view.getMutations(cursor) : view.getMutations().filter(m => !seen!.has(m.id));
   if (overlayBefore) stashForgottenRecords(store, modelId, written, overlayBefore);
   store.getState().recordMutationBatch(modelId, written, batchId);

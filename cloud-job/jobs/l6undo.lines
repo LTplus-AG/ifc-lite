@@ -1,6 +1,7 @@
+bash ~/runner/cloud-job/ifcopenshell.sh
 pnpm --filter @ifc-lite/mutations typecheck
 pnpm --filter @ifc-lite/mutations test
-pnpm --filter @ifc-lite/create test
+bash ~/runner/cloud-job/create-suite.sh 4
 pnpm --filter @ifc-lite/export test
 pnpm --filter @ifc-lite/sdk test
 pnpm --filter @ifc-lite/mcp test

@@ -1,0 +1,127 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * What the session removed from an element, for a changes-only IFCX file (#15040). The file is laid over its source,
+ * where a key it leaves out keeps the old value. `null` removes one: for IFCX composition that is an opinion like any other.
+ */
+
+import { StringTable } from '@ifc-lite/data';
+import { composeIfcx, extractProperties, isTypedPropertyValue, parseIfcxJson, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode, type IfcxFile } from '@ifc-lite/ifcx';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
+import { Ifc5QuantityWriter } from './ifc5-quantities.js';
+import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
+
+type Attributes = Record<string, unknown>;
+const NAME = 'bsi::ifc::prop::Name', DESCRIPTION = 'bsi::ifc::prop::Description';
+/** The set the IFCX reader gives a quantity whose key names none. */
+const BASE_QUANTITIES = /^(Qto_.*)?BaseQuantities$/;
+
+/** Members of the sets of an element: `set, name` with the value. */
+class Members {
+  private readonly values = new Map<string, string>();
+  private readonly byName = new Map<string, Set<string>>();
+  add(set: string, name: string, value: unknown): void {
+    const text = JSON.stringify(value) ?? 'null';
+    this.values.set(JSON.stringify([set, name]), text);
+    const known = this.byName.get(name);
+    if (known) known.add(text); else this.byName.set(name, new Set([text]));
+  }
+  has(set: string, name: string): boolean { return this.values.has(JSON.stringify([set, name])); }
+  hasValue(name: string, value: unknown): boolean { return this.byName.get(name)?.has(JSON.stringify(isTypedPropertyValue(value) ? value.value : value) ?? 'null') ?? false; }
+  isSame(other: Members, set: string, name: string): boolean { return this.values.get(JSON.stringify([set, name])) === other.values.get(JSON.stringify([set, name])); }
+  hasAll(other: Members): boolean { return [...other.values].every(([member, value]) => this.values.get(member) === value); }
+}
+
+interface Stated {
+  /** The members an attribute of an IFCX file stands for, as the reader names them. */
+  members: [set: string, name: string][];
+  /** The name whose value it only repeats: the reader passes over such a key. */
+  repeats?: string;
+}
+
+function statedBy(key: string, value: unknown, source: Members, baseQuantities: readonly string[]): Stated {
+  const node: ComposedNode = { path: '', attributes: new Map([[key, value]]), children: new Map() };
+  const properties = extractProperties(new Map([['', node]]), new Map([['', 1]]), new StringTable()).getForEntity(1);
+  const qualified = parseV5aKey(key);
+  const name = qualified?.name ?? key.slice(key.lastIndexOf('::') + 2);
+  // What gives no property is a quantity, or an attribute that is neither.
+  const candidates = properties.length > 0 ? properties.flatMap((set) => set.properties.map((property): [string, string] => [set.name, property.name]))
+    : (qualified ? [qualified.setName] : baseQuantities).map((set): [string, string] => [set, name]);
+  const members = candidates.filter(([set, member]) => source.has(set, member));
+  return members.length === 0 && !qualified && source.hasValue(name, value) ? { members, repeats: name } : { members };
+}
+
+/** Adds the removals of one element to its attributes. `name` and `description` are those the session has. */
+export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string; description: string }) => void;
+
+/** For a changes-only export of `view`; without one there is nothing to remove. */
+export function removedValues(store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean): RemovedValues {
+  if (!view) return () => {};
+  const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
+  const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
+
+  const cleared = (id: number, now: { name: string; description: string }): string[] => [
+    ...(store.entities.getName(id) && !now.name ? [NAME] : []), ...(store.entities.getDescription(id) && !now.description ? [DESCRIPTION] : [])];
+
+  /**
+   * A view without a reader of its own knows only its edits, and what it does not know is not removed.
+   * The view wants a `globalId` for each set. A set can lack one, and nothing here reads or writes it.
+   */
+  const propertySets = (id: number, own: MutablePropertyView | null): ReturnType<typeof readPsetsForIfc5> =>
+    !own ? readPsetsForIfc5(store, null, id, false)
+      : own.getBasePropertiesForEntity(id).length > 0 ? readPsetsForIfc5(store, own, id, true)
+        : own.getForEntity(id, (base) => store.onDemandPropertyMap?.has(base)
+          ? extractPropertiesOnDemand(store, base, own).map((set) => ({ ...set, globalId: set.globalId ?? '' })) : store.properties?.getForEntity(base) ?? []);
+
+  /** The source is a file this exporter writes from the unedited model, with all properties or only the official ones. */
+  const written = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityWriter): Attributes => {
+    const attributes: Attributes = {};
+    writePsetProperties(attributes, id, propertySets(id, own), false, { unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers: [] });
+    quantities.write(attributes, id);
+    return attributes;
+  };
+
+  const members = (id: number, own: MutablePropertyView | null, quantities: Ifc5QuantityReader): Members => {
+    const result = new Members();
+    for (const { name: set, properties } of propertySets(id, own)) for (const { name, value } of properties) result.add(set, name, value);
+    for (const { setName, quantity, missing } of quantities.read(id)) if (!missing) result.add(setName, quantity.name, quantity.value);
+    return result;
+  };
+
+  /** The source is an IFCX file, whose keys can have other forms than those this exporter writes. */
+  let nodes: Map<string, ComposedNode> | null | undefined;
+  const sourceNode = (id: number): ComposedNode | undefined => {
+    if (nodes === undefined) {
+      nodes = store.schemaVersion === 'IFC5' && store.source?.byteLength
+        ? composeIfcx(parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)) as IfcxFile) : null;
+    }
+    return nodes?.get(store.entities.getGlobalId(id));
+  };
+
+  return (attributes, id, now) => {
+    if (view.hasNewEntity(id)) return;
+    const gone = cleared(id, now);
+    const node = sourceNode(id);
+    if (!node) {
+      const current = written(id, view, after);
+      gone.push(...Object.keys(written(id, null, before)).filter((key) => !Object.hasOwn(current, key)));
+    } else {
+      const source = members(id, null, quantitiesBefore), current = members(id, view, quantitiesAfter);
+      const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
+      if (!current.hasAll(source)) for (const [key, value] of node.attributes) {
+        if (key === NAME || key === DESCRIPTION) continue;
+        const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
+        const lost = stated.filter(([set, name]) => !current.has(set, name));
+        // The new value of an edited member is in the file under this exporter's own key.
+        const replaced = stated.length > 0 && stated.every(([set, name]) => !current.isSame(source, set, name) && Object.hasOwn(attributes, `${V5A_ATTR_PREFIX}${set}::${name}`));
+        if (replaced || (lost.length > 0 && (lost.length === stated.length || !onlyKnown)) || (repeats !== undefined && !current.hasValue(repeats, value))) gone.push(key);
+      }
+    }
+    // Without a Name a reader takes the key of the element in the tree, which is the old name. An empty one is a name.
+    for (const key of gone) if (!Object.hasOwn(attributes, key)) attributes[key] = key === NAME ? '' : null;
+  };
+}

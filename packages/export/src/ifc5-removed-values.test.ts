@@ -1,0 +1,195 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** #15040: a changes-only IFCX file, laid over its source, does not bring back what the session removed. */
+
+import { describe, expect, it } from 'vitest';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { parseFederatedIfcx } from '@ifc-lite/ifcx';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { buildIfcxDataStore, extractPropertiesOnDemand, extractQuantitiesOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import { Ifc5Exporter } from './ifc5-exporter.js';
+import type { Ifc5ExportOptions } from './ifc5-types.js';
+
+const guid = (n: number): string => `0${String(n).padStart(21, '0')}`;
+const bytesOf = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer;
+const ALL: Ifc5ExportOptions = { onlyKnownProperties: false, onlyTreeEntities: false };
+
+/** `Length` is a quantity of two sets and a property of a third, so its short key stands for one of them only. */
+const STEP = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('o','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${guid(1)}',$,'Project',$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#20=IFCWALL('${guid(20)}',$,'wall','a wall',$,$,$,$,$);
+#21=IFCWALL('${guid(21)}',$,'other','untouched',$,$,$,$,$);
+#30=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('old'),$);
+#31=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#32=IFCPROPERTYSET('${guid(32)}',$,'Pset_WallCommon',$,(#30,#31));
+#34=IFCPROPERTYSINGLEVALUE('NumberOfStoreys',$,IFCINTEGER(1234567890123456789),$);
+#35=IFCPROPERTYSET('${guid(35)}',$,'Numbers',$,(#34));
+#36=IFCRELDEFINESBYPROPERTIES('${guid(36)}',$,$,$,(#20,#21),#35);
+#33=IFCRELDEFINESBYPROPERTIES('${guid(33)}',$,$,$,(#20,#21),#32);
+#40=IFCQUANTITYLENGTH('Length',$,$,8.,$);
+#41=IFCQUANTITYLENGTH('Height',$,$,3.,$);
+#42=IFCELEMENTQUANTITY('${guid(42)}',$,'Qto_WallBaseQuantities',$,$,(#40,#41));
+#43=IFCRELDEFINESBYPROPERTIES('${guid(43)}',$,$,$,(#20,#21),#42);
+#50=IFCQUANTITYLENGTH('Length',$,$,9.,$);
+#51=IFCELEMENTQUANTITY('${guid(51)}',$,'Mine',$,$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('${guid(52)}',$,$,$,(#20),#51);
+ENDSEC;
+END-ISO-10303-21;`;
+
+interface Source { text: string; store: IfcDataStore }
+const readIfcx = async (text: string): Promise<IfcDataStore> => buildIfcxDataStore(await parseIfcx(bytesOf(text)), bytesOf(text));
+async function fromStep(): Promise<Source> {
+  const store = await new IfcParser().parseColumnar(bytesOf(STEP), { disableWorkerScan: true });
+  return { store, text: new Ifc5Exporter(store).export(ALL).content };
+}
+async function fromIfcx(): Promise<Source> {
+  // The parser leaves the description of a STEP element out of its table, and the exporter with it. An edit is written.
+  const { store } = await fromStep();
+  const view = viewOf(store);
+  view.setAttribute(20, 'Description', 'a wall');
+  const text = new Ifc5Exporter(store, null, view).export(ALL).content;
+  return { text, store: await readIfcx(text) };
+}
+/** A file that has only the short keys of the official schema. */
+async function fromShortKeys(): Promise<Source> {
+  const text = JSON.stringify({
+    header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {},
+    data: [guid(20), guid(21)].map((path, i) => ({ path, attributes: {
+      'bsi::ifc::class': { code: 'IfcWall', uri: 'x' }, 'bsi::ifc::prop::Name': i ? 'other' : 'wall', 'bsi::ifc::prop::Description': 'a wall',
+      'bsi::ifc::prop::NumberOfStoreys': 'BIG', 'bsi::ifc::prop::IsExternal': true, 'bsi::ifc::prop::Length': 8, 'bsi::ifc::prop::Height': 3,
+    } })),
+  }).replaceAll('"BIG"', '1234567890123456789');
+  return { text, store: await readIfcx(text) };
+}
+const SOURCES = { STEP: fromStep, IFCX: fromIfcx, 'IFCX with short keys': fromShortKeys };
+
+/** A view that reads the sets of the file as the sessions do, or one that knows only its edits. */
+function viewOf(store: IfcDataStore, configured = true): MutablePropertyView {
+  const view = new MutablePropertyView(configured ? store.properties : null, 'm');
+  if (configured && store.onDemandPropertyMap) view.setOnDemandExtractor((id, current = view, occurrence = id) => extractPropertiesOnDemand(store, id, current, occurrence));
+  if (configured) view.setQuantityExtractor((id, current) => (store.onDemandQuantityMap ? extractQuantitiesOnDemand(store, id, current) : store.quantities.getForEntity(id)));
+  return view;
+}
+
+type Tables = Pick<IfcDataStore, 'entities' | 'properties' | 'quantities'>;
+/** What a reader finds on each wall. */
+function walls({ entities, properties, quantities }: Tables): Record<string, unknown> {
+  return Object.fromEntries([20, 21].map((n) => {
+    const id = Array.from(entities.expressId).find((row) => entities.getGlobalId(row) === guid(n))!;
+    return [guid(n), {
+      name: entities.getName(id), description: entities.getDescription(id),
+      values: [
+        ...properties.getForEntity(id).flatMap(({ name, properties: rows }) => rows.map((row) => `${name}.${row.name} = ${row.value}`)),
+        ...quantities.getForEntity(id).flatMap(({ name, quantities: rows }) => rows.map((row) => `${name}.${row.name} = ${row.value}`)),
+      ].sort(),
+    }];
+  }));
+}
+const laidOver = async (source: string, changes: string): Promise<Record<string, unknown>> =>
+  walls(await parseFederatedIfcx([{ name: 'source.ifcx', buffer: bytesOf(source) }, { name: 'changes.ifcx', buffer: bytesOf(changes) }]));
+
+const wallOf = ({ entities }: IfcDataStore): number => Array.from(entities.expressId).find((id) => entities.getGlobalId(id) === guid(20))!;
+const changesOf = (store: IfcDataStore, view: MutablePropertyView, options = ALL) =>
+  new Ifc5Exporter(store, null, view).export({ ...options, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallOf(store)]) });
+const attributesOf = (content: string): Record<string, unknown> =>
+  (JSON.parse(content) as { data: { path: string; attributes?: Record<string, unknown> }[] }).data.find(({ path }) => path === guid(20))?.attributes ?? {};
+
+const cases: Record<string, (view: MutablePropertyView, id: number) => void> = {
+  'nothing is removed': (view, id) => view.setAttribute(id, 'Name', 'renamed'),
+  'a property': (view, id) => view.deleteProperty(id, 'Pset_WallCommon', 'IsExternal'),
+  'a set of properties': (view, id) => view.deletePropertySet(id, 'Pset_WallCommon'),
+  // The reader of an IFCX file lists it under both of its keys, with every digit.
+  'an integer beyond 2^53': (view, id) => { for (const set of ['Numbers', 'IFC Properties']) view.deleteProperty(id, set, 'NumberOfStoreys'); },
+  'a quantity': (view, id) => view.deleteQuantity(id, 'Qto_WallBaseQuantities', 'Height'),
+  'a quantity whose short key another set needs too': (view, id) => view.deleteQuantity(id, 'Qto_WallBaseQuantities', 'Length'),
+  'a set of quantities': (view, id) => view.deleteQuantitySet(id, 'Qto_WallBaseQuantities'),
+  'the name': (view, id) => view.setAttribute(id, 'Name', ''),
+  'the description': (view, id) => view.setAttribute(id, 'Description', ''),
+  'a property is removed and another one edited': (view, id) => {
+    view.deleteProperty(id, 'Pset_WallCommon', 'Note');
+    view.setProperty(id, 'Pset_WallCommon', 'IsExternal', false, PropertyValueType.Boolean);
+  },
+  'a quantity is edited': (view, id) => view.setQuantity(id, 'Qto_WallBaseQuantities', 'Height', 4, QuantityType.Length, 'm'),
+  'a quantity is removed and written again': (view, id) => {
+    view.deleteQuantity(id, 'Qto_WallBaseQuantities', 'Height');
+    view.setQuantity(id, 'Qto_WallBaseQuantities', 'Height', 5, QuantityType.Length, 'm');
+  },
+};
+
+describe('a changes-only file over its source has what a full export has (#15040)', () => {
+  for (const [from, open] of Object.entries(SOURCES)) {
+    it.each(Object.keys(cases))(`${from}: %s`, async (name) => {
+      const { store, text } = await open();
+      const view = viewOf(store);
+      cases[name](view, wallOf(store));
+      const full = walls(await readIfcx(new Ifc5Exporter(store, null, view).export(ALL).content));
+      if (name === 'the name') {
+        // A full export has no name then, and a reader takes one from its tree. The session has an empty one, which
+        // the reader lists among the properties too, unless the source has a property of that name.
+        const wall = full[guid(20)] as { name: string; values: string[] };
+        wall.name = '';
+        if (from === 'STEP') wall.values.unshift('IFC Properties.Name = ');
+      }
+      expect(await laidOver(text, changesOf(store, view).content)).toEqual(full);
+    });
+  }
+
+  it.each(Object.keys(SOURCES))('%s: an edit without a removal states none', async (from) => {
+    const { store } = await SOURCES[from as keyof typeof SOURCES]();
+    const view = viewOf(store);
+    view.setAttribute(wallOf(store), 'Name', 'renamed');
+    expect(Object.values(attributesOf(changesOf(store, view).content))).not.toContain(null);
+  });
+
+  it.each(Object.keys(SOURCES))('%s: a view that knows only its edits removes what it was told to, and nothing else', async (from) => {
+    const { store, text } = await SOURCES[from as keyof typeof SOURCES]();
+    const view = viewOf(store, false);
+    view.setAttribute(wallOf(store), 'Description', '');
+    const over = await laidOver(text, changesOf(store, view).content);
+    const source = walls(await readIfcx(text));
+    const wall = source[guid(20)] as { values: string[] };
+    // The reader of a file with short keys lists the description among the properties too.
+    const values = wall.values.filter((value) => value !== 'IFC Properties.Description = a wall');
+    expect(over).toEqual({ ...source, [guid(20)]: { ...wall, description: '', values } });
+  });
+
+  it('removes a value under each key the source can have for it', async () => {
+    const { store } = await fromStep();
+    const view = viewOf(store);
+    view.deleteQuantity(20, 'Qto_WallBaseQuantities', 'Height');
+    for (const onlyKnownProperties of [true, false]) {
+      expect(attributesOf(changesOf(store, view, { ...ALL, onlyKnownProperties }).content)).toMatchObject({
+        'bsi::ifc::prop::Height': null, 'bsi::ifc::v5a::Qto_WallBaseQuantities::Height': null,
+      });
+    }
+  });
+
+  it('a full export and one without the edits have no removals', async () => {
+    const { store } = await fromStep();
+    const view = viewOf(store);
+    view.deleteQuantitySet(20, 'Qto_WallBaseQuantities');
+    view.setAttribute(20, 'Description', '');
+    expect(new Ifc5Exporter(store, null, view).export(ALL).content).not.toContain('null');
+    expect(Object.values(attributesOf(changesOf(store, view, { ...ALL, applyMutations: false }).content))).not.toContain(null);
+  });
+
+  it('a new element has nothing to remove', async () => {
+    const { store } = await fromStep();
+    const view = viewOf(store);
+    view.setExpressIdWatermark(100);
+    const { expressId } = view.createEntity('IFCWALL', [guid(90), null, 'new', null, null, null, null, null, null]);
+    const { content } = new Ifc5Exporter(store, null, view).export({ ...ALL, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([expressId]) });
+    expect(content).toContain(guid(90));
+    expect(content).not.toContain('null');
+  });
+});

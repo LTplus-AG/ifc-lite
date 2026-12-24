@@ -7,7 +7,7 @@
 use ifc_lite_core::slot;
 use serde_json::Value;
 
-use super::attrs::{attr_names, named_attribute};
+use super::attrs::{named_attribute, no_such_attribute, not_a_number, schema_names};
 use crate::step_text::quoted;
 use super::lines::split_args;
 use super::pass::Pass;
@@ -27,13 +27,17 @@ fn overrides(
 ) -> Result<String, Unwritable> {
     let mut args = split_args(args_text)
         .ok_or_else(|| Unwritable("Cannot apply an overlay override to an invalid STEP argument list.".to_string()))?;
-    let names = attr_names(upper, "");
-    let named: Vec<(usize, String, bool)> = pass
-        .attribute_edits(id)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|(n, v)| names.iter().position(|m| m == n).map(|i| (i, v.clone(), pass.text_edits.contains(&(id, n.clone())))))
-        .collect();
+    // By the schema of the file: IFC2X3 orders some classes differently (#15028).
+    let names = schema_names(upper, pass.schema);
+    let mut named: Vec<(usize, String, bool)> = Vec::new();
+    let mut refused = Vec::new();
+    for (name, value) in pass.attribute_edits(id).unwrap_or(&[]) {
+        match names.iter().position(|n| n == name) {
+            Some(index) => named.push((index, value.clone(), pass.text_edits.contains(&(id, name.clone())))),
+            None => refused.push(format!("entity #{id}: attribute {name} not written - {}", no_such_attribute(value, upper, pass.schema))),
+        }
+    }
+    pass.warnings.append(&mut refused);
     let pad = named.iter().any(|(i, _, _)| *i >= args.len())
         || positionals.iter().any(|(i, _)| *i >= args.len() && *i < names.len());
     if pad {
@@ -49,10 +53,7 @@ fn overrides(
                 args[index] = s;
                 rounded.set(index, notes);
             }
-            None => pass.warnings.push(format!(
-                "entity #{id}: attribute {name} not written - {} is not a number and the slot is REAL-typed",
-                Value::String(value)
-            )),
+            None => pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number(&value))),
         }
     }
     for (index, value) in positionals {
@@ -125,3 +126,7 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "created_tests.rs"]
+mod tests;

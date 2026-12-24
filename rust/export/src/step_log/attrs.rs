@@ -51,27 +51,6 @@ pub(crate) fn attr_index(upper: &str, name: &str, schema: &str) -> Option<usize>
     NAME_LISTS[usize::from(list)].iter().position(|n| *n == name)
 }
 
-/// The declared attribute names `attrIndex` resolves against, for readers
-/// that need a name by position.
-pub(crate) fn attr_names(upper: &str, schema: &str) -> &'static [&'static str] {
-    let Some(row) = row(upper) else { return &[] };
-    let column = match schema {
-        "IFC2X3" => 0,
-        "IFC4" => 1,
-        "IFC4X3" => 2,
-        _ => 3,
-    };
-    let list = match row.1[column] {
-        NONE => row.1[3],
-        i => i,
-    };
-    if list == NONE {
-        &[]
-    } else {
-        NAME_LISTS[usize::from(list)]
-    }
-}
-
 /// `getAttributeNamesForSchema(type, schema)`: the schema registry's list
 /// when it declares the type, else the cross-schema one.
 pub(crate) fn schema_names(upper: &str, schema: &str) -> &'static [&'static str] {
@@ -255,7 +234,18 @@ pub(crate) fn argument_list_scans(text: &str) -> bool {
     }
 }
 
-/// `applyAttributeMutations`: `(text, rejected attribute names)`.
+/// `notANumber`: why [`named_attribute`] refuses a value.
+pub(crate) fn not_a_number(value: &str) -> String {
+    format!("{} is not a number and the slot is REAL-typed", Value::from(value))
+}
+
+/// `noSuchAttribute`: why a name `upper` does not have in `schema` is not written.
+pub(crate) fn no_such_attribute(value: &str, upper: &str, schema: &str) -> String {
+    let class = ifc_lite_core::IfcType::from_str(upper);
+    format!("{} has no place, because {} has no such attribute in {schema}", Value::from(value), class.name())
+}
+
+/// `applyAttributeMutations`: the text, and each attribute it refused with the reason.
 pub(crate) fn apply_named(
     text: &str,
     upper: &str,
@@ -272,7 +262,10 @@ pub(crate) fn apply_named(
     let mut changed = false;
     let mut rejected = Vec::new();
     for (name, value) in edits {
-        let Some(index) = attr_index(upper, name, lookup_schema) else { continue };
+        let Some(index) = attr_index(upper, name, lookup_schema) else {
+            rejected.push((name.clone(), no_such_attribute(value, upper, to.schema)));
+            continue;
+        };
         if index >= args.len() {
             continue;
         }
@@ -284,7 +277,7 @@ pub(crate) fn apply_named(
                 rounded.set(index, notes);
                 changed = true;
             }
-            None => rejected.push((name.clone(), value.clone())),
+            None => rejected.push((name.clone(), not_a_number(value))),
         }
     }
     if !changed {

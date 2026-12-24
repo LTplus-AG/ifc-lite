@@ -317,7 +317,7 @@ pub(crate) struct RecordEdits<'e> {
 
 /// `applySourceLineMutations` over `text`, record `id` of class `record_type`:
 /// retype, then named edits against the (new) class, then positional edits.
-/// Reports a REAL-slot refusal and an unreadable argument list the way
+/// Reports a refused named edit and an unreadable argument list the way
 /// `applySourceLineMutationsReported` does. `Err` is a positional value no
 /// STEP spelling exists for, which fails the TypeScript export too.
 pub(crate) fn apply_record_edits(
@@ -341,12 +341,7 @@ pub(crate) fn apply_record_edits(
     }
     if !named.is_empty() {
         let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded)?;
-        for (attr, value) in rejected {
-            warnings.push(format!(
-                "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
-                serde_json::Value::String(value)
-            ));
-        }
+        warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.attributed = edited != out;
         out = edited;
     }

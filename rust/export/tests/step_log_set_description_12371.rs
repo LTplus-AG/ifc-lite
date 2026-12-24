@@ -80,3 +80,22 @@ fn two_sets_of_one_name_keep_a_text_only_when_they_agree() {
     assert!(pset.contains("'Pset_Described',$,("), "{pset}");
     assert!(qset.contains("'Qto_Described',$,$,("), "{qset}");
 }
+
+/// The set names an element the file does not hold, so no copy is written for
+/// it and its unwritable text stops nothing. For an element that is written,
+/// the same edit is refused.
+#[test]
+fn an_unwritable_text_is_refused_only_for_an_element_the_export_writes() {
+    let unwritable = r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":41,"attributeName":"@3","newValue":{"typed":{"type":"IFC;BAD","value":1}}}"#;
+    let export = |source: &str, edit: &str| {
+        let log = MutationLog::from_json(&format!(r#"{{"mutations":[{unwritable},{edit}]}}"#)).expect("log");
+        export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).map(|(output, _)| output)
+    };
+    let error = export(SOURCE, EDIT_QUANTITY).expect_err("a written element's set is refused");
+    assert!(error.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{error}");
+
+    let left_out = SOURCE.replace("(#8),#41)", "(#99),#41)");
+    assert_ne!(left_out, SOURCE);
+    let output = export(&left_out, &EDIT_QUANTITY.replace("\"entityId\":8", "\"entityId\":99")).expect("the export goes through");
+    assert!(output.contains("#8=IFCWALL(") && !output.contains("=IFCELEMENTQUANTITY("), "{output}");
+}

@@ -104,7 +104,7 @@ export class Ifc5Exporter {
     );
 
     const rows = ifc5EntityRows(this.dataStore, this.mutationView, options.applyMutations !== false);
-    const visibleIds = buildIfc5VisibleSet(options, rows, this.dataStore, effective);
+    const { visibleIds, excludedWithHost } = buildIfc5VisibleSet(options, rows, this.dataStore, effective);
 
     // One effective graph drives membership and parent selection, including overlay endpoint edits.
     const treeScope = buildIfc5TreeScope(this.dataStore, effective, options.applyMutations !== false ? this.mutationView : null);
@@ -127,12 +127,13 @@ export class Ifc5Exporter {
     const elementIds = ifc5ElementIds(rows, kindOf, treeScope.treeIds);
     const leftOutElements: Ifc5LeftOutElement[] = [];
     const typeReason = this.typeReasons(options);
-    // An opening in the selection goes out with a host that is not in it. It was asked for, so it is named as well (#14627).
-    const isLostOpening = (row: Ifc5EntityRow): boolean => options.isolatedEntityIds?.has(row.expressId) === true
-      && !options.hiddenEntityIds?.has(row.expressId) && !effective.isDeleted(row.expressId) && kindOf(row) === 'opening';
     for (const row of rows) {
       const id = row.expressId;
-      if (isFiltered(id) ? !isLostOpening(row) : treeIds === null || elementIds.has(id)) continue;
+      if (excludedWithHost.has(id)) {
+        leftOutElements.push({ entityId: id, type: row.type, name: row.name, reason: 'host-excluded' });
+        continue;
+      }
+      if (isFiltered(id) || treeIds === null || elementIds.has(id)) continue;
       const kind = kindOf(row);
       const reason = kind === 'type' ? typeReason(id) : kind === 'opening' ? kind : null;
       if (reason) leftOutElements.push({ entityId: id, type: row.type, name: row.name, reason });

@@ -136,6 +136,10 @@ impl CutQueue {
         }
     }
 
+    pub(crate) fn remaining(&self) -> &[StyledPart] {
+        self.rest.as_slice()
+    }
+
     pub(crate) fn into_done(self) -> StyledParts {
         self.done
     }

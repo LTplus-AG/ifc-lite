@@ -2,19 +2,25 @@
 //! Host part queue, per-component hygiene/placement, and cut-rejoin helpers
 //! for [`super::VoidControl`] (#14427).
 
-use nalgebra::Point3;
-
-use super::reach::{partition_placed, partition_raw, Partition};
+use super::reach::{
+    partition_placed, partition_raw, placed_cut_frame_bounds, raw_cut_frame_bounds, union_aabb,
+    Partition,
+};
 use crate::program::openings::execute::{execute, execute_with_untouched, NumericalOutcome};
 use crate::program::openings::protocol;
 use crate::program::product::{ProductOutput, Sink};
-use crate::router::frame_parts::{frames_mergeable, position_extent, union_bounds};
+use crate::router::frame_parts::{frames_mergeable, union_bounds};
 use crate::router::processing::SourceHygiene;
 use crate::router::transforms::cut_frame::CutFrame;
-use crate::router::transforms::{ObjectPlacement, LARGE_MAPPED_ORIGIN_M};
+use crate::router::transforms::ObjectPlacement;
 use crate::router::voids::hygiene::clean_void_output;
 use crate::router::voids::VoidContext;
 use crate::{GeometryRouter, Mesh, Result, styled_parts::CutQueue};
+
+enum RebasedSlot {
+    Raw(Mesh),
+    Placed { reached: Option<Mesh>, untouched: Option<Mesh> },
+}
 
 /// The cut host geometry: merged frame parts are cut in place; voided
 /// sub-meshes are collected anew, keeping only non-empty ones.
@@ -23,11 +29,16 @@ pub(super) enum Parts {
         parts: Vec<Mesh>,
         next: usize,
         placement: Option<ObjectPlacement>,
-        rebased: Option<Mesh>,
+        rebased: Option<RebasedSlot>,
+        pending_placed: Option<(Option<Mesh>, Option<Mesh>)>,
+        host_bounds: Option<Option<([f64; 3], [f64; 3])>>,
+        single_part_host: bool,
     },
     Styled {
         queue: CutQueue,
         placement: Option<ObjectPlacement>,
+        host_bounds: Option<Option<([f64; 3], [f64; 3])>>,
+        single_part_host: bool,
     },
 }
 
@@ -43,10 +54,30 @@ impl Parts {
     pub(super) fn from_hosts(hosts: ProductOutput) -> Result<Self> {
         Ok(match hosts {
             ProductOutput::Retained(..) => return Err(protocol("retained opening requires J2")),
-            ProductOutput::Parts(parts) => Self::Merged { parts, next: 0, placement: None, rebased: None },
+            ProductOutput::Parts(parts) => {
+                let single_part_host = parts.iter().filter(|m| !m.indices.is_empty()).count() <= 1;
+                Self::Merged {
+                    parts,
+                    next: 0,
+                    placement: None,
+                    rebased: None,
+                    pending_placed: None,
+                    host_bounds: None,
+                    single_part_host,
+                }
+            }
             // INHERIT the discriminator rather than assuming rep-item ids: a
             // layered producer must never relabel material ids as items (#3199).
-            ProductOutput::Styled(sub_meshes) => Self::Styled { queue: CutQueue::new(sub_meshes), placement: None },
+            ProductOutput::Styled(sub_meshes) => {
+                let single_part_host =
+                    sub_meshes.parts.iter().filter(|p| !p.sub.mesh.indices.is_empty()).count() <= 1;
+                Self::Styled {
+                    queue: CutQueue::new(sub_meshes),
+                    placement: None,
+                    host_bounds: None,
+                    single_part_host,
+                }
+            }
             ProductOutput::Unfinished(raw) => match raw.sink {
                 Sink::Merged(merged) => {
                     let (primary, far, (mut rb, rb_bounds)) = merged.into_raw();
@@ -57,12 +88,29 @@ impl Parts {
                     }
                     let rebased = (!rb.positions.is_empty()).then(|| {
                         rb.local_bounds = rb_bounds;
-                        rb
+                        RebasedSlot::Raw(rb)
                     });
-                    Self::Merged { parts, next: 0, placement: Some(raw.placement), rebased }
+                    let non_empty = parts.iter().filter(|m| !m.indices.is_empty()).count()
+                        + usize::from(matches!(&rebased, Some(RebasedSlot::Raw(m)) if !m.indices.is_empty()));
+                    Self::Merged {
+                        parts,
+                        next: 0,
+                        placement: Some(raw.placement),
+                        rebased,
+                        pending_placed: None,
+                        host_bounds: None,
+                        single_part_host: non_empty <= 1,
+                    }
                 }
                 Sink::Styled(sub_meshes) => {
-                    Self::Styled { queue: CutQueue::new(sub_meshes), placement: Some(raw.placement) }
+                    let single_part_host =
+                        sub_meshes.parts.iter().filter(|p| !p.sub.mesh.indices.is_empty()).count() <= 1;
+                    Self::Styled {
+                        queue: CutQueue::new(sub_meshes),
+                        placement: Some(raw.placement),
+                        host_bounds: None,
+                        single_part_host,
+                    }
                 }
                 Sink::Retained(..) => return Err(protocol("retained opening requires J2")),
             },
@@ -72,15 +120,22 @@ impl Parts {
     /// The next part to cut, and its geometry id.
     pub(super) fn take_part(&mut self) -> Option<(u32, Mesh)> {
         match self {
-            Self::Merged { parts, next, rebased, .. } => {
+            Self::Merged { parts, next, rebased, pending_placed, .. } => {
                 if let Some(part) = parts.get_mut(*next) {
                     return Some((0, std::mem::take(part)));
                 }
-                if let Some(rb) = rebased.take() {
-                    parts.push(Mesh::new());
-                    return Some((0, rb));
+                match rebased.take() {
+                    Some(RebasedSlot::Raw(rb)) => {
+                        parts.push(Mesh::new());
+                        Some((0, rb))
+                    }
+                    Some(RebasedSlot::Placed { reached, untouched }) => {
+                        *pending_placed = Some((reached, untouched));
+                        parts.push(Mesh::new());
+                        Some((0, Mesh::new()))
+                    }
+                    None => None,
                 }
-                None
             }
             Self::Styled { queue, .. } => queue.take(),
         }
@@ -116,26 +171,43 @@ impl Parts {
         host_id: u32,
         router: &GeometryRouter,
     ) -> PartOutcome {
-        let (placement, rebased) = match self {
-            Self::Merged { placement, rebased, .. } => (placement.as_ref(), Some(rebased)),
-            Self::Styled { placement, .. } => (placement.as_ref(), None),
+        let whole_bounds = self.ensure_host_bounds(&mesh, router);
+        let (placement, rebased, pending_placed, single_part_host) = match self {
+            Self::Merged { placement, rebased, pending_placed, single_part_host, .. } => {
+                (placement.as_ref(), Some(rebased), pending_placed.take(), *single_part_host)
+            }
+            Self::Styled { placement, single_part_host, .. } => (placement.as_ref(), None, None, *single_part_host),
         };
-        let (mut reached, mut untouched) = match placement {
-            Some(p) => prepare_raw(mesh, p, context, router),
-            None => partition_placed_pair(mesh, context),
+        let (mut reached, mut untouched) = match pending_placed {
+            Some(pair) => pair,
+            None => match placement {
+                Some(p) => prepare_raw(mesh, p, context, whole_bounds, single_part_host, router),
+                None => partition_placed_pair(mesh, context, whole_bounds, single_part_host),
+            },
         };
 
-        // Fold any RTC-rebased item into the matching frame part, mirroring
-        // `GeometryRouter::place_frame_parts`.
+        // Fold any RTC-rebased item into the first frame part whose placed
+        // origin matches, mirroring `GeometryRouter::place_frame_parts`.
         if let (Some(slot), Some(p)) = (rebased, placement) {
-            let part_origin = reached.as_ref().or(untouched.as_ref()).map(|m| m.origin);
-            let rb_origin = slot.as_ref().map(|raw_rb| placed_origin_estimate(raw_rb, p, router));
-            if let (Some(target_origin), Some(rb_origin)) = (part_origin, rb_origin) {
-                if frames_mergeable(target_origin, rb_origin) {
-                    if let Some(raw_rb) = slot.take() {
-                        let (rb_reached, rb_untouched) = prepare_raw(raw_rb, p, context, router);
-                        merge_opt(&mut reached, rb_reached);
-                        merge_opt(&mut untouched, rb_untouched);
+            if let Some(target_origin) = reached.as_ref().or(untouched.as_ref()).map(|m| m.origin) {
+                if matches!(slot, Some(RebasedSlot::Raw(_))) {
+                    if let Some(RebasedSlot::Raw(raw_rb)) = slot.take() {
+                        let (rb_r, rb_u) =
+                            prepare_raw(raw_rb, p, context, whole_bounds, single_part_host, router);
+                        *slot = Some(RebasedSlot::Placed { reached: rb_r, untouched: rb_u });
+                    }
+                }
+                let matches = match slot {
+                    Some(RebasedSlot::Placed { reached: r, untouched: u }) => r
+                        .as_ref()
+                        .or(u.as_ref())
+                        .is_some_and(|m| frames_mergeable(target_origin, m.origin)),
+                    _ => false,
+                };
+                if matches {
+                    if let Some(RebasedSlot::Placed { reached: rb_r, untouched: rb_u }) = slot.take() {
+                        merge_opt(&mut reached, rb_r);
+                        merge_opt(&mut untouched, rb_u);
                     }
                 }
             }
@@ -164,6 +236,49 @@ impl Parts {
                 was_cut: false,
             },
         }
+    }
+
+    /// Compute and cache the whole host's cut-frame AABB across `current` and
+    /// all remaining parts/sub-meshes on the first `execute_part` call.
+    fn ensure_host_bounds(&mut self, current: &Mesh, router: &GeometryRouter) -> Option<([f64; 3], [f64; 3])> {
+        let cached = match self {
+            Self::Merged { host_bounds, .. } | Self::Styled { host_bounds, .. } => *host_bounds,
+        };
+        if let Some(bounds) = cached {
+            return bounds;
+        }
+        let world_frame = router.world_frame();
+        let mesh_bounds = |m: &Mesh, placement: Option<&ObjectPlacement>| match placement {
+            Some(p) => raw_cut_frame_bounds(m, p, world_frame),
+            None => placed_cut_frame_bounds(m),
+        };
+        let computed = match self {
+            Self::Merged { parts, next, placement, rebased, .. } => {
+                let p = placement.as_ref();
+                let mut acc = mesh_bounds(current, p);
+                for m in parts.iter().skip(*next + 1) {
+                    acc = acc.and_then(|a| mesh_bounds(m, p).map(|b| union_aabb(a, b)));
+                }
+                if let Some(RebasedSlot::Raw(rb)) = rebased.as_ref() {
+                    acc = acc.and_then(|a| mesh_bounds(rb, p).map(|b| union_aabb(a, b)));
+                }
+                acc
+            }
+            Self::Styled { queue, placement, .. } => {
+                let p = placement.as_ref();
+                let mut acc = mesh_bounds(current, p);
+                for part in queue.remaining() {
+                    acc = acc.and_then(|a| mesh_bounds(&part.sub.mesh, p).map(|b| union_aabb(a, b)));
+                }
+                acc
+            }
+        };
+        match self {
+            Self::Merged { host_bounds, .. } | Self::Styled { host_bounds, .. } => {
+                *host_bounds = Some(computed);
+            }
+        }
+        computed
     }
 }
 
@@ -207,10 +322,12 @@ fn prepare_raw(
     mesh: Mesh,
     placement: &ObjectPlacement,
     context: &VoidContext,
+    host_bounds: Option<([f64; 3], [f64; 3])>,
+    single_part_host: bool,
     router: &GeometryRouter,
 ) -> (Option<Mesh>, Option<Mesh>) {
     let frame = router.world_frame();
-    match partition_raw(mesh, placement, frame, context) {
+    match partition_raw(mesh, placement, frame, context, host_bounds, single_part_host) {
         Partition::AllReached(mut m) => {
             SourceHygiene::BooleanOperand.for_router(router).apply(&mut m);
             router.place_mesh(&mut m, placement);
@@ -231,8 +348,13 @@ fn prepare_raw(
     }
 }
 
-fn partition_placed_pair(mesh: Mesh, context: &VoidContext) -> (Option<Mesh>, Option<Mesh>) {
-    match partition_placed(mesh, context) {
+fn partition_placed_pair(
+    mesh: Mesh,
+    context: &VoidContext,
+    host_bounds: Option<([f64; 3], [f64; 3])>,
+    single_part_host: bool,
+) -> (Option<Mesh>, Option<Mesh>) {
+    match partition_placed(mesh, context, host_bounds, single_part_host) {
         Partition::AllReached(m) => (Some(m), None),
         Partition::AllUntouched(m) => (None, Some(m)),
         Partition::Split { reached, untouched } => (Some(reached), Some(untouched)),
@@ -245,23 +367,4 @@ fn merge_opt(target: &mut Option<Mesh>, incoming: Option<Mesh>) {
         (None, Some(src)) => *target = Some(src),
         (_, None) => {}
     }
-}
-
-fn placed_origin_estimate(raw: &Mesh, placement: &ObjectPlacement, router: &GeometryRouter) -> [f64; 3] {
-    let Some(extent) = position_extent(&raw.positions) else {
-        return [0.0; 3];
-    };
-    let mid = Point3::new(
-        raw.origin[0] + (extent[0] as f64 + extent[3] as f64) * 0.5,
-        raw.origin[1] + (extent[1] as f64 + extent[4] as f64) * 0.5,
-        raw.origin[2] + (extent[2] as f64 + extent[5] as f64) * 0.5,
-    );
-    let t = placement.transform.transform_point(&mid);
-    let frame = router.world_frame();
-    let rtc = frame.pending_rtc_offset(raw);
-    let centre = [t.x - rtc.0, t.y - rtc.1, t.z - rtc.2];
-    let framed = router.local_frame_enabled()
-        || frame.mapped_origin_needs_local_frame(raw, &placement.transform)
-        || centre.iter().any(|v| v.abs() >= LARGE_MAPPED_ORIGIN_M);
-    if framed { centre } else { [0.0; 3] }
 }

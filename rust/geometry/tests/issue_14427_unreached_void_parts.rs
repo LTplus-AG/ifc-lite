@@ -4,13 +4,14 @@
 
 //! Regression tests for #14427: parts of an element with openings that no
 //! opening reaches must keep their faces and area (as on an element without
-//! openings), while parts reached by an opening stay cut cleanly and
-//! watertight.
+//! openings), while parts reached by an opening (including openings lengthened
+//! through multi-skin walls), fallback bodies, triangle-order vertex invariance,
+//! and single-part hosts stay sound and consistent.
 
 use std::f64::consts::TAU;
 
 use ifc_lite_core::EntityDecoder;
-use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, Mesh, Vector3};
 use rustc_hash::FxHashMap;
 
@@ -43,16 +44,28 @@ impl StepBuilder {
 
     /// Outward-oriented closed box `[x0, x1] x [y0, y1] x [z0, z1]` (12 faces).
     fn box_faces(&mut self, lo: [f64; 3], hi: [f64; 3]) -> Vec<String> {
-        let [x0, y0, z0] = lo;
-        let [x1, y1, z1] = hi;
-        let b0 = self.pt(x0, y0, z0);
-        let b1 = self.pt(x1, y0, z0);
-        let b2 = self.pt(x1, y1, z0);
-        let b3 = self.pt(x0, y1, z0);
-        let t0 = self.pt(x0, y0, z1);
-        let t1 = self.pt(x1, y0, z1);
-        let t2 = self.pt(x1, y1, z1);
-        let t3 = self.pt(x0, y1, z1);
+        self.rotated_box_faces([lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]], 1.0, 0.0)
+    }
+
+    /// Outward-oriented closed box in `(run=u, normal=v, height=z)` rotated
+    /// about Z by `(cos, sin)`.
+    fn rotated_box_faces(
+        &mut self,
+        u: [f64; 2],
+        v: [f64; 2],
+        z: [f64; 2],
+        c: f64,
+        s: f64,
+    ) -> Vec<String> {
+        let mut rpt = |uu: f64, vv: f64, zz: f64| self.pt(uu * c - vv * s, uu * s + vv * c, zz);
+        let b0 = rpt(u[0], v[0], z[0]);
+        let b1 = rpt(u[1], v[0], z[0]);
+        let b2 = rpt(u[1], v[1], z[0]);
+        let b3 = rpt(u[0], v[1], z[0]);
+        let t0 = rpt(u[0], v[0], z[1]);
+        let t1 = rpt(u[1], v[0], z[1]);
+        let t2 = rpt(u[1], v[1], z[1]);
+        let t3 = rpt(u[0], v[1], z[1]);
         vec![
             self.tri(&b0, &b2, &b1),
             self.tri(&b0, &b3, &b2),
@@ -181,9 +194,9 @@ FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
     )
 }
 
-fn void_index_for_15() -> FxHashMap<u32, Vec<u32>> {
+fn void_index(host_id: u32, opening_id: u32) -> FxHashMap<u32, Vec<u32>> {
     let mut map = FxHashMap::default();
-    map.insert(15, vec![27]);
+    map.insert(host_id, vec![opening_id]);
     map
 }
 
@@ -212,41 +225,68 @@ fn region_stats(mesh: &Mesh, pred: impl Fn(f64) -> bool) -> (usize, f64) {
     (count, area)
 }
 
-fn filter_region_mesh(mesh: &Mesh, pred: impl Fn(f64) -> bool) -> Mesh {
+fn filter_triangles(mesh: &Mesh, pred: impl Fn(Vector3<f64>) -> bool) -> Mesh {
     let mut out = Mesh::new();
     out.positions = mesh.positions.clone();
     out.normals = mesh.normals.clone();
     out.origin = mesh.origin;
     for tri in mesh.indices.chunks_exact(3) {
         let (a, b, c) = (vertex_world(mesh, tri[0]), vertex_world(mesh, tri[1]), vertex_world(mesh, tri[2]));
-        if pred((a.x + b.x + c.x) / 3.0) {
+        if pred((a + b + c) / 3.0) {
             out.indices.extend_from_slice(tri);
         }
     }
     out
 }
 
-fn process_merged(ifc: &str, with_voids: bool) -> Mesh {
+/// Count triangles intersected by the infinite line `orig + t * dir`.
+fn line_hit_count(mesh: &Mesh, orig: Vector3<f64>, dir: Vector3<f64>) -> usize {
+    let mut hits = 0usize;
+    for tri in mesh.indices.chunks_exact(3) {
+        let (v0, v1, v2) = (vertex_world(mesh, tri[0]), vertex_world(mesh, tri[1]), vertex_world(mesh, tri[2]));
+        let e1 = v1 - v0;
+        let e2 = v2 - v0;
+        let h = dir.cross(&e2);
+        let det = e1.dot(&h);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let inv = 1.0 / det;
+        let s = orig - v0;
+        let u = inv * s.dot(&h);
+        if !(-1e-9..=1.0 + 1e-9).contains(&u) {
+            continue;
+        }
+        let q = s.cross(&e1);
+        let v = inv * dir.dot(&q);
+        if v >= -1e-9 && u + v <= 1.0 + 1e-9 {
+            hits += 1;
+        }
+    }
+    hits
+}
+
+fn process_merged_id(ifc: &str, host_id: u32, opening_id: Option<u32>) -> Mesh {
     let mut decoder = EntityDecoder::new(ifc);
     let router = GeometryRouter::with_units(ifc, &mut decoder);
-    let host = decoder.decode_by_id(15).expect("host #15");
-    if with_voids {
-        router.process_element_with_voids(&host, &mut decoder, &void_index_for_15()).expect("voided mesh")
-    } else {
-        router.process_element(&host, &mut decoder).expect("uncut mesh")
+    let host = decoder.decode_by_id(host_id).expect("host");
+    match opening_id {
+        Some(oid) => router
+            .process_element_with_voids(&host, &mut decoder, &void_index(host_id, oid))
+            .expect("voided mesh"),
+        None => router.process_element(&host, &mut decoder).expect("uncut mesh"),
     }
 }
 
-fn process_styled_merged(ifc: &str, with_voids: bool) -> Mesh {
+fn process_styled_merged_id(ifc: &str, host_id: u32, opening_id: Option<u32>) -> Mesh {
     let mut decoder = EntityDecoder::new(ifc);
     let router = GeometryRouter::with_units(ifc, &mut decoder);
-    let host = decoder.decode_by_id(15).expect("host #15");
-    let subs = if with_voids {
-        router
-            .process_element_with_submeshes_and_voids(&host, &mut decoder, &void_index_for_15())
-            .expect("voided submeshes")
-    } else {
-        router.process_element_with_submeshes(&host, &mut decoder).expect("uncut submeshes")
+    let host = decoder.decode_by_id(host_id).expect("host");
+    let subs = match opening_id {
+        Some(oid) => router
+            .process_element_with_submeshes_and_voids(&host, &mut decoder, &void_index(host_id, oid))
+            .expect("voided submeshes"),
+        None => router.process_element_with_submeshes(&host, &mut decoder).expect("uncut submeshes"),
     };
     let mut combined = Mesh::new();
     for sub in &subs.sub_meshes {
@@ -266,8 +306,8 @@ fn one_mm_radius_disc_keeps_faces_and_area_when_opening_cuts_only_plate() {
     let ifc_void = build_plate_and_disc_ifc(420.0, 1.0, 256, FaceOrder::Natural, false, true);
 
     for (label, uncut, voided) in [
-        ("merged", process_merged(&ifc_uncut, false), process_merged(&ifc_void, true)),
-        ("styled", process_styled_merged(&ifc_uncut, false), process_styled_merged(&ifc_void, true)),
+        ("merged", process_merged_id(&ifc_uncut, 15, None), process_merged_id(&ifc_void, 15, Some(27))),
+        ("styled", process_styled_merged_id(&ifc_uncut, 15, None), process_styled_merged_id(&ifc_void, 15, Some(27))),
     ] {
         let (uncut_disc_tris, uncut_disc_area) = region_stats(&uncut, |x| x > 0.41);
         let (void_disc_tris, void_disc_area) = region_stats(&voided, |x| x > 0.41);
@@ -281,18 +321,16 @@ fn one_mm_radius_disc_keeps_faces_and_area_when_opening_cuts_only_plate() {
             "{label}: untouched disc area {void_disc_area} != {uncut_disc_area}"
         );
 
-        // The reached plate itself must actually be cut and remain watertight.
         let (uncut_plate_tris, uncut_plate_area) = region_stats(&uncut, |x| x <= 0.41);
         let (void_plate_tris, void_plate_area) = region_stats(&voided, |x| x <= 0.41);
         assert_eq!(uncut_plate_tris, 12, "{label}: uncut plate is 12-tri box");
         assert!(void_plate_tris > 12, "{label}: cut plate must gain hole/reveal faces");
-        // Uncut: 2*(0.4*0.4) + 4*(0.4*0.02) = 0.352 m².
-        // Cut: 0.352 - 2*(0.2*0.2) + 4*(0.2*0.02) = 0.288 m².
+        // Uncut: 2*(0.4*0.4) + 4*(0.4*0.02) = 0.352 m²; cut: 0.288 m².
         assert!(
             (uncut_plate_area - 0.352).abs() < 1e-4 && (void_plate_area - 0.288).abs() < 1e-3,
             "{label}: plate area uncut={uncut_plate_area} cut={void_plate_area}"
         );
-        let cut_plate = filter_region_mesh(&voided, |x| x <= 0.41);
+        let cut_plate = filter_triangles(&voided, |c| c.x <= 0.41);
         let unbalanced = EdgeLedger::build(&cut_plate, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle)
             .unbalanced()
             .count();
@@ -309,8 +347,8 @@ fn separate_missed_item_keeps_faces_and_area_on_merged_and_styled_routes() {
     let ifc_void = build_plate_and_disc_ifc(420.0, 1.0, 256, FaceOrder::Natural, true, true);
 
     for (label, uncut, voided) in [
-        ("merged", process_merged(&ifc_uncut, false), process_merged(&ifc_void, true)),
-        ("styled", process_styled_merged(&ifc_uncut, false), process_styled_merged(&ifc_void, true)),
+        ("merged", process_merged_id(&ifc_uncut, 15, None), process_merged_id(&ifc_void, 15, Some(27))),
+        ("styled", process_styled_merged_id(&ifc_uncut, 15, None), process_styled_merged_id(&ifc_void, 15, Some(27))),
     ] {
         let (uncut_disc_tris, uncut_disc_area) = region_stats(&uncut, |x| x > 0.41);
         let (void_disc_tris, void_disc_area) = region_stats(&voided, |x| x > 0.41);
@@ -328,10 +366,6 @@ fn separate_missed_item_keeps_faces_and_area_on_merged_and_styled_routes() {
 /// while a distant disc stays untouched.
 #[test]
 fn part_touching_opening_boundary_is_reached_and_plate_cut_stays_watertight() {
-    // Opening covers x in [100, 300], y in [100, 300], z in [-20, 40] mm (2.4 L).
-    // Plate covers x in [0, 260], y in [0, 400], z in [0, 20] mm (notched by opening).
-    // Touching box covers x in [300, 350], y in [150, 250], z in [0, 20] mm:
-    // its -X face lies directly on the opening's +X boundary x = 300 mm (gap = 0).
     let mut b = StepBuilder::new(100);
     let plate = b.box_faces([0.0, 0.0, 0.0], [260.0, 400.0, 20.0]);
     let touching = b.box_faces([300.0, 150.0, 0.0], [350.0, 250.0, 20.0]);
@@ -365,20 +399,16 @@ FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
         b.lines.join("\n")
     );
 
-    let voided = process_merged(&ifc, true);
+    let voided = process_merged_id(&ifc, 15, Some(27));
     // Notched plate [0, 260] x [0, 400] x [0, 20] mm: uncut 0.2344 m² -> cut 0.1768 m².
     let (_, plate_area) = region_stats(&voided, |x| x < 0.28);
     assert!((plate_area - 0.1768).abs() < 1e-3, "notched plate area={plate_area}");
-    // Distant disc at x = 420 mm stays untouched (256 faces).
     let (disc_tris, _) = region_stats(&voided, |x| x > 0.40);
     assert_eq!(disc_tris, 256, "distant disc keeps all 256 faces");
-    // Boundary-touching 50 x 100 x 20 mm box at x in [300, 350] mm survives cleanly.
     let (touch_tris, touch_area) = region_stats(&voided, |x| (0.29..=0.38).contains(&x));
     assert!(touch_tris >= 12, "boundary-touching box must remain present ({touch_tris} tris)");
-    // 50 x 100 x 20 mm box surface area = 2*(0.05*0.1) + 2*(0.05*0.02) + 2*(0.1*0.02) = 0.016 m².
     assert!((touch_area - 0.016).abs() < 1e-4, "boundary-touching box area={touch_area}");
-    // Reached region (plate + boundary-touching box) stays watertight.
-    let reached_mesh = filter_region_mesh(&voided, |x| x <= 0.40);
+    let reached_mesh = filter_triangles(&voided, |c| c.x <= 0.40);
     let unbalanced = EdgeLedger::build(&reached_mesh, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle)
         .unbalanced()
         .count();
@@ -390,9 +420,10 @@ FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
 /// 256-face untouched disc and cut plate.
 #[test]
 fn unreached_disc_does_not_depend_on_triangle_order() {
-    let uncut = process_merged(
+    let uncut = process_merged_id(
         &build_plate_and_disc_ifc(420.0, 1.0, 256, FaceOrder::Natural, false, false),
-        false,
+        15,
+        None,
     );
     let (want_disc_tris, want_disc_area) = region_stats(&uncut, |x| x > 0.41);
     assert_eq!(want_disc_tris, 256);
@@ -403,7 +434,7 @@ fn unreached_disc_does_not_depend_on_triangle_order() {
         ("interleaved", FaceOrder::Interleaved),
     ] {
         let ifc = build_plate_and_disc_ifc(420.0, 1.0, 256, order, false, true);
-        let voided = process_merged(&ifc, true);
+        let voided = process_merged_id(&ifc, 15, Some(27));
         let (disc_tris, disc_area) = region_stats(&voided, |x| x > 0.41);
         assert_eq!(disc_tris, want_disc_tris, "{label}: disc face count");
         assert!(
@@ -413,4 +444,212 @@ fn unreached_disc_does_not_depend_on_triangle_order() {
         let (_, plate_area) = region_stats(&voided, |x| x <= 0.41);
         assert!((plate_area - 0.288).abs() < 1e-3, "{label}: plate must still be cut ({plate_area})");
     }
+}
+
+/// A 2°-turned two-skin cavity wall with a short 60 mm window authored along
+/// the wall normal must cut BOTH skins (centre ray clear, 0.112 m³ removed)
+/// whether the skins share one tessellated item or sit in two separate items.
+#[test]
+fn turned_two_skin_wall_window_cuts_both_skins() {
+    let theta = 2.0_f64.to_radians();
+    let (c, s) = (theta.cos(), theta.sin());
+
+    let build = |separate_items: bool| {
+        let mut b = StepBuilder::new(100);
+        let skin1 = b.rotated_box_faces([-1.0, 1.0], [-0.25, -0.20], [0.0, 2.8], c, s);
+        let skin2 = b.rotated_box_faces([-1.0, 1.0], [0.20, 0.25], [0.0, 2.8], c, s);
+        let items = if separate_items {
+            let sh1 = b.add(format!("IFCOPENSHELL(({}))", skin1.join(",")));
+            let m1 = b.add(format!("IFCSHELLBASEDSURFACEMODEL(({sh1}))"));
+            let sh2 = b.add(format!("IFCOPENSHELL(({}))", skin2.join(",")));
+            let m2 = b.add(format!("IFCSHELLBASEDSURFACEMODEL(({sh2}))"));
+            format!("{m1},{m2}")
+        } else {
+            let faces: Vec<String> = skin1.into_iter().chain(skin2).collect();
+            let sh = b.add(format!("IFCOPENSHELL(({}))", faces.join(",")));
+            b.add(format!("IFCSHELLBASEDSURFACEMODEL(({sh}))"))
+        };
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+FILE_NAME('two_skin_2deg.ifc','2026-12-24T00:00:00',(''),(''),'','','');\n\
+FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCDIRECTION((0.,0.,1.));\n#3=IFCDIRECTION((1.,0.,0.));\n\
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);\n\
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#7=IFCUNITASSIGNMENT((#6));\n\
+#8=IFCPROJECT('0Proj14427000000000003',$,'TwoSkin2Deg',$,$,$,$,(#5),#7);\n\
+#9=IFCLOCALPLACEMENT($,#4);\n\
+#10=IFCSITE('0Site14427000000000003',$,'Site',$,$,#9,$,$,.ELEMENT.,$,$,$,$,$);\n\
+#11=IFCRELAGGREGATES('0Aggr14427000000000003',$,$,$,#8,(#10));\n\
+#12=IFCLOCALPLACEMENT(#9,#4);\n\
+#13=IFCSHAPEREPRESENTATION(#5,'Body','SurfaceModel',({items}));\n\
+#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));\n\
+#15=IFCBUILDINGELEMENTPROXY('0Host14427000000000003',$,'TwoSkin',$,$,#12,#14,$,$);\n\
+#16=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Cont14427000000000003',$,$,$,(#15),#10);\n\
+#18=IFCDIRECTION(({nx:.12},{ny:.12},0.));\n\
+#19=IFCDIRECTION(({rx:.12},{ry:.12},0.));\n\
+#20=IFCCARTESIANPOINT(({ox:.12},{oy:.12},1.4));\n\
+#21=IFCAXIS2PLACEMENT3D(#20,#18,#19);\n\
+#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.8,1.4);\n\
+#23=IFCEXTRUDEDAREASOLID(#22,#21,#2,0.06);\n\
+#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));\n\
+#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));\n\
+#26=IFCLOCALPLACEMENT(#12,#4);\n\
+#27=IFCOPENINGELEMENT('0Open14427000000000003',$,'Window2Deg',$,$,#26,#25,$,$);\n\
+#28=IFCRELVOIDSELEMENT('0Void14427000000000003',$,$,$,#15,#27);\n\
+{}\nENDSEC;\nEND-ISO-10303-21;\n",
+            b.lines.join("\n"),
+            nx = -s,
+            ny = c,
+            rx = c,
+            ry = s,
+            ox = 0.03 * s,
+            oy = -0.03 * c,
+        )
+    };
+
+    let ray_orig = Vector3::new(0.0, 0.0, 1.4);
+    let ray_dir = Vector3::new(-s, c, 0.0);
+
+    let one_item = build(false);
+    let uncut = process_merged_id(&one_item, 15, None);
+    assert_eq!(line_hit_count(&uncut, ray_orig, ray_dir), 4, "uncut wall has 4 skin faces on centre ray");
+    let uncut_vol = signed_volume(&uncut).abs();
+    assert!((uncut_vol - 0.56).abs() < 1e-4, "uncut volume={uncut_vol}");
+
+    for (label, cut) in [
+        ("one-item merged", process_merged_id(&one_item, 15, Some(27))),
+        ("one-item styled", process_styled_merged_id(&one_item, 15, Some(27))),
+        ("two-items merged", process_merged_id(&build(true), 15, Some(27))),
+    ] {
+        assert_eq!(line_hit_count(&cut, ray_orig, ray_dir), 0, "{label}: centre ray must pass clear through both skins");
+        let vol = signed_volume(&cut).abs();
+        let removed = uncut_vol - vol;
+        assert!(
+            (removed - 0.112).abs() < 1e-3,
+            "{label}: expected 0.112 m³ removed, got {removed} (remaining {vol})"
+        );
+    }
+
+    // Separate-item styled route marks both skins reached (matches main; neither skin disappears).
+    let styled_two = process_styled_merged_id(&build(true), 15, Some(27));
+    assert!(styled_two.triangle_count() >= 24, "separate-item styled preserves both skins");
+}
+
+/// Element #34 in `body_fallback.ifc` has a preferred collinear single-triangle
+/// body (#37) and a valid 6-triangle fallback (#23). With a disjoint opening,
+/// the collinear preferred body must still fall back to #23 on merged and styled.
+#[test]
+fn body_fallback_34_keeps_fallback_body_with_disjoint_opening() {
+    let base = include_str!("fixtures/body_fallback.ifc");
+    let opening = "\n\
+#900=IFCCARTESIANPOINT((4.5,0.5,0.));\n\
+#901=IFCDIRECTION((1.,0.,0.));\n\
+#902=IFCAXIS2PLACEMENT3D(#900,#4,#901);\n\
+#903=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);\n\
+#904=IFCEXTRUDEDAREASOLID(#903,#902,#4,1.);\n\
+#905=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#904));\n\
+#906=IFCPRODUCTDEFINITIONSHAPE($,$,(#905));\n\
+#907=IFCLOCALPLACEMENT(#3,#2);\n\
+#908=IFCOPENINGELEMENT('0Open14427Fallback0001',$,'Disjoint',$,$,#907,#906,$,$);\n\
+#909=IFCRELVOIDSELEMENT('0Void14427Fallback0001',$,$,$,#34,#908);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let ifc = base.replace("ENDSEC;\nEND-ISO-10303-21;", opening.trim_start_matches('\n'));
+
+    let merged = process_merged_id(&ifc, 34, Some(908));
+    assert_eq!(merged.triangle_count(), 6, "merged #34 must fall back to #23 (6 tris)");
+    let styled = process_styled_merged_id(&ifc, 34, Some(908));
+    assert_eq!(styled.triangle_count(), 6, "styled #34 must fall back to #23 (6 tris)");
+}
+
+/// Swapping triangle blocks of two closed tetrahedra (A, B) in a fixed vertex
+/// table alongside an untouched third tetrahedron (C) must not shift B's
+/// vertices or volume during extraction and cut canonicalization.
+#[test]
+fn swapping_closed_part_triangles_does_not_move_vertex_or_volume() {
+    let make = |swap_ab: bool| {
+        let a = "(1,3,2),(1,2,4),(1,4,3),(2,3,4)";
+        let b = "(5,7,6),(5,6,8),(5,8,7),(6,7,8)";
+        let c = "(9,11,10),(9,10,12),(9,12,11),(10,11,12)";
+        let tris = if swap_ab { format!("{b},{a},{c}") } else { format!("{a},{b},{c}") };
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+FILE_NAME('tet_order.ifc','2026-12-24T00:00:00',(''),(''),'','','');\n\
+FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCDIRECTION((0.,0.,1.));\n#3=IFCDIRECTION((1.,0.,0.));\n\
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);\n\
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#7=IFCUNITASSIGNMENT((#6));\n\
+#8=IFCPROJECT('0Proj14427000000000004',$,'TetOrder',$,$,$,$,(#5),#7);\n\
+#9=IFCLOCALPLACEMENT($,#4);\n\
+#10=IFCSITE('0Site14427000000000004',$,'Site',$,$,#9,$,$,.ELEMENT.,$,$,$,$,$);\n\
+#11=IFCRELAGGREGATES('0Aggr14427000000000004',$,$,$,#8,(#10));\n\
+#12=IFCLOCALPLACEMENT(#9,#4);\n\
+#100=IFCCARTESIANPOINTLIST3D((\
+(0.,0.,0.),(1.,0.,0.),(0.,0.05,0.),(0.5,0.3,1.),\
+(1.,0.,1.25),(1.,0.,2.),(1.,1.,1.25),(0.49996,0.3,1.00004),\
+(-3.,-3.,-3.),(-2.,-3.,-3.),(-3.,-2.95,-3.),(-2.5,-2.7,-2.)));\n\
+#101=IFCTRIANGULATEDFACESET(#100,$,.F.,({tris}),$);\n\
+#13=IFCSHAPEREPRESENTATION(#5,'Body','Tessellation',(#101));\n\
+#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));\n\
+#15=IFCBUILDINGELEMENTPROXY('0Host14427000000000004',$,'Tets',$,$,#12,#14,$,$);\n\
+#16=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Cont14427000000000004',$,$,$,(#15),#10);\n\
+#20=IFCCARTESIANPOINT((1.100025,0.15,0.9));\n#21=IFCAXIS2PLACEMENT3D(#20,#2,#3);\n\
+#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.19995,0.1);\n#23=IFCEXTRUDEDAREASOLID(#22,#21,#2,0.2);\n\
+#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));\n#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));\n\
+#26=IFCLOCALPLACEMENT(#12,#4);\n\
+#27=IFCOPENINGELEMENT('0Open14427000000000004',$,'NearAB',$,$,#26,#25,$,$);\n\
+#28=IFCRELVOIDSELEMENT('0Void14427000000000004',$,$,$,#15,#27);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+        )
+    };
+
+    let m_ab = process_merged_id(&make(false), 15, Some(27));
+    let m_ba = process_merged_id(&make(true), 15, Some(27));
+    let b_ab = filter_triangles(&m_ab, |c| c.z > 1.0001);
+    let b_ba = filter_triangles(&m_ba, |c| c.z > 1.0001);
+    let vol_ab = signed_volume(&b_ab).abs();
+    let vol_ba = signed_volume(&b_ba).abs();
+    assert!(
+        (vol_ab - vol_ba).abs() < 1e-12,
+        "B's volume must not depend on triangle order: (A,B)={vol_ab} vs (B,A)={vol_ba}"
+    );
+    let c_ab = filter_triangles(&m_ab, |c| c.z < -1.0);
+    let c_ba = filter_triangles(&m_ba, |c| c.z < -1.0);
+    assert_eq!(c_ab.triangle_count(), 4);
+    assert_eq!(c_ba.triangle_count(), 4);
+}
+
+/// A single connected component host takes `main`'s `BooleanOperand` path even
+/// when its opening is disjoint (leaving 2 triangles rather than splitting
+/// the edge under `Watertight` to 3 triangles).
+#[test]
+fn single_connected_host_matches_boolean_operand_even_with_disjoint_opening() {
+    let ifc = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+FILE_NAME('single_comp.ifc','2026-12-24T00:00:00',(''),(''),'','','');\n\
+FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCDIRECTION((0.,0.,1.));\n#3=IFCDIRECTION((1.,0.,0.));\n\
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);\n\
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#7=IFCUNITASSIGNMENT((#6));\n\
+#8=IFCPROJECT('0Proj14427000000000005',$,'SingleComp',$,$,$,$,(#5),#7);\n\
+#9=IFCLOCALPLACEMENT($,#4);\n\
+#10=IFCSITE('0Site14427000000000005',$,'Site',$,$,#9,$,$,.ELEMENT.,$,$,$,$,$);\n\
+#11=IFCRELAGGREGATES('0Aggr14427000000000005',$,$,$,#8,(#10));\n\
+#12=IFCLOCALPLACEMENT(#9,#4);\n\
+#100=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.5,1.,0.),(0.5,-0.000005,0.),(0.,-1.,0.)));\n\
+#101=IFCTRIANGULATEDFACESET(#100,$,.F.,((1,2,3),(2,1,4),(1,4,5)),$);\n\
+#13=IFCSHAPEREPRESENTATION(#5,'Body','Tessellation',(#101));\n\
+#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));\n\
+#15=IFCBUILDINGELEMENTPROXY('0Host14427000000000005',$,'SingleSliver',$,$,#12,#14,$,$);\n\
+#16=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Cont14427000000000005',$,$,$,(#15),#10);\n\
+#20=IFCCARTESIANPOINT((4.5,0.5,0.));\n#21=IFCAXIS2PLACEMENT3D(#20,#2,#3);\n\
+#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);\n#23=IFCEXTRUDEDAREASOLID(#22,#21,#2,1.);\n\
+#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));\n#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));\n\
+#26=IFCLOCALPLACEMENT(#12,#4);\n\
+#27=IFCOPENINGELEMENT('0Open14427000000000005',$,'Disjoint',$,$,#26,#25,$,$);\n\
+#28=IFCRELVOIDSELEMENT('0Void14427000000000005',$,$,$,#15,#27);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    let merged = process_merged_id(ifc, 15, Some(27));
+    assert_eq!(merged.triangle_count(), 2, "single-component merged host keeps BooleanOperand (2 tris)");
+    let styled = process_styled_merged_id(ifc, 15, Some(27));
+    assert_eq!(styled.triangle_count(), 2, "single-component styled host keeps BooleanOperand (2 tris)");
 }

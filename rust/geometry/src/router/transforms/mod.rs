@@ -112,7 +112,7 @@ impl ObjectPlacement {
 }
 
 impl GeometryRouter {
-    pub(crate) fn local_frame_enabled(&self) -> bool {
+    pub(super) fn local_frame_enabled(&self) -> bool {
         self.config.local_frame.unwrap_or_else(local_frame_enabled)
     }
 

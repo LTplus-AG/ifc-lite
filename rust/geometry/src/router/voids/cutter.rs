@@ -63,6 +63,16 @@ impl OpeningFrame {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_frame(
+        depth: Vector3<f64>,
+        cross_a: Vector3<f64>,
+        cross_b: Vector3<f64>,
+        depth_is_authored: bool,
+    ) -> Self {
+        Self { depth, cross_a, cross_b, depth_is_authored, aligned_bodies: None }
+    }
+
     pub(crate) fn is_axis_aligned(&self) -> bool {
         is_axis_aligned_direction(&self.depth)
             && is_axis_aligned_direction(&self.cross_a)
@@ -85,35 +95,55 @@ pub(super) struct Cutter<'a> {
     kind: &'a CutterKind,
 }
 
+/// Read-only opening data for per-component reachability (#14427).
+/// `authored_depth` is `None` when the opening carried no authored penetration
+/// axis, in which case reachability treats every host component as reached.
+pub(crate) struct ReachCutter<'a> {
+    pub(crate) lo: Point3<f64>,
+    pub(crate) hi: Point3<f64>,
+    pub(crate) mesh: Option<&'a Mesh>,
+    pub(crate) use_aabb_corners: bool,
+    pub(crate) authored_depth: Option<Vector3<f64>>,
+    pub(crate) cross: Option<(Vector3<f64>, Vector3<f64>)>,
+}
+
 impl CutterKind {
     /// The uniform read of this kind.
     pub(super) fn cutter(&self) -> Cutter<'_> {
         Cutter { kind: self }
     }
 
-    /// Conservative world-space AABB, penetration direction, and whether this
-    /// cutter is diagonal (used to partition reached vs unreached host parts,
-    /// #14427). For `NonRectangular`, unions the stored bounds with the cutter
-    /// mesh's own world bounds so a malformed fin is never missed.
-    pub(crate) fn reach_bounds(&self) -> (Point3<f64>, Point3<f64>, Option<Vector3<f64>>, bool) {
+    /// World-space bounds, optional cutter mesh, authored penetration depth,
+    /// and oriented cross-section axes for per-component reachability (#14427).
+    pub(crate) fn reach_cutter(&self) -> ReachCutter<'_> {
         match self {
-            Self::Rectangular(lo, hi, dir) => (*lo, *hi, *dir, false),
+            Self::Rectangular(lo, hi, dir) => ReachCutter {
+                lo: *lo,
+                hi: *hi,
+                mesh: None,
+                use_aabb_corners: true,
+                authored_depth: *dir,
+                cross: None,
+            },
             Self::DiagonalRectangular(mesh, frame) => {
                 let (lo, hi) = world_mesh_bounds_f64(mesh);
-                (lo, hi, Some(frame.depth), true)
-            }
-            Self::NonRectangular(mesh, lo, hi, dir) => {
-                if mesh.is_empty() {
-                    return (*lo, *hi, *dir, false);
+                ReachCutter {
+                    lo,
+                    hi,
+                    mesh: (!mesh.is_empty()).then_some(mesh),
+                    use_aabb_corners: false,
+                    authored_depth: frame.depth_is_authored.then_some(frame.depth),
+                    cross: Some((frame.cross_a, frame.cross_b)),
                 }
-                let (mlo, mhi) = world_mesh_bounds_f64(mesh);
-                (
-                    Point3::new(lo.x.min(mlo.x), lo.y.min(mlo.y), lo.z.min(mlo.z)),
-                    Point3::new(hi.x.max(mhi.x), hi.y.max(mhi.y), hi.z.max(mhi.z)),
-                    *dir,
-                    false,
-                )
             }
+            Self::NonRectangular(mesh, lo, hi, dir) => ReachCutter {
+                lo: *lo,
+                hi: *hi,
+                mesh: (!mesh.is_empty()).then_some(mesh),
+                use_aabb_corners: true,
+                authored_depth: *dir,
+                cross: None,
+            },
         }
     }
 

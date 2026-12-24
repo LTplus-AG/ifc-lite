@@ -26,7 +26,8 @@ use parts::{clean_and_rejoin, Parts};
 
 mod frame;
 mod parts;
-mod reach;
+pub(in crate::program) mod reach;
+mod swept;
 
 enum Cutting {
     /// Cut the current part by the context.

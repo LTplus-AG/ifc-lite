@@ -83,19 +83,24 @@ impl Merged {
 pub(in crate::program) struct UnfinishedHost {
     pub(in crate::program) sink: Sink,
     pub(in crate::program) placement: ObjectPlacement,
+    /// Whether any geometry survives source hygiene (or is an instance-only
+    /// placeholder). Checked only when a fallback representation tier exists.
+    has_geometry: bool,
 }
 
 impl UnfinishedHost {
+    pub(in crate::program) fn new(
+        sink: Sink,
+        placement: ObjectPlacement,
+        check_fallback: bool,
+        router: &GeometryRouter,
+    ) -> Self {
+        let has_geometry = !check_fallback || sink_has_surviving_geometry(&sink, router);
+        Self { sink, placement, has_geometry }
+    }
+
     pub(in crate::program) fn is_empty(&self) -> bool {
-        match &self.sink {
-            Sink::Merged(merged) => {
-                merged.combined.indices.is_empty()
-                    && merged.rebased.indices.is_empty()
-                    && merged.far.iter().all(|(mesh, _)| mesh.indices.is_empty())
-            }
-            Sink::Styled(parts) => parts.parts.iter().all(|part| part.sub.mesh.indices.is_empty()),
-            Sink::Retained(..) => false,
-        }
+        !self.has_geometry
     }
 
     /// Raw pre-placement meshes for cut-frame outgrowth checks.
@@ -118,6 +123,68 @@ impl UnfinishedHost {
     }
 }
 
+/// Check whether `sink` keeps any geometry after the applicable source hygiene,
+/// preserving the styled instance-only placeholder exception (#14427).
+fn sink_has_surviving_geometry(sink: &Sink, router: &GeometryRouter) -> bool {
+    let survives = |mesh: &Mesh, hygiene: SourceHygiene| {
+        if mesh.indices.is_empty() {
+            return false;
+        }
+        let mut probe = mesh.clone();
+        hygiene.for_router(router).apply(&mut probe);
+        !probe.indices.is_empty()
+    };
+    match sink {
+        Sink::Retained(..) => true,
+        Sink::Merged(merged) => {
+            let mut non_empty: Vec<&Mesh> = Vec::new();
+            if !merged.combined.indices.is_empty() {
+                non_empty.push(&merged.combined);
+            }
+            for (part, _) in merged.far.iter() {
+                if !part.indices.is_empty() {
+                    non_empty.push(part);
+                }
+            }
+            if !merged.rebased.indices.is_empty() {
+                non_empty.push(&merged.rebased);
+            }
+            if non_empty.is_empty() {
+                return false;
+            }
+            let single = non_empty.len() == 1
+                && crate::program::voids::reach::is_single_component(non_empty[0]);
+            let hygiene = if single { SourceHygiene::BooleanOperand } else { SourceHygiene::Watertight };
+            non_empty.into_iter().any(|mesh| survives(mesh, hygiene))
+        }
+        Sink::Styled(parts) => {
+            // Preserve the styled instance-only placeholder exception (accept.rs).
+            if parts.parts.iter().any(|part| {
+                let mesh = &part.sub.mesh;
+                mesh.indices.is_empty() && mesh.positions.is_empty() && mesh.instance_meta.is_some()
+            }) {
+                return true;
+            }
+            let non_empty: Vec<_> = parts
+                .parts
+                .iter()
+                .filter(|part| !part.sub.mesh.indices.is_empty())
+                .collect();
+            if non_empty.is_empty() {
+                return false;
+            }
+            let single = non_empty.len() == 1
+                && crate::program::voids::reach::is_single_component(&non_empty[0].sub.mesh);
+            let default_hygiene =
+                if single { SourceHygiene::BooleanOperand } else { SourceHygiene::Watertight };
+            non_empty.into_iter().any(|part| {
+                let hygiene = if part.sub.uvs.is_some() { SourceHygiene::IndexOnly } else { default_hygiene };
+                survives(&part.sub.mesh, hygiene)
+            })
+        }
+    }
+}
+
 /// Finished geometry awaiting its placement.
 pub(in crate::program) enum Prepared {
     Merged { primary: Mesh, far: FrameParts, rebased: (Mesh, Option<[f32; 6]>), hygiene: SourceHygiene },
@@ -135,29 +202,15 @@ pub(in crate::program) enum Prepared {
 pub(super) fn finish(sink: Sink, hygiene: SourceHygiene) -> Result<Prepared> {
     match sink {
         Sink::Retained(..) => Err(crate::Error::geometry("retained sink cannot enter exact finish")),
-        Sink::Merged(mut merged) => {
+        Sink::Merged(merged) => {
             // A refused merge only records the account's sticky stop; surface it
             // before hygiene or placement run over partial output.
             if crate::resource::is_active() {
                 crate::resource::check_current()?;
             }
-            if merged.combined.positions.is_empty() {
-                std::mem::swap(&mut merged.combined, &mut merged.rebased);
-                merged.bounds = merged.rebased_bounds.take();
-            }
-            // Re-attach single-item instance metadata so placement can fold the
-            // element's world placement into `transform`.
-            if instancing_enabled() {
-                merged.combined.instance_meta = merged.single_instance_meta;
-            }
-            merged.combined.local_bounds = merged.bounds;
-            hygiene.apply(&mut merged.combined);
-            Ok(Prepared::Merged {
-                primary: merged.combined,
-                far: merged.far,
-                rebased: (merged.rebased, merged.rebased_bounds),
-                hygiene,
-            })
+            let (mut primary, far, rebased) = merged.into_raw();
+            hygiene.apply(&mut primary);
+            Ok(Prepared::Merged { primary, far, rebased, hygiene })
         }
         Sink::Styled(mut sub_meshes) => {
             // Positions are never removed, so unreferenced ones may remain. A

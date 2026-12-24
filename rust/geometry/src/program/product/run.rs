@@ -129,10 +129,9 @@ impl ProductControl<'_> {
                         return Err(ProgramError::StaleRequest);
                     };
                     let result = match std::mem::replace(&mut self.body, Body::Empty) {
-                        Body::Sink(sink) => Ok(super::ProductOutput::Unfinished(Box::new(super::UnfinishedHost {
-                            sink,
-                            placement,
-                        }))),
+                        Body::Sink(sink) => Ok(super::ProductOutput::Unfinished(Box::new(
+                            super::UnfinishedHost::new(sink, placement, self.fallback.is_some(), router),
+                        ))),
                         Body::Prepared(prepared) => prepared.place(&placement, router),
                         Body::Empty => return Err(ProgramError::StaleRequest),
                     };

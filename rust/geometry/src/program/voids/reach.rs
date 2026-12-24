@@ -2,16 +2,21 @@
 //! Pure per-component reachability partition for voided host meshes (#14427).
 //!
 //! Triangles are grouped into connected components by shared vertex position
-//! (order-independent Union-Find with `-0.0` folded to `+0.0`). Each component's
-//! cut-frame AABB is tested against every opening's conservative AABB (with
-//! boundary/through-extension margin); when in doubt (non-finite data or
-//! out-of-bounds indices), the mesh stays reached.
+//! (order-independent Union-Find with `-0.0` folded to `+0.0`). Single-part
+//! hosts immediately take the unchanged `main` path (`AllReached`). For
+//! multi-part hosts, every opening is treated as lengthened along its authored
+//! depth direction across the **whole host's** cut-frame bounds (see
+//! [`super::swept`]); any opening lacking a reliable finite authored depth
+//! direction marks the whole host reached ("when in doubt: reached").
+//! Extracted sub-meshes preserve original vertex order so downstream
+//! canonicalization never depends on triangle order.
 
 use std::collections::hash_map::Entry;
 
-use nalgebra::{Matrix4, Point3, Vector3};
+use nalgebra::{Matrix4, Point3};
 use rustc_hash::FxHashMap;
 
+use super::swept::swept_openings;
 use crate::router::transforms::{ObjectPlacement, WorldFrame};
 use crate::router::voids::VoidContext;
 use crate::Mesh;
@@ -23,20 +28,81 @@ pub(super) enum Partition {
     Split { reached: Mesh, untouched: Mesh },
 }
 
+/// True when `mesh` is a valid non-empty triangle soup whose triangles form a
+/// single position-connected component.
+pub(in crate::program) fn is_single_component(mesh: &Mesh) -> bool {
+    if mesh.indices.len() < 3 || !mesh.indices.len().is_multiple_of(3) {
+        return false;
+    }
+    let vertex_count = mesh.positions.len() / 3;
+    if !mesh.indices.iter().all(|&vi| (vi as usize) < vertex_count) {
+        return false;
+    }
+    let tri_count = mesh.indices.len() / 3;
+    let mut parent = components_by_position(mesh, tri_count);
+    let first = find(&mut parent, 0);
+    (1..tri_count).all(|t| find(&mut parent, t) == first)
+}
+
+/// Cut-frame AABB of a raw (pre-placement) host mesh, or `None` if invalid.
+pub(super) fn raw_cut_frame_bounds(
+    mesh: &Mesh,
+    placement: &ObjectPlacement,
+    frame: WorldFrame,
+) -> Option<([f64; 3], [f64; 3])> {
+    if mesh.indices.is_empty() {
+        return Some(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
+    }
+    if !mesh.origin.iter().all(|v| v.is_finite()) || !placement.transform.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let rtc = frame.pending_rtc_offset(mesh);
+    mesh_cut_frame_bounds(mesh, &placement.transform, rtc)
+}
+
+/// Cut-frame AABB of an already-placed host mesh, or `None` if invalid.
+pub(super) fn placed_cut_frame_bounds(mesh: &Mesh) -> Option<([f64; 3], [f64; 3])> {
+    if mesh.indices.is_empty() {
+        return Some(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]));
+    }
+    if !mesh.origin.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    mesh_cut_frame_bounds(mesh, &Matrix4::identity(), (0.0, 0.0, 0.0))
+}
+
+/// Union two cut-frame AABBs.
+pub(super) fn union_aabb(a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> ([f64; 3], [f64; 3]) {
+    (
+        [a.0[0].min(b.0[0]), a.0[1].min(b.0[1]), a.0[2].min(b.0[2])],
+        [a.1[0].max(b.1[0]), a.1[1].max(b.1[1]), a.1[2].max(b.1[2])],
+    )
+}
+
 /// Partition a raw (pre-hygiene, pre-placement) host mesh against `ctx`.
+/// `host_bounds` is the whole host's cut-frame AABB (`None` forces `AllReached`).
+/// When `single_part_host` is true and `mesh` is one connected component,
+/// returns `AllReached` immediately for bit-for-bit parity with `main`.
 pub(super) fn partition_raw(
     mesh: Mesh,
     placement: &ObjectPlacement,
     frame: WorldFrame,
     ctx: &VoidContext,
+    host_bounds: Option<([f64; 3], [f64; 3])>,
+    single_part_host: bool,
 ) -> Partition {
     let rtc = frame.pending_rtc_offset(&mesh);
-    partition_impl(mesh, &placement.transform, rtc, ctx)
+    partition_impl(mesh, &placement.transform, rtc, ctx, host_bounds, single_part_host)
 }
 
 /// Partition an already-placed host mesh (e.g. uncut layer slices) against `ctx`.
-pub(super) fn partition_placed(mesh: Mesh, ctx: &VoidContext) -> Partition {
-    partition_impl(mesh, &Matrix4::identity(), (0.0, 0.0, 0.0), ctx)
+pub(super) fn partition_placed(
+    mesh: Mesh,
+    ctx: &VoidContext,
+    host_bounds: Option<([f64; 3], [f64; 3])>,
+    single_part_host: bool,
+) -> Partition {
+    partition_impl(mesh, &Matrix4::identity(), (0.0, 0.0, 0.0), ctx, host_bounds, single_part_host)
 }
 
 fn partition_impl(
@@ -44,9 +110,11 @@ fn partition_impl(
     transform: &Matrix4<f64>,
     rtc: (f64, f64, f64),
     ctx: &VoidContext,
+    host_bounds: Option<([f64; 3], [f64; 3])>,
+    single_part_host: bool,
 ) -> Partition {
-    if mesh.indices.len() < 3 || ctx.is_noop() {
-        return Partition::AllUntouched(mesh);
+    if mesh.indices.len() < 3 {
+        return if single_part_host { Partition::AllReached(mesh) } else { Partition::AllUntouched(mesh) };
     }
     if !mesh.indices.len().is_multiple_of(3) {
         return Partition::AllReached(mesh);
@@ -54,31 +122,42 @@ fn partition_impl(
     if !mesh.origin.iter().all(|v| v.is_finite()) || !transform.iter().all(|v| v.is_finite()) {
         return Partition::AllReached(mesh);
     }
-
-    let Some((host_min, host_max)) = host_bounds(&mesh, transform, rtc) else {
+    let Some(part_bounds) = mesh_cut_frame_bounds(&mesh, transform, rtc) else {
         return Partition::AllReached(mesh);
     };
-    let Some(openings) = opening_boxes(ctx, host_min, host_max) else {
-        return Partition::AllReached(mesh);
-    };
-    if openings.is_empty() || !openings.iter().any(|&(lo, hi)| boxes_touch(host_min, host_max, lo, hi)) {
-        return Partition::AllUntouched(mesh);
-    }
 
+    // Single connected host: take main's path unchanged before any miss test.
     let tri_count = mesh.indices.len() / 3;
     let mut parent = components_by_position(&mesh, tri_count);
     let first_root = find(&mut parent, 0);
-    if (1..tri_count).all(|t| find(&mut parent, t) == first_root) {
+    let single_comp = (1..tri_count).all(|t| find(&mut parent, t) == first_root);
+    if single_part_host && single_comp {
+        return Partition::AllReached(mesh);
+    }
+    if ctx.is_noop() {
+        return Partition::AllUntouched(mesh);
+    }
+
+    let Some(whole_bounds) = host_bounds.map(|hb| union_aabb(hb, part_bounds)) else {
+        return Partition::AllReached(mesh);
+    };
+    if !whole_bounds.0.iter().chain(&whole_bounds.1).all(|v| v.is_finite()) {
+        return Partition::AllReached(mesh);
+    }
+    let Some(openings) = swept_openings(ctx, whole_bounds.0, whole_bounds.1) else {
+        return Partition::AllReached(mesh);
+    };
+    if openings.is_empty() || !openings.iter().any(|o| o.touches(part_bounds.0, part_bounds.1)) {
+        return Partition::AllUntouched(mesh);
+    }
+    if single_comp {
         return Partition::AllReached(mesh);
     }
 
     let comp_boxes = component_bounds(&mesh, &mut parent, transform, rtc);
     let comp_reached: FxHashMap<usize, bool> = comp_boxes
         .into_iter()
-        .map(|(root, (c_min, c_max))| {
-            let hit = openings.iter().any(|&(o_min, o_max)| boxes_touch(c_min, c_max, o_min, o_max));
-            (root, hit)
-        })
+        .map(|(root, (c_min, c_max))| (root, openings.iter().any(|o| o.touches(c_min, c_max))))
         .collect();
 
     let tri_reached: Vec<bool> = (0..tri_count).map(|t| comp_reached[&find(&mut parent, t)]).collect();
@@ -95,7 +174,7 @@ fn partition_impl(
     }
 }
 
-fn host_bounds(
+fn mesh_cut_frame_bounds(
     mesh: &Mesh,
     transform: &Matrix4<f64>,
     rtc: (f64, f64, f64),
@@ -177,108 +256,6 @@ fn component_bounds(
     boxes
 }
 
-/// Conservative `CutFrame` AABBs of every opening in `ctx`. Returns `None` if
-/// any opening carries non-finite coordinates ("when in doubt: reached").
-fn opening_boxes(
-    ctx: &VoidContext,
-    host_min: [f64; 3],
-    host_max: [f64; 3],
-) -> Option<Vec<([f64; 3], [f64; 3])>> {
-    let host_ext = [host_max[0] - host_min[0], host_max[1] - host_min[1], host_max[2] - host_min[2]];
-    let thickness = host_ext[0].min(host_ext[1]).min(host_ext[2]) * 1.05;
-    let mut boxes = Vec::with_capacity(ctx.openings.len() + ctx.merged_openings.len());
-    for opening in ctx.openings.iter().chain(&ctx.merged_openings) {
-        let (lo, hi, dir, is_diagonal) = opening.reach_bounds();
-        let mut o_min = [lo.x, lo.y, lo.z];
-        let mut o_max = [hi.x, hi.y, hi.z];
-        if !o_min.iter().chain(&o_max).all(|v| v.is_finite()) {
-            return None;
-        }
-        if is_diagonal {
-            if let Some(d) = dir {
-                if !d.iter().all(|v| v.is_finite()) {
-                    return None;
-                }
-                let ext = [o_max[0] - o_min[0], o_max[1] - o_min[1], o_max[2] - o_min[2]];
-                let diag = (ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2]).sqrt();
-                let proj = (ext[0] * d.x.abs() + ext[1] * d.y.abs() + ext[2] * d.z.abs()).min(diag);
-                let pad = 0.35 * proj;
-                for k in 0..3 {
-                    o_min[k] -= pad * d[k].abs();
-                    o_max[k] += pad * d[k].abs();
-                }
-            }
-        } else {
-            let d = dir.unwrap_or_else(|| infer_penetration_dir(o_min, o_max, host_min, host_max));
-            if !d.iter().all(|v| v.is_finite()) {
-                return None;
-            }
-            let axis = d.iamax();
-            if d[axis].abs() > 0.99
-                && host_ext[axis] <= thickness
-                && (o_max[axis] - o_min[axis]) <= thickness
-            {
-                o_min[axis] = o_min[axis].min(host_min[axis]);
-                o_max[axis] = o_max[axis].max(host_max[axis]);
-            }
-        }
-        boxes.push((o_min, o_max));
-    }
-    if let Some(param) = &ctx.param {
-        for op in &param.openings {
-            if !op.center.coords.iter().chain(&op.half).chain(op.r.iter()).all(|v| v.is_finite()) {
-                return None;
-            }
-            let ext = [0, 1, 2].map(|row| (0..3).map(|col| op.r[(row, col)].abs() * op.half[col]).sum::<f64>());
-            let o_min = [op.center.x - ext[0], op.center.y - ext[1], op.center.z - ext[2]];
-            let o_max = [op.center.x + ext[0], op.center.y + ext[1], op.center.z + ext[2]];
-            boxes.push((o_min, o_max));
-        }
-    }
-    Some(boxes)
-}
-
-fn infer_penetration_dir(
-    o_min: [f64; 3],
-    o_max: [f64; 3],
-    h_min: [f64; 3],
-    h_max: [f64; 3],
-) -> Vector3<f64> {
-    let mut best = None;
-    let mut best_past = 1.0e-6;
-    for a in 0..3 {
-        let past = (h_min[a] - o_min[a]).max(0.0) + (o_max[a] - h_max[a]).max(0.0);
-        if past > best_past {
-            best_past = past;
-            best = Some(a);
-        }
-    }
-    let axis = best.unwrap_or_else(|| {
-        let ext = [o_max[0] - o_min[0], o_max[1] - o_min[1], o_max[2] - o_min[2]];
-        if ext[0] <= ext[1] && ext[0] <= ext[2] {
-            0
-        } else if ext[1] <= ext[2] {
-            1
-        } else {
-            2
-        }
-    });
-    match axis {
-        0 => Vector3::new(1.0, 0.0, 0.0),
-        1 => Vector3::new(0.0, 1.0, 0.0),
-        _ => Vector3::new(0.0, 0.0, 1.0),
-    }
-}
-
-fn boxes_touch(a_min: [f64; 3], a_max: [f64; 3], b_min: [f64; 3], b_max: [f64; 3]) -> bool {
-    let mag = [a_min, a_max, b_min, b_max]
-        .into_iter()
-        .flatten()
-        .fold(0.0_f64, |m, v| m.max(v.abs()));
-    let pad = 1.0e-4_f64.max(mag * 1.0e-5);
-    (0..3).all(|k| a_min[k] <= b_max[k] + pad && b_min[k] <= a_max[k] + pad)
-}
-
 #[inline]
 fn cut_frame_point(pos: [f32; 3], origin: [f64; 3], transform: &Matrix4<f64>, rtc: (f64, f64, f64)) -> [f64; 3] {
     let p = Point3::new(pos[0] as f64 + origin[0], pos[1] as f64 + origin[1], pos[2] as f64 + origin[2]);
@@ -306,29 +283,41 @@ fn union(parent: &mut [usize], a: usize, b: usize) {
     }
 }
 
+/// Extract the selected triangles while preserving the mesh's original vertex
+/// order (dropping only unreferenced vertices), so downstream vertex welding
+/// never depends on triangle order (#14427).
 fn extract_triangles(mesh: &Mesh, tri_reached: &[bool], keep_reached: bool) -> Mesh {
     let vertex_count = mesh.positions.len() / 3;
     let has_normals = mesh.normals.len() == mesh.positions.len();
+    let mut used = vec![false; vertex_count];
+    let mut kept_tris = 0usize;
+    for (t, tri) in mesh.indices.chunks_exact(3).enumerate() {
+        if tri_reached[t] == keep_reached {
+            kept_tris += 1;
+            for &old in tri {
+                used[old as usize] = true;
+            }
+        }
+    }
     let mut remap = vec![u32::MAX; vertex_count];
     let mut positions = Vec::new();
     let mut normals = Vec::new();
-    let mut indices = Vec::new();
-    for (t, tri) in mesh.indices.chunks_exact(3).enumerate() {
-        if tri_reached[t] != keep_reached {
-            continue;
-        }
-        for &old in tri {
-            let slot = &mut remap[old as usize];
-            if *slot == u32::MAX {
-                let next = (positions.len() / 3) as u32;
-                *slot = next;
-                let base = old as usize * 3;
-                positions.extend_from_slice(&mesh.positions[base..base + 3]);
-                if has_normals {
-                    normals.extend_from_slice(&mesh.normals[base..base + 3]);
-                }
+    for (old, &keep) in used.iter().enumerate() {
+        if keep {
+            remap[old] = (positions.len() / 3) as u32;
+            let base = old * 3;
+            positions.extend_from_slice(&mesh.positions[base..base + 3]);
+            if has_normals {
+                normals.extend_from_slice(&mesh.normals[base..base + 3]);
             }
-            indices.push(*slot);
+        }
+    }
+    let mut indices = Vec::with_capacity(kept_tris * 3);
+    for (t, tri) in mesh.indices.chunks_exact(3).enumerate() {
+        if tri_reached[t] == keep_reached {
+            indices.push(remap[tri[0] as usize]);
+            indices.push(remap[tri[1] as usize]);
+            indices.push(remap[tri[2] as usize]);
         }
     }
     let mut out = Mesh::new();

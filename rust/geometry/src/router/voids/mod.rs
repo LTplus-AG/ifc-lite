@@ -71,7 +71,7 @@ pub use prism_cut::{take_prism_defers, take_prism_stats};
 #[cfg(test)]
 mod reveal_tests;
 
-pub(crate) use cutter::{CutterKind, OpeningFrame};
+pub(crate) use cutter::{CutterKind, OpeningFrame, ReachCutter};
 use geom::*;
 use malformed_opening_repair::{cutter_is_closed_manifold, translate_cutter_mesh};
 pub(crate) use malformed_opening_repair::world_host_bounds;

@@ -335,9 +335,9 @@ impl<'a> ProductControl<'a> {
             }),
             Action::Place(placement) if self.retained.is_some() => ProductReply::Placed(self.place_retained(&placement)),
             Action::Place(placement) if self.defer_finish => match std::mem::replace(&mut self.body, Body::Empty) {
-                Body::Sink(sink) => {
-                    ProductReply::Placed(Ok(ProductOutput::Unfinished(Box::new(UnfinishedHost { sink, placement }))))
-                }
+                Body::Sink(sink) => ProductReply::Placed(Ok(ProductOutput::Unfinished(Box::new(
+                    UnfinishedHost::new(sink, placement, self.fallback.is_some(), router),
+                )))),
                 Body::Prepared(prepared) => ProductReply::Placed(prepared.place(&placement, router)),
                 Body::Empty => return Err(ProgramError::StaleRequest),
             },

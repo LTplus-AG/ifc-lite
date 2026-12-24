@@ -797,7 +797,7 @@ fn represented_spatial_placement_refusal_preserves_product_marker() {
     let out = scanner.process_chunk_internal(suffix, prefix.len() as u64, true);
     assert_eq!(out.col(COL_SPATIAL_NODE_IDS), &[31, 32]);
     assert_eq!(out.col(COL_PROD_IDS), &[31, 32]);
-    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31, 0]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[31, 32]);
     assert_eq!(out.truncated_record_count, 1);
 }
 
@@ -2266,7 +2266,7 @@ fn valid_and_absent_wall_placements_add_no_loss() {
     let mut scanner = UnboundedStreamScanner::new(true);
     let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
     assert_eq!(out.col(COL_PROD_IDS), &[30, 31, 32]);
-    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[0, 0, 42]);
+    assert_eq!(out.col(COL_PROD_UNRESOLVED_PARENT), &[30, 0, 42]);
     assert_eq!(&out.prod_world_xyz[3..6], &[1., 2., 3.]);
     assert_eq!(out.oversized_id_count, 0);
     assert_eq!(out.truncated_record_count, 0);
@@ -3410,4 +3410,31 @@ fn truncated_planar_and_spatial_axes_are_refused() {
     assert_eq!(o_tax.col(COL_PROD_UNRESOLVED_PARENT), &[4, 14, 0], "truncated 3D/2D axes must be refused while complete $ axis resolves");
     assert_eq!(o_tax.col(COL_SHARED_PLACE_IDS), &[24], "truncated root placements #4 and #14 must not publish default-direction shared matrices");
     assert_eq!(&o_tax.prod_world_xyz[6..9], &[2.0, 0.0, 0.0]);
+}
+
+#[test]
+fn absent_placement_is_unresolved_while_origin_placement_resolves() {
+    // (#14994) ObjectPlacement = $ has unknown world position (its geometry may be
+    // kilometres from the origin) without counting as a record loss, while an explicit
+    // placement at (0,0,0) remains resolved at the origin.
+    let src = format!(
+        "DATA;\n{DIRECT_SHAPE}\n\
+         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+         #10=IFCLOCALPLACEMENT($,#2);\n\
+         #20=IFCCARTESIANPOINT((8000.,0.,0.));\n\
+         #30=IFCWALL('0123456789abcdefghijk1',$,'NoPlacement',$,$,$,#99,$);\n\
+         #31=IFCWALL('0123456789abcdefghijk2',$,'OriginPlacement',$,$,#10,#99,$);\n\
+         ENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let mut scanner = UnboundedStreamScanner::new(false);
+    let out = scanner.process_chunk_internal(src.as_bytes(), 0, true);
+    assert_eq!(out.col(COL_PROD_IDS), &[30, 31]);
+    assert_eq!(
+        out.col(COL_PROD_UNRESOLVED_PARENT),
+        &[30, 0],
+        "placement $ must be marked unknown while real origin placement resolves"
+    );
+    assert_eq!(&out.prod_world_xyz[3..6], &[0.0, 0.0, 0.0]);
+    assert_eq!(out.truncated_record_count, 0, "valid $ placement must not count as a truncated record");
 }

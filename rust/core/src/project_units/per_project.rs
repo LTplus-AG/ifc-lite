@@ -17,11 +17,12 @@
 //! walk has no use for: nested parts, openings and other features, fillings,
 //! and types a project declares.
 
-use super::{ProjectUnits, UnitScales};
+use super::UnitScales;
 use crate::decoder::EntityDecoder;
 use crate::parser::EntityScanner;
 use crate::slot::kind::{Ref, RefList, Select};
 use crate::slot::{self, AnySlot, Slot, SlotIx};
+use crate::units::declares_unit;
 use crate::{AttributeValue, DecodedEntity, IfcType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -37,7 +38,7 @@ pub struct ProjectUnitMap {
     projects: Vec<u32>,
     /// The distinct scales that differ from the first project's.
     groups: Vec<UnitScales>,
-    /// Object to its group, never [`FIRST`].
+    /// Every linked object to its group, [`FIRST`] included.
     members: FxHashMap<u32, u32>,
     /// Objects tied equally to two projects of different units.
     several_projects: usize,
@@ -62,7 +63,7 @@ impl ProjectUnitMap {
         for &project in project_ids {
             let scales = scales_beside(decoder, project, first.as_ref());
             let group = map.group_for(scales, first.get_or_insert(scales));
-            known.entry(project).or_insert(group);
+            known.insert(project, group);
         }
         if map.groups.is_empty() {
             return None;
@@ -78,7 +79,7 @@ impl ProjectUnitMap {
 
     /// The place of `id`'s scales in [`Self::groups`].
     pub fn group_of(&self, id: u32) -> Option<usize> {
-        self.members.get(&id).map(|&group| group as usize - 1)
+        self.members.get(&id).and_then(|&group| place_of(group))
     }
 
     /// The distinct scales that differ from the first project's.
@@ -88,7 +89,7 @@ impl ProjectUnitMap {
 
     /// Every object with other scales than the first project's, and its group.
     pub fn members(&self) -> impl Iterator<Item = (u32, usize)> + '_ {
-        self.members.iter().map(|(&id, &group)| (id, group as usize - 1))
+        self.members.iter().filter_map(|(&id, &group)| Some((id, place_of(group)?)))
     }
 
     /// Objects two relationships of the same kind tie to projects whose units
@@ -134,8 +135,8 @@ impl ProjectUnitMap {
 
     /// Find the group of every linked object; `known` holds the projects'.
     fn assign(&mut self, links: &Links, mut known: FxHashMap<u32, u32>) {
-        for &object in links.owner.keys() {
-            links.group_of(object, &mut known);
+        for link in &links.strongest {
+            links.group_of(link.object, &mut known);
         }
         let mut several: FxHashSet<u32> = FxHashSet::default();
         for &(object, rival) in &links.rivals {
@@ -144,22 +145,25 @@ impl ProjectUnitMap {
             }
         }
         self.several_projects = several.len();
-        known.retain(|_, group| *group != FIRST);
         self.members = known;
     }
+}
+
+/// The place of a group in [`ProjectUnitMap::groups`]; the first has none.
+fn place_of(group: u32) -> Option<usize> {
+    group.checked_sub(1).map(|place| place as usize)
 }
 
 /// The scales of a project beside the `first` one, if it is a later one. A unit
 /// it does not declare says nothing, so its elements keep the first project's.
 fn scales_beside(decoder: &mut EntityDecoder, project: u32, first: Option<&UnitScales>) -> UnitScales {
-    let units = ProjectUnits::resolve(decoder, project);
-    let mut scales = units.scales();
+    let mut scales = UnitScales::resolve_complete(decoder, project);
     let Some(first) = first else { return scales };
-    if !units.declares("LENGTHUNIT") {
+    if !declares_unit(decoder, project, "LENGTHUNIT") {
         scales.length_unit_scale = first.length_unit_scale;
         scales.length_unit_refused = first.length_unit_refused;
     }
-    if !units.declares("PLANEANGLEUNIT") {
+    if !declares_unit(decoder, project, "PLANEANGLEUNIT") {
         scales.plane_angle_to_radians = first.plane_angle_to_radians;
     }
     scales
@@ -196,12 +200,20 @@ fn root_context(context: u32, decoder: &mut EntityDecoder) -> u32 {
         .unwrap_or(context)
 }
 
+struct Link {
+    object: u32,
+    /// 0 is the strongest.
+    rank: u32,
+    owner: u32,
+}
+
 /// The file's ownership links.
 #[derive(Default)]
 struct Links {
-    /// Object to its strongest link, 0 being the strongest, and the owner it
-    /// names.
-    owner: FxHashMap<u32, (u32, u32)>,
+    /// The strongest link of every object.
+    strongest: Vec<Link>,
+    /// Object to its place in `strongest`.
+    places: FxHashMap<u32, u32>,
     /// Objects with a second, equally strong link, and its owner.
     rivals: Vec<(u32, u32)>,
 }
@@ -211,13 +223,13 @@ impl Links {
         let mut links = Self::default();
         let mut scanner = EntityScanner::new(content);
         while let Some((_, keyword, start, end)) = scanner.next_entity() {
-            if !keyword.get(..6).is_some_and(|head| head.eq_ignore_ascii_case("IFCREL")) {
+            if !keyword.as_bytes().get(..6).is_some_and(|head| head.eq_ignore_ascii_case(b"IFCREL")) {
                 continue;
             }
-            // The strength of the link, the slot of the owner and that of the
+            // The rank of the link, the slot of the owner and that of the
             // objects. The walk follows an object's strongest link, and among
             // equal ones the first in the file.
-            let (link, owner, objects) = match IfcType::from_str(keyword) {
+            let (rank, owner, objects) = match IfcType::from_str(keyword) {
                 IfcType::IfcRelContainedInSpatialStructure => (
                     0,
                     one(slot::IfcRelContainedInSpatialStructure::RELATING_STRUCTURE),
@@ -266,23 +278,23 @@ impl Links {
             let Ok(record) = decoder.decode_at_uncached(start, end) else { continue };
             let Some(&owner) = refs(&record, owner).first() else { continue };
             for object in refs(&record, objects) {
-                links.add(object, link, owner);
+                links.add(Link { object, rank, owner });
             }
         }
         links
     }
 
-    fn add(&mut self, object: u32, link: u32, owner: u32) {
-        match self.owner.get(&object) {
-            Some(&(known, _)) if known < link => {}
-            Some(&(known, first)) if known == link => {
-                if first != owner {
-                    self.rivals.push((object, owner));
-                }
-            }
-            _ => {
-                self.owner.insert(object, (link, owner));
-            }
+    fn add(&mut self, link: Link) {
+        let Some(&place) = self.places.get(&link.object) else {
+            self.places.insert(link.object, self.strongest.len() as u32);
+            self.strongest.push(link);
+            return;
+        };
+        let known = &mut self.strongest[place as usize];
+        if link.rank < known.rank {
+            *known = link;
+        } else if link.rank == known.rank && link.owner != known.owner {
+            self.rivals.push((link.object, link.owner));
         }
     }
 
@@ -300,8 +312,8 @@ impl Links {
             // Written ahead of the answer, this also stops a loop.
             known.insert(current, FIRST);
             path.push(current);
-            match self.owner.get(&current) {
-                Some(&(_, owner)) => current = owner,
+            match self.places.get(&current) {
+                Some(&place) => current = self.strongest[place as usize].owner,
                 None => break FIRST,
             }
         };

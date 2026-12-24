@@ -126,11 +126,6 @@ impl ProjectUnits {
         self.by_type.get(unit_type)?.as_ref()
     }
 
-    /// Whether the assignment declares a unit of this type, readable or not.
-    pub(crate) fn declares(&self, unit_type: &str) -> bool {
-        self.by_type.contains_key(unit_type)
-    }
-
     /// The resolved monetary (currency) unit, if the file declares one.
     pub fn monetary(&self) -> Option<&ResolvedUnit> {
         self.monetary.as_ref()

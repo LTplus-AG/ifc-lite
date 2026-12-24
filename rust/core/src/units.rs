@@ -55,6 +55,15 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
         .map(|list| list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
 }
 
+/// Whether a project's assignment lists a unit of this type, usable or not. The
+/// resolvers here answer an absent unit with their default, so a caller with a
+/// better default has to ask (#14634).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn declares_unit(decoder: &mut EntityDecoder, project_id: u32, unit_type: &str) -> bool {
+    let units = assigned_units(decoder, project_id).ok().flatten().unwrap_or_default();
+    units.into_iter().any(|unit| decoder.decode_by_id(unit).is_ok_and(|unit| is_unit_type(&unit, unit_type)))
+}
+
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
 /// `IFCSIUNIT` and `IFCCONVERSIONBASEDUNIT` both carry `UnitType` at attr 1,
 /// read in any case, like the TS twin.

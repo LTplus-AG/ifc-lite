@@ -13,10 +13,18 @@ thread_local! {
     /// Test-only probe: coordinates the orienter's weld grid quantised with the
     /// inline rounding (bumped from the key closure under `cfg(test)` only).
     static INLINE_ROUNDS: Cell<u64> = const { Cell::new(0) };
+    /// Test-only probe: edge comparisons performed inside Stage-2 pairing and
+    /// non-manifold checks (verifies linear scaling on coplanar-x slabs and
+    /// many-cube meshes without wall-clock timing).
+    static STAGE2_EDGE_CMPS: Cell<u64> = const { Cell::new(0) };
 }
 
 pub(super) fn note_inline_round() {
     INLINE_ROUNDS.with(|rounds| rounds.set(rounds.get() + 1));
+}
+
+pub(super) fn note_stage2_edge_cmp() {
+    STAGE2_EDGE_CMPS.with(|cmps| cmps.set(cmps.get() + 1));
 }
 
 /// Build a unit cube as a flat-shaded mesh (positions not index-shared), with
@@ -971,4 +979,619 @@ fn orienter_refuses_partial_triangles_before_flipping_14122() {
         assert_eq!(orient_mesh_outward_verdict(&mut mesh), OrientVerdict::INDETERMINATE);
         assert_eq!(mesh.indices, before);
     }
+}
+
+// ---------------------------------------------------------------------------
+// #15035: placement-invariant closure for sub-tolerance duplicate seams.
+// ---------------------------------------------------------------------------
+
+/// Rodrigues rotation of `p` by `angle` radians around unit-normalized `axis`.
+fn rotate_3d(p: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+    let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    let k = [axis[0] / len, axis[1] / len, axis[2] / len];
+    let (s, c) = angle.sin_cos();
+    let dot = k[0] * p[0] + k[1] * p[1] + k[2] * p[2];
+    let cross = [
+        k[1] * p[2] - k[2] * p[1],
+        k[2] * p[0] - k[0] * p[2],
+        k[0] * p[1] - k[1] * p[0],
+    ];
+    [
+        p[0] * c + cross[0] * s + k[0] * dot * (1.0 - c),
+        p[1] * c + cross[1] * s + k[1] * dot * (1.0 - c),
+        p[2] * c + cross[2] * s + k[2] * dot * (1.0 - c),
+    ]
+}
+
+/// Build a unit cube (flat-shaded) whose duplicate corner copies are separated
+/// by `gap` metres, then rotated and translated before storing as `f32`.
+fn gapped_cube(
+    gap: f64,
+    inward: bool,
+    axis: [f64; 3],
+    angle: f64,
+    shift: [f64; 3],
+) -> Mesh {
+    let base: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0],
+    ];
+    let faces: [[usize; 3]; 12] = [
+        [0, 2, 1], [0, 3, 2],
+        [4, 5, 6], [4, 6, 7],
+        [0, 1, 5], [0, 5, 4],
+        [2, 3, 7], [2, 7, 6],
+        [1, 2, 6], [1, 6, 5],
+        [0, 4, 7], [0, 7, 3],
+    ];
+    let dirs: [[f64; 3]; 8] = [
+        [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0],
+        [0.577_350_269, 0.577_350_269, 0.577_350_269],
+        [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0],
+        [0.707_106_781, -0.707_106_781, 0.0],
+    ];
+    let mut m = Mesh::new();
+    for (fi, f) in faces.iter().enumerate() {
+        let mut tri = *f;
+        if inward {
+            tri.swap(1, 2);
+        }
+        // Half the faces carry the +gap offset at each corner so duplicate
+        // copies of every corner sit exactly `gap` apart in local space.
+        let shifted_copy = fi % 2 == 1;
+        for &vi in &tri {
+            let mut p = base[vi];
+            if shifted_copy {
+                for k in 0..3 {
+                    p[k] += gap * dirs[vi][k];
+                }
+            }
+            let r = rotate_3d(p, axis, angle);
+            let q = [(r[0] + shift[0]) as f32, (r[1] + shift[1]) as f32, (r[2] + shift[2]) as f32];
+            m.positions.extend_from_slice(&q);
+            m.normals.extend_from_slice(&[0.0, 0.0, 0.0]);
+        }
+        let b = m.indices.len() as u32;
+        m.indices.extend_from_slice(&[b, b + 1, b + 2]);
+    }
+    m
+}
+
+/// #15035: a closed solid with duplicate-vertex gaps within half a 10 µm weld
+/// cell (1, 2.5, 4 and 4.9 µm) must orient outward regardless of shift, 3D
+/// rotation, distance from origin (0 m and 500 m), and authored winding.
+#[test]
+fn gapped_solid_orients_outward_across_placements_and_rotations_15035() {
+    let gaps = [1.0e-6, 2.5e-6, 4.0e-6, 4.9e-6];
+    let shifts = [
+        [0.0, 0.0, 0.0],
+        [4.8e-6, 5.1e-6, 4.9e-6],
+        [0.123_456, -0.654_321, 1.333_333],
+        [500.0, 0.0, 0.0],
+        [500.0, 500.0, 500.0],
+        [497.321, -503.117, 489.654],
+    ];
+    let rotations = [
+        ([0.0, 0.0, 1.0], 0.0),
+        ([0.0, 0.0, 1.0], 0.65),
+        ([1.0, 2.0, 3.0], 1.13),
+        ([-2.0, 1.0, 0.5], 2.41),
+    ];
+
+    for gap in gaps {
+        for shift in shifts {
+            for (axis, angle) in rotations {
+                for inward in [false, true] {
+                    let mut m = gapped_cube(gap, inward, axis, angle, shift);
+                    let v = orient_mesh_outward_verdict(&mut m);
+                    let p = |i: u32| {
+                        let k = i as usize * 3;
+                        [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+                    };
+                    let vol = signed_volume6_of(
+                        m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+                    ) / 6.0;
+                    assert!(
+                        v.is_single_closed_solid(),
+                        "gap={gap:.1e} shift={shift:?} angle={angle} inward={inward}: {v:?}"
+                    );
+                    assert_eq!(
+                        v.flipped, inward,
+                        "gap={gap:.1e} shift={shift:?} angle={angle} inward={inward}: flipped={}",
+                        v.flipped
+                    );
+                    assert!(
+                        (vol - 1.0).abs() < 1e-2,
+                        "gap={gap:.1e} shift={shift:?} angle={angle} inward={inward}: vol={vol}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// #15035: a real 0.1 mm (100 µm) gap in a folded sheet must NEVER be closed,
+/// neither near the origin nor 500 m out, keeping its authored winding.
+#[test]
+fn folded_sheet_with_100um_gap_stays_open_15035() {
+    // A 1 m × 1 m sheet folded 180° back on itself with a 0.1 mm gap between
+    // the two layers: bottom (z=0), hinge (x=0), top (z=0.1 mm), consistently
+    // wound inward. Every one of the 6 open boundary edges has an exact
+    // opposite-direction partner 0.1 mm away, so only the tolerance rejects it.
+    let shifts = [[0.0, 0.0, 0.0], [500.0, 500.0, 500.0]];
+    let rotations = [([0.0, 0.0, 1.0], 0.0), ([1.0, 2.0, 3.0], 0.91)];
+    let gap = 1.0e-4; // 0.1 mm
+    let pts: [[f64; 3]; 8] = [
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+        [0.0, 0.0, gap], [1.0, 0.0, gap], [1.0, 1.0, gap], [0.0, 1.0, gap],
+    ];
+    let faces: [[usize; 3]; 6] = [
+        [0, 1, 2], [0, 2, 3], // bottom z=0 (normal +z, into the pocket)
+        [0, 3, 7], [0, 7, 4], // hinge x=0  (normal +x, into the pocket)
+        [4, 7, 6], [4, 6, 5], // top z=gap  (normal -z, into the pocket)
+    ];
+    for shift in shifts {
+        for (axis, angle) in rotations {
+            let mut m = Mesh::new();
+            for f in faces {
+                for vi in f {
+                    let r = rotate_3d(pts[vi], axis, angle);
+                    m.positions.extend_from_slice(&[
+                        (r[0] + shift[0]) as f32,
+                        (r[1] + shift[1]) as f32,
+                        (r[2] + shift[2]) as f32,
+                    ]);
+                    m.normals.extend_from_slice(&[0.0, 0.0, 0.0]);
+                }
+                let b = m.indices.len() as u32;
+                m.indices.extend_from_slice(&[b, b + 1, b + 2]);
+            }
+            let authored = m.indices.clone();
+            let v = orient_mesh_outward_verdict(&mut m);
+            assert!(!v.all_closed, "0.1 mm folded sheet closed at shift={shift:?} angle={angle}: {v:?}");
+            assert!(!v.flipped, "0.1 mm folded sheet flipped at shift={shift:?} angle={angle}");
+            assert_eq!(m.indices, authored);
+        }
+    }
+}
+
+/// #15035: Stage 2 only accepts a merged group when EVERY open edge closes
+/// uniquely. A missing face or an ambiguous third edge keeps the group open.
+#[test]
+fn partial_or_ambiguous_gapped_shell_stays_open_15035() {
+    // Missing one triangle on a 4.5 µm-gapped inward cube shifted across a cell edge.
+    let mut holed = gapped_cube(4.5e-6, true, [0.0, 0.0, 1.0], 0.0, [4.0e-6, 4.0e-6, 4.0e-6]);
+    holed.indices.truncate(33);
+    let authored = holed.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut holed);
+    assert!(!v.all_closed, "holed shell must stay open: {v:?}");
+    assert!(!v.flipped);
+    assert_eq!(holed.indices, authored);
+
+    // Extra fin triangle creating an ambiguous 3rd open edge within 4.5 µm.
+    let mut finned = gapped_cube(4.5e-6, true, [0.0, 0.0, 1.0], 0.0, [4.0e-6, 4.0e-6, 4.0e-6]);
+    let base = (finned.positions.len() / 3) as u32;
+    finned.positions.extend_from_slice(&[
+        1.0 + 4.0e-6, 4.0e-6, 4.0e-6,
+        4.0e-6, 4.0e-6, 4.0e-6,
+        0.5, -1.0, 0.0,
+    ]);
+    finned.normals.extend_from_slice(&[0.0; 9]);
+    finned.indices.extend_from_slice(&[base, base + 1, base + 2]);
+    let authored = finned.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut finned);
+    assert!(!v.all_closed, "ambiguous finned shell must stay open: {v:?}");
+    assert!(!v.flipped);
+    assert_eq!(finned.indices, authored);
+}
+
+/// Reorder a flat-shaded mesh's triangles and cyclically rotate each
+/// triangle's 3 corners (preserving authored winding while permuting edge
+/// slots and vertex encounter order).
+fn permute_triangles_and_corners(src: &Mesh, order: &[usize], rot_seed: usize) -> Mesh {
+    let mut out = Mesh::new();
+    for (pos, &ti) in order.iter().enumerate() {
+        let rot = (pos + rot_seed) % 3;
+        let base_idx = [
+            src.indices[3 * ti] as usize,
+            src.indices[3 * ti + 1] as usize,
+            src.indices[3 * ti + 2] as usize,
+        ];
+        let b = (out.positions.len() / 3) as u32;
+        for k in 0..3 {
+            let vi = base_idx[(k + rot) % 3];
+            out.positions.extend_from_slice(&src.positions[3 * vi..3 * vi + 3]);
+            out.normals.extend_from_slice(&src.normals[3 * vi..3 * vi + 3]);
+        }
+        out.indices.extend_from_slice(&[b, b + 1, b + 2]);
+    }
+    out
+}
+
+/// #15035: Stage 2 pairing must not depend on triangle order or cyclic vertex
+/// rotation, for both a closed gapped solid and an open gapped shell.
+#[test]
+fn stage2_pairing_is_invariant_to_triangle_order_and_vertex_rotation_15035() {
+    let closed_base = gapped_cube(4.5e-6, true, [1.0, 2.0, 3.0], 0.77, [500.0, -497.0, 489.0]);
+    let mut open_base = gapped_cube(4.5e-6, true, [1.0, 2.0, 3.0], 0.77, [500.0, -497.0, 489.0]);
+    open_base.indices.truncate(33); // 11 triangles, one real missing face
+
+    let closed_orders: [[usize; 12]; 4] = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+        [5, 0, 11, 2, 9, 4, 7, 1, 8, 3, 10, 6],
+        [7, 3, 11, 6, 0, 9, 2, 10, 5, 1, 8, 4],
+    ];
+    for (seed, order) in closed_orders.iter().enumerate() {
+        let mut m = permute_triangles_and_corners(&closed_base, order, seed);
+        let v = orient_mesh_outward_verdict(&mut m);
+        let p = |i: u32| {
+            let k = i as usize * 3;
+            [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+        };
+        let vol = signed_volume6_of(
+            m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+        ) / 6.0;
+        assert!(v.is_single_closed_solid(), "closed seed={seed}: {v:?}");
+        assert!(v.flipped, "closed seed={seed} must flip outward");
+        assert!((vol - 1.0).abs() < 1e-2, "closed seed={seed}: vol={vol}");
+    }
+
+    let open_orders: [[usize; 11]; 4] = [
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+        [4, 0, 10, 2, 8, 5, 7, 1, 9, 3, 6],
+        [6, 3, 9, 1, 10, 5, 0, 8, 2, 7, 4],
+    ];
+    for (seed, order) in open_orders.iter().enumerate() {
+        let mut m = permute_triangles_and_corners(&open_base, order, seed);
+        let authored = m.indices.clone();
+        let v = orient_mesh_outward_verdict(&mut m);
+        assert!(!v.all_closed, "open seed={seed} must stay open: {v:?}");
+        assert!(!v.flipped, "open seed={seed} must stay untouched");
+        assert_eq!(m.indices, authored, "open seed={seed} indices must stay authored");
+    }
+}
+
+/// #15035: beyond 1,024 m (where 1 f32 ULP >= 122 µm exceeds the 62 µm cap),
+/// a body either closes completely and faces outward or stays completely
+/// untouched as on main — never half-joined or partially flipped.
+#[test]
+fn beyond_1024m_gapped_body_never_half_joins_15035() {
+    let shifts = [
+        [1500.0, 1500.0, 1500.0],
+        [1_500.000_05, -1_499.999_93, 1_500.000_11],
+        [2500.0, -2500.0, 2500.0],
+        [5000.0, -3000.0, 2000.0],
+    ];
+    let rotations = [
+        ([0.0, 0.0, 1.0], 0.0),
+        ([1.0, 2.0, 3.0], 0.83),
+        ([-2.0, 1.0, 0.5], 2.17),
+    ];
+
+    for shift in shifts {
+        for (axis, angle) in rotations {
+            for inward in [false, true] {
+                let mut m = gapped_cube(4.5e-6, inward, axis, angle, shift);
+                let authored = m.indices.clone();
+                let v = orient_mesh_outward_verdict(&mut m);
+                if v.all_closed {
+                    assert!(v.is_single_closed_solid(), "shift={shift:?} angle={angle}: {v:?}");
+                    assert_eq!(v.flipped, inward, "shift={shift:?} angle={angle}: flipped");
+                    let p = |i: u32| {
+                        let k = i as usize * 3;
+                        [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+                    };
+                    let vol = signed_volume6_of(
+                        m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+                    ) / 6.0;
+                    assert!((vol - 1.0).abs() < 1e-2, "shift={shift:?} angle={angle}: vol={vol}");
+                } else {
+                    assert!(!v.flipped, "shift={shift:?} angle={angle}: open must not flip");
+                    assert_eq!(m.indices, authored, "shift={shift:?} angle={angle}: must stay untouched as on main");
+                }
+            }
+        }
+    }
+
+    // Explicit >1024 m case with one 1-ULP (~122 µm) split seam on an otherwise
+    // closed 4.5 µm-gapped inward cube: Stage 2 must reject the entire group
+    // rather than half-joining it.
+    let mut split = gapped_cube(4.5e-6, true, [0.0, 0.0, 1.0], 0.0, [1500.0, 0.0, 0.0]);
+    let ulp_1500 = 1500.0_f32.next_up() - 1500.0_f32;
+    assert!(ulp_1500 > 1.0e-4, "expected f32 ULP > 100 µm at 1500 m, got {ulp_1500}");
+    split.positions[0] += ulp_1500;
+    let authored = split.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut split);
+    assert!(!v.all_closed, "1-ULP split at 1500 m must stay open: {v:?}");
+    assert!(!v.flipped, "1-ULP split at 1500 m must not half-join/flip");
+    assert_eq!(split.indices, authored);
+}
+
+fn cube_with_corner_jitter(inward: bool, rev_faces: &[usize], origin: [f32; 3], seed: u64) -> Mesh {
+    let corners: [[f32; 3]; 8] = [
+        [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0],
+    ];
+    let faces: [[usize; 4]; 6] = [
+        [0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4],
+        [2, 3, 7, 6], [0, 4, 7, 3], [1, 2, 6, 5],
+    ];
+    let mut state = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut next_jitter = || -> f32 {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let u = ((state >> 33) as f64) / ((1u64 << 31) as f64);
+        ((u * 2.0 - 1.0) * 1.4e-6) as f32
+    };
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    for (fi, f) in faces.iter().enumerate() {
+        let flip_face = inward ^ rev_faces.contains(&fi);
+        for tri in [[f[0], f[1], f[2]], [f[0], f[2], f[3]]] {
+            let base = (positions.len() / 3) as u32;
+            for &ci in &tri {
+                let c = corners[ci];
+                positions.extend_from_slice(&[
+                    origin[0] + c[0] + next_jitter(),
+                    origin[1] + c[1] + next_jitter(),
+                    origin[2] + c[2] + next_jitter(),
+                ]);
+            }
+            if flip_face {
+                indices.extend_from_slice(&[base, base + 2, base + 1]);
+            } else {
+                indices.extend_from_slice(&[base, base + 1, base + 2]);
+            }
+        }
+    }
+    let normals = vec![0.0; positions.len()];
+    Mesh { positions, normals, indices, ..Mesh::new() }
+}
+
+/// #15035: bodies whose file has some reversed faces AND 10 µm grid-split corners
+/// (like Viadotto `IfcMember #228842..#249940`) must still close and orient outward,
+/// while truly open mixed-winding shells stay untouched.
+#[test]
+fn mixed_winding_gapped_cube_closes_and_orients_outward_15035() {
+    for rev in [&[0usize][..], &[0, 2, 4][..]] {
+        for pos in 0..60u64 {
+            let shift = [
+                (pos as f32) * 1.7e-6,
+                (pos as f32) * 2.3e-6 - 5.0e-5,
+                (pos as f32) * 3.1e-6 + 1.0e-4,
+            ];
+            let mut m = cube_with_corner_jitter(true, rev, shift, pos * 17 + rev.len() as u64);
+            let v = orient_mesh_outward_verdict(&mut m);
+            let p = |i: u32| {
+                let k = i as usize * 3;
+                [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+            };
+            let vol = signed_volume6_of(
+                m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+            ) / 6.0;
+            assert!(v.is_single_closed_solid(), "rev={rev:?} pos={pos}: {v:?}");
+            assert!((vol - 1.0).abs() < 1e-2, "rev={rev:?} pos={pos}: vol={vol}");
+        }
+    }
+
+    // Open box (drop 1 face) with mixed winding and split corners must remain untouched.
+    let mut open = cube_with_corner_jitter(true, &[0, 2], [5.0e-6; 3], 99);
+    open.indices.truncate(open.indices.len() - 6);
+    let authored = open.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut open);
+    assert!(!v.all_closed, "open mixed-winding box must stay open: {v:?}");
+    assert!(!v.flipped, "open mixed-winding box must stay untouched");
+    assert_eq!(open.indices, authored, "open mixed-winding box indices must stay authored");
+}
+
+/// #15035: Stage 2 x-sweep handles meshes with >1,024 split open edges (e.g. a
+/// 528-triangle inward sphere with per-triangle corner gaps).
+#[test]
+fn large_gapped_inward_sphere_above_1024_open_edges_closes_15035() {
+    let lat_bands = 13usize; // 2*22 caps + 11*2*22 quads = 528 triangles
+    let lon_bands = 22usize;
+    let pt = |i: usize, j: usize| -> [f64; 3] {
+        let theta = std::f64::consts::PI * (i as f64) / (lat_bands as f64);
+        let phi = 2.0 * std::f64::consts::PI * ((j % lon_bands) as f64) / (lon_bands as f64);
+        [theta.sin() * phi.cos(), theta.sin() * phi.sin(), theta.cos()]
+    };
+    let mut state = 0x1234_5678_9abc_def0u64;
+    let mut next_jitter = || -> f32 {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let u = ((state >> 33) as f64) / ((1u64 << 31) as f64);
+        ((u * 2.0 - 1.0) * 1.4e-6) as f32
+    };
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut push_tri = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+        let base = (positions.len() / 3) as u32;
+        // Wind inward: (a, c, b)
+        for p in [a, c, b] {
+            positions.extend_from_slice(&[
+                p[0] as f32 + next_jitter(),
+                p[1] as f32 + next_jitter(),
+                p[2] as f32 + next_jitter(),
+            ]);
+        }
+        indices.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+    for i in 0..lat_bands {
+        for j in 0..lon_bands {
+            let (p00, p01, p10, p11) = (pt(i, j), pt(i, j + 1), pt(i + 1, j), pt(i + 1, j + 1));
+            if i > 0 { push_tri(p00, p10, p01); }
+            if i + 1 < lat_bands { push_tri(p01, p10, p11); }
+        }
+    }
+    assert_eq!(indices.len() / 3, 528);
+    let normals = vec![0.0; positions.len()];
+    let mut m = Mesh { positions, normals, indices, ..Mesh::new() };
+    let v = orient_mesh_outward_verdict(&mut m);
+    let p = |i: u32| {
+        let k = i as usize * 3;
+        [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+    };
+    let vol = signed_volume6_of(
+        m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+    ) / 6.0;
+    assert!(v.is_single_closed_solid(), "528-tri gapped sphere must close: {v:?}");
+    assert!(v.flipped, "inward 528-tri sphere must flip outward");
+    assert!(vol > 3.5, "expected sphere volume ~4.1, got {vol}");
+}
+
+/// #15035: two touching unit cubes (one outward, one inward) with 3 µm corner
+/// gaps must never cancel volumes to flip the already-outward cube inward.
+#[test]
+fn touching_opposite_wound_gapped_cubes_never_turn_outward_cube_inward_15035() {
+    for pos in 0..200u64 {
+        let shift = [
+            (pos as f32) * 1.13e-6,
+            (pos as f32) * 1.71e-6,
+            (pos as f32) * 2.29e-6,
+        ];
+        let a = cube_with_corner_jitter(false, &[], shift, pos * 31 + 1);
+        let b = cube_with_corner_jitter(true, &[], [shift[0] + 1.0, shift[1], shift[2]], pos * 31 + 2);
+        let a_tris = a.indices.len() / 3;
+        let a_verts = (a.positions.len() / 3) as u32;
+        let mut positions = a.positions;
+        positions.extend_from_slice(&b.positions);
+        let mut indices = a.indices;
+        indices.extend(b.indices.into_iter().map(|i| i + a_verts));
+        let normals = vec![0.0; positions.len()];
+        let mut m = Mesh { positions, normals, indices, ..Mesh::new() };
+        let _ = orient_mesh_outward_verdict(&mut m);
+        let p = |i: u32| {
+            let k = i as usize * 3;
+            [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+        };
+        let vol_a = signed_volume6_of(
+            m.indices[..a_tris * 3].chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+        ) / 6.0;
+        assert!(vol_a > 0.99, "pos={pos}: outward cube must stay outward, got vol_a={vol_a}");
+    }
+}
+
+/// Build an inward-wound closed slab whose two large faces sit at `x = 0` and
+/// `x = 0.2` (subdivided into `n × n` quads per large face, `4n^2 + 8n` tris)
+/// with per-corner random jitter up to `1 µm` so duplicate edges sit across
+/// Stage-1 cell boundaries while sharing identical `x`.
+fn x_facing_gapped_slab(n: usize, seed: u64) -> Mesh {
+    let mut state = seed.wrapping_add(0x517c_c1b7_2722_0a95);
+    let mut jitter = || -> f32 {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let u = ((state >> 33) as f64) / ((1u64 << 31) as f64);
+        ((u * 2.0 - 1.0) * 0.5e-6) as f32
+    };
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut push_quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+        // Inward winding: reverse (a, b, c) -> (a, c, b) and (a, c, d) -> (a, d, c).
+        for tri in [[a, c, b], [a, d, c]] {
+            let base = (positions.len() / 3) as u32;
+            for p in tri {
+                positions.extend_from_slice(&[p[0] + jitter(), p[1] + jitter(), p[2] + jitter()]);
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2]);
+        }
+    };
+    let thickness = 0.2_f32;
+    let step = 10.0_f32 / (n as f32);
+    // Offset by 5 µm so corners straddle Stage-1 10 µm cell boundaries.
+    let ox = 5.0e-6_f32;
+    for i in 0..n {
+        let y0 = ox + (i as f32) * step;
+        let y1 = ox + ((i + 1) as f32) * step;
+        for j in 0..n {
+            let z0 = ox + (j as f32) * step;
+            let z1 = ox + ((j + 1) as f32) * step;
+            // +x face (outward normal +x: (y0,z0),(y1,z0),(y1,z1),(y0,z1))
+            push_quad([ox + thickness, y0, z0], [ox + thickness, y1, z0], [ox + thickness, y1, z1], [ox + thickness, y0, z1]);
+            // -x face (outward normal -x: (y0,z0),(y0,z1),(y1,z1),(y1,z0))
+            push_quad([ox, y0, z0], [ox, y0, z1], [ox, y1, z1], [ox, y1, z0]);
+        }
+        // Bottom z = ox and top z = ox + 10 strips
+        let z_hi = ox + (n as f32) * step;
+        push_quad([ox, y0, ox], [ox, y1, ox], [ox + thickness, y1, ox], [ox + thickness, y0, ox]);
+        push_quad([ox, y0, z_hi], [ox + thickness, y0, z_hi], [ox + thickness, y1, z_hi], [ox, y1, z_hi]);
+        // Left y = ox and right y = ox + 10 strips
+        let z0 = y0;
+        let z1 = y1;
+        let y_hi = ox + (n as f32) * step;
+        push_quad([ox, ox, z0], [ox + thickness, ox, z0], [ox + thickness, ox, z1], [ox, ox, z1]);
+        push_quad([ox, y_hi, z0], [ox, y_hi, z1], [ox + thickness, y_hi, z1], [ox + thickness, y_hi, z0]);
+    }
+    let normals = vec![0.0; positions.len()];
+    Mesh { positions, normals, indices, ..Mesh::new() }
+}
+
+/// #15035: Stage-2 edge pairing, group emission, and non-manifold checks must
+/// scale linearly in edge comparisons (not quadratically) on both coplanar-x
+/// slabs and many stacked cubes.
+#[test]
+fn stage2_work_scales_linearly_on_x_facing_slab_and_stacked_cubes_15035() {
+    let run_slab = |n: usize, drop_one: bool| -> (OrientVerdict, u64, f64) {
+        let mut m = x_facing_gapped_slab(n, 7);
+        if drop_one {
+            m.indices.truncate(m.indices.len() - 3);
+        }
+        let before = STAGE2_EDGE_CMPS.with(Cell::get);
+        let v = orient_mesh_outward_verdict(&mut m);
+        let cmps = STAGE2_EDGE_CMPS.with(Cell::get) - before;
+        let p = |i: u32| {
+            let k = i as usize * 3;
+            [m.positions[k] as f64, m.positions[k + 1] as f64, m.positions[k + 2] as f64]
+        };
+        let vol = signed_volume6_of(
+            m.indices.chunks_exact(3).map(|t| [p(t[0]), p(t[1]), p(t[2])]),
+        ) / 6.0;
+        (v, cmps, vol)
+    };
+
+    // 15x15 -> 1,020 tris; 30x30 -> 3,840 tris (~3.76x tris).
+    // Quadratic x-only sweep would grow ~14x (>1.5M cmps); 3D cell grid stays linear (<6x).
+    let (v_small, cmps_small, vol_small) = run_slab(15, false);
+    assert!(v_small.is_single_closed_solid(), "1,020-tri x-slab must close: {v_small:?}");
+    assert!((vol_small - 20.0).abs() < 0.1, "1,020-tri x-slab vol={vol_small}");
+    let (v_big, cmps_big, vol_big) = run_slab(30, false);
+    assert!(v_big.is_single_closed_solid(), "3,840-tri x-slab must close: {v_big:?}");
+    assert!((vol_big - 20.0).abs() < 0.1, "3,840-tri x-slab vol={vol_big}");
+    assert!(cmps_big <= 3_840 * 3 * 12, "x-slab edge comparisons must stay O(n): {cmps_big}");
+    assert!(
+        cmps_big <= cmps_small.max(1) * 6,
+        "x-slab comparisons grew super-linearly: 1020-tri={cmps_small}, 3840-tri={cmps_big}",
+    );
+
+    // Same slab with one missing triangle must stay untouched and still do linear work.
+    let (v_hole, cmps_hole, _) = run_slab(30, true);
+    assert!(!v_hole.all_closed && !v_hole.flipped, "holed x-slab must stay untouched: {v_hole:?}");
+    assert!(cmps_hole <= 3_840 * 3 * 12, "holed x-slab edge comparisons must stay O(n): {cmps_hole}");
+
+    // Many small inward cubes stacked along z (identical x range): 100 vs 400 cubes (4x).
+    let run_cubes = |count: usize| -> (OrientVerdict, u64) {
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        for ci in 0..count {
+            let origin = [5.0e-6_f32, 5.0e-6_f32, 5.0e-6_f32 + (ci as f32) * 2.0];
+            let c = cube_with_corner_jitter(true, &[], origin, (ci as u64) * 19 + 3);
+            let vbase = (positions.len() / 3) as u32;
+            positions.extend_from_slice(&c.positions);
+            indices.extend(c.indices.into_iter().map(|i| i + vbase));
+        }
+        let normals = vec![0.0; positions.len()];
+        let mut m = Mesh { positions, normals, indices, ..Mesh::new() };
+        let before = STAGE2_EDGE_CMPS.with(Cell::get);
+        let v = orient_mesh_outward_verdict(&mut m);
+        let cmps = STAGE2_EDGE_CMPS.with(Cell::get) - before;
+        (v, cmps)
+    };
+
+    let (vc_100, cmps_100) = run_cubes(100);
+    assert!(vc_100.all_closed && vc_100.components == 100 && vc_100.flipped, "100 cubes: {vc_100:?}");
+    let (vc_400, cmps_400) = run_cubes(400);
+    assert!(vc_400.all_closed && vc_400.components == 400 && vc_400.flipped, "400 cubes: {vc_400:?}");
+    assert!(cmps_400 <= 400 * 36 * 12, "400 stacked cubes comparisons must stay O(n): {cmps_400}");
+    assert!(
+        cmps_400 <= cmps_100.max(1) * 6,
+        "stacked cubes comparisons grew super-linearly: 100={cmps_100}, 400={cmps_400}",
+    );
 }

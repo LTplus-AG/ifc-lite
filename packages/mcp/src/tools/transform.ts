@@ -24,7 +24,7 @@ import {
 } from '@ifc-lite/export';
 import type { Tool } from './types.js';
 import { fmtInt, listAllowedModelIds, okResult } from './util.js';
-import { withIfcBytes } from './export-source.js';
+import { exportWarnings, withIfcBytes } from './export-source.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
 import { loadIfcModelFromBytes } from '../loader.js';
@@ -33,6 +33,7 @@ import { meshTransformTools } from './transform-mesh.js';
 import {
   FILE_WRITE_ANNOTATIONS,
   fileOutputSchema,
+  EDIT_WARNINGS,
   invalid,
   lossEntryRow,
   nonBlank,
@@ -174,6 +175,7 @@ const modelConvert: Tool = {
       },
     },
     converted: { type: 'array', description: 'Lossless type changes in lossReport row format.', items: { type: 'object' } },
+    warnings: EDIT_WARNINGS,
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_convert');
@@ -183,7 +185,7 @@ const modelConvert: Tool = {
     // Pending edits are baked, and a model that kept no source bytes is re-read,
     // so the loss check and the export both see the records that get written.
     const baked = m.backend.hasPendingChanges() || m.store.source.byteLength === 0
-      ? await withIfcBytes(m, (bytes) => loadIfcModelFromBytes(bytes, m.name))
+      ? await withIfcBytes(m, async (bytes, warnings) => ({ ...await loadIfcModelFromBytes(bytes, m.name), warnings }))
       : undefined;
     try {
       const store = baked?.store ?? m.store;
@@ -198,9 +200,10 @@ const modelConvert: Tool = {
       await writeTransformOutput(ctx, [m], filePath, content);
       const bytes = content.length;
       const described = loss.describe();
+      const reported = exportWarnings(baked?.warnings ?? []);
       return okResult(
         `Converted ${source} to ${target}: wrote ${fmtInt(bytes)} bytes to ${filePath}.` +
-          (described.length > 0 ? `\n${described.join('\n')}` : ''),
+          (described.length > 0 ? `\n${described.join('\n')}` : '') + reported.text,
         {
           filePath,
           bytes,
@@ -208,6 +211,7 @@ const modelConvert: Tool = {
           targetSchema: target,
           lossReport: loss.entries.map(lossEntryRow),
           converted: loss.converted.map(lossEntryRow),
+          ...reported.fields,
         },
       );
     } finally {
@@ -236,7 +240,7 @@ const modelExtract: Tool = {
     required: ['file_path'],
     additionalProperties: false,
   },
-  outputSchema: fileOutputSchema({ seedCount: { type: 'integer' }, instanceCount: { type: 'integer' } }),
+  outputSchema: fileOutputSchema({ seedCount: { type: 'integer' }, instanceCount: { type: 'integer' }, warnings: EDIT_WARNINGS }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_extract');
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
@@ -252,7 +256,7 @@ const modelExtract: Tool = {
     if (globalIds.length + expressIds.length + types.length + storeys.length === 0) {
       throw invalid('Select something: global_ids, express_ids, types or storeys.');
     }
-    return withIfcBytes(m, async (bytes) => {
+    return withIfcBytes(m, async (bytes, warnings) => {
       if (bytes.byteLength >= bufferConstants.MAX_STRING_LENGTH) {
         throw unsupported(`The model is too large to extract from (${fmtInt(bytes.byteLength)} bytes, over the V8 string limit).`);
       }
@@ -281,9 +285,10 @@ const modelExtract: Tool = {
       const subset = buildSubset(seeds, parsed);
       const out = Buffer.from(serializeSubset(subset, parsed), 'latin1');
       await writeTransformOutput(ctx, [m], filePath, out);
+      const reported = exportWarnings(warnings);
       return okResult(
-        `Extracted ${seeds.size} selected entities into ${subset.keep.size} instances: ${filePath}.`,
-        { filePath, bytes: out.length, seedCount: seeds.size, instanceCount: subset.keep.size },
+        `Extracted ${seeds.size} selected entities into ${subset.keep.size} instances: ${filePath}.${reported.text}`,
+        { filePath, bytes: out.length, seedCount: seeds.size, instanceCount: subset.keep.size, ...reported.fields },
       );
     });
   },

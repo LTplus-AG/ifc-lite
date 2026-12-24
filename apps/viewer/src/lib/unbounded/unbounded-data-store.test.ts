@@ -578,6 +578,9 @@ describe('streamed last-definition replay (#14979)', {
 #3=IFCDIRECTION((1.,0.,0.));
 #4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
 #5=IFCLOCALPLACEMENT($,#4);
+#6=IFCCARTESIANPOINT((900.,0.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,#2,#3);
+#8=IFCLOCALPLACEMENT($,#7);
 #20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,0.1);
 #21=IFCEXTRUDEDAREASOLID(#20,$,#2,2.);
 #22=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#21));
@@ -591,6 +594,7 @@ describe('streamed last-definition replay (#14979)', {
 #30=IFCSTYLEDREPRESENTATION($,'Style','Material',(#29));
 #31=IFCMATERIALDEFINITIONREPRESENTATION($,$,(#30),#25);
 #32=IFCRELASSOCIATESMATERIAL('3123456789abcdefghijkl',$,$,$,(#24),#25);
+#40=IFCWALL('0123456789abcdefghijkl',$,'Other',$,$,#8,#23,$,$);
 #50=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('Old set'),$);
 #51=IFCPROPERTYSET('4123456789abcdefghijkl',$,'OldSet',$,(#50));
 #52=IFCRELDEFINESBYPROPERTIES('5123456789abcdefghijkl',$,$,$,(#24),#51);
@@ -613,10 +617,18 @@ ENDSEC;END-ISO-10303-21;`], 'repeated-records.ifc');
         storage, scout.schema, scout.lengthScale, scout.shadowedRecords);
       assert.equal((await provisional.getEntityAsync(24))?.name, 'Old');
       let replays = 0;
+      let oldTileId: number | undefined;
+      let oldTileSentBeforeEof = false;
       const result = await scanWithDuplicateReplay(file, scout, () => host.getKeyDir(key, false), async scan => {
         let next = await scan.next();
         while (!next.done) {
-          storage.appendScan(next.value.batch);
+          const { batch, bytesScanned } = next.value;
+          const row = batch.tileProductIds?.indexOf(24) ?? -1;
+          if (!replays && row >= 0) {
+            oldTileId = batch.tileKeys?.[row];
+            oldTileSentBeforeEof = bytesScanned < file.size;
+          }
+          storage.appendScan(batch);
           next = await scan.next();
         }
         return next.value;
@@ -626,13 +638,17 @@ ENDSEC;END-ISO-10303-21;`], 'repeated-records.ifc');
         storage.appendScan({ restart: true });
       });
       assert.equal(replays, 1);
-      assert.equal(result.totalProducts, 1);
+      assert.equal(result.totalProducts, 2);
       assert.ok(result.shadowedRecords);
-      assert.deepEqual(result.tiles.map(tile => tile.sampleProductId), [24]);
-      assert.equal((result.tiles[0]!.min[0] + result.tiles[0]!.max[0]) / 2, 500);
+      const replacementTile = result.tiles.find(tile => tile.sampleProductId === 24);
+      const otherTile = result.tiles.find(tile => tile.sampleProductId === 40);
+      assert.ok(replacementTile && otherTile);
+      assert.equal((replacementTile.min[0] + replacementTile.max[0]) / 2, 500);
+      assert.equal(oldTileId, otherTile.tileId, 'the tentative tile ID is reused by a different product on replay');
+      if (afterScout) assert.ok(oldTileSentBeforeEof, 'the old assignment reached storage before the scan ended');
       await storage.finalizeCold({
         manifestBase: {
-          ...makeManifestBase(file.size, file.lastModified), fingerprint: key, tileCount: 1,
+          ...makeManifestBase(file.size, file.lastModified), fingerprint: key, tileCount: result.tiles.length,
           preambleBase64: btoa(new TextDecoder().decode(scout.preamble)),
           totalEntities: result.totalEntities, totalProducts: result.totalProducts, stripeHashes: result.stripeHashes,
           boundsMinYup: result.boundsMinYup, boundsMaxYup: result.boundsMaxYup,
@@ -648,6 +664,8 @@ ENDSEC;END-ISO-10303-21;`], 'repeated-records.ifc');
       const blocks = EntityBlockIndex.fromSerialized(warm.result.blocks);
       const store = new UnboundedDataStore(file, blocks, storage, scout.schema, scout.lengthScale);
       store.updateIndex(blocks, warm.result.totalEntities, 0, warm.result.shadowedRecords);
+      assert.deepEqual(storage.readTileProducts(otherTile.tileId), Uint32Array.of(40));
+      assert.deepEqual(storage.readTileProducts(replacementTile.tileId), Uint32Array.of(24));
       assert.deepEqual(storage.lookupEntityRels(24).psetIds, [61]);
       const oldHash = fnv1a64Ascii(oldGuid);
       assert.deepEqual(storage.lookupGuid(oldHash.hi, oldHash.lo), []);
@@ -659,7 +677,9 @@ ENDSEC;END-ISO-10303-21;`], 'repeated-records.ifc');
       const { tile, missingDependencies } = await meshSparseTile({
         file, index: blocks, mask: new ShadowedRecordMask(warm.result.shadowedRecords, file.size),
         lookup: async ids => storage.lookupTileSideData(ids),
-      }, warm.frame, { tileId: 1, productIds: storage.readTileProducts(1), originYup: [500, 7, -600] });
+      }, warm.frame, {
+        tileId: replacementTile.tileId, productIds: storage.readTileProducts(replacementTile.tileId), originYup: [500, 7, -600],
+      });
       assert.equal(missingDependencies, 0);
       assert.equal(tile.productColors[0], 0x40e68033);
       assert.equal(tile.boundsMax[0] - tile.boundsMin[0], 4);
@@ -876,6 +896,35 @@ describe('OpfsStorageClient (#13165)', () => {
 });
 
 describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
+  it('drops spilled assignments and buffered rows when a large scan replays a repeated number (#14979)', async t => {
+    const host = new MemoryOpfsHost();
+    const ctrl = new OpfsStorageController(host);
+    t.after(() => ctrl.close());
+    const key = 'large-replay';
+    await ctrl.beginCold({ key });
+    const stagedProducts = 2 ** 21 + 1;
+    const batchSize = 2 ** 18;
+    for (let from = 0; from < stagedProducts; from += batchSize) {
+      const count = Math.min(batchSize, stagedProducts - from);
+      ctrl.appendScan({
+        tileKeys: Uint32Array.from({ length: count }, (_, i) => Math.floor((from + i) / 1024) + 1),
+        tileProductIds: Uint32Array.from({ length: count }, (_, i) => from + i + 1),
+      });
+    }
+    assert.ok(host.openHandles.some(handle => handle.getSize() >= 2 ** 24), 'the first scan spilled assignments to OPFS');
+
+    ctrl.appendScan({ restart: true });
+    ctrl.appendScan({ tileKeys: Uint32Array.of(1, 2), tileProductIds: Uint32Array.of(2, 1) });
+    await ctrl.finalizeCold({
+      manifestBase: { ...makeManifestBase(100, 0), fingerprint: key },
+      blocksBuf: new ArrayBuffer(1),
+      tilesMetaBuf: new ArrayBuffer(1),
+    });
+    assert.deepEqual(ctrl.readTileProducts(1), Uint32Array.of(2));
+    assert.deepEqual(ctrl.readTileProducts(2), Uint32Array.of(1));
+    assert.deepEqual(ctrl.readTileProducts(2049), new Uint32Array());
+  });
+
   it('persists tables, SPT2 spatial tree, materials, and flushed cached tiles across warm reopen', async () => {
     const host = new MemoryOpfsHost();
     const ctrl = new OpfsStorageController(host);

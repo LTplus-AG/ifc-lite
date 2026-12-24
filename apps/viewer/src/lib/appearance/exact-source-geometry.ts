@@ -112,9 +112,16 @@ export async function ensureExactSourceGeometry(modelId: string, productIds: rea
   const drawnCompact = [...byGlobalId.keys()].filter((id) => (scene?.getMeshDataPieces(id) ?? []).some(isCompact));
   const missing = missingProducts(meshes, byGlobalId, isCompact);
   const fromStored = hydrated || wasHydratedFromStored(state.models.get(modelId)?.ifcDataStore);
-  const hydratedFlat = fromStored
-    ? [...byGlobalId.keys()].filter((id) => meshes.some((mesh) => mesh.expressId === id) && !(scene?.getMeshDataPieces(id)?.length))
-    : [];
+  const hydratedFlat: number[] = [];
+  if (fromStored) {
+    const storeCounts = new Map<number, number>();
+    for (const mesh of meshes) {
+      if (byGlobalId.has(mesh.expressId)) storeCounts.set(mesh.expressId, (storeCounts.get(mesh.expressId) ?? 0) + 1);
+    }
+    for (const [id, count] of storeCounts) {
+      if ((scene?.getMeshDataPieces(id)?.length ?? 0) < count) hydratedFlat.push(id);
+    }
+  }
   if (missing.length === 0 && drawnCompact.length === 0 && hydratedFlat.length === 0) return;
 
   if (missing.length > 0) {

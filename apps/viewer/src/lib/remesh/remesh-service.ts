@@ -301,7 +301,7 @@ async function remeshHeld(
   if (!frame) return refuse(modelId, 'noFrame');
   if (keepsFlatMeshesStored(model)) {
     try { await hydrateStoredModelMeshes(modelId); } catch (error) {
-      if (error instanceof ModelShapesChangedError) return { status: 'stale' };
+      if (error instanceof ModelShapesChangedError || get().models.get(modelId)?.ifcDataStore !== store) return { status: 'stale' };
       const message = error instanceof Error ? error.message : String(error);
       if (error instanceof ModelShapesUnreadableError) {
         const key = `${modelId}:stored:${message}`;

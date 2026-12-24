@@ -97,6 +97,7 @@ describe('two-point align panel (#11505)', () => {
     act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements } }));
     const alerts = () => [...ui.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
     const messages = new Set<string>();
+    const mark = (unread: 'loading' | 'failed') => act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([['scan', { ...placements.get('scan')!, unread }]]) } }));
     for (const [locale, catalogue] of [['en', null], ['de', de], ['fr', fr], ['it', it_], ['ru', ru]] as const) {
       if (catalogue) registerLocale(locale, catalogue);
       act(() => setLocale(locale));
@@ -104,14 +105,20 @@ describe('two-point align panel (#11505)', () => {
       assert.ok(lock, locale);
       click(lock);
       const message = translate('notices.placement.stillLoading');
-      assert.deepEqual(alerts(), [message], locale);
+      assert.ok(alerts().includes(message), locale);
       messages.add(message);
+      mark('failed');
+      click(button(ui, translate('repositionPanel.files.exportButton')));
+      const notExported = translate('notices.placement.notExported', { model: 'scan' });
+      assert.ok(alerts().includes(notExported), locale);
+      messages.add(notExported);
+      mark('loading');
     }
     act(() => setLocale('en'));
-    assert.equal(messages.size, 5);
+    assert.equal(messages.size, 10);
     assert.equal(placementFor(useViewerStore.getState().modelPlacement, 'scan').locked, false);
     click(button(ui, 'Export placements'));
-    assert.equal(alerts().length, 2, 'nor is it exported');
+    assert.deepEqual(alerts(), [translate('notices.placement.stillLoading'), translate('notices.placement.stillLoading')], 'nor is it exported');
   });
 
   it('walks the four prompts in order and enables Apply only once the result exists', () => {

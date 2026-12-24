@@ -21,6 +21,7 @@ import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import type { ModelRotation } from '@/lib/model-placement/rotation';
 import { beginPlacement, emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import type { TwoPointAlignment } from '@/lib/model-placement/two-point-align';
+import { placementExportRefusal } from '@/lib/model-placement/loading-refusal';
 import { replayWorkspaceHistory } from '@/lib/model-placement/history';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
@@ -477,13 +478,32 @@ for (const [name, id, end, stays] of [
         await wait();
         assert.equal(localStorage.getItem(frame), stored);
       }
-      assert.deepEqual(makePlacementManifest(state().models, state().modelPlacement.placements, frame).models.map((one) => one.instanceId), ['far'], 'nor is it written to a file');
+      assert.equal(placementExportRefusal(state()), translate('notices.placement.notExported', { model: state().models.get(id)!.name }), 'nor is it written to a file');
     }
     assert.equal(localStorage.getItem(frame), stored);
     noteInstancedShardModel(id);
     await standsWhenReopened(id);
   });
 }
+
+it('#14889 an old record is read again when its model is loaded again under the same id after a failure', async () => {
+  const stored = await openOldRecord('column', false), frame = key();
+  state().updateModel('column', { loadState: 'error', loadError: 'broken' });
+  await wait();
+  state().setModelRotation(['column'], { angle: 1, pivot: [1, 1, 0] });
+  await wait();
+  // What a load that shows its model while it loads does first, in one step (`modelInitialize.ts`).
+  state().resetViewerState();
+  state().clearAllModels();
+  state().upsertModel({ ...model('column', 1, null), loadState: 'streaming-geometry', geometryResult: null });
+  state().addModel(roomModel());
+  await wait();
+  assert.deepEqual([heading('column').angle, placementFor(state().modelPlacement, 'column').unread], [QUARTER, 'loading']);
+  await finishUnmovable('column');
+  assert.deepEqual([rounded(heading('column')), corners('column'), localStorage.getItem(frame)], [{ angle: QUARTER, pivot: OWN }, TURNED, stored]);
+  assert.equal(placementExportRefusal(state()), null);
+  await standsWhenReopened('column');
+});
 
 it('#14889 a move begun before the old record of a loading model was found does not replace its heading', async () => {
   const stored = await openOldRecord('stair'), found = state().models.get('stair')!;

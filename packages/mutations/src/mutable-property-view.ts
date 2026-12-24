@@ -70,6 +70,7 @@ export class MutablePropertyView extends MutableOverlayState {
         for (const id of draft.getAttributeOverrideEntityIds()) draft.indexAttributeOverride(id);
         return draft.overlayState();
       },
+      reindex: ids => { for (const id of ids) this.indexAttributeOverride(id); },
       matches: snapshot => this.matchesOverlayState(snapshot),
       publish: (snapshot, changedIds, shapeless) => this.restoreOverlayState(snapshot, undefined, changedIds, shapeless),
       draft: (snapshot, minNextExpressId = 1) => {
@@ -236,9 +237,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   createEntity(type: string, attributes: IfcAttributeValue[]): NewEntity {
     if (!type || typeof type !== 'string') throw new Error('createEntity: type is required');
-    if (!Array.isArray(attributes)) {
-      throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
-    }
+    if (!Array.isArray(attributes)) throw new TypeError(`createEntity: attributes must be an array, got ${attributes === null ? 'null' : typeof attributes}`);
     return this.withDeferredAllocatorNotification(() => {
       const expressId = ++this.nextAllocatedId;
       const creationId = generateMutationId();

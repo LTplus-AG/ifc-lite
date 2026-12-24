@@ -22,12 +22,13 @@ export interface LevelTarget { storeys: StoreyOffsets; entry: Entry | undefined 
 
 const sameInputs = (a: readonly unknown[] | undefined, b: readonly unknown[]) => a !== undefined && a.every((value, i) => value === b[i]);
 
+/** A replaced or removed shape makes a new list, so the list and its length say whether the shapes are the same. */
 const keptRefs = new WeakMap<FederatedModel, { inputs: readonly unknown[]; refs: Map<number, object> }>();
 
 /** `modelGeometryRefs`, without a walk through the shapes if they are the same. */
 function geometryRefsOf(model: FederatedModel): Map<number, object> {
   const meshes = model.geometryResult?.meshes, repeated = model.geometryResult?.instancedGeometryHashes, gpu = getGpuParametricEntityIds(model.id);
-  const inputs = [meshes, meshes?.length, repeated, repeated?.size, gpu, gpu?.size, gpuParametricRevision(model.id)];
+  const inputs = [model.idOffset, meshes, meshes?.length, repeated, repeated?.size, gpu, gpu?.size, gpuParametricRevision(model.id)];
   const last = keptRefs.get(model);
   if (last && sameInputs(last.inputs, inputs)) return last.refs;
   const refs = modelGeometryRefs(model);
@@ -53,7 +54,7 @@ export function levelTargetOf(
   const model = models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return undefined;
   const refs = geometryRefsOf(model), hierarchy = store.spatialHierarchy;
-  const inputs = [store, hierarchy, hierarchy?.elementToStorey.size, gap, view, view?.getMutationRevision(), refs];
+  const inputs = [model.idOffset, store, hierarchy, hierarchy?.elementToStorey.size, gap, view, view?.getMutationRevision(), refs];
   const last = keptTargets.get(model);
   if (last && sameInputs(last.inputs, inputs)) return last.target;
 

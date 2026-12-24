@@ -88,6 +88,7 @@ export const pack29De = {
   'unboundedStreaming.frame.noGeometry': 'Die Auswahl hat keine eigene Geometrie, auf die gezoomt werden kann',
   'unboundedStreaming.frame.incomplete': 'Nicht alle ausgewählten Bauteile konnten vermessen werden, einige können außerhalb der Ansicht liegen',
   'unboundedStreaming.frame.failed': 'Die Position der Auswahl im Modell konnte nicht ermittelt werden',
+  'unboundedStreaming.frame.ended': 'Dieses Modell kann nicht mehr gelesen werden. Zum Zoomen auf Bauteile bitte die Datei erneut laden',
   "modelLoad.partUnreadable": "Ein Teil von „{model}“ konnte nicht gelesen werden und fehlt in der 3D-Ansicht. Erneutes Öffnen der Datei kann helfen.",
   "modelLoad.shapesChanged": "Das Modell hat sich geändert, während das Ergebnis vorbereitet wurde, deshalb gibt es keines. Bitte noch einmal versuchen.",
   "modelLoad.shapesDisplaced": "„{model}“ wurde gedreht oder an ein anderes Modell angepasst, nachdem es aus der gespeicherten Kopie dieses Browsers geöffnet wurde. Die Formen lägen am falschen Ort, deshalb gibt es kein Ergebnis. Datei allein erneut öffnen, Richtungswinkel auf 0 lassen und noch einmal versuchen.",

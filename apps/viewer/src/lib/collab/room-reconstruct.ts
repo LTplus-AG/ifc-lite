@@ -38,6 +38,7 @@ import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
 import { createCoalescingRunner } from './coalescing-runner';
+import { createRoomFollower } from './room-follow';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
@@ -72,7 +73,9 @@ export interface RoomReconstructDeps {
 }
 export interface RoomReconstructor {
   /** Re-derive every slot from the doc (no-op while a run is in flight). */
-  reconstruct(): Promise<void>;
+  reconstruct(): Promise<boolean>;
+  /** The same, but a failure is told to the person instead of thrown. */
+  refresh(): Promise<void>;
   /** Re-run (debounced) whenever a peer edits the doc. */
   attachLive(): void;
   /** Stop listening and drop every model this reconstructor registered. */
@@ -90,10 +93,11 @@ interface SlotState {
   /** The person was told that the numbers ran out. */
   refused?: boolean;
 }
-const LIVE_DEBOUNCE_MS = 800;
 export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstructor {
   const { roomId, session, collab, geomApi, sweepApi, blobStore } = deps;
-  const live = (): boolean => deps.get().collabRoomId === roomId;
+  // The same room can be joined again while a build of this one still runs.
+  let closed = false;
+  const live = (): boolean => !closed && deps.get().collabRoomId === roomId;
   const slots = new Map<string, SlotState>();
   // The missing-geometry warning fires at most once per room: reconstruct
   // re-runs on every peer edit, and a repeating alarm gets tuned out.
@@ -350,41 +354,15 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   // guard and leave that update cleared from the mutation overlay.
   const reconstruct = createCoalescingRunner(live, reconstructOnce);
 
-  // What is on screen stays when a change cannot be read. Told once, until one can be again.
-  let unread = false;
-  const reconstructLive = async (): Promise<void> => {
-    try {
-      await reconstruct();
-      unread = false;
-    } catch (error) {
-      console.error('[collab] room rebuild failed:', error);
-      if (!unread && live()) {
-        deps.notify(`The latest changes in this room could not be shown: ${error instanceof Error ? error.message : String(error)}. They are tried again with the next change.`);
-      }
-      unread = true;
-    }
-  };
-
-  let debounceHandle: ReturnType<typeof setTimeout> | null = null;
-  const onDocUpdate = (): void => {
-    if (debounceHandle) clearTimeout(debounceHandle);
-    debounceHandle = setTimeout(() => {
-      void reconstructLive();
-    }, LIVE_DEBOUNCE_MS);
-  };
+  const follower = createRoomFollower({ doc: session.doc, reconstruct, live, hasModel: () => slots.size > 0, notify: deps.notify });
 
   return {
     reconstruct,
-    attachLive: () => {
-      session.doc.on('update', onDocUpdate);
-    },
+    refresh: follower.refresh,
+    attachLive: follower.attach,
     teardown: () => {
-      if (debounceHandle) clearTimeout(debounceHandle);
-      try {
-        session.doc.off('update', onDocUpdate);
-      } catch {
-        /* swallow-ok: listener teardown during room leave is safe to ignore */
-      }
+      closed = true;
+      follower.detach();
       // Drop the reconstructed room models on leave so rejoining a different
       // room doesn't accumulate stale `room:*` models. (Only the recipient
       // path creates these; the owner shares its own local models.)

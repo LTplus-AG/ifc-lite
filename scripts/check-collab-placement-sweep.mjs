@@ -68,7 +68,7 @@ function lineOf(text, index) {
  * extracting it fails the gate rather than silently scanning nothing.
  */
 const START = 'const reconstructSlot = async (';
-const END = 'let debounceHandle';
+const END = 'const follower = createRoomFollower';
 const startIdx = source.indexOf(START);
 const endIdx = source.indexOf(END);
 

@@ -30,7 +30,7 @@ impl<S: tracing::Subscriber> Layer<S> for Warnings {
     }
 }
 
-fn refusals_warned<R>(read: impl FnOnce() -> R) -> (R, Vec<String>) {
+pub(super) fn refusals_warned<R>(read: impl FnOnce() -> R) -> (R, Vec<String>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::registry().with(Warnings(seen.clone()));
     let result = tracing::subscriber::with_default(subscriber, read);

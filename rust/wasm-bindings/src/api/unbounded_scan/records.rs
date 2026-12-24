@@ -10,7 +10,7 @@ use super::core::{
     MAX_REL_TARGETS, MAX_SPATIAL_NAME_BYTES, MAX_SPATIAL_NODES,
 };
 use super::parse::{
-    default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at, parse_ref_at,
+    default_rgba8_for_type, extract_guid_hash64, parse_f64_at, parse_opt_ref_at,
     parse_step_string_at, RefAttr, K_AXIS2D, K_AXIS3D, K_CONTEXT, K_DIR,
     K_LOCAL_PLACE, K_MAPPED_ITEM, K_OPENING, K_POINT, K_PROD_SHAPE, K_REP_MAP, K_SHAPE_REP,
     K_SKIP_BODY, K_SPATIAL_FIRST, K_SPATIAL_LAST, K_UNIT_ASSIGN, REL_AGGREGATES, REL_CONTAINED, REL_INDEXED_MAP,
@@ -150,6 +150,7 @@ impl UnboundedStreamScannerCore {
         if self.cur_block_end.saturating_sub(self.cur_block_start) >= BLOCK_TARGET_BYTES {
             self.flush_cur_block(out);
         }
+        self.forget_item_class(id);
         if self.rec_body.is_empty() && self.rec_kind != K_SKIP_BODY && self.rec_stream_rel == 0 { return; }
 
         if matches!(self.rec_kind, K_POINT | K_DIR | K_AXIS2D | K_AXIS3D) {
@@ -166,13 +167,15 @@ impl UnboundedStreamScannerCore {
         match self.rec_kind {
             K_POINT => { self.capture_slab(false, id); return; }
             K_DIR => { self.capture_slab(true, id); return; }
-            K_AXIS3D => { self.capture_axis(id, false); return; }
-            K_AXIS2D => { self.capture_axis(id, true); return; }
+            K_AXIS3D => { self.capture_axis(id, false, out, record_truncated); return; }
+            K_AXIS2D => { self.capture_axis(id, true, out, record_truncated); return; }
             K_LOCAL_PLACE => { self.capture_local_placement(id, out, record_truncated); return; }
             K_REP_MAP => { out.push(COL_REP_MAP_IDS, id); return; }
             K_MAPPED_ITEM => {
-                if let Some(rm) = parse_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {
-                    self.classify_drawable(id, rm);
+                match parse_opt_ref_at(body, slot::IfcMappedItem::MAPPING_SOURCE.index()) {
+                    RefAttr::Valid(rm) => self.classify_drawable(id, rm),
+                    RefAttr::Absent | RefAttr::Refused if !record_truncated => out.truncated_record_count += 1,
+                    RefAttr::Absent | RefAttr::Refused => {}
                 }
                 return;
             }
@@ -210,7 +213,6 @@ impl UnboundedStreamScannerCore {
                 } else if self.rec_ifc_type.is_subtype_of(IfcType::IfcRepresentationItem) {
                     // A bare face is drawable only for structural members.
                     // Defer that decision until the referring product is known.
-                    self.forget_drawable(id);
                     let kind = if self.rec_ifc_type == IfcType::IfcFace { MEMBER_FACE } else { UNSUPPORTED_ITEM };
                     self.classify_non_drawable(id, self.rec_kind == K_SKIP_BODY, kind);
                     return;

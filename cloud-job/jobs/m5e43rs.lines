@@ -1,0 +1,4 @@
+cargo test -p ifc-lite-core --no-fail-fast
+cargo test -p ifc-lite-export --features parquet-bos --no-fail-fast
+cargo clippy -p ifc-lite-core -p ifc-lite-export --all-targets -- -D warnings
+node scripts/check-rust-semver.mjs

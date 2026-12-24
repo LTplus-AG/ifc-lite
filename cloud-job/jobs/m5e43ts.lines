@@ -1,0 +1,4 @@
+node scripts/typecheck-tests.mjs --all
+pnpm docs:check-samples
+node scripts/check-changesets.mjs
+pnpm --filter @ifc-lite/parser --filter @ifc-lite/export --filter @ifc-lite/create --filter @ifc-lite/georef-check --filter @ifc-lite/site-context --filter @ifc-lite/mutations --workspace-concurrency=1 --no-bail test

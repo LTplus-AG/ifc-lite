@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { FOOTPRINT_PREVIEW_ADAPTER_ID } from '@ifc-lite/site-context';
+import { resolve as translate } from '@/i18n/registry';
 import { readStreetscapePlan } from '@/hooks/ingest/streetscapeContextClient';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import type { EmptyFootprintPreviewDetail, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
 import { isKeptLayer, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
 import { captureSiteContextAnchorInputs } from './site-context-anchor';
+import { OVERTURE_BUILDINGS_EMPTY, OVERTURE_BUILDINGS_UNDERGROUND_ONLY } from './site-context-snapshot';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
@@ -17,6 +19,12 @@ import { boundsAroundWgs84, buildWorldwideLayerFile, type WorldwideContextPlanRe
 
 /** Issue code recorded inline when source-heights mode omits 0/N footprints without triggering a global model failure. */
 export const FOOTPRINT_SOURCE_HEIGHTS_EMPTY = 'footprint-source-heights-empty';
+
+const INLINE_EMPTY_FOOTPRINT_CODES = new Set([
+  FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+]);
 
 const RADIUS_CUT = {
   code: 'site-context-radius-cut', severity: 'warning' as const,
@@ -74,20 +82,21 @@ export async function loadWorldwideContext(
       else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
         let failure = '';
         let emptyFootprints: EmptyFootprintPreviewDetail | null = null;
-        const allowInlineEmptyFootprints =
+        const isFootprintChoice =
           choice.kind === 'buildings'
-          && choice.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID
-          && massing === 'source-heights';
+          && choice.dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
         try {
           const file = buildWorldwideLayerFile(choice, plan.crs, massing, plan.projectedCenter);
           const added = await addModel(file, {
             siteContextArrival: {
               run, anchorModelId: modelId, isCurrent, wholeCategory: true,
               worldwideAnchor: { modelId, declaration, radius, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
-              ...(allowInlineEmptyFootprints
+              ...(isFootprintChoice
                 ? {
                   onEmptyFootprintPreview: (detail) => {
                     if (!isCurrent()) return false;
+                    const reason = detail.reason ?? 'source-heights';
+                    if (reason === 'source-heights' && massing !== 'source-heights') return false;
                     emptyFootprints = detail;
                     return true;
                   },
@@ -103,21 +112,39 @@ export async function loadWorldwideContext(
           }
           if (emptyFootprints) {
             const detail: EmptyFootprintPreviewDetail = emptyFootprints;
+            const reason = detail.reason ?? 'source-heights';
             const prevModelId = store().siteContextCategories[layer.kind]?.modelId;
             const prevModel = prevModelId && store().models.has(prevModelId)
               ? store().siteContextModels.get(prevModelId)
               : undefined;
-            const noticeIssue = {
-              code: FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
-              severity: 'warning' as const,
-              message: detail.message,
-            };
+            const noticeIssue = reason === 'no-buildings'
+              ? {
+                code: OVERTURE_BUILDINGS_EMPTY,
+                severity: 'info' as const,
+                message: translate('siteContext.worldwide.noBuildingsInArea'),
+              }
+              : reason === 'underground-only'
+                ? {
+                  code: OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
+                  severity: 'info' as const,
+                  ...(typeof detail.undergroundCount === 'number' && detail.undergroundCount > 0
+                    ? { count: detail.undergroundCount }
+                    : {}),
+                  message: typeof detail.undergroundCount === 'number' && detail.undergroundCount > 0
+                    ? translate('siteContext.worldwide.undergroundBuildingsOnly', { count: detail.undergroundCount })
+                    : detail.message,
+                }
+                : {
+                  code: FOOTPRINT_SOURCE_HEIGHTS_EMPTY,
+                  severity: 'warning' as const,
+                  message: detail.message,
+                };
             // The preferred source failed before this fallback came back empty: say so, or the user only reads about footprints.
             const sourceFailures = failures.length
               ? [{ code: 'site-context-load-failed', severity: 'warning' as const, message: failures.join(' ') }]
               : [];
             if (prevModel && prevModelId) {
-              const priorIssues = prevModel.issues.filter(issue => issue.code !== FOOTPRINT_SOURCE_HEIGHTS_EMPTY);
+              const priorIssues = prevModel.issues.filter(issue => !INLINE_EMPTY_FOOTPRINT_CODES.has(issue.code));
               store().setSiteContextCategory(run, layer.kind, {
                 status: prevModel.complete ? 'done' : 'partial',
                 modelId: prevModelId,

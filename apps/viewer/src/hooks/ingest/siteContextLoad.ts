@@ -41,6 +41,8 @@ import { siteContextFileName } from '@/lib/site-context/site-context-glb';
 import { reserveContextSnapshot, reserveTemporaryContextDecode, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
 import {
   FOOTPRINT_PREVIEW_UNPLACED,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
   readViewerContext,
   encodeViewerCategory,
   inspectFootprintGroundState,
@@ -119,7 +121,9 @@ function gapsFirst(issues: SiteContextLayer['issues'], reasons: readonly string[
 function emptyCategoryMessage(layer: SiteContextLayer): string {
   if (layer.kind === 'buildings') {
     const ground = inspectFootprintGroundState(layer);
-    if (ground.status === 'ground-unavailable' && ground.groundIssue) return ground.groundIssue.message;
+    if ((ground.status === 'ground-unavailable' || ground.status === 'empty') && ground.groundIssue) {
+      return ground.groundIssue.message;
+    }
   }
   const reasons = layer.issues.map((issue) => issue.message).join('; ');
   const category = translate(`siteContext.category.${layer.kind}`);
@@ -129,10 +133,11 @@ function emptyCategoryMessage(layer: SiteContextLayer): string {
 }
 
 /**
- * Hand a valid panel-triggered footprint preview that omitted all N footprints
- * in source-heights mode back to the panel for inline reporting instead of
+ * Hand a valid panel-triggered footprint preview with expected zero geometry
+ * (empty Overture area, underground-only Overture area, or 0/N placed in
+ * source-heights mode) back to the panel for inline reporting instead of
  * raising a global model-load error. Strictly excludes ground-unavailable,
- * empty sources, corruption/format failures, and dropped standalone files.
+ * unknown empty layers, corruption/format failures, and dropped standalone files.
  */
 function tryHandleEmptyFootprintPreview(
   layer: SiteContextLayer,
@@ -140,6 +145,25 @@ function tryHandleEmptyFootprintPreview(
 ): boolean {
   if (layer.kind !== 'buildings') return false;
   const ground = inspectFootprintGroundState(layer);
+  if (
+    ground.status === 'empty'
+    && (ground.groundIssue?.code === OVERTURE_BUILDINGS_EMPTY
+      || ground.groundIssue?.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY)
+  ) {
+    const undergroundOnly = ground.groundIssue.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY;
+    return onEmpty({
+      kind: 'buildings',
+      reason: undergroundOnly ? 'underground-only' : 'no-buildings',
+      unplacedCount: 0,
+      totalCount: 0,
+      ...(undergroundOnly && typeof ground.groundIssue.count === 'number'
+        ? { undergroundCount: ground.groundIssue.count }
+        : {}),
+      message: ground.groundIssue.message,
+      issues: layer.issues,
+      attribution: layer.attribution,
+    });
+  }
   if (
     ground.status !== 'partial-unplaced'
     || ground.placedCount !== 0
@@ -151,6 +175,7 @@ function tryHandleEmptyFootprintPreview(
   }
   return onEmpty({
     kind: 'buildings',
+    reason: 'source-heights',
     unplacedCount: ground.unplacedCount,
     totalCount: ground.totalCount,
     message: ground.groundIssue.message,

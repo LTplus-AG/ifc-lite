@@ -211,10 +211,15 @@ export async function decodeFootprintContext(
     };
   }
   const { value: parsed, source: sourceMeta, providerId, provenance } = prepared;
+  const hasFootprints = Boolean(
+    parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    && Array.isArray((parsed as { features?: unknown }).features)
+    && (parsed as { features: unknown[] }).features.length > 0,
+  );
   let sampleGround: ((x: number, y: number) => number | null) | undefined;
   let groundUnavailableReason: string | undefined;
   let groundSource: string | undefined;
-  if (massingMode !== 'planar') {
+  if (massingMode !== 'planar' && hasFootprints) {
     if (groundGrid) {
       sampleGround = groundSamplerFromGrid(groundGrid);
       groundSource = 'loaded-terrain-grid';
@@ -257,7 +262,7 @@ export async function decodeFootprintContext(
         layer.issues.push({ code: FOOTPRINT_PREVIEW_UNPLACED, severity: 'warning', message });
       }
     }
-  } else if (massingMode !== 'planar') {
+  } else if (massingMode !== 'planar' && hasFootprints) {
     const cause = groundUnavailableReason ?? 'Context terrain ground is unavailable.';
     snapshot.originHeight = {
       terrainHeight: null,
@@ -292,7 +297,7 @@ export async function decodeFootprintContext(
     source.provenance = {
       ...source.provenance,
       ...provenance,
-      ...(groundSource ? { groundSource } : massingMode !== 'planar' ? { groundStatus: 'unavailable' } : {}),
+      ...(groundSource ? { groundSource } : massingMode !== 'planar' && hasFootprints ? { groundStatus: 'unavailable' } : {}),
     };
   }
   return snapshot;

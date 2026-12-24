@@ -96,11 +96,9 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const attributes: Record<string, unknown> = {};
   if (attrs) for (const [k, v] of attrs.entries()) attributes[k] = v;
 
-  const childrenJson: Record<string, string> = {};
-  if (children) for (const [k, v] of children.entries()) childrenJson[k] = v;
-
-  const inheritsJson: Record<string, string> = {};
-  if (inherits) for (const [k, v] of inherits.entries()) inheritsJson[k] = v;
+  // `fromEntries` keeps an edge that is called `__proto__`.
+  const childrenJson: Record<string, string> = Object.fromEntries(children?.entries() ?? []);
+  const inheritsJson: Record<string, string> = Object.fromEntries(inherits?.entries() ?? []);
 
   const psetsJson: Record<string, Record<string, PropertyValue>> = Object.create(null);
   if (psets) {

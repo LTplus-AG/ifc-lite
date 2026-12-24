@@ -104,6 +104,7 @@ export type OwnerSeedRuntime = Pick<
   | 'createModelSlot'
   | 'getModelSlot'
   | 'iterEntities'
+  | 'hasEntity'
   | 'getGeometryRef'
   | 'prefixPathForSlot'
 >;
@@ -251,7 +252,7 @@ async function seedModel(
 
   // On every run: the store of a second share is another one, and edits find their element by these paths (#14948).
   const pathInRoom = (path: string): string => collab.prefixPathForSlot(slot, path);
-  if (model.isIfcx) registerIfcxSeedStore(store, pathInRoom);
+  if (model.isIfcx) registerIfcxSeedStore(store, pathInRoom, (path) => pathInRoomSlot(slot, path) && collab.hasEntity(doc, path));
 
   if (slotHasGeometry(deps, slot)) return { report: null, wrote };
   const opts = {

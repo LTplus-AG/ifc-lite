@@ -16,4 +16,17 @@ describe('cached integers wider than 32 bits (#14585)', () => {
     writeProperties(writer, builder.build());
     expect(readProperties(new BufferReader(writer.build()), strings).getPropertyValue(1, 'P', 'N')).toBe(value);
   });
+
+  it('filters a restored table by the type of the property', () => {
+    const strings = new StringTable();
+    const builder = new PropertyTableBuilder(strings);
+    const digits = '9007199254740993';
+    builder.add({ entityId: 1, psetName: 'P', psetGlobalId: '', propName: 'N', propType: PropertyValueType.Integer, value: digits });
+    builder.add({ entityId: 2, psetName: 'P', psetGlobalId: '', propName: 'N', propType: PropertyValueType.Label, value: digits });
+    const writer = new BufferWriter();
+    writeProperties(writer, builder.build());
+    const table = readProperties(new BufferReader(writer.build()), strings);
+    expect(table.findByProperty('N', '>', 10)).toEqual([1]);
+    expect(table.findByProperty('N', '=', 9007199254740992)).toEqual([]);
+  });
 });

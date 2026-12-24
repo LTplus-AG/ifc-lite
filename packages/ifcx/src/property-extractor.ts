@@ -9,13 +9,13 @@
 
 import type { ComposedNode } from './types.js';
 import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.js';
-import { quantityTypeOf } from './quantity-records.js';
+import { isQuantityProperty, quantityTypeOf } from './quantity-records.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
 import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
-export { mirroredFlatPropertyKeys };
+export { isQuantityProperty, mirroredFlatPropertyKeys };
 import {
   holdsInteger,
   largeIntegerDigits,
@@ -353,43 +353,4 @@ export function routesToQuantityTable(key: string, value: unknown): boolean {
     return !isTypedPropertyValue(value);
   }
   return isQuantityProperty(key.split('::').pop() ?? '');
-}
-
-export function isQuantityProperty(propName: string): boolean {
-  // Exact matches for common quantity names
-  const exactQuantityNames = new Set([
-    'Volume',
-    'Area',
-    'Length',
-    'Width',
-    'Height',
-    'Depth',
-    'Thickness',
-    'Weight',
-    'Mass',
-    'Count',
-    'Perimeter',
-    'CrossSectionArea',
-  ]);
-
-  // Suffix patterns for compound quantity names
-  const suffixPatterns = [
-    'Volume',
-    'Area',
-    'Length',
-    'Weight',
-    'Mass',
-    'Count',
-    'Perimeter',
-  ];
-
-  // Check exact match
-  if (exactQuantityNames.has(propName)) {
-    return true;
-  }
-
-  // Check suffix patterns (e.g., GrossArea, NetVolume, SideArea)
-  return suffixPatterns.some(pattern =>
-    propName.endsWith(pattern) && propName !== pattern
-  );
 }

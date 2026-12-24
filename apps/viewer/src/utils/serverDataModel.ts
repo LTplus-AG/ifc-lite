@@ -202,7 +202,9 @@ export function convertServerDataModel(
         for (const pset of psets) {
           if (psetName !== undefined && pset.pset_name !== psetName) continue;
           for (const prop of pset.properties) {
-            if (prop.property_name === propName && comparePropertyValues(materializeValue(prop), operator, value)) {
+            if (prop.property_name !== propName) continue;
+            const stored = materializeProp(prop);
+            if (comparePropertyValues(stored.value, operator, value, stored.type)) {
               matchingEntityIds.push(entityId);
               found = true;
               break;

@@ -15,9 +15,9 @@
 
 import { PropertyValueType, holdsInteger, largeIntegerDigits, type PropertyValue } from '@ifc-lite/data';
 import { PARAM_BAKED, paramRecord } from './param/inputs-hash.js';
+import { EXPORTED_VALUES_PREFIX, USER_PREFIX } from './param/parameter-values.js';
+import { isQuantityProperty } from './quantity-records.js';
 import { ATTR, isTypedPropertyValue, parseV5aKey, type IfcxFile, type TypedPropertyValue } from './types.js';
-
-export const USER_PREFIX = 'user::';
 
 /** An integer property beyond 2^53 whose exported value is, or will be read as, a rounded number. */
 export interface RoundedInteger {
@@ -61,7 +61,7 @@ const MAY_HOLD_LARGE_INTEGER = /[:,[\s]-?\d{16,}\s*[,}\]]/;
 function markLargeIntegers(text: string, marker: string): string | null {
   const pieces: string[] = [];
   let copied = 0;
-  const token = /"|-?[1-9]\d{15,}/g;
+  const token = /"|-?[1-9]\d{15,}/g, keyColon = /\s*:/y;
   for (let match = token.exec(text); match; match = token.exec(text)) {
     if (match[0] === '"') {
       let end = text.indexOf('"', token.lastIndex);
@@ -74,6 +74,8 @@ function markLargeIntegers(text: string, marker: string): string | null {
       token.lastIndex = end + 1;
     } else if (!/[\d.eE+-]/.test(text.charAt(match.index - 1)) && !/[.eE]/.test(text.charAt(token.lastIndex))
       && largeIntegerDigits(match[0]) !== null) {
+      keyColon.lastIndex = token.lastIndex;
+      if (keyColon.test(text)) return null; // an unquoted key is not JSON either
       pieces.push(text.slice(copied, match.index), `"${marker}${match[0]}"`);
       copied = token.lastIndex;
     }
@@ -94,6 +96,11 @@ function toNumbers(value: object, marker: string): void {
   }
 }
 
+/** Whether a bare number under a key of {@link holdsBareValue} is a quantity, as `routesToQuantityTable` reads it. */
+function namesQuantity(key: string): boolean {
+  return !key.startsWith(EXPORTED_VALUES_PREFIX) && isQuantityProperty(key.slice(key.lastIndexOf('::') + 2));
+}
+
 /** Only for the keys this module writes: a foreign attribute goes back in the form it had, with its number as a double. */
 function keepPropertyDigits(attributes: Record<string, unknown>, marker: string): void {
   const digitsOf = (value: unknown): string | null =>
@@ -104,8 +111,8 @@ function keepPropertyDigits(attributes: Record<string, unknown>, marker: string)
     if (!holdsBare && !v5a) continue;
     const value = attributes[key];
     const bare = digitsOf(value);
-    // A bare number under a pset-qualified key is a quantity, and quantities are doubles.
-    if (bare !== null && holdsBare) attributes[key] = { type: 'IfcInteger', value: bare } satisfies TypedPropertyValue;
+    // Quantities are doubles: a bare number under a pset-qualified key, and one under a flat key with a quantity name.
+    if (bare !== null && holdsBare && !namesQuantity(key)) attributes[key] = { type: 'IfcInteger', value: bare } satisfies TypedPropertyValue;
     else if (isTypedPropertyValue(value) && holdsInteger(value.type) && !v5a?.setName.startsWith('Qto_')) {
       value.value = digitsOf(value.value) ?? value.value;
     }

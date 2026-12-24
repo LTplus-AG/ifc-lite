@@ -196,7 +196,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
       for (const idx of rowIndices) {
         if (psetIdx >= 0 && psetName[idx] !== psetIdx) continue;
         const propValue = getPropertyValue(idx);
-        if (comparePropertyValues(propValue, operator, value)) {
+        if (comparePropertyValues(propValue, operator, value, propType[idx])) {
           results.push(entityId[idx]);
         }
       }

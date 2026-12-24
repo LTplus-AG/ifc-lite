@@ -276,7 +276,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
       for (const idx of rowIndices) {
         if (psetIdx >= 0 && psetName[idx] !== psetIdx) continue;
         const propValue = getPropertyValue(table, idx, strings);
-        if (comparePropertyValues(propValue, operator, value)) {
+        if (comparePropertyValues(propValue, operator, value, table.propType[idx])) {
           results.push(entityId[idx]);
         }
       }

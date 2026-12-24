@@ -15,11 +15,12 @@
 import { PropertyValueType } from '@ifc-lite/data';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
 import { ATTR, V5A_ATTR_PREFIX, type ComposedNode } from '../types.js';
-import { USER_PREFIX } from '../integer-json.js';
 import { definitionKeyOf, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { embeddedDefinitionReader } from './embedded-definitions.js';
 
 export const PARAM_PREFIX = 'ifcxparam::';
+/** `user::<Set>::<Name>`: a property of a set that has no official key. */
+export const USER_PREFIX = 'user::';
 
 /**
  * Where an export without parametric data puts the values, so that its file

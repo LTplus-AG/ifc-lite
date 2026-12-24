@@ -5,7 +5,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PropertyValueType } from '@ifc-lite/data';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
 import { ifcxPropertyValue, integerRounding, parseIfcxJson, stringifyIfcx } from './integer-json.js';
+import { parseIfcx } from './index.js';
 import type { IfcxFile } from './types.js';
 
 const BIG = '1234567890123456789';
@@ -32,6 +34,22 @@ describe('parseIfcxJson (#14585)', () => {
     assert.deepEqual(parseIfcxJson(text), JSON.parse(text));
   });
 
+  it('leaves a flat quantity a number, and keeps the digits of a stored input of the same name', () => {
+    assert.deepEqual(read(`"bsi::ifc::prop::Count":${BIG},"bsi::ifc::prop::NetVolume":${BIG},"user::Set::GrossArea":${BIG},"user::${PARAMETER_VALUES_SET}::Length":${BIG}`), {
+      'bsi::ifc::prop::Count': Number(BIG), 'bsi::ifc::prop::NetVolume': Number(BIG), 'user::Set::GrossArea': Number(BIG),
+      [`user::${PARAMETER_VALUES_SET}::Length`]: typed(BIG),
+    });
+  });
+
+  it('keeps a large flat quantity in the quantity table (#14585)', async () => {
+    const text = `{"header":{"id":"x","ifcxVersion":"ifcx_alpha","dataVersion":"1","author":"a","timestamp":"t"},"imports":[],"schemas":{},"data":[
+      {"path":"wall","attributes":{"bsi::ifc::class":{"code":"IfcWall","uri":"u"},"bsi::ifc::prop::Count":${BIG},"bsi::ifc::prop::Tag":${BIG}}}]}`;
+    const { entities, properties, quantities } = await parseIfcx(new TextEncoder().encode(text).buffer);
+    const wall = entities.expressId[0];
+    assert.deepEqual(quantities.getForEntity(wall).flatMap((set) => set.quantities.map(({ name, value }) => [name, value])), [['Count', Number(BIG)]]);
+    assert.deepEqual(properties.getForEntity(wall).flatMap((set) => set.properties.map(({ name, value }) => [name, value])), [['Tag', BIG]]);
+  });
+
   it('leaves the numbers of a baked node alone, which its stored digest covers', () => {
     const text = `{"data":[{"path":"b","attributes":{"ifcxparam::baked":{},"bsi::ifc::prop::Tag":${BIG}}},
       {"path":"b","attributes":{"bsi::ifc::v5a::Pset_A::Tag":{"type":"IfcInteger","value":${BIG}}}}]}`;
@@ -43,6 +61,12 @@ describe('parseIfcxJson (#14585)', () => {
     assert.deepEqual(parseIfcxJson(`[${BIG}]`), [Number(BIG)]);
     assert.deepEqual(parseIfcxJson(`{"data":{"a": ${BIG} }}`), { data: { a: Number(BIG) } });
     for (const bad of [`{"a": ${BIG}`, `{"a": ${BIG}, "b`, `[0${BIG}]`, `[-, ${BIG}, 1]`]) assert.throws(() => parseIfcxJson(bad), SyntaxError);
+    // An unquoted key is no JSON, however large, also next to a value that is a large integer.
+    for (const key of [BIG, `-${BIG}`, `${BIG} `, `${BIG}\n\t`]) {
+      for (const bad of [`{${key}:7}`, `{"a":1,${key}:[${BIG}]}`, `{"data":[{"path":"a","attributes":{${key}:7,"user::Tag":${BIG}}}]}`]) {
+        assert.throws(() => parseIfcxJson(bad), SyntaxError, bad);
+      }
+    }
   });
 });
 

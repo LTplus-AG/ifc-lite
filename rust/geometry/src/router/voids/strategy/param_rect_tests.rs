@@ -311,6 +311,38 @@ fn an_opening_that_only_touches_a_face_cuts_nothing() {
     }
 }
 
+/// A wall with a door, and a box that only touches a face elsewhere: volume and
+/// surface are those of the wall with the door alone. The box once cut 0.1 mm deep.
+#[test]
+fn a_box_that_only_touches_a_face_changes_neither_volume_nor_surface() {
+    let surface = |m: &Mesh| -> f64 {
+        let corner = |i: u32| Vector3::from_fn(|k, _| f64::from(m.positions[3 * i as usize + k]));
+        m.indices.chunks_exact(3)
+            .map(|t| (corner(t[1]) - corner(t[0])).cross(&(corner(t[2]) - corner(t[0]))).norm() / 2.0)
+            .sum()
+    };
+    let stage = |boxes: &[Niche]| {
+        let out = cut_boxes(&Matrix3::identity(), [0.0; 3], HALF, boxes).expect("cut");
+        (surface(&out.mesh), out.removed)
+    };
+    let wall = |boxes: &[Niche]| {
+        let (out, removed) = finished(boxes);
+        (surface(&out), removed)
+    };
+    for outside in [(-0.3, 0.0), (BACK, 0.6)] {
+        let [door, other] = boxes_at([(-0.1, 0.4), outside], 1.5);
+        for (name, got, want) in [
+            ("stage", stage(&[door, other]), stage(&[door])),
+            ("stage, swapped", stage(&[other, door]), stage(&[door])),
+            ("wall", wall(&[door, other]), wall(&[door])),
+            ("wall, swapped", wall(&[other, door]), wall(&[door])),
+        ] {
+            let (area, volume) = (got.0 - want.0, got.1 - want.1);
+            assert!(area.abs() < 1.0e-6 && volume.abs() < 1.0e-6, "{name}, {outside:?}: {area} m², {volume} m³");
+        }
+    }
+}
+
 /// The wall and the recesses of #14843: 1.5 x 0.2 x 1.5 m, 1 x 1 m, from the outer
 /// face. Rounding the wall and the floor to the grid explains 0.035 l. The floor
 /// used to lie 0.1 mm too deep, which took 0.07 to 0.08 l too much.

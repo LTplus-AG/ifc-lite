@@ -124,6 +124,13 @@ describe('projects in different units (#14566)', () => {
     assert.deepEqual(await read(streamed(step([[FURLONG], [FURLONG]])), [1, 2], drawn), []);
   });
 
+  it('parsed: reads units that are defined through other conversion units', async () => {
+    // Both have the factor 3: only the unit it is given in tells them apart.
+    const yard = over('YARD', '3.', foot('FOOT', '0.3048'));
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(step([[yard], [foot('TRIPLE', '3.')]]))), [length('yd', 'TRIPLE')]);
+    assert.deepEqual(await mixedProjectUnitsOf(await parse(step([[yard], [foot('YARD', '0.9144')]]))), []);
+  });
+
   it('reads an undeclared first unit as each reader draws it', async () => {
     const text = step([[M], [M, degree()], [M, RAD]]);
     assert.deepEqual(await mixedProjectUnitsOf(await parse(text)), [angle('rad', '°')]);

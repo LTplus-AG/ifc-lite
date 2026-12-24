@@ -21,9 +21,12 @@ export interface ModelStats {
   vertices: number;
 }
 
-function statsOf(modelId: string): ModelStats | null {
+/** The counts of a load that ended well. Throws `noModel` when it left no model, or the reason a model it left has failed. */
+function statsOf(modelId: string, noModel: string): ModelStats {
   const model = useViewerStore.getState().models.get(modelId);
-  if (!model || model.loadState === 'error') return null;
+  if (!model) throw new Error(noModel);
+  // Its geometry may be on screen, but without its data; the loader keeps the reason on the model only.
+  if (model.loadState === 'error') throw new Error(model.loadError ?? `"${model.name}" was not loaded completely`);
   return {
     entities: model.ifcDataStore?.entities?.count ?? 0,
     triangles: model.geometryResult?.totalTriangles ?? 0,
@@ -37,17 +40,14 @@ export async function loadPrimaryModel(loadFile: Loader['loadFile'], file: File)
   let failure: string | undefined;
   await loadFile(file, { kind: 'primary', modelId }, { onLoadError: (message) => { failure = message; } });
   if (failure !== undefined) throw new Error(failure);
-  const stats = statsOf(modelId);
-  // Without a reported failure: cancelled, replaced by a newer load, or not a model at all.
-  if (!stats) throw new Error(`"${file.name}" was not loaded: the load ended without a model`);
-  return stats;
+  // No model and no reported failure: cancelled, or replaced by a newer load.
+  return statsOf(modelId, `"${file.name}" was not loaded: the load ended without a model`);
 }
 
 /** Add `file` beside the open models. Rejects with the reason when it was not added. */
 export async function addFederatedModel(addModel: Loader['addModel'], file: File): Promise<ModelStats & { modelId: string }> {
   let failure: string | undefined;
   const modelId = await addModel(file, { onError: (message) => { failure = message; } });
-  const stats = modelId === null || failure !== undefined ? null : statsOf(modelId);
-  if (modelId === null || !stats) throw new Error(failure ?? 'Failed to add model');
-  return { modelId, ...stats };
+  if (modelId === null || failure !== undefined) throw new Error(failure ?? 'Failed to add model');
+  return { modelId, ...statsOf(modelId, 'Failed to add model') };
 }

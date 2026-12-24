@@ -20,6 +20,7 @@ import { __resetStaleDeploymentForTests } from '@/lib/stale-deployment';
 import { useViewerStore } from '@/store';
 import { cleanup, render, settle, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { loadPrimaryModel } from '../../../viewer-embed/src/bridge/loadModel.js';
 import { EmbedViewer } from '../../../viewer-embed/src/components/EmbedViewer.js';
 
 // The embed is outside this app's tsconfig, so tsx compiles its JSX to React.createElement.
@@ -102,4 +103,14 @@ it('#14899 a failed load does not answer with the counts of the model that was o
   const reply = await COMMANDS.LOAD_MODEL_BUFFER();
   assert.equal(reply.data, undefined);
   assert.equal(reply.error?.message, MISSING);
+});
+
+it('#14899 a model whose geometry is there but whose data failed is refused with the reason the loader kept on it', async () => {
+  const reason = 'The model data could not be read: out of memory';
+  // The end of such a load, as finalizeStreamedModel leaves it: nothing is reported, the model has the reason.
+  const load = loadPrimaryModel(async (_file, target) => {
+    assert.ok(target?.kind === 'primary' && target.modelId);
+    useViewerStore.setState(fixtureModels({ ...fixtureModel(target.modelId), loadState: 'error', loadError: reason }));
+  }, new File([STEP], 'house.ifc'));
+  await assert.rejects(load, { message: reason });
 });

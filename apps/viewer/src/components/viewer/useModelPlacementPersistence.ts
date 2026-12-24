@@ -20,7 +20,7 @@ export function useModelPlacementPersistence(): void {
   const loading = useRef(new Map<string, LoadingPivot>());
   const restoring = useRef(false);
   // Reopened models whose saved heading waits for their shapes, or was refused: not asked for again (#14787). What is
-  // saved for them stays saved meanwhile, whatever place they stand in.
+  // saved for them stays saved meanwhile, whatever place they stand in. While one waits, only `turnReopened` restores it.
   const unapplied = useRef(new Map<string, { store: IfcDataStore; waiting: boolean }>());
   const knownIdentities = useRef(new Map<string, string | undefined>());
   // The frame identity the last save/restore ran under. Compared against a
@@ -43,10 +43,18 @@ export function useModelPlacementPersistence(): void {
    * A move the user applied meanwhile is added to it. A heading cannot come in between: it waits for the same shapes.
    */
   const turnReopened = (id: string, name: string) => {
-    void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
-      const state = useViewerStore.getState(), moved = state.modelPlacement.placements.has(id);
+    const savedNow = (state: ViewerState, pivots?: Map<string, LoadingPivot>) => {
       const others = new Map([...state.modelPlacement.placements].filter(([other]) => other !== id));
-      const placement = restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: { ...state.modelPlacement, placements: others } }, loading.current).get(id);
+      return restoreWorkspacePlacements(localStorage, { ...state, modelPlacement: { ...state.modelPlacement, placements: others } }, pivots).get(id);
+    };
+    /** After the workspace frame changed, the place saved for the new one may have no heading. */
+    const needsNoShapes = () => {
+      try { const saved = savedNow(useViewerStore.getState()); return saved !== undefined && isZeroRotation(saved.rotation); }
+      catch { return false; } // swallow-ok: an unreadable record is not applied, which the caller tells the user
+    };
+    const restore = () => {
+      const state = useViewerStore.getState(), moved = state.modelPlacement.placements.has(id);
+      const placement = savedNow(state, loading.current);
       unapplied.current.delete(id);
       if (!placement) { if (moved) save(state); return; }
       if (!moved) automatic.current.set(id, placement);
@@ -58,8 +66,10 @@ export function useModelPlacementPersistence(): void {
         if (moveEnded) toast.info(translate('modelLoad.savedPositionEndedMove', { model: name }));
       } finally { restoring.current = false; }
       if (moved) save(useViewerStore.getState());
-    } })).catch((error: unknown) => {
+    };
+    void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: restore })).catch((error: unknown) => {
       if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
+      if (needsNoShapes()) { restore(); return; }
       console.warn('[Reposition] A saved heading was not applied:', error instanceof Error ? error.name : 'unknown error');
       const entry = unapplied.current.get(id), state = useViewerStore.getState();
       if (entry) entry.waiting = false;
@@ -89,10 +99,13 @@ export function useModelPlacementPersistence(): void {
       const restored = restoreWorkspacePlacements(localStorage, state, loading.current);
       for (const [id, { store }] of unapplied.current) if (state.models.get(id)?.ifcDataStore !== store) unapplied.current.delete(id);
       for (const [id, placement] of [...restored]) {
-        const model = state.models.get(id);
-        if (!model?.ifcDataStore || isZeroRotation(placement.rotation) || !keepsFlatMeshesStored(model)) continue;
+        const model = state.models.get(id), entry = unapplied.current.get(id);
+        if (!entry?.waiting && (!model?.ifcDataStore || isZeroRotation(placement.rotation) || !keepsFlatMeshesStored(model))) {
+          unapplied.current.delete(id); // restored right here: its shapes are in memory, or this place needs none
+          continue;
+        }
         restored.delete(id);
-        if (unapplied.current.has(id)) continue;
+        if (entry || !model?.ifcDataStore) continue;
         unapplied.current.set(id, { store: model.ifcDataStore, waiting: true });
         turnReopened(id, model.name);
       }

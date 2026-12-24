@@ -1,0 +1,1 @@
+bash -c 'export CARGO_TERM_COLOR=never CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_OPT_LEVEL=1; O=$HOME/job; R3=cba cargo test -p ifc-lite-geometry --test zz_r3_probe -- --nocapture > $O/probe.log 2>&1; rc=$?; echo "RESULT probe exit=$rc"; grep -aE "^14[0-9]{3} " $O/probe.log | sed "s/^/RESULT /"; grep -aE -A12 "^error|panicked" $O/probe.log | head -60; exit $rc'

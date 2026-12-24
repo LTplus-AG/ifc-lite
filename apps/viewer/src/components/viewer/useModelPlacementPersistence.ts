@@ -87,7 +87,7 @@ export function useModelPlacementPersistence(): void {
       const state = useViewerStore.getState(), moved = state.modelPlacement.placements.has(id);
       const saved = savedNow(state, loading.current), model = state.models.get(id);
       const carried = !saved && placementFrameKey(state) !== askedIn && [...state.models.values()].filter((one) => one.sourceContentHash === model?.sourceContentHash).length === 1;
-      const placement = carried ? { translation: asked.translation, locked: asked.locked,
+      const placement = carried ? { ...asked,
         rotation: { angle: asked.rotation.angle, pivot: pivotFrom({ rotation: asked.rotation, pivotOffset }, model) } } : saved;
       unapplied.current.delete(id);
       if (!placement) { if (moved) save(state); return; }

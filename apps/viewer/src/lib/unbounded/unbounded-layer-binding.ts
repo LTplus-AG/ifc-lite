@@ -14,7 +14,8 @@ import { bindProductBounds } from './unbounded-product-bounds.js';
 import type { attachStreamingProbe } from './unbounded-probe.js';
 import type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 import type { TileFrame } from './unbounded-sparse-tile.js';
-import { center, completeTile, TileDemand } from './unbounded-tile-demand.js';
+import { TileDemand } from './unbounded-tile-demand.js';
+import { center, completeTile } from './unbounded-tile-mesh.js';
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;

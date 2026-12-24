@@ -282,9 +282,11 @@ describe('deltaOnly modification count vs what the delta contains', () => {
 
     expect(text).toContain(`#${WALL_TYPE_ID}=IFCWALLTYPE`);
     expect(result.stats.modifiedEntityCount).toBe(1);
-    expect(result.stats.warnings).toHaveLength(1);
-    expect(result.stats.warnings[0]).toContain('attribute edits');
-    expect(result.stats.warnings[0]).toContain(`#${WALL_TYPE_ID}`);
+    // One warning says why the name has no place, the other that the edit is not in the delta.
+    expect(result.stats.warnings).toEqual([
+      expect.stringContaining(`#${WALL_TYPE_ID}: attribute Eastings not written`),
+      expect.stringMatching(new RegExp(`attribute edits.*#${WALL_TYPE_ID}`)),
+    ]);
   });
 
   it('control: an attribute edit the rewritten type line DOES carry warns about nothing', async () => {

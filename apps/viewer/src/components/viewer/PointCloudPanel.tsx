@@ -12,8 +12,8 @@
  */
 
 import { PositionedDownload } from './PositionedDownload';
-import { Scan, X } from 'lucide-react';
-import { IconButton } from '@/components/ui/icon-button';
+import { Scan } from 'lucide-react';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { Button } from '@/components/ui/button';
 import { ColorInput } from '@/components/ui/color-input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -25,7 +25,7 @@ import type { TranslationKey } from '@/i18n';
 import { PointCloudLegend } from './PointCloudLegend';
 import { PointCloudClasses } from './PointCloudClasses';
 import { DeviationPanel } from './DeviationPanel';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useAssistantAction } from './assistant/AssistantAction';
 import { ScanDetectionSection } from './scan-detection/ScanDetectionSection';
 import { applyPointCloudAlignmentToggle } from '@/hooks/ingest/pointCloudAlignment';
 import { syncPointCloudRenderFrame } from '@/hooks/ingest/pointCloudFrameSync';
@@ -58,6 +58,7 @@ export interface PointCloudPanelProps {
 }
 
 export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointCloudPanelProps) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const models = useViewerStore(s => s.models);
   const colorMode = useViewerStore((s) => s.pointCloudColorMode);
@@ -80,22 +81,19 @@ export function PointCloudPanel({ assetCount, triangleCount, onClose }: PointClo
   const setAlignmentEnabled = useViewerStore((s) => s.setPointCloudAlignmentEnabled);
 
   const header = (
-    <div className="flex items-center gap-2 border-b p-3">
-      <Scan className="h-4 w-4 text-muted-foreground" />
-      <span className="font-medium text-sm">{t('pointCloudPanel.title')}</span>
-      {assetCount > 0 && (
-        <span className="text-2xs text-muted-foreground">
-          {t('pointCloudPanel.assetCount', { count: assetCount })}
+    <PanelHeader
+      icon={<Scan />}
+      title={t('pointCloudPanel.title')}
+      meta={assetCount > 0 && (
+        <span className="text-xs text-muted-foreground">
+          <span aria-hidden="true">({assetCount})</span>
+          <span className="sr-only">{t('pointCloudPanel.assetCount', { count: assetCount })}</span>
         </span>
       )}
-      <span className="flex-1" />
-      <AssistantAction />
-      {onClose && (
-        <IconButton label={t('pointCloudPanel.close')} variant="ghost" size="icon" className="h-6 w-6" onClick={onClose}>
-          <X className="h-3.5 w-3.5" />
-        </IconButton>
-      )}
-    </div>
+      actions={[assistantAction]}
+      onClose={onClose}
+      closeLabel={t('pointCloudPanel.close')}
+    />
   );
 
   if (assetCount <= 0) {

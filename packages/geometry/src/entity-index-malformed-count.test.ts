@@ -84,7 +84,12 @@ function installWorkers(
 }
 
 describe('entity-index handoff and the #3790 malformed-record stop', () => {
-  it('forwards the serial pre-pass’s malformedRecordCount to onEntityIndex', async () => {
+  // The event as the engine sends it (`prepass_emit.rs`): a flag, not a count.
+  it.each([
+    { event: { malformedRecordFound: true }, delivered: 1 },
+    { event: { malformedRecordFound: false }, delivered: 0 },
+    { event: {}, delivered: undefined }, // an older engine: not reported, which is not "none"
+  ])('forwards what the serial pre-pass says of damage: $event', async ({ event, delivered }) => {
     const seen: (number | undefined)[] = [];
     // One pool worker keeps the sharded branch off (it needs >= 2), so this
     // exercises the pre-pass `entity-index` event and nothing else.
@@ -112,7 +117,7 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
                 starts: STARTS,
                 lengths: LENGTHS,
                 oversizedIdCount: 0,
-                malformedRecordCount: 1,
+                ...event,
               },
             },
           });
@@ -131,7 +136,7 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
     });
     await drainOrTimeout(gen, 2_000);
 
-    expect(seen).toEqual([1]);
+    expect(seen).toEqual([delivered]);
   });
 
   /**
@@ -143,8 +148,8 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
    * speculative prefix invented out of bytes shard 0 already covered.
    */
   async function deliveredCount(
-    shard0: { handoff: number; malformedStart?: number },
-    shard1: { handoff: number; malformedStart?: number },
+    shard0: { handoff: number; malformedStarts?: number[] },
+    shard1: { handoff: number; malformedStarts?: number[] },
   ): Promise<(number | undefined)[]> {
     const seen: (number | undefined)[] = [];
     // >= 8 MB of SAB and >= 2 workers arms the shard scan.
@@ -169,7 +174,7 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
               classes: new Uint8Array([0]),
               handoff: shard.handoff,
               oversizedIdStarts: new Uint32Array(0),
-              malformedStart: shard.malformedStart,
+              malformedStarts: shard.malformedStarts && Uint32Array.from(shard.malformedStarts),
             },
           });
         });
@@ -199,21 +204,20 @@ describe('entity-index handoff and the #3790 malformed-record stop', () => {
     // Shard 1's stop at byte 40 sits inside the range shard 0 owns: an artefact
     // of starting mid-quote, on a file that is fine. Summing or OR-ing the
     // shards would warn about it.
-    expect(await deliveredCount({ handoff: 100 }, { handoff: -1, malformedStart: 40 }))
-      .toEqual([undefined]);
+    expect(await deliveredCount({ handoff: 100, malformedStarts: [] }, { handoff: -1, malformedStarts: [40] }))
+      .toEqual([0]);
   });
 
   it('reports a real stop the sharded scan hit', async () => {
     // Shard 0 is authoritative from byte 0, so its stop is one a serial scan
     // makes too -- and it is exactly the case that used to reach the viewer as
     // a short model with no signal at all.
-    expect(await deliveredCount({ handoff: -1, malformedStart: 60 }, { handoff: -1 })).toEqual([1]);
+    expect(await deliveredCount({ handoff: -1, malformedStarts: [60] }, { handoff: -1, malformedStarts: [] })).toEqual([1]);
   });
 
-  it('delivers undefined, not 0, when no shard reported a stop', async () => {
-    // The state on main today (#3699 unlanded): every shard omits the offset.
-    // Delivering 0 would tell the parser the pre-pass verified a clean scan,
-    // which no producer has said and none can say yet.
+  it('delivers undefined, not 0, when the shards say nothing of damage', async () => {
+    // An older engine sends no offsets. Delivering 0 would tell the parser the
+    // pre-pass verified a clean scan, which that engine has not said.
     expect(await deliveredCount({ handoff: 100 }, { handoff: -1 })).toEqual([undefined]);
   });
 });

@@ -89,7 +89,6 @@ export interface SharedPrototypeGpu {
   triangles: number;
   localBounds: readonly [number, number, number, number, number, number];
   refCount: number;
-  lastUsedFrame: number;
 }
 
 export interface ResidentUnboundedTile {
@@ -116,6 +115,22 @@ export interface ResidentUnboundedTile {
   gpuBytes: number;
   lastUsedFrame: number;
   appliedVisVersion: number;
+  /** Its caller ranks tiles, so none leaves by age for it. */
+  ranked?: boolean;
   /** True while WebGPU `popErrorScope` is still verifying a newly allocated product buffer. */
   productBufferPending?: boolean;
+}
+
+export interface UnboundedTileStats {
+  residentTiles: number;
+  residentGpuBytes: number;
+  tilePoolAllocatedBytes: number;
+  tilePoolUsedBytes: number;
+  protoCount: number;
+  hlodBoxCount: number;
+  hlodDrawnBoxes?: number;
+  hlodOctreeLevels?: number;
+  visibleTriangles: number;
+  visibleDrawCalls: number;
+  evictions: number;
 }

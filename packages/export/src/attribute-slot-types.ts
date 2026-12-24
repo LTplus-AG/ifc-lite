@@ -28,9 +28,11 @@
  * `attribute-slot-types.test.ts` asserts that alignment over every class in the
  * registry rather than trusting it.
  *
- * Deliberately NOT version-parameterized: both sources are version-invariant
- * here (the pin is IFC4, the union merges every bundled schema), so adding a
- * version would suggest a precision this data cannot deliver.
+ * With the schema of the file, a class that IFC2X3 or IFC4X3 declares is read
+ * from that schema's own registry: IFC2X3 has another attribute in some places,
+ * and another type for some attributes (#14967). An index is then one into
+ * `getAttributeNamesForSchema`. The rest of this comment is about the lookup
+ * without a schema, or for a class the schema does not have.
  *
  * The one remaining gap is a leaf-declared, non-PredefinedType enum on a class
  * the pin does not carry. `IfcEntityInfo` records attribute NAMES only —
@@ -45,10 +47,13 @@
 import {
   getAllAttributesForEntity,
   getAttributeNamesAcrossSchemas,
+  getSchemaRegistryForVersion,
   resolveEntityNameAlias,
+  type SchemaRegistry,
 } from '@ifc-lite/parser';
-import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcEntityInfo } from '@ifc-lite/data';
+import { IFC_ENTITY_NAMES, getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, type IfcEntityInfo } from '@ifc-lite/data';
 import { ifc4Registry } from './ifc4-registry.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import { escapeStepString, resolveExpressBase, TextEditValue } from './step-serialization.js';
 
 /** Union of every bundled schema, later schemas winning — mirrors the fallback
@@ -103,10 +108,10 @@ function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> 
 }
 
 /** Classify one slot by its declared EXPRESS type. */
-function classify(declaredType: string, index: number, enums: Set<number>, strings: Set<number>): void {
-  if (ifc4Registry().enums[declaredType]) {
+function classify(declaredType: string, index: number, enums: Set<number>, strings: Set<number>, registry: SchemaRegistry = ifc4Registry()): void {
+  if (registry.enums[declaredType]) {
     enums.add(index);
-  } else if (resolveExpressBase(declaredType) === 'STRING') {
+  } else if (resolveExpressBase(declaredType, registry) === 'STRING') {
     strings.add(index);
   }
 }
@@ -118,7 +123,7 @@ function classify(declaredType: string, index: number, enums: Set<number>, strin
  * which leaves those slots on the previous-token inference exactly as before.
  * Empty sets can never MISPLACE a value, so degrading to them is always safe.
  */
-function getSlotTypes(entityType: string): SlotTypes {
+function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes {
   // Canonicalize FIRST, and cache on the canonical name: `getAttributeNames-
   // AcrossSchemas` resolves stratum aliases (IFCSOLIDSTRATUM →
   // IfcGeotechnicalStratum) before indexing the union, so a lookup that did not
@@ -126,13 +131,20 @@ function getSlotTypes(entityType: string): SlotTypes {
   // index into — and every alias of one class would get its own cache entry.
   const canonical = resolveEntityNameAlias(entityType);
   const upper = canonical.toUpperCase();
-  const cached = slotTypeCache.get(upper);
+  // IFC4 is the pin itself.
+  const own = version === 'IFC2X3' || version === 'IFC4X3' ? version : undefined;
+  const key = `${own ?? ''}|${upper}`;
+  const cached = slotTypeCache.get(key);
   if (cached) return cached;
 
   const enums = new Set<number>();
   const strings = new Set<number>();
+  const registry = own && getSchemaRegistryForVersion(own);
+  const declared = registry?.entities[IFC_ENTITY_NAMES[upper] ?? canonical]?.allAttributes;
   const pinned = getAllAttributesForEntity(canonical);
-  if (pinned.length > 0) {
+  if (declared) {
+    declared.forEach(({ type }, i) => classify(type, i, enums, strings, registry));
+  } else if (pinned.length > 0) {
     for (let i = 0; i < pinned.length; i++) classify(pinned[i].type, i, enums, strings);
   } else {
     const info = getUnionByUpper().get(upper);
@@ -166,7 +178,7 @@ function getSlotTypes(entityType: string): SlotTypes {
   }
 
   const resolved: SlotTypes = { enums, strings };
-  slotTypeCache.set(upper, resolved);
+  slotTypeCache.set(key, resolved);
   return resolved;
 }
 
@@ -174,8 +186,8 @@ function getSlotTypes(entityType: string): SlotTypes {
  * Zero-based positional slots on `entityType` whose declared type is an EXPRESS
  * ENUMERATION.
  */
-export function getEnumTypedSlots(entityType: string): ReadonlySet<number> {
-  return getSlotTypes(entityType).enums;
+export function getEnumTypedSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).enums;
 }
 
 /**
@@ -187,8 +199,8 @@ export function getEnumTypedSlots(entityType: string): ReadonlySet<number> {
  * is the correct token there, and it is only in a text slot that emitting one
  * is a corruption.
  */
-export function getStringTypedSlots(entityType: string): ReadonlySet<number> {
-  return getSlotTypes(entityType).strings;
+export function getStringTypedSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).strings;
 }
 
 /**
@@ -245,11 +257,12 @@ export function serializeEnumToken(value: string): string {
  * replaced to decide the form, so over a `$` slot it takes a value that merely
  * LOOKS like a token at face value: a `Tag` of `#12` became an entity
  * reference, `.FOO.` an enumeration. In a slot the schema declares as text, the
- * only legal tokens are a quoted string and the null/derived markers, so there
- * is nothing to infer.
+ * only legal tokens are a quoted string and the null marker, so there is
+ * nothing to infer.
  *
- * `$` and `*` keep their existing meaning as those markers, matching the
- * source file's own STEP tokens for "unset" and "derived". `''` does NOT fold
+ * `$` keeps its meaning as that marker. `*` is text (#14669): it stands for an
+ * attribute a subtype derives, and no IFC schema derives a text one, so a
+ * renamed element would lose the name its user typed. `''` does NOT fold
  * into `$`: STEP distinguishes a genuinely empty string (`''`) from an absent
  * one (`$`), IfcOpenShell preserves that distinction on read, and #4881/#4909
  * made the read side keep it too. Folding an edited `''` into `$` here made
@@ -259,6 +272,6 @@ export function serializeEnumToken(value: string): string {
  */
 export function serializeStringSlot(value: string): string {
   if ((value as unknown) instanceof TextEditValue) return `'${escapeStepString(value.toString())}'`;
-  if (value === '$' || value === '*') return value;
+  if (value === '$') return value;
   return `'${escapeStepString(value)}'`;
 }

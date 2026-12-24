@@ -67,6 +67,7 @@
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
 import { unwrapStepListSlot } from './step-argument-parser.js';
+import { HOST_FEATURE_RELATIONS } from './host-feature-relations.js';
 import { ATTACHMENT_RELATIONS, attachmentArguments, parseRelatingRefs, parseRelationMembers } from './step-subset-attachments.js';
 
 /**
@@ -150,6 +151,9 @@ export const STRUCTURE_RELATIONS: Record<string, [number, number]> = {
 const SUBSET_RELATIONS: Record<string, [number, number]> = {
   ...STRUCTURE_RELATIONS,
   IFCRELNESTS: STRUCTURE_RELATIONS.IFCRELAGGREGATES,
+  // A host relation with a SET of features can lose a member like the ones above.
+  ...Object.fromEntries(HOST_FEATURE_RELATIONS.filter((relation) => relation.featureIsSet)
+    .map((relation): [string, [number, number]] => [relation.type, [4, 5]])),
   ...ATTACHMENT_RELATIONS,
 };
 

@@ -23,15 +23,18 @@ import {
   type GroupSubFilter,
   type GeorefMutationsByModel,
 } from './treeDataBuilder';
+import { buildClassificationTree, type ClassificationTreeLabels } from './classificationTreeBuilder';
 import type { LayerGrouping } from './presentationLayerGroups';
 import type { PresentationLayerBuilder } from './usePresentationLayerBuilder';
 import { findNodePath } from './findNodePath';
 
-/** A node this reveal feature can land a selection on — the same leaf and
- *  material-row types both `useRevealGlobalId` below and `useRevealSelection`'s cheap
+/** A node this reveal feature can land a selection on — the same leaf, material
+ *  and classification-member rows both `useRevealGlobalId` below and `useRevealSelection`'s cheap
  *  already-visible check (#5881 perf review) match against, so the two
  *  never drift out of sync. */
 export function matchesRevealTarget(node: TreeNode, globalId: number): boolean {
+  // The element's own row: a part of an assembly may be classified elsewhere.
+  if (node.type === 'group-member') return node.followsSelection === true && node.globalIds[0] === globalId;
   return (node.type === 'element' || node.type === 'IfcSpace' || node.type === 'IfcSpatialZone'
     || node.type === 'material-group')
     && node.globalIds.includes(globalId);
@@ -60,6 +63,7 @@ export function buildTreeForGrouping(
   unclassified?: string,
   unavailable?: string,
   noCode?: (source: string) => string,
+  classificationLabels?: ClassificationTreeLabels,
 ): TreeNode[] {
   const treeOverlay = (modelId: string) => mutationViews.get(modelId); // deletes/retypes, re-run per mutationVersion (#5249)
   if (groupingMode === 'type') {
@@ -77,7 +81,9 @@ export function buildTreeForGrouping(
     return presentationLayerBuilder?.(models, ifcDataStore, expansion, classTreeIds, geometryReadyModelIds, treeOverlay, layerGrouping, unclassified, unavailable, noCode) ?? [];
   }
   if (groupingMode === 'groups') {
-    return buildGroupTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, groupFilter, treeOverlay);
+    const groups = buildGroupTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, groupFilter, treeOverlay);
+    if (!classificationLabels || (groupFilter !== 'all' && groupFilter !== 'classifications')) return groups;
+    return groups.concat(buildClassificationTree(models, ifcDataStore, expansion, geometricIds, geometryReadyModelIds, classificationLabels, treeOverlay));
   }
   return buildTreeData(models, ifcDataStore, expansion, isMultiModel, unifiedStoreys, sortMode, geometricIds, geometryReadyModelIds, georefMutations, treeOverlay);
 }

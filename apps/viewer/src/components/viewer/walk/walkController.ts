@@ -11,7 +11,7 @@
  * edits its target); the session is the source of truth for where they
  * STAND. Anything else that moves the camera (zoom, a preset view, framing a
  * selection) is treated as a teleport: the walker is set down again from the
- * new eye.
+ * new eye, outside if that eye is outside the building (#12224).
  */
 
 import type { Renderer, SceneContents } from '@ifc-lite/renderer';

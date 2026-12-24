@@ -217,6 +217,7 @@ export const pack16Ru = {
     other: "{countDisplay} сущности изменено",
   },
   "exportDialog.ifcxGeorefNote": "Изменения геопривязки не входят в файл IFCX.",
+  "exportDialog.georefNotWrittenNote": "Не все изменения геопривязки можно записать в файл.",
   "exportDialog.progressCount": "сущности {processed} / {total}",
   "exportDialog.resultSuccessTitle": "Успешно",
   "exportDialog.exportingLabel": "Экспорт...",

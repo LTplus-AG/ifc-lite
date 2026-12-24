@@ -4,7 +4,7 @@
 
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { GaussianReadiness, Renderer } from '@ifc-lite/renderer';
+import type { Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
@@ -21,7 +21,7 @@ import {
 import { captureLoadFailure, captureRefusal, type CaptureRefusal } from './gaussianRefusals.js';
 import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
-import { mountedRenderer, rendererDeadline, rendererStart } from './rendererStart.js';
+import { startedRenderer } from './rendererStart.js';
 import { openGaussianCaptureRows, type decodeGaussianInWorker } from './gaussianWorker.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { webGPUUnavailable } from '../useWebGPU.js';
@@ -91,13 +91,12 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
     return refuse(ctx.admission.breach ? captureRefusal({ kind: 'limit', breach: ctx.admission.breach })
       : { message: ctx.admission.reason, code: 'gaussian_invalid_input' });
   }
-  const deadline = rendererDeadline();
-  const renderer = await mountedRenderer(() => cancelled(ctx), deadline);
+  // Wait out initialization only; loss and disposal are reported, not awaited. A hung or failed start stays `initializing`.
+  const { renderer } = await startedRenderer(() => cancelled(ctx), (mounted) => mounted.getGaussianReadiness().state === 'initializing');
   if (cancelled(ctx)) return 'cancelled';
   // The viewer has a renderer only on a WebGPU device; captures need nothing less.
   if (!renderer) return refuse(captureRefusal(webGPUUnavailable() ? { kind: 'webgpu' } : { kind: 'renderer', state: 'initializing' }));
-  const readiness = await settledReadiness(ctx, renderer, deadline);
-  if (cancelled(ctx)) return 'cancelled';
+  const readiness = renderer.getGaussianReadiness();
   if (readiness.state !== 'blocked' || readiness.upstream === 'missing') {
     return refuse(captureRefusal({ kind: 'renderer', state: readiness.state }));
   }
@@ -191,12 +190,6 @@ async function decodeAndPublish(
 }
 
 const cancelled = (ctx: GaussianLoadContext) => !ctx.isCurrent() || ctx.signal.aborted;
-
-/** Wait out initialization only; loss and disposal are reported, not awaited. A hung start stays `initializing`. */
-async function settledReadiness(ctx: GaussianLoadContext, renderer: Renderer, deadline: number): Promise<GaussianReadiness> {
-  if (renderer.getGaussianReadiness().state === 'initializing') await rendererStart(renderer, () => cancelled(ctx), deadline);
-  return renderer.getGaussianReadiness();
-}
 
 function blockedGeneration(renderer: Renderer): number | undefined {
   const readiness = renderer.getGaussianReadiness();

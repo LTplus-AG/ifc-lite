@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { placeMesh } from './glb-placement.js';
 import { parseGLBToMeshData } from './glb.js';
 
 const TRIANGLE = [0, 0, 0, 1, 0, 0, 0, 2, 0];
@@ -79,6 +80,15 @@ describe('parseGLBToMeshData: placement', () => {
     const [, b, c] = world(mesh);
     [0, 2, 0].forEach((v, k) => expect(b[k]).toBeCloseTo(v, 6));
     [-4, 0, 0].forEach((v, k) => expect(c[k]).toBeCloseTo(v, 6));
+  });
+
+  it('turns the normal of a stretched slope against the stretch', () => {
+    const r = 1 / Math.sqrt(3);
+    const normals = new Float32Array([r, r, r]);
+    const stretched = [3, 0, 0, 0, 0, 0.2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as Parameters<typeof placeMesh>[0];
+    placeMesh(stretched, new Float32Array([1, 0, 0]), normals, new Uint32Array(0));
+    const size = Math.hypot(1 / 3, 5, 1);
+    [1 / 3, 5, 1].forEach((v, k) => expect(normals[k]).toBeCloseTo(v / size, 6));
   });
 
   it('reads every primitive of a mesh', () => {

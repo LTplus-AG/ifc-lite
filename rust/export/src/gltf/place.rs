@@ -69,7 +69,7 @@ const MAPPED_IN_F32_M: f64 = 1000.0;
 /// Lengths of the three columns if they stand at right angles; `None` for a
 /// shear or a collapsed axis. A mirror passes.
 fn axis_scales(m: &[f64; 16]) -> Option<[f64; 3]> {
-    const RIGHT_ANGLE: f64 = 1e-6;
+    const RIGHT_ANGLE: f64 = 1e-9;
     let dot = |a: usize, b: usize| (0..3).map(|r| m[r * 4 + a] * m[r * 4 + b]).sum::<f64>();
     let len: [f64; 3] = std::array::from_fn(|k| dot(k, k).sqrt());
     let upright = |a: usize, b: usize| dot(a, b).abs() <= RIGHT_ANGLE * len[a] * len[b];

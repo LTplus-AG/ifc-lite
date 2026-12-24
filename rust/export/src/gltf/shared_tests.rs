@@ -124,3 +124,44 @@ fn a_box_in_a_hundred_sizes_is_one_shape() {
     assert_eq!((packed.vertices(), packed.triangles()), (24, 12));
     assert!(shape.take().is_none() && shape.usable(false));
 }
+
+/// A wedge: its slope is where a wrong turn of the normals shows. On a box
+/// every formula gives the same.
+fn wedge() -> Mesh {
+    let corners = [[0f32, 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let mut mesh = Mesh::new();
+    for t in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+        for c in t {
+            mesh.indices.push(mesh.positions.len() as u32 / 3);
+            mesh.positions.extend(corners[c]);
+        }
+    }
+    calculate_normals(&mut mesh);
+    mesh
+}
+
+#[test]
+fn a_stretched_slope_keeps_the_normals_of_the_shape() {
+    let source = wedge();
+    let shape = SharedShape::new(Arc::new(source.clone()));
+    for turn in [MOVED, TURNED, MIRRORED] {
+        let mut world = turn;
+        (0..3).for_each(|r| (0..3).for_each(|c| world[r * 4 + c] *= [3.0, 0.2, 1.0][c]));
+        let placed = place(&source, &world);
+        assert!(fits(&shape, &placed, &world));
+        // Turned by the plain matrix instead, the slope's normal does not fit.
+        let mut wrong = placed.clone();
+        for v in 0..source.normals.len() / 3 {
+            let n: [f64; 3] = std::array::from_fn(|k| source.normals[v * 3 + k] as f64);
+            let m: [f64; 3] = std::array::from_fn(|r| (0..3).map(|c| world[r * 4 + c] * n[c]).sum());
+            let size = m.iter().map(|c| c * c).sum::<f64>().sqrt();
+            (0..3).for_each(|k| wrong.normals[v * 3 + k] = (m[k] / size) as f32);
+        }
+        assert_eq!(wrong.normals.len(), placed.normals.len());
+        assert!(!fits(&shape, &wrong, &world));
+    }
+    // The file holds the shape's own normals, never scaled ones.
+    let slope = 1.0 / 3f32.sqrt();
+    let last = &shape.mesh().normals[27..30];
+    assert!(last.iter().all(|c| (c - slope).abs() < 1e-6), "{last:?}");
+}

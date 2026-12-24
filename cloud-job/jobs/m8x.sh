@@ -21,14 +21,21 @@ git checkout -q $O -- $E/src/step-serialization.ts $E/src/step-attribute-seriali
 git checkout -q $B -- packages/cli/src/commands/export.ts packages/cli/src/output.ts; red cli-14882 packages/cli pnpm exec vitest run src/commands/export-step-warnings.test.ts
 git checkout -q $B -- packages/sdk/src/headless/backend.ts packages/sdk/src/namespaces/export.ts; red sdk-14882 packages/sdk pnpm exec vitest run src/headless/export-warnings.test.ts
 git checkout -q $B -- apps/viewer/src/sdk/adapters/export-adapter-step.ts; red viewer-14882 apps/viewer env TEST_PATTERN=export-adapter-step.warnings pnpm run test
-export IFC_LITE_REQUIRE_FIXTURES=1; T="cargo test -p ifc-lite-export --no-fail-fast"
-green rust-both . $T --test issue_14817_whole_counts --test issue_14882_quantity_number --test step_log_parity
+export IFC_LITE_REQUIRE_FIXTURES=1 CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only; T="cargo test -p ifc-lite-export --no-fail-fast"
+# The head of bundle K2: the whole crate, and every line of the pinned exports that differs from its base on main.
+K=2c191f8a23ff903b39852658fc59d3c05999dce2; KB=808ff141012b84cfc94da216e2912c84f130d6a3; has $K; has $KB; H0=$(git rev-parse HEAD)
 node scripts/fixtures/fetch-fixtures.mjs --check > "$L/fx" 2>&1; echo "RESULT fixtures exit=$?"
-$T --test export_golden step > "$L/gold" 2>&1; echo "RESULT golden exit=$? $(pick "$L/gold")"; grep -aE 'MOVED|has no pin|stale pin' "$L/gold" | sed -E 's/pinned ([0-9a-f]+) \(([0-9]+) bytes\), got/was \2,/; s/^ */RESULT   /' | cut -c1-190
+git checkout -q --detach $K && echo "RESULT K2 HEAD $(git rev-parse HEAD)"
+$T > "$L/k2" 2>&1; c=$?; echo "RESULT k2-rust exit=$c $(grep -a '^test result' "$L/k2" | awk '{p+=$4; f+=$6; i+=$8} END{print p" passed, "f" failed, "i" ignored"}')"
+grep -aE '^test .* FAILED$|^error' "$L/k2" | sort -u | head -8 | cut -c1-120 | sed 's/^/RESULT k2-red: /'
+grep -aE 'MOVED|has no pin|stale pin' "$L/k2" | sort -u | sed -E 's/pinned ([0-9a-f]+) \(([0-9]+) bytes\), got/was \2,/; s/^ */RESULT   /' | cut -c1-190
 X=rust/export/tests/zz_dump.rs; cp "$J/dump.rs" $X; mkdir -p "$L/new" "$L/old"
 DUMP_DIR="$L/new" $T --test zz_dump > "$L/d1" 2>&1; echo "RESULT dump-new exit=$?"
-git checkout -q $B -- rust/export/src; DUMP_DIR="$L/old" $T --test zz_dump > "$L/d2" 2>&1; echo "RESULT dump-old exit=$?"; git checkout -q HEAD -- rust/export/src; rm -f $X
-grep -aE '^error' -A6 "$L/d1" "$L/d2" | head -20; (cd "$L" && wc -c old/* new/* | sed '$d; s/^ */RESULT   bytes /'; diff -r -U0 old new | grep -aE '^[-+]' | cut -c1-170 | sed 's/^/RESULT   diff /' | head -24)
+git checkout -q $KB -- rust/export/src; DUMP_DIR="$L/old" $T --test zz_dump > "$L/d2" 2>&1; echo "RESULT dump-old exit=$?"
+rm -f $X; git reset -q --hard $H0 && [ "$(git rev-parse HEAD)" = "$H0" ] || { echo "RESULT could not go back"; exit 1; }
+grep -aE '^error' -A6 "$L/d1" "$L/d2" | head -20
+(cd "$L" && ls new | wc -l | sed 's/^ */RESULT   files compared: /'; for f in new/*; do n=${f#new/}; cmp -s "old/$n" "new/$n" || { echo "RESULT   diff == $n $(wc -c < "old/$n") to $(wc -c < "new/$n") bytes, $(diff "old/$n" "new/$n" | grep -c '^[<>]') lines"; diff -U0 "old/$n" "new/$n" | grep -aE '^[-+]' | grep -avE '^(---|\+\+\+) (old|new)/' | cut -c1-170 | sed 's/^/RESULT   diff /' | head -10; }; done)
+green rust-both . $T --test issue_14817_whole_counts --test issue_14882_quantity_number --test step_log_parity
 sed -i 's/^    schema == "IFC4X3"$/    schema == "NONE"/' rust/export/src/step_log/counts.rs; red rust-14817 . $T --test issue_14817_whole_counts
 sed -i 's/canon(merge_target.unwrap_or(&target))/canon(\&target)/' rust/export/src/step_log/write.rs; red rust-14817-merge . $T --test issue_14817_whole_counts
 sed -i 's/matches!(target, "IFC2X3" | "IFC4") \&\&/matches!(target, "NONE") \&\&/' rust/export/src/schema_quantity_number.rs; red rust-14882 . $T --test issue_14882_quantity_number

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "If the normals of a repeated part are turned with the matrix of its points, a sloped face of a part that is stretched unevenly is lit wrongly (#14909).",
+  "key": "packages/renderer/src/instance-normal-matrix.ts",
+  "mutation": "tests/evidence/renderer-14909-instance-normals/renderer-14909-instance-normals.oracle.patch",
+  "test": "packages/renderer/src/instance-normal-shaders.test.ts"
+}

@@ -182,11 +182,14 @@ fn vs_main(v: VsIn) -> VsOut {
   );
   let eyePos = (localPos + u.deltaHigh.xyz) + u.deltaLow.xyz;
   let n0 = decodeOctNormal(v.octNorm);
-  let worldNorm = vec3<f32>(
-    dot(v.row0.xyz, n0),
-    dot(v.row1.xyz, n0),
-    dot(v.row2.xyz, n0),
-  );
+  // The inverse transpose, up to a positive factor (instance-normal-matrix.ts, #14909).
+  let cof0 = cross(v.row1.xyz, v.row2.xyz);
+  let side = select(1.0, -1.0, dot(v.row0.xyz, cof0) < 0.0);
+  let worldNorm = normalize(side * vec3<f32>(
+    dot(cof0, n0),
+    dot(cross(v.row2.xyz, v.row0.xyz), n0),
+    dot(cross(v.row0.xyz, v.row1.xyz), n0),
+  ));
   let isSel = ((v.instFlags & 2u) != 0u) || (u.tileMeta.y != 0u && v.expressId == u.tileMeta.y);
   let exempt = (v.instFlags & 4u) != 0u;
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);

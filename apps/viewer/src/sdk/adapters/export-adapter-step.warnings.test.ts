@@ -51,7 +51,9 @@ describe('warnings of bim.export.ifc in the viewer (#14882)', () => {
 
     (await ifcExport())(undefined, { onWarnings: (warnings: readonly string[]) => received.push(...warnings) });
 
-    assert.deepEqual(received, [MESSAGE]);
+    // The set held nothing else, so it and its relationship are left out and named as well.
+    assert.equal(received[0], MESSAGE);
+    assert.deepEqual(received.slice(1).map((line) => /\((\w+)\) was omitted/.exec(line)?.[1]), ['IFCELEMENTQUANTITY', 'IFCRELDEFINESBYPROPERTIES']);
     assert.equal(getToasts().length, before);
     assert.ok(!warn.mock.calls.some(({ arguments: [text] }) => String(text).includes('Ratio')));
   });

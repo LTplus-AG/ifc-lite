@@ -1,9 +1,15 @@
+node scripts/check-api-surface.mjs
+pnpm --filter @ifc-lite/data test
+pnpm --filter @ifc-lite/parser test
+pnpm --filter @ifc-lite/ids test
+pnpm --filter @ifc-lite/rules test
+pnpm --filter @ifc-lite/ifcx test
+pnpm --filter @ifc-lite/export test
 pnpm --filter @ifc-lite/create test
 pnpm --filter @ifc-lite/collab test
 pnpm --filter @ifc-lite/collab-server test
-pnpm --filter @ifc-lite/ids test
-pnpm --filter @ifc-lite/ifcx test
-pnpm --filter @ifc-lite/export test
 pnpm --filter @ifc-lite/sdk test
+pnpm --filter @ifc-lite/mcp test
 pnpm --filter @ifc-lite/cli test
-VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='room|spatialHierarchy|viewer/hierarchy|store/slices/mutation|store/slices/authored|model-authoring|useScanTransfer|store-adapter' pnpm --filter @ifc-lite/viewer test
+VIEWER_TEST_CONCURRENCY=2 TEST_PATTERN='room|spatialHierarchy|viewer/hierarchy|store/slices/mutation|store/slices/authored|model-authoring|useScanTransfer|store-adapter|commandPaletteJsonExport|overlayAttributes|lib/lists|lib/charts/datasets|sdk/adapters/(query|export|mutation)|effective-entity' pnpm --filter @ifc-lite/viewer test
+bash ~/runner/cloud-job/red-14568.sh | tee ~/red-14568.txt

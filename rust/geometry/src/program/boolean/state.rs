@@ -6,7 +6,8 @@ use crate::{BoolOp, Mesh, Point3, Vector3};
 use ifc_lite_core::{DecodedEntity, IfcType};
 use std::collections::HashSet;
 
-/// A meshed operand and whether its emptiness is a loss already on record.
+/// A meshed operand and whether its emptiness is explained: a loss already on
+/// record, or nothing there as authored (#14799).
 pub(crate) type Value = (Mesh, bool);
 
 /// The left (FirstOperand) spine being descended.
@@ -18,23 +19,26 @@ pub(super) struct Walk {
     /// Shorter groups that still contain a cutter whose trial rejected this base.
     pub skip_batch_steps: usize,
     pub depth: u32,
+    /// The failure log before anything of this spine was meshed.
+    pub mark: usize,
 }
 
 impl Walk {
-    pub fn new(current: DecodedEntity, depth: u32) -> Self {
-        Self { current, depth, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
+    pub fn new(current: DecodedEntity, depth: u32, mark: usize) -> Self {
+        Self { current, depth, mark, spine: Vec::new(), seen: HashSet::new(), skip_batch_steps: 0 }
     }
 
-    /// Start applying the spine to `(mesh, empty_recorded)`. `batched` is true
+    /// Start applying the spine to `(mesh, empty_explained)`. `batched` is true
     /// when the mesh already carries a successfully batched cutter group, so a
     /// lone leftover node is not the true single-cutter shape (#3923).
-    pub fn steps(self, (mesh, empty_recorded): Value, batched: bool) -> Steps {
+    pub fn steps(self, (mesh, empty_explained): Value, batched: bool) -> Steps {
         Steps {
             solo_step: self.spine.len() == 1 && !batched,
             nodes: self.spine,
             depth: self.depth,
+            mark: self.mark,
             mesh,
-            empty_recorded,
+            empty_explained,
             retained: None,
         }
     }
@@ -45,17 +49,18 @@ pub(super) struct Steps {
     pub nodes: Vec<DecodedEntity>,
     pub depth: u32,
     pub solo_step: bool,
+    /// [`Walk::mark`].
+    pub mark: usize,
     pub mesh: Mesh,
-    pub empty_recorded: bool,
+    pub empty_explained: bool,
     pub retained: Option<Box<crate::program::retained::LogicalRetainedValue>>,
 }
 
 impl Steps {
     /// Take one step's result. The flag follows the emptiness: a step that
-    /// emptied the mesh by dropping its operand recorded that; a later
-    /// emptying is new.
-    pub fn accept(&mut self, (mesh, dropped): Value) {
-        self.empty_recorded = mesh.is_empty() && (self.empty_recorded || dropped);
+    /// emptied the mesh explains it; a later emptying is new.
+    pub fn accept(&mut self, (mesh, explained): Value) {
+        self.empty_explained = mesh.is_empty() && (self.empty_explained || explained);
         self.mesh = mesh;
     }
 }

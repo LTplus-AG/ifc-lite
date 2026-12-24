@@ -7,7 +7,7 @@
 //! `intersection` here are what the `ClippingProcessor` seam calls.
 
 use super::arrangement::{
-    boolean, boolean_with_conformity, difference_all, difference_all_lenient,
+    boolean_with_conformity, difference_all, difference_all_lenient,
     difference_all_lenient_with_conformity, BoolOp,
     Tri,
 };
@@ -326,24 +326,36 @@ pub(crate) use nary_union::union_many_preserving_coordinates;
 ///
 /// Empty on a #1109 budget trip, exactly like `intersection`.
 pub fn intersection_tris(a: &Mesh, b: &Mesh) -> Vec<Tri> {
+    intersection_tris_with_conformity(a, b).0
+}
+
+/// [`intersection_tris`], also reporting arrangement conformity; `false` on a
+/// budget trip, whose empty result says nothing about the operands (#14799).
+fn intersection_tris_with_conformity(a: &Mesh, b: &Mesh) -> (Vec<Tri>, bool) {
     // Participate in the #1109 budget like `subtract` / `union` — fresh per-boolean
     // count, per-element accumulator preserved (see `union`).
     super::budget::begin();
     let a = orient_outward(mesh_to_tris(a));
     let b = orient_outward(mesh_to_tris(b));
-    let out = boolean(&a, &b, BoolOp::Intersection);
+    let (out, conforming) = boolean_with_conformity(&a, &b, BoolOp::Intersection);
     // On a budget trip `arrange` bailed and `out` is a PARTIAL arrangement. Return
     // empty — `csg::intersection_mesh` treats empty as the graceful (disjoint-like)
     // degrade rather than consuming a poisoned partial intersection.
     if super::budget::tripped() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
-    out
+    (out, conforming)
 }
 
 /// `a ∩ b` as a `Mesh`.
 pub fn intersection(a: &Mesh, b: &Mesh) -> Mesh {
-    tris_to_mesh_without_plane_tags(&intersection_tris(a, b))
+    intersection_with_conformity(a, b).0
+}
+
+/// Like [`intersection`], but also reports arrangement conformity.
+pub(crate) fn intersection_with_conformity(a: &Mesh, b: &Mesh) -> (Mesh, bool) {
+    let (tris, conforming) = intersection_tris_with_conformity(a, b);
+    (tris_to_mesh_without_plane_tags(&tris), conforming)
 }
 
 #[cfg(test)]

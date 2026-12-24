@@ -394,22 +394,31 @@ impl ClippingProcessor {
     /// overlap).
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn intersection_mesh(&self, mesh_a: &Mesh, mesh_b: &Mesh) -> Result<Mesh> {
+        self.intersection_with_conformity(mesh_a, mesh_b).map(|(mesh, _)| mesh)
+    }
+
+    /// [`Self::intersection_mesh`], also saying whether the arrangement
+    /// conformed within its budget. An empty result that did not is no proof
+    /// that the operands are apart.
+    pub(crate) fn intersection_with_conformity(&self, mesh_a: &Mesh, mesh_b: &Mesh) -> Result<(Mesh, bool)> {
         record_csg_op(2, mesh_a.triangle_count(), mesh_b.triangle_count());
         if mesh_a.is_empty() || mesh_b.is_empty() {
-            return Ok(Mesh::new());
+            return Ok((Mesh::new(), true));
         }
 
         // Pure-Rust exact kernel. An empty result is legitimate
         // (disjoint operands → empty intersection).
-        let result = self.consolidate(crate::kernel::mesh_bridge::intersection(mesh_a, mesh_b));
+        let (raw, conforming) = crate::kernel::mesh_bridge::intersection_with_conformity(mesh_a, mesh_b);
+        let result = self.consolidate(raw);
         if !result.is_empty() && !self.validate_mesh(&result) {
             self.record_failure(BoolOp::Intersection, BoolFailureReason::KernelOutputInvalid);
-            return Ok(Mesh::new());
+            return Ok((Mesh::new(), false));
         }
         if self.accept_gates_reject(BoolOp::Intersection, &result) {
-            return Ok(Mesh::new());
+            return Ok((Mesh::new(), false));
         }
-        Ok(result).inspect(|m| self.record_topology_tear(BoolOp::Intersection, m))
+        self.record_topology_tear(BoolOp::Intersection, &result);
+        Ok((result, conforming))
     }
 
     /// Validate mesh for common issues

@@ -77,8 +77,9 @@ impl BooleanMachine {
     /// source.
     pub(crate) fn numerical(&mut self, recorder: &BooleanClippingProcessor) -> Result<()> {
         match self.frames.pop() {
-            Some(Frame::Solid { steps, plan, host, second: (second, loss_recorded) }) => {
-                let result = plan.evaluate(recorder, host, second, loss_recorded)?;
+            Some(Frame::Solid { steps, plan, host, second: (second, explained) }) => {
+                let lossless = !recorder.lost_since(steps.mark);
+                let result = plan.evaluate(recorder, host, second, explained, lossless)?;
                 self.applied(steps, result)?;
             }
             Some(Frame::HalfSpace { cut, plan }) => self.half_space(cut, plan, recorder)?,
@@ -94,7 +95,7 @@ impl BooleanMachine {
     }
 
     /// The completed continuation's value: the mesh, and whether it is empty
-    /// with its loss already on record (#4691).
+    /// and explained: its loss already on record (#4691), or as authored.
     pub(crate) fn finish(&mut self) -> Result<Value> {
         if !self.frames.is_empty() {
             return Err(stale());
@@ -258,7 +259,7 @@ impl BooleanMachine {
                 "Boolean nesting depth {depth} exceeds limit {MAX_BOOLEAN_DEPTH}"
             )));
         }
-        self.frames.push(Frame::Walk(Walk::new(entity, depth)));
+        self.frames.push(Frame::Walk(Walk::new(entity, depth, recorder.failure_mark())));
         Ok(())
     }
 

@@ -14,11 +14,17 @@ import assert from 'node:assert/strict';
 import { afterEach, it, type TestContext } from 'node:test';
 import { act } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { Renderer } from '@ifc-lite/renderer';
 import { liveDrawingGeometry } from '@/lib/drawing/drawing-geometry-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { enqueueInstancedShards, hasPendingInstancedShards, instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { modelIndices } from '@/lib/model-placement/model-indices';
+import { syncInstanceFrames } from '@/lib/geo/instance-alignment';
+import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves } from '@/lib/model-placement/settle-moves';
+import { emptyPlacementState } from '@/lib/model-placement/state';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
+import { syncModelRotationsToRenderer } from '@/components/viewer/useModelRotationSync';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { buildShardBytes } from '@/test/instanced-shard-fixture';
 import { INSTANCED, at, cleanUp, load, move, queueExploded, storeOf, triangle, type Loaded } from '@/test/moved-shapes-fixture';
@@ -161,4 +167,33 @@ it('two models with different alignments are each read back in their own', async
   await loaded.release();
   assert.deepEqual(await all(), each, 'after the release');
   assert.deepEqual([await clicked(loaded), await clicked(loaded, OTHER, other.id)], places.map((place) => [place]), 'a click after the release');
+});
+
+it('a storey lift stays as high as it is shown when the alignment changes under it, and leaves nothing behind', async (t) => {
+  const loaded = await loadAt(t, 0, turned), { model, scene } = loaded, place = elsewhere(1, 3, -2);
+  await act(async () => queueExploded(8, loaded));
+  const aligned = { ...model, instanceAlignment: { frame: { map: elsewhere }, oversized: new Set() } } as FederatedModel;
+  await act(async () => { useViewerStore.setState({ models: new Map([[model.id, aligned]]) }); });
+  syncInstanceFrames({ getScene: () => scene, setModelInstanceFrame: (index, frame) => scene.setModelInstanceFrame(index, frame) },
+    useViewerStore.getState().models, modelIndices(useViewerStore.getState().models));
+  assert.deepEqual(drawn(scene), [plus(place, [0, 8, 0])], 'while Exploded is on');
+  await act(async () => queueExploded(0, loaded));
+  await staysAt(loaded, place);
+});
+
+it('a move of an element that is partly released follows a turn made before it is drawn', async (t) => {
+  const loaded = await loadAt(t, 0), { model, scene } = loaded, empty = { ...triangle(INSTANCED), positions: new Float32Array(0) };
+  model.geometryResult!.meshes.push(empty);
+  const quarter = { angle: Math.PI / 2, pivot: [0, 0, 0] as [number, number, number] };
+  const renderer = { ...loaded.renderer, setModelInstanceFrame: () => false,
+    setModelRotation: scene.setModelRotation.bind(scene) } as unknown as Renderer;
+  setGlobalRendererRef({ current: renderer });
+  await act(async () => {
+    useViewerStore.setState({ modelPlacement: emptyPlacementState() });
+    moveElementMesh(useViewerStore.getState(), model.id, INSTANCED, [1, 0, 0]);
+    useViewerStore.getState().setModelRotation([model.id], quarter);
+    syncModelRotationsToRenderer(renderer, useViewerStore.getState(), modelIndices(useViewerStore.getState().models));
+  });
+  // [1, 3, -2] with the move is [2, 3, -2] in the model's axes, and a quarter turn takes x to -z.
+  assert.deepEqual(drawn(scene), [[-2, 3, -2]]);
 });

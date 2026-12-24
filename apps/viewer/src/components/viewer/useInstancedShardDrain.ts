@@ -27,6 +27,7 @@ import { decodeInstancedShard, type DecodedInstancedShard, type MeshData } from 
 import { collectInstanceLifts, noteInstancesLifted, placeArrivingShard } from '@/lib/geometry-backing/moved-shapes';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 import { useViewerStore } from '@/store';
+import { drawInstancesAligned } from '@/lib/geo/instance-alignment';
 import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
 import { drainInstancedShards, hasPendingInstancedShards, noteDroppedInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { tellPartMissing } from './tell-part-missing.js';
@@ -124,7 +125,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
             applyFederationOffsetToShard(shard, idOffset);
             // The model's record may be newer than the last sync: its parts must arrive where it was aligned to (#14862).
             const frame = liveModels.get(modelId)?.instanceAlignment?.frame ?? null;
-            scene.setModelInstanceFrame(modelIndex, frame);
+            drawInstancesAligned(scene, () => scene, modelIndex, liveModels.get(modelId));
             const placed = placeArrivingShard(modelId, shard, p.currentLevelY ?? new Map(), frame);
             trace.span('instanced.upload', () => scene.addInstancedShard(device, placed, modelIndex));
             noteInstancesLifted(modelId, collectInstanceLifts(shard, p.currentLevelY, frame));

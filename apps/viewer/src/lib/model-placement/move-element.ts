@@ -45,7 +45,7 @@ export function releaseElementMoves(state: () => MoveState): void {
 }
 
 /** A point of the element before its next move, in the model's own render frame; null where the alignment does not need it. */
-function standsAt(state: MoveState, modelId: string, globalId: number): Move | null {
+export function standsAt(state: MoveState, modelId: string, globalId: number): Move | null {
   const model = state.models?.get(modelId), stored = model?.preAlignment;
   if (!model?.instanceAlignment) return null;
   const i = model.geometryResult?.meshes.findIndex((mesh) => mesh.expressId === globalId && !hostsOtherEntities(mesh)) ?? -1;

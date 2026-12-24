@@ -1,11 +1,13 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { PropertyValueType, RelationshipType, type PropertySet } from '@ifc-lite/data';
+import { isListingSetRecords, PropertyValueType, RelationshipType, type PropertySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
-import type { MetadataReadView } from './effective-metadata-record.js';
+import { SOURCE_ONLY_VIEW, type MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
+import type { ExtractedProperty } from './property-value-parser.js';
+import type { CollectedQuantity } from './quantity-collect.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { namesMember } from './relation-members.js';
 import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
@@ -53,8 +55,29 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
   return { own, related, type };
 }
 
+/**
+ * What the readers give inside `listSetRecords` (#15076): every set record of
+ * `id` of the class `type`, without values, under the name `view` gives it.
+ * Those of the file, those related now and a type's own, also a set the
+ * readers leave out because they have no value to show for it.
+ */
+export function setRecords(store: IfcDataStore, type: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY', id: number, view?: MetadataReadView, occurrenceId = id) {
+  const ofFile = type === 'IFCPROPERTYSET' ? store.onDemandPropertyMap : store.onDemandQuantityMap;
+  const { own, related } = definitions(store, occurrenceId, view ?? SOURCE_ONLY_VIEW);
+  return [...new Set([...own, ...ofFile?.get(id) ?? [], ...related])].flatMap(setId => {
+    const record = propertyRecord(store, setId, view);
+    if (record?.type.toUpperCase() !== type) return [];
+    const [globalId, , name] = record.attributes;
+    const set: { name: string; globalId?: string; properties: ExtractedProperty[]; quantities: CollectedQuantity[] } = {
+      name: typeof name === 'string' ? name : '', globalId: typeof globalId === 'string' ? globalId : undefined, properties: [], quantities: [],
+    };
+    return [Object.defineProperty(set, 'expressId', { value: setId })];
+  });
+}
+
 /** Preserve source-only extraction; opt-in views read current raw records. */
 export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id): Sets {
+  if (isListingSetRecords() && store.source.length) return setRecords(store, 'IFCPROPERTYSET', id, view, occurrenceId);
   if (!view) {
     if (!store.onDemandPropertyMap || !store.source.length) return store.properties.getForEntity(id);
     return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? []);

@@ -16,9 +16,10 @@ use super::base::BaseSets;
 use super::collect::{is_type_class, type_owned_ids, RelsByEntity};
 use super::cow::SharedSetDetachments;
 use super::ledger::Kind;
-use super::live_members::current_line;
+use super::live_members::{current_line, current_name};
 use super::overlay::{Op, Overlay};
 use super::pass::Pass;
+use super::readers::element_quantity_name;
 use super::values::Unwritable;
 
 /// `Name` is the third attribute of every set.
@@ -138,17 +139,37 @@ impl Overlay {
     }
 }
 
+/// The quantity sets a type owns that are deleted by name (`collectTypeQuantitySources`):
+/// the collection of quantity sets reaches those of a relation only.
+fn deleted_type_quantity_sets(pass: &Pass<'_, '_>) -> Result<Vec<Detached>, Unwritable> {
+    let mut rows = Vec::new();
+    let mut types: Vec<u32> = pass.overlay.deleted_qsets.iter().map(|(entity, _)| *entity).collect();
+    types.sort_unstable();
+    types.dedup();
+    for entity in types.into_iter().filter(|&id| !pass.is_deleted(id) && pass.type_of(id).is_some_and(|t| is_type_class(&t))) {
+        for set in type_owned_ids(pass, entity)? {
+            let name = if pass.type_of(set).is_some_and(|t| t == "IFCELEMENTQUANTITY") { current_name(pass, set, element_quantity_name) } else { None };
+            if name.is_some_and(|name| pass.overlay.deleted_qsets.contains(&(entity, name))) {
+                rows.push(Detached { entity, set, quantity: true });
+            }
+        }
+    }
+    Ok(rows)
+}
+
 /// `collectDetachedSets`: takes each detached set off its element, and gives the relations that are left.
 pub(crate) fn collect_detached(
     pass: &mut Pass<'_, '_>,
     rels: &RelsByEntity,
     detachments: &mut SharedSetDetachments,
 ) -> Result<Option<RelsByEntity>, Unwritable> {
-    if pass.overlay.detached.is_empty() {
+    let mut rows = pass.overlay.detached.clone();
+    rows.extend(deleted_type_quantity_sets(pass)?);
+    if rows.is_empty() {
         return Ok(None);
     }
     let mut attached = rels.clone();
-    for Detached { entity, set, quantity } in pass.overlay.detached.clone() {
+    for Detached { entity, set, quantity } in rows {
         if pass.is_deleted(entity) || pass.is_deleted(set) {
             continue;
         }
@@ -178,6 +199,10 @@ pub(crate) fn collect_detached(
                     pass.type_owned_names.push((entity, Vec::new()));
                 }
                 pass.rewritten.insert(entity);
+                // The rewritten line of the type counts as a change of its property sets only.
+                if quantity {
+                    pass.ledger.record_withheld(entity, kind);
+                }
                 changed = true;
             }
         }

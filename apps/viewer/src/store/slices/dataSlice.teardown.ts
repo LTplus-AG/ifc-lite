@@ -26,6 +26,8 @@ export const dataTeardown = defineSliceTeardown(
     'pendingColorUpdates',
     'pendingMeshColorUpdates',
     'meshColorBackup',
+    'pendingMeshTranslations',
+    'pendingElementMoves',
   ],
   {
     'session-reset': (_scope, state) => ({
@@ -60,6 +62,10 @@ export const dataTeardown = defineSliceTeardown(
       // `federationRegistry.clear()` restarts offsets at 0, so ids genuinely
       // ARE reused after this.
       meshColorBackup: null,
+      // For the same reason: a move or lift that was still to be drawn would
+      // go to whichever element gets that id next.
+      pendingMeshTranslations: null,
+      pendingElementMoves: null,
     }),
     'model-removed': (scope, state) => {
       const models = state.models;
@@ -75,14 +81,17 @@ export const dataTeardown = defineSliceTeardown(
       return {
         ifcDataStore: activeModel?.ifcDataStore ?? null,
         geometryResult: activeModel?.geometryResult ?? null,
-        meshColorBackup: purgeRemovedModelsBackup(scope.modelId, state),
+        meshColorBackup: purgeRemovedModel(state.meshColorBackup, scope.modelId, state),
+        pendingMeshTranslations: purgeRemovedModel(state.pendingMeshTranslations, scope.modelId, state),
+        pendingElementMoves: purgeRemovedModel(state.pendingElementMoves, scope.modelId, state),
       };
     },
   },
 );
 
 /**
- * Purge only THIS model's entries from the mesh-colour backup.
+ * Purge only THIS model's entries from the mesh-colour backup, and from the
+ * translations that are still to be drawn.
  *
  * Dropping the map whole would take the SURVIVING models' undo with it, and it
  * is not needed for them: `unregisterModel` BURNS the removed range rather than
@@ -108,16 +117,13 @@ export const dataTeardown = defineSliceTeardown(
  * before an intervening `set` would resolve `meshColorBackup` against
  * different data than every other contribution, with nothing to catch it.
  */
-function purgeRemovedModelsBackup(
+function purgeRemovedModel<T>(
+  prior: Map<number, T> | null | undefined,
   modelId: string,
-  state: {
-    readonly meshColorBackup?: Map<number, [number, number, number, number]> | null;
-    readonly resolveGlobalIdInModel?: (modelId: string, globalId: number) => unknown;
-  },
-): Map<number, [number, number, number, number]> | null | undefined {
-  const prior = state.meshColorBackup;
+  state: { readonly resolveGlobalIdInModel?: (modelId: string, globalId: number) => unknown },
+): Map<number, T> | null | undefined {
   const resolveInModel = state.resolveGlobalIdInModel;
-  // No backup, or a state without the resolver (a slice-scoped test harness):
+  // Nothing there, or a state without the resolver (a slice-scoped test harness):
   // hand back what was there rather than deciding on a predicate we don't have.
   if (!prior || !resolveInModel) return prior;
 

@@ -111,7 +111,7 @@ export const pack23It = {
   "geometryExport.energy.exportButton": "Esporta {formatLabel}",
   "geometryExport.editCard.header": "Geometria",
   "geometryExport.editCard.positionSectionLabel": "Posizione locale al piano in m (IFC con Z verticale)",
-  "geometryExport.editCard.turnedModelHint": "Il modello è ruotato in questa vista. X, Y e Z sono gli assi del suo file.",
+  "geometryExport.editCard.turnedModelHint": "X, Y e Z seguono il posizionamento nel file. In questa vista sono ruotati.",
   "geometryExport.editCard.nudgeStepAriaLabel": "Passo di spostamento in metri",
   "geometryExport.editCard.nudgeStepOption": "±{step} m",
   "geometryExport.editCard.nonStandardPlacementHint": "L'entità ha un posizionamento non standard (rappresentazione mappata o solo 2D). Lo spostamento diretto non è supportato; Duplica ed Elimina funzionano comunque.",

@@ -189,6 +189,41 @@ describe('room for a tile when the GPU memory is full', () => {
     assert.deepEqual(reads, row(1, 17));
   });
 
+  it('starts the count again after a small tile that only lacks room for shapes', async () => {
+    // 60 of 79 pages are taken. Four and five tiles of 60 are too large, but not eight in a row: tile 6 has only two pages, and its shape has no room.
+    const { look } = run(inRow([{ pieces: 30, shapes: { 1: 8 } }, ...Array(4).fill({ pieces: 30 }), { shapes: { 2: 8 } }, ...Array(5).fill({ pieces: 30 }), { pieces: 6, products: 700 }]), { tiles: 100, shapes: 8 });
+    assert.deepEqual(await look(0), [1, 12]);
+  });
+
+  it('expects of a tile no less than any took so far', async () => {
+    // Equally large tiles of four pages, and four of them stay below 80 % of 24. Half a tile more would fit.
+    const { look, reads } = run(flat(Array(40).fill(2)), { tiles: 24 });
+    assert.deepEqual(await look(0), [1, 2, 3, 4]);
+    assert.deepEqual(reads, row(1, 12));
+  });
+
+  it('does not read a tile again with each camera move while the same ones keep it out', async () => {
+    const sizes = Array.from({ length: 40 }, (_, i) => ({ shapes: { [i + 1]: 2 }, at: 2 * i }));
+    const { look, reads } = run(sizes, { shapes: 8 });
+    const shown = await look(0);
+    for (let step = 1; step < 5; step++) {
+      assert.deepEqual(await look(step / 100), shown);
+      assert.deepEqual(reads, []);
+    }
+    // From the other end others matter more, and they are read.
+    assert.deepEqual(await look(78), [37, 38, 39, 40]);
+  });
+
+  it('remembers what kept a tile out, not what is there when the camera has moved on', async () => {
+    // Seen from 0 there is room for tiles 1 to 4 only. While tile 5 is refused, the camera jumps to the other end, and back again to look from there.
+    for (let steps = 1; steps < 40; steps++) {
+      const { look } = run(Array.from({ length: 12 }, (_, i) => ({ shapes: { [i + 1]: 2 }, at: 2 * i })), { shapes: 8 }, { wait: () => 1 });
+      await look(0, steps);
+      await look(24, steps);
+      assert.deepEqual(await look(9), [3, 4, 5, 6], `after ${steps} steps`);
+    }
+  });
+
   it('does not count tiles that could not be read', async () => {
     const { look, reads } = run(flat(Array(40).fill(2)), { tiles: 22 }, { unreadable: row(5, 12) });
     assert.deepEqual(await look(0), [1, 2, 3, 4]);

@@ -49,6 +49,7 @@ function setup(
   missing = 0,
   meshBuffer = (id: number) => encoded(id, 1),
   capacity = Infinity,
+  store?: () => Promise<boolean>,
 ) {
   const visible = new Set([0]);
   const saved: number[] = [], meshed: number[] = [], warnings: Error[] = [], uploaded: number[] = [];
@@ -59,7 +60,7 @@ function setup(
     cache: {
       readCachedTile: read,
       async readTileProducts(id) { return Uint32Array.of(id + 200); },
-      async writeCachedTile(id) { saved.push(id); return true; },
+      async writeCachedTile(id) { if (store) return store(); saved.push(id); return true; },
     },
     layer: fakeLayer(visible, capacity),
     meshers: {
@@ -172,8 +173,8 @@ describe('streaming demand (#13165)', () => {
     const s = setup(tiles, async id => store.get(id) ?? null, 0, id => { const mesh = encoded(id, 1, id); store.set(id, mesh); return mesh; });
     s.demand.update([0, 0, 0], 800, 0);
     for (let i = 0; i < 3000; i++) await setImmediate();
-    // The view is full with the first 96, and eight more in a row were too far away.
-    const found = DEFAULT_MAX_RESIDENT_TILES + 8;
+    // The view is full with the first 96, and eight more in a row were too far away. One was on its way when the last one was shown.
+    const found = DEFAULT_MAX_RESIDENT_TILES + 9;
     assert.deepEqual(s.meshed, tiles.slice(0, found).map(tile => tile.tileId));
     assert.ok(tiles.every(tile => tile.unplaced), 'the index is not changed');
     assert.deepEqual([...s.visible].sort((a, b) => a - b), tiles.slice(0, DEFAULT_MAX_RESIDENT_TILES).map(tile => tile.tileId));
@@ -186,6 +187,26 @@ describe('streaming demand (#13165)', () => {
     assert.equal(new Set(s.meshed).size, s.meshed.length);
     assert.deepEqual(s.warnings, []);
     s.controller.abort();
+  });
+
+  it('counts each tile without a position once, however it ends', async () => {
+    const tiles = Array.from({ length: 40 }, (_, i): UnboundedTileMeta => ({ ...meta(i + 1, 0), unplaced: true })), rest = async () => { for (let i = 0; i < 400; i++) await setImmediate(); };
+    // Too large for any tile, nothing to show, or not to be stored because the disk is full.
+    const tooLarge = setup(tiles, async () => null, 0, () => { throw new Error('IFC tile mesh budget exceeded'); }), empty = setup(tiles, async () => null, 1, id => encoded(id, 0));
+    for (const s of [tooLarge, empty]) {
+      s.demand.update([0, 0, 0], 800, 0);
+      await rest();
+      assert.deepEqual(s.meshed, tiles.slice(0, 8).map(tile => tile.tileId));
+      s.demand.update([1, 0, 0], 800, 1000);
+      await rest();
+      assert.deepEqual(s.meshed, tiles.slice(0, 16).map(tile => tile.tileId), 'and goes on from there');
+      s.controller.abort();
+    }
+    const far = setup(tiles, async () => null, 0, id => encoded(id, 1, 1_000_000), Infinity, async () => { throw new Error('the disk is full'); });
+    far.demand.update([0, 0, 0], 800, 0);
+    await rest();
+    assert.deepEqual([far.meshed.length, far.visible.size], [8, 1], 'the preview is all there is');
+    far.controller.abort();
   });
 
   it('goes on looking for tiles without a position as long as they come into view', async () => {
@@ -642,7 +663,12 @@ describe('streaming demand (#13165)', () => {
     demand.update([0, 0, 0], 800, 0);
     for (let i = 0; i < 2000; i++) await setImmediate();
     assert.deepEqual([...visible].sort((a, b) => a - b), tiles.slice(n).map(tile => tile.tileId), 'all places are left to the other tiles');
-    assert.equal(warnings.length, n, 'each tile that shows nothing is reported');
+    assert.equal(warnings.length, 8, 'eight in a row that show nothing are enough for one view');
+    for (let view = 1; view < 20; view++) {
+      demand.update([0, 0, view / 100], 800, view * 1000);
+      for (let i = 0; i < 100; i++) await setImmediate();
+    }
+    assert.equal(warnings.length, n, 'each tile that shows nothing is reported once');
     controller.abort();
   });
 

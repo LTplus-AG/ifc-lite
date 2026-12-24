@@ -6,8 +6,19 @@
 
 import { UNBOUNDED_INSTANCE_STRIDE } from '@ifc-lite/renderer/unbounded';
 import type { UnboundedTilePayload } from './tile-codec.js';
+import type { EncodedTile } from './unbounded-mesher-pool.js';
+
+type Point = readonly [number, number, number];
 
 const PERMANENT_TILE_BUDGET_PATTERN = /^(?:RangeError:\s*)?(?:IFC tile mesh budget exceeded|IFC product count exceeds tile budget)$/;
+
+export function center(min: Point, max: Point): [number, number, number] {
+  return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+}
+
+export function completeTile(result: EncodedTile): boolean {
+  return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
+}
 
 export function isPermanentTileBudgetError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);

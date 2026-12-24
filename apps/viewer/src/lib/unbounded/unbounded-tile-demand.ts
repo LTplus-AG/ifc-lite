@@ -9,7 +9,7 @@ import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles,
 } from './unbounded-demand-scheduler.js';
 import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.js';
-import { hasProductGeometry, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
+import { center, completeTile, hasProductGeometry, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
 import { TileSizes } from './unbounded-tile-sizes.js';
 
@@ -23,17 +23,9 @@ interface ProbeJob {
 type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
 type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>;
 
-export function center(min: Point, max: Point): [number, number, number] {
-  return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
-}
-
-export function completeTile(result: EncodedTile): boolean {
-  return !result.missingDependencies && !result.missingProducts.length && !result.failedProducts.length;
-}
-
 /** A split tile has this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
-/** After this many tiles in a row whose place was found, and none of which came into view, the search waits until the camera moves. */
+/** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
 const MAX_PLACED_IN_VAIN = 8;
 
 interface DemandOptions {
@@ -241,6 +233,8 @@ export class TileDemand {
     const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
     if (!next) return;
     this.placing = true;
+    // Each counts once, whether it is out of view, fails or has nothing to show. One that is shown starts the count again.
+    this.placedInVain++;
     this.start(next, this.place);
   }
 
@@ -254,7 +248,6 @@ export class TileDemand {
       if (signal.aborted) return;
       const err = error instanceof Error ? error : new Error(String(error));
       if (isPermanentTileBudgetError(err)) this.markPermanentFailure(id);
-      else if (job === this.place) this.placedInVain++;
       onWarning(err);
     }).finally(() => {
       this.running.delete(id);
@@ -267,7 +260,6 @@ export class TileDemand {
   private async place(tile: UnboundedTileMeta): Promise<void> {
     const { cache, signal } = this.options, ready = await this.fetch(tile, () => !signal.aborted);
     if (!ready || signal.aborted) return;
-    this.placedInVain++;
     // Before it is stored: that can fail, and the tile is to be shown all the same.
     this.attempted.delete(tile.tileId);
     if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
@@ -304,7 +296,7 @@ export class TileDemand {
   private async upload(id: number, payload: UnboundedTilePayload): Promise<boolean> {
     const { layer } = this.options;
     let left = false, done = false;
-    while (!done && this.wanted(id)) {
+    while (this.wanted(id)) {
       const spare = this.lessImportant(id);
       done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
       // At once: a load that runs beside this one may need the room.
@@ -314,7 +306,12 @@ export class TileDemand {
         this.resident.delete(key);
         left = true;
       }
-      if (!done && !await this.memoryFreed()) break;
+      if (done) break;
+      // As it is now: the view can change while this waits.
+      const beside = [...this.resident].filter(key => !spare.includes(key));
+      if (await this.memoryFreed()) continue;
+      if (layer.isFull()) this.sizes.refuse(id, beside);
+      break;
     }
     if (done) this.placedInVain = 0;
     // Where tiles left, a smaller one may fit now that did not before, or one of those that left.

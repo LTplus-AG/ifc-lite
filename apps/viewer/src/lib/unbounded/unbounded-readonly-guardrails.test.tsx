@@ -741,6 +741,17 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
     assert.match(chip.getAttribute('aria-label') ?? '', /4\.70 GiB/);
     cleanup();
 
+    const missing = () => document.querySelector('[data-unbounded-streaming-missing]')?.textContent ?? null;
+    const partly = seedUnboundedModel();
+    render(<><ViewportHud /><UnboundedStreamingBanner /></>);
+    assert.equal(missing(), null);
+    const say = (streamingPartsMissing: boolean) => act(() => useViewerStore.getState().updateModel(partly.id, { streamingPartsMissing }));
+    await say(true);
+    assert.match(missing() ?? '', /parts of the model in this view are missing.*Move closer/i, 'and says when parts are missing (#14618)');
+    await say(false);
+    assert.equal(missing(), null);
+    cleanup();
+
     seedUnboundedModel(0);
     render(<><ViewportHud /><UnboundedStreamingBanner /></>);
     const unsizedChip = document.querySelector('[data-unbounded-streaming-chip="true"]');
@@ -766,6 +777,7 @@ describe('read-only unbounded local IFC streaming guardrails (#13165)', () => {
       'unboundedStreaming.chip.title',
       'unboundedStreaming.chip.aria',
       'unboundedStreaming.chip.ariaWithSize',
+      'unboundedStreaming.partsMissing',
       'unboundedStreaming.schedule.reason',
       'unboundedStreaming.schedule.title',
       'unboundedStreaming.schedule.message',

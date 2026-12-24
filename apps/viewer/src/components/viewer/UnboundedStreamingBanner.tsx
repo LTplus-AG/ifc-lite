@@ -10,7 +10,7 @@
  * pulls zero streaming/worker/OPFS modules into eager startup chunks.
  */
 
-import { HardDrive } from 'lucide-react';
+import { HardDrive, TriangleAlert } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { formatStreamingFileSize, getUnboundedStreamingModel } from '@/store/unboundedStreaming';
@@ -22,6 +22,8 @@ export function UnboundedStreamingBanner() {
     const model = getUnboundedStreamingModel(state.models);
     return model ? (model.fileSize ?? 0) : null;
   });
+
+  const partsMissing = useViewerStore((state) => getUnboundedStreamingModel(state.models)?.streamingPartsMissing === true);
 
   if (fileSize === null) return null;
 
@@ -36,7 +38,7 @@ export function UnboundedStreamingBanner() {
   // Order 5: after edit-mode (0), level (1), section (2), measurements (3) and retained-geometry (4).
   return (
     <HudItem region="top-left" order={5}>
-      <HudSurface className="flex max-w-xs items-center px-2 py-1 text-xs">
+      <HudSurface className="flex max-w-xs flex-col gap-1 px-2 py-1 text-xs">
         <output
           title={t('unboundedStreaming.chip.title')}
           aria-label={ariaLabel}
@@ -46,6 +48,12 @@ export function UnboundedStreamingBanner() {
           <HardDrive aria-hidden className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate font-medium text-foreground">{label}</span>
         </output>
+        {partsMissing && (
+          <output data-unbounded-streaming-missing="true" className="flex items-start gap-1.5 text-foreground">
+            <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0 text-warning" />
+            <span>{t('unboundedStreaming.partsMissing')}</span>
+          </output>
+        )}
       </HudSurface>
     </HudItem>
   );

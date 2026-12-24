@@ -11,10 +11,11 @@
  * (or `/<GlobalId>` in a room shared before slots existed). That path is what
  * the mirror needs: an outbound edit names the room entity by it, and the
  * inbound apply resolves it by slot. It is not what an exported file should
- * carry: the slot is the room's namespace, not the model's, and two copies of
- * one file exported from a room must read like two exports of that file — the
- * `/<GlobalId>` paths a single-model room has always exported — so either
- * round-trips into a plain viewer and diffs against the other.
+ * carry: the slot is the room's namespace, not the model's. A slot that keeps
+ * the paths of its file verbatim gives them back as they were, so a change
+ * saved from the room can be laid over the original file (#14966). A slot from
+ * before does not say what they were; its export has `/<GlobalId>` paths, as
+ * it always had.
  *
  * Only the recipient's reconstructed models are affected. An owner's models
  * are in a room slot too (`collabRoomModels` lists them) but keep their own
@@ -31,7 +32,8 @@ export type RoomExportPathState = Pick<RoomModelTargetState, 'collabRoomId' | 'c
 /**
  * The prefix `Ifc5Exporter` should remove from `modelId`'s node paths
  * (`stripPathPrefix`), or `undefined` when nothing is to be removed: no live
- * session, not a room model, an owner's own model, or the legacy slot.
+ * session, not a room model, an owner's own model, or the legacy slot. It ends
+ * in a slash where the slash belongs to the room and not to the path.
  */
 export function roomExportPathPrefix(state: RoomExportPathState, modelId: string): string | undefined {
   // Same session gate as `roomSlotFor`: off a session no model is in a room.
@@ -41,5 +43,5 @@ export function roomExportPathPrefix(state: RoomExportPathState, modelId: string
   // The recipient's model of this slot has exactly this id; the owner's model
   // of the same slot is whatever file id the loader minted.
   if (modelId !== roomModelIdFor(state.collabRoomId, slot.slotId)) return undefined;
-  return slot.pathPrefix;
+  return slot.paths === 'verbatim' ? `${slot.pathPrefix}/` : slot.pathPrefix;
 }

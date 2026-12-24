@@ -25,7 +25,7 @@ import { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import { assembleStepBytes, assembleStepBlob } from './step-file-assembly.js';
 import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
 import { getCompleteEntityIndex, type CompleteEntityIndex } from './entity-iteration.js';
-import { bakeMutatedModels, needsBake } from './merged-bake.js';
+import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { UnitWarnings } from './merged-unit-verdict.js';
@@ -163,7 +163,7 @@ export class MergedExporter {
         );
         if (line !== null) {
           allEntityLines.push(line);
-          upgradePruning.note(line, sourceSchema);
+          upgradePruning.note(line, sourceSchema, mergeWarningLabel(model, this.models));
         } else if (enums.boundaries.leftOut(expressId + offset)) {
           upgradePruning.noteOmitted(expressId + offset);
         }
@@ -174,7 +174,7 @@ export class MergedExporter {
       isFirstModel = false;
     }
 
-    finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines));
 
@@ -182,7 +182,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, allEntityLines.length, content.byteLength,
-        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0,
+        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0, quantityWarnings,
       ),
     };
   }
@@ -306,7 +306,7 @@ export class MergedExporter {
         );
         if (line !== null) {
           allEntityLines.push(line);
-          upgradePruning.note(line, sourceSchema);
+          upgradePruning.note(line, sourceSchema, mergeWarningLabel(model, this.models));
         } else if (enums.boundaries.leftOut(expressId + offset)) {
           upgradePruning.noteOmitted(expressId + offset);
         }
@@ -329,7 +329,7 @@ export class MergedExporter {
       isFirstModel = false;
     }
 
-    finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
     const changedValues = models.flatMap(({ id }) => (baked.changedValues.get(id) ?? []).map((change) => ({ ...change, finalId: change.recordId + setup.modelOffsets.get(id)! })));
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
@@ -340,7 +340,7 @@ export class MergedExporter {
       unitWarnings,
       normalizedModelCount,
       normalizeWarnings,
-      changedValueWarnings: changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId).map(({ message }) => message),
+      changedValueWarnings: [...quantityWarnings, ...changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId).map(({ message }) => message)],
       droppedContainerCount: containerDrops?.count ?? 0,
       totalEntities,
     };

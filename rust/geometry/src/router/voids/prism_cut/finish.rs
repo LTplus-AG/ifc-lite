@@ -25,8 +25,7 @@ pub(super) fn can_adopt_refinement(boundary: ConsolidationBoundary, refined: &Me
     };
     // The finalizer tries its sliver repair only on a result the index-only
     // cleanup leaves hairline closed, so the repair counts only then. These
-    // probes skip the finalizer's weld: a bar no looser than the one before,
-    // not a prediction of the finish.
+    // probes skip the finalizer's weld, so they do not predict the finish.
     let by_index = cleaned(Mesh::clean_degenerate);
     super::directed_closed(&by_index)
         || (super::closed_enough_to_emit(&by_index)
@@ -130,15 +129,20 @@ fn repaired_finish(candidate: &Mesh, host: &Mesh, boundary: ConsolidationBoundar
         crate::progress::tick();
         repaired.clean_degenerate_watertight();
         repaired = dedup_cut_vertices(&repaired, host);
-        if !repaired.needs_degenerate_cleanup() {
-            break;
+        if is_clean(&repaired) {
+            return (super::directed_closed(&repaired) && boundary.accepts(&repaired)).then_some(repaired);
         }
     }
-    (repaired.indices.len().is_multiple_of(3)
-        && !repaired.needs_degenerate_cleanup()
-        && super::directed_closed(&repaired)
-        && boundary.accepts(&repaired))
-    .then_some(repaired)
+    None
+}
+
+/// The cleanup changes nothing more. It leaves a sliver that keeps the surface closed (#14343).
+fn is_clean(mesh: &Mesh) -> bool {
+    !mesh.needs_degenerate_cleanup() || {
+        let mut again = mesh.clone();
+        again.clean_degenerate_watertight();
+        again.indices == mesh.indices
+    }
 }
 
 /// Clean-then-weld rounds the repaired finish may take. One is the norm.
@@ -277,8 +281,7 @@ mod tests {
         let repairable = tetrahedron_with_sliver_on_one_edge();
         assert!(can_adopt_refinement(ConsolidationBoundary::Established, &repairable));
 
-        // A sliver strip no apex repair can close: a 12 micrometre face with
-        // two long sides. Dropping it opens the solid along both.
+        // No split closes the place of a 12 micrometre face with two long sides.
         let (h, n) = (0.000_012, 0.000_05);
         let (a, b, c, d) = ([0.0, n, 0.0], [1.0, n, 0.0], [1.0, n + h, 0.0], [0.0, n + h, 0.0]);
         let (e, apex) = ([0.5, 1.0, 0.0], [0.5, 0.3, 1.0]);
@@ -287,13 +290,18 @@ mod tests {
             [a, b, c], [a, c, d], [d, c, e],
             [a, apex, b], [b, apex, c], [c, apex, e], [e, apex, d], [d, apex, a],
         ] {
-            push_triangle(&mut strip, face);
+            push_triangle(&mut strip, [face[0], face[2], face[1]]);
         }
-        assert!(super::super::directed_closed(&strip), "premise: the refined mesh is closed");
         let mut cleaned = strip.clone();
         cleaned.clean_degenerate_watertight();
-        assert!(!super::super::directed_closed(&cleaned), "premise: its cleanup opens it");
-        assert!(!can_adopt_refinement(ConsolidationBoundary::Established, &strip));
+        assert_eq!(cleaned.indices, strip.indices, "the thin face stays");
+        assert!(can_adopt_refinement(ConsolidationBoundary::Established, &strip));
+        let (finished, directed) = finish_cut_verdict(strip.clone(), &strip, ConsolidationBoundary::Established).unwrap();
+        assert!(directed && finished.triangle_count() == 8, "the finish keeps it and is strictly closed");
+        let volume = crate::router::voids::geom::mesh_signed_volume(&finished);
+        assert!((volume - (h + 0.5 * (1.0 - n - h)) / 3.0).abs() < 1e-7);
+        strip.indices.truncate(21);
+        assert!(!can_adopt_refinement(ConsolidationBoundary::Established, &strip), "an open mesh");
     }
 
     #[test]

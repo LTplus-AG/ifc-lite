@@ -33,7 +33,10 @@ pub(super) fn finish(mut repaired: Mesh, host: &Mesh) -> Option<Mesh> {
     clean_void_output(&mut repaired);
     let ledger = EdgeLedger::build(&repaired, VertexKey::BitsZeroFolded, Degenerate::SkipTriangle);
     if ledger.directed_closed() {
-        return (!repaired.needs_degenerate_cleanup()).then_some(repaired);
+        if !repaired.needs_degenerate_cleanup() { return Some(repaired); }
+        // The cleanup left a sliver that closes the surface (#14343). The weld
+        // below closes it without one; the caller audits the result.
+        repaired.clean_degenerate();
     }
     let [a, b] = edge?;
     let anchored = |p: [f32; 3]| host.positions.chunks_exact(3).any(|v| v == p);

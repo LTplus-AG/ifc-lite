@@ -289,10 +289,10 @@ fn extraction_preserves_original_vertex_order_across_triangle_swaps() {
         [1.0, 0.0, 2.0],
         [1.0, 1.0, 1.25],
         [0.49996, 0.3, 1.00004],
-        [-3.0, -3.0, 0.0],
-        [-2.0, -3.0, 0.0],
-        [-3.0, -2.95, 0.0],
-        [-2.5, -2.7, 1.0],
+        [-3.0, 0.0, 0.0],
+        [-2.0, 0.0, 0.0],
+        [-3.0, 0.05, 0.0],
+        [-2.5, 0.3, 1.0],
     ];
     let tet = |base: u32| [base, base + 2, base + 1, base, base + 1, base + 3, base, base + 3, base + 2, base + 1, base + 2, base + 3];
     let make = |order: [u32; 3]| {

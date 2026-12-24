@@ -18,6 +18,7 @@ import {
   type StoredBinding,
   type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
+import { awaitStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { useViewerStore } from '@/store';
 
@@ -31,9 +32,11 @@ export async function resolvePlanCutMeshes(
   modelId: string | undefined,
   fallbackMeshes: readonly MeshData[],
 ): Promise<{ meshes: readonly MeshData[]; stored: PlanCutStored | null }> {
+  await awaitStoredSceneRead();
   if (!modelId) return { meshes: fallbackMeshes, stored: null };
+  const liveFallback = useViewerStore.getState().models.get(modelId)?.geometryResult?.meshes ?? fallbackMeshes;
   const bound = bindStoredModels([modelId]);
-  if (!bound) return { meshes: fallbackMeshes, stored: null };
+  if (!bound) return { meshes: liveFallback, stored: null };
 
   const stored = await readStoredModels(bound);
   assertBoundInPlace(bound, modelId);

@@ -20,6 +20,8 @@ import type { Workplane } from '@/lib/commands/modeling/types';
 import type { SplitMeshByZonesFn } from '@/lib/zones/split';
 import type { Zone, ZoneSet } from '@/lib/zones';
 import { zoneEvaluationIsCurrent } from '@/lib/zones/evaluation-owner';
+import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
 import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
@@ -709,5 +711,124 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
 
     assert.equal(zoneEvaluationIsCurrent(useViewerStore.getState()), false);
     assert.ok(visited <= 10_005, `expected early stop at 10,000 elements, visited ${visited}`);
+  });
+
+  it('#14770/#14752 plan cut, zone assignments, apportionment and GLB split wait during storedSceneRead and match after publish', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      recomputeZoneAssignmentsNow();
+      assert.equal(useViewerStore.getState().zoneAssignments.size, 0, 'zone assignments skip while storedSceneRead is active');
+
+      const planBox: { latest: PlanCutResult | null } = { latest: null };
+      let computeSetFn: ReturnType<typeof useZoneApportionment>['computeSet'] | null = null;
+      function Harness(): null {
+        planBox.latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
+        computeSetFn = useZoneApportionment().computeSet;
+        return null;
+      }
+      render(<Harness />);
+      assert.ok(computeSetFn);
+      assert.equal(planBox.latest?.loading, true, 'plan cut stays loading while storedSceneRead is active');
+      assert.equal(planBox.latest?.settled, false);
+
+      let emitted: Uint8Array | null = null;
+      let settledCount = 0;
+      const apportionP = computeSetFn!(ZONE_SET).then((v) => { settledCount += 1; return v; });
+      const exportP = exportZoneGeometry(ZONE_SET, 0, {
+        split: fakeSplit,
+        batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
+        emit: (bytes) => { emitted = bytes; },
+      }).then((v) => { settledCount += 1; return v; });
+
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      assert.equal(settledCount, 0, 'zone apportionment and GLB split wait while storedSceneRead is active');
+      assert.equal(emitted, null);
+
+      act(() => {
+        useViewerStore.setState({
+          models: new Map([[MODEL, reopenedModel]]),
+          ifcDataStore: reopenedModel.ifcDataStore,
+          geometryResult: reopenedModel.geometryResult,
+        });
+        endRead(true);
+      });
+
+      const [apportionment, exportResult] = await Promise.all([apportionP, exportP]);
+      const wall2 = apportionment.byElement.get(2);
+      assert.ok(wall2, 'straddler wall 2 apportioned after storedSceneRead publishes');
+      assert.equal(exportResult.ok, true, 'zone GLB split succeeds after storedSceneRead publishes');
+      assert.ok(emitted && (emitted as Uint8Array).byteLength > 0);
+
+      await waitFor(() => Boolean(planBox.latest?.settled && !planBox.latest.loading), 'plan cut settles after publish', 3000);
+      assert.equal(planBox.latest?.failed, false);
+      const cutIds = [...new Set((planBox.latest?.polygons ?? []).map((p) => p.entityId))].sort((a, b) => a - b);
+      assert.deepEqual(cutIds, [1, 2, 5]);
+    } finally {
+      endRead(true);
+      cleanup();
+    }
+  });
+
+  it('#14770/#14752 plan cut, zone apportionment and GLB split refuse without publishing when storedSceneRead is withdrawn', async () => {
+    await firstOpening([]);
+    await reopen();
+    const reopenedModel = useViewerStore.getState().models.get(MODEL)!;
+
+    useViewerStore.setState({
+      models: new Map([[MODEL, { ...reopenedModel, ifcDataStore: null, geometryResult: null }]]),
+      ifcDataStore: null,
+      geometryResult: null,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    const endRead = storedSceneDrawn({ id: MODEL, name: MODEL });
+    try {
+      const planBox: { latest: PlanCutResult | null } = { latest: null };
+      let computeSetFn: ReturnType<typeof useZoneApportionment>['computeSet'] | null = null;
+      function Harness(): null {
+        planBox.latest = usePlanCut(MODEL, 1, PLAN_WORKPLANE);
+        computeSetFn = useZoneApportionment().computeSet;
+        return null;
+      }
+      render(<Harness />);
+      assert.ok(computeSetFn);
+      assert.equal(planBox.latest?.loading, true, 'plan cut stays loading while storedSceneRead is active');
+      assert.equal(planBox.latest?.settled, false);
+
+      let emitted: Uint8Array | null = null;
+      const apportionP = computeSetFn!(ZONE_SET);
+      const exportP = exportZoneGeometry(ZONE_SET, 0, {
+        split: fakeSplit,
+        batch: async (req, onProgress) => runZoneSplitBatch(fakeSplit, { ...req, zones: req.zones as Zone[] }, onProgress),
+        emit: (bytes) => { emitted = bytes; },
+      });
+
+      act(() => { endRead(false); });
+
+      await assert.rejects(apportionP, ModelShapesChangedError);
+      await assert.rejects(exportP, ModelShapesChangedError);
+      assert.equal(emitted, null, 'no partial GLB emitted when storedSceneRead is withdrawn');
+      assert.equal(useViewerStore.getState().zoneApportionment.size, 0);
+
+      await waitFor(() => Boolean(planBox.latest && !planBox.latest.loading), 'plan cut clears loading on withdrawal', 2000);
+      assert.equal(planBox.latest?.loading, false);
+      assert.equal(planBox.latest?.polygons.length, 0);
+    } finally {
+      endRead(false);
+      cleanup();
+    }
   });
 });

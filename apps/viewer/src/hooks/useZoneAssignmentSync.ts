@@ -24,8 +24,9 @@
  * lifetime as the renderer.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
 import { gatherZoneElementBounds } from '@/lib/zones/element-bounds';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
@@ -40,6 +41,7 @@ const NO_MODEL_INPUTS: readonly unknown[] = [];
  * "recompute now" button); `useZoneAssignmentSync` is the auto-recompute
  * wiring. */
 export function recomputeZoneAssignmentsNow(): void {
+  if (storedSceneRead()) return;
   const state = useViewerStore.getState();
   if (state.zoneSets.length === 0) {
     if (state.zoneAssignments.size > 0 || state.zoneAssignmentTiming !== null) {
@@ -68,6 +70,7 @@ export function useZoneAssignmentSync(): void {
   const modelPlacement = useViewerStore((s) => s.modelPlacement);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const zoneSets = useViewerStore((s) => s.zoneSets);
+  const sceneReadRev = useSyncExternalStore(subscribeStoredSceneRead, storedSceneReadRevision);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -79,5 +82,5 @@ export function useZoneAssignmentSync(): void {
     return () => {
       if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
-  }, [modelInputs, geometryUpdateTick, modelPlacement, mutationVersion, zoneSets]);
+  }, [modelInputs, geometryUpdateTick, modelPlacement, mutationVersion, zoneSets, sceneReadRev]);
 }

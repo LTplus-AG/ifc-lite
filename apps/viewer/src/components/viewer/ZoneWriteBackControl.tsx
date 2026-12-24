@@ -39,7 +39,9 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { TranslationKey } from '@/i18n';
 import { useZoneWriteBack, zonePropertySetNamesOnElement } from '@/hooks/useZoneWriteBack';
 import { ensureZoneApportionmentAsync } from '@/hooks/zoneFacts';
+import { recomputeZoneAssignmentsNow } from '@/hooks/useZoneAssignmentSync';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { awaitZoneSceneReady } from '@/lib/zones/zone-stored-meshes';
 import { useZoneSpatialZones } from '@/hooks/useZoneSpatialZones';
 import { useZoneTableExport, type ZoneTableFormat } from '@/hooks/useZoneTableExport';
 import { emitRefusalText } from '@/lib/zones/emit-spatial-zones';
@@ -181,12 +183,13 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
             if (writingRef.current) return;
             writingRef.current = true;
             setWriting(true);
-            const before = useViewerStore.getState();
             const beforeRev = zoneSetRevision(zoneSet);
             const beforeName = zoneSet.name;
             void (async () => {
               let result: ReturnType<typeof write>;
               try {
+                await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
+                const before = useViewerStore.getState();
                 await ensureZoneApportionmentAsync(zoneSet);
                 const after = useViewerStore.getState();
                 const liveSet = after.zoneSets.find((s) => s.id === zoneSet.id);

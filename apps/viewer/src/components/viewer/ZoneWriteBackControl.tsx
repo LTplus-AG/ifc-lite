@@ -38,17 +38,13 @@ import { isMutationDenialReason, mutationDenialKey, mutationPermission, type Mut
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { TranslationKey } from '@/i18n';
 import { useZoneWriteBack, zonePropertySetNamesOnElement } from '@/hooks/useZoneWriteBack';
-import { ensureZoneApportionmentAsync } from '@/hooks/zoneFacts';
-import { recomputeZoneAssignmentsNow } from '@/hooks/useZoneAssignmentSync';
-import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { awaitZoneSceneReady } from '@/lib/zones/zone-stored-meshes';
+import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { useZoneSpatialZones } from '@/hooks/useZoneSpatialZones';
 import { useZoneTableExport, type ZoneTableFormat } from '@/hooks/useZoneTableExport';
 import { emitRefusalText } from '@/lib/zones/emit-spatial-zones';
 import {
   zonePropertySetName,
   zoneQuantitySetName,
-  zoneSetRevision,
   volumeBasisLabel,
   type VolumeBasis,
   type ZoneSet,
@@ -106,8 +102,8 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
   const denialMessage = messageFor(globalDenial ?? writeDenial ?? removePropertiesDenial ?? emitDenial ?? removeZonesDenial);
   const denialId = useId();
   const [basis, setBasis] = useState<VolumeBasis>('mesh');
-  const { write, remove } = useZoneWriteBack();
-  const { emit: emitZones, remove: removeZones } = useZoneSpatialZones();
+  const { writeAsync, remove } = useZoneWriteBack();
+  const { emitAsync: emitZonesAsync, remove: removeZones } = useZoneSpatialZones();
   const { exportTable } = useZoneTableExport();
   // A table export gathers every element and may recompute the apportionment,
   // so a second click while the first runs pays for two full gathers and
@@ -122,6 +118,8 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
   const [exportingTable, setExportingTable] = useState<ZoneTableFormat | null>(null);
   const writingRef = useRef(false);
   const [writing, setWriting] = useState(false);
+  const emittingRef = useRef(false);
+  const [emitting, setEmitting] = useState(false);
 
   const runTableExport = async (format: ZoneTableFormat) => {
     if (exportingTableRef.current) return;
@@ -183,32 +181,10 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
             if (writingRef.current) return;
             writingRef.current = true;
             setWriting(true);
-            const beforeRev = zoneSetRevision(zoneSet);
-            const beforeName = zoneSet.name;
             void (async () => {
-              let result: ReturnType<typeof write>;
+              let result: Awaited<ReturnType<typeof writeAsync>>;
               try {
-                await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
-                const before = useViewerStore.getState();
-                await ensureZoneApportionmentAsync(zoneSet);
-                const after = useViewerStore.getState();
-                const liveSet = after.zoneSets.find((s) => s.id === zoneSet.id);
-                if (
-                  !liveSet
-                  || liveSet.name !== beforeName
-                  || zoneSetRevision(liveSet) !== beforeRev
-                  || after.zoneAssignments !== before.zoneAssignments
-                  || after.models !== before.models
-                  || after.modelPlacement.revision !== before.modelPlacement.revision
-                  || after.geometryContentVersion !== before.geometryContentVersion
-                  || after.mutationVersion !== before.mutationVersion
-                ) {
-                  throw new ModelShapesChangedError({
-                    id: after.models.keys().next().value ?? before.models.keys().next().value ?? '',
-                    name: zoneSet.name,
-                  });
-                }
-                result = write(liveSet, basis);
+                result = await writeAsync(zoneSet, basis);
               } catch (error) {
                 if (error instanceof ModelShapesUnreadableError) {
                   toast.error(error.message);
@@ -312,59 +288,78 @@ export function ZoneWriteBackControl({ zoneSet }: { zoneSet: ZoneSet }) {
           variant="outline"
           size="sm"
           className="h-6 flex-1 text-2xs"
-          disabled={!!emitDenial}
+          disabled={!!emitDenial || emitting}
           aria-describedby={emitDenial ? denialId : undefined}
           title={messageFor(emitDenial) ?? t('zonesPanel.writeBack.emitZonesTitle')}
           onClick={() => {
-            const result = emitZones(zoneSet);
-            if (reportMutationDenial(result.blocked, 'zonesPanel.writeBack.collabReadOnlyEmit')) return;
-            if (result.blocked === 'no-members') {
-              toast.info(
-                result.staleRemoved > 0
-                  ? t('zonesPanel.writeBack.staleRemovedOnly', { staleRemoved: result.staleRemoved.toLocaleString() })
-                  : t('zonesPanel.writeBack.noMembersEmit'),
+            if (emittingRef.current) return;
+            emittingRef.current = true;
+            setEmitting(true);
+            void (async () => {
+              let result: Awaited<ReturnType<typeof emitZonesAsync>>;
+              try {
+                result = await emitZonesAsync(zoneSet);
+              } catch (error) {
+                if (error instanceof ModelShapesUnreadableError) {
+                  toast.error(error.message);
+                  return;
+                }
+                console.error('[zones] spatial zone emission failed', error);
+                toast.error(error instanceof Error ? error.message : String(error));
+                return;
+              } finally {
+                emittingRef.current = false;
+                setEmitting(false);
+              }
+              if (reportMutationDenial(result.blocked, 'zonesPanel.writeBack.collabReadOnlyEmit')) return;
+              if (result.blocked === 'no-members') {
+                toast.info(
+                  result.staleRemoved > 0
+                    ? t('zonesPanel.writeBack.staleRemovedOnly', { staleRemoved: result.staleRemoved.toLocaleString() })
+                    : t('zonesPanel.writeBack.noMembersEmit'),
+                );
+                return;
+              }
+              if (result.blocked === 'duplicate-set-name') {
+                // The set's name is what identifies its zones in the FILE, so two
+                // sets sharing one would each delete the other's on the next run.
+                toast.error(t('zonesPanel.writeBack.duplicateSetNameEmit', { name: zoneSet.name }));
+                return;
+              }
+              const written = result.models.filter((m) => m.zonesEmitted > 0);
+              // Every refused model is named, rather than folded into a count: in
+              // a federation the answer "which file did NOT get the zones" is the
+              // one the user has to act on.
+              const refused = result.models.filter((m) => m.refusal);
+              for (const model of refused) {
+                toast.error(emitRefusalText(model.refusal as NonNullable<typeof model.refusal>, model.modelName));
+              }
+              if (written.length === 0) {
+                // A model with no parsed store is skipped without a refusal, so
+                // without this the click produces no feedback at all.
+                if (refused.length === 0) toast.info(t('zonesPanel.writeBack.noModelForZones'));
+                return;
+              }
+              const zones = written.reduce((sum, m) => sum + m.zonesEmitted, 0);
+              const elements = written.reduce((sum, m) => sum + m.elementsReferenced, 0);
+              const replaced = written.reduce((sum, m) => sum + m.zonesReplaced, 0);
+              const successKey: TranslationKey = replaced > 0 && result.staleRemoved > 0
+                ? 'zonesPanel.writeBack.emitSuccessReplacedStale'
+                : replaced > 0
+                  ? 'zonesPanel.writeBack.emitSuccessReplaced'
+                  : result.staleRemoved > 0
+                    ? 'zonesPanel.writeBack.emitSuccessStale'
+                    : 'zonesPanel.writeBack.emitSuccess';
+              toast.success(
+                t(successKey, {
+                  zones: zones.toLocaleString(),
+                  models: written.length,
+                  elements: elements.toLocaleString(),
+                  replaced: replaced.toLocaleString(),
+                  staleRemoved: result.staleRemoved.toLocaleString(),
+                }),
               );
-              return;
-            }
-            if (result.blocked === 'duplicate-set-name') {
-              // The set's name is what identifies its zones in the FILE, so two
-              // sets sharing one would each delete the other's on the next run.
-              toast.error(t('zonesPanel.writeBack.duplicateSetNameEmit', { name: zoneSet.name }));
-              return;
-            }
-            const written = result.models.filter((m) => m.zonesEmitted > 0);
-            // Every refused model is named, rather than folded into a count: in
-            // a federation the answer "which file did NOT get the zones" is the
-            // one the user has to act on.
-            const refused = result.models.filter((m) => m.refusal);
-            for (const model of refused) {
-              toast.error(emitRefusalText(model.refusal as NonNullable<typeof model.refusal>, model.modelName));
-            }
-            if (written.length === 0) {
-              // A model with no parsed store is skipped without a refusal, so
-              // without this the click produces no feedback at all.
-              if (refused.length === 0) toast.info(t('zonesPanel.writeBack.noModelForZones'));
-              return;
-            }
-            const zones = written.reduce((sum, m) => sum + m.zonesEmitted, 0);
-            const elements = written.reduce((sum, m) => sum + m.elementsReferenced, 0);
-            const replaced = written.reduce((sum, m) => sum + m.zonesReplaced, 0);
-            const successKey: TranslationKey = replaced > 0 && result.staleRemoved > 0
-              ? 'zonesPanel.writeBack.emitSuccessReplacedStale'
-              : replaced > 0
-                ? 'zonesPanel.writeBack.emitSuccessReplaced'
-                : result.staleRemoved > 0
-                  ? 'zonesPanel.writeBack.emitSuccessStale'
-                  : 'zonesPanel.writeBack.emitSuccess';
-            toast.success(
-              t(successKey, {
-                zones: zones.toLocaleString(),
-                models: written.length,
-                elements: elements.toLocaleString(),
-                replaced: replaced.toLocaleString(),
-                staleRemoved: result.staleRemoved.toLocaleString(),
-              }),
-            );
+            })();
           }}
         >
           <Box className="h-3 w-3 mr-1" />

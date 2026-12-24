@@ -317,9 +317,7 @@ export class MutablePropertyView extends MutableOverlayState {
       + this.newEntities.size + this.tombstones.size;
   }
   getModifiedEntityCount(): number {
-    const ids = new Set<number>();
-    for (const change of this.getEffectiveChanges()) ids.add(change.entityId);
-    return ids.size;
+    return new Set(this.getEffectiveChanges().map(change => change.entityId)).size;
   }
   getEditedEntityIds(): Set<number> { return editedIds(this.overlayState()); }
   getEffectiveChanges(entityId?: number): EffectiveChange[] {

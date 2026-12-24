@@ -221,8 +221,9 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
     ['a zero axis', {}, { mapConversion: { xAxisAbscissa: 0, xAxisOrdinate: 0 } }, { reason: 'invalid', attributes: ['XAxisAbscissa', 'XAxisOrdinate'] }],
     ['a value that is no number', {}, { mapConversion: { eastings: Number.NaN } }, { reason: 'invalid', attributes: ['Eastings'] }],
     ['a geographic system', GEOGRAPHIC, undefined, { reason: 'geographic', attributes: ['Name'], value: 'EPSG:4326' }],
-    ['a geographic system under another name', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' } }, { reason: 'geographic', attributes: ['Eastings', 'Northings'] }],
-    ['a geographic system with one projected coordinate', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000 } }, { reason: 'geographic', attributes: ['Northings'] }],
+    ['a geographic system under another name', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' } }, { reason: 'geographic', attributes: ['Eastings', 'Northings', 'OrthogonalHeight'] }],
+    ['a geographic system with one projected coordinate', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, orthogonalHeight: 450 } }, { reason: 'geographic', attributes: ['Northings'] }],
+    ['a geographic system whose height has a unit of its own', GEOGRAPHIC, { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } }, { reason: 'geographic', attributes: ['OrthogonalHeight'] }],
     ['a geographic system with projected coordinates', GEOGRAPHIC, { mapConversion: { eastings: 2600000, northings: 1200000 } }, { reason: 'geographic', attributes: ['Name'], value: 'EPSG:4326' }],
   ];
   it.each(CASES)('%s', async (_name, spec, georefMutations, leftOut) => {
@@ -268,11 +269,14 @@ describe('what the format cannot hold is left out and named (#14805)', () => {
     expect((await read(write(await load({ crs: CRS('#30', name) })).content))?.projectedCRS?.name).toBe('EPSG:2056');
   });
 
-  it('writes a geographic source once its name and both coordinates were edited', async () => {
-    const georefMutations = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } };
-    const { content, leftOut } = write(await load(GEOGRAPHIC), { georefMutations });
+  it.each([
+    ['its position were edited', GEOGRAPHIC, 450],
+    ['its coordinates were edited, at height 0 in any unit', { ...GEOGRAPHIC, operation: GEOGRAPHIC.operation!.replace('400.', '0.') }, undefined],
+  ])('writes a geographic source once its name and %s', async (_name, spec, orthogonalHeight) => {
+    const georefMutations = { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000, orthogonalHeight } };
+    const { content, leftOut } = write(await load(spec), { georefMutations });
     expect(leftOut).toEqual([]);
-    expect((await read(content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: 400 });
+    expect((await read(content))?.mapConversion).toMatchObject({ eastings: 2600000, northings: 1200000, orthogonalHeight: orthogonalHeight ?? 0 });
   });
 
   it('writes a factor of zero that was edited to 1', async () => {

@@ -278,8 +278,10 @@ export function getEffectiveGeoreference(
   }
   const mapConversion = mergeMapConversion(original?.mapConversion, mutations?.mapConversion);
 
-  // Another name does not move the point: until they are edited, the degrees are no position in the new system.
-  const degrees = original?.source === 'siteLocation' ? POSITION : original?.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
+  // Another name does not move the point: until they are edited, the degrees are no position in the new system, and nor
+  // is a height in the unit of the old one, unless it is 0.
+  const degrees = original?.source === 'siteLocation' || (original?.projectedCRS?.kind === 'geographic' && original.mapConversion?.orthogonalHeight)
+    ? POSITION : original?.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
   if (mapConversion && degrees.length && projectedCRS?.name !== original?.projectedCRS?.name) {
     const unstated = unstatedPosition(original?.mapConversion, mutations?.mapConversion, degrees);
     if (unstated.length) mapConversion.unstated = unstated;

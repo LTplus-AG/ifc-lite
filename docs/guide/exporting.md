@@ -1207,7 +1207,8 @@ says what is missing, with a `reason` and the IFC attributes:
   `Northings` or `OrthogonalHeight` is not stated, when the map unit cannot be converted,
   when `Scale` is not above 0 or a factor is 0, when the X axis has no direction, or when the factors of an
   `IfcMapConversionScaled` differ by axis. An unset axis or `Scale` takes the default of IFC.
-  A geographic source is written once its name, `Eastings` and `Northings` were all edited.
+  A geographic source is written once its name, `Eastings`, `Northings` and a height other than 0
+  were all edited.
 - Nothing is written when the session edited the IFC records the values were read
   from, for example with `setAttribute` on the `IfcMapConversion` or on the length
   unit of the project. Use `georefMutations`.

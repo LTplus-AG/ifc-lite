@@ -25,7 +25,7 @@ export interface Ifc5GeoreferenceLeftOut {
    * `notCarried`: the format has no place for these attributes, and the rest is in the file. For any other reason the
    * file has no georeferencing at all.
    * `epsgCode`: the name of the reference system does not hold exactly one EPSG code.
-   * `geographic`: its coordinates are degrees, until the name, Eastings and Northings were all edited.
+   * `geographic`: its coordinates are degrees, until the name, Eastings, Northings and a height other than 0 were all edited.
    * `mapUnit`: the map unit cannot be converted to metres.
    * `incomplete`: these attributes, or the whole record, are missing.
    * `invalid`: IFCX does not allow these values, such as a Scale or a factor of 0, or an axis without a direction.
@@ -110,9 +110,10 @@ function convert(dataStore: IfcDataStore, source: GeoreferenceInfo | null, edits
   if (isGeographic && crsEdits.name === undefined) refuse('geographic', ['Name'], name);
   else if (crs && !code) refuse('epsgCode', ['Name'], name);
   else if (isGeographic && map) {
-    // A new name does not move the point: the degrees of the source would be read as metres.
-    const degrees = (['eastings', 'northings'] as const).filter((field) => mapEdits[field] === undefined);
-    if (degrees.length) refuse('geographic', degrees.map(inIfc));
+    // A new name does not move the point: the degrees of the source would be read as metres, and so would its height,
+    // which is in the HeightUnit of the old system. 0 is the same height in any unit.
+    const old = COORDINATES.filter((field) => mapEdits[field] === undefined && (field !== 'orthogonalHeight' || map[field] !== 0));
+    if (old.length) refuse('geographic', old.map(inIfc));
   }
   const projectScale = lengthUnitScale(dataStore);
   const unit = mapUnitScale(source, crsEdits.mapUnit, projectScale);

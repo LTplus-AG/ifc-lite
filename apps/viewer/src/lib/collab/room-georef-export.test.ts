@@ -78,7 +78,9 @@ const CASES: Array<[name: string, text: string, edits: GeorefMutationDataLike | 
   ['a factor of 0', step(CRS + "#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,0.,1.,1.);"), undefined, ['invalid']],
   ['the same with the edit undone', step(CRS + "#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,0.,1.,1.);"), { mapConversion: { factorX: 1, eastings: 5 } }, ['invalid']],
   ['a geographic system with a new name and one new coordinate', step(GEOGRAPHIC), { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000 } }, ['geographic|incomplete']],
-  ['a geographic system with a new name and position', step(GEOGRAPHIC), { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } }, []],
+  ['a geographic system with a new name and position, but the old height', step(GEOGRAPHIC), { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } }, ['geographic|incomplete']],
+  ['a geographic system with a new name, position and height', step(GEOGRAPHIC), { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000, orthogonalHeight: 450 } }, []],
+  ['a geographic system at height 0 with a new name and position', step(GEOGRAPHIC.replace('400.', '0.')), { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 2600000, northings: 1200000 } }, []],
   ['a new georeferencing beside the position of the site', step('', '(47,22,0),(8,32,0),400.'), { projectedCRS: { name: 'EPSG:2056' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 } }, []],
 ];
 

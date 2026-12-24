@@ -398,11 +398,11 @@ it('#14850 clash.analyze says that the placement changed when its model is moved
   const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
   const rules = [{ id: 'walls', name: 'Walls', a: 'IfcWall', b: 'IfcWall', mode: 'hard', tolerance: 0, clearance: 0 }];
   const analyze = () => dispatchMainViewerTool(host, 'viewer_operation_inspect', { operation_id: 'clash.analyze', model_id: 'A', input: { rules } }, { canEdit: () => false });
-  const undisturbed = await analyze();
-  assert.equal(undisturbed.isError, false, undisturbed.text);
   const moves = releaseWhileReading(t, place);
-  const out = await analyze();
+  const out = await analyze(); // first: a later analysis finds the shapes decoded already and reads nothing
   assert.ok(moves() > 0, 'setup: moved while the stored copy was read');
   assert.equal(out.isError, true);
   assert.match(out.text, /placement changed during clash analysis/);
+  const undisturbed = await analyze();
+  assert.equal(undisturbed.isError, false, undisturbed.text);
 });

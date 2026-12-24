@@ -13,6 +13,7 @@ import { afterEach, it, type TestContext } from 'node:test';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Renderer } from '@ifc-lite/renderer';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { useViewerStore } from '@/store';
@@ -24,6 +25,7 @@ import { gatherClashElements } from './gather-elements';
 afterEach(() => {
   setGlobalRendererRef({ current: null });
   useViewerStore.setState({ models: new Map(), mutationViews: new Map() });
+  federationRegistry.clear();
 });
 
 it('a range that grows after an instance was skipped ends the collection', async () => {
@@ -61,16 +63,19 @@ const READERS = {
   'the engine without workers': async () => (await gatherClashElements()).elements.map(({ ref }) => ref).sort((a, b) => a - b),
 };
 
-/** Walls 1 and 2 are meshes of model A; walls 101 and 102 of model B, the last one drawn as a repeated shape only. */
+/** Walls 1 and 2 are meshes of model A. `ofB`: the two walls of model B, the last one drawn as a repeated shape only. */
 async function twoModels() {
   await seedCoincidentWalls(2, 4);
-  const { models } = useViewerStore.getState(), b = models.get('B')!;
-  const [flat, repeated] = b.geometryResult!.meshes;
-  useViewerStore.setState({ models: new Map(models).set('B', { ...b, geometryResult: { ...b.geometryResult!, meshes: [flat] } }) });
+  const { models, registerModelOffset } = useViewerStore.getState(), b = models.get('B')!;
+  // Registered as a load does it: the ids of a run come from the registry, which knows no model by itself.
+  registerModelOffset('A', models.get('A')!.maxExpressId);
+  const idOffset = registerModelOffset('B', b.maxExpressId);
+  const [flat, repeated] = b.geometryResult!.meshes.map((mesh, i) => ({ ...mesh, expressId: idOffset + i + 1 }));
+  useViewerStore.setState({ models: new Map(models).set('B', { ...b, idOffset, geometryResult: { ...b.geometryResult!, meshes: [flat] } }) });
   const owner = modelIndices(useViewerStore.getState().models).get('B')!;
   const { scene } = appearanceInstanceScene([{ ...repeated, modelIndex: owner } as MeshData], repeated);
   setGlobalRendererRef({ current: { getScene: () => scene } as unknown as Renderer });
-  return { repeated, preview: scene.retainInstancedOccurrence(102, owner) };
+  return { repeated, preview: scene.retainInstancedOccurrence(repeated.expressId, owner), ofB: [flat.expressId, repeated.expressId] };
 }
 
 /** Call `during` once, when an element of A is looked at. */
@@ -82,18 +87,18 @@ function whileReadingA(t: TestContext, during: () => void): () => number {
 }
 
 it('a preview that starts while the first model is read takes no shape of the second out of a worker run', async (t) => {
-  const { preview } = await twoModels();
+  const { preview, ofB } = await twoModels();
   const read = READERS['the worker engine'];
-  assert.deepEqual(await read(), [1, 2, 101, 102], 'setup: every wall is in the run');
+  assert.deepEqual(await read(), [1, 2, ...ofB], 'setup: every wall is in the run');
   const calls = whileReadingA(t, () => preview.setSuppressed(true));
-  assert.deepEqual(await read(), [1, 2, 101, 102]);
+  assert.deepEqual(await read(), [1, 2, ...ofB]);
   assert.ok(calls() > 0, 'setup: the preview started');
 });
 
 it('without workers, such a run refuses and says what to do', async (t) => {
-  const { preview } = await twoModels();
+  const { preview, ofB } = await twoModels();
   const read = READERS['the engine without workers'];
-  assert.deepEqual(await read(), [1, 2, 101, 102], 'setup: every wall is in the run');
+  assert.deepEqual(await read(), [1, 2, ...ofB], 'setup: every wall is in the run');
   const calls = whileReadingA(t, () => preview.setSuppressed(true));
   await assert.rejects(read(), PREVIEW_OPEN);
   assert.ok(calls() > 0, 'setup: the preview started');
@@ -101,23 +106,23 @@ it('without workers, such a run refuses and says what to do', async (t) => {
 
 for (const [what, read] of Object.entries(READERS)) {
   it(`${what} refuses while a preview is open, and only then`, async () => {
-    const { preview, repeated } = await twoModels();
+    const { preview, repeated, ofB } = await twoModels();
     preview.setSuppressed(true);
     await assert.rejects(read(), PREVIEW_OPEN);
 
     const b = useViewerStore.getState().models.get('B')!, { geometryResult } = b;
     const meshes = (list: MeshData[]) => useViewerStore.setState(({ models }) => ({ models: new Map(models).set('B', { ...b, geometryResult: { ...geometryResult!, meshes: list } }) }));
     meshes([...geometryResult!.meshes, repeated]);
-    assert.deepEqual(await read(), [1, 2, 101, 102], 'applied: the replacement is a mesh of the model');
+    assert.deepEqual(await read(), [1, 2, ...ofB], 'applied: the replacement is a mesh of the model');
 
     meshes(geometryResult!.meshes);
     const edits = new MutablePropertyView(b.ifcDataStore?.properties ?? null, 'B');
     useViewerStore.setState({ mutationViews: new Map([['B', edits]]) });
     assert.ok(edits.deleteEntity(2));
-    assert.deepEqual(await read(), [1, 2, 101], 'deleted: it is meant to be gone');
+    assert.deepEqual(await read(), [1, 2, ofB[0]], 'deleted: it is meant to be gone');
 
     useViewerStore.setState({ mutationViews: new Map() });
     preview.setSuppressed(false);
-    assert.deepEqual(await read(), [1, 2, 101, 102], 'cancelled');
+    assert.deepEqual(await read(), [1, 2, ...ofB], 'cancelled');
   });
 }

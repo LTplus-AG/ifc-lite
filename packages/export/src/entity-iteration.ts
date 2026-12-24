@@ -166,8 +166,7 @@ export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: nu
  * ordered index look unordered and be sorted.
  *
  * A repeated express id keeps its last record ({@link replacedRecords}), and each
- * record dropped is reported in `warnings`. The Rust writer adds that ifc-lite
- * reads that record; here a reader can get the primary index's one instead.
+ * record dropped is reported in `warnings`, in the words of the Rust writer.
  */
 export function* writtenSourceRecords(
   index: CompleteEntityIndex,

@@ -19,6 +19,7 @@ import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
 import type { SplitMeshByZonesFn } from '@/lib/zones/split';
 import type { Zone, ZoneSet } from '@/lib/zones';
+import { zoneEvaluationIsCurrent } from '@/lib/zones/evaluation-owner';
 import { runZoneSplitBatch } from '@/workers/zoneSplit.worker';
 import { usePlanCut, type PlanCutResult } from '@/components/viewer/plan/usePlanCut';
 import { ZoneWriteBackControl } from '@/components/viewer/ZoneWriteBackControl';
@@ -686,5 +687,30 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     assert.deepEqual(wall2Moved, [25, 75]);
     const applied = await applyOp.execute({ token: preview2.token }, ctx) as { native_json: string };
     assert.ok(JSON.parse(applied.native_json).summary.written > 0);
+  });
+
+  it('zoneEvaluationIsCurrent stops collecting once the 10,000-element cap is exceeded', async () => {
+    await firstOpening([]);
+    await reopen();
+    useViewerStore.setState({ zoneSets: [ZONE_SET], zoneAssignments: new Map(), zoneApportionment: new Map() });
+    recomputeZoneAssignmentsNow();
+    assert.equal(zoneEvaluationIsCurrent(useViewerStore.getState()), true);
+
+    const store = model().ifcDataStore;
+    const origBacking = getOpfsAnalysisBacking(store);
+    assert.ok(origBacking);
+    let visited = 0;
+    const box = { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] };
+    const largeEvidence: typeof origBacking.flatEvidence = Array.from({ length: 10_500 }, (_, i) => ({
+      expressId: 1000 + i,
+      get placementAabb() {
+        visited++;
+        return box;
+      },
+    }));
+    setOpfsAnalysisBacking(store, { ...origBacking, flatEvidence: largeEvidence });
+
+    assert.equal(zoneEvaluationIsCurrent(useViewerStore.getState()), false);
+    assert.ok(visited <= 10_005, `expected early stop at 10,000 elements, visited ${visited}`);
   });
 });

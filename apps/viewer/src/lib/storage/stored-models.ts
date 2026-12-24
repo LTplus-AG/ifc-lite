@@ -70,7 +70,10 @@ export async function clearStoredModels(env: StorageEnv = navigator): Promise<Cl
     async () => {
       if (!await hasFolders(env)) return empty;
       const { touched, ...cleared } = await clearFolders(env, OPFS_CACHE_ROOT_DIR, SNAPSHOTS);
-      if (touched.size) await forgetOpfsSnapshots(touched).catch((error: unknown) => console.warn('[storage] list of copies not updated:', error));
+      if (touched.size) await forgetOpfsSnapshots(touched).catch((error: unknown) => {
+        console.warn('[storage] list of copies not updated:', error);
+        cleared.failed++; // it still names the files
+      });
       return cleared;
     },
     () => clearIfcCache(env.locks),

@@ -321,7 +321,7 @@ export const pack42It = {
   "settings.privacy.analyticsOptOutHint": "Interrompe subito l'invio di eventi di utilizzo e di errore e il conteggio delle visualizzazioni di pagina da questo browser. Dal prossimo caricamento della pagina, gli script di analisi non vengono più caricati.",
   "settings.privacy.learnMore": "Leggi la guida sulla privacy",
   "settings.storedModels.title": "Modelli memorizzati",
-  "settings.storedModels.intro": "Il visualizzatore conserva dati preparati dei modelli che apri, così la volta successiva si aprono più velocemente. I tuoi file IFC non ne fanno parte.",
+  "settings.storedModels.intro": "Il visualizzatore conserva dati preparati dei modelli che apri, e per alcuni anche una copia del contenuto del file, così la volta successiva si aprono più velocemente. Tutto resta in questo browser. I tuoi file IFC non vengono né modificati né eliminati.",
   "settings.storedModels.measuring": "Calcolo dello spazio usato…",
   "settings.storedModels.unreadable": "Non è stato possibile calcolare lo spazio usato.",
   "settings.storedModels.space": "{used} usati, di cui {free} cancellabili",

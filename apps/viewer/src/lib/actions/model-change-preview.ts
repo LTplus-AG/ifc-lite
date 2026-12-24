@@ -9,7 +9,8 @@
  */
 
 import type { ViewerState } from '@/store';
-import { mutationDenial } from '@/store/mutation-permission';
+import type { RefusalMessage } from '@/lib/refusal';
+import { mutationRefusal } from '@/store/mutation-permission';
 import type { ChangeScalar, ModelChange, ModelChangeBatch } from '@ifc-lite/ai/artifacts';
 import { resolveGlobalId } from './resolve-global-id';
 import { currentValue, modelReader, sameValue, typedChange, UNSUPPORTED_VALUE, type CurrentValue } from './model-change-values';
@@ -26,6 +27,8 @@ export interface PreviewRow {
   current?: ChangeScalar;
   /** The edit-gate refusal when status is denied. */
   denial?: string;
+  /** The same denial as a catalogue text, for the reader of the card (#14832). */
+  denialMessage?: RefusalMessage;
 }
 
 export interface ModelChangePreview {
@@ -69,9 +72,9 @@ export function previewModelChanges(state: ViewerState, input: ModelChangeBatch)
     if (!reader) return { index, change: proposed, status: 'missing-target', modelId: target.modelId, expressId: target.expressId };
     const value = currentValue(reader, target.expressId, proposed);
     const change = typedChange(proposed, value);
-    const denial = mutationDenial(state, target.modelId);
+    const denial = mutationRefusal(state, target.modelId);
     const current = value === UNSUPPORTED_VALUE ? undefined : value;
-    if (denial) return { index, change, status: 'denied', denial, modelId: target.modelId, expressId: target.expressId, current };
+    if (denial) return { index, change, status: 'denied', denial: denial.reason, denialMessage: denial.message, modelId: target.modelId, expressId: target.expressId, current };
     return { index, change, status: status(change, value), modelId: target.modelId, expressId: target.expressId, current };
   });
   const batch = { ...input, changes: rows.map((row) => row.change) };

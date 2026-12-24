@@ -15,6 +15,7 @@
  * relationships, re-meshed (#6391), one undo step.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { useViewerStore } from '@/store';
 import { addStairIn } from '@/store/slices/mutation-stair-railing';
 import { StairPlaceBar } from '@/components/viewer/tools/command/StairRailingBars';
@@ -107,7 +108,7 @@ export const STAIR_PLACE: ModelingCommand<StairPlaceGesture> = {
       Width: flight.width,
       WaistThickness: flight.waist,
     }, { batchId: tx.batchId });
-    if ('error' in placed) throw new Error(`Couldn't add the stair: ${placed.error}`);
+    if ('error' in placed) throw quotedRefusalError('editRefusal.add.stair', placed);
     const flightId = placed.flightId ?? placed.expressId;
     // The flight carries the body; selecting it shows the stair the user drew.
     return { created: [placed.expressId, flightId], deleted: [], remesh: [placed.expressId, flightId], select: [flightId] };

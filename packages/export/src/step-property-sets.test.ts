@@ -21,9 +21,8 @@
  * What did need moving is the exporter's own grab-bag file. These two are the
  * only tests in `step-exporter.test.ts` that die when this module is disabled,
  * and neither is about the exporter any more. `reuses the project length unit`
- * is the one step 2a explicitly left behind — it reaches
- * `findLengthUnitReference` through `findUnitId` on the property-set path, and
- * `findUnitId` is in this module now.
+ * is the one step 2a explicitly left behind — it finds the unit on the
+ * property-set path, with `unitChoices` of the parser.
  *
  * Their `describe` and `it` names are unchanged, so the suite reports the same
  * full test names as it did before the move.

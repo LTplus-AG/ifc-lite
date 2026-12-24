@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { isListingSetRecords } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import { setRecords } from './current-property-sets.js';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
@@ -53,6 +55,7 @@ export function readEntityQuantities(
     store: IfcDataStore, entityId: number, view?: MetadataReadView,
 ): CollectedQuantitySet[] {
     if (!store.onDemandQuantityMap || !store.source?.length) return store.quantities.getForEntity(entityId);
+    if (isListingSetRecords()) return setRecords(store, 'IFCELEMENTQUANTITY', entityId, view);
     const ids = store.onDemandQuantityMap.get(entityId);
     return ids?.length ? readOccurrenceQuantities(store, ids, view) : [];
 }

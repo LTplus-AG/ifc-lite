@@ -190,4 +190,32 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15076 a deleted set and a
       }
     });
   });
+
+  /** #34 and #31 have the name of the deleted set, and nothing a reader shows: only a complex quantity, and no property. */
+  const withoutValues = model(schema)
+    .replace(/^(#34=.*'),\$,'Q2'(.*)\(#36,#33\)/m, "$1,$,'Q'$2(#37)").replace(/^(#31=.*'),\$,'P2'(.*)\(#30,#28\)/m, "$1,$,'P'$2()")
+    .replace('ENDSEC;\nEND-', "#37=IFCPHYSICALCOMPLEXQUANTITY('G',$,(#36),'layer',$,$);\nENDSEC;\nEND-");
+
+  it.each(['property', 'quantity'] as const)('a %s set without a value to show is deleted with the others of its name', async kind => {
+    const { record, otherRecord, remove, read } = kinds[kind];
+    const s = await open(withoutValues);
+    const deletion = remove(s);
+    s.view.setAttribute(record, 'Name', 'R');
+    const relations = () => save(s, schema).split('\n').filter(line => line.includes('=IFCRELDEFINESBYPROPERTIES('));
+    const named = () => relations().filter(line => line.includes(`,(#1),#${record})`) || line.includes(`,(#1),#${otherRecord})`));
+    expect(named()).toEqual([]);
+    expect(relations().some(line => line.includes(`,(#40),#${record})`))).toBe(true);
+    s.view.replayRecord(deletion, 'undo', () => s.view.restoreSetOverlay(deletion.setOverlay!.before));
+    expect(named().some(line => line.includes(`,#${record})`))).toBe(true);
+    expect(read(s)).toHaveLength(1);
+  });
+
+  it('a replayed deletion of a quantity set of a type holds when the reader gives the sets of relations only, as in the viewer', async () => {
+    const [edited, s] = [await open(model(schema)), await open(model(schema))];
+    edited.view.deleteQuantitySet(50, 'Q');
+    s.view.setQuantityExtractor((id, live) => extractQuantitiesOnDemand(s.store, id, live));
+    s.view.importMutations(edited.view.exportMutations());
+    s.view.setAttribute(53, 'Name', 'R');
+    expect(/^#50=IFCWALLTYPE\([^(]*\(([^)]*)\)/m.exec(save(s, schema))![1]).toBe('#51,#52,#54');
+  });
 });

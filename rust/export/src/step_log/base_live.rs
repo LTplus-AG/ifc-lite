@@ -22,6 +22,7 @@ use super::super::extract::extract_entity;
 use super::super::jsval::JsVal;
 use super::super::overlay::Overlay;
 use super::super::pass::{apply_record_edits, RecordEdits};
+use super::super::renamed_deletions::{SetRecord, NAME_SLOT};
 use super::{refs, BaseSets, Live, PSet, HAS_PROPERTIES_SLOT};
 
 /// `PREDEFINED_PROPERTY_SET_CLASSES`.
@@ -67,8 +68,19 @@ impl BaseSets<'_, '_> {
     /// `readPropertySets(store, id, view)` and the predefined sets beside them.
     pub(super) fn read_live(&mut self, o: &Overlay, id: u32) -> Live {
         let Some((ty, attrs)) = self.live(o, id) else { return Live::default() };
+        let (own, related) = self.definitions(o, id, &ty, &attrs);
+        let psets = if is_type_class(&ty) { self.type_sets(o, &own, &related) } else { self.psets_from_ids(o, &related) };
+        let mut predefined = Vec::new();
+        for pid in own.iter().chain(related.iter().filter(|p| !own.contains(p))) {
+            predefined.extend(self.predefined_set(o, *pid));
+        }
+        Live { revision: o.entity_revision, psets, predefined }
+    }
+
+    /// `definitions`: the sets a type owns, and those related to `id` now.
+    fn definitions(&mut self, o: &Overlay, id: u32, ty: &str, attrs: &[JsVal]) -> (Vec<u32>, Vec<u32>) {
         let mut own: Vec<u32> = Vec::new();
-        if is_type_class(&ty) {
+        if is_type_class(ty) {
             for pid in refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())) {
                 if !own.contains(&pid) {
                     own.push(pid);
@@ -84,12 +96,30 @@ impl BaseSets<'_, '_> {
                 }
             }
         }
-        let psets = if is_type_class(&ty) { self.type_sets(o, &own, &related) } else { self.psets_from_ids(o, &related) };
-        let mut predefined = Vec::new();
-        for pid in own.iter().chain(related.iter().filter(|p| !own.contains(p))) {
-            predefined.extend(self.predefined_set(o, *pid));
+        (own, related)
+    }
+
+    /// `setRecords`: every set record of `id`, in the file or now, under the
+    /// name it has now, also one without a readable value (#15076).
+    pub(crate) fn set_records(&mut self, o: &Overlay, id: u32, quantity: bool) -> Vec<SetRecord> {
+        let Some((ty, attrs)) = self.live(o, id) else { return Vec::new() };
+        let (mut ids, related) = self.definitions(o, id, &ty, &attrs);
+        for &rel in self.rels_of.get(&id).into_iter().flatten() {
+            let defs = self.src.entity(rel).map(|(_, a)| refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())));
+            ids.extend(defs.unwrap_or_default());
         }
-        Live { revision: o.entity_revision, psets, predefined }
+        ids.extend(related);
+        let class = if quantity { "IFCELEMENTQUANTITY" } else { "IFCPROPERTYSET" };
+        let mut records: Vec<SetRecord> = Vec::new();
+        for set in ids {
+            if records.iter().any(|r| r.id == set) {
+                continue;
+            }
+            let Some((_, attrs)) = self.live(o, set).filter(|(ty, _)| ty == class) else { continue };
+            let text = |at: usize| attrs.get(at).and_then(JsVal::as_str).unwrap_or("");
+            records.push(SetRecord { id: set, name: text(NAME_SLOT).to_string(), identified: !text(0).trim().is_empty() });
+        }
+        records
     }
 
     /// `relations(…, 'IFCRELDEFINESBYPROPERTIES')`: the source relationships

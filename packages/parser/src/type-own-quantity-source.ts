@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { RelationshipType } from '@ifc-lite/data';
+import { isListingSetRecords, RelationshipType } from '@ifc-lite/data';
 import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-order.js';
+import { setRecords } from './current-property-sets.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities } from './current-type-quantities.js';
@@ -96,6 +97,7 @@ export function extractTypeEntityOwnQuantities(
     typeId: number,
     view?: MetadataReadView,
 ): Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> {
+    if (isListingSetRecords() && store.source?.length) return setRecords(store, 'IFCELEMENTQUANTITY', typeId, view);
     if (view) return currentTypeOwnQuantities(store, typeId, view);
     return sourceTypeQuantities(store, typeId)?.quantities ?? [];
 }

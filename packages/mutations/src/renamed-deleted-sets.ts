@@ -12,6 +12,7 @@
  * of the records they hide, which follow a record whatever it is called.
  */
 
+import { listSetRecords } from '@ifc-lite/data';
 import { detachKey, isReadOnly, type DetachedSet, type DetachedSets } from './detached-sets.js';
 import type { JournalScope } from './settled-journal.js';
 import { attributeKey, type AttributeMutation, type IfcAttributeValue, type PropertyMutation, type QuantityMutation, type SetOverlaySnapshot } from './types.js';
@@ -46,9 +47,10 @@ const known = new WeakMap<object, DeletionOwners>();
 
 const entityOf = (key: string): number => Number(key.slice(0, key.indexOf(':')));
 
-/** The sets of the file under the names they have now, also when the extractor reads the file alone. */
+/** The set records of an element under the names they have now, also when the extractor reads the file alone,
+ * and also those it has no value to show for. */
 const setsOf = (ctx: RenamedDeletionContext, kind: Kind, id: number): SourceSet[] =>
-  (kind === 'property' ? ctx.sourcePropertySets(id) : ctx.sourceQuantitySets(id)).map(set => {
+  listSetRecords<SourceSet[]>(() => kind === 'property' ? ctx.sourcePropertySets(id) : ctx.sourceQuantitySets(id)).map(set => {
     const { globalId, predefined, expressId } = set as SourceSet; // The record id is not enumerable.
     if (expressId === undefined) return set;
     const edited = ctx.positionalAttrMutations.get(expressId)?.get(2)

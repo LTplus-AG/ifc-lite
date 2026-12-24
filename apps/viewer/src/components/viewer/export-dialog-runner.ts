@@ -246,10 +246,10 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       // Named for the first model: `keep-first` makes its IfcProject the merged file's.
       downloadFile(result.content, modelExportFilename(mergeInputs[0]?.name ?? '', 'ifc', '_merged'), 'text/plain');
 
-      const state = useViewerStore.getState();
-      const scheduleRefusal = applyMutations ? mergedScheduleRefusal(mergeInputs, schema, { ...state, loadedModelCount: state.models.size }) : null;
-      const leftOut = [mergeSkipNotice(skipped, t), scheduleRefusal && scheduleRefusalNotice(scheduleRefusal)].filter(Boolean).join(' ');
-      const msg = mergedExportSummary(result.stats, leftOut, prepared.warnings.length > 0, t);
+      const scheduleRefusal = applyMutations ? mergedScheduleRefusal(mergeInputs, schema, { ...useViewerStore.getState(), loadedModelCount: models.size }) : null;
+      // As for a single model: the dialog keeps saying it, and this message stays until it is dismissed.
+      if (scheduleRefusal) toast.error(scheduleRefusalNotice(scheduleRefusal));
+      const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
       return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings], t);
     }

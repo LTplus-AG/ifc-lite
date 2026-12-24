@@ -11,7 +11,7 @@
  */
 
 import { resolve as translate } from '@/i18n/registry';
-import { parseSourceHeader, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 
 /** Text keys, so that the reason and what the person reads cannot differ. */
 export type ScheduleRefusal = 'notices.export.scheduleNotInIfc2x3' | 'notices.export.scheduleDatesFromIfc2x3' | 'notices.export.scheduleNotInMerged';
@@ -44,11 +44,4 @@ export function scheduleRefusalNotice(refusal: ScheduleRefusal): string {
   // The reason for a merged file already says how to keep the changes.
   if (refusal === 'notices.export.scheduleNotInMerged') return translate(refusal);
   return `${translate(refusal)} ${translate('notices.export.everythingElse')}`;
-}
-
-/** The schema the header of a STEP file names, read by the parser: a text in the header can contain `ENDSEC;`. */
-export function stepFileSchema(content: string | Uint8Array): string {
-  // The parser reads no more than this of a header; the rest of a large file need not be encoded.
-  const bytes = typeof content === 'string' ? new TextEncoder().encode(content.slice(0, 256 * 1024)) : content;
-  return parseSourceHeader(bytes)?.schemaIdentifiers[0]?.trim() ?? '';
 }

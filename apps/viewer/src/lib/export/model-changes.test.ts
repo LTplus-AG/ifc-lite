@@ -440,6 +440,13 @@ describe('buildChangedArtifacts', () => {
     assert.strictEqual(result.scheduleSpliced, true);
   });
 
+  it('does not claim the schedule when the exporter left the content unchanged', async () => {
+    const { deps } = fakeDeps({ exportStep: async () => ({ content: 'STEP', ext: 'ifc', mime: 'text/plain', scheduleWritten: false }) });
+    const state = mkState({ models: new Map([['a', mkModel('a', 'a.ifc')]]), scheduleData: mkSchedule([0]), scheduleSourceModelId: 'a' });
+    const result = await buildChangedArtifacts(state, deps);
+    assert.deepStrictEqual([result.files.length, result.scheduleSpliced], [1, false]);
+  });
+
   it('rewrites the schedule source to the target when the original source is null', async () => {
     // Unattributed schedule (null source) must still splice into a real target,
     // with the source rewritten so the STEP gate matches (not relying on the

@@ -20,7 +20,7 @@
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
 import { toast } from '@/components/ui/toast-store';
 import { hasScheduleChanges, injectScheduleIntoStep } from './export-schedule-inject.js';
-import { scheduleRefusal, scheduleRefusalNotice, stepFileSchema, type ScheduleRefusal } from './schedule-refusal.js';
+import { scheduleRefusal, scheduleRefusalNotice, type ScheduleRefusal } from './schedule-refusal.js';
 
 export interface ExportScheduleState {
   /** In-memory schedule — generated tasks, edits, or parsed+untouched. */
@@ -33,7 +33,7 @@ export interface ExportScheduleState {
    * generate dialog didn't explicitly attribute one).
    */
   scheduleSourceModelId: string | null;
-  /** Loaded model count when known; unattributed schedules apply only when <= 1. */
+  /** Loaded model count when known; unattributed schedules apply only when <= 1, and emptied ones only at 0. */
   loadedModelCount?: number;
 }
 
@@ -48,7 +48,8 @@ export interface ExportResultLike {
 export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState, source: IfcDataStore | null | undefined): boolean {
   if (state.scheduleSourceModelId !== modelId) {
     if (state.scheduleSourceModelId !== null) return false;
-    if (state.loadedModelCount !== undefined ? state.loadedModelCount > 1 : !(state.scheduleData?.tasks.length)) return false;
+    // An emptied schedule without an owner must not delete the schedule of a model it may never have belonged to.
+    if (!state.scheduleData?.tasks.length ? state.loadedModelCount !== 0 : (state.loadedModelCount ?? 1) > 1) return false;
   }
   return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited, source);
 }
@@ -79,7 +80,9 @@ export function mergedScheduleRefusal(
  * Splice the pending schedule into the exporter's output.
  *
  * Input: the raw `result.content` from `StepExporter.export()` (which
- * may be text or bytes) + the model + the current schedule state.
+ * may be text or bytes) + the model + the current schedule state + the
+ * schema the exporter was asked to write. It is not read from the header:
+ * texts in there can hide it.
  *
  * Output: the same `content` shape (string → string, Uint8Array →
  * Uint8Array) with the schedule either (a) left alone — no pending
@@ -92,14 +95,23 @@ export function mergedScheduleRefusal(
  *   • match if `scheduleSourceModelId === modelId` (federated session)
  *   • match if `scheduleSourceModelId === null` AND single-model (`loadedModelCount <= 1`),
  *     or omitted `loadedModelCount` with pending tasks (legacy fallback)
+ *   • an emptied schedule with a null source matches only the single-model store (`loadedModelCount === 0`)
  */
 export function spliceScheduleIntoExport(
   result: ExportResultLike,
   modelId: string,
   dataStore: IfcDataStore,
   state: ExportScheduleState,
+  targetSchema: string,
 ): ExportResultLike {
   if (!hasScheduleChangesForModel(modelId, state, dataStore)) return result;
+
+  // Before the decode: a file whose schedule stays as it is need not fit into one string.
+  const refusal = scheduleRefusal(targetSchema, dataStore, state.scheduleIsEdited === true);
+  if (refusal) {
+    toast.error(scheduleRefusalNotice(refusal));
+    return { ...result, scheduleRefused: refusal };
+  }
 
   // STEP is textual by spec but the underlying exporter sometimes
   // returns Uint8Array (pre-encoded bytes). Decode on the way in,
@@ -109,11 +121,6 @@ export function spliceScheduleIntoExport(
   const stepText = typeof raw === 'string'
     ? raw
     : new TextDecoder('utf-8', { fatal: false }).decode(raw);
-  const refusal = scheduleRefusal(stepFileSchema(raw), dataStore, state.scheduleIsEdited === true);
-  if (refusal) {
-    toast.error(scheduleRefusalNotice(refusal));
-    return { ...result, scheduleRefused: refusal };
-  }
   const injected = injectScheduleIntoStep(
     stepText,
     state.scheduleData ?? null,

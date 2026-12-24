@@ -61,7 +61,7 @@ export async function exportChangedModelToStep(
 
   let exported: ExportResultLike = { content: result.content };
   if (invocation.scheduleState) {
-    exported = spliceScheduleIntoExport(exported, modelId, dataStore, invocation.scheduleState);
+    exported = spliceScheduleIntoExport(exported, modelId, dataStore, invocation.scheduleState, invocation.schema);
   }
 
   return { ...await packagePortableIfcAsync(modelId, exported.content, serialized.resources), scheduleWritten: exported.scheduleWritten };

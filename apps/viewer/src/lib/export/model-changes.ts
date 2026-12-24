@@ -141,10 +141,9 @@ function scheduleChangeCount(state: ChangesExportState): number {
   return state.scheduleIsEdited === true ? 1 : 0;
 }
 
-/** A model the STEP schedule splice can actually write into, and that the schedule changes. */
-function isSpliceCapable(state: ChangesExportState, m: ResolvedModel | null): boolean {
-  return m != null && m.schemaVersion !== 'IFC5' && m.ifcDataStore != null && m.ifcDataStore.sourceKind !== 'tabular'
-    && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, m.ifcDataStore);
+/** A model the STEP schedule splice can actually write into. */
+function isSpliceCapable(m: ResolvedModel | null): boolean {
+  return m != null && m.schemaVersion !== 'IFC5' && m.ifcDataStore != null && m.ifcDataStore.sourceKind !== 'tabular';
 }
 
 /**
@@ -159,6 +158,7 @@ function isSpliceCapable(state: ChangesExportState, m: ResolvedModel | null): bo
  *   - attributed source that is removed / IFC5 / native -> null (do NOT
  *     misattribute the schedule to an unrelated model; it's neither counted nor
  *     claimed as exported)
+ *   - unattributed (null source) without tasks -> null, except in the single-model store
  *   - unattributed (null source) -> the first splice-capable candidate, else null
  *
  * `buildChangedArtifacts` rewrites the passed schedule state's source id to this
@@ -170,11 +170,15 @@ function resolveScheduleTarget(state: ChangesExportState, candidates: string[]):
 
   const src = state.scheduleSourceModelId;
   if (src != null) {
-    return candidates.includes(src) && isSpliceCapable(state, resolveModel(state, src)) ? src : null;
+    const owner = candidates.includes(src) ? resolveModel(state, src) : null;
+    return isSpliceCapable(owner) && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited === true, owner?.ifcDataStore) ? src : null;
   }
+  // An emptied schedule without an owner deletes nothing: the tasks in a model may never have belonged to it.
+  if (!state.scheduleData?.tasks.length && (state.models.size > 0
+    || !hasScheduleChanges(state.scheduleData, true, state.ifcDataStore))) return null;
 
   for (const id of candidates) {
-    if (isSpliceCapable(state, resolveModel(state, id))) return id;
+    if (isSpliceCapable(resolveModel(state, id))) return id;
   }
   return null;
 }

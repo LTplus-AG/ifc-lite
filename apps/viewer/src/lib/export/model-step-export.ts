@@ -55,7 +55,7 @@ export async function exportModelStep(input: {
     exported = await exportSectionedStep(bytes, input.section);
   }
   const spliced = spliceSchedule
-    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule)
+    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema)
     : exported;
   return {
     content: spliced.content,

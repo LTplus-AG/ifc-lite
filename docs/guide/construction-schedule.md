@@ -46,7 +46,7 @@ Edits stay in the viewer until you export the model to IFC, which writes them in
 
 IFClite cannot write a schedule to an IFC2X3 file. When you export to IFC2X3, your generated, imported or edited schedule is left out, the schedule in the source file stays as it is, and everything else is exported. The same applies when you edit the schedule of an IFC2X3 file and export it to IFC4 or IFC4X3, because its dates would be lost. The export dialog says so before the export, and a message appears after it. When the schedule is the only change, **Export modified IFC** writes no file and gives the reason.
 
-A merged export of several models never contains schedule changes. The dialog says so before and after the export. To keep them, export the model on its own to IFC4 or IFC4X3.
+A merged export of several models never contains schedule changes. The dialog says so before and after the export. To keep them, export the model on its own to IFC4 or IFC4X3. Only an edited schedule from an IFC2X3 file is left out there too.
 
 ## Timeline and playback
 

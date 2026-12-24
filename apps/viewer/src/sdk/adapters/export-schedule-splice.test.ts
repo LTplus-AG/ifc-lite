@@ -76,7 +76,7 @@ test('splices into Uint8Array content (the regression that shipped)', () => {
     scheduleData: genSchedule(),
     scheduleIsEdited: false,
     scheduleSourceModelId: 'modelA',
-  });
+  }, 'IFC4');
   // Output must remain bytes (contract: preserve caller's content type)…
   assert.ok(out.content instanceof Uint8Array, 'bytes in → bytes out');
   // …and the schedule lines must be present in the decoded text.
@@ -91,7 +91,7 @@ test('preserves string content type when exporter returns text', () => {
     scheduleData: genSchedule(),
     scheduleIsEdited: false,
     scheduleSourceModelId: 'modelA',
-  });
+  }, 'IFC4');
   assert.strictEqual(typeof out.content, 'string', 'string in → string out');
   assert.match(out.content as string, /=IFCWORKSCHEDULE\(/);
 });
@@ -105,11 +105,11 @@ test('null sourceModelId + in-memory schedule still splices (single-model fallba
     scheduleData: genSchedule(),
     scheduleIsEdited: false,
     scheduleSourceModelId: null,
-  });
+  }, 'IFC4');
   assert.match(out.content as string, /=IFCTASK\(/);
   const multi = spliceScheduleIntoExport(result, 'modelB', STUB_STORE, {
     scheduleData: genSchedule(), scheduleIsEdited: false, scheduleSourceModelId: null, loadedModelCount: 2,
-  });
+  }, 'IFC4');
   assert.strictEqual(multi.content, SAMPLE_STEP);
 });
 
@@ -119,7 +119,7 @@ test('sourceModelId mismatch skips the splice (federation safety)', () => {
     scheduleData: genSchedule(),
     scheduleIsEdited: false,
     scheduleSourceModelId: 'modelA', // different model!
-  });
+  }, 'IFC4');
   assert.strictEqual(out.content, SAMPLE_STEP, 'foreign schedule is not spliced');
 });
 
@@ -129,7 +129,7 @@ test('no schedule + no edit flag is a no-op', () => {
     scheduleData: null,
     scheduleIsEdited: false,
     scheduleSourceModelId: null,
-  });
+  }, 'IFC4');
   assert.strictEqual(out.content, SAMPLE_STEP);
 });
 
@@ -140,19 +140,19 @@ test('an attributed but untouched schedule preserves the original STEP bytes', (
   schedule.tasks[0].expressId = 42;
   const out = spliceScheduleIntoExport({ content: bytes }, 'modelA', STUB_STORE, {
     scheduleData: schedule, scheduleIsEdited: false, scheduleSourceModelId: 'modelA',
-  });
+  }, 'IFC4');
   assert.deepEqual(out.content, bytes);
 });
 
-test('unattributed edited empty schedule strips only in single-model sessions', () => {
+test('unattributed edited empty schedule strips only in the single-model store', () => {
   const withTask = SAMPLE_STEP.replace('#11=IFCWALL', "#12=IFCTASK('t1',#10,'Old',$,$,$,$,$,$,.F.,$,$,$);\n#11=IFCWALL");
   const empty = { hasSchedule: true, workCalendars: [], workSchedules: [], tasks: [], sequences: [] };
-  for (const loadedModelCount of [0, 1]) {
-    const out = spliceScheduleIntoExport({ content: withTask }, 'modelA', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount });
+  for (const loadedModelCount of [0]) {
+    const out = spliceScheduleIntoExport({ content: withTask }, 'modelA', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount }, 'IFC4');
     assert.doesNotMatch(out.content as string, /=IFCTASK\(/);
   }
-  for (const loadedModelCount of [2, undefined]) {
-    const out = spliceScheduleIntoExport({ content: withTask }, 'modelB', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount });
+  for (const loadedModelCount of [1, 2, undefined]) {
+    const out = spliceScheduleIntoExport({ content: withTask }, 'modelB', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount }, 'IFC4');
     assert.strictEqual(out.content, withTask);
   }
 });
@@ -190,7 +190,7 @@ for (const [schema, lags, expected, notice] of [
       useViewerStore.getState().setScheduleData(extractScheduleOnDemand(store));
       const exported = (): string => {
         const { scheduleData, scheduleIsEdited } = useViewerStore.getState();
-        return spliceScheduleIntoExport({ content: step }, 'm', store, { scheduleData, scheduleIsEdited, scheduleSourceModelId: 'm' }).content as string;
+        return spliceScheduleIntoExport({ content: step }, 'm', store, { scheduleData, scheduleIsEdited, scheduleSourceModelId: 'm' }, 'IFC4').content as string;
       };
       const rename = (name: string): void => useViewerStore.getState().updateTask('0Task00000000000000020', { name });
       const check = async (name: string): Promise<void> => {
@@ -210,7 +210,10 @@ for (const [schema, lags, expected, notice] of [
       assert.equal(exported(), step, 'a schedule without edits is left alone');
       useViewerStore.getState().redoScheduleEdit();
       await check('Excavate, phase 1');
-      if (notice) assert.match(getToasts()[0]!.message, notice);
+      if (notice) {
+        assert.match(getToasts()[0]!.message, notice);
+        assert.equal(getToasts()[0]!.type, 'error', 'stays until it is dismissed');
+      }
       else assert.deepEqual(getToasts(), []);
     } finally {
       useViewerStore.setState(original, true);
@@ -224,10 +227,28 @@ test('an export that could not write the schedule does not report lost lags', as
   const store = await parseStep(step);
   const schedule = { scheduleData: extractScheduleOnDemand(store), scheduleIsEdited: true, scheduleSourceModelId: 'm' };
   clearToasts();
-  const { content } = spliceScheduleIntoExport({ content: step.replaceAll('ENDSEC;', '') }, 'm', store, schedule);
+  const { content } = spliceScheduleIntoExport({ content: step.replaceAll('ENDSEC;', '') }, 'm', store, schedule, 'IFC4');
   assert.doesNotMatch(content as string, /IFCRELSEQUENCE/);
   assert.deepEqual(getToasts(), []);
-  spliceScheduleIntoExport({ content: step }, 'm', store, schedule);
+  spliceScheduleIntoExport({ content: step }, 'm', store, schedule, 'IFC4');
   assert.equal(getToasts().length, 1);
   clearToasts();
+});
+
+test('says whether the schedule is in the file', () => {
+  const state = { scheduleData: genSchedule(), scheduleIsEdited: false, scheduleSourceModelId: 'm' };
+  assert.equal(spliceScheduleIntoExport({ content: SAMPLE_STEP }, 'm', STUB_STORE, state, 'IFC4').scheduleWritten, true);
+  const unclosed = SAMPLE_STEP.replaceAll('ENDSEC;', '');
+  const out = spliceScheduleIntoExport({ content: unclosed }, 'm', STUB_STORE, state, 'IFC4');
+  assert.deepEqual([out.content, out.scheduleWritten], [unclosed, false]);
+});
+
+test('hands a file back without decoding it when its schedule is left out', (t) => {
+  // A decoded file must fit into one string, which a very large model does not.
+  t.mock.method(TextDecoder.prototype, 'decode', () => { throw new RangeError('Invalid string length'); });
+  const content = new TextEncoder().encode(SAMPLE_STEP);
+  const state = { scheduleData: genSchedule(), scheduleIsEdited: false, scheduleSourceModelId: 'm' };
+  const out = spliceScheduleIntoExport({ content }, 'm', STUB_STORE, state, 'IFC2X3');
+  assert.equal(out.content === content, true);
+  assert.equal(out.scheduleRefused, 'notices.export.scheduleNotInIfc2x3');
 });

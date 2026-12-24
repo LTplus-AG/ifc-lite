@@ -8,6 +8,7 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { advance, click, press, render, cleanup, waitFor } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
@@ -80,12 +81,19 @@ describe('export dialog with schedule changes that cannot be written', () => {
       useViewerStore.setState({ ...fixtureModels(...models), dirtyModels: new Set(), scheduleData: schedule, scheduleIsEdited: false, scheduleSourceModelId });
       openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
       await chooseMerged();
-      const check = () => { if (note) assert.match(shellText(), note); else assert.doesNotMatch(shellText(), /Schedule changes are not exported/); };
+      getToasts().forEach((item) => dismiss(item.id));
+      const check = () => {
+        assert.equal(shellText().split('Schedule changes are not exported').length - 1, note ? 1 : 0, shellText());
+        if (note) assert.match(shellText(), note);
+      };
       check();
       click(exportButton());
       await waitFor(() => downloadedNames().length === 1, 'the merged file did not download');
       assert.match(shellText(), /Merged 2 models/);
       check();
+      const errors = getToasts().filter((item) => item.type === 'error');
+      assert.equal(errors.length, note ? 1 : 0);
+      if (note) assert.match(errors[0].message, note);
       cleanup(); clearDownloads();
     }
   });

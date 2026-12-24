@@ -116,7 +116,8 @@ function serializeAndSpliceSchedule(
   const spliced = spliceBeforeEndSec(stepContent, result.lines);
   // Only an export that wrote the dependencies can have lost their lags.
   if (spliced !== stepContent && result.stats.lagsNotWritten > 0) {
-    toast.info(translate('notices.export.lostLags', { count: result.stats.lagsNotWritten }));
+    // An error stays until it is dismissed; the file may still need time before its download.
+    toast.error(translate('notices.export.lostLags', { count: result.stats.lagsNotWritten }));
   }
   return spliced;
 }

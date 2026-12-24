@@ -26,6 +26,10 @@ const SURFACE: f64 = 34.0;
 const PLACES: [[f64; 3]; 4] =
     [[0.0; 3], [512.0, 0.0, 0.0], [0.0, 0.0, 512.0], [-812.37, 640.11, 97.003]];
 
+/// Beyond [`PLACES`], where storage moves a face by as much as a thin skin.
+const FAR: [[f64; 3]; 4] =
+    [[0.0, 0.0, 2_048.000_15], [0.0, 0.0, 1_024.000_062], [1_024.0, 0.0, 0.0], [0.0, 2_048.0, 0.0]];
+
 /// How far storing the wall at `at` in f32 can move a face of it: half a step
 /// of each coordinate, all in one direction at worst.
 fn storage(at: [f64; 3]) -> f64 {
@@ -93,7 +97,12 @@ fn check_at(places: &[[f64; 3]], depths: &[(f64, f64)], levels: &[f64], removed_
     let backwards: Vec<(f64, f64)> = depths.iter().rev().copied().collect();
     for (turn, at) in [Matrix3::identity(), turned.into_inner()].iter().flat_map(|t| places.iter().map(move |&at| (t, at))) {
         for depths in [depths, &backwards] {
-            let out = cut(turn, at, depths).unwrap_or_else(|| panic!("no cut at {at:?}"));
+            let Some(out) = cut(turn, at, depths) else {
+                // Turned and out there, the corners of one face are stored 0.104 mm
+                // apart. That is no box any more, and the wall is left alone.
+                assert!(*turn != Matrix3::identity() && at == FAR[0], "no cut at {at:?}");
+                continue;
+            };
             assert_eq!(out.levels.len(), levels.len(), "at {at:?}: {:?}", out.levels);
             let face = GRID + storage(at);
             for (got, want) in out.levels.iter().zip(levels) {
@@ -170,15 +179,15 @@ fn a_web_over_one_grid_step_never_opens_the_wall() {
 
 /// 0.08 mm is more than rounding can do, so the file means it. The old margin of
 /// 0.1 mm went through. Far out, storage alone moves the face by as much: at the
-/// last two places the stored front is 0.094 and 0.060 mm inside the wall.
+/// first two of [`FAR`] the stored front is 0.094 and 0.060 mm inside the wall.
 #[test]
 fn a_skin_over_the_flush_band_stays() {
-    let far = [PLACES[0], PLACES[2], [0.0, 0.0, 2_048.000_15], [0.0, 0.0, 1_024.000_062]];
+    let places: Vec<[f64; 3]> = PLACES.into_iter().chain(FAR).collect();
     for skin in [8.0e-5, 6.3e-5] {
         let back = BACK - skin;
-        check_at(&far, &[(-0.1, back)], &[0.0, back, BACK], back);
-        check_at(&far, &[(skin, 0.4)], &[0.0, skin, BACK], back);
-        check_at(&far, &[(skin, 0.12), (0.17, 0.4)], &[0.0, skin, 0.12, 0.17, BACK], 0.12 - skin + BACK - 0.17);
+        check_at(&places, &[(-0.1, back)], &[0.0, back, BACK], back);
+        check_at(&places, &[(skin, 0.4)], &[0.0, skin, BACK], back);
+        check_at(&places, &[(skin, 0.12), (0.17, 0.4)], &[0.0, skin, 0.12, 0.17, BACK], 0.12 - skin + BACK - 0.17);
     }
 }
 

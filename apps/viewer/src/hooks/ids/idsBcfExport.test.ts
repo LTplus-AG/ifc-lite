@@ -287,7 +287,7 @@ it('writes the filtered-population qualifier into the BCF project and topic mark
 });
 
 describe('#14845 an IDS export to BCF while a model moves', () => {
-  afterEach(() => useViewerStore.setState({ modelPlacement: emptyPlacementState(), appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null }));
+  afterEach(() => useViewerStore.setState({ modelPlacement: emptyPlacementState(), appliedEntityLevelOffsets: new Map(), pendingMeshTranslations: null, pendingMeshRotations: null }));
   /** What Exploded records for the storeys of a model; the scene then moves the shapes in place. */
   const lift = (id: string, y: number) => {
     const { ifcDataStore: store, idOffset } = useViewerStore.getState().models.get(id)!;
@@ -297,10 +297,11 @@ describe('#14845 an IDS export to BCF while a model moves', () => {
   const place = (id: string, x: number, angle = 0) => useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(),
     new Map([[id, { translation: [x, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) });
   /** Two topics, so two pictures; `during` runs while the first is rendered. */
-  const exportDuring = async (during: () => void) => {
+  const exportDuring = async (during: () => void, before = () => {}) => {
     let files = 0, renders = 0;
     const run = setup(true, true, true, () => { if (renders++ === 0) during(); });
     run.params.settings.topicGrouping = 'per-entity';
+    before();
     const result = await runIdsBcfExport({ ...run.params, emit: () => { files++; } }).then(() => 'written', (error: Error) => error.message);
     return { result, files, loaded: (() => { try { return run.exported().topics.size; } catch { return 0; } })() };
   };
@@ -320,6 +321,12 @@ describe('#14845 an IDS export to BCF while a model moves', () => {
       assert.deepEqual([files, loaded], [0, 0]);
     });
   }
+  it('is refused when a turn recorded before the export reaches the shapes during it', async () => {
+    const turn = () => useViewerStore.getState().setPendingMeshRotations(new Map([[10, { angle: Math.PI / 2, pivot: [0, 0, 0] }]]));
+    const { result, files, loaded } = await exportDuring(() => useViewerStore.getState().clearPendingMeshRotations(), turn);
+    assert.match(result, /The model changed while/);
+    assert.deepEqual([files, loaded], [0, 0]);
+  });
   it('is refused when a model of the report is out of place as a picture is prepared and back right after it', async () => {
     let files = 0;
     const { params } = setup(true, true);

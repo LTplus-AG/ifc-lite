@@ -22,7 +22,7 @@ export interface DrawnModel {
   place: ReturnType<typeof placementSnapshot>; edits: ShapeEdits;
   /** Exploded storeys move the shapes where they are and change none of the above. */
   lift: CapturedLevelLift;
-  /** Whether a move had yet to reach the shapes, which it does in the next render. */
+  /** Whether a move or a turn had yet to reach the shapes, which it does in the next render. */
   moving: boolean;
 }
 
@@ -30,8 +30,11 @@ export interface DrawnModel {
 const levelsOf = (state: ViewerState, id: string) => ({
   models: new Map([...state.models].filter(([modelId]) => modelId === id)), appliedEntityLevelOffsets: state.appliedEntityLevelOffsets });
 
+/** A move or a turn is recorded as an edit at once, and rewrites the shapes in place later. */
 function isMoving(state: ViewerState, id: string): boolean {
-  for (const entity of state.pendingMeshTranslations?.keys() ?? []) if (state.resolveGlobalIdInModel(id, entity)) return true;
+  for (const pending of [state.pendingMeshTranslations, state.pendingMeshRotations]) {
+    for (const entity of pending?.keys() ?? []) if (state.resolveGlobalIdInModel(id, entity)) return true;
+  }
   return false;
 }
 

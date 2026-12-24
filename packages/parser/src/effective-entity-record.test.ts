@@ -42,4 +42,54 @@ describe('resolveEffectiveEntityRecord (#5009 review)', () => {
     expect(record.attributes[4]).toEqual(['#3']);
     expect(record.attributes[5]).toBeNull();
   });
+
+  it('#15086: retyping to known 0-attribute IfcVertex emits an empty record across IFC2X3/IFC4/IFC4X3, while unknown and non-entity types keep source attributes', () => {
+    const nonEntityTypes = [
+      'IfcLengthMeasure',
+      'IfcBinary',
+      'IfcArcIndex',
+      'IfcLineIndex',
+      'IfcComplexNumber',
+      'IfcCompoundPlaneAngleMeasure',
+      'IfcPropertySetDefinitionSet',
+    ];
+
+    for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3', undefined] as const) {
+      const vertex = resolveEffectiveEntityRecord(wall, {
+        retype: 'IfcVertex',
+        named: [['Name', "'ShouldNotApply'"]],
+        positional: [],
+      }, schema);
+      expect(vertex.type, String(schema)).toBe('IfcVertex');
+      expect(vertex.names, String(schema)).toEqual([]);
+      expect(vertex.attributes, String(schema)).toEqual([]);
+
+      const fromVertexToWall = resolveEffectiveEntityRecord(
+        { type: 'IfcVertex', attributes: [] },
+        { retype: 'IfcWall', named: [], positional: [] },
+        schema,
+      );
+      expect(fromVertexToWall.type, String(schema)).toBe('IfcWall');
+      expect(fromVertexToWall.attributes, String(schema)).toEqual(Array(fromVertexToWall.names.length).fill(null));
+
+      const unknown = resolveEffectiveEntityRecord(wall, {
+        retype: 'IfcUnknownVendorClass',
+        named: [],
+        positional: [],
+      }, schema);
+      expect(unknown.type, String(schema)).toBe('IfcUnknownVendorClass');
+      expect(unknown.names, String(schema)).toEqual([]);
+      expect(unknown.attributes, String(schema)).toEqual(wall.attributes);
+
+      for (const definedType of nonEntityTypes) {
+        const res = resolveEffectiveEntityRecord(wall, {
+          retype: definedType,
+          named: [],
+          positional: [],
+        }, schema);
+        expect(res.names, `${String(schema)}:${definedType}`).toEqual([]);
+        expect(res.attributes, `${String(schema)}:${definedType}`).toEqual(wall.attributes);
+      }
+    }
+  });
 });

@@ -104,6 +104,19 @@ describe('XLSX reader: elements of other programs', () => {
     expect(first(`<worksheet><sheetData><row xmlns="" r="1">${cell('A1', 1)}</row></sheetData></worksheet>`)).toEqual(['1']);
   });
 
+  it('does not look at namespaces inside elements it leaves out', () => {
+    const inner = `<row xmlns="" r="2">${cell('A2', 5)}</row><t xmlns="">x</t>`;
+    const rows = `<row r="1">${cell('A1', 1)}</row>`;
+    for (const [inTable, behind] of [
+      ['', `<extLst><ext><x14:foo>${inner}</x14:foo></ext></extLst>`],
+      [`<x14:foo>${inner}</x14:foo>`, ''],
+      [`<mc:AlternateContent><mc:Choice Requires="x14">${inner}</mc:Choice><mc:Fallback/></mc:AlternateContent>`, ''],
+    ]) {
+      const wb = readXml(`${root}<sheetData>${rows}${inTable}</sheetData>${behind}</worksheet>`);
+      expect([wb.rows.map((row) => row.cells.map((c) => c.value)), wb.warnings], inTable || behind).toEqual([[['1']], []]);
+    }
+  });
+
   it('refuses a prefix nobody declares, and reads names in any script', () => {
     expect(() => first('<worksheet><sheetData><x:row/></sheetData></worksheet>')).toThrow(invalid('prefix "x"'));
     expect(first(`<ß:worksheet xmlns:ß="${MAIN}"><ß:sheetData><ß:row r="1"><ß:c r="A1"><ß:v>1</ß:v></ß:c></ß:row></ß:sheetData></ß:worksheet>`))

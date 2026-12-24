@@ -23,8 +23,8 @@ const namesOwnUnit = (quantity: Quantity | undefined) => quantity?.explicitUnitS
  * A planned area with a unit of its own is written in that unit, and stays when
  * the unit cannot be read. Where the project's own unit cannot be read, a room
  * keeps its values: a number in another unit would be worse than an old one. A
- * `created` room has no old ones and gets SI values, as the room builder writes
- * them.
+ * `created` room has no old ones and gets none: the SI values the room builder
+ * wrote for it would be read in the unit the file names.
  */
 export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, id: number, areas: SpaceAreas, height: number, created = false): void {
   const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities', common = 'Pset_SpaceCommon';
@@ -34,8 +34,7 @@ export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, i
   // A room can have several sets of that name; the first one with a quantity counts.
   const measured = new Map(view.getQuantitiesForEntity(id, savedQuantities).filter(set => set.name === qto).flatMap(set => set.quantities).reverse().map(quantity => [quantity.name, quantity]));
   const planned = view.getForEntity(id).filter(set => set.name === common).flatMap(set => set.properties);
-  const scaleOf = (type: 'IfcAreaMeasure' | 'IfcVolumeMeasure') => readableMeasureScale(store, type) ?? (created ? 1 : null);
-  const area = scaleOf('IfcAreaMeasure'), volume = scaleOf('IfcVolumeMeasure'), length = getModelLengthUnitScale(store);
+  const area = readableMeasureScale(store, 'IfcAreaMeasure'), volume = readableMeasureScale(store, 'IfcVolumeMeasure'), length = getModelLengthUnitScale(store);
   /** The value is in the project's unit now, so a unit of the quantity's own no longer describes it. */
   const write = (name: string, value: number, type: QuantityType) =>
     view.setQuantity(id, qto, name, value, type, namesOwnUnit(measured.get(name)) ? null : undefined);
@@ -50,11 +49,16 @@ export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, i
       if (!sameArea(now, si) && (created || (before !== undefined && sameArea(now, before)))) view.setProperty(id, common, name, si / scale, property.type, undefined, false, property.dataType);
     }
     write(quantity, si / area, QuantityType.Area);
+  } else if (created) {
+    for (const name of ['GrossFloorArea', 'NetFloorArea']) view.deleteQuantity(id, qto, name);
+    for (const name of ['GrossPlannedArea', 'NetPlannedArea']) if (planned.some(entry => entry.name === name)) view.deleteProperty(id, common, name);
   }
   if (volume !== null) {
     write('GrossVolume', areas.grossArea * height / volume, QuantityType.Volume);
     // Imported rooms can have a net volume, which must not stay larger than the new gross one.
     if (measured.has('NetVolume')) write('NetVolume', areas.netArea * height / volume, QuantityType.Volume);
+  } else if (created) {
+    for (const name of ['GrossVolume', 'NetVolume']) view.deleteQuantity(id, qto, name);
   }
   if (areas.grossPerimeter !== undefined) write('GrossPerimeter', areas.grossPerimeter / length, QuantityType.Length);
   if (areas.netPerimeter !== undefined) write('NetPerimeter', areas.netPerimeter / length, QuantityType.Length);

@@ -57,8 +57,8 @@ export async function open(text = MODEL) {
 export type Session = Awaited<ReturnType<typeof open>>;
 
 const ids = (list: string) => list.split(',').map(ref => Number(ref.trim().slice(1)));
-/** The `RelatingObject` of every IfcRelAggregates in the file that lists `id` as a part, once per listing. */
-export const wholesOf = (text: string, id: number) => [...text.matchAll(/^#\d+=IFCRELAGGREGATES\('[^']*',[^,]*,[^,]*,[^,]*,#(\d+),\(([^)]*)\)\);/gm)]
+/** The `RelatingObject` of every IfcRelAggregates, or relation of another `type`, in the file that lists `id` as a part, once per listing. */
+export const wholesOf = (text: string, id: number, type: 'IFCRELAGGREGATES' | 'IFCRELNESTS' = 'IFCRELAGGREGATES') => [...text.matchAll(new RegExp(`^#\\d+=${type}\\('[^']*',[^,]*,[^,]*,[^,]*,#(\\d+),\\(([^)]*)\\)\\);`, 'gm'))]
   .flatMap(([, whole, parts]) => ids(parts).filter(part => part === id).map(() => Number(whole)));
 /** The `RelatingStructure` of every IfcRelContainedInSpatialStructure in the file that lists `id`. */
 export const containersOf = (text: string, id: number) => [...text.matchAll(/^#\d+=IFCRELCONTAINEDINSPATIALSTRUCTURE\('[^']*',[^,]*,[^,]*,[^,]*,\(([^)]*)\),#(\d+)\);/gm)]

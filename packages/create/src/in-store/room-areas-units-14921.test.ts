@@ -47,13 +47,13 @@ async function roomInFeet(rewrite: (text: string) => string = text => text) {
 }
 
 /** What the saved file says: [gross planned, net planned, gross measured, net measured, volume, perimeter]. */
-async function saved(s: Session, id: number): Promise<number[]> {
+async function saved(s: Session, id: number): Promise<Array<number | undefined>> {
   const { store, view } = await openRooms(s.save());
   const values = new Map<string, number>([
     ...view.getForEntity(id).filter(set => set.name === 'Pset_SpaceCommon').flatMap(set => set.properties),
     ...extractQuantitiesOnDemand(store, id).filter(set => set.name === 'Qto_SpaceBaseQuantities').flatMap(set => set.quantities),
   ].map(({ name, value }) => [name, Number(Number(value).toFixed(5))]));
-  return ['GrossPlannedArea', 'NetPlannedArea', 'GrossFloorArea', 'NetFloorArea', 'GrossVolume', 'GrossPerimeter'].map(name => values.get(name)!);
+  return ['GrossPlannedArea', 'NetPlannedArea', 'GrossFloorArea', 'NetFloorArea', 'GrossVolume', 'GrossPerimeter'].map(name => values.get(name));
 }
 
 /** Cut the room into 7.5 and 4.5 m²; returns the new room. */
@@ -79,11 +79,18 @@ describe.each(Object.entries(ways))('a room in square feet, cut with the %s', (_
     expect((await saved(s, added)).slice(0, 4)).toEqual([sqft(4.5), sqft(4.5), sqft(4.5), sqft(4.5)]);
   });
 
-  it('still cuts when the area unit cannot be read, and leaves the areas of the room as they were', async () => {
+  it('still cuts when the area unit cannot be read: the room keeps its areas, and the new one gets none', async () => {
     const { s, room } = await roomInFeet(text => text.replace("'SQUARE FOOT',#62)", "'SQUARE FOOT',#999)"));
     const added = cut(s, room);
     expect(await saved(s, room)).toEqual([sqft(12), sqft(12), sqft(12), sqft(12), cuft(22.5), 11]);
-    expect((await saved(s, added)).slice(2)).toEqual([4.5, 4.5, cuft(13.5), 9]);
+    expect(await saved(s, added)).toEqual([undefined, undefined, undefined, undefined, cuft(13.5), 9]);
+  });
+
+  it('does the same for the volume', async () => {
+    const { s, room } = await roomInFeet(text => text.replace("'CUBIC FOOT',#72)", "'CUBIC FOOT',#999)"));
+    const added = cut(s, room);
+    expect(await saved(s, room)).toEqual([sqft(7.5), sqft(7.5), sqft(7.5), sqft(7.5), cuft(36), 11]);
+    expect(await saved(s, added)).toEqual([sqft(4.5), sqft(4.5), sqft(4.5), sqft(4.5), undefined, 9]);
   });
 
   it('replaces an area with a unit of its own by one in the project unit', async () => {

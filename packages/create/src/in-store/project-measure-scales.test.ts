@@ -46,3 +46,9 @@ it('refuses to write measures to a shared model whose units are not known at all
     expect(() => projectMeasureScales(rebuilt(source, new Map()))).toThrow(/units are not known/);
   }
 });
+
+it('refuses a kind that the file declares in a way that cannot be read, and does not take it for SI (#14923)', () => {
+  for (const source of [new Uint8Array(1), new Uint8Array(0)]) {
+    expect(() => projectMeasureScales(rebuilt(source, new Map([['LENGTHUNIT', foot], ['AREAUNIT', null]])))).toThrow(/IfcAreaMeasure/);
+  }
+});

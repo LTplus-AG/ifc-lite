@@ -16,19 +16,20 @@ export function projectMeasureScales(store: IfcDataStore): ProjectMeasureScales 
   if (existing) return existing;
   const stated = declaredProjectUnits(store.entityIndex);
   // A shared model that names some units left the others out because its file does not declare them: SI, as in the file.
+  // A kind its file declares in a way that cannot be read is named as such, and refused below.
   // One that names none may be in any unit, and a number written as SI could be wrong for everybody else in the room.
   if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
     throw new Error("This shared model's units are not known, so nothing that needs them can be written to it.");
   }
   const units = stated ?? (store.source?.length ? extractProjectUnits(store.source, store.entityIndex) : null);
-  const scale = (type: string): number => {
+  const scale = (type: string, unitType: string): number => {
     const resolved = units?.unitForMeasure(type);
-    if (units && !resolved && !stated) throw new Error(`Cannot resolve the project's ${type} unit`);
+    if (units && !resolved && (!stated || stated.isUnreadable(unitType))) throw new Error(`Cannot resolve the project's ${type} unit`);
     const value = resolved?.siScale ?? 1;
     if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid project ${type} unit scale`);
     return value;
   };
-  const result = { areaUnitScale: scale('IfcAreaMeasure'), volumeUnitScale: scale('IfcVolumeMeasure'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure') };
+  const result = { areaUnitScale: scale('IfcAreaMeasure', 'AREAUNIT'), volumeUnitScale: scale('IfcVolumeMeasure', 'VOLUMEUNIT'), planeAngleUnitScale: scale('IfcPlaneAngleMeasure', 'PLANEANGLEUNIT') };
   cache.set(store, result);
   return result;
 }

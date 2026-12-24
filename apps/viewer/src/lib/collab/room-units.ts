@@ -7,19 +7,37 @@ import type { ModelSlot, SlotUnits } from '@ifc-lite/collab';
 import {
   declareProjectUnits, declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits,
 } from '@ifc-lite/parser';
+import type { Quantity } from '@ifc-lite/data';
+import { QUANTITY_TYPE_UNIT } from '@/lib/units/display';
 import { roomSymbolicSource } from './room-symbolic-source';
 
-/** A file without any unit is read in SI, also by its owner. Naming the metre keeps it apart from one we know nothing about. */
+/** A file without a unit assignment is read in SI, also by its owner. Naming the metre keeps it apart from one we know nothing about. */
 const NONE_DECLARED: SlotUnits = { LENGTHUNIT: { symbol: 'm', siScale: 1 } };
 
 function unitTable(units: ProjectUnits): SlotUnits {
-  if (units.declaredCount === 0) return NONE_DECLARED;
   const table: SlotUnits = {};
   for (const type of measureUnitTypes()) {
     const unit = units.resolvedForUnitType(type);
     if (unit) table[type] = { ...unit };
+    else if (units.isUnreadable(type)) table[type] = null;
   }
-  return table;
+  if (Object.values(table).some(Boolean)) return table;
+  // An assignment that is broken, or that names money only, is not a missing one: nothing is known then.
+  return Object.keys(table).length === 0 && !units.monetary() ? NONE_DECLARED : {};
+}
+
+/**
+ * A quantity's number in the unit of its file, as the room holds it: 3 m is 3000 in a millimetre file. `null` when it
+ * has a unit of its own and one of the two is not known. The bare number would then pass for the file's unit.
+ */
+export function inUnitOfFile(quantity: Quantity, units: SlotUnits | undefined): number | null {
+  const { value, explicitUnitSiScale, explicitUnitUnresolved } = quantity, kind = QUANTITY_TYPE_UNIT[quantity.type];
+  if (!kind || (explicitUnitSiScale === undefined && !explicitUnitUnresolved)) return value;
+  const target = units?.[kind.unitType];
+  if (explicitUnitUnresolved || !target) return null;
+  const factor = explicitUnitSiScale! / target.siScale;
+  // Twelve significant figures: converting must not turn 3 into 3.0000000000000004.
+  return Math.abs(factor - 1) < 1e-12 ? value : Number((value * factor).toPrecision(12));
 }
 
 /**
@@ -37,6 +55,15 @@ export function roomUnitsOf(store: IfcDataStore): SlotUnits | undefined {
   return same ? tables[0] ?? {} : {};
 }
 
+const seededInFileUnits = new WeakSet<IfcDataStore>();
+
+/**
+ * How a quantity of the file stands in this rebuilt model's room, `null` when it was left out there. A version that did
+ * not name the units sent each number as it is in the file, whatever its own unit.
+ */
+export const quantityInRoom = (roomStore: IfcDataStore, quantity: Quantity, units: SlotUnits | undefined): number | null =>
+  seededInFileUnits.has(roomStore) ? inUnitOfFile(quantity, units) : quantity.value;
+
 /**
  * Give a rebuilt model its file's units. A room that does not name them may still hold the file; otherwise they are
  * not known, and its numbers are shown without a unit. A model that was IFCX to begin with is SI and stays so.
@@ -45,5 +72,6 @@ export function applyRoomUnits(store: IfcDataStore, slot: ModelSlot): void {
   const file = roomSymbolicSource(store)?.dataStore;
   const units = slot.units ?? (file && roomUnitsOf(file));
   if (!units && slot.schemaVersion === 'IFC5') return;
+  if (slot.units) seededInFileUnits.add(store);
   declareProjectUnits(store.entityIndex, new Map(Object.entries(units ?? {})));
 }

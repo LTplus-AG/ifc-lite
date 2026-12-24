@@ -14,28 +14,30 @@ export interface SlotUnit {
   siOffset?: number;
 }
 
-/** By IFC unit type (`LENGTHUNIT`). A type that is missing is not known, and must not be taken for SI. */
-export type SlotUnits = Record<string, SlotUnit>;
+/**
+ * By IFC unit type (`LENGTHUNIT`). A type that is missing is not declared by the file and must not be shown as SI. `null`:
+ * the file declares it, but in a way that cannot be read, so nothing may be written in it either.
+ */
+export type SlotUnits = Record<string, SlotUnit | null>;
 
 const UNIT_TYPE_RE = /^[A-Z][A-Z_]{0,63}$/;
 const MAX_UNITS = 256;
 const MAX_SYMBOL_LENGTH = 64;
 
+/** `raw` as a unit, or `null` when it is not a usable one. */
+function readUnit(raw: unknown): SlotUnit | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const { symbol, siScale, siOffset } = raw as Record<string, unknown>;
+  if (typeof symbol !== 'string' || symbol.trim() === '' || symbol.length > MAX_SYMBOL_LENGTH) return null;
+  if (typeof siScale !== 'number' || !Number.isFinite(siScale) || siScale <= 0) return null;
+  // Without its offset, 70 °F would read as 70 °R: such a unit is not used at all.
+  if (siOffset !== undefined && (typeof siOffset !== 'number' || !Number.isFinite(siOffset))) return null;
+  return siOffset === undefined ? { symbol, siScale } : { symbol, siScale, siOffset };
+}
+
 /** What of `raw` is a usable unit table; `undefined` when it is no table at all. Another participant wrote it. */
 export function readSlotUnits(raw: unknown): SlotUnits | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const units: SlotUnits = {};
-  let count = 0;
-  for (const [type, value] of Object.entries(raw)) {
-    if (count >= MAX_UNITS) break;
-    if (!UNIT_TYPE_RE.test(type) || !value || typeof value !== 'object') continue;
-    const { symbol, siScale, siOffset } = value as Record<string, unknown>;
-    if (typeof symbol !== 'string' || symbol.trim() === '' || symbol.length > MAX_SYMBOL_LENGTH) continue;
-    if (typeof siScale !== 'number' || !Number.isFinite(siScale) || siScale <= 0) continue;
-    // Without its offset, 70 °F would read as 70 °R: such a unit is dropped whole.
-    if (siOffset !== undefined && (typeof siOffset !== 'number' || !Number.isFinite(siOffset))) continue;
-    units[type] = siOffset === undefined ? { symbol, siScale } : { symbol, siScale, siOffset };
-    count += 1;
-  }
-  return units;
+  const named = Object.entries(raw).filter(([type]) => UNIT_TYPE_RE.test(type)).slice(0, MAX_UNITS);
+  return Object.fromEntries(named.map(([type, value]) => [type, readUnit(value)]));
 }

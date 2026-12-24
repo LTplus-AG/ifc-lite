@@ -90,7 +90,7 @@ function GeometryDetail({ summary }: { summary: GeometrySummary }) {
       )}
       {!moved && !summary.reshaped && (
         <div className="text-muted-foreground text-2xs">
-          {t('comparePanel.changeDetail.unchangedShapeHash')}
+          {t(summary.unmeasured ? 'comparePanel.changeDetail.unmeasured' : 'comparePanel.changeDetail.unchangedShapeHash')}
         </div>
       )}
     </div>

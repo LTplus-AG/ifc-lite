@@ -23,6 +23,7 @@ import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { bindRoomPropertyApi } from '@/lib/collab/room-property-api';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { collabServerUrl } from '@/lib/collab/config';
+import { resolve as translate } from '@/i18n/registry';
 import {
   applyIdentityPatch,
   persistIdentity,
@@ -290,14 +291,14 @@ export async function runRecipientReconstructPhase(params: {
       applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
       reconcile,
     });
-    if (isCurrent() && !get().ifcDataStore) {
-      await reconstructor.reconstruct();
-    }
+    // First of all, so that a change during the first build is followed, and a later one when that build fails (#14858).
     reconstructor.attachLive();
     attempt.onRetire(reconstructor.teardown);
+    if (isCurrent() && !get().ifcDataStore) await reconstructor.refresh();
   } catch (err) {
     if (!isCurrent()) return;
     console.error('[collab] model reconstruction failed:', err);
+    set({ collabGeometryNotice: translate('notices.collab.modelNotLoaded', { reason: err instanceof Error ? err.message : String(err) }) });
   }
 }
 

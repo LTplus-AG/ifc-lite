@@ -69,6 +69,11 @@
       "import": "./dist/scan-proposals.js",
       "default": "./dist/scan-proposals.js"
     },
+    "./linear-map": {
+      "types": "./dist/linear-map.d.ts",
+      "import": "./dist/linear-map.js",
+      "default": "./dist/linear-map.js"
+    },
     "./remesh": {
       "types": "./dist/remesh/index.d.ts",
       "import": "./dist/remesh/index.js",

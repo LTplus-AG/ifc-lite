@@ -99,6 +99,14 @@ and reconstructs the model:
     shared room as IFCX, with geometry streamed as content-addressed blobs. This
     works for both IFC5/IFCX rooms and legacy STEP (IFC2x3/IFC4) rooms.
 
+A recipient with the **Editor** role can add elements with the modelling tools.
+They are written in the schema and the length unit of the shared file and stand
+in the frame of their storey, so the owner's IFC export has them like elements
+the owner added. A room that was shared before the viewer could do this lacks
+the records that a new element refers to. The tools say so, and the owner has to
+share the model again. The same applies to a storey whose placement in the file
+cannot be read, and to files with more than 5,000 such records.
+
 ## The room panel
 
 While you're in a room, the **Collaboration room** panel (a side panel in the

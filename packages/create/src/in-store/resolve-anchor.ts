@@ -13,7 +13,7 @@
  */
 
 import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVersion, resolveEffectiveEntityRecord, type EffectiveEntityRecord, type IfcDataStore, type SchemaEntityNameSnapshot } from '@ifc-lite/parser';
-import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
+import { iterateEffectiveEntities, recordSchemaOf, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
 import { projectMeasureScales, writableLengthUnitScale } from './project-measure-scales.js';
@@ -39,6 +39,8 @@ export function resolveSpatialAnchor(
   const rootContextId = reader.rootContextId();
   const bodyContextId = reader.contextId('body', rootContextId);
   if (bodyContextId === null) {
+    // Shared by an older version, or by an owner whose file has records that could not be read.
+    if (store.sharedFile) throw new Error('This shared model came without the records of its file that a new element needs. Its owner has to share it again.');
     throw new Error('resolveSpatialAnchor: no IfcGeometricRepresentationContext (or Body subcontext) found in store');
   }
 
@@ -53,7 +55,7 @@ export function resolveSpatialAnchor(
     throw new Error(`resolveSpatialAnchor: storey #${storeyExpressId} has no resolvable IfcLocalPlacement`);
   }
 
-  const schema = (store.schemaVersion ?? 'IFC4') as SpatialAnchorSchema;
+  const schema = (recordSchemaOf(store) ?? 'IFC4') as SpatialAnchorSchema;
 
   // Unlike IFC4+, IfcRoot.OwnerHistory is MANDATORY in IFC2X3. Every builder
   // (addWallToStore, addBeamToStore, ...) blindly emits `$` when
@@ -155,15 +157,15 @@ export class AnchorEntityReader {
     const created = this.view?.readNewEntity?.(id) ?? this.view?.getNewEntity(id);
     // @raw-entity-enumeration-ok point lookup after effective enumeration; source bytes are needed only for this candidate's attributes
     const ref = created ? undefined : this.store?.entityIndex.byId.get(id);
-    const source = ref && this.extractor ? this.extractor.extractEntity(ref) : null;
+    const source = ref && this.extractor ? this.extractor.extractEntity(ref) : this.store?.sharedFile?.records.get(id);
     const entity = created ?? source;
     if (!entity) return null;
-    const schema = this.store?.schemaVersion;
+    const schema = this.store ? recordSchemaOf(this.store) : undefined;
     this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
     return resolveEffectiveEntityRecord(entity, {
       retype: this.view?.getEntityTypeMutation(id)?.newType,
       named: this.view?.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const) ?? [],
       positional: this.view?.getPositionalMutationsForEntity(id) ?? [],
-    }, this.store?.schemaVersion, this.schemaNames);
+    }, schema, this.schemaNames);
   }
 }

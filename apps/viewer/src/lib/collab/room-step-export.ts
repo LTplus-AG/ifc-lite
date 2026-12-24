@@ -156,8 +156,10 @@ export function canExportRoomAsStep(
   if (!portable) return false;
   if (portable.ownerIds.size !== portable.seededIds.size) return false;
   const portableRoomIds = new Set(portable.ownerIds.values());
-  if (portableRoomIds.size !== roomStore.entities.expressId.length) return false;
-  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId))) return false;
+  // Records that the room holds as the source does are in the source. One that was changed is not covered by it.
+  const sharedRoomIds = new Set(portable.sharedRecords?.values());
+  if (portableRoomIds.size + sharedRoomIds.size !== roomStore.entities.expressId.length) return false;
+  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId) || sharedRoomIds.has(roomId))) return false;
   if (!roomView) return true;
   return roomView.getMutations().every(mutation => portableRoomIds.has(mutation.entityId));
 }
@@ -176,7 +178,7 @@ export function roomStepExportSource(
   if (!portable || !canExportRoomAsStep(roomStore, roomView)) return null;
 
   const sourceIdByRoomId = new Map<number, number>();
-  for (const [sourceId, roomId] of portable.ownerIds) sourceIdByRoomId.set(roomId, sourceId);
+  for (const [sourceId, roomId] of [...portable.ownerIds, ...(portable.sharedRecords ?? [])]) sourceIdByRoomId.set(roomId, sourceId);
   const toSourceIds = (ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined => {
     if (ids === null || ids === undefined) return ids;
     const out = new Set<number>();

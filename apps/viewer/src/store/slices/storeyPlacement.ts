@@ -5,6 +5,7 @@
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { effectiveStoreyElevation } from '@ifc-lite/create';
+import { refusal, RefusalError } from '@/lib/refusal';
 
 /**
  * IfcBuildingStorey.ObjectPlacement is optional in the schema —
@@ -17,17 +18,26 @@ import { effectiveStoreyElevation } from '@ifc-lite/create';
  * Idempotent: if the storey already has a placement (number or
  * `#X` string ref), this is a no-op. Returns true when a
  * placement was created.
+ *
+ * In a model rebuilt from a shared room, a storey whose placement
+ * the room does not state is refused: the file may well have one,
+ * and a default would put the element in the wrong place (#14903).
  */
 export function ensureStoreyPlacement(
   dataStore: IfcDataStore,
   editor: StoreEditor,
   storeyExpressId: number,
 ): boolean {
-  if (!editor.hasEntity(storeyExpressId)) return false;
+  const shared = editor.getMutationView().isDeleted(storeyExpressId) ? undefined : dataStore.sharedFile;
+  if (!shared && !editor.hasEntity(storeyExpressId)) return false;
   const overlay = editor.getNewEntity(storeyExpressId);
   let attrs: unknown[];
   if (overlay) {
     attrs = overlay.attributes.slice();
+  } else if (shared) {
+    const record = shared.records.get(storeyExpressId);
+    if (!record) throw new RefusalError(refusal('notices.edit.sharedWithoutRecords'));
+    attrs = record.attributes.slice();
   } else {
     // @raw-entity-enumeration-ok Source byte span supplies attributes for a live storey; the positional overlay is checked below.
     const ref = dataStore.entityIndex.byId.get(storeyExpressId);

@@ -52,10 +52,10 @@ const CELL_M = 32, CELL_PART_REACH_M = 8;
 /** A cell is used only where its affine image stays this close to the map, up to the reach of its parts. */
 const CELL_ERROR_M = 2e-4;
 
-interface Cell { derivative: number[]; error: number }
+interface Cell { derivative: number[]; /** For `sourceDisplacement`; null where the map is flat. */ inverse: number[] | null; error: number }
 
 /** Per map and cell; null where the map bends too much, or has no image. A map is asked about each cell once. */
-const cells = new WeakMap<InstancePointMap, Map<string, Cell | null>>();
+const cells = new WeakMap<InstancePointMap, Map<number | string, Cell | null>>();
 
 /**
  * The derivative shared by the small parts around `p`. A projection hardly
@@ -66,10 +66,16 @@ const cells = new WeakMap<InstancePointMap, Map<string, Cell | null>>();
 function cellAt(map: InstancePointMap, p: readonly [number, number, number]): Cell | null {
   let known = cells.get(map);
   if (!known) cells.set(map, known = new Map());
-  const index = p.map((v) => Math.floor(v / CELL_M)), key = index.join();
+  const x = Math.floor(p[0] / CELL_M), y = Math.floor(p[1] / CELL_M), z = Math.floor(p[2] / CELL_M), key = cellKey(x, y, z);
   let cell = known.get(key);
-  if (cell === undefined) known.set(key, cell = measureCell(map, index.map((v) => (v + 0.5) * CELL_M)));
+  if (cell === undefined) known.set(key, cell = measureCell(map, [x, y, z].map((v) => (v + 0.5) * CELL_M)));
   return cell;
+}
+
+/** Up to 2000 km around the origin one exact integer, because building a text for every part took most of a lookup's time. */
+function cellKey(x: number, y: number, z: number): number | string {
+  const half = 2 ** 16, side = 2 ** 17;
+  return Math.abs(x) < half && Math.abs(y) < half && Math.abs(z) < half ? ((x + half) * side + y + half) * side + z + half : `${x},${y},${z}`;
 }
 
 function measureCell(map: InstancePointMap, c: readonly number[]): Cell | null {
@@ -80,7 +86,7 @@ function measureCell(map: InstancePointMap, c: readonly number[]): Cell | null {
     const d = s.map((v) => v * reach), exact = map(c[0] + d[0], c[1] + d[1], c[2] + d[2]);
     return exact && exact.map((v, row) => v - at[row] - j[row] * d[0] - j[3 + row] * d[1] - j[6 + row] * d[2]);
   });
-  return error !== null && error <= CELL_ERROR_M ? { derivative: j, error } : null;
+  return error !== null && error <= CELL_ERROR_M ? { derivative: j, inverse: inverted(j), error } : null;
 }
 
 /**
@@ -133,7 +139,11 @@ function derivative(map: InstancePointMap, p: readonly [number, number, number],
   return out.every(Number.isFinite) ? out : null;
 }
 
-const finiteBox = (box: LocalBox | undefined): box is LocalBox => !!box && [...box.min, ...box.max].every(Number.isFinite);
+function finiteBox(box: LocalBox | undefined): box is LocalBox {
+  if (!box) return false;
+  for (let k = 0; k < 3; k++) if (!Number.isFinite(box.min[k]) || !Number.isFinite(box.max[k])) return false;
+  return true;
+}
 
 interface FramedOccurrence {
   linear: number[]; anchor: [number, number, number];
@@ -141,29 +151,30 @@ interface FramedOccurrence {
   cellError?: number;
 }
 
-/** One occurrence's linear part and anchor in the mapped frame; null when the map has no image there. */
+/** One occurrence's linear part and anchor in the mapped frame; null when the map has no image there.
+ * Runs for every part of a model, so it works on plain numbers instead of small arrays and closures. */
 function frameOccurrence(map: InstancePointMap, source: InstanceSource, i: number, box: LocalBox | undefined): FramedOccurrence | null {
-  const m = source.base.subarray(i * 12, i * 12 + 9);
-  const usable = finiteBox(box);
-  const mid = [0, 1, 2].map((k) => usable ? (box.min[k] + box.max[k]) / 2 : 0);
-  const half = [0, 1, 2].map((k) => usable ? (box.max[k] - box.min[k]) / 2 : 0);
-  const at = (row: number, v: readonly number[]) => m[row] * v[0] + m[3 + row] * v[1] + m[6 + row] * v[2];
+  const { base, anchors } = source, m = i * 12, usable = finiteBox(box);
+  const midX = usable ? (box.min[0] + box.max[0]) / 2 : 0, halfX = usable ? (box.max[0] - box.min[0]) / 2 : 0;
+  const midY = usable ? (box.min[1] + box.max[1]) / 2 : 0, halfY = usable ? (box.max[1] - box.min[1]) / 2 : 0;
+  const midZ = usable ? (box.min[2] + box.max[2]) / 2 : 0, halfZ = usable ? (box.max[2] - box.min[2]) / 2 : 0;
   const centre: [number, number, number] = [0, 0, 0];
   let reach = 0;
   for (let row = 0; row < 3; row++) {
-    centre[row] = source.anchors[i * 3 + row] + at(row, mid);
-    reach = Math.max(reach, Math.abs(m[row]) * half[0] + Math.abs(m[3 + row]) * half[1] + Math.abs(m[6 + row]) * half[2]);
+    const x = base[m + row], y = base[m + 3 + row], z = base[m + 6 + row];
+    centre[row] = anchors[i * 3 + row] + (x * midX + y * midY + z * midZ);
+    reach = Math.max(reach, Math.abs(x) * halfX + Math.abs(y) * halfY + Math.abs(z) * halfZ);
   }
-  const mapped = map(...centre), cell = mapped && reach <= CELL_PART_REACH_M ? cellAt(map, centre) : null;
+  const mapped = map(centre[0], centre[1], centre[2]), cell = mapped && reach <= CELL_PART_REACH_M ? cellAt(map, centre) : null;
   const j = cell ? cell.derivative : mapped && derivative(map, centre, Math.max(MIN_STEP_M, reach * 0.7));
-  if (!mapped || !j || !mapped.every(Number.isFinite)) return null;
-  const linear: number[] = [];
-  for (let c = 0; c < 3; c++) for (let row = 0; row < 3; row++) {
-    linear.push(j[row] * m[c * 3] + j[3 + row] * m[c * 3 + 1] + j[6 + row] * m[c * 3 + 2]);
+  if (!mapped || !j || !Number.isFinite(mapped[0]) || !Number.isFinite(mapped[1]) || !Number.isFinite(mapped[2])) return null;
+  const linear = [0, 0, 0, 0, 0, 0, 0, 0, 0], anchor: [number, number, number] = [0, 0, 0];
+  for (let row = 0; row < 3; row++) {
+    for (let c = 0; c < 9; c += 3) linear[c + row] = j[row] * base[m + c] + j[3 + row] * base[m + c + 1] + j[6 + row] * base[m + c + 2];
+    anchor[row] = mapped[row] - (linear[row] * midX + linear[3 + row] * midY + linear[6 + row] * midZ);
   }
-  const anchor = [0, 1, 2].map((row) => mapped[row] - (linear[row] * mid[0] + linear[3 + row] * mid[1] + linear[6 + row] * mid[2]));
   // The centre is exact, so a vertex is off by its own error in the cell and by the centre's.
-  return { linear, anchor: anchor as [number, number, number], ...(cell ? { cellError: 2 * cell.error } : {}) };
+  return { linear, anchor, cellError: cell ? 2 * cell.error : undefined };
 }
 
 /** `source` in the mapped frame. An occurrence without an image keeps its source record; the alignment refuses such a model. */
@@ -179,16 +190,23 @@ export function frameInstances(map: InstancePointMap, source: InstanceSource, bo
   return out;
 }
 
-/** The displacement in the source frame that shows as `delta` at `p` in the mapped one. */
+/**
+ * The displacement in the source frame that shows as `delta` at `p` in the mapped one. Every part of an
+ * exploded model asks for it, twice, so like the parts themselves it takes the cell's derivative where there is one.
+ */
 export function sourceDisplacement(map: InstancePointMap, p: readonly [number, number, number], delta: readonly [number, number, number]): [number, number, number] {
-  const j = derivative(map, p, MIN_STEP_M);
-  if (!j) return [...delta];
-  const cross = (a: number, b: number): [number, number, number] => [
+  const cell = cellAt(map, p), j = cell ? null : derivative(map, p, MIN_STEP_M);
+  const m = cell ? cell.inverse : j && inverted(j), [x, y, z] = delta;
+  return m ? [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z] : [x, y, z];
+}
+
+/** The inverse of a column-major 3x3 matrix, by rows; null where it has none. */
+function inverted(j: readonly number[]): number[] | null {
+  const cross = (a: number, b: number) => [
     j[a + 1] * j[b + 2] - j[a + 2] * j[b + 1], j[a + 2] * j[b] - j[a] * j[b + 2], j[a] * j[b + 1] - j[a + 1] * j[b]];
-  const rows = [cross(3, 6), cross(6, 0), cross(0, 3)];
-  const det = j[0] * rows[0][0] + j[1] * rows[0][1] + j[2] * rows[0][2];
-  if (!(Math.abs(det) > 1e-9)) return [...delta];
-  return rows.map((r) => (r[0] * delta[0] + r[1] * delta[1] + r[2] * delta[2]) / det) as [number, number, number];
+  const rows = [...cross(3, 6), ...cross(6, 0), ...cross(0, 3)];
+  const det = j[0] * rows[0] + j[1] * rows[1] + j[2] * rows[2];
+  return Math.abs(det) > 1e-9 ? rows.map((v) => v / det) : null;
 }
 
 /** Write a decoded shard template's records into the mapped frame, before anything placed them. */

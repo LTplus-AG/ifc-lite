@@ -22,6 +22,7 @@ import { polygonPerimeter } from './base-quantities-measure.js';
 import { polygonArea as polyArea, pointInPolygon as pointInPoly } from './polygon-2d.js';
 import { roomAt, interiorPoint, roomOutline, type RoomBoundary, type RoomCandidate, type RoomLink } from './room-candidates.js';
 import type { LayoutFace, Pt } from './room-layout-core.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export interface NewRoom {
   outline: Pt[];
@@ -76,6 +77,7 @@ function setRoomAreasInStore(editor: StoreEditor, id: number, areas: { grossArea
 
 /** Preserve root identity, placement, metadata and links while replacing only its profile. */
 export function rewriteRoomOutlineInStore(store: IfcDataStore, editor: StoreEditor, id: number, chain: RoomChain, outline: readonly Pt[], areas: { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }): void {
+  assertFirstProjectUnits(store, editor.getMutationView(), [id]);
   const ownership = editOwnershipRefusal(store, editor.getMutationView(), [chain.extrudedSolidId], new Set([id]));
   if (ownership) throw new Error(ownership);
   const origin = chain.placementOrigin;

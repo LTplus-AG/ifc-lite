@@ -8,6 +8,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { planStoreyReassignment, type StoreyReassignmentPlan } from './storey-reassignment-plan.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 /** Transactional, same-identity move. Existing local placement identities are
  * retained so dependent placement chains keep following their original parent.
@@ -19,6 +20,7 @@ export function reassignElementsToStoreyInStore(
 ): StoreyReassignmentPlan {
   return editor.runAtomic(draft => {
     const view = draft.getMutationView();
+    assertFirstProjectUnits(store, view, [...selectedIds, destinationStoreyId]);
     const plan = planStoreyReassignment(store, view, selectedIds, sourceStoreyId, destinationStoreyId);
     if (expected && JSON.stringify(plan) !== JSON.stringify(expected)) throw new Error('reassignElementsToStoreyInStore: reviewed source, dependency or destination frame is stale');
     const reader = new AnchorEntityReader(store, view);

@@ -18,6 +18,7 @@ import {
 } from './geometry-coordinate.js';
 import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
 import type { ByteStreamingPrePassResult } from './byte-streaming-prepass-result.js';
+import { laterUnitRefusal } from './project-units.js';
 import { buildPrePassWithFinishes } from './style-finishes.js';
 import { omittedTypeRecordsField, readOmittedTypeRecords } from './omitted-type-records.js';
 import { configureGpuParametric, extractCollectionGpuParametric } from './worker-gpu-parametric.js';
@@ -127,6 +128,7 @@ export async function* processStreamingBytes(
     // Always publish the selected frame, including authoritative false/zero.
     yield { type: 'rtcOffset', rtcOffset: { x: rtc.x, y: rtc.y, z: rtc.z }, hasRtc: rtc.needsShift };
     if (prePass.unitRefused) yield { type: 'unitRefused' };
+    yield* laterUnitRefusal(prePass.projectUnits);
 
     const buildingRotation = prePass.buildingRotation ?? undefined;
     if (!prePass.jobs || prePass.totalJobs === 0) {

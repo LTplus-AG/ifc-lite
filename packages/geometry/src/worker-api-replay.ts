@@ -16,6 +16,7 @@ import { applySkipVoids } from './skip-voids.js';
 import { applyWorkerGpuParametric } from './worker-gpu-parametric.js';
 import { forgetAppliedFinishes } from './style-finishes.js';
 import { WorkerGlobalPlan, type GeometryWorkerAddKeyPlanMessage, type IfcAPIWithPrepassColumns } from './global-instance-plan.js';
+import { applyProjectUnits, type ProjectUnitColumns } from './project-units.js';
 import type {
   GeometryWorkerSetEntityIndexMessage,
   GeometryWorkerSetPrepassColumnsMessage,
@@ -58,6 +59,8 @@ export class WorkerApiReplay {
   private prepassColumns: GeometryWorkerSetPrepassColumnsMessage | null = null;
   /** Global instance plan: replayed with the columns. */
   private readonly globalPlan = new WorkerGlobalPlan();
+  /** The elements of projects with other units (#14634): replayed with the columns, or a recovery would mesh them in the first project's. */
+  private projectUnits: ProjectUnitColumns | null = null;
 
   /**
    * Replay everything onto a freshly built handle: the switches, the entity
@@ -68,6 +71,7 @@ export class WorkerApiReplay {
     this.applySwitches(api);
     this.applyEntityIndex(api);
     content?.applyTo(api);
+    applyProjectUnits(api, this.projectUnits);
     this.applyPrepassColumns(api);
   }
 
@@ -157,6 +161,11 @@ export class WorkerApiReplay {
     this.globalPlan.apply(api, c);
   }
 
+  setProjectUnits(units: ProjectUnitColumns, api: IfcAPI): void {
+    this.projectUnits = units;
+    applyProjectUnits(api, units);
+  }
+
   /** Global instance plan: the planned jobs of the next chunk. */
   recordKeyPlan(chunk: GeometryWorkerAddKeyPlanMessage, api: IfcAPI | null): void {
     this.globalPlan.record(api, chunk);
@@ -180,7 +189,7 @@ export class WorkerApiReplay {
   }
 
   private dropContent(): void {
-    this.entityIndex = this.prepassColumns = null;
+    this.entityIndex = this.prepassColumns = this.projectUnits = null;
   }
 }
 

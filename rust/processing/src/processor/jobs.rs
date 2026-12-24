@@ -14,6 +14,7 @@ use super::color_layer::resolve_element_color_for_product_definition_shape;
 use super::entity_index::ProcessingIndex;
 use super::job::EntityJob;
 use super::pass::PassContext;
+use super::unit_lanes::UnitLane;
 use crate::style::GeometryStyleInfo;
 use ifc_lite_core::decoder::RepresentationContextCache;
 use ifc_lite_core::{slot, EntityDecoder};
@@ -134,9 +135,14 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
         ctx.foreign_resource_scope.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let run = || {
-        with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
-            mesh_job(job, ctx, points, decoder)
-        })
+        let (group, lane) = ctx.lanes.of(job.id);
+        let mut produced = with_worker_caches(&lane.worker_point_caches, &lane.worker_decoder_caches, |points, decoder| {
+            mesh_job(job, ctx, lane, points, decoder)
+        });
+        if let Some(group) = group {
+            crate::project_units::separate_shapes(produced.iter_mut().map(|produced| &mut produced.mesh), group);
+        }
+        produced
     };
     // Request cancellation reaches the worker explicitly: a job not yet started
     // is skipped, and one already meshing stops at its product's resource checkpoints.
@@ -177,23 +183,19 @@ fn with_worker_caches<'c, T>(
     run(worker_point_cache, worker_decoder_cache)
 }
 
-/// The per-job router: a fresh one at the pass scale, armed with the model-wide
+/// The per-job router: a fresh one at the lane's scale, armed with its model-wide
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan and the cut cache.
-fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
+fn job_router(ctx: &PassContext<'_>, lane: &UnitLane<'_>) -> GeometryRouter {
     let mut router = crate::execution::build_router(
         RouterConfig {
-            unit_scale: ctx.unit_scale,
+            unit_scale: lane.unit_scale,
             tessellation_quality: ctx.quality,
             rtc_offset: ctx.rtc_offset,
             ..RouterConfig::default()
         },
         crate::execution::SchedulerPolicy::PerJob,
-        crate::execution::RouterCaches {
-            items: ctx.item_dedup_cache.clone(),
-            brep_signatures: ctx.brep_signature_cache.clone(),
-            mapped_items: ctx.mapped_item_cache.clone(),
-        },
+        lane.router_caches(),
         ctx.material_layers.clone(),
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
@@ -214,6 +216,7 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
 fn mesh_job<'c>(
     job: &EntityJob,
     ctx: &PassContext<'c>,
+    lane: &UnitLane<'c>,
     worker_point_cache: &mut FxHashMap<u32, (f64, f64, f64)>,
     worker_decoder_cache: &mut DecoderCaches<'c>,
 ) -> Vec<crate::element::ProducedMesh> {
@@ -223,7 +226,7 @@ fn mesh_job<'c>(
 
     let mut local_decoder = ctx.entity_index.decoder(ctx.content).with_strict_reals(); // #7678
     // Seed the unit scales so each fresh decoder skips the O(file) IFCPROJECT scan.
-    local_decoder.seed_unit_scales(ctx.unit_scale, ctx.seed_plane_angle_to_radians);
+    local_decoder.seed_unit_scales(lane.unit_scale, lane.plane_angle_to_radians);
     let mut decoder = WorkerCacheGuard::new(local_decoder, worker_point_cache, worker_decoder_cache);
 
     let span = crate::execution::JobSpan { id: job.id, start: job.start, end: job.end };
@@ -235,7 +238,7 @@ fn mesh_job<'c>(
         }
     };
 
-    let local_router = job_router(ctx);
+    let local_router = job_router(ctx, lane);
     let metadata = crate::element::ElementMeshMetadata {
         global_id: job.global_id.clone(),
         name: job.name.clone(),

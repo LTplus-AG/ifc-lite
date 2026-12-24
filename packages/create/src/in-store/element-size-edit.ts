@@ -10,6 +10,7 @@ import { resolveLinearElementChain } from './edit/linear-element-edit.js';
 import { resolveSlabEditChain } from './edit/slab-edit.js';
 import type { EditTarget } from './edit/target.js';
 import { setWallSectionInStore, type WallSection } from './wall-section-edit.js';
+import { otherUnitsRefusal } from './edit/other-units-refusal.js';
 
 export type ElementSizePatch =
   | ({ readonly kind: 'wall' } & WallSection)
@@ -56,6 +57,8 @@ const positive = (value: number | undefined): boolean => value === undefined || 
 
 /** Caller owns the atomic transaction; refusal must roll back all prior writes. */
 export function setElementSizeInStore(target: EditTarget, expressId: number, patch: ElementSizePatch): ElementSizeOutcome {
+  const refusal = otherUnitsRefusal(target.dataStore, target.view, [expressId]);
+  if (refusal) return { ok: false, reason: refusal };
   if (patch.kind === 'wall') return setWallSectionInStore(target, expressId, patch);
   return patch.kind === 'slab'
     ? setSlabThickness(target, expressId, patch.thickness)
@@ -95,6 +98,8 @@ export function planLinearSizeInStore(
   expressId: number,
   size: Extract<ElementSizePatch, { kind: 'linear' }>,
 ): { readonly ok: true; readonly updates: readonly PositionalUpdate[] } | { readonly ok: false; readonly reason: string } {
+  const refusal = otherUnitsRefusal(target.dataStore, target.view, [expressId]);
+  if (refusal) return { ok: false, reason: refusal };
   if (![size.length, size.width, size.cross].every(positive)) return { ok: false, reason: 'Length and section sizes must be greater than zero' };
   const scale = getModelLengthUnitScale(target.dataStore);
   const chain = resolveLinearElementChain(target.dataStore, target.view, target.editor, expressId, scale);

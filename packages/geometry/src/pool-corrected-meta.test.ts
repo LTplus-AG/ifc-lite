@@ -17,6 +17,8 @@ const meta = (x: number, extra: Partial<Meta> = {}): Meta => (
   { type: 'meta', unitScale: 1, planeAngleToRadians: 1, needsShift: x !== 0, rtcOffset: Float64Array.of(x, 0, 0), ...extra });
 
 let metas: Meta[] = [];
+/** Sent between the styles and the jobs, as the engine does for a mixed file. */
+let projectUnits: object | null = null;
 let withJob = true;
 const workers: PoolWorker[] = [];
 
@@ -39,6 +41,7 @@ class PoolWorker extends EventTarget implements Worker {
         emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(13) });
         emit({ type: 'styles', styleIds: new Uint32Array(), styleColors: new Uint8Array(),
           voidKeys: new Uint32Array(), voidCounts: new Uint32Array(), voidValues: new Uint32Array() });
+        if (projectUnits) emit({ type: 'project-units', ...projectUnits });
         if (withJob) emit({ type: 'jobs', jobs: Uint32Array.of(1, 0, 13) });
         emit({ type: 'complete', totalJobs: withJob ? 1 : 0 });
       });
@@ -64,6 +67,7 @@ async function load(sent: Meta[]) {
 
 beforeEach(() => {
   workers.length = 0;
+  projectUnits = null;
   withJob = true;
   vi.stubGlobal('SharedArrayBuffer', undefined);
   vi.stubGlobal('Worker', undefined);
@@ -92,6 +96,30 @@ describe('a corrected pre-pass meta (#14634)', () => {
     expect(starts.map(start => [start.rtcX, start.needsShift])).toEqual([[5_000_000, true], [0, false]]);
     const complete = events.at(-1);
     expect(complete?.type === 'complete' && complete.coordinateInfo.wasmRtcOffset).toBeUndefined();
+  });
+
+  it('tells every geometry worker the units of the other projects before its first job', async () => {
+    projectUnits = { ids: Uint32Array.of(1), groups: Uint32Array.of(0), unitScales: Float64Array.of(0.001), planeAngles: Float64Array.of(1) };
+    const { received } = await load([meta(0)]);
+    const types = received.map(message => message.type);
+    expect(received.find(message => message.type === 'set-project-units')).toEqual({ type: 'set-project-units', ...projectUnits });
+    expect(types.indexOf('set-entity-index')).toBeLessThan(types.indexOf('set-project-units'));
+    expect(types.indexOf('set-project-units')).toBeLessThan(types.indexOf('stream-chunk'));
+
+    projectUnits = null;
+    workers.length = 0;
+    expect((await load([meta(0)])).received.map(message => message.type)).not.toContain('set-project-units');
+  });
+
+  it('says once that the objects of a later project are refused', async () => {
+    const table = { ids: Uint32Array.of(1), groups: Uint32Array.of(0), planeAngles: Float64Array.of(1) };
+    const refusals = async (scale: number) => {
+      projectUnits = { ...table, unitScales: Float64Array.of(scale) };
+      workers.length = 0;
+      return (await load([meta(0)])).events.filter(event => event.type === 'unitRefused');
+    };
+    expect(await refusals(NaN)).toEqual([{ type: 'unitRefused', laterProjects: true }]);
+    expect(await refusals(0.001)).toEqual([]);
   });
 
   it('starts once when the meta comes once or unchanged', async () => {

@@ -79,9 +79,9 @@ export function globalKeyPlanningField(applies: boolean): GlobalKeyPlanningField
 }
 
 /** Why the pre-pass ran a requested plan's load per batch, exactly as off, mapped-item counts included: `job-cap`,
- *  more occurrence jobs than it plans content keys for (`GLOBAL_KEY_PLAN_MAX_JOBS` in the wasm pre-pass). A reason
- *  a newer engine adds skips the plan too. */
-export type GlobalPlanSkip = 'job-cap' | (string & {});
+ *  more occurrence jobs than it plans content keys for (`GLOBAL_KEY_PLAN_MAX_JOBS` in the wasm pre-pass), or
+ *  `mixed-units`, projects whose units differ (#14634). A reason a newer engine adds skips the plan too. */
+export type GlobalPlanSkip = 'job-cap' | 'mixed-units' | (string & {});
 
 /** The `prepass-columns` event's {@link GlobalPlanSkip}, when the pre-pass skipped the requested plan. */
 export function globalPlanSkip(evt: Record<string, unknown>): GlobalPlanSkip | undefined {

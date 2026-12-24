@@ -103,6 +103,6 @@ export type StreamingGeometryEvent =
       skippedHungElements?: SkippedHungElements;
       /** Distinct type records whose type geometry the prepass left out as undecodable (F2, #8341). Absent when unknown (older wasm, native path), which is not 0. */
       omittedTypeRecords?: number;
-      /** Why a requested global instance plan did not run (`job-cap`: more pre-pass jobs than it plans); absent otherwise. */
+      /** Why a requested global instance plan did not run (`job-cap`: more pre-pass jobs than it plans; `mixed-units`: projects whose units differ); absent otherwise. */
       globalPlanSkipped?: GlobalPlanSkip;
     };

@@ -32,6 +32,7 @@ import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { refId } from './host-geometry-frame.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { heightAt, openFootprint, planFootprintRoof, type FootprintRoofPlan, type RoofShapeType } from './roof-footprint-plan.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export const ROOF_FOOTPRINT_PSET = 'IfcLite_RoofFootprint';
 
@@ -287,6 +288,7 @@ export function readFootprintRoofInStore(store: IfcDataStore, roofId: number, vi
 export function editFootprintRoofInStore(store: IfcDataStore, editor: StoreEditor, roofId: number, patch: RoofFootprintEdit, options: AuthoringGuidOptions = {}): FootprintRoofDefinition {
   return editor.runAtomic((draft) => {
     const view = draft.getMutationView();
+    assertFirstProjectUnits(store, view, [roofId]);
     const current = readFootprintRoofInStore(store, roofId, view);
     if (!current) throw new Error(`#${roofId} is not a roof by footprint (it has no ${ROOF_FOOTPRINT_PSET} definition)`);
     assertRoofEdit(patch);

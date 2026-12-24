@@ -233,3 +233,25 @@ fn a_plain_product_representation_has_its_context_read_14634() {
     let map = ProjectUnitMap::resolve(content, &find_project_ids(content), &mut decoder).expect("the units differ");
     assert_eq!(map.in_other_context(&[10], &mut decoder), 1);
 }
+
+/// A type with a shape of its own is drawn like an element, but holds the shape
+/// in its maps. #30 is the context of project one, #33 one both projects list.
+#[test]
+fn the_shape_of_a_type_has_its_context_read_and_a_shared_context_is_none_of_another_project_14634() {
+    let ifc = file(
+        MM,
+        "#10=IFCWALLTYPE('t',$,$,$,$,$,(#41),$,$,.STANDARD.);\n#11=IFCWALLTYPE('u',$,$,$,$,$,(#42),$,$,.STANDARD.);\n\
+         #20=IFCRELDECLARES('d',$,$,$,#2,(#10,#11));\n\
+         #30=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,$,$);\n#33=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,$,$,$);\n\
+         #41=IFCREPRESENTATIONMAP($,#51);\n#42=IFCREPRESENTATIONMAP($,#52);\n\
+         #51=IFCSHAPEREPRESENTATION(#30,'Body','SweptSolid',());\n#52=IFCSHAPEREPRESENTATION(#33,'Body','SweptSolid',());",
+    )
+    .replace("'One',$,$,$,$,$,#80", "'One',$,$,$,$,(#30,#33),#80")
+    .replace("'Two',$,$,$,$,$,#90", "'Two',$,$,$,$,(#33),#90");
+    let content = ifc.as_bytes();
+    let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
+    let map = ProjectUnitMap::resolve(content, &find_project_ids(content), &mut decoder).expect("the units differ");
+    assert_eq!((scale(&map, 10), scale(&map, 11)), (Some(0.001), Some(0.001)), "premise: both belong to project two");
+    assert_eq!(map.in_other_context(&[10], &mut decoder), 1);
+    assert_eq!(map.in_other_context(&[11], &mut decoder), 0);
+}

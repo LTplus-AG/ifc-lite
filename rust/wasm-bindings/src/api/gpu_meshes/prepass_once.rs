@@ -32,6 +32,8 @@ pub(super) struct PrepassOnceData {
     pub material_element_ids: Vec<u32>,
     pub material_color_counts: Vec<u32>,
     pub material_colors: Vec<u8>,
+    /// Set when the file's projects differ in their units (#14634).
+    pub project_units: Option<ifc_lite_core::ProjectUnitMap>,
 }
 
 impl IfcAPI {
@@ -116,6 +118,12 @@ impl IfcAPI {
         pre_pass.complex_jobs.extend(columns.type_plan.jobs());
         self.install_prepass_columns(columns);
 
+        if let Some(units) = &units {
+            let jobs = pre_pass.simple_jobs.iter().chain(&pre_pass.complex_jobs);
+            super::project_units::warn_notes(units, &jobs.map(|job| job.0).collect::<Vec<_>>(), &mut decoder);
+            self.install_project_units(super::project_units::ProjectUnitColumns::new(units))
+                .expect("columns of one map fit together");
+        }
         self.collect_pipeline_refusals(&decoder);
         self.note_omitted_type_records(&omitted_type_records);
         PrepassOnceData {
@@ -132,6 +140,7 @@ impl IfcAPI {
             material_element_ids,
             material_color_counts,
             material_colors,
+            project_units: units,
         }
     }
 }
@@ -194,6 +203,11 @@ impl PrepassOnceData {
         crate::api::set_js_prop(&result, "materialElementIds", &material_element_ids);
         crate::api::set_js_prop(&result, "materialColorCounts", &material_color_counts);
         crate::api::set_js_prop(&result, "materialColors", &material_colors);
+        // For a caller that meshes on other instances: `setProjectUnits`.
+        if let Some(units) = &self.project_units {
+            let table = super::project_units::ProjectUnitColumns::new(units).to_js();
+            crate::api::set_js_prop(&result, "projectUnits", &table);
+        }
 
         result.into()
     }

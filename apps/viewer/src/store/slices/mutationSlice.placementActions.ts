@@ -23,16 +23,24 @@ import {
 } from '@/lib/placement-edit.js';
 import { pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
 import { mutationDenial } from '../mutation-permission.js';
+import { otherUnitsRefusal } from '@/lib/other-units-refusal';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
 type PlacementActions = Pick<MutationSlice,
   'translateEntity' | 'setEntityPosition' | 'rotateEntity' | 'readEntityRotation' | 'readEntityPosition'>;
 
+/** Why the element cannot be moved or turned: the model, its streamed mesh, or the units of its project. */
+function placementDenial(get: MutationGet, modelId: string, expressId: number): string | null {
+  const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+  const dataStore = get().models.get(modelId)?.ifcDataStore;
+  return denial ?? (dataStore ? otherUnitsRefusal(dataStore, get().mutationViews.get(modelId), [expressId]) : null);
+}
+
 export const createPlacementActions = (set: MutationSet, get: MutationGet, api: MutationApi): PlacementActions => ({
   translateEntity: (modelId, expressId, delta, batchId) => {
     // Shared mutation gate also protects geometry writes.
-    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementDenial(get, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     // Read the existing placement chain WITHOUT committing the edit
     // yet — we'll route the actual write through `setPositionalAttribute`
@@ -113,7 +121,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   setEntityPosition: (modelId, expressId, position) => {
-    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementDenial(get, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     const view = writeView(get, modelId);
     if (!view) return { ok: false, reason: 'Model has no editable mutation view yet' };
@@ -179,7 +187,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   },
 
   rotateEntity: (modelId, expressId, deltaYaw) => {
-    const denial = mutationDenial(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
+    const denial = placementDenial(get, modelId, expressId);
     if (denial) return { ok: false, reason: denial };
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {

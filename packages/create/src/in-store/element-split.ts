@@ -14,6 +14,7 @@ import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { splitWallDraft, splitLinearDraft } from './element-split-axis.js';
 import { splitSlabDraft } from './element-split-slab.js';
+import { assertFirstProjectUnits } from './edit/other-units-refusal.js';
 
 export type ElementSplitCut =
   | { readonly kind: 'wall' | 'linear'; readonly distance: number }
@@ -62,6 +63,7 @@ export function splitElementsInStore(
   if (new Set(requests.map(request => request.expressId)).size !== requests.length) throw new Error('Split targets must be unique');
   return editor.runAtomic(draft => requests.map(({ expressId, cut }) => {
     const view = draft.getMutationView();
+    assertFirstProjectUnits(store, view, [expressId]);
     const scale = getModelLengthUnitScale(store);
     const target = resolveSplitTarget(store, view, draft, expressId, scale);
     if (!target.ok) throw new Error(`Split unavailable: ${target.code}`);

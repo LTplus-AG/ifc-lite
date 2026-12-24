@@ -67,7 +67,7 @@ export interface ToolHudEntry {
 }
 
 export const TOOL_HUD: Record<ToolId, ToolHudEntry> = {
-  // Edit mode's move gizmo + wall endpoint handles; lazy until editEnabled.
+  // Edit mode's move / rotate, wall endpoint and push-pull handles; lazy until editEnabled.
   select: { Scene: SelectEditSceneHost },
   // Measure still carries its own bar inside its scene component (#5510
   // splits it into a Bar + Scene). Registered as the scene slot so it

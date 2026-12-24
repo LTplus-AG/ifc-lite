@@ -223,6 +223,13 @@ export class BulkQueryEngine {
     const refusal = query.action.type === 'SET_ATTRIBUTE' ? bulkAttributeRefusal(query.action.attribute) : null;
     if (refusal) return { mutations: [], affectedEntityCount: 0, success: false, errors: [refusal] };
     const entityIds = this.select(query.select);
+    if (query.action.type === 'SET_ATTRIBUTE' && query.action.attribute === 'Name' && entityIds.length > 0) {
+      try {
+        this.mutationView.validateSetRenames(entityIds.map(entityId => ({ entityId, attr: 'Name', value: query.action.value })));
+      } catch (error) {
+        return { mutations: [], affectedEntityCount: 0, success: false, errors: [error instanceof Error ? error.message : String(error)] };
+      }
+    }
     const mutations: Mutation[] = [];
     const errors: string[] = [];
 
